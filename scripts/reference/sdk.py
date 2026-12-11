@@ -194,7 +194,7 @@ _PRIVATE_NAME = re.compile(r"(?<![\w.])_[A-Za-z]\w*")
 """A private name in an annotation: ``_Unset``, not ``lakana._x`` or ``__version__``."""
 
 
-def _annotation_text(
+def annotation_text(
     annotation: object,
     namespace: Mapping[str, Any],
     *,
@@ -375,7 +375,7 @@ def format_signature(call: str, func: Callable[..., Any], *, bound: bool) -> str
                 param.empty
                 if param.annotation is param.empty
                 else _Shown(
-                    _annotation_text(param.annotation, namespace, default=param.default, where=call)
+                    annotation_text(param.annotation, namespace, default=param.default, where=call)
                 )
             ),
             default=param.empty
@@ -390,7 +390,7 @@ def format_signature(call: str, func: Callable[..., Any], *, bound: bool) -> str
         return_annotation=(
             signature.empty
             if returns is signature.empty
-            else _Shown(_annotation_text(returns, namespace, where=call))
+            else _Shown(annotation_text(returns, namespace, where=call))
         ),
     )
     return call + str(shown)
@@ -477,7 +477,7 @@ def _sdk_param_table(func: Callable[..., Any], doc: NumpyDoc, *, bound: bool) ->
             default = "required"
         else:
             default = f"`{sdk_default(param.default)}`"
-        kind = _annotation_text(
+        kind = annotation_text(
             param.annotation, getattr(func, "__globals__", {}), default=param.default
         )
         text = described.get(name) or described.get(param.name) or NOT_DOCUMENTED
@@ -560,7 +560,7 @@ def _render_member(
     doc = parse_numpydoc(func.__doc__)
     lines = [f"{'#' * level} `{call}`", ""]
     if kind == _PROPERTY:
-        returns = _annotation_text(
+        returns = annotation_text(
             inspect.signature(func).return_annotation,
             getattr(func, "__globals__", {}),
             where=call,
@@ -789,7 +789,7 @@ def fields_of(cls: type) -> list[dataclasses.Field[Any]]:
     return list(dataclasses.fields(cls)) if dataclasses.is_dataclass(cls) else []
 
 
-def _namespace(cls: type) -> Mapping[str, Any]:
+def class_namespace(cls: type) -> Mapping[str, Any]:
     """Give the globals of a class's module, where its string annotations are looked up.
 
     Parameters
@@ -819,7 +819,7 @@ def _classes_of_class(cls: type) -> list[type]:
         The classes of its fields, of its own constructor (a class that is no data class) and
         of its members' signatures.
     """
-    namespace = _namespace(cls)
+    namespace = class_namespace(cls)
     found = [c for f in fields_of(cls) for c in _classes_in(f.type, namespace)]
     if not dataclasses.is_dataclass(cls) and "__init__" in vars(cls):
         found += _named_classes(cls.__init__)
@@ -863,7 +863,7 @@ def data_classes(start: Sequence[type], *, home: str, documented: Collection[typ
         ):
             continue
         found[cls] = None
-        namespace = _namespace(cls)
+        namespace = class_namespace(cls)
         queue += [c for f in fields_of(cls) for c in _classes_in(f.type, namespace)]
         queue += [c for _, _, func in members(cls) for c in _named_classes(func)]
     names: dict[str, type] = {}
@@ -954,10 +954,10 @@ def _render_data_class(
             for section in ("Parameters", "Attributes")
             for entry in parse_numpydoc(base.__doc__).sections.get(section, [])
         }
-        namespace = _namespace(cls)
+        namespace = class_namespace(cls)
         lines += ["| Field | Type | Description |", "|---|---|---|"]
         for f in fields:
-            kind = _annotation_text(
+            kind = annotation_text(
                 f.type, namespace, default=f.default, where=f"{cls.__name__}.{f.name}"
             )
             text = described.get(f.name) or NOT_DOCUMENTED
@@ -1278,7 +1278,7 @@ def render_sdk_pages(
         "",
     ]
     for attribute in attributes:
-        shown = _annotation_text(attribute.annotation, client_namespace, where=attribute.name)
+        shown = annotation_text(attribute.annotation, client_namespace, where=attribute.name)
         client += [f"## `client.{attribute.name}`", "", f"Attribute: `{shown}`", ""]
         if attribute.note:
             client += [escape_text(paragraphs(attribute.note)), ""]

@@ -123,7 +123,9 @@ also have a pinned list in a test.
   - `sdk.json`: exactly what the SDK reference documents (D1): the exports, the client's
     attributes, methods and resources (`lakana.Client.tables.get`), and the data classes (by
     their import path, or `data class X` for one without), each with its parameters (name, kind,
-    whether required, default) or fields, and the deprecation marker. A documented class that is
+    whether required, default, `annotation`) or fields (with their `annotation`), what a
+    function, method or property `returns`, and the deprecation marker. Annotations are text, as
+    the reference writes them (`str | None`, private aliases spelt out). A documented class that is
     no data class and has its own constructor (`lakana.Model`) has the constructor's parameters
     and an item per attribute the constructor sets (`lakana.Model.pointer`). The documented
     modules `lakana.ml` and `lakana.ingest`'s `connections`, `files`, `rest` and `sql`
@@ -147,17 +149,21 @@ also have a pinned list in a test.
     generator by name.
 
   Text (help, docstrings, descriptions) is in none of them, so rewording changes no snapshot.
-  Not in them either, so the reviewer judges these: the types of SDK parameters and return values
-  (a changed return type is breaking by the stability page), the type of a CLI option's value,
-  and the shape of `--output json`; a setting's type is compared only as its text.
+  Not in them either, so the reviewer judges these: the type of a CLI option's value and the
+  shape of `--output json`; a setting's type is compared only as its text.
 - **A breaking difference needs `!`.** One step per snapshot runs
   `python3 scripts/contract_diff.py BASE HEAD --require-breaking-title`; its docstring lists what
   is breaking (a removed name, parameter, option or spelling; a parameter made required, moved or
   no longer passable by keyword or position; a changed default; a narrower value; a setting no
   longer read by a component or under an old name; a flag turned into a value option or back; an
   option or argument that can no longer be repeated; an exit code that no longer means an error it
-  meant) and what is additive, and its tests have a case for each. Run it against `main` before
-  opening the PR:
+  meant; defaults and values compared as JSON, so `1`, `true` and `1.0` differ) and what is
+  additive, and its tests have a case for each. A changed SDK annotation (a parameter's or
+  field's `annotation`, a `returns`) is a third class, **needs review**: listed in its own group
+  with a `::notice::`, it never fails the check and never asks for `!`, since `X` → `X | None`
+  widens a parameter but may break a caller as a return value. The reviewer judges each by the
+  stability page; one that breaks gets the `!` and the `BREAKING CHANGE:` footer like any other.
+  Run it against `main` before opening the PR:
 
   ```bash
   git show main:docs/contract/sdk.json > ~/.cache/contract-sdk-main.json

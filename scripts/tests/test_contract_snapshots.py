@@ -382,7 +382,8 @@ class _Built:
         if params:
             self.version: int | None = None
         self.model.x = 1  # an attribute of another object, not of the class
-        self.params["a"], self.extra = 1, 2  # neither a plain attribute
+        self.params["a"], self.extra = 1, 2  # only `extra` is an attribute of the class
+        (self.first, *self._rest), self.model.y = [1, 2], 3
 
 
 _Public.__module__ = "tiny.models"
@@ -413,8 +414,14 @@ def test_the_sdk_snapshot_describes_exports_resources_and_data_classes() -> None
     assert items["tiny.Client"] == {
         "kind": "class",
         "parameters": [
-            {"name": "url", "kind": "positional or keyword", "required": True},
-            {"name": "token", "kind": "keyword only", "required": False, "default": "None"},
+            {"name": "url", "kind": "positional or keyword", "required": True, "annotation": "str"},
+            {
+                "name": "token",
+                "kind": "keyword only",
+                "required": False,
+                "default": "None",
+                "annotation": "str | None",
+            },
         ],
     }
     assert items["tiny.Err"]["base"] == "Exception"
@@ -430,10 +437,12 @@ def test_the_sdk_snapshot_describes_exports_resources_and_data_classes() -> None
         "kind": "positional or keyword",
         "required": False,
         "default": "2",
+        "annotation": "int",
     }
+    assert items["tiny.new"]["returns"] == "int"
     assert items["tiny.__version__"] == {"kind": "value"}
     assert items["tiny.Client.token"] == {"kind": "attribute"}
-    assert items["tiny.Client.version"] == {"kind": "property"}
+    assert items["tiny.Client.version"] == {"kind": "property", "returns": "str"}
     assert items["tiny.Client.things"] == {"kind": "resource"}
     kinds = [
         (p["name"], p["kind"], p["required"]) for p in items["tiny.Client.things.get"]["parameters"]
@@ -446,8 +455,9 @@ def test_the_sdk_snapshot_describes_exports_resources_and_data_classes() -> None
         ("kw", "**kwargs", False),
     ]
     assert items["tiny.Client.things.old_fetch"]["parameters"] == [
-        {"name": "name", "kind": "positional or keyword", "required": True}
+        {"name": "name", "kind": "positional or keyword", "required": True, "annotation": "str"}
     ]
+    assert items["tiny.Client.things.old_fetch"]["returns"] == "None"
     assert items["tiny.Client.things.old_fetch"]["deprecated"]["instead"] == "client.things.fetch"
     assert items["tiny.Client.things.make"]["kind"] == "static"
     assert items["tiny.Kind"] == {"kind": "enum", "values": ["a", "b"]}
@@ -455,22 +465,40 @@ def test_the_sdk_snapshot_describes_exports_resources_and_data_classes() -> None
     assert items["tiny.models._Built"] == {
         "kind": "class",
         "parameters": [
-            {"name": "model", "kind": "positional or keyword", "required": True},
-            {"name": "params", "kind": "keyword only", "required": False, "default": "None"},
+            {
+                "name": "model",
+                "kind": "positional or keyword",
+                "required": True,
+                "annotation": "object",
+            },
+            {
+                "name": "params",
+                "kind": "keyword only",
+                "required": False,
+                "default": "None",
+                "annotation": "dict | None",
+            },
         ],
     }
     built = sorted(k for k in items if k.startswith("tiny.models._Built."))
     assert built == [
+        "tiny.models._Built.extra",
+        "tiny.models._Built.first",
         "tiny.models._Built.model",
         "tiny.models._Built.params",
         "tiny.models._Built.version",
     ]
     assert items["data class _Row"]["fields"] == [
-        {"name": "name", "required": True},
-        {"name": "size", "required": False, "default": "3"},
-        {"name": "tags", "required": False, "default": "(made per object)"},
+        {"name": "name", "required": True, "annotation": "str"},
+        {"name": "size", "required": False, "default": "3", "annotation": "int"},
+        {
+            "name": "tags",
+            "required": False,
+            "default": "(made per object)",
+            "annotation": "list[str]",
+        },
     ]
-    assert items["data class _Row.label"] == {"kind": "property"}
+    assert items["data class _Row.label"] == {"kind": "property", "returns": "str"}
     assert items["data class _Row.bigger"]["parameters"][0]["default"] == "1"
 
 
@@ -647,7 +675,7 @@ def test_the_functions_of_the_documented_modules_are_in_the_sdk_snapshot() -> No
     assert items["tiny.tools.old"]["deprecated"]["instead"] == "tiny.new"
     assert items["tiny.tools.new"] == {"kind": "alias", "of": "tiny.new"}
     assert items["tiny.tools.Row"]["kind"] == "data class"
-    assert items["tiny.tools.Row.label"] == {"kind": "property"}
+    assert items["tiny.tools.Row.label"] == {"kind": "property", "returns": "str"}
     committed = _committed("sdk")
     assert committed["lakana.ml.log_metrics"] == {"kind": "alias", "of": "lakana.log_metrics"}
     assert committed["lakana.ml.Model"] == {"kind": "alias", "of": "lakana.Model"}

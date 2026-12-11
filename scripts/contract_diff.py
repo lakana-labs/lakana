@@ -1,4 +1,4 @@
-"""Classify the differences between two contract snapshots as breaking or additive.
+"""Classify the differences between two contract snapshots as breaking, additive or to review.
 
 The Python SDK, the command line, the settings and the project files are promised like the
 REST API (``docs/site/reference/stability.md``). Each has a snapshot in ``docs/contract/``,
@@ -32,9 +32,15 @@ repeated, a deprecation, and a setting renamed the documented way (the old item 
 among the new item's ``old_names``, so it is still read). Positions of the
 fields of a data class are not compared (they are built by keyword), and neither is anything a
 snapshot holds that this script does not know, such as whether help hides a command: text is
-neither breaking nor additive. Not compared because no snapshot holds them: the types of the SDK's
-parameters and answers, and the type of a CLI option's value; a setting's type is compared as
-its text, so any change of it counts as breaking.
+neither breaking nor additive. A setting's type is compared as its text, so any change of it
+counts as breaking.
+
+A changed type annotation of the SDK (a parameter's or a field's ``annotation``, a call's
+``returns``) **needs review**: ``X`` → ``X | None`` widens a parameter but may narrow an answer,
+and a text cannot tell which, so it is neither breaking nor additive. It is listed in its own
+group with a ``::notice::`` and never fails the check or asks for ``!``; the reviewer judges it
+by the stability page. An annotation only one snapshot holds is not compared. Not compared
+because no snapshot holds it: the type of a CLI option's value.
 
 Usage: ``python3 scripts/contract_diff.py BASE HEAD [--require-breaking-title]``; the title is
 read from ``PR_TITLE``. A missing BASE (a branch that predates the snapshot) is not an error.
@@ -86,11 +92,15 @@ class Change:
         The item, and the place in it: ``lakana.Client.tables.get: parameter `name```.
     what
         What changed, for example ``removed``.
+    review
+        Whether a person decides: a changed type annotation of the SDK may widen what a call
+        takes or narrow what it gets, so it is neither breaking nor additive by itself.
     """
 
     breaking: bool
     where: str
     what: str
+    review: bool = False
 
     def __str__(self) -> str:
         return f"{self.where}: {self.what}"
@@ -192,6 +202,23 @@ class _Diff:
         """
         self.changes.append(Change(breaking, where, what))
 
+    def annotation(self, where: str, label: str, base: object, head: object) -> None:
+        """Record a changed type annotation for review.
+
+        Parameters
+        ----------
+        where
+            Where it is.
+        label
+            ``type`` for a parameter or a field, ``returns`` for what a call gives.
+        base
+            The earlier annotation as text; ``None`` when the snapshot holds none.
+        head
+            The later annotation.
+        """
+        if base is not None and head is not None and base != head:
+            self.changes.append(Change(False, where, f"{label} `{base}` is now `{head}`", True))
+
     def listed(self, where: str, label: str, base: Sequence[Any], head: Sequence[Any]) -> None:
         """Compare two lists whose removed members break and whose new members are additive.
 
@@ -244,6 +271,7 @@ class _Diff:
         elif head.get("repeatable") and not base.get("repeatable"):
             self.add(False, where, "now repeatable")
         self.types(where, base.get("type"), head.get("type"))
+        self.annotation(where, "type", base.get("annotation"), head.get("annotation"))
         self.allowed(where, base.get("values"), head.get("values"))
         self.bounds(where, base.get("bounds") or {}, head.get("bounds") or {})
         self.pattern(where, base.get("pattern"), head.get("pattern"))
@@ -431,6 +459,7 @@ class _Diff:
             )
         elif marker is not None and now is None:
             self.add(False, key, "no longer deprecated")
+        self.annotation(key, "returns", base.get("returns"), head.get("returns"))
         self.values(key, base, head)
         for name, label in (
             ("readers", "reader"),
@@ -601,11 +630,22 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = 
         print(f"The {name} did not change.")
         return 0
     breaking = [str(change) for change in changes if change.breaking]
-    additive = [str(change) for change in changes if not change.breaking]
-    for title, items in (("Breaking", breaking), ("Additive", additive)):
+    additive = [str(change) for change in changes if not change.breaking and not change.review]
+    review = [str(change) for change in changes if change.review]
+    for title, items in (
+        (f"Breaking changes of the {name}", breaking),
+        (f"Additive changes of the {name}", additive),
+        (f"Changes of the {name} that need review", review),
+    ):
         if items:
-            print(f"{title} changes of the {name} ({len(items)}):")
+            print(f"{title} ({len(items)}):")
             print("\n".join(f"  - {item}" for item in items))
+    if review:
+        print(
+            f"::notice::{len(review)} change(s) to the {name} need review: a changed type is "
+            "neither breaking nor additive by itself. Check each against the stability page "
+            f"(a narrower parameter or a wider answer breaks a caller): {CONTRACT_URL}"
+        )
     if not breaking:
         print("No breaking change: the updated snapshot is all this needs.")
         return 0

@@ -104,7 +104,28 @@ def _additive(base: dict, head: dict, surface: str = "sdk") -> list[str]:
     list of str
         Each additive difference, as printed.
     """
-    return [str(c) for c in compare(_doc(base, surface), _doc(head, surface)) if not c.breaking]
+    changes = compare(_doc(base, surface), _doc(head, surface))
+    return [str(c) for c in changes if not c.breaking and not c.review]
+
+
+def _review(base: dict, head: dict, surface: str = "sdk") -> list[str]:
+    """Compare two snapshots' items and list the differences that need a person's review.
+
+    Parameters
+    ----------
+    base
+        The base's items.
+    head
+        The head's items.
+    surface
+        The surface.
+
+    Returns
+    -------
+    list of str
+        Each difference that is neither breaking nor additive, as printed.
+    """
+    return [str(c) for c in compare(_doc(base, surface), _doc(head, surface)) if c.review]
 
 
 def test_a_removed_name_is_breaking() -> None:
@@ -257,6 +278,40 @@ def test_an_allowed_value_that_changes_its_json_type_is_a_removal_and_an_additio
     items = ({"k": before}, {"k": after}, "project-files")
     assert _breaking(*items) == ["k: value `1` removed"]
     assert _additive(*items) == ["k: value `true` added"]
+
+
+def test_a_changed_annotation_needs_review() -> None:
+    """``X`` → ``X | None`` may widen or narrow: neither breaking nor additive (#1044)."""
+    before = {
+        "kind": "method",
+        "parameters": [_p("a", annotation="int"), _p("b", annotation="str")],
+        "returns": "Table",
+    }
+    after = {
+        "kind": "method",
+        "parameters": [_p("a", annotation="int | None"), _p("b", annotation="str")],
+        "returns": "Table | None",
+    }
+    assert _breaking({"f": before}, {"f": after}) == []
+    assert _additive({"f": before}, {"f": after}) == []
+    assert _review({"f": before}, {"f": after}) == [
+        "f: returns `Table` is now `Table | None`",
+        "f: parameter `a`: type `int` is now `int | None`",
+    ]
+    fields = {"kind": "data class", "fields": [_p("x", "keyword only", annotation="int")]}
+    changed = {"kind": "data class", "fields": [_p("x", "keyword only", annotation="float")]}
+    assert _review({"D": fields}, {"D": changed}) == ["D: field `x`: type `int` is now `float`"]
+    prop = {"kind": "property", "returns": "str"}
+    assert _review({"p": prop}, {"p": {**prop, "returns": "bytes"}}) == [
+        "p: returns `str` is now `bytes`"
+    ]
+
+
+def test_an_annotation_only_one_snapshot_holds_is_not_compared() -> None:
+    """A snapshot from before #1044 holds no annotation; adding them is no change of type."""
+    before = _f(_p("a"))
+    after = {**_f(_p("a", annotation="int")), "returns": "None"}
+    assert compare(_doc({"f": before}), _doc({"f": after})) == []
 
 
 def test_a_field_of_a_data_class_is_compared_by_name_not_position() -> None:
@@ -565,6 +620,20 @@ def test_an_additive_difference_passes_and_no_difference_says_so(
     assert "No breaking change" in capsys.readouterr().out
     assert main([head, head]) == 0
     assert "The command line did not change." in capsys.readouterr().out
+
+
+def test_a_change_that_needs_review_is_shown_and_never_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CI shows each changed type; the title needs no `!` for it."""
+    method = {"kind": "method", "parameters": [_p("a", annotation="int")], "returns": "int"}
+    base = _write(tmp_path / "base.json", {"f": method})
+    head = _write(tmp_path / "head.json", {"f": {**method, "returns": "int | None"}})
+    assert main([base, head, "--require-breaking-title"], environ={"PR_TITLE": "feat: x"}) == 0
+    out = capsys.readouterr().out
+    assert "Changes of the Python SDK that need review (1):\n  - f: returns `int` is now" in out
+    assert "::notice::1 change(s) to the Python SDK need review" in out
+    assert "No breaking change" in out
 
 
 def test_a_missing_base_is_not_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
