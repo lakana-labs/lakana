@@ -283,6 +283,13 @@ version 17 and its tasks get task description version 7, as other model assets d
 server and every worker first, and lock the project with the `lakana` of this release. A bound
 task token also reads the two tables of an outcome set. A project without one is unchanged.
 
+### Compare the groups of an A/B test
+
+`lakana.compare_groups(frame, outcome=..., kind="proportion")` gives each group of a test its
+outcome rate or mean, the counts it rests on, and the difference from the control with an
+interval ([Comparing the groups](../reference/models.md#comparing-the-groups)). It runs in the
+task, so only the project's `lakana` has to be of this release; nothing on the server changes.
+
 ### Watch a model for drift
 
 A version's training data is profiled when the version is stored. Each scoring run's features

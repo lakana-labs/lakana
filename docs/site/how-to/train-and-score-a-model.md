@@ -12,7 +12,8 @@ scoring asset that reads the model and `lakana.scoring_set(...)`, and, when the 
 of your own, one line in `lakana.yaml`. The example on this page is in
 `docs/examples/model-registry`, and is tested: it trains the same churn model with scikit-learn,
 LightGBM and XGBoost and scores with each, then trains a challenger, compares it with the champion
-on the same rows and promotes it ([Promote a challenger](#promote-a-challenger)).
+on the same rows and promotes it ([Promote a challenger](#promote-a-challenger)), watches it for
+drift, and runs an A/B test of a new challenger ([Run an A/B test](#run-an-ab-test)).
 
 ## Add the model libraries to the project
 
@@ -685,6 +686,311 @@ first run. `lakana model version show` shows the same on the version's `drift` l
 of its latest scoring run. Leave out `--state` to see every result, `ok` ones included. Who may read
 the results, how long they are kept and every value they can hold: [Model
 drift](../reference/models.md#drift).
+
+## Run an A/B test
+
+Shadow scoring judges a challenger on the same rows; an A/B test judges what acting on it does.
+A share of the customers is acted on with the challenger's scores, the rest with the champion's,
+and when the outcomes are in, a table says each group's churn rate and how far apart they may be.
+The groups come from a hash of each customer's key, so a customer stays in their group on every
+run, and the test starts and ends with a commit and a deploy.
+
+Train a new challenger first, version 4, as in [Train the challenger on its
+own](#train-the-challenger-on-its-own). Then name it as a pointer again and put the test beside
+the pointers, in the models section of the environment in `lakana.yaml`: `retention_jan` acts on
+`challenger` for 10 % of the customers.
+
+<!-- source: docs/examples/model-registry/ab/models.yaml -->
+```yaml
+    models:
+      pointers:
+        gold.churn_model: {champion: 3, challenger: 4}
+      ab_tests:
+        gold.churn_model: {name: retention_jan, split: {challenger: 10%}}
+```
+
+The scoring asset takes part with `split=`, the column that keys a customer. It scores the
+customers of January's retention offer and appends each run's rows, so the scores of every run
+stay. Both versions score every customer; `act` is true on the rows of the customer's group, and
+the columns `ab_test` and `ab_group` say which test and group each row belongs to:
+
+<!-- source: docs/examples/model-registry/ab/assets/gold/churn_offer_scores.py -->
+```python
+import polars as pl
+
+import lakana
+from lakana import asset
+
+
+@asset(
+    inputs={
+        "model": lakana.model_input(
+            "gold.churn_model", act="champion", shadow=["challenger"], split=["customer_id"]
+        ),
+        "rows": lakana.scoring_set(spine="gold.offer_customers", model="model", time="as_of"),
+    },
+    predictions=lakana.prediction_columns(),
+    write="append",
+    watermark="scored_at",
+)
+def churn_offer_scores(model: lakana.Model, rows: pl.DataFrame) -> pl.DataFrame:
+    """Each customer's churn score for the retention offer, acted on by their A/B group."""
+    x = rows.select(model.feature_names).to_numpy()
+    return rows.select("customer_id", "as_of").with_columns(
+        churn_score=pl.Series(model.model.predict_proba(x)[:, 1])
+    )
+```
+
+<!-- source: docs/examples/model-registry/ab/assets/gold/offer_customers.sql -->
+```sql
+/* lakana
+description: The customers of January's retention offer, on the day the offer goes out.
+kind: fact
+grain: One row per customer and offer day.
+key: [customer_id, as_of]
+time: as_of
+*/
+SELECT
+  customer_id,
+  DATE '2026-01-15' AS as_of
+FROM silver.customers
+```
+
+The outcomes arrive later, as any data does: here the billing system's renewals and cancellations
+land in bronze, are typed in silver, and `gold.fact_churn_outcome` says whether each customer
+churned. Its `time:` says when, which the outcome set needs:
+
+<!-- source: docs/examples/model-registry/ab/assets/gold/fact_churn_outcome.sql -->
+```sql
+/* lakana
+description: Whether each customer churned, from the day they cancelled or renewed.
+kind: fact
+grain: One row per customer and outcome.
+key: [customer_id, happened_at]
+time: happened_at
+columns:
+  churned: True when the customer cancelled, false when they renewed.
+*/
+SELECT
+  customer_id,
+  event_time AS happened_at,
+  event = 'cancelled' AS churned
+FROM silver.subscription_events
+```
+
+The result asset joins each score to the outcome in the 30 days after the offer with
+`lakana.outcome_set(...)`, and compares the groups with `lakana.compare_groups(...)`. Outcomes in
+this example land at once, so `settle="0d"`; a row whose 30 days have not passed is `open` and is
+counted, not compared. `unit="customer_id"` counts each customer once, by their first scored row,
+however often the offer's scores run:
+
+<!-- source: docs/examples/model-registry/ab/assets/gold/churn_ab_result.py -->
+```python
+import polars as pl
+
+import lakana
+from lakana import asset
+
+
+@asset(
+    inputs={
+        "rows": lakana.outcome_set(
+            spine="gold.churn_offer_scores",
+            outcome="gold.fact_churn_outcome",
+            within="30d",
+            settle="0d",
+            columns=["churned"],
+            time="as_of",
+        ),
+    },
+)
+def churn_ab_result(rows: pl.DataFrame) -> pl.DataFrame:
+    """The churn rate of each group of A/B test retention_jan, and the challenger's difference."""
+    acted = rows.filter(pl.col("act") & (pl.col("ab_test") == "retention_jan"))
+    return lakana.compare_groups(
+        acted, outcome="outcome_churned", kind="proportion", unit="customer_id"
+    )
+```
+
+Commit and deploy. The deploy sets the pointer, starts the test and says how many customers move.
+It warns about the two scoring assets from before, which act on `champion` without `split=`: they
+take no part in the test and score as they did.
+
+<!-- source: docs/examples/model-registry/run.sh#ab-start -->
+```bash
+git add -A
+git commit -qm "Start A/B test retention_jan: the challenger acts for 10% of customers"
+lakana deploy --env dev
+```
+
+<!-- output: model-registry#ab-start -->
+```text
+Queued deploy a3585c10-b6ad-4b3e-820e-529db4f75570
+Deployed churn in dev at 0ceeb525861324207c747aac31d59d1ece51fe3a
+┏━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ change ┃ table                      ┃
+┡━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ added  │ bronze.subscription_events │
+│ added  │ gold.churn_ab_result       │
+│ added  │ gold.churn_offer_scores    │
+│ added  │ gold.fact_churn_outcome    │
+│ added  │ gold.offer_customers       │
+│ added  │ silver.subscription_events │
+└────────┴────────────────────────────┘
+Checks:
+  gold.churn_holdout: key_not_null (generated), key_unique (generated)
+  gold.churn_spine: key_not_null (generated), key_unique (generated)
+  gold.customer_features: key_not_null (generated), key_unique (generated)
+  gold.fact_churn_outcome: key_not_null (generated), key_unique (generated)
+  gold.offer_customers: key_not_null (generated), key_unique (generated)
+  silver.customers: key_not_null (generated), key_unique (generated)
+  silver.subscription_events: key_not_null (generated), key_unique (generated)
+Model pointers:
+  gold.churn_model challenger: set to 4
+A/B tests:
+  A/B test `retention_jan` of `gold.churn_model` starts: challenger 10%; about 10% of entities move from the act pointer to challenger.
+warning: Input `model` acts on `champion` of `gold.churn_model`, where dev runs A/B test `retention_jan`; add split=[<key columns>] to take part.
+warning: Input `model` acts on `champion` of `gold.churn_model`, where dev runs A/B test `retention_jan`; add split=[<key columns>] to take part.
+Hint: run 'lakana run --env dev' to run what you just deployed.
+```
+
+Run the offer's scores, the outcomes and the result:
+
+<!-- source: docs/examples/model-registry/run.sh#ab-run -->
+```bash
+lakana run --env dev --select gold.offer_customers --select gold.churn_offer_scores --select '*subscription_events' --select gold.fact_churn_outcome --select gold.churn_ab_result
+```
+
+Each customer has a row from each version, and is acted on with the version of their group:
+
+<!-- source: docs/examples/model-registry/run.sh#ab-rows -->
+```bash
+lakana sql "SELECT ab_group, model_pointer, act, count(*) AS customers FROM gold.churn_offer_scores GROUP BY ALL ORDER BY ALL"
+```
+
+<!-- output: model-registry#ab-rows -->
+```text
+┏━━━━━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━┓
+┃ ab_group   ┃ model_pointer ┃ act   ┃ customers ┃
+┡━━━━━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━┩
+│ challenger │ challenger    │ True  │ 199       │
+│ challenger │ champion      │ False │ 199       │
+│ champion   │ challenger    │ False │ 1801      │
+│ champion   │ champion      │ True  │ 1801      │
+└────────────┴───────────────┴───────┴───────────┘
+4 rows
+```
+
+The run recorded the size of each group:
+
+<!-- source: docs/examples/model-registry/run.sh#ab-show -->
+```bash
+lakana model ab-test show gold.churn_model retention_jan --env dev
+```
+
+<!-- output: model-registry#ab-show -->
+```text
+┌────────────────┬──────────────────────────────────────────┐
+│ name           │ retention_jan                            │
+│ status         │ running                                  │
+│ arms           │ challenger 10%                           │
+│ started_at     │ 2026-12-11T19:56:26Z                     │
+│ started_commit │ 0ceeb525861324207c747aac31d59d1ece51fe3a │
+│ started_by     │ admin                                    │
+│ ended_at       │                                          │
+└────────────────┴──────────────────────────────────────────┘
+Group sizes of run a06b86ef-39c0-410d-9fe9-c66a05b32b3c, recorded 2026-12-11T19:56:34Z:
+┏━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━┓
+┃ table                   ┃ arm        ┃ entities ┃ rows ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━┩
+│ gold.churn_offer_scores │ challenger │ 199      │ 199  │
+│ gold.churn_offer_scores │ champion   │ 1801     │ 1801 │
+└─────────────────────────┴────────────┴──────────┴──────┘
+```
+
+The result has a row per group: how many customers it compared, how many still wait for their
+outcome, the churn rate and, for the challenger, the difference from the champion with its 95 %
+interval. `state` is `too_few` while a group has fewer than 30 customers (or fewer than 5 of
+either outcome), and then there is no interval:
+
+<!-- source: docs/examples/model-registry/run.sh#ab-result -->
+```bash
+lakana sql "SELECT ab_group, rows, open, round(value, 3) AS churn_rate, round(difference, 3) AS difference, round(lower, 3) AS lower, round(upper, 3) AS upper, state FROM gold.churn_ab_result"
+```
+
+<!-- output: model-registry#ab-result -->
+```text
+┏━━━━━━━━━━━━┳━━━━━━┳━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━┳━━━━━━━┓
+┃ ab_group   ┃ rows ┃ open ┃ churn_rate ┃ difference ┃ lower  ┃ upper ┃ state ┃
+┡━━━━━━━━━━━━╇━━━━━━╇━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━╇━━━━━━━┩
+│ champion   │ 1801 │ 0    │ 0.228      │            │        │       │ ok    │
+│ challenger │ 199  │ 0    │ 0.226      │ -0.002     │ -0.058 │ 0.064 │ ok    │
+└────────────┴──────┴──────┴────────────┴────────────┴────────┴───────┴───────┘
+2 rows
+```
+
+Here the interval holds zero: on these customers, acting on the challenger's scores did not change
+the churn rate by more than chance would. `compare_groups` gives intervals, not a verdict; decide
+how long a test runs before it starts, and decide when it has. Anyone can check a customer's group
+in SQL with the expression from the reference: the customers whose bucket is below 1,000 are in
+`challenger`'s group.
+
+<!-- source: docs/examples/model-registry/run.sh#ab-sql -->
+```bash
+lakana sql "SELECT customer_id, ab_group, ('0x' || substr(sha256('lakana-ab-1' || chr(31) || 'gold.churn_model' || chr(31) || 'retention_jan' || chr(31) || CAST(customer_id AS VARCHAR)), 1, 16))::UBIGINT % 10000 AS bucket FROM gold.churn_offer_scores WHERE act ORDER BY customer_id LIMIT 5"
+```
+
+<!-- output: model-registry#ab-sql -->
+```text
+┏━━━━━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━┓
+┃ customer_id ┃ ab_group   ┃ bucket ┃
+┡━━━━━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━┩
+│ C-0001      │ champion   │ 2206   │
+│ C-0002      │ challenger │ 86     │
+│ C-0003      │ champion   │ 3980   │
+│ C-0004      │ champion   │ 6872   │
+│ C-0005      │ champion   │ 9023   │
+└─────────────┴────────────┴────────┘
+5 rows
+```
+
+**End the test** by removing it from `lakana.yaml`, and deploy. The rows and the test's history
+stay; the next runs act on the champion for everyone, with no group:
+
+<!-- source: docs/examples/model-registry/run.sh#ab-end -->
+```bash
+git commit -qam "End A/B test retention_jan"
+lakana deploy --env dev
+lakana model ab-test list gold.churn_model --env dev --status ended
+```
+
+<!-- output: model-registry#ab-end -->
+```text
+Queued deploy e5346e8b-8718-49cc-b949-e6b73c06020e
+Deployed churn in dev at e2c0be2c17beffb6cb36199774024c4ff7b4f18b
+No changes.
+Checks:
+  gold.churn_holdout: key_not_null (generated), key_unique (generated)
+  gold.churn_spine: key_not_null (generated), key_unique (generated)
+  gold.customer_features: key_not_null (generated), key_unique (generated)
+  gold.fact_churn_outcome: key_not_null (generated), key_unique (generated)
+  gold.offer_customers: key_not_null (generated), key_unique (generated)
+  silver.customers: key_not_null (generated), key_unique (generated)
+  silver.subscription_events: key_not_null (generated), key_unique (generated)
+A/B tests:
+  A/B test `retention_jan` of `gold.churn_model` ends: challenger 10%; about 10% of entities move from challenger back to the act pointer.
+Hint: run 'lakana run --env dev' to run what you just deployed.
+┏━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━┓
+┃ name          ┃ status ┃ arms           ┃ started_at           ┃ ended_at             ┃
+┡━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━┩
+│ retention_jan │ ended  │ challenger 10% │ 2026-12-11T19:56:26Z │ 2026-12-11T19:56:54Z │
+└───────────────┴────────┴────────────────┴──────────────────────┴──────────────────────┘
+Not shown: started_by, started_commit. Use --output json to see them.
+```
+
+Deploying the test again under the same name resumes it with the same groups. Every rule of a
+test, what the deploy refuses and what `compare_groups` returns: [A/B
+tests](../reference/models.md#ab-tests).
 
 ## What to know next
 
