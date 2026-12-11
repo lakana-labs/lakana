@@ -522,12 +522,19 @@ per page, not in every route's table. The Python SDK
 reference, `reference/sdk/`, is generated from the docstrings of the `lakana` package: `index.md`
 lists every name of `lakana.__all__` and every resource the client's constructor sets,
 `client.md` is the client, `errors.md` the exported errors, one page per module of the exported
-functions (`assets.md`) and one per module of `lakana/resources` the client uses
-(`reference/sdk/ci-trust-rules.md` for `ci_trust_rules.py`). A method's text there is its
-numpydoc docstring (summary, body, `Parameters`, `Returns`/`Yields`, `Raises`), so write it for a
-user; `scripts/tests/test_generate_reference_sdk.py` fails on a private `lakana._` name, a
-private name in a signature, a parameter without a description, or an error that `lakana` does
-not export. `data-classes.md` documents every public class of the SDK that a signature, a
+functions (`assets.md`), one per documented module (`DOCUMENTED_MODULES` in
+`scripts/reference/sdk.py`: `ml.md`, and `ingest.md` for `lakana.ingest.connections`, `files`,
+`rest` and `sql`, with the functions and classes each lists in `__all__`; a name the package
+exports too gets an "Also" line under the export, and a listed name that is neither a function
+nor a class that is no error fails the generator) and one per module of `lakana/resources` the
+client uses (`reference/sdk/ci-trust-rules.md` for `ci_trust_rules.py`). A method's text there is
+its numpydoc docstring (summary, body, `Parameters`, `Returns`/`Yields`, `Raises`), so write it for
+a user; `scripts/tests/test_generate_reference_sdk.py` fails on a private `lakana._` name, a
+private name in a signature, a parameter without a description, an error that neither `lakana`
+nor `lakana.ingest` exports (a bare `UsageError` in an ingest helper's `Raises` is written
+`lakana.ingest.UsageError`), or any bare private-looking name (`_x`) on a page, except
+`files.SOURCE_MODIFIED` (`_source_modified`, the column `files.read` adds) on `ingest.md`.
+`data-classes.md` documents every public class of the SDK that a signature, a
 client attribute (`client.ci_token`, on `client.md`) or, in turn, a field of one names and that has
 no page of its own (`QueryRun`, `Table`, ...), and every exported class but the client and the
 errors (`SavedQuery`): the name it is imported by where it has a public one (`lakana.X`,

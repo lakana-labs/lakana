@@ -145,6 +145,16 @@ A connection the asset declares, as the running task may use it.
 | `relay_address` | `str | None` | ``lakana-relay:&lt;port&gt;``, which a database client of the task connects to instead of the host (``postgresql``, ``mariadb`` and ``tcp``). `None` when the task does not run isolated; connect directly to `address` then. |
 | `root_path` | `str | None` | The directory or file a ``directory`` or ``sqlite-file`` connection reads, under either runner; `None` for the other kinds. |
 
+## `lakana.ingest.connections.Endpoint`
+
+One host and port the connection reaches.
+
+| Field | Type | Description |
+|---|---|---|
+| `host` | `str` | The host, lower case. |
+| `port` | `int` | The port. |
+| `role` | `str` | ``service`` (the data) or ``token`` (where an OAuth2 token is fetched). |
+
 ## `lakana.ingest.connections.MaskedMapping`
 
 A secret's values, readable by key, shown as ``***`` by `repr` and `str`.

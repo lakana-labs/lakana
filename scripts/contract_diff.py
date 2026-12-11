@@ -24,7 +24,8 @@ may stop working or do something else:
   allowed, a JSON type removed, a new or tighter bound or pattern, a setting of another type;
 - a setting no longer read by a component, or under an old name it was read by;
 - an exit code that no longer means an error it meant;
-- a changed kind (a method that became a property) or base class of an error.
+- a changed kind (a method that became a property) or base class of an error, or an alias
+  (``lakana.ml.log_metrics``) that names another export.
 
 Everything else that changes a snapshot is **additive**: a new name, an optional parameter or
 option, a new spelling or allowed value, a wider type or bound, an option that can now be
@@ -452,6 +453,8 @@ class _Diff:
         for name in ("kind", "base"):
             if base.get(name) != head.get(name):
                 self.add(True, key, f"{name} {base.get(name)} is now {head.get(name)}")
+        if base.get("kind") == head.get("kind") and base.get("of") != head.get("of"):
+            self.add(True, key, f"of {base.get('of')} is now {head.get('of')}")
         marker, now = base.get("deprecated"), head.get("deprecated")
         if now is not None and marker is None:
             self.add(
