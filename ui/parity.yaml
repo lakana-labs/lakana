@@ -500,6 +500,10 @@
   { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}":
   { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}/profile":
+  { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/drift":
+  { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers":
   { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers/{pointer}":

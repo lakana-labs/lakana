@@ -15303,6 +15303,425 @@
         }
       }
     },
+    "/api/v1/environments/{env}/namespaces/{path}/models/{name}/drift": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "List a model's drift results, newest first",
+        "description": "Each scoring run judges every version it scored: each feature of a scoring set against the version's training data (kind `feature`), and each prediction column a scoring asset's `drift:` names against the version's first run or its previous one (kind `prediction`), per segment of `by:`. A result links the version, the run and the snapshots it judged; a fired one carries its alert. Whoever may read the model sees every result with its values, since a value a policy restricted for the training or scoring read was never stored; a table the caller may not read is not named. A task token sees no run identifiers and no alert.\n\nNeeds `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists, 404 when the caller may read the name and no model has it, and 422 for `days` outside 1 to the kept period (`drift_days_out_of_range`), a `limit` outside 1 to 1,000 or a cursor this list did not issue.",
+        "operationId": "list_model_drift_api_v1_environments__env__namespaces__path__models__name__drift_get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "Dot-joined namespace path."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "Model name."
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            },
+            "description": "Only this version's results."
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "feature",
+                    "prediction"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            },
+            "description": "Only `feature` or only `prediction` results."
+          },
+          {
+            "name": "column",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Column"
+            },
+            "description": "Only this feature or prediction column."
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "ok",
+                    "fired",
+                    "no_history",
+                    "no_metrics"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            },
+            "description": "Only results in this state."
+          },
+          {
+            "name": "run_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run Id"
+            },
+            "description": "Only this scoring run's results."
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Days"
+            },
+            "description": "How far back, from 1 to `LAKANA_HEALTH__RETENTION_DAYS` (90 by default); 30 (or that period, if shorter) when absent."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Most results returned (1 to 1,000)."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            },
+            "description": "The `next_cursor` of the previous page; send the same filters."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "This page of results and the cursor of the next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelDriftPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}/profile": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Show a model version's training profile: what its features held when it was trained",
+        "description": "The worker profiles each training set right after the training run, at the snapshots the run read, as the run's principal; the profile is frozen with the version, so it outlives those snapshots, and every scoring run's features are judged against it. Whoever may read the model sees it whole: a feature from a table a row filter or column mask restricted for the training read is profiled as counts only (`counts_only`), with no value. A version trained before profiles were kept answers `state: none`.\n\n`version` is a positive number or `current` (the highest live model version). Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or version exists, 404 when the caller may read the name and the model or version is absent, and 422 for a version that is not a bounded positive number or `current`.",
+        "operationId": "get_model_version_profile_api_v1_environments__env__namespaces__path__models__name__versions__version__profile_get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "Dot-joined namespace path."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "Model name."
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Version"
+            },
+            "description": "A positive number, or ``current``."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The profile, one entry per profiled training set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelProfileOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/environments/{env}/models": {
       "get": {
         "tags": [
@@ -44426,6 +44845,296 @@
         "title": "ModelCommitIn",
         "description": "Body of a model task's commit: the upload's training record and its sources."
       },
+      "ModelDriftOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "The result's id."
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "The model version judged."
+          },
+          "pointer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pointer",
+            "description": "The pointer the run scored the version through (``champion``), when it recorded one."
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id",
+            "description": "The scoring run; `null` for a task token."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "feature",
+              "prediction"
+            ],
+            "title": "Kind",
+            "description": "``feature`` or ``prediction``; an open list."
+          },
+          "column": {
+            "type": "string",
+            "title": "Column",
+            "description": "The feature or the prediction column."
+          },
+          "segment": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segment",
+            "description": "The segment's values of a prediction column split by ``by:`` (``{\"horizon\": 3}``); `null` without ``by:``."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "fired",
+              "no_history",
+              "no_metrics"
+            ],
+            "title": "State",
+            "description": "``ok``, ``fired``, ``no_history`` (a version's first run) or ``no_metrics`` (with ``observed.reason``); an open list."
+          },
+          "measure": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "psi",
+                  "null_rate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measure",
+            "description": "The measure that fired, else the one judged: ``psi`` or ``null_rate``; `null` when nothing was judged. An open list."
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "error",
+                      "no_training_profile",
+                      "not_finite",
+                      "not_read",
+                      "retyped",
+                      "too_few_rows",
+                      "too_many_segments",
+                      "unreadable"
+                    ],
+                    "description": "Why the result holds no values, with state no_metrics; an open list: keep a value you do not know."
+                  }
+                },
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed",
+            "description": "The new values: the measure, the PSI, the null rate, the counts and, when the values were judged, the median and the 10th and 90th percentile, or the most common value and its share. With state ``no_metrics``, ``reason`` says why (an open list)."
+          },
+          "band": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Band",
+            "description": "The usual values and the thresholds, with ``reference`` (``training``, ``first_run`` or ``previous``); `null` when nothing was compared."
+          },
+          "alert": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert",
+            "description": "For a fired result: the new value, the usual value, the measure, where and the next step; `null` otherwise, and for a task token."
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table",
+            "description": "The table the scoring asset writes; `null` when it writes none or you may not read it."
+          },
+          "scoring_set": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scoring Set",
+            "description": "The scoring set's parameter of a ``feature`` result; `null` for a ``prediction`` one."
+          },
+          "snapshots": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Snapshots",
+            "description": "The snapshot of each table the scoring read or the prediction write used, of the tables you may read."
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Observed At",
+            "description": "When it was judged."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "pointer",
+          "run_id",
+          "kind",
+          "column",
+          "segment",
+          "state",
+          "measure",
+          "observed",
+          "band",
+          "alert",
+          "table",
+          "scoring_set",
+          "snapshots",
+          "observed_at"
+        ],
+        "title": "ModelDriftOut",
+        "description": "How one column of a model version's scoring run compared with what it is judged against.\n\nA ``feature`` result compares a feature of a scoring set with the version's training data; a ``prediction`` result compares a prediction column of a scoring asset that declares `drift:` with the version's first run (or its previous one, ``reference: previous``), per segment of ``by:``."
+      },
+      "ModelDriftPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModelDriftOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "The results on this page."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass back as `?cursor=` to fetch the next page; `None` on the last page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ModelDriftPage",
+        "description": "One page of a model's drift results, newest first."
+      },
+      "ModelDriftSummaryOut": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "fired",
+              "no_history",
+              "no_metrics"
+            ],
+            "title": "State",
+            "description": "The state of the run's results that most needs a look: ``fired``, ``no_metrics``, ``no_history`` or ``ok``; an open list."
+          },
+          "fired": {
+            "type": "integer",
+            "title": "Fired",
+            "description": "How many of its columns fired (a column fired in several segments counts once)."
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Checked At",
+            "description": "When its newest result was judged."
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id",
+            "description": "The scoring run; `null` for a task token."
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "fired",
+          "checked_at",
+          "run_id"
+        ],
+        "title": "ModelDriftSummaryOut",
+        "description": "How a model version's newest scoring run compared, in one line."
+      },
       "ModelFeatureOut": {
         "properties": {
           "name": {
@@ -44907,6 +45616,56 @@
         "title": "ModelPointerPage",
         "description": "One page of the pointers of a model, by name."
       },
+      "ModelProfileOut": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "The version."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "due",
+              "failed",
+              "none"
+            ],
+            "title": "State",
+            "description": "``ready`` once a training set is profiled and none is still due, ``due`` while one is, ``failed`` when every one failed, ``none`` for a version trained before profiles were kept; an open list."
+          },
+          "profiled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profiled At",
+            "description": "When the newest training set was profiled; `null` before."
+          },
+          "training_sets": {
+            "items": {
+              "$ref": "#/components/schemas/ModelTrainingProfileOut"
+            },
+            "type": "array",
+            "title": "Training Sets",
+            "description": "The profiled training sets, by parameter."
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "state",
+          "profiled_at",
+          "training_sets"
+        ],
+        "title": "ModelProfileOut",
+        "description": "A model version's training profile: what its features held when it was trained.\n\nFrozen when the version is stored, so it outlives the snapshots it was read at; every scoring run's features are judged against it."
+      },
       "ModelReferenceOut": {
         "properties": {
           "id": {
@@ -44963,6 +45722,56 @@
         ],
         "title": "ModelReferenceOut",
         "description": "One reference a table's header declares, as `ModelReferenceView` holds it."
+      },
+      "ModelTrainingProfileOut": {
+        "properties": {
+          "parameter": {
+            "type": "string",
+            "title": "Parameter",
+            "description": "The training set's parameter."
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows",
+            "description": "The rows profiled; `null` when the stored profile cannot be read."
+          },
+          "sampled": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampled",
+            "description": "The rows the values come from (at most 1,000,000); `null` when every row was read."
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/ColumnProfileOut"
+            },
+            "type": "array",
+            "title": "Columns",
+            "description": "The features; a feature from a table a policy restricted for the training read is ``counts_only``: its rows and nulls, no value."
+          }
+        },
+        "type": "object",
+        "required": [
+          "parameter",
+          "rows",
+          "sampled",
+          "columns"
+        ],
+        "title": "ModelTrainingProfileOut",
+        "description": "The profile of one training set of a model version."
       },
       "ModelTrainingSetOut": {
         "properties": {
@@ -45314,6 +46123,17 @@
             "type": "array",
             "title": "Pointers",
             "description": "The pointers that name this version now, by name; empty when none does."
+          },
+          "drift": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelDriftSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the version's newest scoring run compared with its training data and its earlier runs; `null` before it was scored, and in a commit's answer."
           }
         },
         "type": "object",

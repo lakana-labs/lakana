@@ -76,6 +76,7 @@ Answer fields: `ModelVersionOut`
 | `metrics` | mapping of text to number | no | Its metrics. |
 | `tracked` | true or false or null | no | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``: `true` once written; `false` while the model commit has not written them (a repeated commit of the version's upload writes what is missing); `null` only for a version a development build stored before this was added, whose rows are never written. |
 | `pointers` | list of text | no | The pointers that name this version now, by name; empty when none does. |
+| `drift` | `ModelDriftSummaryOut` or null | no | How the version's newest scoring run compared with its training data and its earlier runs; `null` before it was scored, and in a commit's answer. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}`
 
@@ -209,6 +210,7 @@ Answer fields: `ModelVersionOut`
 | `metrics` | mapping of text to number | no | Its metrics. |
 | `tracked` | true or false or null | no | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``: `true` once written; `false` while the model commit has not written them (a repeated commit of the version's upload writes what is missing); `null` only for a version a development build stored before this was added, whose rows are never written. |
 | `pointers` | list of text | no | The pointers that name this version now, by name; empty when none does. |
+| `drift` | `ModelDriftSummaryOut` or null | no | How the version's newest scoring run compared with its training data and its earlier runs; `null` before it was scored, and in a commit's answer. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers`
 
@@ -316,6 +318,85 @@ Answer fields: `ModelPointerMovePage`
 |---|---|---|---|
 | `items` | list of `ModelPointerMoveOut` | yes | The moves on this page. |
 | `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `None` on the last page. |
+
+## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/drift`
+
+List a model's drift results, newest first
+
+Each scoring run judges every version it scored: each feature of a scoring set against the version's training data (kind `feature`), and each prediction column a scoring asset's `drift:` names against the version's first run or its previous one (kind `prediction`), per segment of `by:`. A result links the version, the run and the snapshots it judged; a fired one carries its alert. Whoever may read the model sees every result with its values, since a value a policy restricted for the training or scoring read was never stored; a table the caller may not read is not named. A task token sees no run identifiers and no alert.
+
+Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists, 404 when the caller may read the name and no model has it, and 422 for `days` outside 1 to the kept period (`drift_days_out_of_range`), a `limit` outside 1 to 1,000 or a cursor this list did not issue.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+| `path` | path | yes | text | Dot-joined namespace path. |
+| `name` | path | yes | text | Model name. |
+| `version` | query | no | whole number or null | Only this version's results. |
+| `kind` | query | no | one of `feature`, `prediction` or null | Only `feature` or only `prediction` results. |
+| `column` | query | no | text or null | Only this feature or prediction column. |
+| `state` | query | no | one of `ok`, `fired`, `no_history`, `no_metrics` or null | Only results in this state. |
+| `run_id` | query | no | text (uuid) or null | Only this scoring run's results. |
+| `days` | query | no | whole number or null | How far back, from 1 to `LAKANA_HEALTH__RETENTION_DAYS` (90 by default); 30 (or that period, if shorter) when absent. |
+| `limit` | query | no | whole number | Most results returned (1 to 1,000). |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page; send the same filters. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | This page of results and the cursor of the next. | `ModelDriftPage` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+
+Answer fields: `ModelDriftPage`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `ModelDriftOut` | yes | The results on this page. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `None` on the last page. |
+
+## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}/profile`
+
+Show a model version's training profile: what its features held when it was trained
+
+The worker profiles each training set right after the training run, at the snapshots the run read, as the run's principal; the profile is frozen with the version, so it outlives those snapshots, and every scoring run's features are judged against it. Whoever may read the model sees it whole: a feature from a table a row filter or column mask restricted for the training read is profiled as counts only (`counts_only`), with no value. A version trained before profiles were kept answers `state: none`.
+
+`version` is a positive number or `current` (the highest live model version). Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or version exists, 404 when the caller may read the name and the model or version is absent, and 422 for a version that is not a bounded positive number or `current`.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+| `path` | path | yes | text | Dot-joined namespace path. |
+| `name` | path | yes | text | Model name. |
+| `version` | path | yes | text | A positive number, or ``current``. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | The profile, one entry per profiled training set. | `ModelProfileOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+
+Answer fields: `ModelProfileOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `version` | whole number | yes | The version. |
+| `state` | one of `ready`, `due`, `failed`, `none` | yes | ``ready`` once a training set is profiled and none is still due, ``due`` while one is, ``failed`` when every one failed, ``none`` for a version trained before profiles were kept; an open list. |
+| `profiled_at` | text (date-time) or null | yes | When the newest training set was profiled; `null` before. |
+| `training_sets` | list of `ModelTrainingProfileOut` | yes | The profiled training sets, by parameter. |
 
 ## `GET /api/v1/environments/{env}/models`
 
