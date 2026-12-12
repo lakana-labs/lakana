@@ -11,6 +11,7 @@ import pytest
 from core_test_helpers import ensure_table, stored_model_version
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from test_ml_pointers import _run
 from test_projects_deploys import (
     _claimed,
     _feature,
@@ -22,8 +23,9 @@ from test_projects_deploys import (
     env,
 )
 
-from lakana_core.auth import AllowAllAuthorization, PrincipalRef
+from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef, SecurableKind
 from lakana_core.grants.authorization import GrantAuthorization
+from lakana_core.grants.service import GrantService
 from lakana_core.models import (
     DeployKind,
     DeployRun,
@@ -1125,7 +1127,10 @@ def test_a_standing_test_without_split_warns(
     asset = dataclasses.replace(_scorer(selector=_CHAMPION), predictions=PredictionsDecl())
     assert _selector_issues(session, reader, asset, frozenset({"gold.m"})) == ([], [])
     _stand(session, "gold.m", "retention_jan")
-    warned = {"warning": _NOT_JOINED.format(test="retention_jan"), "tables": ["gold.m"]}
+    warned = {
+        "warning": _NOT_JOINED.format(test="retention_jan"),
+        "tables": ["gold.m", "gold.scores"],
+    }
     assert _selector_issues(session, reader, asset, frozenset({"gold.m"})) == ([], [warned])
     # A test this deploy's own lakana.yaml declares is the one that will stand.
     service = DeployService(session, GrantAuthorization(session))
@@ -1133,7 +1138,9 @@ def test_a_standing_test_without_split_warns(
     _, warnings = service.selector_issues(
         reader, "dev", uuid.uuid4(), [asset], frozenset({"gold.m"}), ab_tests=configured
     )
-    assert warnings == [{"warning": _NOT_JOINED.format(test="spring"), "tables": ["gold.m"]}]
+    assert warnings == [
+        {"warning": _NOT_JOINED.format(test="spring"), "tables": ["gold.m", "gold.scores"]}
+    ]
     # Two assets that do not take part get a line each, naming the asset (#1073).
     other = dataclasses.replace(asset, table="gold.holdout", path="assets/gold/holdout.py")
     _, both = DeployService(session, GrantAuthorization(session)).selector_issues(
@@ -1153,3 +1160,34 @@ def test_a_standing_test_without_split_warns(
     assert _selector_issues(session, reader, splitting, frozenset({"gold.m"})) == ([], [])
     # A pin or the latest version acts on no pointer: no warning about the test.
     assert _selector_issues(session, reader, _scorer(pin=1), frozenset({"gold.m"})) == ([], [])
+
+
+def test_the_not_joined_warning_is_shown_only_to_readers_of_the_model_and_the_asset(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """It names the asset, so a reader of the model alone is shown no line (#1073, real grants)."""
+    stored_model_version(session, "dev", "gold.m", 1)
+    _point(session, "gold.m", "champion", 1)
+    _point(session, "gold.m", "challenger", 1)
+    _stand(session, "gold.m", "retention_jan")
+    asset = dataclasses.replace(_scorer(selector=_CHAMPION), predictions=PredictionsDecl())
+    service = DeployService(session, GrantAuthorization(session))
+    _, warnings = service.selector_issues(
+        principal, "dev", uuid.uuid4(), [asset], frozenset({"gold.m"})
+    )
+    run = _run(session, principal, _repo(session), "a" * 40, DeployKind.DEPLOY)
+    run.warnings_json = warnings
+    session.commit()
+    ensure_table(session, "dev", "gold", "scores")
+    reader = _read_environment_only(session, principal, "gold.m")
+    assert service.get(reader, "dev", run.id).warnings == []
+    GrantService(session, AllowAllAuthorization()).grant(
+        principal,
+        principal="reader",
+        action=Action.READ_TABLE,
+        kind=SecurableKind.TABLE,
+        environment="dev",
+        namespace="gold",
+        table="scores",
+    )
+    assert service.get(reader, "dev", run.id).warnings == [_NOT_JOINED.format(test="retention_jan")]

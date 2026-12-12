@@ -629,7 +629,8 @@ def selector_issues(
         names a champion (`LATEST_WITH_CHAMPION`) and per model input that acts on a pointer of
         a model with a standing A/B test without ``split=`` (`AB_TEST_NOT_JOINED`), stored as
         ``{"warning", "tables": [model]}`` so a reader who may not read the model never sees
-        it.
+        it; `AB_TEST_NOT_JOINED`, which names the asset too, as ``[model, asset]``, so it is
+        shown only to a reader of both (and to the deployer).
     """
     issues: list[ProjectIssue] = []
     warnings: list[dict[str, object]] = []
@@ -683,6 +684,7 @@ def selector_issues(
                     environment=environment,
                     test=test,
                 )
-                warnings.append({"warning": text, "tables": [name]})
+                # It names the asset too: a reader of the model alone is not shown it.
+                warnings.append({"warning": text, "tables": [name, asset.table]})
         issues.extend(ProjectIssue(asset.path, line, message) for message in problems)
     return issues, warnings
