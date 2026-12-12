@@ -266,22 +266,21 @@ _TRAINING_SET_REFUSED_HINT = (
     "table it may not read (lakana grant create), or remove that table from the training set."
 )
 """What to do when a training set's read was refused: the refusal does not say which table."""
-_INPUT_REFUSED_HINT = INPUT_REFUSED_HINT
-"""What to do when the read of a table input was refused."""
 _RUN_REFUSED_HINTS = {
     "The submitting principal no longer exists.": (
         " The run's principal no longer exists: ask an administrator of the environment to "
         "bind another run principal (lakana deployments set-run-as)."
     ),
     "Principal is no longer active.": (
-        " The run's principal is deactivated: ask an administrator of the environment to "
-        "activate it again, or to bind another run principal (lakana deployments set-run-as)."
+        " The run's principal is deactivated, which cannot be undone: ask an administrator of "
+        "the environment to bind another run principal (lakana deployments set-run-as)."
     ),
     "Task token no longer valid.": (
         " The run's task token stopped being valid before the read ran (it was revoked or "
         "expired, or the run's principal was deactivated): run the task again, and if it is "
         "refused the same way, ask an administrator of the environment whether the run's "
-        "principal is still active."
+        "principal is still active; if it is not, ask them to bind another run principal "
+        "(lakana deployments set-run-as)."
     ),
 }
 """What to do when the worker refused the whole read for its principal or its token.
@@ -2317,7 +2316,7 @@ def _raise_input_error(
         hint = _TRAINING_SET_HINT
     if cause == "permission_denied" or isinstance(exc, PermissionDenied):
         hint = _RUN_REFUSED_HINTS.get(reason) or (
-            _TRAINING_SET_REFUSED_HINT if training_set else _INPUT_REFUSED_HINT.format(table=what)
+            _TRAINING_SET_REFUSED_HINT if training_set else INPUT_REFUSED_HINT.format(table=what)
         )
     raise InputError(f"reading input {parameter!r} ({what}) failed: {reason}{hint}") from exc
 

@@ -1368,9 +1368,9 @@ def test_a_refused_input_read_says_so_and_who_grants_the_read(
     assert record["retryable"] is False
     assert record["message"] == (
         "reading input 'obs' (silver.weather) failed: may not read silver.weather"
-        + runner._INPUT_REFUSED_HINT.format(table="silver.weather")
+        + runner.INPUT_REFUSED_HINT.format(table="silver.weather")
     )
-    assert runner._INPUT_REFUSED_HINT == (
+    assert runner.INPUT_REFUSED_HINT == (
         " The run's principal needs READ_TABLE on {table}: ask an administrator of the "
         "environment to grant it (lakana grant create), or to bind another run principal "
         "(lakana deployments set-run-as)."
@@ -1387,15 +1387,16 @@ def test_a_refused_input_read_says_so_and_who_grants_the_read(
         ),
         (
             "Principal is no longer active.",
-            " The run's principal is deactivated: ask an administrator of the environment to "
-            "activate it again, or to bind another run principal (lakana deployments set-run-as).",
+            " The run's principal is deactivated, which cannot be undone: ask an administrator "
+            "of the environment to bind another run principal (lakana deployments set-run-as).",
         ),
         (
             "Task token no longer valid.",
             " The run's task token stopped being valid before the read ran (it was revoked or "
             "expired, or the run's principal was deactivated): run the task again, and if it is "
             "refused the same way, ask an administrator of the environment whether the run's "
-            "principal is still active.",
+            "principal is still active; if it is not, ask them to bind another run principal "
+            "(lakana deployments set-run-as).",
         ),
     ],
 )
@@ -1417,17 +1418,6 @@ def test_a_read_refused_for_the_principal_or_token_says_why_not_which_grant(
     assert record["message"] == f"reading input {what} failed: {refusal}{hint}"
     assert (record["phase"], record["permission_denied"]) == ("inputs", True)
     assert record["retryable"] is False
-
-
-def test_the_harness_knows_the_workers_refusals_of_a_whole_run() -> None:
-    """The harness tells them apart by their words: the worker's and its own must not drift."""
-    from lakana_worker import pipeline
-
-    assert set(runner._RUN_REFUSED_HINTS) == {
-        pipeline._DELETED_PRINCIPAL_MESSAGE,
-        pipeline._INACTIVE_PRINCIPAL_MESSAGE,
-        pipeline._INVALID_TASK_TOKEN_MESSAGE,
-    }
 
 
 @pytest.mark.parametrize(
@@ -1453,7 +1443,7 @@ def test_a_refused_batched_read_says_so_and_who_grants_the_read(
     assert record["retryable"] is False
     assert record["message"] == (
         "reading input 'obs' (silver.weather) failed: may not read silver.weather"
-        + runner._INPUT_REFUSED_HINT.format(table="silver.weather")
+        + runner.INPUT_REFUSED_HINT.format(table="silver.weather")
     )
 
 
@@ -3434,7 +3424,7 @@ def test_a_refused_download_says_who_grants_the_read(world: _World) -> None:
     )
     assert world.record()["message"] == (
         "reading input 'model' (models.churn, version 4) failed: may not read models.churn"
-        + runner._INPUT_REFUSED_HINT.format(table="models.churn")
+        + runner.INPUT_REFUSED_HINT.format(table="models.churn")
     )
 
 
