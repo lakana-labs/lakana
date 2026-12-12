@@ -64,6 +64,7 @@ def churn_model(train: pl.DataFrame) -> lakana.Model:
     model = make_pipeline(
         StandardScaler(),
         PolynomialFeatures(degree=DEGREE),
+        StandardScaler(),
         LogisticRegression(class_weight=CLASS_WEIGHT, max_iter=1000),
     )
     model.fit(fit.select(FEATURES).to_numpy(), fit["churned"].to_numpy())
@@ -74,8 +75,9 @@ def churn_model(train: pl.DataFrame) -> lakana.Model:
 ```
 
 `DEGREE` is recorded with the version's params, so a reader of the model sees how the two
-versions differ. `max_iter=1000` gives the regression enough steps to settle on the larger set of
-columns. Commit, deploy and train, as in the first part. The model is trained on its own, never in
+versions differ. The second `StandardScaler()` puts the new columns, whose values range much wider
+than the features', back on one scale, so the regression settles quickly and on the same answer
+every time; `max_iter=1000` leaves it room. Commit, deploy and train, as in the first part. The model is trained on its own, never in
 a run that scores with it:
 
 <!-- source: docs/examples/predict-churn/run.sh#challenger -->
@@ -244,7 +246,9 @@ lakana sql "SELECT model_version, model_pointer, act, count(*) AS customers FROM
 ## Compare the two
 
 The comparison table holds one row per version and metric, each computed on the same 200
-customers:
+customers. Its numbers differ from the metrics each version logged when it was trained (below):
+those come from the training run's own held-out rows, the customers ending in 0 on both 1 February
+and 1 March, 400 rows, while this table has only 1 March's 200:
 
 <!-- source: docs/examples/predict-churn/run.sh#comparison -->
 ```bash
@@ -259,11 +263,11 @@ lakana sql "SELECT metric, round(max(value) FILTER (WHERE model_pointer = 'champ
 │ accuracy      │ 0.635    │ 0.64       │
 │ auc           │ 0.662    │ 0.706      │
 │ brier         │ 0.233    │ 0.215      │
-│ f1            │ 0.497    │ 0.538      │
+│ f1            │ 0.497    │ 0.544      │
 │ log_loss      │ 0.661    │ 0.624      │
-│ positive_rate │ 0.42     │ 0.475      │
-│ precision     │ 0.429    │ 0.442      │
-│ recall        │ 0.59     │ 0.689      │
+│ positive_rate │ 0.42     │ 0.485      │
+│ precision     │ 0.429    │ 0.443      │
+│ recall        │ 0.59     │ 0.705      │
 └───────────────┴──────────┴────────────┘
 8 rows
 ```
@@ -282,14 +286,14 @@ lakana model compare gold.churn_model --env dev
 ┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ metric        ┃ version 1 (champion) ┃ version 2 (challenger) ┃
 ┡━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ accuracy      │ 0.6575               │ 0.655                  │
-│ auc           │ 0.676279             │ 0.714435               │
-│ brier         │ 0.229082             │ 0.211332               │
-│ f1            │ 0.519298             │ 0.546053               │
-│ log_loss      │ 0.653618             │ 0.615063               │
-│ positive_rate │ 0.405                │ 0.4525                 │
-│ precision     │ 0.45679              │ 0.458564               │
-│ recall        │ 0.601626             │ 0.674797               │
+│ accuracy      │ 0.6575               │ 0.6575                 │
+│ auc           │ 0.676279             │ 0.713789               │
+│ brier         │ 0.229082             │ 0.211634               │
+│ f1            │ 0.519298             │ 0.553746               │
+│ log_loss      │ 0.653618             │ 0.615694               │
+│ positive_rate │ 0.405                │ 0.46                   │
+│ precision     │ 0.45679              │ 0.461957               │
+│ recall        │ 0.601626             │ 0.691057               │
 └───────────────┴──────────────────────┴────────────────────────┘
 Outcome comparisons:
   gold.churn_comparison  metrics by model_version, model_pointer
@@ -302,8 +306,10 @@ words as for a model that does not exist.
 
 ## Promote it
 
-Lakana gives the comparison; the decision is yours. Here the challenger ranks churners better on
-every measure that does not depend on a cut-off. To promote version 2, change the pointer line in
+Lakana gives the comparison; the decision is yours. Here the challenger scores churners better on
+every measure that does not depend on a cut-off: it ranks them higher (`auc`), and its
+probabilities are closer to what happened (`brier` and `log_loss` are lower). Keep in mind that 200
+customers is a small sample for a gap of a few hundredths; with your own data, compare on more. To promote version 2, change the pointer line in
 `lakana.yaml` to `gold.churn_model: {champion: 2}`. Commit and deploy:
 
 <!-- source: docs/examples/predict-churn/run.sh#promote -->
@@ -381,8 +387,9 @@ Training set train: 4000 rows, every row read.
 
 After every scoring run, Lakana compares the features it scored with that profile. You need to
 set nothing for it. To see it raise an alert, change the data: suppose the shop's export starts
-sending amounts in cents, a hundred times the values the model learned from. Change the `amount`
-line of `assets/silver/orders.sql`, so that the file reads:
+sending amounts in cents, a hundred times the values the model learned from, without telling
+anyone. Change the `amount` line of `assets/silver/orders.sql`, so that the file reads (its
+description still says euros, as nobody updated it):
 
 <!-- source: docs/examples/predict-churn/drift/assets/silver/orders.sql -->
 ```sql
@@ -442,7 +449,7 @@ scoring asset and has `notify:` settings sends the same alert as a message, as `
 would once you give it some ([Drift](../reference/models.md#drift)).
 
 Put the data back. Revert the commit, deploy, and run the same assets again. The next scoring run
-finds the features as they were, and the version's drift is steady again:
+finds the features as they were, and the version's `drift` line says `ok` again:
 
 <!-- source: docs/examples/predict-churn/run.sh#restore -->
 ```bash
@@ -469,7 +476,11 @@ lakana run --env dev --select gold.churn_model
 ```
 
 On the holdout, versions 2 and 3 are close. Whether a retention offer to the customers each one
-picks keeps more of them is what the test answers. Name version 3 as the challenger again, and
+picks keeps more of them is what the test answers. **Acting** on a score means using it to decide
+something: in a real shop, a step after the scores reads `gold.churn_offer_scores WHERE act` and
+sends the offer to the customers with the highest scores, so each group's offers follow its own
+version. In this tutorial nothing sends an offer, so the scores cannot change what the customers
+do; the test still shows every step. Name version 3 as the challenger again, and
 put the test beside the pointers. Change the `models` section of the `dev` environment in
 `lakana.yaml`, so that it reads:
 
@@ -694,7 +705,9 @@ lakana sql "SELECT ab_group, model_pointer, act, count(*) AS customers FROM gold
 
 The result has a row per group: how many customers it compared, how many still wait for their
 outcome (`open`), the churn rate and, for the challenger, the difference from the champion with
-its 95 % interval:
+its 95 % interval. `state` is `ok` when a group has enough customers for an interval (`too_few`
+when it has fewer than 30, or fewer than 5 of either outcome); it says nothing about which version
+is better:
 
 <!-- source: docs/examples/predict-churn/run.sh#ab-result -->
 ```bash
@@ -732,14 +745,14 @@ lakana model compare gold.churn_model --env dev
 ┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ metric        ┃ version 2 (champion) ┃ version 3 (challenger) ┃
 ┡━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ accuracy      │ 0.655                │ 0.6525                 │
-│ auc           │ 0.714435             │ 0.716812               │
-│ brier         │ 0.211332             │ 0.211609               │
-│ f1            │ 0.546053             │ 0.582583               │
-│ log_loss      │ 0.615063             │ 0.612918               │
-│ positive_rate │ 0.4525               │ 0.525                  │
-│ precision     │ 0.458564             │ 0.461905               │
-│ recall        │ 0.674797             │ 0.788618               │
+│ accuracy      │ 0.6575               │ 0.6525                 │
+│ auc           │ 0.713789             │ 0.716841               │
+│ brier         │ 0.211634             │ 0.211339               │
+│ f1            │ 0.553746             │ 0.582583               │
+│ log_loss      │ 0.615694             │ 0.612252               │
+│ positive_rate │ 0.46                 │ 0.525                  │
+│ precision     │ 0.461957             │ 0.461905               │
+│ recall        │ 0.691057             │ 0.788618               │
 └───────────────┴──────────────────────┴────────────────────────┘
 Outcome comparisons:
   gold.churn_ab_result  groups by ab_group

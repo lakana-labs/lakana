@@ -776,6 +776,13 @@ assert {(r["column"], r["state"]) for r in page["items"]} == {
     ("revenue_90d", "ok"), ("orders_90d", "ok"), ("plan_price", "ok"),
 }, page
 ' "$out"
+# The version's summary follows its newest scoring run, the restored one: steady, as the page says.
+out=$(lakana --output json model version show gold.churn_model --env dev)
+python3 -c '
+import json, sys
+drift = json.loads(sys.argv[1])["drift"]
+assert (drift["state"], drift["run_id"], drift["fired"]) == ("ok", sys.argv[2], 0), drift
+' "$out" "$restored"
 
 # An A/B test. A new challenger, version 3, trained on its own as before: one degree more.
 sed -i 's/^DEGREE = 3$/DEGREE = 4/' assets/gold/churn_model.py
@@ -923,7 +930,15 @@ json_refusal() {
   test "$status" -eq 5 || { echo "model compare $1 exited $status, not 5: $text" >&2; return 1; }
   printf '%s' "$text"
 }
-test "$(json_refusal gold.churn_model)" = "$(json_refusal gold.nope_model)"
+real=$(json_refusal gold.churn_model)
+missing=$(json_refusal gold.nope_model)
+test -n "$real"
+python3 -c '
+import json, sys
+error = json.loads(sys.argv[1])
+assert "may not READ_TABLE" in json.dumps(error), error
+' "$real"
+test "$real" = "$missing" || { echo "the JSON refusals differ: $real / $missing" >&2; exit 1; }
 
 # Ending the test: remove it from lakana.yaml and deploy. The rows and the test's history stay.
 python3 - <<'PY'

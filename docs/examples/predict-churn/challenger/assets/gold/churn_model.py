@@ -28,6 +28,7 @@ def churn_model(train: pl.DataFrame) -> lakana.Model:
     model = make_pipeline(
         StandardScaler(),
         PolynomialFeatures(degree=DEGREE),
+        StandardScaler(),
         LogisticRegression(class_weight=CLASS_WEIGHT, max_iter=1000),
     )
     model.fit(fit.select(FEATURES).to_numpy(), fit["churned"].to_numpy())
