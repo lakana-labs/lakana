@@ -1,0 +1,104 @@
+/* The environment picker's rules, which the Queries, Jobs, Connections and Models screens share. */
+@import "../shell/environment.css";
+
+/* The Models list: eight columns, the table scrolling inside its own region when narrower. */
+.list-scroll.models-scroll .list {
+  min-width: 720px;
+}
+
+/* A filter of the toolbar: its label beside its button. */
+.models-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.models-filter label {
+  color: var(--color-text-muted);
+}
+
+/* A format and its warning side by side, on one line. */
+.models-format {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+/* The environments the list can be read for: links with room around them (target size). */
+.models-choose {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Where the model's files are kept: one line above the tabs. */
+.models-catalog {
+  margin: 0 0 var(--space-3);
+  color: var(--color-text-muted);
+}
+
+/* The links in the area's panels and lines (a version, a commit, a run, a test, a table, the
+   Catalog): the accent, underlined on hover in the accent's hover shade, as Jobs' facts. Unstyled
+   they are the browser's blue, which the dark theme's ground cannot carry (WCAG 1.4.3). They keep
+   the browser's underline: colour alone does not set them apart from the text around them (WCAG
+   1.4.1). A row's name and a button keep their own look. */
+.models-area .flat-panel a:not(.button, .row-name),
+.models-catalog a {
+  color: var(--color-accent);
+}
+
+.models-area .flat-panel a:not(.button, .row-name):hover,
+.models-catalog a:hover {
+  color: var(--color-accent-hover);
+}
+
+/* Pills, arms and a drift line: side by side on one baseline, wrapping when narrow. */
+.models-pills,
+.models-arms,
+.models-drift,
+.models-deleted,
+.models-runs-code {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+}
+
+.models-drift {
+  display: flex;
+  margin: 0;
+}
+
+.models-arm {
+  white-space: nowrap;
+}
+
+.models-runs-code {
+  margin-left: var(--space-3);
+}
+
+/* The newest sizes of a running test: one arm per line. */
+.models-sizes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Defined in is a term and its answer of its own; in the facts they join the list's grid. */
+.models-facts > .fact {
+  display: contents;
+}
+
+/* A pointer's history: wide enough for its six columns. */
+.models-history-dialog {
+  width: min(880px, 100%);
+}
+
+/* A date or a "Version 5" in a table: on one line, at every width. */
+.models-area .one-line {
+  white-space: nowrap;
+}

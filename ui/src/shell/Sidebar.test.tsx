@@ -20,10 +20,10 @@ describe("Sidebar", () => {
           .getAllByRole("link")
           .map((l) => l.textContent),
       ),
-    ).toEqual([["Home", "Catalog", "Queries", "Jobs", "Connections"], ["Settings"]]);
+    ).toEqual([["Home", "Catalog", "Queries", "Jobs", "Connections", "Models"], ["Settings"]]);
   });
 
-  it("leaves out the Catalog for a person with no access yet", async () => {
+  it("leaves out the Catalog and Models for a person with no access yet", async () => {
     renderShell("/", { access: areasFor(true), me: { admin: false, noAccessYet: true } });
     await screen.findByRole("heading", { level: 1, name: "Home" });
 
@@ -36,6 +36,7 @@ describe("Sidebar", () => {
       "Settings",
     ]);
     expect(screen.queryByRole("link", { name: "Catalog" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Models" })).not.toBeInTheDocument();
   });
 
   it("shows the mark beside the product name, without naming it twice", async () => {

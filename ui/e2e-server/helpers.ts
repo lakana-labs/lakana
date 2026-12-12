@@ -1883,3 +1883,137 @@ export async function deletePackageIndex(request: APIRequestContext, name: strin
   });
   await ensureOk(`DELETE ${path}`, response);
 }
+
+/** The sizes one arm of an A/B test had in one prediction table, as {@link recordModel} records them. */
+interface RecordedArmSize {
+  /** The dotted prediction table; it must exist. */
+  readonly table: string;
+  /** The arm's pointer. */
+  readonly arm: string;
+  /** The distinct entities the arm acted on. */
+  readonly entities: number;
+  /** The rows the arm acted on. */
+  readonly rows: number;
+}
+
+/** What {@link recordModel} records beside the versions. */
+export interface RecordedModel {
+  /** Where each pointer stands: the version by the pointer's name. */
+  readonly pointers?: Readonly<Record<string, number>>;
+  /** A running A/B test: its name, its arms' shares in basis points, and one run's sizes. */
+  readonly abTest?: {
+    readonly name: string;
+    readonly arms: Readonly<Record<string, number>>;
+    readonly sizes: readonly RecordedArmSize[];
+  };
+}
+
+/**
+ * Stores a model: uploads `versions` versions of the artifact through the API (as
+ * {@link uploadArtifact}), then records each as a trained model's version, the pointers where
+ * they stand and a running A/B test with the sizes of one scoring run. Only a training run, a
+ * deploy and a scoring run write those rows, and this suite has no worker and no git host, so
+ * they are written straight into the server's SQLite file, the columns those of
+ * `MlModelVersion`, `MlModelPointer` (`models/ml_model.py`), `MlAbTest` and `MlAbTestRun`; the
+ * API reads them back as it would a trained model's. Each table of the run's sizes is written
+ * by a task of its own, in one run.
+ *
+ * @param request - The request context.
+ * @param environment - The environment.
+ * @param model - The model's dotted name, such as `ml.churn`; its namespace must exist.
+ * @param versions - How many versions; at least one.
+ * @param recorded - The pointers and the test.
+ * @returns Resolves once the model is recorded.
+ */
+export async function recordModel(
+  request: APIRequestContext,
+  environment: string,
+  model: string,
+  versions: number,
+  recorded: RecordedModel = {},
+): Promise<void> {
+  for (let version = 1; version <= versions; version += 1) {
+    await uploadArtifact(request, environment, model, {
+      "model.skops": `weights of ${model}, version ${String(version)}`,
+    });
+  }
+  const id = (): string => randomUUID().replaceAll("-", "");
+  const database = serverDatabase();
+  try {
+    const artifact = tableId(database, environment, model);
+    const environmentId = (
+      database.prepare("SELECT id FROM environments WHERE name = ?").get(environment) as {
+        id: string;
+      }
+    ).id;
+    const now = sqliteTime(new Date());
+    for (let version = 1; version <= versions; version += 1) {
+      const stored = database
+        .prepare("SELECT id FROM artifact_versions WHERE artifact_id = ? AND version = ?")
+        .get(artifact, version) as { id: string };
+      database
+        .prepare(
+          `INSERT INTO ml_model_versions (id, artifact_version_id, artifact_id, version, format,
+             runs_code, library, library_version, model_class, features_json, training_json,
+             inputs_json, restricted_json, params_json, metrics_json, created_at, tracking_due)
+           VALUES (?, ?, ?, ?, 'skops', 0, 'scikit-learn', '1.7.2',
+             'sklearn.linear_model.LogisticRegression', '[]', '[]', '{}', '[]', '{}', ?, ?, 0)`,
+        )
+        .run(id(), stored.id, artifact, version, JSON.stringify({ auc: 0.8 + version / 100 }), now);
+    }
+    for (const [pointer, version] of Object.entries(recorded.pointers ?? {})) {
+      database
+        .prepare(
+          `INSERT INTO ml_model_pointers (id, environment_id, artifact_id, pointer, seq, version,
+             job_version_id, commit_sha, deployed_by, set_at)
+           VALUES (?, ?, ?, ?, 1, ?, ?, ?, NULL, ?)`,
+        )
+        .run(id(), environmentId, artifact, pointer, version, id(), "c".repeat(40), now);
+    }
+    const test = recorded.abTest;
+    if (test !== undefined) {
+      const testId = id();
+      database
+        .prepare(
+          `INSERT INTO ml_ab_tests (id, environment_id, artifact_id, name, seq, arms,
+             job_version_id, commit_sha, deployed_by, started_at)
+           VALUES (?, ?, ?, ?, 1, ?, ?, ?, NULL, ?)`,
+        )
+        .run(
+          testId,
+          environmentId,
+          artifact,
+          test.name,
+          JSON.stringify(test.arms),
+          id(),
+          "c".repeat(40),
+          now,
+        );
+      const run = id();
+      const tasks = new Map<string, string>();
+      for (const size of test.sizes) {
+        const task = tasks.get(size.table) ?? id();
+        tasks.set(size.table, task);
+        database
+          .prepare(
+            `INSERT INTO ml_ab_test_runs (id, ab_test_id, run_id, task_run_id, table_id, arm,
+               entities, rows, recorded_at, seq)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+          )
+          .run(
+            id(),
+            testId,
+            run,
+            task,
+            tableId(database, environment, size.table),
+            size.arm,
+            size.entities,
+            size.rows,
+            now,
+          );
+      }
+    }
+  } finally {
+    database.close();
+  }
+}

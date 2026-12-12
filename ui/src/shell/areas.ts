@@ -6,7 +6,7 @@
 
 /** The id of an area; its name and purpose are `areas.<id>.name` and `.purpose` in `en.json`. */
 export type AreaId =
-  "home" | "catalog" | "queries" | "jobs" | "connections" | "experiments" | "settings";
+  "home" | "catalog" | "queries" | "jobs" | "connections" | "models" | "settings";
 
 /** One area of the interface: a place in the sidebar with its own URL. */
 export interface Area {
@@ -20,7 +20,7 @@ export interface Area {
   readonly part: number | null;
   /** The command line that does the area's job until its screen comes; empty when none. */
   readonly cli: string;
-  /** Whether the area is in the interface at all (Experiments comes with M8). */
+  /** Whether the area is in the interface at all; an area planned but not built is not. */
   readonly shipped: boolean;
 }
 
@@ -32,6 +32,9 @@ export type ShippedArea = Area & { readonly part: number; readonly shipped: true
  * Catalog at the last choice), which a plain link to the same path does not.
  */
 export const AREA_NAVIGATION = { state: { restore: true } } as const;
+
+/** The areas that list what a person may read, hidden from a person who holds no grant at all. */
+const READ_AREAS: ReadonlySet<AreaId> = new Set(["catalog", "models"]);
 
 /** The areas a user may use. */
 export type AreaAccess = ReadonlySet<AreaId>;
@@ -65,12 +68,12 @@ export const AREAS: readonly Area[] = [
     shipped: true,
   },
   {
-    id: "experiments",
-    path: "/experiments",
+    id: "models",
+    path: "/models",
     group: "work",
-    part: null,
-    cli: "",
-    shipped: false,
+    part: 9,
+    cli: "lakana model list",
+    shipped: true,
   },
   {
     id: "settings",
@@ -100,14 +103,17 @@ export const ALL_SHIPPED: AreaAccess = new Set(SHIPPED_AREAS.map((area) => area.
 
 /**
  * The areas a person may use: every one, Settings included (each of its places has its own
- * rule), except the Catalog for a person who holds no grant at all.
+ * rule), except the Catalog and Models for a person who holds no grant at all: both list what the
+ * person may read, and such a person may read nothing.
  *
  * @param noAccessYet - Whether the person holds no grant at all.
  * @returns The areas.
  */
 export function areasFor(noAccessYet: boolean): AreaAccess {
   return new Set(
-    SHIPPED_AREAS.filter((area) => !(noAccessYet && area.id === "catalog")).map((area) => area.id),
+    SHIPPED_AREAS.filter((area) => !(noAccessYet && READ_AREAS.has(area.id))).map(
+      (area) => area.id,
+    ),
   );
 }
 
