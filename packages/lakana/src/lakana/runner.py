@@ -112,7 +112,6 @@ import signal
 import stat
 import sys
 import tempfile
-import threading
 import traceback
 import types
 import unicodedata
@@ -351,6 +350,12 @@ NULL_COLUMN = (
 )
 """Why a column of type ``null`` is refused where nothing gives it a type: a whole result or
 batch 0 (a later batch takes batch 0's type)."""
+NULL_COLUMN_ADDED = (
+    "column `{column}` of {where} holds only nulls and is not a column of batch 0; yield the "
+    "same columns from every batch: leave it out, or give batch 0 the column too"
+)
+"""Why a later batch's column of type ``null`` that batch 0 lacks is refused: no type would
+help, the batch's columns differ."""
 STOPPED = "the task was stopped (SIGTERM) before it finished"
 """The message of a run stopped with ``SIGTERM``: by the worker (a cancel or the timeout), whose
 own stop then decides the outcome, or by anyone else (an operator, a service manager), when this
@@ -2917,16 +2922,19 @@ def _typed(table: pa.Table, where: str, first: pa.Schema | None) -> pa.Table:
     Raises
     ------
     InvalidResult
-        For a column of type ``null`` where nothing gives its type (`NULL_COLUMN`): in a whole
-        result, in batch 0, or in a later batch that batch 0 lacks (the plain path names a
-        different set of columns before it gets here).
+        For a column of type ``null`` where nothing gives its type: in a whole result or batch
+        0 (`NULL_COLUMN`), or in a later batch when batch 0 lacks the column
+        (`NULL_COLUMN_ADDED`; the plain path names a different set of columns before it gets
+        here).
     """
     for index, column in enumerate(table.schema):
         if not pa.types.is_null(column.type):
             continue
-        if first is None or column.name not in first.names:
-            # Batch 0 sets the types; a later batch's column batch 0 lacks has no type to take.
+        if first is None:
             raise InvalidResult(NULL_COLUMN.format(column=shown(column.name), where=where))
+        if column.name not in first.names:
+            # Batch 0 sets the columns; a type would not make this one fit.
+            raise InvalidResult(NULL_COLUMN_ADDED.format(column=shown(column.name), where=where))
         typed = first.field(column.name).with_nullable(True)
         table = table.set_column(index, typed, table.column(index).cast(typed.type))
     return table
@@ -3195,6 +3203,7 @@ def _store_artifact(
     with _Phase("validate"):
         directory, entry = pin(result, output)
     with _Phase("upload"):
+        _raise_if_stopped()
         try:
             stored = upload_pinned(client, description, _one_each(description), directory, entry)
         except ManifestError as exc:
@@ -3492,6 +3501,7 @@ def _store_model(
         record = _model_record(description, saved, features, log, params, dict(logged.metrics))
         pinned, entry = pin(directory / saved.file, output)
     with _Phase("upload"):
+        _raise_if_stopped()
         try:
             stored = upload_pinned(
                 client, description, _one_each(description), pinned, entry, record=record
@@ -5057,7 +5067,8 @@ def main(stdin: TextIO | None = None, client_factory: Callable[..., Client] | No
         0 after a ``succeeded`` record, 1 after a failure (with a ``failed``
         record when it could be written), 2 when the description is unreadable.
     """
-    _STOP_ASKED.clear()  # one run per process; a test runs several
+    global _stop_asked
+    _stop_asked = False  # one run per process; a test runs several
     try:
         description = parse_description((stdin or sys.stdin).read())
     except ValueError as exc:
@@ -5163,8 +5174,9 @@ class TaskStopped(BaseException):
 def _stopped(signum: int, frame: object) -> None:
     """End the run at once, unless a commit or a withdrawal runs; ignore a second ``SIGTERM``.
 
-    The stop is remembered either way (`_STOP_ASKED`), so code that caught it, or a stop held
-    back during a commit, cannot carry the run on to another write.
+    The stop is remembered either way (`_stop_asked`), so code that caught it, or a stop held
+    back during a commit, cannot carry the run on to another write. It takes no lock: it runs
+    on the main thread between any two bytecodes, also where the main thread holds one.
 
     Parameters
     ----------
@@ -5178,16 +5190,18 @@ def _stopped(signum: int, frame: object) -> None:
     TaskStopped
         Unless a commit or a withdrawal runs (`_stop_held`).
     """
+    global _stop_asked
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    _STOP_ASKED.set()
-    if _STOP_HELD.is_set():
+    _stop_asked = True
+    if _stop_holding:
         return  # a commit or a withdrawal runs; it ends first (`_stop_held`)
     raise TaskStopped(STOPPED)
 
 
-_STOP_ASKED = threading.Event()
-"""Set once a ``SIGTERM`` arrived: code that caught `TaskStopped` cannot carry the run on to a
-write (`_raise_if_stopped`)."""
+_stop_asked = False
+"""True once a ``SIGTERM`` arrived: code that caught `TaskStopped` cannot carry the run on to a
+write (`_raise_if_stopped`). A plain flag, not a `threading.Event`: the handler must take no
+lock, and only the main thread, where Python runs it, reads or writes this."""
 
 
 def _raise_if_stopped() -> None:
@@ -5198,12 +5212,13 @@ def _raise_if_stopped() -> None:
     TaskStopped
         When a ``SIGTERM`` arrived.
     """
-    if _STOP_ASKED.is_set():
+    if _stop_asked:
         raise TaskStopped(STOPPED)
 
 
-_STOP_HELD = threading.Event()
-"""Set while a commit or a withdrawal runs: the handler then remembers a stop and returns."""
+_stop_holding = False
+"""True while a commit or a withdrawal runs: the handler then remembers a stop and returns. A
+plain flag, as `_stop_asked` is."""
 
 
 @contextlib.contextmanager
@@ -5212,7 +5227,7 @@ def _stop_held() -> Generator[None]:
 
     Once a commit began, its outcome is the run's: a stop meanwhile would withdraw an upload
     the server may be committing. A withdrawal runs to its end, and the failure that led to it
-    stays the run's. A stop held back is remembered (`_STOP_ASKED`), so nothing later writes.
+    stays the run's. A stop held back is remembered (`_stop_asked`), so nothing later writes.
     Python runs a signal's handler on the main thread whichever thread the signal reached, so
     the handler itself holds it back (`_stopped`).
 
@@ -5221,13 +5236,14 @@ def _stop_held() -> Generator[None]:
     None
         Nothing.
     """
-    held = _STOP_HELD.is_set()
-    _STOP_HELD.set()
+    global _stop_holding
+    held = _stop_holding
+    _stop_holding = True
     try:
         yield
     finally:
         if not held:
-            _STOP_HELD.clear()
+            _stop_holding = False
 
 
 def stop_on_sigterm() -> None:

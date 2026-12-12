@@ -8149,7 +8149,7 @@ def _stoppable() -> Generator[None]:
         yield
     finally:
         signal.signal(signal.SIGTERM, before)
-        runner._STOP_ASKED.clear()
+        runner._stop_asked = False
 
 
 def test_a_stop_is_retried_in_any_phase_and_names_no_cause() -> None:
@@ -8213,19 +8213,6 @@ def test_a_stop_during_the_withdrawal_keeps_the_real_error(world: _World) -> Non
     assert world.record()["message"] == "RuntimeError: model failed"
 
 
-def test_a_later_pointers_extra_column_without_values_is_named(world: _World) -> None:
-    """#945 review: not Arrow's raw "unsupported Arrow type: null"."""
-    body = (
-        "if model.pointer == 'challenger':\n"
-        "    yield rows.select('customer_id').with_columns(extra=pl.lit(None))\n"
-        "    return\n"
-        "yield rows.select('customer_id')"
-    )
-    overrides = _shadow_world(world, body, yields=True)
-    assert world.run(**overrides) == 1
-    assert world.record()["message"] == runner.NULL_COLUMN.format(column="extra", where="batch 1")
-
-
 def test_nulls_where_batch_0_declares_none_say_what_to_do() -> None:
     """#945 review: fill them or declare the column nullable, not the changed-schema remedy."""
     later = pa.table({"id": pa.array([None, 1], pa.int64())})
@@ -8236,3 +8223,139 @@ def test_nulls_where_batch_0_declares_none_say_what_to_do() -> None:
         "batch {number} has null values in column `{column}`, which batch 0 declares not null; "
         "fill them (for example with fill_null), or declare the column nullable in batch 0"
     )
+
+
+_STOP_ANYWHERE = """
+import io, signal, sys
+from lakana import runner
+
+runner.stop_on_sigterm()
+
+
+def holds_its_lock(frame):
+    me = frame.f_locals.get("self")
+    lock = getattr(getattr(me, "_cond", me), "_lock", None)
+    return lock is not None and hasattr(lock, "locked") and lock.locked()
+
+
+def stop_where_a_lock_is_held(frame, event, arg):
+    # What a SIGTERM handled there would do: a handler runs between any two bytecodes.
+    if event in ("call", "line") and holds_its_lock(frame):
+        runner._stopped(signal.SIGTERM, None)
+    return stop_where_a_lock_is_held
+
+
+def main():
+    runner.main(io.StringIO("not a description"))
+
+
+def hold():
+    with runner._stop_held():
+        pass
+
+
+for step in (main, hold, hold, main):
+    sys.settrace(stop_where_a_lock_is_held)  # a raising tracer is turned off
+    try:
+        step()
+    except runner.TaskStopped:
+        pass
+    sys.settrace(None)
+print("done")
+"""
+"""Stop the harness wherever its stop flags change: in `main`, and as a hold starts and ends."""
+
+
+def test_a_stop_while_the_stop_flags_change_never_hangs() -> None:
+    """#945 re-review: the handler runs between any two lines of the main thread.
+
+    It must take no lock the main thread may hold, or a SIGTERM there hangs the task until
+    SIGKILL (the handler ignores later SIGTERMs) and leaves no record.
+    """
+    done = subprocess.run(
+        [sys.executable, "-c", _STOP_ANYWHERE],
+        capture_output=True,
+        text=True,
+        timeout=30,  # a hang ignores SIGTERM; `run` ends it with SIGKILL
+        check=False,
+    )
+    assert done.stdout.strip().endswith("done"), done.stderr
+
+
+def test_each_run_starts_without_a_stop(world: _World) -> None:
+    """A stop of an earlier run in this process does not refuse the next one's write."""
+    runner._stop_asked = True
+    try:
+        assert world.run() == 0, world.record()
+    finally:
+        runner._stop_asked = False
+
+
+def test_a_later_pointers_column_batch_0_lacks_says_to_drop_or_add_it(world: _World) -> None:
+    """#945 re-review: giving it a type would only be refused as changed columns."""
+    body = (
+        "if model.pointer == 'challenger':\n"
+        "    yield rows.select('customer_id').with_columns(extra=pl.lit(None))\n"
+        "    return\n"
+        "yield rows.select('customer_id')"
+    )
+    overrides = _shadow_world(world, body, yields=True)
+    assert world.run(**overrides) == 1
+    assert world.record()["message"] == runner.NULL_COLUMN_ADDED.format(
+        column="extra", where="batch 1"
+    )
+    assert runner.NULL_COLUMN_ADDED == (
+        "column `{column}` of {where} holds only nulls and is not a column of batch 0; yield "
+        "the same columns from every batch: leave it out, or give batch 0 the column too"
+    )
+
+
+def test_a_later_yielded_pointers_nulls_say_what_to_do(world: _World) -> None:
+    """#945 re-review: the yielding pointer path words it as the whole-frame one does."""
+    body = (
+        "required = pa.schema([pa.field('n', pa.int64(), nullable=False)])\n"
+        "if model.pointer == 'champion':\n"
+        "    yield pa.table({'n': pa.array([1], pa.int64())}, schema=required)\n"
+        "    return\n"
+        "yield pa.table({'n': pa.array([None], pa.int64())})"
+    )
+    overrides = _shadow_world(world, body, yields=True)
+    assert world.run(**overrides) == 1
+    assert world.record()["message"] == runner.POINTER_NULLS.format(
+        other="challenger", first="champion", column="n"
+    )
+
+
+_CATCHES_THE_STOP = (
+    "    import os, signal\n"
+    "    try:\n"
+    "        os.kill(os.getpid(), signal.SIGTERM)\n"
+    "    except BaseException:\n"
+    "        pass\n"
+)
+"""The start of a function body that catches the stop and carries on."""
+
+
+def test_a_caught_stop_stores_no_artifact(world: _World) -> None:
+    """#945 re-review: an artifact's upload is a write too."""
+    source = _PRODUCER.replace(_PRODUCER_BODY, _CATCHES_THE_STOP + _PRODUCER_BODY)
+    world.client.queries.results[_SELECT] = _WEATHER
+    with _stoppable():
+        assert world.run(**_artifact_world(world, source)) == 1
+    assert world.client.artifacts.uploads == []
+    assert world.record()["message"] == runner.STOPPED
+
+
+def test_a_caught_stop_stores_no_model_version(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _model_world(
+        world,
+        monkeypatch,
+        "import os, signal\ntry:\n    os.kill(os.getpid(), signal.SIGTERM)\n"
+        "except BaseException:\n    pass\nreturn lakana.Model(Pipeline())",
+    )
+    with _stoppable():
+        assert world.run(**_v7()) == 1
+    assert world.client.models.records == []
+    assert world.record()["message"] == runner.STOPPED

@@ -441,8 +441,9 @@ run that fails, at any batch, writes nothing.
 - **Columns:** every batch has the columns of the first, in the same order and with the same
   types. A column whose values are all missing in a later batch (Polars gives it the type `Null`)
   takes the first batch's type. The first batch sets the types, so there such a column is
-  refused, as is one the first batch lacks: give it a type, for example
-  `pl.lit(None, dtype=pl.String)`. A column the first batch
+  refused: give it a type, for example `pl.lit(None, dtype=pl.String)`. A later batch's column
+  the first batch lacks is refused as other columns are: leave it out, or give the first batch
+  the column too. A column the first batch
   declares not null (a `pyarrow` schema with `nullable=False`) may not have nulls in a later
   batch.
 - **No batch at all:** an append to a table that exists writes nothing and succeeds, as an empty
