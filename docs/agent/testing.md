@@ -825,7 +825,7 @@ time there.
 
 The runner needs `git` and a free port, and takes at most `LAKANA_DOCS_EXAMPLE_BUDGET` seconds
 (default 120) per example; an example that needs longer holds a number of seconds in a file `budget` next to its
-`run.sh` (`train-and-predict` waits for a cron schedule and has 300), and the longer of the two applies. When an example fails, the runner prints the instance's log and then,
+`run.sh` (`train-and-predict` waits for a cron schedule and has 300; `predict-churn`, the ML tutorial, waits for one and then for a further minute, and has 600), and the longer of the two applies. When an example fails, the runner prints the instance's log and then,
 under the heading `logs of the runs that did not succeed`, the output of every run of that instance
 that did not succeed (`lakana --output json runs list`, then `lakana runs logs RUN_ID`, for the
 environment `dev`, which every example uses). That is where `uv`'s build output is: it is a task's
@@ -844,6 +844,18 @@ for the worker's first build. Run it locally the same way: build the wheel into 
 `~/.cache` (not `/tmp`, which is held in RAM), set the variable, and run the runner inside the
 memory scope. The runner's private `HOME` hides uv's cache and the Pythons uv downloaded; the
 example sets `UV_PYTHON` to the interpreter that runs it, and the worker builds with its own cache.
+The ML tutorial's example `predict-churn` (pages `tutorials/train-a-model.md` and, from its second
+part on, `tutorials/compare-test-and-watch-a-model.md`) is the machine-learning exit test: it
+builds feature tables from a gold fact and a history dimension, trains a model by hand, scores on a
+`* * * * *` schedule as a service account (polled for up to 150 s, as above), checks an analyst's
+refusals, and pauses the job, then waits 65 s to prove that a paused job starts nothing. Each
+check that proves an exit criterion of the ML spec carries a comment `# exit criterion N: ...`;
+`test_the_ml_tutorial_checks_every_exit_criterion` in `scripts/tests/test_docs_examples.py` fails
+when one is missing or a number is not in `EXIT_CRITERIA` (shrink that set only when the
+maintainer cuts a section). Its data is generated from `range` with fixed arithmetic and every
+float the page quotes is rounded in SQL, so the tied blocks hold from run to run; run it with
+`TZ=UTC` locally, as CI's runners are, so that the captured times match. `train-and-predict` stays
+for the artifact how-tos and references that cite its regions.
 `docs-examples` is a required check; `docs` is not.
 
 **Shards (#363).** The examples run in four jobs side by side, `docs-examples (1/4)` to
