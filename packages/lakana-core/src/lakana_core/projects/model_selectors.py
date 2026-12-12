@@ -525,19 +525,20 @@ MODEL_INPUT_NOT_A_MODEL = (
     "you may not read it; read it as a plain input, or ask for READ_TABLE on it."
 )
 POINTER_NOT_SET = (
-    "Input `{parameter}` acts on pointer `{pointer}` of `{model}`, which {environment} does not "
-    "set; its runs fail until the pointer is set under environments.{environment}.models.pointers "
-    "in the lakana.yaml of the repository that trains the model."
+    "{asset}: input `{parameter}` acts on pointer `{pointer}` of `{model}`, which {environment} "
+    "does not set; its runs fail until the pointer is set under "
+    "environments.{environment}.models.pointers in the lakana.yaml of the repository that trains "
+    "the model."
 )
 """The deploy's warning for an acted-on pointer the environment does not set [D3]."""
 SHADOW_NOT_SET = (
-    "Input `{parameter}` shadows pointer `{pointer}` of `{model}`, which {environment} does not "
-    "set; its runs score without it until it is set."
+    "{asset}: input `{parameter}` shadows pointer `{pointer}` of `{model}`, which {environment} "
+    "does not set; its runs score without it until it is set."
 )
 """The deploy's warning for a shadow pointer the environment does not set [D3]."""
 LATEST_WITH_CHAMPION = (
-    "Input `{parameter}` reads the latest version of `{model}`, but `{environment}` names a "
-    'champion; write "{model}@champion" to score with it.'
+    "{asset}: input `{parameter}` reads the latest version of `{model}`, but `{environment}` "
+    'names a champion; write "{model}@champion" to score with it.'
 )
 """The deploy's warning for a plain model input when the environment names a champion [D2]."""
 AB_TEST_NOT_JOINED = (
@@ -628,7 +629,8 @@ def selector_issues(
         names a champion (`LATEST_WITH_CHAMPION`) and per model input that acts on a pointer of
         a model with a standing A/B test without ``split=`` (`AB_TEST_NOT_JOINED`), stored as
         ``{"warning", "tables": [model]}`` so a reader who may not read the model never sees
-        it.
+        it. The first three name the asset as well, and are stored with ``[model, asset]``: a
+        reader who may not read the asset does not see them either (#1089).
     """
     issues: list[ProjectIssue] = []
     warnings: list[dict[str, object]] = []
@@ -664,15 +666,20 @@ def selector_issues(
                 continue
             if selector is None or selector.act is None:
                 if "champion" in standing:
-                    text = LATEST_WITH_CHAMPION.format(**said, environment=environment)
-                    warnings.append({"warning": text, "tables": [name]})
+                    text = LATEST_WITH_CHAMPION.format(
+                        **said, asset=asset.table, environment=environment
+                    )
+                    # It names the asset too: shown only to a reader of both (#1089).
+                    warnings.append({"warning": text, "tables": [name, asset.table]})
                 continue
             for pointer in selector.pointers():
                 if pointer in standing:
                     continue
                 template = POINTER_NOT_SET if pointer == selector.act else SHADOW_NOT_SET
-                text = template.format(**said, pointer=pointer, environment=environment)
-                warnings.append({"warning": text, "tables": [name]})
+                text = template.format(
+                    **said, asset=asset.table, pointer=pointer, environment=environment
+                )
+                warnings.append({"warning": text, "tables": [name, asset.table]})
             test = test_of(name)
             if test is not None and not selector.split:
                 text = AB_TEST_NOT_JOINED.format(

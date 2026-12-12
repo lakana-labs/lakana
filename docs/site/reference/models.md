@@ -452,15 +452,18 @@ read it; only a model has pointers: name a model, or ask for READ_TABLE on it.``
 environment does not set is not refused, since the repository that trains the model may set it
 later, and the deploy warns:
 
-``Input `model` acts on pointer `champion` of `gold.churn_model`, which prod does not set; its
-runs fail until the pointer is set under environments.prod.models.pointers in the lakana.yaml of
-the repository that trains the model.``
+``gold.churn_scores: input `model` acts on pointer `champion` of `gold.churn_model`, which prod
+does not set; its runs fail until the pointer is set under environments.prod.models.pointers in
+the lakana.yaml of the repository that trains the model.``
 
 A plain model input, which reads the latest version, deploys as before; when the environment
 names a `champion` of that model, the deploy warns:
 
-``Input `model` reads the latest version of `gold.churn_model`, but `prod` names a champion;
-write "gold.churn_model@champion" to score with it.``
+``gold.churn_scores: input `model` reads the latest version of `gold.churn_model`, but `prod`
+names a champion; write "gold.churn_model@champion" to score with it.``
+
+Each of these warnings names the asset it is about, and is shown only to the one who deployed and
+to a reader who may read both the model and the asset.
 
 **What fails at run time.** A pointer the environment did not set when the run was created fails the
 task before it starts, with `upstream_missing`, and a pointer whose version was deleted since with
@@ -511,9 +514,9 @@ the champion's rows have `act` true. A downstream asset that acts on the scores 
 - Every call must return the same columns: ``the rows scored with pointer `challenger` do not
   have the columns of those scored with pointer `champion`: <difference>; return the same columns
   for every pointer`` (phase `validate`).
-- A shadow pointer the environment does not set is warned about at the deploy (``Input `model`
-  shadows pointer `challenger` of `gold.churn_model`, which prod does not set; its runs score
-  without it until it is set.``). At run time it is left out: the task scores with the other
+- A shadow pointer the environment does not set is warned about at the deploy
+  (``gold.churn_scores: input `model` shadows pointer `challenger` of `gold.churn_model`, which
+  prod does not set; its runs score without it until it is set.``). At run time it is left out: the task scores with the other
   pointers, and the worker's log says so.
 - Two pointers on one version (as just after a promotion) load the version once and score it
   once per pointer.
