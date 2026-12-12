@@ -8091,3 +8091,34 @@ def test_a_clash_in_a_batched_outcome_set_is_refused_for_good(world: _World) -> 
         "(names are compared ignoring case); choose another `name=`, or rename the spine's column"
     )
     assert world.client.tables.calls == []
+
+
+@pytest.mark.parametrize("step", ["begin", "add", "commit"])
+def test_a_refused_batched_upload_is_a_permission_failure(world: _World, step: str) -> None:
+    """#956: each call of a batched upload is the harness's own write."""
+    refused = PermissionDenied("may not write gold.scores", status=403)
+    tables = world.client.tables
+    if step == "begin":
+        tables.begin_error = refused
+    elif step == "add":
+        tables.add_error = refused
+    else:
+        tables.commit_outcome = refused
+    world.client.queries.results[_SELECT] = _WEATHER
+    _write_asset(world, "yield obs")
+    assert world.run(**_v6(batched={})) == 1
+    record = world.record()
+    assert (record["phase"], record["permission_denied"]) == ("upload", True)
+    assert record["retryable"] is False
+
+
+def test_a_refused_model_version_upload_is_a_permission_failure(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#956: storing a model's version is the harness's own write too."""
+    _model_world(world, monkeypatch, "return lakana.Model(Pipeline())")
+    world.client.models.refusal = PermissionDenied("may not write models.churn", status=403)
+    assert world.run(**_v7()) == 1
+    record = world.record()
+    assert (record["phase"], record["permission_denied"]) == ("upload", True)
+    assert record["retryable"] is False
