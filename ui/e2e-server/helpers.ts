@@ -1460,16 +1460,33 @@ const WORKER_START_MS = 90_000;
 const WORKER_STOP_MS = 30_000;
 
 /**
- * Gives the running test or hook more time, for a wait of its own that a helper adds.
+ * Gives the running test or hook the time of a wait that a helper adds.
+ *
+ * In a test, the wait is added to the test's timeout, whatever it was set to. In a hook it is
+ * added to the project's timeout, which a `beforeAll` or `afterAll` starts with: there
+ * `testInfo.timeout` reads a test's timeout, not the hook's (#1077), so it cannot be the base.
  *
  * @param ms - The time the helper may take, in milliseconds.
+ * @param hook - Whether a hook is running rather than a test.
+ * @param given - In a hook, what an earlier call in the same hook added already; ignored in a
+ *   test, whose timeout already holds it.
  */
-function allowMore(ms: number): void {
+function allowMore(ms: number, hook: boolean, given = 0): void {
   const info = test.info();
+  const base = hook ? info.project.timeout : info.timeout;
   // 0 means no timeout at all.
-  if (info.timeout > 0) {
-    info.setTimeout(info.timeout + ms);
+  if (base > 0) {
+    info.setTimeout(base + (hook ? given : 0) + ms);
   }
+}
+
+/** Where {@link startWorker} is called from. */
+export interface WorkerOptions {
+  /**
+   * Whether the worker is started in a hook (`beforeAll`) and stopped in another (`afterAll`);
+   * a test's body by default.
+   */
+  readonly hook?: boolean;
 }
 
 /**
@@ -1500,17 +1517,25 @@ async function workersAlive(request: APIRequestContext): Promise<number> {
  * without stopping it (an aborted run), ends the worker too, not only `uv`. A worker left behind
  * would take the next run's queued queries.
  *
- * The wait (`WORKER_START_MS`) and the stop (`WORKER_STOP_MS`) are added to the timeout of the
- * test or hook that calls them, so a caller needs no timeout of its own for the worker, and a
- * slow start fails here, with the worker's log, rather than as the test's timeout (#1077).
+ * The wait (`WORKER_START_MS`) and the stop (`WORKER_STOP_MS`, and a moment for the exit) are
+ * added to the timeout of the test or hook that calls them, so a caller budgets only for its own
+ * steps, and a slow start fails here, with the worker's log, rather than as the test's timeout
+ * (#1077). In a test they are added to the test's timeout; a hook says so (`hook: true`), and
+ * each hook then gets the project's timeout plus its part. The stop adds its part once, however
+ * often it is called.
  *
  * @param request - The request context.
+ * @param options - Where it is called from.
+ * @param options.hook - Whether a hook starts it and another stops it; a test's body by default.
  * @returns A function that stops the worker and resolves once it has exited.
  * @throws {Error} when the worker cannot start, exits or is not alive within
  *   `WORKER_START_MS`, with the end of its log.
  */
-export async function startWorker(request: APIRequestContext): Promise<() => Promise<void>> {
-  allowMore(WORKER_START_MS);
+export async function startWorker(
+  request: APIRequestContext,
+  { hook = false }: WorkerOptions = {},
+): Promise<() => Promise<void>> {
+  allowMore(WORKER_START_MS, hook);
   const server = serverConfig.webServer;
   const settings = (Array.isArray(server) ? server[0] : server)?.env ?? {};
   const worker = spawn("uv", ["run", "--frozen", "--python", "3.14", "lakana-worker"], {
@@ -1549,17 +1574,29 @@ export async function startWorker(request: APIRequestContext): Promise<() => Pro
     signal("SIGKILL");
   };
   process.once("exit", reap);
-  const stop = async (): Promise<void> => {
-    // The kill comes after WORKER_STOP_MS; the group's exit after it takes a moment more.
-    allowMore(WORKER_STOP_MS + 5_000);
-    signal("SIGTERM");
-    const hard = setTimeout(reap, WORKER_STOP_MS);
-    await exited;
-    clearTimeout(hard);
-    // `uv` waits for its child, but a child it left would still be in the group.
-    reap();
-    process.off("exit", reap);
+  let stopping: Promise<void> | null = null;
+  /**
+   * Stops the worker, once: a second call waits for the first.
+   *
+   * @param given - What the running hook was given already: the start's part for a stop after
+   *   a failed start in a hook.
+   * @returns Resolves once the worker has exited.
+   */
+  const halt = (given: number): Promise<void> => {
+    stopping ??= (async () => {
+      // The kill comes after WORKER_STOP_MS; the group's exit after it takes a moment more.
+      allowMore(WORKER_STOP_MS + 5_000, hook, given);
+      signal("SIGTERM");
+      const hard = setTimeout(reap, WORKER_STOP_MS);
+      await exited;
+      clearTimeout(hard);
+      // `uv` waits for its child, but a child it left would still be in the group.
+      reap();
+      process.off("exit", reap);
+    })();
+    return stopping;
   };
+  const stop = (): Promise<void> => halt(0);
   try {
     await expect
       .poll(
@@ -1576,7 +1613,7 @@ export async function startWorker(request: APIRequestContext): Promise<() => Pro
       )
       .toBeGreaterThan(0);
   } catch (error) {
-    await stop();
+    await halt(WORKER_START_MS);
     throw error;
   }
   return stop;

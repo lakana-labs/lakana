@@ -12,9 +12,9 @@ import {
 // and stops it when the file is done, so the other files keep a server without one.
 let stopWorker: (() => Promise<void>) | null = null;
 
-// `startWorker` and the stop it returns add the time they may take to the hook's timeout.
+// `startWorker` and the stop it returns give each hook the time they may take.
 test.beforeAll(async ({ request }) => {
-  stopWorker = await startWorker(request);
+  stopWorker = await startWorker(request, { hook: true });
 });
 
 test.afterAll(async () => {

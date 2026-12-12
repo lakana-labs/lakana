@@ -1505,9 +1505,14 @@ all of them).
   server's settings from `playwright.server.config.ts`) and stops it in `afterAll`; stopped with
   SIGTERM, the worker drains and removes its heartbeat, so the server counts no worker again.
   `startWorker` adds its wait (up to 90 s for the worker to count as alive) and the stop it
-  returns adds its own (up to 30 s before the kill) to the timeout of the test or hook that calls
-  them, so no caller sets a timeout for the worker, and a slow start fails in the helper with the
-  worker's log instead of as the test's timeout (#1077). Locally, `npx --prefix ui playwright install firefox
+  returns adds its own (30 s before the kill, and 5 s for the exit; once, however often it is
+  called) to the timeout of the test or hook that calls them, so a caller budgets only for its
+  own steps (`jobs.spec.ts` and `audit.spec.ts` set 90 s for theirs, a wait of up to 60 s for
+  the worker's work included), and a slow start fails in
+  the helper with the worker's log instead of as the test's timeout (#1077). In a test body they
+  are added to the test's timeout. A hook passes `{ hook: true }`: Playwright starts a
+  `beforeAll` or `afterAll` at the project's timeout while `testInfo.timeout` there reads a
+  test's, so each hook gets the project's 30 s plus its part (120 s to start, 65 s to stop). Locally, `npx --prefix ui playwright install firefox
   webkit` works without `--with-deps`, but WebKit does not start until the system libraries
   (`sudo npx playwright install-deps`) are installed; CI covers it.
 - **When it runs.** The `ui (…)` jobs run on drafts too, and each skips its steps when a
