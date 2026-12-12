@@ -164,7 +164,8 @@ export function VersionsTab({ modelRef: ref }: { readonly modelRef: ModelRef }):
     } else {
       query.set("pick", next.join(","));
     }
-    setSearch(query, { replace: true });
+    // At once, not in a transition: the box shows what the address holds, so it must not lag.
+    setSearch(query, { replace: true, flushSync: true });
   };
   return (
     <ViewList

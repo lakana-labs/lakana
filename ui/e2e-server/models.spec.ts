@@ -6,6 +6,7 @@ import {
   grantOn,
   grantTableRead,
   invitedPerson,
+  recordDeployHistory,
   recordModel,
   skipTheWelcome,
   uniqueName,
@@ -143,6 +144,72 @@ async function lake(request: Request): Promise<string> {
     },
   });
   await recordModel(request, environment, "gold.secret", 1);
+  return environment;
+}
+
+/** The columns `lakana.compare` writes after the columns it compares by. */
+const METRICS_COLUMNS = ["prediction", "metric", "value", "rows"];
+
+/** The columns `lakana.compare_groups` writes after the group column. */
+const GROUPS_COLUMNS = [
+  "rows",
+  "open",
+  "missing",
+  "value",
+  "difference",
+  "lower",
+  "upper",
+  "relative",
+  "state",
+];
+
+/**
+ * {@link lake}, with a deployed project downstream of `gold.churn`: the asset `gold.predictions`
+ * scores with the model, and the assets `gold.outcome` (`lakana.compare`'s columns by
+ * `model_pointer`), `gold.ab_outcome` (`lakana.compare_groups`'s by `ab_group`) and
+ * `gold.hidden_outcome` (`lakana.compare`'s) read the predictions.
+ *
+ * @param request - The request context.
+ * @returns The environment's name.
+ */
+async function comparedLake(request: Request): Promise<string> {
+  const environment = await lake(request);
+  const tables: Record<string, string[]> = {
+    predictions: ["customer_id", "model_pointer", "score"],
+    outcome: ["model_pointer", ...METRICS_COLUMNS],
+    ab_outcome: ["ab_group", ...GROUPS_COLUMNS],
+    hidden_outcome: ["model_pointer", ...METRICS_COLUMNS],
+  };
+  for (const [table, columns] of Object.entries(tables)) {
+    await createTable(request, environment, "gold", table, columns);
+  }
+  const compares = (table: string): object => ({
+    table: `gold.${table}`,
+    kind: "sql",
+    path: `assets/${table}.sql`,
+    references: ["gold.predictions"],
+  });
+  await recordDeployHistory(request, environment, uniqueName("scoring"), [
+    {
+      commit: "c".repeat(40),
+      jobs: [],
+      manifest: {
+        version: 13,
+        assets: [
+          {
+            table: "gold.predictions",
+            kind: "python",
+            path: "assets/score.py",
+            inputs: { model: "gold.churn" },
+          },
+          compares("outcome"),
+          compares("ab_outcome"),
+          compares("hidden_outcome"),
+        ],
+        edges: [],
+      },
+    },
+  ]);
   return environment;
 }
 
@@ -341,6 +408,46 @@ test.describe("the Models area against the server", () => {
     await expect(results).toContainText("secret_score");
     await expect(results).not.toContainText("hidden_scores");
     expect(await violations(page), "the drift").toEqual([]);
+    await page.context().close();
+  });
+  test("a person without the query right sees the comparison tables and why their rows are not shown", async ({
+    browser,
+    request,
+  }) => {
+    const environment = await comparedLake(request);
+    const page = await reader(browser, request, environment, [
+      "churn",
+      "predictions",
+      "outcome",
+      "ab_outcome",
+    ]);
+    const asked: string[] = [];
+    page.on("request", (sent) => asked.push(`${sent.method()} ${decodeURIComponent(sent.url())}`));
+
+    await page.goto(`/models/${environment}/gold/churn/compare?versions=2,3`);
+    await expect(page.getByRole("heading", { level: 1, name: "Compare" })).toBeVisible();
+    const outcomes = page.locator("#outcomes");
+    await expect(outcomes.getByRole("link", { name: "gold.ab_outcome" })).toBeVisible();
+    await expect(outcomes.getByRole("link", { name: "gold.outcome" })).toBeVisible();
+    await expect(outcomes.getByText("A/B groups")).toBeVisible();
+    await expect(outcomes.getByText("Metrics by pointer or version")).toBeVisible();
+    // The table the reader may not read is neither listed nor counted.
+    await expect(outcomes).not.toContainText("hidden_outcome");
+    await expect(outcomes).not.toContainText("first 50 tables");
+
+    await outcomes.getByRole("button", { name: "Show the rows of gold.outcome" }).click();
+    await expect(
+      outcomes.getByText(
+        `Showing the rows runs a query as you, which needs the right to run queries in ${environment}.`,
+      ),
+    ).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    expect(await violations(page), "the comparison").toEqual([]);
+    // No query was sent, and the hidden table was named in no request.
+    expect(asked.filter((sent) => sent.startsWith("POST") && sent.includes("/preview"))).toEqual(
+      [],
+    );
+    expect(asked.filter((sent) => sent.includes("hidden_outcome"))).toEqual([]);
     await page.context().close();
   });
 });

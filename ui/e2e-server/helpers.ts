@@ -827,6 +827,8 @@ export interface DeployedVersion {
   readonly commit: string;
   /** The jobs the version declares, each with the table it builds and runs. */
   readonly jobs: readonly DeployedJob[];
+  /** The whole manifest, in place of the one the jobs make; for assets with lineage. */
+  readonly manifest?: object;
 }
 
 /**
@@ -894,7 +896,7 @@ export async function recordDeployHistory(
     versions.forEach((version, index) => {
       versionId = randomUUID().replaceAll("-", "");
       const at = sqliteTime(new Date(now - (versions.length - index) * 3_600_000));
-      const manifest = {
+      const manifest = version.manifest ?? {
         version: 1,
         assets: version.jobs.map((job) => ({ table: job.table, references: [] })),
         edges: [],

@@ -118,6 +118,44 @@ test.describe("the Models area", () => {
     expect(errors).toEqual([]);
   });
 
+  test("a person picks versions 3 and 5 on the Versions tab, compares them and reads the outcomes", async ({
+    page,
+  }) => {
+    const errors = consoleErrors(page);
+    const requests: string[] = [];
+    page.on("request", (request) => requests.push(request.url()));
+
+    await openPage(page, "/versions", "gold.churn_model");
+    for (const version of [3, 5]) {
+      const box = page.getByRole("checkbox", { name: `Pick ${String(version)} to compare` });
+      await box.click();
+      await expect(box).toBeChecked();
+    }
+    await page.getByRole("link", { name: "Compare 2 versions" }).click();
+    await expect(page).toHaveURL(new RegExp(`${MODEL_PAGE}/compare\\?versions=3,5$`));
+    await expect(page.getByRole("heading", { level: 1, name: "Compare" })).toBeVisible();
+    const metrics = page.getByRole("table", { name: "Metrics" });
+    await expect(metrics.getByRole("columnheader")).toHaveText([
+      "Metric",
+      "Version 3Champion",
+      "Version 5Challenger",
+    ]);
+
+    await page.getByRole("button", { name: "Show the rows of gold.churn_comparison" }).click();
+    await expect(
+      page.getByRole("table", { name: "gold.churn_comparison: metrics" }).getByRole("row"),
+    ).toHaveCount(3);
+    await page.getByRole("button", { name: "Show the rows of gold.churn_ab_result" }).click();
+    const groups = page.getByRole("table", { name: "gold.churn_ab_result: groups" });
+    await expect(groups).toContainText("Too few rows to compare");
+    await expect(groups).toContainText("-0.037 to 0.001");
+    await page.waitForLoadState("networkidle");
+
+    const api = requests.filter((url) => url.includes("/api/")).map((url) => new URL(url).pathname);
+    expect(api.filter((path) => !MODELS_STUBBED.includes(path))).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
   test("no horizontal scroll at 320 px on any page of the area", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });
     await openList(page);
@@ -132,6 +170,7 @@ test.describe("the Models area", () => {
       ["/versions/7/lineage", "Version 7"],
       ["/versions/7/drift", "Version 7"],
       [`/ab-tests/${AB_TEST}`, `A/B test ${AB_TEST}`],
+      ["/compare", "Compare"],
     ] as const) {
       await openPage(page, suffix, heading);
       await page.waitForLoadState("networkidle");
@@ -154,7 +193,7 @@ for (const theme of ["light", "dark"] as const) {
       );
     });
 
-    test("axe finds nothing on the list, the model's tabs, the pointer history, a version and the test", async ({
+    test("axe finds nothing on the list, the model's tabs, the pointer history, a version, the test and Compare", async ({
       page,
     }) => {
       await openList(page);
@@ -203,6 +242,15 @@ for (const theme of ["light", "dark"] as const) {
       await openPage(page, `/ab-tests/${AB_TEST}`, `A/B test ${AB_TEST}`);
       await expect(page.getByRole("region", { name: "2 changes" })).toBeVisible();
       expect(await violations(page), "the test").toEqual([]);
+
+      await openPage(page, "/compare", "Compare");
+      await page.getByRole("button", { name: "Show the rows of gold.churn_comparison" }).click();
+      await page.getByRole("button", { name: "Show the rows of gold.churn_ab_result" }).click();
+      await expect(page.getByRole("table", { name: "gold.churn_ab_result: groups" })).toBeVisible();
+      await expect(
+        page.getByRole("table", { name: "gold.churn_comparison: metrics" }),
+      ).toBeVisible();
+      expect(await violations(page), "Compare").toEqual([]);
     });
   });
 }
