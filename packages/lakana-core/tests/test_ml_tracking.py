@@ -1194,7 +1194,7 @@ def test_a_table_someone_else_made_under_the_name_never_becomes_the_models(
     for params in ({}, {"C": 1.0}):
         with pytest.raises(ValidationError) as caught:
             _commit(artifacts, models, _trainer(session, principal), params=params)
-        assert str(caught.value) == not_own
+        assert (str(caught.value), caught.value.code) == (not_own, "model_tracking_not_own")
     assert _versions(session) == []
     assert _validate(session, principal) == [taken]
     loaded = _catalog(session).load_table(principal, _PARAMS)
@@ -1336,11 +1336,11 @@ def test_a_commit_its_principal_may_not_track_stores_no_version(
     with pytest.raises(PermissionDenied) as caught:
         _commit(artifacts, refused, _trainer(session, principal))
     assert caught.value.code == "model_tracking_not_granted"
+    # Whichever right is missing: the message does not say whether the table exists.
     assert str(caught.value) == TRACKING_NOT_GRANTED.format(
         model="gold.churn",
         name=f"gold.{table}",
         what="params" if table.endswith("params") else "metrics",
-        action=action.value,
     )
     assert _versions(session) == ([1] if first else [])
     # Granted, the next run stores its version.
@@ -1368,6 +1368,32 @@ def test_a_tracking_refusal_after_the_version_is_answered_as_a_refusal(
     assert str(caught.value) == TRACKING_REFUSED.format(
         version=1, model="gold.churn", cause=str(refusal)
     )
-    assert caught.value.code == "protected_write_denied"
+    assert caught.value.code == "model_tracking_refused"
     assert _versions(session) == [1]
     assert models.get_version(principal, _MODEL, 1).tracked is False
+
+
+def test_a_repeated_commit_after_a_revoked_grant_says_the_version_is_stored(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The repeat of a stored version's commit is not told that no version was stored (#991)."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    upload = artifacts.begin_upload(trainer.actor, _MODEL, artifact_document(_FILES))
+    for digest in upload.missing:
+        artifacts.put_blob(trainer.actor, _MODEL, upload.upload_id, digest, [_FILES["model.pkl"]])
+    record = parse_model_record({"format": "pickle", "params": {"C": 1}, "metrics": {"auc": 0.8}})
+
+    def lost(*args: object, **kwargs: object) -> object:
+        raise StorageUnavailableError("the store is down")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(CatalogService, "write_batches", lost)
+        first = models.commit_model(trainer.actor, _MODEL, upload.upload_id, record)
+    assert not models.get_version(principal, _MODEL, first.version.version).tracked
+    revoked = MlModelService(session, artifacts, _Denies(Action.CREATE_TABLE, "churn__params"))
+    with pytest.raises(PermissionDenied) as caught:
+        revoked.commit_model(trainer.actor, _MODEL, upload.upload_id, record)
+    assert caught.value.code == "model_tracking_refused"
+    assert str(caught.value).startswith("Version 1 of the model `gold.churn` is stored")
+    assert _versions(session) == [1]

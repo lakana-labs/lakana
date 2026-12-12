@@ -813,7 +813,8 @@ class Models:
         harness does, after the asset's function returned the model. Anyone else is refused.
         The file goes up as an artifact upload does (begin, the files the store lacks, then the
         model's commit, retried while its answer is lost); an upload the server refused to
-        commit is withdrawn before the error is raised. When the commit answers that the
+        commit is withdrawn before the error is raised, except after a refusal that says the
+        version is stored (``model_tracking_refused``). When the commit answers that the
         version's params and metrics are not in their tables yet (`ModelVersion.tracked` is
         `False`), the same commit is sent once more, which writes what is missing; check
         `tracked` on the version this returns.
@@ -846,9 +847,12 @@ class Models:
         lakana.errors.PermissionDenied
             If the caller is not the model's task, or may not create or write the model's
             params and metrics tables (code ``model_tracking_not_granted``: no version is
-            stored); also when that write is refused after the version is stored.
+            stored); with code ``model_tracking_refused`` when that write is refused after the
+            version is stored, which stays stored and untracked.
         lakana.errors.ValidationError
-            If the server refuses the record.
+            If the server refuses the record, or a table under the name of the model's params
+            or metrics is not the model's (code ``model_tracking_not_own``: no version is
+            stored).
         lakana.errors.Conflict
             If the upload kept getting lost.
         lakana.errors.LakanaConnectionError

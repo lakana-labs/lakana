@@ -74,9 +74,12 @@ __all__ = [
     "TRACKING_CLASH",
     "TRACKING_EXISTS",
     "TRACKING_NOT_GRANTED",
+    "TRACKING_NOT_GRANTED_CODE",
     "TRACKING_NOT_OWN",
+    "TRACKING_NOT_OWN_CODE",
     "TRACKING_OF_PROPERTY",
     "TRACKING_REFUSED",
+    "TRACKING_REFUSED_CODE",
     "TRACKING_TAKEN",
     "check_tracking",
     "is_tracked",
@@ -136,21 +139,31 @@ TRACKING_NOT_OWN = (
 """Why a tracking write refuses a table under a model's tracking name that is not the model's."""
 
 TRACKING_NOT_GRANTED = (
-    "The run principal lacks {action} on `{name}`, where Lakana writes the {what} of the model "
-    "`{model}`, so no version was stored. Give the run principal CREATE_TABLE and WRITE_TABLE on "
-    "the model's namespace (a role on the namespace or the environment does), then run the "
-    "asset again."
+    "The run principal lacks CREATE_TABLE or WRITE_TABLE on `{name}`, where Lakana writes the "
+    "{what} of the model `{model}`, so no version was stored. Give the run principal "
+    "CREATE_TABLE and WRITE_TABLE on the model's namespace (a role on the namespace or the "
+    "environment does), then run the asset again."
 )
 """The model commit's refusal, before the version is stored, of a principal that may not write
-the model's tables (`check_tracking`): another attempt would be refused the same way."""
+the model's tables (`check_tracking`): another attempt would be refused the same way. It does not
+say which right is missing, which would tell whether the table exists."""
+
+TRACKING_NOT_GRANTED_CODE = "model_tracking_not_granted"
+"""`TRACKING_NOT_GRANTED`'s code."""
+
+TRACKING_NOT_OWN_CODE = "model_tracking_not_own"
+"""`TRACKING_NOT_OWN`'s code."""
 
 TRACKING_REFUSED = (
-    "Version {version} of the model `{model}` is stored, but its params and metrics cannot be "
-    "written to their tables: {cause} Another attempt would be refused the same way; remove the "
-    "cause, then run the asset again."
+    "Version {version} of the model `{model}` is stored, but its params and metrics were not "
+    "written to their tables: {cause} The version stays stored and untracked, and this attempt "
+    "is not retried; delete the version by hand if you do not want it."
 )
-"""The model commit's answer when the tracking write of a stored version is refused for a cause
-that repeats (a refusal of the catalog, not a lost race or a storage failure)."""
+"""The model commit's answer when the tracking write of a stored version is refused (a refusal
+of the catalog or the guard, not a lost race or a storage failure)."""
+
+TRACKING_REFUSED_CODE = "model_tracking_refused"
+"""`TRACKING_REFUSED`'s code: unlike the other two, a version is stored."""
 
 _ATTEMPTS = 3
 """Appends tried per table when another writer committed first (the other version's rows)."""
@@ -401,7 +414,8 @@ def _write_once(
         state = catalog._tracking_state(ref)
         if state is None or not owns_table(session, version.artifact_id, table_id, state[1]):
             raise ValidationError(
-                TRACKING_NOT_OWN.format(name=shown(ref.dotted()), model=shown(version.model))
+                TRACKING_NOT_OWN.format(name=shown(ref.dotted()), model=shown(version.model)),
+                code=TRACKING_NOT_OWN_CODE,
             )
         pin = state[0]
         found = _written_at(session, version, table_id)
@@ -502,7 +516,8 @@ def check_tracking(
         `TRACKING_NOT_GRANTED` (code ``model_tracking_not_granted``), when `p` may not create
         or write a table.
     ValidationError
-        `TRACKING_NOT_OWN`, when a table holds a name that is not the model's (`owns_table`).
+        `TRACKING_NOT_OWN` (code ``model_tracking_not_own``), when a table holds a name that is
+        not the model's (`owns_table`).
     """
     for name, what in zip(tracking_names(ref.dotted()), ("params", "metrics"), strict=True):
         table = TableRef.from_dotted(ref.environment, name)
@@ -513,17 +528,16 @@ def check_tracking(
             authz.authorize(p, action, securable)
         except PermissionDenied as exc:
             raise PermissionDenied(
-                TRACKING_NOT_GRANTED.format(
-                    action=action.value, name=shown(name), what=what, model=shown(ref.dotted())
-                ),
-                code="model_tracking_not_granted",
+                TRACKING_NOT_GRANTED.format(name=shown(name), what=what, model=shown(ref.dotted())),
+                code=TRACKING_NOT_GRANTED_CODE,
             ) from exc
         if table_id is None:
             continue
         state = catalog._tracking_state(table)
         if state is None or not owns_table(session, artifact_id, table_id, state[1]):
             raise ValidationError(
-                TRACKING_NOT_OWN.format(name=shown(name), model=shown(ref.dotted()))
+                TRACKING_NOT_OWN.format(name=shown(name), model=shown(ref.dotted())),
+                code=TRACKING_NOT_OWN_CODE,
             )
 
 

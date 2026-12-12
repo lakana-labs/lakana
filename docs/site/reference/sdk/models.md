@@ -75,7 +75,7 @@ Signature: `client.models.store(environment: str, qualified_name: str, path: str
 
 Store a model file as the next version of a model, with its training record.
 
-Only the task token of a run of the asset that trains the model may call it: the task harness does, after the asset's function returned the model. Anyone else is refused. The file goes up as an artifact upload does (begin, the files the store lacks, then the model's commit, retried while its answer is lost); an upload the server refused to commit is withdrawn before the error is raised. When the commit answers that the version's params and metrics are not in their tables yet (`ModelVersion.tracked` is `False`), the same commit is sent once more, which writes what is missing; check `tracked` on the version this returns.
+Only the task token of a run of the asset that trains the model may call it: the task harness does, after the asset's function returned the model. Anyone else is refused. The file goes up as an artifact upload does (begin, the files the store lacks, then the model's commit, retried while its answer is lost); an upload the server refused to commit is withdrawn before the error is raised, except after a refusal that says the version is stored (``model_tracking_refused``). When the commit answers that the version's params and metrics are not in their tables yet (`ModelVersion.tracked` is `False`), the same commit is sent once more, which writes what is missing; check `tracked` on the version this returns.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -90,8 +90,8 @@ Returns: `ModelVersion`. The new version with its record, `artifact.files_sent` 
 
 | Error | When |
 |---|---|
-| `lakana.PermissionDenied` | If the caller is not the model's task, or may not create or write the model's params and metrics tables (code ``model_tracking_not_granted``: no version is stored); also when that write is refused after the version is stored. |
-| `lakana.ValidationError` | If the server refuses the record. |
+| `lakana.PermissionDenied` | If the caller is not the model's task, or may not create or write the model's params and metrics tables (code ``model_tracking_not_granted``: no version is stored); with code ``model_tracking_refused`` when that write is refused after the version is stored, which stays stored and untracked. |
+| `lakana.ValidationError` | If the server refuses the record, or a table under the name of the model's params or metrics is not the model's (code ``model_tracking_not_own``: no version is stored). |
 | `lakana.Conflict` | If the upload kept getting lost. |
 | `lakana.LakanaConnectionError` | If the server could not be reached, or the commit's answer stayed lost. |
 | `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |

@@ -360,10 +360,10 @@ def commit_model(
     After the version is stored, its params and metrics are appended to the model's tables
     ``<model>__params`` and ``<model>__metrics``. A task that may not create or write them, or a
     table under either name the model did not create, is refused before a version is stored
-    (403 ``model_tracking_not_granted``, or 422). A write refused after the version is stored
-    answers 403, the version stored. When the write fails for another reason, the version is
-    stored all the same and answers ``tracked: false``, and a repeated commit writes what is
-    missing.
+    (403 ``model_tracking_not_granted``, or 422 ``model_tracking_not_own``). A write refused
+    after the version is stored answers 403 ``model_tracking_refused``, the version stored.
+    When the write fails for another reason, the version is stored all the same and answers
+    ``tracked: false``, and a repeated commit writes what is missing.
 
     Parameters
     ----------
