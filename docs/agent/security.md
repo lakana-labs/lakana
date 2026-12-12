@@ -3433,9 +3433,12 @@ its own. What each part reads, and why it reveals nothing the routes do not:
   the Versions tab, the A/B tests tab, a pointer's history and a test's history and runs each
   read their own route. A test's `hidden_tables` is shown as a count, never as names, and the
   screens never infer what a route left out: a prediction table, a version or a model that is not
-  in an answer is not mentioned. The Catalog's Overview of an artifact asks
-  `GET .../models/{name}` (the same `READ_TABLE` its own read needed) and links to Models only on
-  a 200; a 404 shows nothing. Every name a route returns goes through `VisibleText`/`markedText`,
+  in an answer is not mentioned. The Catalog's Overview of an artifact asks whether it is a model
+  (`isModel`): only in an environment `GET /environments` lists, it reads the models list of the
+  artifact's namespace with the dotted name as `q`, which answers 200 for a plain artifact too and
+  lists only models the person may read, and links to Models only when the artifact is among
+  them. It never asks the model route of an artifact, so a plain artifact costs no failed
+  request. Every name a route returns goes through `VisibleText`/`markedText`,
   and a drift state, an A/B status, a change, a format or a pointer the interface does not know
   is shown as sent, with the `other` glyph. Pins: `ui/e2e-server/models.spec.ts` (`a person
   without read on the model is refused alike for every page`, `a reader sees sizes only for

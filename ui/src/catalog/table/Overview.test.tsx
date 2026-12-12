@@ -2,11 +2,26 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { artifactRoutes } from "../../test/artifacts";
-import { aModel } from "../../test/models";
+import { readableRoute } from "../../test/connections";
+import { aModel, pageOf } from "../../test/models";
 import { renderShell } from "../../test/render";
 import { permissions, table, TABLE, TABLE_PATH } from "../../test/table";
 
 const PAGE = "/catalog/prod/gold.sales/fact_sales";
+
+/** The models list of `prod`, which tells a model from a plain artifact. */
+const MODELS = "/api/v1/environments/prod/models";
+
+/**
+ * The reads of the models list so far.
+ *
+ * @param server - The fake server.
+ * @param server.sent - What it was sent.
+ * @returns Their paths, with the query.
+ */
+function modelReads(server: { sent: { path: string }[] }): string[] {
+  return server.sent.map((request) => request.path).filter((path) => path.startsWith(MODELS));
+}
 
 describe("Overview", () => {
   it("shows the description and where it comes from", async () => {
@@ -150,10 +165,11 @@ describe("Overview", () => {
     const { server } = renderShell("/catalog/prod/ml/model", {
       routes: {
         ...artifactRoutes(),
-        "GET /api/v1/environments/prod/namespaces/ml/models/model": {
-          status: 200,
-          body: aModel({ namespace: "ml", name: "model" }),
-        },
+        "GET /api/v1/environments": readableRoute(["prod"]),
+        [`GET ${MODELS}`]: pageOf([
+          aModel({ namespace: "ml", name: "model" }),
+          aModel({ namespace: "ml", name: "model_v2" }),
+        ]),
       },
     });
 
@@ -161,35 +177,45 @@ describe("Overview", () => {
     expect(
       screen.getByRole("link", { name: "See its versions, pointers and drift in Models" }),
     ).toHaveAttribute("href", "/models/prod/ml/model");
-    expect(
-      server.sent.filter((request) => request.path.includes("/models/")).map((r) => r.path),
-    ).toEqual(["/api/v1/environments/prod/namespaces/ml/models/model"]);
+    // One read of the models whose name holds the artifact's, in its namespace: an answer of 200
+    // for a plain artifact too.
+    expect(modelReads(server)).toEqual([`${MODELS}?limit=100&namespace=ml&q=ml.model`]);
   });
 
   it("says nothing of Models for a plain artifact", async () => {
     const { server } = renderShell("/catalog/prod/ml/model", {
       routes: {
         ...artifactRoutes(),
-        "GET /api/v1/environments/prod/namespaces/ml/models/model": {
-          status: 404,
-          body: { type: "NotFoundError", detail: "ml.model in prod is an artifact, not a model." },
-        },
+        "GET /api/v1/environments": readableRoute(["prod"]),
+        [`GET ${MODELS}`]: pageOf([aModel({ namespace: "ml", name: "model_v2" })]),
       },
     });
 
     await screen.findByRole("heading", { level: 2, name: "Facts" });
     await waitFor(() => {
-      expect(server.sent.some((request) => request.path.includes("/models/"))).toBe(true);
+      expect(modelReads(server)).toHaveLength(1);
     });
     expect(screen.queryByText(/This artifact is a model/)).toBeNull();
-    expect(screen.queryByText(/ml\.model in prod is an artifact/)).toBeNull();
+  });
+
+  it("asks nothing of Models in an environment the person may not list", async () => {
+    const { server } = renderShell("/catalog/prod/ml/model", {
+      routes: { ...artifactRoutes(), "GET /api/v1/environments": readableRoute(["dev"]) },
+    });
+
+    await screen.findByRole("heading", { level: 2, name: "Facts" });
+    await waitFor(() => {
+      expect(server.sent.some((request) => request.path === "/api/v1/environments")).toBe(true);
+    });
+    expect(modelReads(server)).toEqual([]);
+    expect(screen.queryByText(/This artifact is a model/)).toBeNull();
   });
 
   it("asks nothing of Models for a table", async () => {
     const { server } = renderShell(PAGE);
 
     await screen.findByRole("heading", { level: 2, name: "Facts" });
-    expect(server.sent.some((request) => request.path.includes("/models/"))).toBe(false);
+    expect(server.sent.some((request) => request.path.includes("/models"))).toBe(false);
   });
 
   it("gives administrators Readers › and Health details › on Overview", async () => {

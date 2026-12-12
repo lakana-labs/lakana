@@ -6,6 +6,7 @@ import {
   getAbTest,
   getModel,
   getModelVersion,
+  isModel,
   listAbTests,
   listModels,
   listModelVersions,
@@ -13,6 +14,7 @@ import {
   pointerHistory,
 } from "./models";
 
+import { readableRoute } from "../test/connections";
 import { fakeServer } from "../test/server";
 
 const PAGE = { status: 200, body: { items: [], next_cursor: null } } as const;
@@ -82,5 +84,14 @@ describe("models api", () => {
       `${encoded}/ab-tests/a%2Fb/history?limit=100`,
       `${encoded}/ab-tests/a%2Fb/runs?limit=100`,
     ]);
+  });
+
+  it("asks nothing of the models list for a name longer than it takes", async () => {
+    const server = fakeServer({ "GET /api/v1/environments": readableRoute(["prod"]) });
+
+    expect(await isModel({ environment: "prod", namespace: "ml", name: "m".repeat(253) })).toBe(
+      false,
+    );
+    expect(server.sent.map((request) => request.path)).toEqual(["/api/v1/environments"]);
   });
 });

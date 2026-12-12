@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { getLineage, getTableHealth, type TableRef } from "../../api";
-import { getModel } from "../../api/models";
+import { isModel } from "../../api/models";
 import { modelPath } from "../../models/paths";
 import { languageName } from "../../i18n/languageName";
 import { useResource } from "../../shell/useResource";
@@ -128,8 +128,10 @@ function Health(): JSX.Element {
 
 /**
  * The line that leads from a model's artifact page to its page in Models, where its versions,
- * pointers and drift are. The model is read under the same right as the artifact itself, so the
- * read tells the person nothing new; an artifact that is no model (or any failure) shows nothing.
+ * pointers and drift are. It asks the models list (`isModel`), which answers 200 for a plain
+ * artifact too and lists only models the person may read, so the read tells them nothing new; an
+ * artifact that is no model, one in an environment they may not list, or any failure shows
+ * nothing.
  *
  * @param props - The artifact.
  * @param props.place - The artifact.
@@ -139,11 +141,11 @@ function ModelLine({ place }: { readonly place: TableRef }): JSX.Element | null 
   const { t } = useTranslation();
   const { environment, namespace, name } = place;
   const load = useCallback(
-    () => getModel({ environment, namespace, name }),
+    () => isModel({ environment, namespace, name }),
     [environment, namespace, name],
   );
   const model = useResource(load);
-  if (model.data === undefined) {
+  if (model.data !== true) {
     return null;
   }
   return (

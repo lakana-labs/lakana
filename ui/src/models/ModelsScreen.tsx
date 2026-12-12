@@ -100,12 +100,14 @@ function AbTest(): JSX.Element {
  */
 export function AreaScreen(): JSX.Element {
   return (
-    <Routes>
-      <Route index element={<ModelList />} />
-      <Route path={`${MODEL_ROUTE}/:tab?`} element={<Model />} />
-      <Route path={VERSION_ROUTE} element={<Version />} />
-      <Route path={AB_TEST_ROUTE} element={<AbTest />} />
-      <Route path="*" element={<NotFound />} />
-    </Routes>
+    <div className="models-area">
+      <Routes>
+        <Route index element={<ModelList />} />
+        <Route path={`${MODEL_ROUTE}/:tab?`} element={<Model />} />
+        <Route path={VERSION_ROUTE} element={<Version />} />
+        <Route path={AB_TEST_ROUTE} element={<AbTest />} />
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </div>
   );
 }

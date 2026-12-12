@@ -93,6 +93,8 @@ const ACCOUNTS = [
 
 /** What `apiTypes()` finds today: each type with a literal-union field, and those fields. */
 const LITERAL_CODES: Record<string, string> = {
+  AbTestHistoryEntryOut: "change",
+  AbTestOut: "status",
   AllRunsFilter: "status trigger",
   ArtifactKeptOut: "reason",
   ArtifactOut: "actions kind",
@@ -133,6 +135,8 @@ const LITERAL_CODES: Record<string, string> = {
   LinkDescriptionOut: "kind state",
   ListSortChoice: "order",
   ListTablesQuery: "order sort",
+  ModelDriftSummaryOut: "state",
+  ModelPointerMoveOut: "change",
   NotificationOut: "state",
   NotifyOut: "format",
   OnDemandTriggerOut: "kind",

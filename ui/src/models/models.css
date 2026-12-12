@@ -41,6 +41,21 @@
   color: var(--color-text-muted);
 }
 
+/* The links in the area's panels and lines (a version, a commit, a run, a test, a table, the
+   Catalog): the accent, underlined on hover in the accent's hover shade, as Jobs' facts. Unstyled
+   they are the browser's blue, which the dark theme's ground cannot carry (WCAG 1.4.3). They keep
+   the browser's underline: colour alone does not set them apart from the text around them (WCAG
+   1.4.1). A row's name and a button keep their own look. */
+.models-area .flat-panel a:not(.button, .row-name),
+.models-catalog a {
+  color: var(--color-accent);
+}
+
+.models-area .flat-panel a:not(.button, .row-name):hover,
+.models-catalog a:hover {
+  color: var(--color-accent-hover);
+}
+
 /* Pills, arms and a drift line: side by side on one baseline, wrapping when narrow. */
 .models-pills,
 .models-arms,

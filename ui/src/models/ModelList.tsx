@@ -225,7 +225,7 @@ function ModelRows({
               label={t("models.list.namespace")}
               choices={[
                 { id: ALL_NAMESPACES, text: t("models.list.allNamespaces") },
-                ...namespaces.map((path) => ({ id: `ns:${path}`, text: path })),
+                ...namespaces.map((path) => ({ id: `ns:${path}`, text: markedText(path) })),
               ]}
               selected={namespace === "" ? ALL_NAMESPACES : `ns:${namespace}`}
               onChoose={(id) => {

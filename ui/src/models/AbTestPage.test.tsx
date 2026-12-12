@@ -73,6 +73,9 @@ describe("an A/B test's page", () => {
       "href",
       PAGE,
     );
+    expect(screen.getByRole("region", { name: "Facts" })).toHaveTextContent(
+      /at commit 4f9d2a7 by ana\.nowak/u,
+    );
     const sizes = screen.getByRole("region", { name: "Group sizes" });
     const rows = within(sizes).getAllByRole("row").slice(1);
     expect(rows.map((row) => row.textContent)).toEqual([
@@ -275,6 +278,7 @@ describe("a test's page, read in part", () => {
         status: 200,
         body: anAbTest({
           arms: {},
+          started_by: null,
           sizes: {
             run_id: null,
             recorded_at: "2026-12-11T05:00:00Z",
@@ -286,6 +290,8 @@ describe("a test's page, read in part", () => {
 
     const facts = await screen.findByRole("region", { name: "Facts" });
     expect(within(facts).getByText("None")).toBeInTheDocument();
+    // Who started it is not known: the line names the commit alone.
+    expect(within(facts).getByText(/at commit/)).not.toHaveTextContent(/\bby\b/);
     const sizes = screen.getByRole("region", { name: "Group sizes" });
     expect(within(sizes).getByText("scores")).not.toHaveAttribute("href");
     expect(within(sizes).queryByRole("link", { name: "scores" })).toBeNull();

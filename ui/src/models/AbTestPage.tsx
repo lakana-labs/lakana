@@ -83,8 +83,14 @@ function FactsPanel({ modelRef: ref, test }: PanelProps): JSX.Element {
         <dd>
           <When iso={test.started_at} never="" />{" "}
           <span className="models-started">
-            <Commit environment={ref.environment} sha={test.started_commit} projectVersion={null} />{" "}
-            <Person name={test.started_by} />
+            {t("models.test.atCommit")}{" "}
+            <Commit environment={ref.environment} sha={test.started_commit} projectVersion={null} />
+            {test.started_by !== null && (
+              <>
+                {" "}
+                {t("models.test.byPerson")} <Person name={test.started_by} />
+              </>
+            )}
           </span>
         </dd>
         <dt>{t("models.test.ended")}</dt>

@@ -9,6 +9,7 @@
  */
 import type { StoredVersionOut } from "./artifacts";
 import { api } from "./client";
+import { listEnvironments } from "./environments";
 import { environmentPath, pageQuery, withQuery, type CursorPage } from "./manage";
 import type { DefinedByOut } from "./table";
 
@@ -357,6 +358,28 @@ export async function listModels(
     withQuery(environmentPath(environment, "/models"), query),
   );
   return { items: page.items, nextCursor: page.next_cursor };
+}
+
+/** The longest text the models list takes as `q`. */
+const MAX_Q = 255;
+
+/**
+ * Whether an artifact the reader opened is a model, asked so that no answer is an error: the
+ * models of its namespace whose name holds its own, read only in an environment the reader may
+ * list. The exact name sorts first among those that start with it, so the first page holds it.
+ *
+ * @param ref - The artifact.
+ * @returns True when it is a model the list shows.
+ * @throws {ApiError} for a refusal.
+ */
+export async function isModel(ref: ModelRef): Promise<boolean> {
+  const q = `${ref.namespace}.${ref.name}`;
+  const readable = await listEnvironments();
+  if (q.length > MAX_Q || !readable.some((choice) => choice.name === ref.environment)) {
+    return false;
+  }
+  const page = await listModels(ref.environment, { namespace: ref.namespace, q });
+  return page.items.some((model) => model.namespace === ref.namespace && model.name === ref.name);
 }
 
 /**
