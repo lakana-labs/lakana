@@ -544,6 +544,42 @@ Answer fields: `ModelProfileOut`
 | `profiled_at` | text (date-time) or null | yes | When the newest training set was profiled; `null` before. |
 | `training_sets` | list of `ModelTrainingProfileOut` | yes | The profiled training sets, by parameter. |
 
+## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/comparisons`
+
+List the tables downstream of a model that hold a comparison of its predictions
+
+A team compares Champion with Challenger with `lakana.compare`, and the groups of an A/B test with `lakana.compare_groups`, in an asset of its own that writes a table. This finds those tables by lineage and shape: it walks down from the model at most two assets, as the caller, through the catalog graph, and lists each table whose columns hold every output column of one of the two helpers (``metrics`` or ``groups``). The walk examines at most 50 tables; `truncated` says when more lay downstream. Only tables the caller may read are listed or counted, and the walk does not go through what the caller may not see (it needs `READ_ENVIRONMENT` to cross an asset). No data is read: read a table's rows with a query. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists, 404 when the caller may read the name and no model has it, and 422 when the cursor is not one this list issued.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+| `path` | path | yes | text | Dot-joined namespace path. |
+| `name` | path | yes | text | Model name. |
+| `limit` | query | no | whole number | Most tables returned (1 to 1,000). |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | This page of tables, by name, the cursor of the next, and whether the search was cut. | `ModelComparisonPage` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+
+Answer fields: `ModelComparisonPage`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `ModelComparisonOut` | yes | The tables on this page; only tables you may read. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `None` on the last page. |
+| `truncated` | true or false | yes | Whether more tables lay downstream than one search examines (50), so a comparison table may be missing from the list. |
+
 ## `GET /api/v1/environments/{env}/models`
 
 List the models of an environment, one page at a time

@@ -15,11 +15,15 @@ from sqlalchemy.orm import Session
 
 from lakana_core.models import (
     Environment,
+    EnvironmentDeployment,
+    JobVersion,
     MlAbTest,
     MlAbTestRun,
     MlModelPointer,
     Principal,
     QueryRun,
+    Repository,
+    RepositoryKind,
     Table,
 )
 from lakana_core.models.query_run import QueryOrigin, QueryRunStatus
@@ -30,6 +34,7 @@ from tests.server_test_helpers import (
     create_environment,
     create_namespace,
     create_table,
+    create_table_with_fields,
     upload_artifact,
 )
 
@@ -1020,3 +1025,196 @@ def test_a_task_token_sees_no_one_who_deployed_and_no_run_of_an_ab_test(
     assert {e["deployed_by"] for e in history.json()["items"]} == {None}
     runs = tested.get(f"{_MODELS}/ab-tests/winter/runs", headers=reader.headers).json()["items"]
     assert [(r["run_id"], r["table"]) for r in runs] == [(None, "gold.scores")] * 2
+
+
+_METRICS = ("prediction", "metric", "value", "rows")
+_GROUPS = ("rows", "open", "missing", "value", "difference", "lower", "upper", "relative", "state")
+
+
+def _deploy_comparisons(client: TestClient) -> None:
+    """Deploy a scoring asset of `models.churn` and two assets that compare its predictions.
+
+    `gold.churn_scores` is scored with the model; `gold.churn_comparison` is
+    `lakana.compare`'s answer by `model_pointer`, `gold.churn_ab_result`
+    `lakana.compare_groups`'s by `ab_group`, and `gold.churn_report` is a plain table.
+
+    Parameters
+    ----------
+    client
+        The test client; `dev` and `models` exist.
+    """
+    tables = {
+        "churn_scores": ("customer_id", "model_pointer", "score"),
+        "churn_comparison": ("model_pointer", *_METRICS),
+        "churn_ab_result": ("ab_group", *_GROUPS),
+        "churn_report": ("customer_id", "score"),
+    }
+    for table, columns in tables.items():
+        fields = {i + 1: name for i, name in enumerate(columns)}
+        create_table_with_fields(client, "dev", "gold", table, fields)
+
+    def sql(table: str) -> dict[str, Any]:
+        return {
+            "table": f"gold.{table}",
+            "kind": "sql",
+            "path": f"assets/{table}.sql",
+            "references": ["gold.churn_scores"],
+        }
+
+    assets = [
+        {
+            "table": "gold.churn_scores",
+            "kind": "python",
+            "path": "assets/score.py",
+            "inputs": {"model": "models.churn", "rows": "silver.rows"},
+        },
+        sql("churn_comparison"),
+        sql("churn_ab_result"),
+        sql("churn_report"),
+    ]
+    app = cast("FastAPI", client.app)
+    with Session(app.state.engine) as session:
+        env_id = session.scalars(select(Environment.id).where(Environment.name == "dev")).one()
+        repo = Repository(
+            id=uuid.uuid4(), name="scoring", kind=RepositoryKind.HTTPS, url="https://h/s.git"
+        )
+        session.add(repo)
+        session.flush()
+        version = JobVersion(
+            id=uuid.uuid4(),
+            repository_id=repo.id,
+            environment_id=env_id,
+            commit_sha="d" * 40,
+            manifest_json={"version": 13, "assets": assets, "edges": []},
+            code_uri="file:///x",
+            code_sha256="0" * 64,
+        )
+        session.add(version)
+        session.flush()
+        session.add(
+            EnvironmentDeployment(
+                environment_id=env_id, repository_id=repo.id, current_job_version_id=version.id
+            )
+        )
+        session.commit()
+
+
+@pytest.fixture
+def compared(trained: TestClient) -> TestClient:
+    """Provide a client whose `models.churn` has a scoring asset and two comparison tables.
+
+    Parameters
+    ----------
+    trained
+        The client with version 1.
+
+    Returns
+    -------
+    TestClient
+        The same client.
+    """
+    _deploy_comparisons(trained)
+    return trained
+
+
+def test_comparisons_are_found_by_lineage_and_shape(compared: TestClient) -> None:
+    page = compared.get(f"{_MODELS}/comparisons", headers=AUTH_HEADER)
+    assert page.status_code == 200, page.text
+    assert page.json() == {
+        "items": [
+            {
+                "table": "gold.churn_ab_result",
+                "kind": "groups",
+                "by": ["ab_group"],
+                "columns": ["ab_group", *_GROUPS],
+            },
+            {
+                "table": "gold.churn_comparison",
+                "kind": "metrics",
+                "by": ["model_pointer"],
+                "columns": ["model_pointer", *_METRICS],
+            },
+        ],
+        "next_cursor": None,
+        "truncated": False,
+    }
+
+
+def test_the_page_is_items_and_next_cursor(compared: TestClient) -> None:
+    first = compared.get(f"{_MODELS}/comparisons?limit=1", headers=AUTH_HEADER).json()
+    assert set(first) == {"items", "next_cursor", "truncated"}
+    assert [t["table"] for t in first["items"]] == ["gold.churn_ab_result"]
+    rest = compared.get(
+        f"{_MODELS}/comparisons",
+        params={"limit": 1, "cursor": first["next_cursor"]},
+        headers=AUTH_HEADER,
+    ).json()
+    assert ([t["table"] for t in rest["items"]], rest["next_cursor"]) == (
+        ["gold.churn_comparison"],
+        None,
+    )
+    other = compared.get(f"{_MODELS}/pointers?limit=1", headers=AUTH_HEADER)
+    assert other.status_code == 200
+    foreign = compared.get(
+        f"{_MODELS}/comparisons", params={"cursor": "bm90LWEtY3Vyc29y"}, headers=AUTH_HEADER
+    )
+    assert foreign.status_code == 422
+    too_many = compared.get(f"{_MODELS}/comparisons?limit=1001", headers=AUTH_HEADER)
+    assert too_many.status_code == 422
+
+
+def test_a_comparison_table_the_caller_may_not_read_is_not_listed(compared: TestClient) -> None:
+    caller = _token_for(
+        compared,
+        "analyst",
+        [
+            _READ_ENV,
+            _grant("models", "churn"),
+            _grant("gold", "churn_scores"),
+            _grant("gold", "churn_comparison"),
+        ],
+    )
+    page = compared.get(f"{_MODELS}/comparisons", headers=caller).json()
+    assert [(t["table"], t["kind"]) for t in page["items"]] == [
+        ("gold.churn_comparison", "metrics")
+    ]
+    assert page["truncated"] is False
+    # Without the prediction table, the walk does not go through it.
+    blind = _token_for(
+        compared,
+        "blind",
+        [_READ_ENV, _grant("models", "churn"), _grant("gold", "churn_comparison")],
+    )
+    assert compared.get(f"{_MODELS}/comparisons", headers=blind).json()["items"] == []
+
+
+@pytest.mark.parametrize("grants", ["none", "environment only", "every table but the model"])
+def test_comparisons_answer_one_403_whatever_exists(compared: TestClient, grants: str) -> None:
+    bodies = {
+        "none": [],
+        "environment only": [_READ_ENV],
+        "every table but the model": [
+            _READ_ENV,
+            *(_grant("gold", t) for t in ("churn_scores", "churn_comparison", "churn_ab_result")),
+        ],
+    }
+    caller = _token_for(compared, "caller", bodies[grants])
+    real = compared.get(f"{_MODELS}/comparisons", headers=caller)
+    missing = compared.get(f"{_MODELS.replace('churn', 'ghost')}/comparisons", headers=caller)
+    assert real.status_code == 403
+    assert (real.status_code, real.json()["detail"].replace("churn", "x")) == (
+        missing.status_code,
+        missing.json()["detail"].replace("ghost", "x"),
+    )
+
+
+def test_comparisons_of_a_table_or_a_plain_artifact_are_refused_as_for_the_model(
+    compared: TestClient,
+) -> None:
+    table = compared.get(f"{_ENV}/namespaces/gold/models/churn_scores/comparisons")
+    assert table.status_code == 401
+    as_admin = compared.get(
+        f"{_ENV}/namespaces/gold/models/churn_scores/comparisons", headers=AUTH_HEADER
+    )
+    model = compared.get(f"{_ENV}/namespaces/gold/models/churn_scores", headers=AUTH_HEADER)
+    assert (as_admin.status_code, as_admin.json()) == (model.status_code, model.json())

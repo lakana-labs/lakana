@@ -5929,6 +5929,77 @@ class ModelPointerPage:
 
 
 @dataclass(frozen=True, kw_only=True)
+class ModelComparison:
+    """A table downstream of a model that holds a comparison of its predictions.
+
+    The server finds it by lineage and shape: at most two assets down from the model, its
+    columns hold every output column of `lakana.compare` or `lakana.compare_groups`.
+
+    Parameters
+    ----------
+    table
+        The table's dotted name; read its rows with a query.
+    kind
+        ``metrics`` (`lakana.compare`'s columns) or ``groups`` (`lakana.compare_groups`'s). The
+        list is open: a newer server may add kinds, and the SDK keeps one it does not know as
+        it was sent.
+    by
+        The columns it is grouped by, in schema order; for ``groups`` the group column is
+        among them.
+    columns
+        All its columns, in schema order.
+    """
+
+    table: str
+    kind: str
+    by: tuple[str, ...]
+    columns: tuple[str, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelComparisonPage:
+    """One page of a model's comparison tables, by name.
+
+    The page is iterable and sized over its items; `client.models.comparisons.iter` walks every
+    page.
+
+    Parameters
+    ----------
+    items
+        The tables on this page; only tables you may read.
+    next_cursor
+        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
+    truncated
+        Whether more tables lay downstream than one search examines (50), so a comparison
+        table may be missing from the list.
+    """
+
+    items: list[ModelComparison]
+    next_cursor: str | None
+    truncated: bool
+
+    def __iter__(self) -> Iterator[ModelComparison]:
+        """Walk the tables of this page.
+
+        Returns
+        -------
+        Iterator of ModelComparison
+            Each table of the page, by name.
+        """
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        """Count the tables of this page.
+
+        Returns
+        -------
+        int
+            How many tables the page holds.
+        """
+        return len(self.items)
+
+
+@dataclass(frozen=True, kw_only=True)
 class ModelPointerMove:
     """One move of a pointer: a deploy, rollback or undeploy that set, moved or removed it.
 
