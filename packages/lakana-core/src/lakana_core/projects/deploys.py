@@ -5371,7 +5371,7 @@ class DeployService:
         standing: dict[str, dict[str, int]] | None = None
         for asset in sorted(assets, key=lambda a: a.path):
             found, problems = resolve_scoring_sets(
-                asset, lookup, producer, readable_model, environment
+                asset, lookup, producer, readable_model, environment, own=own
             )
             selectors = {selector.parameter: selector for selector in asset.model_selectors}
             widened: list[ResolvedScoringSet] = []
@@ -5395,6 +5395,10 @@ class DeployService:
                 else:
                     widened.append(done)
             found = tuple(widened)
+            # In their parameters' order: a pointed version's refusal last would tell a reader
+            # shown `NOT_A_MODEL` in its place that the input is a model (#1049).
+            order = {parameter: i for i, (parameter, _) in enumerate(asset.scoring_sets)}
+            problems.sort(key=lambda told: order.get(told.parameter or "", len(order)))
             # In this project the producer's side refuses the loop (`resolve_training_sets`).
             problems += own_prediction_issues(asset, readable_model, elsewhere_producer)
             line = asset.block_line or asset.body_line

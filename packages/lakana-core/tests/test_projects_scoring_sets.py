@@ -56,6 +56,7 @@ from lakana_core.projects.scoring_sets import (
     ResolvedScoringSet,
     own_prediction_issues,
     resolve_scoring_sets,
+    with_pointed_tables,
     with_scoring_set_reads,
 )
 from lakana_core.projects.training_sets import ResolvedTrainingSet
@@ -173,6 +174,7 @@ def _refusals(
     model: bool = True,
     spine: TargetInfo | None = _SPINE,
     features: TargetInfo | None = _FEATURES,
+    own: frozenset[str] = frozenset(),
 ) -> tuple[tuple[ResolvedScoringSet, ...], list[Refusal]]:
     """Resolve a scoring asset against fixed answers.
 
@@ -189,6 +191,8 @@ def _refusals(
     features
         What the lookup knows of the feature table `gold.f`; `None` when the deployer may not
         read it.
+    own
+        The project's own tables.
 
     Returns
     -------
@@ -201,6 +205,7 @@ def _refusals(
         lambda name: sets,
         lambda name: model,
         "dev",
+        own=own,
     )
 
 
@@ -843,6 +848,33 @@ def test_a_pointed_versions_unreadable_table_is_refused_without_its_name(
         ]
 
 
+def test_refusals_of_scoring_sets_keep_their_parameters_order(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A pointed version's refusal sits where an input that is no model has its line (#1049).
+
+    Last, it would tell a reader who may not read the model that its input is one.
+    """
+    _deployed_manifest(session, principal, _repo(session, "other"), _producer_manifest())
+    for table in ("f", "f2", "c"):
+        ensure_table(session, "dev", "gold", table)
+    stored_model_version(session, "dev", "gold.m", 1)
+    stored_model_version(session, "dev", "gold.m", 2, training=_trained_on("gold.f", "gold.f2"))
+    _point(session, "gold.m", "champion", 1)
+    _point(session, "gold.m", "challenger", 2)
+    reader = _read_environment_only(session, principal, "gold.m", "gold.f", "gold.c")
+    sets = (
+        ("a", ScoringSetDecl("gold.c", "model", None)),
+        ("b", ScoringSetDecl("gold.none", "model", None)),
+    )
+    asset = dataclasses.replace(_scorer(selector=_CHAMPION), scoring_sets=sets)
+    service = DeployService(session, GrantAuthorization(session))
+    _, issues = service.resolve_scoring_sets(
+        reader, "dev", _repo(session).id, [asset], training_sets={}, models=frozenset({"gold.m"})
+    )
+    assert [i.message.split(":")[0] for i in issues] == ["Scoring set `a`", "Scoring set `b`"]
+
+
 def test_a_pointer_selector_deploys_and_records_no_warning_when_set(
     session: Session, env: None, principal: PrincipalRef
 ) -> None:
@@ -1220,15 +1252,40 @@ def test_a_scoring_set_refusal_names_the_model_only_to_its_readers(
         ({"sets": (_TRAINED, dataclasses.replace(_TRAINED, parameter="other"))}, ("gold.m",)),
         ({"spine": None}, ("gold.m",)),
         ({"features": None}, ("gold.m",)),
-        ({"spine": TargetInfo(None, (), False, ("id", "as_of"))}, ("gold.m", "gold.f")),
-        ({"spine": TargetInfo(None, (), False, ("customer_id", "revenue"))}, ("gold.m",)),
+        ({"spine": TargetInfo(None, (), False, None, artifact=True)}, ("gold.m", "gold.c")),
+        ({"time": "when"}, ("gold.m", "gold.c")),
+        ({"spine": TargetInfo(None, (), False, ("id", "as_of"))}, ("gold.m", "gold.c", "gold.f")),
+        (
+            {"spine": TargetInfo(None, (), False, ("id", "as_of")), "own": frozenset({"gold.c"})},
+            ("gold.m", "gold.f"),
+        ),
+        # `gold.f` is taken whole: the clash tells of its columns now, not the model's features.
+        (
+            {"spine": TargetInfo(None, (), False, ("customer_id", "revenue"))},
+            ("gold.m", "gold.c", "gold.f"),
+        ),
+        (
+            {
+                "spine": TargetInfo(None, (), False, ("customer_id", "revenue")),
+                "sets": (
+                    dataclasses.replace(
+                        _TRAINED, features=(dataclasses.replace(_JOIN, columns=("revenue",)),)
+                    ),
+                ),
+            },
+            ("gold.m", "gold.c"),
+        ),
     ],
 )
 def test_every_refusal_of_a_model_input_tells_of_the_model(
     kwargs: dict[str, Any], targets: tuple[str, ...]
 ) -> None:
-    """Each is withheld as the input that is no model is refused; the key's table too (#1049)."""
-    ((refusal,),) = _refusals(_scorer(), **kwargs)[1:]
+    """Each is withheld as an input that is no model is refused, its tables too (#1049).
+
+    Every table it tells of is a target, but the project's own.
+    """
+    time = kwargs.pop("time", None)
+    ((refusal,),) = _refusals(_scorer(time=time), **kwargs)[1:]
     assert (refusal.targets, refusal.withheld) == (targets, _NOT_A_MODEL)
     ((plain,),) = _refusals(_scorer(), model=False)[1:]
     assert (plain.message, plain.targets, plain.withheld) == (_NOT_A_MODEL, (), None)
@@ -1251,3 +1308,12 @@ def test_a_pin_to_a_missing_version_names_the_model_only_to_its_readers(
         'only a model input may be pinned: remove "@7".'
     )
     assert whole == issue.render()
+
+
+def test_an_unreadable_pointed_version_tells_of_the_model() -> None:
+    """Others are shown the line an input that is no model gets (#1049)."""
+    refused = with_pointed_tables(
+        _SCORED, [1, 2], lambda version: ("gold.f", "gold.f2"), lambda table: table != "gold.f2"
+    )
+    assert isinstance(refused, Refusal)
+    assert (refused.targets, refused.withheld) == (("gold.m",), _NOT_A_MODEL)

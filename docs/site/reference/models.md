@@ -273,9 +273,11 @@ builds the join with exactly those columns.
 refused by `lakana.scoring_set` and `@asset` themselves, with the same words at deploy.
 
 Each refusal of a scoring set but the one for an input that is no model tells that the input
-is a model, and the one for a missing key also names a feature table. A reader of the failed
-deploy who may not read the model (or that table) is shown the line for an input that is no
-model in its place; the one about a model trained on its own scores is left out for them.
+is a model, and those about the spine tell what it is or lacks, and which columns a feature
+table taken whole has. A reader of the failed deploy who may not read the model, the spine or
+such a feature table (other than the project's own tables) is shown the line for an input that
+is no model in its place, in the same order; the one about a model trained on its own scores is
+left out for them.
 
 **At run time** the task fails for good (`code_changed`) when the loaded version does not fit
 what the deploy froze:
@@ -355,7 +357,8 @@ model version; `lakana model version list gold.churn_model --env prod` shows whi
 A dry run checks the same. The deploy checks the versions again while it records them, so a
 version deleted in between is caught there and nothing of the deploy is recorded. A refusal that
 names a model, here and for A/B tests below (also one of `lakana.yaml` itself, such as a pointer
-name, too many pointers or a repeated key under `environments.<env>.models.pointers.<model>`),
+name, too many pointers or a repeated key under `environments.<env>.models.pointers.<model>`,
+or under the top-level `models:`, which is refused),
 is shown in the failed deploy's error only to the one who deployed and to a reader who may read
 the model, as a line about a table you may not read is; to anyone else it is left out. Two
 pointers on one version (`champion: 5, challenger: 5`, as just after a promotion) are both recorded, and

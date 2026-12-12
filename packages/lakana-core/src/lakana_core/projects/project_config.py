@@ -1621,7 +1621,7 @@ def pydantic_issues(
 
 
 def _model_of(parts: Sequence[object]) -> str | None:
-    """Name the model a refusal under ``environments.<env>.models.<key>.<model>`` tells of.
+    """Name the model a refusal under ``[environments.<env>.]models.<key>.<model>`` tells of.
 
     Such a refusal names the model, so it is shown only to a reader of the failed deploy who
     may read the model, as the deploy's own refusals of pointers and A/B tests are (#1049). The
@@ -1645,6 +1645,9 @@ def _model_of(parts: Sequence[object]) -> str | None:
         and parts[3] in ("pointers", "ab_tests")
     ):
         return str(parts[4])
+    # The top-level `models:` is refused, but its keys are still read and named.
+    if len(parts) > 2 and parts[0] == "models" and parts[1] in ("pointers", "ab_tests"):
+        return str(parts[2])
     return None
 
 

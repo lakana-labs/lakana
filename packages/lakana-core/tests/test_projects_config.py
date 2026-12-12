@@ -1359,6 +1359,9 @@ def test_an_unknown_ab_test_key_is_named() -> None:
         "        gold.m: {champion: 2}\n",
         "environments:\n  prod:\n    models:\n      ab_tests:\n        gold.m:\n"
         "          name: t\n          name: u\n",
+        "models:\n  pointers:\n    gold.m: {Champion: 3}\n",
+        "models:\n  pointers:\n    gold.m: {champion: 1}\n    gold.m: {champion: 2}\n",
+        "models:\n  ab_tests:\n    gold.m: {name: t, split: {challenger: 10%}, shares: 1}\n",
     ],
 )
 def test_a_refusal_under_a_models_key_names_it_only_to_its_readers(text: str) -> None:
