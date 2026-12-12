@@ -10,13 +10,11 @@ import { type JSX, lazy, type ReactNode, Suspense, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 
 import { getModelVersion, type ModelRef } from "../api/models";
-import { ListSkeleton } from "../catalog/ListSkeleton";
-import { ReadFailed } from "../catalog/ReadFailed";
 import { NotFound } from "../shell/NotFound";
 import { Page } from "../shell/Page";
 import { SectionTabs } from "../shell/SectionTabs";
 import { useResource } from "../shell/useResource";
-import { isRefusal, modelTrail, Refused } from "./frame";
+import { modelTrail, Unread } from "./frame";
 import { versionPath, type VersionTab } from "./paths";
 import { VERSION_TABS } from "./versionTabs";
 import { VersionOverview } from "./VersionOverview";
@@ -118,21 +116,10 @@ function VersionRead({
     version: version === undefined ? String(number) : String(version.version),
   });
   const trail = modelTrail(t, ref, true);
-  if (isRefusal(resource.failure)) {
-    return (
-      <Page title={title} trail={trail}>
-        <Refused modelRef={ref} />
-      </Page>
-    );
-  }
   if (version === undefined) {
     return (
       <Page title={title} trail={trail}>
-        {resource.error === null ? (
-          <ListSkeleton />
-        ) : (
-          <ReadFailed message={resource.error} onRetry={resource.reload} />
-        )}
+        <Unread modelRef={ref} resource={resource} />
       </Page>
     );
   }

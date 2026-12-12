@@ -30,7 +30,7 @@ import { wordFor } from "../i18n/serverWord";
 import { useResource } from "../shell/useResource";
 import { markedText, VisibleText } from "../shell/VisibleText";
 import { StatusLabel } from "../status/StatusLabel";
-import { TableLink } from "./frame";
+import { Panel, TableLink } from "./frame";
 import "./versionStrings";
 
 /** The strings of the tab. */
@@ -42,32 +42,6 @@ interface PanelProps {
   readonly modelRef: ModelRef;
   /** The version. */
   readonly version: ModelVersionOut;
-}
-
-/**
- * A flat panel with its heading, named by it.
- *
- * @param props - The heading and the content.
- * @param props.heading - The panel's name.
- * @param props.children - Its content.
- * @returns The panel.
- */
-function Panel({
-  heading,
-  children,
-}: {
-  readonly heading: string;
-  readonly children: ReactNode;
-}): JSX.Element {
-  const id = useId();
-  return (
-    <section className="flat-panel" aria-labelledby={id}>
-      <h2 className="panel-title" id={id}>
-        {heading}
-      </h2>
-      {children}
-    </section>
-  );
 }
 
 /**

@@ -12,7 +12,7 @@
  */
 import "../catalog/table/table.css";
 
-import { type JSX, type ReactNode, useCallback, useId, useMemo } from "react";
+import { type JSX, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { listDrift, type ModelRef, type ModelVersionOut } from "../api/models";
@@ -27,7 +27,7 @@ import { LineageList } from "../catalog/table/LineageList";
 import "../catalog/table/lineageStrings";
 import { useResource } from "../shell/useResource";
 import { markedText, VisibleText } from "../shell/VisibleText";
-import { HeadRow, RunLink, TableLink } from "./frame";
+import { HeadRow, Panel, RunLink, TableLink } from "./frame";
 import { scoredBy } from "./scoredBy";
 import { PointerPill } from "./words";
 import "./versionStrings";
@@ -47,32 +47,6 @@ interface PartProps {
   readonly modelRef: ModelRef;
   /** The version. */
   readonly version: ModelVersionOut;
-}
-
-/**
- * A flat panel with its heading, named by it.
- *
- * @param props - The heading and the content.
- * @param props.heading - The panel's name.
- * @param props.children - Its content.
- * @returns The panel.
- */
-function Panel({
-  heading,
-  children,
-}: {
-  readonly heading: string;
-  readonly children: ReactNode;
-}): JSX.Element {
-  const id = useId();
-  return (
-    <section className="flat-panel" aria-labelledby={id}>
-      <h2 className="panel-title" id={id}>
-        {heading}
-      </h2>
-      {children}
-    </section>
-  );
 }
 
 /** One table the version was trained on, and how. */
