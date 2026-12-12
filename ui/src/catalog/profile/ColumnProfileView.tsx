@@ -142,6 +142,8 @@ export function ColumnProfileView({ column, sampled }: ColumnProfileViewProps): 
   // A kind the interface does not know may hold values it cannot write: its counts only.
   const known = KINDS.includes(column.kind);
   const values = known && !hidden && !column.counts_only;
+  // All its rows empty, or (a float) none finite: the profile kept no value to show.
+  const kept = (column.quantiles?.length ?? 0) > 0 || (column.top?.length ?? 0) > 0;
   const fact = (term: string, answer: ReactNode): JSX.Element => (
     <>
       <dt>{term}</dt>
@@ -171,6 +173,8 @@ export function ColumnProfileView({ column, sampled }: ColumnProfileViewProps): 
       </dl>
       {hidden && <p>{t(`${P}.valuesHidden`)}</p>}
       {!hidden && column.counts_only && <p>{t(`${P}.countsOnly`)}</p>}
+      {values && column.kind === "other" && <p>{t(`${P}.otherKind`)}</p>}
+      {values && column.kind !== "other" && !kept && <p>{t(`${P}.noValues`)}</p>}
       {values && sampled !== null && (
         <p className="second">{t(`${P}.sampled`, { count: sampled })}</p>
       )}

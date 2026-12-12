@@ -172,7 +172,27 @@ describe("ColumnProfileView", () => {
   it("says when a column has no values to show", () => {
     const { container } = render(
       <ColumnProfileView
-        column={column({ kind: "other", nulls: 1200, quantiles: null, mean: null, distinct: 0 })}
+        column={column({ nulls: 1200, quantiles: null, mean: null, distinct: 0 })}
+        sampled={null}
+      />,
+    );
+
+    expect(facts(container)).toEqual([
+      ["Kind", "Number"],
+      ["Rows", "1,200"],
+      ["Empty", "1,200 (100.0 %)"],
+      ["Distinct values", "About 0"],
+    ]);
+    expect(
+      screen.getByText("No values to show: the rows are all empty, or none holds a finite value."),
+    ).toBeVisible();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("says that a column of another type keeps its counts only", () => {
+    const { container } = render(
+      <ColumnProfileView
+        column={column({ kind: "other", nulls: 0, quantiles: null, mean: null, distinct: null })}
         sampled={null}
       />,
     );
@@ -180,10 +200,12 @@ describe("ColumnProfileView", () => {
     expect(facts(container)).toEqual([
       ["Kind", "Other"],
       ["Rows", "1,200"],
-      ["Empty", "1,200 (100.0 %)"],
-      ["Distinct values", "About 0"],
+      ["Empty", "0 (0.0 %)"],
     ]);
-    expect(screen.queryByRole("table")).toBeNull();
+    expect(
+      screen.getByText("A profile keeps only the counts of a column of this type."),
+    ).toBeVisible();
+    expect(screen.queryByText(/No values to show/)).toBeNull();
   });
 
   it("gives an empty column no share of empty rows", () => {

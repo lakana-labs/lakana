@@ -216,7 +216,9 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["description","description_language","description_source","label","label_language","label_source","name","nullable","terms","type"]':
     "ColumnOut",
   '["detail","type"]': "ErrorBody",
-  '["detail"]': "ErrorBody",
+  // A refusal with its sentence only: InstanceStatusOut fits it with fewer fields than ErrorBody,
+  // and holds `detail` as free text alike, so the sentence is read the same.
+  '["detail"]': "InstanceStatusOut",
   '["display_name","kind","name","state"]': "LinkDescriptionOut",
   '["distance","id","kind","name","repository"]': "GraphNodeOut",
   '["distance","id","kind","name","table_type"]': "GraphNodeOut",

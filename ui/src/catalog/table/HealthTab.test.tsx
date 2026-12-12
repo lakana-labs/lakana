@@ -576,8 +576,11 @@ describe("HealthTab", () => {
     await within(dialog).findByRole("heading", { level: 3, name: "Reference: snapshot 4822" });
     expect(new URLSearchParams(router.state.location.search).get("profile")).toBe("amount");
     expect(
-      server.sent.filter((request) => request.path.startsWith(PROFILES_PATH)).map((r) => r.path),
-    ).toEqual([`${PROFILES_PATH}?limit=50`, `${PROFILES_PATH}/4823`, `${PROFILES_PATH}/4822`]);
+      server.sent
+        .filter((request) => request.path.startsWith(PROFILES_PATH))
+        .map((r) => r.path)
+        .sort(),
+    ).toEqual([`${PROFILES_PATH}/4822`, `${PROFILES_PATH}/4823`, `${PROFILES_PATH}?limit=50`]);
 
     await user.click(within(dialog).getByRole("button", { name: "Close dialog" }));
     await waitFor(() => {

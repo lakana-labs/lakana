@@ -98,6 +98,8 @@ export class ApiError extends Error {
   readonly state: string | undefined;
   /** The request body's field the refusal concerns (such as `url`), where the server names one. */
   readonly field: string | undefined;
+  /** The server's code of the refusal, such as `table_profile_not_found`, where it sends one. */
+  readonly code: string | undefined;
 
   /**
    * Builds the error.
@@ -109,6 +111,7 @@ export class ApiError extends Error {
    * @param extra.reason - Why a session ended, or why a secret may not be named.
    * @param extra.state - Why a link cannot be used.
    * @param extra.field - The request body's field the refusal concerns.
+   * @param extra.code - The server's code of the refusal.
    */
   constructor(
     status: number,
@@ -118,6 +121,7 @@ export class ApiError extends Error {
       reason?: string | undefined;
       state?: string | undefined;
       field?: string | undefined;
+      code?: string | undefined;
     } = {},
   ) {
     super(detail);
@@ -128,6 +132,7 @@ export class ApiError extends Error {
     this.reason = extra.reason;
     this.state = extra.state;
     this.field = extra.field;
+    this.code = extra.code;
   }
 }
 
@@ -307,6 +312,8 @@ interface ErrorBody {
   readonly state?: unknown;
   /** The request body's field the refusal concerns. */
   readonly field?: unknown;
+  /** The refusal's code. */
+  readonly code?: unknown;
 }
 
 /**
@@ -359,6 +366,7 @@ async function refusal(response: Response): Promise<ApiError> {
     reason: text(body.reason),
     state: text(body.state),
     field: text(body.field),
+    code: text(body.code),
   });
 }
 

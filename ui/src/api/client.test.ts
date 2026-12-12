@@ -177,6 +177,7 @@ describe("send", () => {
           detail: "A package index named 'team' already exists.",
           type: "AlreadyExistsError",
           field: "name",
+          code: "package_index_exists",
         },
       },
       "GET /api/v1/sign-in/session": {
@@ -201,10 +202,16 @@ describe("send", () => {
       state: "expired",
       reason: undefined,
       field: undefined,
+      code: undefined,
       message: "This sign-in link has expired.",
     });
     expect(ended).toMatchObject({ status: 401, type: "SessionEndedError", reason: "idle" });
-    expect(taken).toMatchObject({ status: 409, type: "AlreadyExistsError", field: "name" });
+    expect(taken).toMatchObject({
+      status: 409,
+      type: "AlreadyExistsError",
+      field: "name",
+      code: "package_index_exists",
+    });
   });
 
   it("joins a validation error's problems into one detail", async () => {

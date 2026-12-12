@@ -165,7 +165,7 @@ function ProfileFromAddress({ health }: HealthProps): JSX.Element | null {
         table={ref}
         column={asked}
         snapshot={signal.snapshot_id}
-        reference={typeof reference === "number" ? reference : null}
+        reference={typeof reference === "string" ? reference : null}
         onClose={close}
       />
     </Suspense>

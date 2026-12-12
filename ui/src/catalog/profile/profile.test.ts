@@ -38,16 +38,12 @@ describe("profile", () => {
   it("writes dates and timestamps as dates", () => {
     expect(profileValue("date", 19_700, "en")).toBe("Dec 9, 2023");
     const micros = Date.parse("2026-11-12T06:06:00Z") * 1_000;
-    expect(profileValue("timestamp", micros, "en")).toBe(
-      new Intl.DateTimeFormat("en", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-        timeZoneName: "short",
-      }).format(Date.parse("2026-11-12T06:06:00Z")),
-    );
+    // In a zone an hour east of UTC, the time is the zone's own, named, not UTC's. (The space
+    // before AM is a narrow one in some ICU versions: any space will do.)
+    const at = (zone: string) =>
+      profileValue("timestamp", micros, "en", zone).replaceAll(/\s/g, " ");
+    expect(at("Europe/Berlin")).toBe("Nov 12, 2026, 7:06 AM GMT+1");
+    expect(at("America/New_York")).toBe("Nov 12, 2026, 1:06 AM EST");
     // Outside the years 1 to 9999 there is no date to write: the number shows.
     expect(profileValue("date", 9e9, "en")).toBe("9,000,000,000");
   });

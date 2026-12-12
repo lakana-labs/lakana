@@ -94,9 +94,15 @@ function numberText(value: number, language: string): string {
  * @param kind - The column's profile kind, as the server sent it.
  * @param value - The value.
  * @param language - The person's language.
+ * @param timeZone - The zone a timestamp is written in; the person's own when not given.
  * @returns The text.
  */
-export function profileValue(kind: string, value: number, language: string): string {
+export function profileValue(
+  kind: string,
+  value: number,
+  language: string,
+  timeZone?: string,
+): string {
   const ms =
     kind === "date"
       ? Math.trunc(value) * DAY
@@ -118,6 +124,7 @@ export function profileValue(kind: string, value: number, language: string): str
           hour: "numeric",
           minute: "2-digit",
           timeZoneName: "short",
+          timeZone,
         },
   ).format(ms);
 }

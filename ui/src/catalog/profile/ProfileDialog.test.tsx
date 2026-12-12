@@ -126,11 +126,47 @@ describe("ProfileDialog", () => {
       ["4822", "2 days ago", "1,100", "Reference"],
       ["4821", "3 days ago", "980", ""],
     ]);
-    expect(profilePaths(server.sent)).toEqual([
-      `${PROFILES_PATH}?limit=50`,
-      `${PROFILES_PATH}/4823`,
+    expect(profilePaths(server.sent).sort()).toEqual([
       `${PROFILES_PATH}/4822`,
+      `${PROFILES_PATH}/4823`,
+      `${PROFILES_PATH}?limit=50`,
     ]);
+  });
+
+  it("shows the reference beside the judged snapshot when the list holds it on a later page", async () => {
+    const { dialog } = await dialogWith({
+      [`GET ${PROFILES_PATH}`]: (request) => ({
+        status: 200,
+        body: request.path.includes("cursor=")
+          ? { items: [listedProfile("4822")], next_cursor: null }
+          : { items: [listedProfile("4823"), listedProfile("4821")], next_cursor: "page-2" },
+      }),
+    });
+
+    const reference = await part(dialog, "Reference: snapshot 4822");
+    await waitFor(() => {
+      expect(median(reference)).toBe("18.5");
+    });
+  });
+
+  it("stands the listed reference profile beside the judged one when the signal names none", async () => {
+    const { dialog } = await dialogWith(
+      {
+        [`GET ${PROFILES_PATH}`]: {
+          status: 200,
+          body: {
+            items: [listedProfile("4823"), listedProfile("4822", { reference: true })],
+            next_cursor: null,
+          },
+        },
+      },
+      { ...DRIFT_SIGNAL, band: null },
+    );
+
+    const reference = await part(dialog, "Reference: snapshot 4822");
+    await waitFor(() => {
+      expect(median(reference)).toBe("18.5");
+    });
   });
 
   it("shows another snapshot's profile when it is picked", async () => {
@@ -178,7 +214,7 @@ describe("ProfileDialog", () => {
         band: {
           ...DRIFT_SIGNAL.band,
           reference: "2026-10-01T00:00:00Z",
-          reference_snapshot_id: 4790,
+          reference_snapshot_id: "4790",
         },
       },
     );
@@ -194,7 +230,7 @@ describe("ProfileDialog", () => {
   it("finds a snapshot by its whole id, past what a number holds", async () => {
     const big = "4589123456789012345";
     const older = "4589123456789012001";
-    const { dialog, server } = await dialogWith(
+    const { dialog } = await dialogWith(
       {
         [`GET ${PROFILES_PATH}`]: {
           status: 200,
@@ -210,18 +246,21 @@ describe("ProfileDialog", () => {
       },
       {
         ...DRIFT_SIGNAL,
-        // As the health's JSON reads them: rounded to the nearest number.
-        snapshot_id: Number(big),
-        band: { ...DRIFT_SIGNAL.band, reference_snapshot_id: Number(older) },
+        snapshot_id: big,
+        band: { ...DRIFT_SIGNAL.band, reference_snapshot_id: older },
       },
     );
 
-    await part(dialog, `Snapshot ${big}`);
-    await part(dialog, `Reference: snapshot ${older}`);
-    expect(profilePaths(server.sent)).toEqual([
-      `${PROFILES_PATH}?limit=50`,
-      `${PROFILES_PATH}/${big}`,
-      `${PROFILES_PATH}/${older}`,
+    await waitFor(async () => {
+      expect(median(await part(dialog, `Snapshot ${big}`))).toBe("42.1");
+    });
+    await waitFor(async () => {
+      expect(median(await part(dialog, `Reference: snapshot ${older}`))).toBe("18.5");
+    });
+    const snapshots = await part(dialog, "Profiled snapshots");
+    expect(rows(snapshots).map((row) => [row[0], row[3]])).toEqual([
+      [big, "Shown"],
+      [older, "Reference"],
     ]);
   });
 
@@ -271,6 +310,42 @@ describe("ProfileDialog", () => {
     await part(dialog, "Profiled snapshots");
   });
 
+  it("says the table is gone when a profile's read finds no table", async () => {
+    const { dialog } = await dialogWith({
+      [`GET ${PROFILES_PATH}/4823`]: {
+        status: 404,
+        body: {
+          type: "NotFoundError",
+          code: "table_not_found",
+          detail: "There is no table gold.sales.fact_sales in prod.",
+        },
+      },
+    });
+
+    const judged = await part(dialog, "Snapshot 4823");
+    expect(
+      await within(judged).findByText(
+        "The table cannot be found any more: it may have been dropped or renamed since the page opened. Reload the page.",
+      ),
+    ).toBeVisible();
+    expect(within(judged).queryByText(/retention/)).toBeNull();
+  });
+
+  it("says when a stored profile cannot be read", async () => {
+    const { dialog } = await dialogWith({
+      [`GET ${PROFILES_PATH}/4823`]: {
+        status: 200,
+        body: tableProfile("4823", 42.1, { rows: null, columns: [] }),
+      },
+    });
+
+    const judged = await part(dialog, "Snapshot 4823");
+    expect(
+      await within(judged).findByText("The server cannot read this snapshot's stored profile."),
+    ).toBeVisible();
+    expect(within(judged).queryByText(/holds no column/)).toBeNull();
+  });
+
   it("says why a profile could not be read, and reads it again with Try again", async () => {
     let calls = 0;
     const { dialog, user } = await dialogWith({
@@ -305,23 +380,25 @@ describe("ProfileDialog", () => {
     ).toBeVisible();
   });
 
-  it("says when the table has no profile yet, and shows a profile without a snapshot as such", async () => {
-    const { dialog, server } = await dialogWith({
+  it("says when the table has no profile yet", async () => {
+    const { dialog } = await dialogWith({
       [`GET ${PROFILES_PATH}`]: { status: 200, body: { items: [], next_cursor: null } },
     });
 
     expect(await within(dialog).findByText("The table has no profile yet.")).toBeVisible();
-    expect(profilePaths(server.sent)).toEqual([`${PROFILES_PATH}?limit=50`]);
     expect(within(dialog).queryByRole("heading", { level: 3 })).toBeNull();
   });
 
   it("lists a profile without a snapshot, which cannot be picked", async () => {
-    const { dialog } = await dialogWith({
-      [`GET ${PROFILES_PATH}`]: {
-        status: 200,
-        body: { items: [listedProfile(null, { rows: null })], next_cursor: null },
+    const { dialog } = await dialogWith(
+      {
+        [`GET ${PROFILES_PATH}`]: {
+          status: 200,
+          body: { items: [listedProfile(null, { rows: null })], next_cursor: null },
+        },
       },
-    });
+      { ...DRIFT_SIGNAL, snapshot_id: null, band: null },
+    );
 
     const snapshots = await part(dialog, "Profiled snapshots");
     expect(rows(snapshots)).toEqual([["No snapshot", "1 day ago", "Unreadable", ""]]);
@@ -329,8 +406,8 @@ describe("ProfileDialog", () => {
     expect(within(dialog).queryByRole("heading", { name: /^Snapshot/ })).toBeNull();
   });
 
-  it("shows the newest profile when the signal's snapshot is not listed", async () => {
-    const { dialog } = await dialogWith({}, { ...DRIFT_SIGNAL, snapshot_id: 5000, band: null });
+  it("shows the newest profile when the signal names no snapshot", async () => {
+    const { dialog } = await dialogWith({}, { ...DRIFT_SIGNAL, snapshot_id: null, band: null });
 
     await part(dialog, "Snapshot 4823");
     expect(within(dialog).queryByRole("heading", { name: /^Reference/ })).toBeNull();
@@ -401,6 +478,6 @@ describe("ProfileDialog", () => {
       [`GET ${PROFILES_PATH}`]: () => new Promise(() => undefined),
     });
 
-    expect(within(dialog).getByRole("status")).toHaveTextContent("Reading the profiles…");
+    expect(within(dialog).getByText("Reading the profiles…")).toHaveAttribute("role", "status");
   });
 });

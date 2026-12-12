@@ -5,9 +5,9 @@
  * with its own chunk, so the profiles stay out of the Health tab's.
  *
  * @remarks
- * A snapshot's id is a 64-bit integer. The health's JSON holds it as a rounded number, so the
- * dialog finds the signal's snapshot and its reference in the list (which keeps every digit) by
- * comparing their numbers, and reads a profile by the listed id only.
+ * A snapshot's id is a 64-bit integer, which the health is read with as text with every digit
+ * (`SIGNAL_IDS`). The dialog reads the judged and the reference profile by those ids at once, so
+ * neither waits for the list, nor needs to be on a page of it the reader has loaded.
  * @packageDocumentation
  */
 import { type JSX, useCallback, useState } from "react";
@@ -41,10 +41,10 @@ export interface ProfileDialogProps {
   readonly table: TableRef;
   /** The column whose profile it shows. */
   readonly column: string;
-  /** The snapshot the drift signal judged, as the health's JSON read it; null when none. */
-  readonly snapshot: number | null;
-  /** The snapshot whose profile the signal judged it against, as read; null when none. */
-  readonly reference: number | null;
+  /** The snapshot the drift signal judged, with every digit; null when none. */
+  readonly snapshot: string | null;
+  /** The snapshot whose profile the signal judged it against, with every digit; null when none. */
+  readonly reference: string | null;
   /** Closes the dialog: Close, ×, Escape and a press outside it all call it. */
   readonly onClose: () => void;
 }
@@ -63,8 +63,10 @@ interface SnapshotProfileProps {
 
 /**
  * One snapshot's profile of the column under its heading: when it was done and the column's
- * profile. It says while it reads, when the retention removed it (404), when the profile holds
- * no such column, and why any other read failed, with Try again.
+ * profile. It says while it reads, when the retention removed it (404
+ * `table_profile_not_found`), when the table is no longer found (any other 404), when the server
+ * cannot read the stored profile, when the profile holds no such column, and why any other read
+ * failed, with Try again.
  *
  * @param props - The table, the column, the snapshot and the heading.
  * @param props.table - The table.
@@ -86,18 +88,23 @@ function SnapshotProfile({ table, column, id, heading }: SnapshotProfileProps): 
   if (read.data !== undefined) {
     const profile = read.data;
     const found = profile.columns?.find((each) => each.name === column);
+    let content: JSX.Element;
+    if (profile.rows === null) {
+      content = <p>{t(`${D}.unreadableProfile`)}</p>;
+    } else if (found === undefined) {
+      content = <p>{t(`${D}.noColumn`, { column: markedName(column) })}</p>;
+    } else {
+      content = <ColumnProfileView column={found} sampled={profile.sampled} />;
+    }
     body = (
       <>
         <p className="second">{t(`${D}.profiledAt`, { when: when(profile.profiled_at) })}</p>
-        {found === undefined ? (
-          <p>{t(`${D}.noColumn`, { column: markedName(column) })}</p>
-        ) : (
-          <ColumnProfileView column={found} sampled={profile.sampled} />
-        )}
+        {content}
       </>
     );
   } else if (read.failure?.status === 404) {
-    body = <p>{t(`${D}.gone`)}</p>;
+    const retention = read.failure.code === "table_profile_not_found";
+    body = <p>{t(retention ? `${D}.gone` : `${D}.tableGone`)}</p>;
   } else if (read.busy || read.error === null) {
     body = <p role="status">{t(`${D}.readingProfile`)}</p>;
   } else {
@@ -174,22 +181,9 @@ function SnapshotRow({ profile, shown, reference, onPick }: SnapshotRowProps): J
 }
 
 /**
- * The listed snapshot whose number is the one the health read.
- *
- * @param listed - The listed profiles.
- * @param read - The snapshot as the health's JSON read it; null for none.
- * @returns Its id with every digit, or null when none is listed.
- */
-function listedId(listed: readonly TableProfileOut[], read: number | null): string | null {
-  return (
-    listed.find((profile) => profile.snapshot_id !== null && Number(profile.snapshot_id) === read)
-      ?.snapshot_id ?? null
-  );
-}
-
-/**
  * The dialog: its title names the column. Under it the profile of the snapshot the signal judged,
- * else of the newest listed snapshot, beside its reference while that one is shown; then every
+ * else of the newest listed snapshot, beside its reference (the signal's, else the listed one
+ * marked so) while that one is shown; then every
  * profiled snapshot, newest first, a page at a time, each showing its profile when picked, the
  * one shown and the reference marked. It says while the list reads, when the table has no
  * profile, and why a read failed, with Try again.
@@ -222,25 +216,68 @@ export default function ProfileDialog({
     useLaterPages(first, readPage, "tbody button");
   const listed = pages.flatMap((page) => page.items);
   const judged =
-    listedId(listed, snapshot) ??
-    listed.find((profile) => profile.snapshot_id !== null)?.snapshot_id ??
-    null;
+    snapshot ?? listed.find((profile) => profile.snapshot_id !== null)?.snapshot_id ?? null;
   const shown = picked ?? judged;
-  const referenceId = listedId(listed, reference);
+  const referenceId = reference ?? listed.find((profile) => profile.reference)?.snapshot_id ?? null;
   const isReference = (profile: TableProfileOut): boolean =>
     profile.reference || (profile.snapshot_id !== null && profile.snapshot_id === referenceId);
-  let body: JSX.Element;
+  let snapshots: JSX.Element;
   if (first.data === undefined) {
-    body =
+    snapshots =
       first.busy || first.error === null ? (
         <p role="status">{t(`${D}.reading`)}</p>
       ) : (
         <ReadFailed message={first.error} onRetry={retry} />
       );
-  } else if (listed.length === 0) {
-    body = <p>{t(`${D}.none`)}</p>;
   } else {
-    body = (
+    snapshots = (
+      <section className="profile-snapshots" ref={holder}>
+        <h3 className="block-subheading">{t(`${D}.snapshots`)}</h3>
+        <div
+          className="list-scroll"
+          role="region"
+          aria-label={t(`${D}.snapshotsRegion`)}
+          // A scrolling region must be reachable by keyboard (WCAG 2.1.1), so it takes a tab stop.
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+          tabIndex={0}
+        >
+          <table className="list list-static">
+            <ListHead
+              columns={[t(`${D}.snapshotHead`), t(`${D}.profiledHead`), t(`${D}.rowsHead`)]}
+              hidden={[t(`${D}.markHead`)]}
+            />
+            <tbody>
+              {listed.map((profile, index) => (
+                <SnapshotRow
+                  key={`${profile.snapshot_id ?? "none"} ${String(index)}`}
+                  profile={profile}
+                  shown={profile.snapshot_id !== null && profile.snapshot_id === shown}
+                  reference={isReference(profile)}
+                  onPick={setPicked}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {laterError === null ? (
+          cursor !== null && (
+            <div className="button-row">
+              <PendingButton className="button" pending={loadingMore} onPress={more}>
+                {t(`${D}.showMore`)}
+              </PendingButton>
+            </div>
+          )
+        ) : (
+          <ReadFailed message={problemText(t, laterError)} onRetry={retryMore} />
+        )}
+      </section>
+    );
+  }
+  // A table without a profile has none of any snapshot: one sentence says so.
+  const body =
+    first.data !== undefined && listed.length === 0 ? (
+      <p>{t(`${D}.none`)}</p>
+    ) : (
       <>
         <div className="profile-pair">
           {shown !== null && (
@@ -262,49 +299,9 @@ export default function ProfileDialog({
             />
           )}
         </div>
-        <section className="profile-snapshots" ref={holder}>
-          <h3 className="block-subheading">{t(`${D}.snapshots`)}</h3>
-          <div
-            className="list-scroll"
-            role="region"
-            aria-label={t(`${D}.snapshotsRegion`)}
-            // A scrolling region must be reachable by keyboard (WCAG 2.1.1), so it takes a tab stop.
-            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-            tabIndex={0}
-          >
-            <table className="list list-static">
-              <ListHead
-                columns={[t(`${D}.snapshotHead`), t(`${D}.profiledHead`), t(`${D}.rowsHead`)]}
-                hidden={[t(`${D}.markHead`)]}
-              />
-              <tbody>
-                {listed.map((profile, index) => (
-                  <SnapshotRow
-                    key={`${profile.snapshot_id ?? "none"} ${String(index)}`}
-                    profile={profile}
-                    shown={profile.snapshot_id !== null && profile.snapshot_id === shown}
-                    reference={isReference(profile)}
-                    onPick={setPicked}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {laterError === null ? (
-            cursor !== null && (
-              <div className="button-row">
-                <PendingButton className="button" pending={loadingMore} onPress={more}>
-                  {t(`${D}.showMore`)}
-                </PendingButton>
-              </div>
-            )
-          ) : (
-            <ReadFailed message={problemText(t, laterError)} onRetry={retryMore} />
-          )}
-        </section>
+        {snapshots}
       </>
     );
-  }
   return (
     <ModalOverlay className="palette-overlay" isOpen isDismissable onOpenChange={onClose}>
       <Modal className="float dialog profile-dialog">

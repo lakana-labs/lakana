@@ -67,7 +67,7 @@ function historyPaths(sent: readonly { readonly path: string }[]): string[] {
 /** An older observation, which a second page brings: a volume within its band. */
 const OLDER = historySignal({
   id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b1f99",
-  snapshot_id: 4790,
+  snapshot_id: "4790",
   observed_at: "2026-11-06T06:06:00Z",
   observed: { added: 1010, total: 47_200 },
   band: { low: 900, high: 1100 },
