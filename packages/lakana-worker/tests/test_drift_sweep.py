@@ -108,6 +108,47 @@ def test_a_marker_taken_over_while_its_worker_is_on_another_keeps_the_name(
         assert _named(session) == [None]
 
 
+def test_a_marker_taken_over_beside_an_unclaimed_one_keeps_the_name(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A task whose other marker its worker has not claimed yet may still be worked: name stays."""
+    _left(world, monkeypatch)
+    with world.session() as session:
+        (first,) = _profiles(session)
+        second = DriftProfile(
+            **{
+                column.key: getattr(first, column.key)
+                for column in DriftProfile.__table__.columns
+                if column.key != "id"
+            }
+        )
+        second.id = uuid.uuid4()
+        second.created_at = first.created_at + timedelta(seconds=1)
+        second.attempts = 0
+        second.claimed_at = None
+        session.add(second)
+        session.commit()
+        swept: list[bool] = []
+
+        def after_one() -> bool:
+            """Stop the sweep once it took one marker.
+
+            Returns
+            -------
+            bool
+                Whether a marker was taken already.
+            """
+            swept.append(True)
+            return len(swept) > 1
+
+        assert drift_sweep.sweep_drift(session, _engine(world), should_stop=after_one) == 1
+        taken = session.get(DriftProfile, first.id)
+        assert taken is not None and taken.state != "due"
+        left = session.get(DriftProfile, second.id)
+        assert left is not None and left.state == "due"
+        assert _named(session) == ["w1"]
+
+
 def test_an_unclaimed_marker_leaves_the_name_of_a_worker_still_on_it(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

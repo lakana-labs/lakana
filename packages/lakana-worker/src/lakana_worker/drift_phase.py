@@ -510,9 +510,10 @@ def _hand_on(session: Session, task_run_id: uuid.UUID, worker_id: str) -> None:
 
     A failure only logs. The run's reader then counts the task's markers that are still due
     until the first of these: this worker's heartbeat stops (one lease); the sweep finishes
-    them; the sweep takes over one this worker had claimed and clears the name
-    (`lakana_worker.drift_sweep.sweep_drift`: `CLAIM_SECONDS` after that claim, at the next
-    sweep); the reader's own time limit ends.
+    them; the sweep takes over one this worker had claimed and clears the name, which it does
+    only once every other due marker of the task holds a claim older than `CLAIM_SECONDS` too
+    (`lakana_worker.drift_sweep.sweep_drift`, at the next sweep after that); the reader's own
+    time limit ends.
 
     Parameters
     ----------
