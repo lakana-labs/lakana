@@ -587,12 +587,13 @@ class _UserCode(_Phase):
     Parameters
     ----------
     values
-        The function's arguments; each `_Batches` among them says what it raised.
+        The function's arguments; each `_Batches` among them says what it raised. Read when the
+        block ends, so a dict filled inside it (`_scored_batches`' current call) counts.
     """
 
     def __init__(self, values: dict[str, object]) -> None:
         super().__init__("function")
-        self._batches = [value for value in values.values() if isinstance(value, _Batches)]
+        self._values = values
 
     def __exit__(
         self,
@@ -617,7 +618,8 @@ class _UserCode(_Phase):
             Of phase ``inputs`` for the error a batched input raised while fetching a part, of
             phase ``function`` for anything else.
         """
-        if exc is not None and any(batches.failed is exc for batches in self._batches):
+        batches = [value for value in self._values.values() if isinstance(value, _Batches)]
+        if exc is not None and any(each.failed is exc for each in batches):
             raise Failure("inputs", exc) from exc
         super().__exit__(exc_type, exc, traceback_)
 
@@ -3616,15 +3618,15 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
                 )
 
             if description.yields:
-                # `_scored_batches` interleaves the calls' batches, so it takes every call's
-                # arguments at once; a batched input's parts come in only as they are taken.
-                each = [values_of(call) for call in calls]
+                # The current call's arguments, which `_scored_batches` keeps here so that a
+                # batched input's failure reads as phase `inputs` (`_UserCode`).
+                current: dict[str, object] = {}
                 # Inside the workspace: the generator may still read an artifact input's files.
                 written = _upload_batches(
                     client,
                     description,
-                    _scored_batches(function, description, calls, each),
-                    {f"{n}:{k}": v for n, called in enumerate(each) for k, v in called.items()},
+                    _scored_batches(function, description, calls, values_of, current),
+                    current,
                     predicted=True,
                     tally=tally,
                 )
@@ -4232,9 +4234,13 @@ def _scored_batches(
     function: Callable[..., object],
     description: TaskDescription,
     calls: list[_Call],
-    each: list[dict[str, object]],
+    values_of: Callable[[_Call], dict[str, object]],
+    current: dict[str, object],
 ) -> Generator[tuple[_Call, object]]:
     """Call the function once per pointer, as the upload asks for batches, and pass them on.
+
+    The calls run one after another, each generator closed before the next call's arguments
+    are read, so one pointer's scoring set is held at a time (#1022).
 
     Parameters
     ----------
@@ -4244,16 +4250,21 @@ def _scored_batches(
         The task description.
     calls
         The calls (`_calls`).
-    each
-        Each call's arguments (`_call_values`).
+    values_of
+        Reads one call's arguments (`_call_values`), just before the call.
+    current
+        Holds the current call's arguments while it runs, for `_UserCode`; emptied once it
+        ends. Left as it is when the call fails, so the failure is told by its own arguments.
 
     Yields
     ------
     tuple
         The call and one batch it yielded (or the one result it returned).
     """
-    for call, values in zip(calls, each, strict=True):
-        result = function(**values)
+    for call in calls:
+        current.clear()
+        current.update(values_of(call))
+        result = function(**current)
         produced = result if inspect.isgenerator(result) else iter((result,))
         try:
             for value in produced:
@@ -4261,6 +4272,8 @@ def _scored_batches(
         finally:
             if inspect.isgenerator(produced):
                 produced.close()
+        del result, produced
+        current.clear()
 
 
 def _type_name(field: pa.Field) -> str:
