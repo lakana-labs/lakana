@@ -1611,10 +1611,11 @@ regression.
   which load on demand, and a dialog's own read are in the picture; a shot of a loading state,
   whose request never answers, sets `loadingState` and skips this wait), and for the fonts, and the page
   is painted once more in full before the picture (a heading focused by script sometimes left a
-  pixel of its focus ring behind in dark). An `act` that clicks leaves the pointer on the
-  corner (`page.mouse.move(0, 0)`) when what it clicked stays in the picture: React Aria ends a
-  button's hover while it is pending, and whether the hover comes back afterwards is a race
-  (`job-send-test` differed by its Send a test button once, #1079). A phone's pictures leave out its overlay scrollbars,
+  pixel of its focus ring behind in dark). An `act` whose click leaves the pointer on something
+  that draws a hover moves it to the corner (`page.mouse.move(0, 0)`) before the picture, as
+  `search-results-expanded` and `job-send-test` do: React Aria ends a button's hover while it is
+  pending, and whether the hover comes back afterwards is a race (`job-send-test` differed by
+  its Send a test button once, #1079). A phone's pictures leave out its overlay scrollbars,
   which fade (`e2e/visual/phone.css`). The stubs' data is fixed, so nothing is masked; a shot
   that shows something that cannot be stable masks it (`toHaveScreenshot`'s `mask`) rather than
   loosen the comparison.
