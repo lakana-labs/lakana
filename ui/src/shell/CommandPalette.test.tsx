@@ -121,7 +121,7 @@ describe("CommandPalette", () => {
     expect(status).toHaveClass("visually-hidden");
 
     await user.keyboard("go");
-    expect(status).toHaveTextContent("6 results");
+    expect(status).toHaveTextContent("7 results");
     await user.keyboard("{Backspace}{Backspace}conn");
     expect(status).toHaveTextContent("1 result");
     await user.keyboard("zz");
@@ -194,7 +194,7 @@ describe("CommandPalette", () => {
     await user.click(screen.getByRole("button", { name: "Search" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Search" });
-    expect(within(dialog).getAllByRole("menuitem")).toHaveLength(8);
+    expect(within(dialog).getAllByRole("menuitem")).toHaveLength(9);
   });
 });
 

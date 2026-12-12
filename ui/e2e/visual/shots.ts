@@ -26,6 +26,7 @@ import {
   VERSIONS,
 } from "../jobs";
 import { stubManagement } from "../manage";
+import { AB_TEST, MODEL_PAGE, stubModels } from "../models";
 import { CORP, stubPackageIndexes } from "../packageIndexes";
 import { stubPlaces } from "../places";
 import { SALES_SQL, stubQueries, WEEKLY } from "../queries";
@@ -901,6 +902,34 @@ export const SHOTS: readonly Shot[] = [
     path: "/connections/dev/scratch",
     ready: text("scratch"),
     act: dialog("Delete…"),
+  },
+
+  // Models.
+  {
+    name: "models",
+    stub: stubModels,
+    path: "/models?env=prod",
+    ready: text("gold.churn_model"),
+    phone: true,
+  },
+  {
+    name: "model",
+    stub: stubModels,
+    path: MODEL_PAGE,
+    ready: text("columns need a look"),
+    phone: true,
+  },
+  {
+    name: "model-versions",
+    stub: stubModels,
+    path: `${MODEL_PAGE}/versions`,
+    ready: text("Runs code when loaded"),
+  },
+  {
+    name: "model-ab-test",
+    stub: stubModels,
+    path: `${MODEL_PAGE}/ab-tests/${AB_TEST}`,
+    ready: text("2 changes"),
   },
 
   // Settings.

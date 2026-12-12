@@ -54,8 +54,8 @@ export interface ArtifactFileOut {
   readonly sha256: string;
 }
 
-/** One version of an artifact. */
-export interface ArtifactVersionOut {
+/** What every stored version has, an artifact's or a model's. */
+export interface StoredVersionOut {
   /** The number; a number is never used again, so there can be gaps. */
   readonly version: number;
   /** The digest of the canonical manifest: the identity of the content. */
@@ -82,6 +82,10 @@ export interface ArtifactVersionOut {
   readonly deleted_at: string | null;
   /** Who deleted it. */
   readonly deleted_by: string | null;
+}
+
+/** One version of an artifact. */
+export interface ArtifactVersionOut extends StoredVersionOut {
   /** Its files; empty in a listing and for a deleted version. */
   readonly files: readonly ArtifactFileOut[];
   /** The versions this commit pruned (`keep_versions`). */

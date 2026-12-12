@@ -164,6 +164,8 @@
   "src/jobs/useJobsOf.ts": ["SORT_VALUES[sort.sort]"],
   "src/jobs/useRunsFilter.ts": ["DEFAULTS[name]"],
   "src/jobs/versionSql.tsx": ["t(`jobs.version.sql.reasons.${entry.content_reason}`"],
+  "src/models/ModelPage.tsx": ["t(`models.page.tabs.${each}`"],
+  "src/models/words.tsx": ["t(`${prefix}.${value}`"],
   "src/queries/Downloads.tsx": ["t(`queries.download.${format}`"],
   "src/queries/QueryToolbar.tsx": ["t(`queries.runKeys.${shortcutLabel(navigator)}`"],
   "src/queries/SaveQueryDialog.tsx": ["t(`queries.save.${each}`"],

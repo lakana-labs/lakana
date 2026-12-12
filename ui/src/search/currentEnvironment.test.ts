@@ -17,6 +17,9 @@ describe("currentEnvironment", () => {
     ["/queries/prod/runs/42", "", "prod"],
     ["/queries/prod/saved/7", "", "prod"],
     ["/connections/prod/warehouse", "", "prod"],
+    ["/models/prod/gold/churn_model", "", "prod"],
+    ["/models/dev/gold/churn_model/versions/7", "", "dev"],
+    ["/models", "?env=prod", "prod"],
     ["/settings/environments/prod%2Feu", "", "prod/eu"],
     ["/settings/environments/dev/storage", "", "dev"],
   ])("reads %s%s as %s", (pathname, search, expected) => {
@@ -32,6 +35,7 @@ describe("currentEnvironment", () => {
     ["/jobs/prod", ""],
     ["/queries/prod/history/1", ""],
     ["/connections/prod", ""],
+    ["/models/prod/gold", ""],
     ["/settings/environments", ""],
     ["/catalog/%E0%A4%A/gold/t", ""],
     ["/", "?env="],
