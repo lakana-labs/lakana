@@ -32,6 +32,7 @@ from lakana_core.catalog.retype_impact import (
     stored_entries,
 )
 from lakana_core.db import db_now
+from lakana_core.drift.queue import DUE
 from lakana_core.errors import (
     ConflictError,
     LakanaError,
@@ -47,6 +48,7 @@ from lakana_core.models import (
     CheckResult,
     DeployRun,
     DeployStatus,
+    DriftProfile,
     Environment,
     EnvironmentDeployment,
     JobVersion,
@@ -531,6 +533,10 @@ class RunView:
     ended_tasks
         How many of its tasks ended (``succeeded``, ``failed``, ``upstream_failed`` or
         ``cancelled``), also in listings.
+    drift_due
+        How many drift profiles its tasks' writes queued are still to be profiled by the worker
+        that ran each task, right after it, also in listings: the run can be finished while
+        they are (#1069). A worker that died leaves its profiles to the sweep, uncounted.
     """
 
     id: uuid.UUID
@@ -558,6 +564,7 @@ class RunView:
     failed_tasks: int = 0
     total_tasks: int = 0
     ended_tasks: int = 0
+    drift_due: int = 0
 
 
 class TaskCounts(NamedTuple):
@@ -571,11 +578,15 @@ class TaskCounts(NamedTuple):
         The tasks in a terminal status (`TERMINAL_TASK_STATUSES`).
     failed
         The tasks that ended ``failed`` themselves.
+    drift_due
+        The drift profiles its tasks' writes queued that the worker of each task, alive, has
+        still to profile (`TaskRun.drift_worker`).
     """
 
     total: int
     ended: int
     failed: int
+    drift_due: int = 0
 
 
 @dataclass(frozen=True)
@@ -1191,7 +1202,11 @@ class RunService:
         return reasons
 
     def _task_counts(self, run_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, TaskCounts]:
-        """Count each run's tasks, the ended ones and the failed ones, in one query.
+        """Count each run's tasks, the ended ones and the failed ones, and its drift still due.
+
+        One query for the tasks. Only when a task names the worker judging its drift (rare and
+        short) are the due drift profiles of those runs counted, and the workers' heartbeats
+        read when one is due.
 
         Parameters
         ----------
@@ -1204,17 +1219,42 @@ class RunService:
             Run id to its counts; all 0 for a run without tasks.
         """
         counts = dict.fromkeys(run_ids, TaskCounts(0, 0, 0))
-        for run_id, total, ended, failed in self._session.execute(
+        judged: list[uuid.UUID] = []
+        for run_id, total, ended, failed, naming in self._session.execute(
             select(
                 TaskRun.run_id,
                 func.count(),
                 func.count(case((TaskRun.status.in_(TERMINAL_TASK_STATUSES), 1))),
                 func.count(case((TaskRun.status == TaskStatus.FAILED, 1))),
+                func.count(TaskRun.drift_worker),
             )
             .where(TaskRun.run_id.in_(run_ids))
             .group_by(TaskRun.run_id)
         ):
             counts[run_id] = TaskCounts(total, ended, failed)
+            if naming:
+                judged.append(run_id)
+        if not judged:
+            # Almost every page: no task is having its drift judged, so no profile is read.
+            return counts
+        due = self._session.execute(
+            select(TaskRun.run_id, TaskRun.drift_worker, func.count())
+            .join(DriftProfile, DriftProfile.task_run_id == TaskRun.id)
+            .where(
+                TaskRun.run_id.in_(judged),
+                TaskRun.drift_worker.is_not(None),
+                DriftProfile.state == DUE,
+            )
+            .group_by(TaskRun.run_id, TaskRun.drift_worker)
+        ).all()
+        if due:
+            # A worker that died leaves its markers to the sweep, which nobody should wait for.
+            alive = alive_ids(self._session, db_now(self._session), self._lease_seconds)
+            for run_id, worker, count in due:
+                if worker in alive:
+                    counts[run_id] = counts[run_id]._replace(
+                        drift_due=counts[run_id].drift_due + count
+                    )
         return counts
 
     def _view(
@@ -1398,6 +1438,7 @@ class RunService:
             failed_tasks=counts.failed,
             total_tasks=counts.total,
             ended_tasks=counts.ended,
+            drift_due=counts.drift_due,
         )
 
     # -- start -------------------------------------------------------------

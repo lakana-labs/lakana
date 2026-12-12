@@ -2529,6 +2529,7 @@ A run of a deployed project version.
 | `actions` | `tuple[str, ...]` | The words of what your rights allow on it: ``cancel``, ``resume``. Rights only; offer a control when the word is listed and the run's state allows it. Empty from a server that predates them. |
 | `total_tasks` | `int` | How many tasks the run has, also in listings; 0 from a server that predates the field. |
 | `ended_tasks` | `int` | How many of them ended (``succeeded``, ``failed``, ``upstream_failed`` or ``cancelled``), also in listings; 0 from a server that predates the field. |
+| `drift_due` | `int` | How many drift profiles the run's writes queued are still being profiled by the worker that ran each task, right after it, also in listings: a finished run's table and model drift is complete once this is 0 (`Runs.wait` waits for it). 0 from a server that predates the field. |
 
 ## `RunPage`
 

@@ -6049,6 +6049,13 @@ class RunOut(BaseModel):
     ended_tasks
         How many of its tasks ended (``succeeded``, ``failed``, ``upstream_failed`` or
         ``cancelled``); also in listings, so a list can show a running run's progress.
+    drift_due
+        How many drift profiles the run's writes queued are still being profiled by the worker
+        that ran each task, right after it; also in listings. The run can be finished while
+        they are: its table and model drift is complete once this is 0, usually seconds after
+        the run and at most one task's own profiling later (10 profiles of up to 2 minutes
+        each), so bound a wait for it. A worker that stopped leaves its profiles to the
+        workers' sweep, and they are not counted.
     actions
         The words of what the caller's rights allow on it: ``cancel``, ``resume``. Rights
         only, as for a table's `actions`: offer a control only when the word is listed and the
@@ -6081,6 +6088,7 @@ class RunOut(BaseModel):
     failed_tasks: int = 0
     total_tasks: int = 0
     ended_tasks: int = 0
+    drift_due: int = 0
     actions: list[str] = Field(default_factory=list)
 
 

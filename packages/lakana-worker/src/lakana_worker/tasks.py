@@ -704,7 +704,8 @@ def _finish(
     outcome: TaskOutcome,
     marks: Callable[[Session], None] | None = None,
     sizes: Callable[[Session], None] | None = None,
-) -> None:
+    judging: bool = False,
+) -> bool:
     """Append the attempt's log block and record the attempt, in that order.
 
     The block is written inside the recording, before its commit (see `record_attempt`), so a
@@ -726,12 +727,23 @@ def _finish(
     sizes
         Stores a successful attempt's A/B group sizes (`TaskOutcome.group_sizes`), the same way:
         with the success, or not at all (#859).
+    judging
+        Whether this worker profiles the drift the attempt's writes queued right after it: a
+        success names the worker as the task's `drift_worker`, so a reader of the run, which
+        may finish first, waits for those profiles (#1069).
+
+    Returns
+    -------
+    bool
+        Whether the attempt was recorded; `False` when the claim was lost before the recording
+        (`record_attempt`), so nothing of it, the worker's name included, was written.
     """
     session.rollback()
     in_transaction = outcome.in_transaction
     if outcome.kind is not None:
         marks = None
         sizes = None
+        judging = False
 
     def store_log_then(recording: Session) -> None:
         """Append the attempt's log block, then do the outcome's own work and queue its marks.
@@ -760,8 +772,14 @@ def _finish(
             marks(recording)
         if sizes is not None:
             sizes(recording)
+        if judging:
+            recording.execute(
+                update(TaskRun)
+                .where(TaskRun.id == claimed.task_run_id)
+                .values(drift_worker=engine.settings.worker_id)
+            )
 
-    record_attempt(
+    return record_attempt(
         session,
         claimed.task_run_id,
         engine.settings.worker_id,
@@ -1382,8 +1400,9 @@ def _run_claimed(
                     if outcome.built_snapshot_id is not None
                     else outcome.snapshot_id,
                 )
-            _finish(session, engine, claimed, outcome, marks, sizes)
-            if outcome.kind is None and (drift or marks is not None):
+            judging = outcome.kind is None and (drift or marks is not None)
+            recorded = _finish(session, engine, claimed, outcome, marks, sizes, judging)
+            if judging and recorded:
                 # Outside the lease, which `_finish` ended; never fails the recorded task. A task
                 # of an asset without `drift:` and without a model queued nothing and pays
                 # nothing here.

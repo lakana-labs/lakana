@@ -659,7 +659,8 @@ lakana run --env dev --select gold.customer_features --select gold.churn_holdout
 ```
 
 The run succeeds, and the scores are written: drift never stops a run. The scoring run judged
-each feature against the training data, and `tenure_days` fired an alert:
+each feature against the training data (`lakana run` returns once that is done), and
+`tenure_days` fired an alert:
 
 <!-- source: docs/examples/model-registry/run.sh#drift -->
 ```bash

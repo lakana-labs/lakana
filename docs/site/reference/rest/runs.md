@@ -69,6 +69,7 @@ Answer fields: `RunOut`
 | `failed_tasks` | whole number | no | How many tasks ended ``failed`` (not ``upstream_failed`` or ``cancelled``); also in listings. |
 | `total_tasks` | whole number | no | How many tasks the run has; also in listings. |
 | `ended_tasks` | whole number | no | How many of its tasks ended (``succeeded``, ``failed``, ``upstream_failed`` or ``cancelled``); also in listings, so a list can show a running run's progress. |
+| `drift_due` | whole number | no | How many drift profiles the run's writes queued are still being profiled by the worker that ran each task, right after it; also in listings. The run can be finished while they are: its table and model drift is complete once this is 0, usually seconds after the run and at most one task's own profiling later (10 profiles of up to 2 minutes each), so bound a wait for it. A worker that stopped leaves its profiles to the workers' sweep, and they are not counted. |
 | `actions` | list of text | no | The words of what the caller's rights allow on it: ``cancel``, ``resume``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the run's state allows it (Cancel for a queued or running run, Resume for a finished one that did not succeed); the server decides every request again. |
 
 ## `GET /api/v1/environments/{env}/runs`
@@ -192,6 +193,7 @@ Answer fields: `RunOut`
 | `failed_tasks` | whole number | no | How many tasks ended ``failed`` (not ``upstream_failed`` or ``cancelled``); also in listings. |
 | `total_tasks` | whole number | no | How many tasks the run has; also in listings. |
 | `ended_tasks` | whole number | no | How many of its tasks ended (``succeeded``, ``failed``, ``upstream_failed`` or ``cancelled``); also in listings, so a list can show a running run's progress. |
+| `drift_due` | whole number | no | How many drift profiles the run's writes queued are still being profiled by the worker that ran each task, right after it; also in listings. The run can be finished while they are: its table and model drift is complete once this is 0, usually seconds after the run and at most one task's own profiling later (10 profiles of up to 2 minutes each), so bound a wait for it. A worker that stopped leaves its profiles to the workers' sweep, and they are not counted. |
 | `actions` | list of text | no | The words of what the caller's rights allow on it: ``cancel``, ``resume``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the run's state allows it (Cancel for a queued or running run, Resume for a finished one that did not succeed); the server decides every request again. |
 
 ## `GET /api/v1/environments/{env}/runs/{run_id}/checks`
@@ -344,6 +346,7 @@ Answer fields: `RunOut`
 | `failed_tasks` | whole number | no | How many tasks ended ``failed`` (not ``upstream_failed`` or ``cancelled``); also in listings. |
 | `total_tasks` | whole number | no | How many tasks the run has; also in listings. |
 | `ended_tasks` | whole number | no | How many of its tasks ended (``succeeded``, ``failed``, ``upstream_failed`` or ``cancelled``); also in listings, so a list can show a running run's progress. |
+| `drift_due` | whole number | no | How many drift profiles the run's writes queued are still being profiled by the worker that ran each task, right after it; also in listings. The run can be finished while they are: its table and model drift is complete once this is 0, usually seconds after the run and at most one task's own profiling later (10 profiles of up to 2 minutes each), so bound a wait for it. A worker that stopped leaves its profiles to the workers' sweep, and they are not counted. |
 | `actions` | list of text | no | The words of what the caller's rights allow on it: ``cancel``, ``resume``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the run's state allows it (Cancel for a queued or running run, Resume for a finished one that did not succeed); the server decides every request again. |
 
 ## `POST /api/v1/environments/{env}/runs/{run_id}/resume`
@@ -400,6 +403,7 @@ Answer fields: `RunOut`
 | `failed_tasks` | whole number | no | How many tasks ended ``failed`` (not ``upstream_failed`` or ``cancelled``); also in listings. |
 | `total_tasks` | whole number | no | How many tasks the run has; also in listings. |
 | `ended_tasks` | whole number | no | How many of its tasks ended (``succeeded``, ``failed``, ``upstream_failed`` or ``cancelled``); also in listings, so a list can show a running run's progress. |
+| `drift_due` | whole number | no | How many drift profiles the run's writes queued are still being profiled by the worker that ran each task, right after it; also in listings. The run can be finished while they are: its table and model drift is complete once this is 0, usually seconds after the run and at most one task's own profiling later (10 profiles of up to 2 minutes each), so bound a wait for it. A worker that stopped leaves its profiles to the workers' sweep, and they are not counted. |
 | `actions` | list of text | no | The words of what the caller's rights allow on it: ``cancel``, ``resume``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the run's state allows it (Cancel for a queued or running run, Resume for a finished one that did not succeed); the server decides every request again. |
 
 ## `GET /api/v1/environments/{env}/runs/{run_id}/tasks/{asset}/log`
