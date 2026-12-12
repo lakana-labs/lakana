@@ -19,6 +19,7 @@ import type {
   ModelVersionOut,
 } from "../api/models";
 
+import { version as artifactVersionOf } from "./artifacts";
 import { readableRoute } from "./connections";
 import { TREE } from "./catalog";
 import type { FakeAnswer, FakeRoute } from "./server";
@@ -163,7 +164,7 @@ export const TRAINED: Partial<ModelVersionOut> = {
  * @param over - The fields that differ.
  * @returns The column's profile: a number of 120,000 rows with 1,200 empty.
  */
-export function aColumnProfile(
+function aColumnProfile(
   name: string,
   over: Partial<ColumnProfileOut> = {},
 ): ColumnProfileOut {
@@ -417,6 +418,37 @@ const AB_RUNS: readonly AbTestRunOut[] = [
 ];
 
 /**
+ * A version's files, as the artifact's version route answers them: one file, `model.skops`.
+ *
+ * @param version - The number.
+ * @returns The answer.
+ */
+export function artifactVersion(version: number): FakeAnswer {
+  return {
+    status: 200,
+    body: {
+      ...artifactVersionOf({
+        version,
+        manifest_sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        size_bytes: 48_213,
+        file_count: 1,
+        is_directory: false,
+        created_by: "deploy-bot",
+      }),
+      files: [
+        {
+          path: "model.skops",
+          size: 48_213,
+          sha256: "5d41402abc4b2a76b9719d911017c592b1c5e8f0a3d2e4c6b8a0f1e2d3c4b5a6",
+        },
+      ],
+      deleted_versions: [],
+      actions: [],
+    },
+  };
+}
+
+/**
  * A page of a list, as the model routes answer it.
  *
  * @param items - The rows.
@@ -444,21 +476,8 @@ export function modelRoutes(over: Record<string, FakeRoute> = {}): Record<string
     [`GET ${MODEL_API}/versions/5`]: { status: 200, body: VERSIONS[2] },
     [`GET ${MODEL_API}/versions/7`]: { status: 200, body: VERSIONS[0] },
     [`GET ${MODEL_API}/versions/7/profile`]: { status: 200, body: aProfile() },
-    [`GET ${ARTIFACT_API}/versions/7`]: {
-      status: 200,
-      body: {
-        ...VERSIONS[0],
-        files: [
-          {
-            path: "model.skops",
-            size: 48_213,
-            sha256: "5d41402abc4b2a76b9719d911017c592b1c5e8f0a3d2e4c6b8a0f1e2d3c4b5a6",
-          },
-        ],
-        deleted_versions: [],
-        actions: [],
-      },
-    },
+    [`GET ${ARTIFACT_API}/versions/5`]: artifactVersion(5),
+    [`GET ${ARTIFACT_API}/versions/7`]: artifactVersion(7),
     [`GET ${MODEL_API}/pointers`]: pageOf([aPointer("challenger", 5), aPointer("champion", 3)]),
     [`GET ${MODEL_API}/pointers/champion/history`]: pageOf(CHAMPION_MOVES),
     [`GET ${MODEL_API}/ab-tests`]: pageOf([

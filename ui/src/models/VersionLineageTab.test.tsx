@@ -84,6 +84,9 @@ describe("a version's lineage", () => {
     ).toBeInTheDocument();
     expect(within(feeds).getAllByText("churn_scores").length).toBeGreaterThan(0);
     expect(within(feeds).getByText("Showing 1 step downstream.")).toBeInTheDocument();
+    // The list names the model itself as the model, not as a table.
+    expect(within(feeds).getByText("(this model)", { exact: false })).toBeInTheDocument();
+    expect(within(feeds).queryByText("(this table)", { exact: false })).toBeNull();
     const asked = server.sent.find((request) => request.path.startsWith(LINEAGE_PATH));
     expect(asked?.path).toBe(
       `${LINEAGE_PATH}?node=gold.churn_model&direction=down&depth=2&limit=500`,

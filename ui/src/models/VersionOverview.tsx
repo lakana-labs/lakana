@@ -14,7 +14,7 @@ import { Unknown, When } from "../catalog/cells";
 import { VisibleText } from "../shell/VisibleText";
 import { Commit, Person, RunLink } from "./frame";
 import { DriftState, formatWord, PointerPill } from "./words";
-import "./modelStrings";
+import "./versionStrings";
 
 /** Properties of the Overview's panels. */
 interface PanelProps {

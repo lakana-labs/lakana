@@ -31,7 +31,7 @@ import { useResource } from "../shell/useResource";
 import { markedText, VisibleText } from "../shell/VisibleText";
 import { StatusLabel } from "../status/StatusLabel";
 import { TableLink } from "./frame";
-import "./modelStrings";
+import "./versionStrings";
 
 /** The strings of the tab. */
 const T = "models.training";
@@ -273,7 +273,9 @@ function Inputs({ modelRef: ref, version }: PanelProps): JSX.Element {
                       {snapshot === null ? (
                         <span className="second">{t(`${T}.noSnapshot`)}</span>
                       ) : (
-                        <code>{snapshot}</code>
+                        <code>
+                          <VisibleText text={snapshot} />
+                        </code>
                       )}
                     </li>
                   ))}

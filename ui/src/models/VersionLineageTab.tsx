@@ -26,11 +26,11 @@ import { LineageGraph } from "../catalog/table/LineageGraph";
 import { LineageList } from "../catalog/table/LineageList";
 import "../catalog/table/lineageStrings";
 import { useResource } from "../shell/useResource";
-import { markedText } from "../shell/VisibleText";
+import { markedText, VisibleText } from "../shell/VisibleText";
 import { HeadRow, RunLink, TableLink } from "./frame";
 import { scoredBy } from "./scoredBy";
 import { PointerPill } from "./words";
-import "./modelStrings";
+import "./versionStrings";
 
 /** The strings of the tab. */
 const L = "models.lineage";
@@ -147,7 +147,9 @@ function TrainedOn({ modelRef: ref, version }: PartProps): JSX.Element {
                     {row.snapshot == null ? (
                       <span className="second">{t("models.training.noSnapshot")}</span>
                     ) : (
-                      <code>{row.snapshot}</code>
+                      <code>
+                        <VisibleText text={row.snapshot} />
+                      </code>
                     )}
                   </td>
                 </tr>
@@ -208,7 +210,13 @@ function Feeds({ modelRef: ref }: { readonly modelRef: ModelRef }): JSX.Element 
           <LineageGraph layout={drawn} environment={environment} measure={measure} />
         </div>
         <p className="second">{t(`${L}.reach`, { count: reach })}</p>
-        <LineageList layout={drawn} edges={edges} environment={environment} lastWrites={null} />
+        <LineageList
+          layout={drawn}
+          edges={edges}
+          environment={environment}
+          lastWrites={null}
+          self={t(`${L}.thisModel`)}
+        />
       </>
     );
   }

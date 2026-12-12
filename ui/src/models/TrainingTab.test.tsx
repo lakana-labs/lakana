@@ -101,14 +101,14 @@ describe("a version's training data", () => {
 
     const profile = await screen.findByRole("region", { name: "Profile" });
     expect(await within(profile).findByText(/120,000 rows/)).toBeInTheDocument();
-    const show = within(profile).getByRole("button", { name: "Show the profile of tenure_months" });
+    const show = within(profile).getByRole("button", { name: "Show profile of tenure_months" });
     expect(show).toHaveAttribute("aria-expanded", "false");
     await user.click(show);
 
     expect(show).toHaveAttribute("aria-expanded", "true");
     expect(within(profile).getByRole("table", { name: "Deciles" })).toBeInTheDocument();
     const spend = within(profile).getByRole("button", {
-      name: "Show the profile of monthly_spend",
+      name: "Show profile of monthly_spend",
     });
     await user.click(spend);
     expect(

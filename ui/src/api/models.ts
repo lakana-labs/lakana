@@ -590,7 +590,7 @@ export async function abTestRuns(
 }
 
 /** The kind of a drift result; an open list. */
-export type DriftKind = "feature" | "prediction";
+type DriftKind = "feature" | "prediction";
 
 /** How one column of a version's scoring run compared with what it is judged against. */
 export interface ModelDriftOut {
@@ -648,7 +648,7 @@ export interface DriftFilter {
 }
 
 /** The state of a version's training profile; an open list. */
-export type ProfileState = "ready" | "due" | "failed" | "none";
+type ProfileState = "ready" | "due" | "failed" | "none";
 
 /** The profile of one training set of a model version. */
 export interface ModelTrainingProfileOut {

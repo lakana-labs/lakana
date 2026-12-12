@@ -18,9 +18,10 @@ import { SectionTabs } from "../shell/SectionTabs";
 import { useResource } from "../shell/useResource";
 import { isRefusal, modelTrail, Refused } from "./frame";
 import { versionPath, type VersionTab } from "./paths";
+import { VERSION_TABS } from "./versionTabs";
 import { VersionOverview } from "./VersionOverview";
 import { RunsCodePill } from "./words";
-import "./modelStrings";
+import "./versionStrings";
 
 // The tabs past Overview load when one is first opened: the profile view, the lineage drawing
 // and the Health tab's words stay out of the area's chunk.
@@ -46,9 +47,6 @@ function OnDemand({ children }: { readonly children: ReactNode }): JSX.Element {
 
 /** The largest version number the server takes, as its routes bound it. */
 const MAX_VERSION = 2 ** 31 - 1;
-
-/** The tabs of a version's page, in the order they are shown. */
-export const VERSION_TABS: readonly VersionTab[] = ["overview", "training", "lineage", "drift"];
 
 /**
  * The version an address names: a positive number, or `current`.

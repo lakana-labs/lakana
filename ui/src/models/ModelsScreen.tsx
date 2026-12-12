@@ -5,7 +5,8 @@
  *
  * @packageDocumentation
  */
-import { type JSX, useMemo } from "react";
+import { type JSX, lazy, Suspense, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { Route, Routes, useParams } from "react-router";
 
 import type { ModelRef } from "../api/models";
@@ -22,7 +23,11 @@ import {
   VERSION_ROUTE,
   type VersionTab,
 } from "./paths";
-import { VERSION_TABS, VersionPage } from "./VersionPage";
+import { VERSION_TABS } from "./versionTabs";
+
+// A version's page loads when one is first opened: its Overview lists the version's files as the
+// Catalog does, which the list and a model's page do not need.
+const VersionPage = lazy(async () => ({ default: (await import("./VersionPage")).VersionPage }));
 
 /**
  * The model the address names, the same object while the address names the same model, so the
@@ -64,6 +69,7 @@ function Model(): JSX.Element {
  * @returns The page.
  */
 function Version(): JSX.Element {
+  const { t } = useTranslation();
   const ref = useModelRef();
   const params = useParams();
   const version = paramOf(params, "version");
@@ -73,12 +79,14 @@ function Version(): JSX.Element {
     return <NotFound />;
   }
   return (
-    <VersionPage
-      key={`${ref.environment}/${ref.namespace}/${ref.name}/${version}`}
-      modelRef={ref}
-      version={version}
-      tab={tab ?? ("overview" satisfies VersionTab)}
-    />
+    <Suspense fallback={<p role="status">{t("models.version.loadingPage")}</p>}>
+      <VersionPage
+        key={`${ref.environment}/${ref.namespace}/${ref.name}/${version}`}
+        modelRef={ref}
+        version={version}
+        tab={tab ?? ("overview" satisfies VersionTab)}
+      />
+    </Suspense>
   );
 }
 

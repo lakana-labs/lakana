@@ -33,7 +33,7 @@ describe("a version's Overview", () => {
     expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent(
       "Models›gold.churn_model›Version 7",
     );
-    const facts = screen.getByRole("region", { name: "Facts" });
+    const facts = await screen.findByRole("region", { name: "Facts" });
     expect(within(facts).getByText("skops")).toBeInTheDocument();
     expect(within(facts).getByText("scikit-learn 1.7.2")).toBeInTheDocument();
     expect(within(facts).getByRole("link", { name: "Run 1a2b3c4d" })).toHaveAttribute(
@@ -99,7 +99,7 @@ describe("a version's Overview", () => {
     });
 
     expect(await screen.findByRole("heading", { level: 1, name: "Version 5" })).toBeInTheDocument();
-    expect(screen.getByText("Runs code when loaded")).toBeInTheDocument();
+    expect(await screen.findByText("Runs code when loaded")).toBeInTheDocument();
     expect(
       screen.getByText(
         /Loading it runs code it carries; load it only if you trust whoever may deploy the asset that trains it\./,

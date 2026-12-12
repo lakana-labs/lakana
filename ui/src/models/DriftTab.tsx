@@ -32,7 +32,7 @@ import { PendingButton } from "../shell/PendingButton";
 import { markedText, VisibleText } from "../shell/VisibleText";
 import { HeadRow, RunLink } from "./frame";
 import { DriftResultState, DriftState, driftKindWord, measureWord, referenceWord } from "./words";
-import "./modelStrings";
+import "./versionStrings";
 
 /** The strings of the tab. */
 const D = "models.drift";
