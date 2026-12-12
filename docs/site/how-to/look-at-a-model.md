@@ -62,7 +62,8 @@ when it is loaded says so above its tabs. The page has four tabs:
   drift, a row per run and prediction table, with the pointer it scored through and how many
   columns needed a look. A scoring set with drift switched off is not listed. When the version
   has more drift results than one read holds, only the newest runs are listed, and a line says
-  so.
+  so; when the newest run alone has more, no run is listed and the line points to the
+  **Drift** tab.
 - **Drift**: how the newest scoring run compared each feature and prediction with the training
   data, a row per column, filtered by kind and state. A row that needs a look says what moved;
   choose a column's name for its results of the last 30 days.

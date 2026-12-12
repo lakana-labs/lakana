@@ -230,7 +230,7 @@ function ScoredBy({ modelRef: ref, version }: PartProps): JSX.Element {
   } else if (runs === undefined) {
     body = <ListSkeleton />;
   } else if (runs.length === 0) {
-    body = <p className="second">{t(cut ? `${L}.scoredCut` : `${L}.notScored`)}</p>;
+    body = <p className="second">{t(cut ? `${L}.scoredCutAll` : `${L}.notScored`)}</p>;
   } else {
     body = (
       <>

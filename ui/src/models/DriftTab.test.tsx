@@ -310,7 +310,7 @@ describe("a version's drift", () => {
 
   it("reads back as far as the newest run, past the server's 30 days", async () => {
     const day = 24 * 60 * 60 * 1000;
-    const checked = new Date(Date.now() - 45 * day).toISOString();
+    const checked = new Date(Date.now() - 45.5 * day).toISOString();
     const { server } = renderDrift({
       [`GET ${MODEL_API}/versions/7`]: {
         status: 200,

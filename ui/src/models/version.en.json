@@ -98,7 +98,8 @@
     "noneFired": "None needs a look",
     "notScored": "No scoring run judged this version's drift in the last 30 days. A scoring set with drift switched off leaves no trace here.",
     "scoredNote": "Scoring runs of the last 30 days that judged drift; a scoring set with drift switched off is not listed.",
-    "scoredCut": "Only the newest scoring runs are listed: the version's drift results of the last 30 days are more than one read holds."
+    "scoredCut": "Only the newest scoring runs are listed: the version's drift results of the last 30 days are more than one read holds.",
+    "scoredCutAll": "No scoring run is listed: the newest one judged more drift results than one read holds. Its results are on the Drift tab."
   },
   "drift": {
     "summary": "Drift",

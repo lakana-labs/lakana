@@ -200,14 +200,14 @@ describe("a version's lineage", () => {
     ).toBeInTheDocument();
   });
 
-  it("says only that the list is cut when the one run read may go on past the read", async () => {
+  it("says the newest run alone has more results than one read holds", async () => {
     renderLineage({
       [`GET ${MODEL_API}/drift`]: pageOf([aDriftResult({ state: "fired" })], "c2"),
     });
 
     expect(
       await screen.findByText(
-        "Only the newest scoring runs are listed: the version's drift results of the last 30 days are more than one read holds.",
+        "No scoring run is listed: the newest one judged more drift results than one read holds. Its results are on the Drift tab.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Scored by" })).toBeNull();
