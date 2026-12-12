@@ -131,8 +131,9 @@ capture_end
 ! grep -Fq 'Health (not the default warn)' "$captured"
 
 # Drift: silver.payments opts in with `drift: {columns: [amount]}`. Its first write was profiled
-# after the first run; the runs after it came within the hour that `every` keeps between profiles,
-# so there is one profile, and nothing to compare it with yet.
+# right after its task, and `lakana run` waited for that profile (#1069); the runs after it came
+# within the hour that `every` keeps between profiles, so there is one profile, and nothing to
+# compare it with yet.
 capture_start
 # docs:start drift
 lakana table health silver.payments --env dev --signals --signal drift

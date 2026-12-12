@@ -50864,6 +50864,12 @@
             "default": 0,
             "description": "How many of its tasks ended (``succeeded``, ``failed``, ``upstream_failed`` or ``cancelled``); also in listings, so a list can show a running run's progress."
           },
+          "drift_due": {
+            "type": "integer",
+            "title": "Drift Due",
+            "default": 0,
+            "description": "How many drift profiles the run's writes queued are still being profiled by the worker that ran each task, right after it; also in listings. The run can be finished while they are: its table and model drift is complete once this is 0, usually seconds after the run and at most one task's own profiling later (10 profiles of up to 2 minutes each), so bound a wait for it. A worker that stopped leaves its profiles to the workers' sweep, and they are not counted."
+          },
           "actions": {
             "items": {
               "type": "string"

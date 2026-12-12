@@ -261,7 +261,9 @@ Returns: `TaskLog`. Text, where it ends in the stored log (`next_offset`), wheth
 
 Signature: `client.runs.wait(environment: str, run_id: str, timeout: float | None = None, poll_interval: float = 1.0, max_interval: float = 5.0, on_update: Callable[[Run], None] | None = None) -> Run`
 
-Poll a run until it finishes.
+Poll a run until it finishes and the drift its writes queued is judged.
+
+The scheduler finishes a run once its tasks have ended; the worker that ran a task profiles the table and model drift the task's writes queued right after it. So a run is waited for until it is finished and `Run.drift_due` is 0, and a drift read that follows sees the run's results. That is usually seconds after the run, at most one task's own profiling (10 profiles of up to 2 minutes each); `timeout` bounds the whole wait.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -272,12 +274,12 @@ Poll a run until it finishes.
 | `max_interval` | `float` | `5.0` | Largest interval. |
 | `on_update` | `Callable[[Run], None] | None` | `None` | Called with every polled state (progress display). |
 
-Returns: `Run`. The run, once `succeeded`.
+Returns: `Run`. The run, once `succeeded` with no drift due.
 
 | Error | When |
 |---|---|
-| `lakana.RunFailed` | If it ends `failed` or `cancelled`. |
-| `TimeoutError` | If `timeout` elapses first; the run keeps going server-side. |
+| `lakana.RunFailed` | If it ends `failed` or `cancelled` (once no drift is due). |
+| `TimeoutError` | If `timeout` elapses first; the run, or the profiling of its drift, keeps going server-side. |
 
 ## `client.scheduler`
 

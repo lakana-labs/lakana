@@ -276,6 +276,12 @@ class TaskRun(Base):
     ``"impact": [...]`` when a retyped column is used by other repositories
     (`lakana_core.catalog.retype_impact`). Null when no write removed or replaced a column.
     Recorded in the commit of the write, and kept when a later attempt changes nothing."""
+    drift_worker: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    """The worker that profiles the drift markers the task's writes queued, right after the
+    task (`lakana_worker.drift_phase.profile_own_markers`): set with the task's success, cleared
+    when that worker is done with them, whatever became of each (the sweep takes what is left).
+    While it is set and the worker lives, the run's reader waits for those profiles
+    (`RunView.drift_due`, #1069). Null for every other task and for older rows."""
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 

@@ -931,9 +931,10 @@ def redact(text: str) -> str:
 
 
 _PROGRESS = re.compile(
-    r"^[A-Za-z_]\w*\.[\w.]+  "
+    r"^(?:[A-Za-z_]\w*\.[\w.]+  "
     r"(?:pending|ready|running|succeeded|failed|cancelled|upstream_failed|setting the table back)"
     r"(?:  |$)"
+    r"|Judging the drift the run's writes queued  \d+ profiles? due$)"
 )
 
 
@@ -943,7 +944,8 @@ def is_progress(line: str) -> bool:
     The CLI prints ``ASSET  STATUS`` (two spaces), then the attempt, the duration or the reason
     the task waits, when a poll sees a task in another status. Whether a poll sees ``running``
     or ``ready`` and in which order the tasks finish depends on timing, so these lines are not
-    compared with a run. The summary after them uses three spaces or a table.
+    compared with a run; nor is the line that says the run ended while its drift is still being
+    judged, which a poll may or may not see. The summary after them uses three spaces or a table.
 
     Parameters
     ----------

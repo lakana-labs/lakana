@@ -7963,3 +7963,27 @@ def test_0106_numbers_the_recordings_of_group_sizes(migrated_db: MigratedDb) -> 
         }
     finally:
         engine.dispose()
+
+
+_REVISION_0107 = "5b8e2f1a9c63"
+
+
+def test_0107_adds_the_worker_that_judges_a_tasks_drift(migrated_db: MigratedDb) -> None:
+    """Revision `0107`: the nullable `task_runs.drift_worker`, and its drop on a downgrade.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0106)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        command.upgrade(config, _REVISION_0107)
+        columns = {c["name"]: c for c in inspect(engine).get_columns("task_runs")}
+        assert columns["drift_worker"]["nullable"]
+        command.downgrade(config, _REVISION_0106)
+        assert "drift_worker" not in {c["name"] for c in inspect(engine).get_columns("task_runs")}
+    finally:
+        engine.dispose()

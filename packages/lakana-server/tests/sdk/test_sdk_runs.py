@@ -3,16 +3,26 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 import lakana
 from lakana.errors import Conflict, RunFailed, ValidationError
-from lakana_core.models import Run, RunStatus, TaskRun, TaskStatus
+from lakana_core.models import (
+    DriftProfile,
+    Environment,
+    Run,
+    RunStatus,
+    TaskRun,
+    TaskStatus,
+    Worker,
+)
 from tests.api.platform.test_deployments_run_as import _deploy
+from tests.api.platform.test_tables_health import _table, _table_id
 from tests.conftest import AUTH_HEADER
 
 
@@ -113,6 +123,109 @@ def test_wait_raises_run_failed_and_times_out(
     assert info.value.run.status == "failed"
     resumed = lakana_client.runs.resume("dev", run.id)
     assert resumed.resumed_from_run_id == run.id
+
+
+def _judging(client: TestClient, run_id: str, *, heartbeat: datetime) -> uuid.UUID:
+    """Leave a due drift profile of the run's task, judged by worker `w-1` (#1069).
+
+    As the worker that ran the task leaves it between recording the task's success and
+    profiling what its writes queued.
+
+    Parameters
+    ----------
+    client
+        The test client.
+    run_id
+        The run, finished.
+    heartbeat
+        The worker's last heartbeat.
+
+    Returns
+    -------
+    uuid.UUID
+        The profile's id.
+    """
+    _table(client)
+    table_id = _table_id(client)
+    marker = uuid.uuid4()
+    with Session(client.app.state.engine) as session:
+        task = session.query(TaskRun).filter(TaskRun.run_id == uuid.UUID(run_id)).one()
+        task.drift_worker = "w-1"
+        session.add(
+            Worker(
+                id="w-1", host="box", version="1.0", started_at=heartbeat, heartbeat_at=heartbeat
+            )
+        )
+        session.add(
+            DriftProfile(
+                id=marker,
+                environment_id=session.scalars(
+                    select(Environment.id).where(Environment.name == "dev")
+                ).one(),
+                subject="table",
+                table_id=table_id,
+                snapshot_id=1,
+                sequence_number=1,
+                task_run_id=task.id,
+                state="due",
+                attempts=0,
+                reference=False,
+                created_at=heartbeat,
+            )
+        )
+        session.commit()
+    return marker
+
+
+def test_wait_waits_for_the_drift_the_runs_worker_still_judges(
+    lakana_client: lakana.Client, client: TestClient
+) -> None:
+    """A finished run is not done while its task's worker still judges drift (#1069).
+
+    The scheduler finishes a run once its tasks have ended; the worker profiles what a task's
+    writes queued right after the task, so a drift read issued the moment the run ended found
+    nothing. `drift_due` counts those profiles, and `wait` returns once none is due.
+    """
+    _deploy(client)
+    run = lakana_client.runs.start("dev", "analytics", select=["silver.*"])
+    _finish(client, run.id, RunStatus.SUCCEEDED, TaskStatus.SUCCEEDED)
+    marker = _judging(client, run.id, heartbeat=datetime.now(UTC))
+    assert lakana_client.runs.get("dev", run.id).drift_due == 1
+    (listed,) = lakana_client.runs.list("dev")
+    assert listed.drift_due == 1
+    seen: list[tuple[str, int]] = []
+    with pytest.raises(TimeoutError, match="drift"):
+        lakana_client.runs.wait(
+            "dev",
+            run.id,
+            timeout=0.2,
+            poll_interval=0.05,
+            on_update=lambda r: seen.append((r.status, r.drift_due)),
+        )
+    assert seen[0] == ("succeeded", 1)
+    with Session(client.app.state.engine) as session:
+        row = session.get(DriftProfile, marker)
+        assert row is not None
+        row.state = "done"
+        session.commit()
+    done = lakana_client.runs.wait("dev", run.id, timeout=5, poll_interval=0.05)
+    assert (done.status, done.drift_due) == ("succeeded", 0)
+
+
+def test_drift_a_worker_handed_on_or_a_dead_worker_held_is_not_waited_for(
+    lakana_client: lakana.Client, client: TestClient
+) -> None:
+    """Only the profiles the task's live worker is judging count; the sweep takes the rest."""
+    _deploy(client)
+    run = lakana_client.runs.start("dev", "analytics", select=["silver.*"])
+    _finish(client, run.id, RunStatus.SUCCEEDED, TaskStatus.SUCCEEDED)
+    _judging(client, run.id, heartbeat=datetime.now(UTC) - timedelta(hours=1))
+    assert lakana_client.runs.get("dev", run.id).drift_due == 0
+    with Session(client.app.state.engine) as session:
+        session.execute(update(Worker).values(heartbeat_at=datetime.now(UTC)))
+        session.execute(update(TaskRun).values(drift_worker=None))
+        session.commit()
+    assert lakana_client.runs.wait("dev", run.id, timeout=5).drift_due == 0
 
 
 def test_a_running_runs_tasks_say_why_they_wait(
