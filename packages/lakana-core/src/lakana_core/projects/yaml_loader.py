@@ -31,10 +31,17 @@ class YamlError(ValidationError):
         What is wrong.
     line
         1-based line within the document, if known.
+    path
+        The keys (and list positions) down to a repeated or merge key, the key last; empty for
+        any other problem. A caller whose message must not be shown to everyone can tell by it
+        what the key's name says of.
     """
 
-    def __init__(self, message: str, line: int | None = None) -> None:
+    def __init__(
+        self, message: str, line: int | None = None, path: tuple[object, ...] = ()
+    ) -> None:
         self.line = line
+        self.path = path
         super().__init__(message)
 
 
@@ -99,7 +106,9 @@ class _TooDeep(yaml.MarkedYAMLError):
 
 
 class _AmbiguousMapping(yaml.MarkedYAMLError):
-    """Raised by `_NoAliasLoader` at a duplicate key or a merge key."""
+    """Raised by `_NoAliasLoader` at a duplicate key or a merge key, `key` the refused key."""
+
+    key: Node | None = None
 
 
 class _TooMany(yaml.MarkedYAMLError):
@@ -143,17 +152,21 @@ class _NoAliasLoader(yaml.SafeLoader):
         seen: set[object] = set()
         for key_node, _ in node.value:
             if key_node.tag == _MERGE_TAG:
-                raise _AmbiguousMapping(
+                refused = _AmbiguousMapping(
                     problem="merge keys (<<) are not allowed", problem_mark=key_node.start_mark
                 )
+                refused.key = key_node
+                raise refused
             try:
                 key = self.construct_object(key_node, deep=True)
                 if key in seen:
                     shown = f"'{shown_key(key)}'" if isinstance(key, str) else shown_key(repr(key))
-                    raise _AmbiguousMapping(
+                    refused = _AmbiguousMapping(
                         problem=f"duplicate key {shown}",
                         problem_mark=key_node.start_mark,
                     )
+                    refused.key = key_node
+                    raise refused
                 seen.add(key)
             except TypeError:  # unhashable key: PyYAML's own refusal below names it
                 break
@@ -294,6 +307,7 @@ def _load(
             _reader_line(text, exc),
         ) from exc
     loader.max_entries = max_entries
+    node: Node | None = None
     try:
         node = loader.get_single_node()
         return (None if node is None else loader.construct_document(node)), node
@@ -302,7 +316,7 @@ def _load(
         raise YamlError(f"{what}: anchors and aliases are not allowed.", line) from exc
     except _AmbiguousMapping as exc:
         line = exc.problem_mark.line + 1 if exc.problem_mark is not None else None
-        raise YamlError(f"{what}: {exc.problem}.", line) from exc
+        raise YamlError(f"{what}: {exc.problem}.", line, _path_to(node, exc.key)) from exc
     except _TooDeep as exc:
         line = exc.problem_mark.line + 1 if exc.problem_mark is not None else None
         raise YamlError(f"{what}: nesting is deeper than {_MAX_DEPTH} levels.", line) from exc
@@ -320,6 +334,35 @@ def _load(
         raise YamlError(f"{what} is not valid YAML.") from exc
     finally:
         loader.dispose()
+
+
+def _path_to(root: Node | None, key: Node | None) -> tuple[object, ...]:
+    """Find the keys down to one key node of a composed document.
+
+    Parameters
+    ----------
+    root
+        The document's node; `None` when it was not composed.
+    key
+        A key node in it, compared by identity.
+
+    Returns
+    -------
+    tuple
+        The keys' values (and list positions) down to `key`, `key`'s own value last; empty when
+        it is not found.
+    """
+    stack: list[tuple[tuple[object, ...], Node | None]] = [((), root)]
+    while key is not None and stack:
+        path, node = stack.pop()
+        if isinstance(node, MappingNode):
+            for key_node, value_node in node.value:
+                if key_node is key:
+                    return (*path, key_node.value)
+                stack.append(((*path, key_node.value), value_node))
+        elif isinstance(node, SequenceNode):
+            stack.extend(((*path, index), item) for index, item in enumerate(node.value))
+    return ()
 
 
 @dataclass(frozen=True)

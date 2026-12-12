@@ -1355,6 +1355,10 @@ def test_an_unknown_ab_test_key_is_named() -> None:
         + ", ".join(f"p{n}: 1" for n in range(17))
         + "}\n",
         _AB % "{name: Bad Name, split: {challenger: 10%}}",
+        "environments:\n  prod:\n    models:\n      pointers:\n        gold.m: {champion: 1}\n"
+        "        gold.m: {champion: 2}\n",
+        "environments:\n  prod:\n    models:\n      ab_tests:\n        gold.m:\n"
+        "          name: t\n          name: u\n",
     ],
 )
 def test_a_refusal_under_a_models_key_names_it_only_to_its_readers(text: str) -> None:
@@ -1362,6 +1366,13 @@ def test_a_refusal_under_a_models_key_names_it_only_to_its_readers(text: str) ->
     issues = _issues(text)
     assert issues
     assert {(i.targets, i.withheld) for i in issues} == {(("gold.m",), "")}
+
+
+def test_a_duplicate_key_outside_a_models_key_names_no_model() -> None:
+    text = "environments:\n  prod:\n    models:\n      pointers: {}\n      pointers: {}\n"
+    (issue,) = _issues(text)
+    assert "duplicate key 'pointers'" in issue.message
+    assert (issue.targets, issue.withheld) == ((), None)
 
 
 def test_a_refusal_of_all_models_names_none() -> None:

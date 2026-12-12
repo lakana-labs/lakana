@@ -1877,7 +1877,16 @@ def parse_project_config(
     try:
         raw = load_yaml(normalize_source(text), what=path, max_bytes=limits.yaml_bytes)
     except YamlError as exc:
-        raise ProjectValidationError([ProjectIssue(path, exc.line, str(exc))]) from exc
+        # A repeated key under a model's place is a model's name, or tells of one (#1049).
+        model = _model_of(exc.path)
+        issue = ProjectIssue(
+            path,
+            exc.line,
+            str(exc),
+            targets=() if model is None else (model,),
+            withheld=None if model is None else "",
+        )
+        raise ProjectValidationError([issue]) from exc
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):

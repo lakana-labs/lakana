@@ -11,6 +11,7 @@ import pytest
 from core_test_helpers import ensure_table, stored_model_version
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from test_ml_pointers import _shown
 from test_projects_deploys import (
     _claimed,
     _feature,
@@ -51,6 +52,7 @@ from lakana_core.projects.model import TargetInfo
 from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.project_config import AbTestConfig, ResolvedProjectConfig
 from lakana_core.projects.scoring_sets import (
+    Refusal,
     ResolvedScoringSet,
     own_prediction_issues,
     resolve_scoring_sets,
@@ -140,6 +142,38 @@ def _resolve(
     spine: TargetInfo | None = _SPINE,
     features: TargetInfo | None = _FEATURES,
 ) -> tuple[tuple[ResolvedScoringSet, ...], list[str]]:
+    """Resolve a scoring asset against fixed answers, its refusals as their messages.
+
+    Parameters
+    ----------
+    asset
+        The scoring asset.
+    sets
+        As `_refusals`.
+    model
+        As `_refusals`.
+    spine
+        As `_refusals`.
+    features
+        As `_refusals`.
+
+    Returns
+    -------
+    tuple
+        The resolved scoring sets, and the refusals' messages.
+    """
+    found, refusals = _refusals(asset, sets=sets, model=model, spine=spine, features=features)
+    return found, [refusal.message for refusal in refusals]
+
+
+def _refusals(
+    asset: ParsedAsset,
+    *,
+    sets: tuple[ResolvedTrainingSet, ...] | None = (_TRAINED,),
+    model: bool = True,
+    spine: TargetInfo | None = _SPINE,
+    features: TargetInfo | None = _FEATURES,
+) -> tuple[tuple[ResolvedScoringSet, ...], list[Refusal]]:
     """Resolve a scoring asset against fixed answers.
 
     Parameters
@@ -276,11 +310,15 @@ def test_reading_a_model_trained_on_these_predictions_is_refused(scoring: bool) 
         _TRAINED, features=(_JOIN, FeatureJoin("gold.scores", ("customer_id",), None, None))
     )
     asset = _scorer() if scoring else dataclasses.replace(_scorer(), scoring_sets=())
-    assert own_prediction_issues(asset, lambda name: name == "gold.m", lambda name: (trained,)) == [
+    (refused,) = own_prediction_issues(
+        asset, lambda name: name == "gold.m", lambda name: (trained,)
+    )
+    assert refused.message == (
         "Training set `train` of `gold.m` reads `gold.scores`, which scores with this model; a "
         "model's own predictions cannot be its features: remove `gold.scores` from the training "
         "set."
-    ]
+    )
+    assert (refused.targets, refused.withheld) == (("gold.m",), "")
     assert own_prediction_issues(asset, lambda name: False, lambda name: (trained,)) == []
     assert own_prediction_issues(asset, lambda name: True, lambda name: None) == []
 
@@ -1038,8 +1076,8 @@ def test_a_pin_on_an_artifact_is_refused(
 ) -> None:
     stored_model_version(session, "dev", "gold.m", 7, record=False)
     assert _pin_issues(session, principal, _scorer(pin=7), frozenset()) == [
-        "Input `model` pins version 7 of `gold.m`, which is not a model; only a model input may "
-        'be pinned: remove "@7".'
+        "Input `model` pins version 7 of `gold.m`, which is not a model, or you may not read it; "
+        'only a model input may be pinned: remove "@7".'
     ]
 
 
@@ -1144,3 +1182,72 @@ def test_a_standing_test_without_split_warns(
     assert _selector_issues(session, reader, splitting, frozenset({"gold.m"})) == ([], [])
     # A pin or the latest version acts on no pointer: no warning about the test.
     assert _selector_issues(session, reader, _scorer(pin=1), frozenset({"gold.m"})) == ([], [])
+
+
+_NOT_A_MODEL = (
+    "Scoring set `rows`: input `model` reads `gold.m`, which is not a model, or you may not "
+    'read it; name the input of an asset declared with output="model" in model=, or ask '
+    "for READ_TABLE on it."
+)
+
+
+def test_a_scoring_set_refusal_names_the_model_only_to_its_readers(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A refusal that tells the input is a model reads as one that is not, to others (#1049)."""
+    stored_model_version(session, "dev", "gold.m", 1)
+    repo = _repo(session)
+    service = DeployService(session, AllowAllAuthorization())
+    _, issues = service.resolve_scoring_sets(
+        principal,
+        "dev",
+        repo.id,
+        [_spine_fact("gold.c"), _scorer()],
+        training_sets={},
+        models=frozenset({"gold.m"}),
+    )
+    (issue,) = issues
+    assert "is not trained from a training set" in issue.message
+    hidden, whole = _shown(session, principal, repo, issues)
+    assert hidden == issue.render_message(_NOT_A_MODEL)
+    assert whole == issue.render()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "targets"),
+    [
+        ({"sets": None}, ("gold.m",)),
+        ({"sets": (_TRAINED, dataclasses.replace(_TRAINED, parameter="other"))}, ("gold.m",)),
+        ({"spine": None}, ("gold.m",)),
+        ({"features": None}, ("gold.m",)),
+        ({"spine": TargetInfo(None, (), False, ("id", "as_of"))}, ("gold.m", "gold.f")),
+        ({"spine": TargetInfo(None, (), False, ("customer_id", "revenue"))}, ("gold.m",)),
+    ],
+)
+def test_every_refusal_of_a_model_input_tells_of_the_model(
+    kwargs: dict[str, Any], targets: tuple[str, ...]
+) -> None:
+    """Each is withheld as the input that is no model is refused; the key's table too (#1049)."""
+    ((refusal,),) = _refusals(_scorer(), **kwargs)[1:]
+    assert (refusal.targets, refusal.withheld) == (targets, _NOT_A_MODEL)
+    ((plain,),) = _refusals(_scorer(), model=False)[1:]
+    assert (plain.message, plain.targets, plain.withheld) == (_NOT_A_MODEL, (), None)
+
+
+def test_a_pin_to_a_missing_version_names_the_model_only_to_its_readers(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """Others read the refusal a pin on what is not a model gets (#1049)."""
+    stored_model_version(session, "dev", "gold.m", 6)
+    service = DeployService(session, AllowAllAuthorization())
+    issues, _ = service.selector_issues(
+        principal, "dev", uuid.uuid4(), [_scorer(pin=7)], frozenset({"gold.m"}), None
+    )
+    (issue,) = issues
+    assert issue.message == _MISSING.format(n=7)
+    hidden, whole = _shown(session, principal, _repo(session), issues)
+    assert hidden == issue.render_message(
+        "Input `model` pins version 7 of `gold.m`, which is not a model, or you may not read it; "
+        'only a model input may be pinned: remove "@7".'
+    )
+    assert whole == issue.render()

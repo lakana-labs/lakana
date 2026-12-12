@@ -51,7 +51,11 @@ from lakana_core.projects.issues import (
     stored_error,
 )
 from lakana_core.projects.manifest import ML_MODELS_VERSION, build_manifest
-from lakana_core.projects.project_config import ModelsConfig, ResolvedProjectConfig
+from lakana_core.projects.project_config import (
+    ModelsConfig,
+    ResolvedProjectConfig,
+    parse_project_config,
+)
 
 __all__ = ["env"]  # the fixture, imported for the tests below
 
@@ -903,3 +907,20 @@ def test_a_pointer_refusal_names_the_model_only_to_its_readers(
     hidden, whole = _shown(session, principal, _repo(session), issues)
     assert hidden == WITHHELD_DEPLOY_MESSAGE
     assert whole == f"lakana.yaml: {_MISSING if trained else _NOT_TRAINED}"
+
+
+def test_a_repeated_model_key_names_the_model_only_to_its_readers(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """The YAML refusal names the repeated key: a model's, here (#1049)."""
+    stored_model_version(session, "dev", _MODEL, 1)
+    text = "environments:\n  dev:\n    models:\n      pointers:\n" + (
+        "        gold.m: {champion: 1}\n" * 2
+    )
+    with pytest.raises(ProjectValidationError) as caught:
+        parse_project_config(text)
+    (issue,) = caught.value.issues
+    assert "duplicate key 'gold.m'" in issue.message
+    hidden, whole = _shown(session, principal, _repo(session), list(caught.value.issues))
+    assert hidden == WITHHELD_DEPLOY_MESSAGE
+    assert whole == issue.render()

@@ -272,6 +272,11 @@ builds the join with exactly those columns.
 `model=` that is no input of the asset, and the spine and time rules of `training_set`, are
 refused by `lakana.scoring_set` and `@asset` themselves, with the same words at deploy.
 
+Each refusal of a scoring set but the one for an input that is no model tells that the input
+is a model, and the one for a missing key also names a feature table. A reader of the failed
+deploy who may not read the model (or that table) is shown the line for an input that is no
+model in its place; the one about a model trained on its own scores is left out for them.
+
 **At run time** the task fails for good (`code_changed`) when the loaded version does not fit
 what the deploy froze:
 
@@ -303,8 +308,10 @@ numbers belong to one environment.``
 Version numbers count per environment: version 7 in `dev` and version 7 in `prod` are two
 different models, so a pin copied from one environment to another either names a version that
 environment has or fails the deploy. Only a model input may be pinned (``Input `<parameter>` pins
-version <n> of `<name>`, which is not a model; only a model input may be pinned: remove
-"@<n>".``). A pinned version deleted after the deploy fails the task (see [Loading a
+version <n> of `<name>`, which is not a model, or you may not read it; only a model input may be
+pinned: remove "@<n>".``). A reader of the failed deploy who may not read the model is shown
+this line in place of the one for a missing version, so the deploy's error does not tell them
+the name is a model. A pinned version deleted after the deploy fails the task (see [Loading a
 model](#loading-a-model)). To read the version an environment names, rather than one number,
 read a [pointer](#scoring-by-pointer).
 
@@ -348,10 +355,10 @@ model version; `lakana model version list gold.churn_model --env prod` shows whi
 A dry run checks the same. The deploy checks the versions again while it records them, so a
 version deleted in between is caught there and nothing of the deploy is recorded. A refusal that
 names a model, here and for A/B tests below (also one of `lakana.yaml` itself, such as a pointer
-name or too many pointers under `environments.<env>.models.pointers.<model>`), is shown in the
-failed deploy's error only to the one who deployed and to a reader who may read the model, as a
-line about a table you may not read is; to anyone else it is left out. Two pointers
-on one version (`champion: 5, challenger: 5`, as just after a promotion) are both recorded, and
+name, too many pointers or a repeated key under `environments.<env>.models.pointers.<model>`),
+is shown in the failed deploy's error only to the one who deployed and to a reader who may read
+the model, as a line about a table you may not read is; to anyone else it is left out. Two
+pointers on one version (`champion: 5, challenger: 5`, as just after a promotion) are both recorded, and
 the deploy warns.
 
 **What the deploy records.** Every move is kept: when each pointer was set, the version it named,
