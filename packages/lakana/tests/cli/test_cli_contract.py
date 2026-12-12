@@ -160,10 +160,16 @@ terminal is one `lakana load` or `lakana table append`. It is documented in the 
 the asset that trains it (`models.store`), with its training record."""
 
 
+_COMMAND_PENDING = frozenset({"models.comparisons.list", "models.comparisons.iter"})
+"""SDK methods whose command lands in the next pull request: the command arrives in slice 8 PR A
+(`lakana model compare`), which maps them and empties this set."""
+
+
 def test_every_public_sdk_method_has_a_command() -> None:
     """Completeness: no SDK capability is missing from the CLI (plan ruling 2)."""
     covered = {key for keys in COMMANDS.values() for key in keys}
-    missing = _public_sdk_methods() - covered - _TASK_ONLY - _ASSET_ONLY - _UI_ONLY
+    exempt = _TASK_ONLY | _ASSET_ONLY | _UI_ONLY | _COMMAND_PENDING
+    missing = _public_sdk_methods() - covered - exempt
     assert not missing, f"SDK methods with no CLI command: {sorted(missing)}"
 
 
