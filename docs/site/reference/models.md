@@ -1057,6 +1057,24 @@ asset's `table`, the `scoring_set`, the `snapshots` it read, `run_id` and `obser
 model version show` sums up the version's newest scoring run in a `drift` line: its worst state, how
 many columns fired, the run and when, or `not scored yet`.
 
+**Drift in the models list.** `lakana model list` (`GET /environments/{env}/models`,
+`client.models.list`) shows, for each model, when it was last trained and how it drifts, so you
+can see which model in production needs a look without opening each one:
+
+| Field | Column | What it says |
+|---|---|---|
+| `trained_at` | `trained` | When the current version was stored; `null` while the model has no live version. |
+| `drift` | `drift` | Of the versions the model's pointers name, the newest scoring run that most needs a look: `fired` before `no_metrics`, `no_history` and `ok`, a tie going to the newer run. With no pointer standing, the current version's newest run. `null` (an empty column) when none of those versions was scored. |
+
+`drift` has the fields of a version's own `drift` (`state`, `fired`, `checked_at`, `run_id`) and
+`version`, the version that run scored; the column prints them as `fired v7`. A version's own
+`drift` carries `version` too. `state` is an open list: keep a value you do not know. A
+deleted version is never summed up. A task token sees no `run_id`, as everywhere.
+
+`--search TEXT` (`?q=`, `q=` in the SDK) lists only the models whose dotted name
+(`gold.churn_model`) contains TEXT, in any letter case, at most 255 characters; send the same
+`q` with every page.
+
 `lakana model profile show` prints a version's training profile (the current version's unless
 `--version` names one): each training set with its rows, and each feature with its kind, rows,
 share of nulls and values, or `counts only`. Its `state` is `ready` once a training set is
@@ -1261,6 +1279,10 @@ for you, on every route and in every SDK method:
 - **A model's pointers are shown with the model.** They and their history are read with
   `READ_TABLE` on the model, like its versions; a model you may not read is not listed, so
   neither are its pointers.
+- **The models list sums up drift without naming a table.** A model's `drift` and `trained_at`
+  say no more than its versions' own pages do to the same reader: a state, a count, a time, the
+  run and the version, never the table a scoring wrote. `q` filters only the models you may
+  read, so a search never tells you that a model you may not read exists.
 
 A model a reader may not read answers 403 with the same text as a model that does not exist. An
 artifact that is not a model answers 404:
@@ -1347,8 +1369,8 @@ model's name; every optional argument is a keyword:
 
 | Method | What it does |
 |---|---|
-| `models.list(environment, *, namespace=None, limit=None, cursor=None)` | One page of the models you may read: a `ModelPage` with `items` (`ModelInfo`) and `next_cursor`. A page is iterable, so `for model in client.models.list("prod")` walks it. |
-| `models.iter(environment, *, namespace=None, page_size=100)` | Every model you may read, page after page. |
+| `models.list(environment, *, namespace=None, q=None, limit=None, cursor=None)` | One page of the models you may read: a `ModelPage` with `items` (`ModelInfo`) and `next_cursor`. A page is iterable, so `for model in client.models.list("prod")` walks it. |
+| `models.iter(environment, *, namespace=None, q=None, page_size=100)` | Every model you may read, page after page. |
 | `models.get(environment, qualified_name)` | One model, as `ModelInfo`. |
 | `models.versions.list(environment, qualified_name, *, limit=None, cursor=None)` | One page of the versions, newest first: a `ModelVersionPage` of `ModelVersion` without features and files. |
 | `models.versions.iter(environment, qualified_name, *, page_size=100)` | Every version, newest first, page after page. |
@@ -1370,7 +1392,8 @@ model's name; every optional argument is a keyword:
 A `ModelVersion` has `artifact` (the `ArtifactVersion`, with its files and run), `version`,
 `format`, `runs_code`, `library`, `library_version`, `model_class`, `features`,
 `feature_names`, `training_sets`, `inputs`, `restricted`, `params`, `metrics`, `tracked`,
-`pointers` and `drift` (a `ModelDriftSummary`, or `None`); a `ModelInfo` has `pointers` too. Every method is
+`pointers` and `drift` (a `ModelDriftSummary`, or `None`); a `ModelInfo` has `pointers`,
+`trained_at` and `drift` too, and a `ModelDriftSummary` names its `version`. Every method is
 listed with its parameters and errors in the [SDK reference](sdk/models.md).
 
 ## Audit events

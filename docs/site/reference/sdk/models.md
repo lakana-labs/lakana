@@ -11,7 +11,7 @@ Trained models and their versions, stored in the artifact store.
 
 ### `client.models.list`
 
-Signature: `client.models.list(environment: str, *, namespace: str | None = None, limit: int | None = None, cursor: str | None = None) -> ModelPage`
+Signature: `client.models.list(environment: str, *, namespace: str | None = None, q: str | None = None, limit: int | None = None, cursor: str | None = None) -> ModelPage`
 
 List one page of the models of an environment that you may read.
 
@@ -21,21 +21,22 @@ List one page of the models of an environment that you may read.
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
 | `namespace` | `str | None` | `None` | Only this dot-joined namespace path; every namespace when `None`. |
+| `q` | `str | None` | `None` | Only models whose dotted name (``gold.churn_model``) contains this text, in any letter case (at most 255 characters); every model when `None`. |
 | `limit` | `int | None` | `None` | Most models returned (1 to 1,000); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `namespace`. |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `namespace` and `q`. |
 
-Returns: `ModelPage`. The models, ordered by namespace and name, and the cursor of the next page (`None` on the last). An artifact that is not a model, and a model you may not read, are not listed.
+Returns: `ModelPage`. The models, ordered by namespace and name, each with when it was last trained and how it drifts, and the cursor of the next page (`None` on the last). An artifact that is not a model, and a model you may not read, are not listed.
 
 | Error | When |
 |---|---|
 | `lakana.PermissionDenied` | If you may not read the environment. |
 | `lakana.NotFound` | If the environment does not exist. |
-| `lakana.ValidationError` | If `cursor` is not one the server issued. |
+| `lakana.ValidationError` | If `q` is longer than 255 characters or holds a NUL character, or `cursor` is not one the server issued. |
 | `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
 
 ### `client.models.iter`
 
-Signature: `client.models.iter(environment: str, *, namespace: str | None = None, page_size: int = 100) -> Iterator[ModelInfo]`
+Signature: `client.models.iter(environment: str, *, namespace: str | None = None, q: str | None = None, page_size: int = 100) -> Iterator[ModelInfo]`
 
 Yield every model you may read, in namespace and name order, fetching pages as needed.
 
@@ -43,6 +44,7 @@ Yield every model you may read, in namespace and name order, fetching pages as n
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
 | `namespace` | `str | None` | `None` | Only this dot-joined namespace path; every namespace when `None`. |
+| `q` | `str | None` | `None` | Only models whose dotted name contains this text, in any letter case. |
 | `page_size` | `int` | `100` | Models per request (1 to 1,000). |
 
 Returns: `Iterator of ModelInfo`. Each model, once.

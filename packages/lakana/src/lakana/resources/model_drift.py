@@ -24,6 +24,7 @@ from lakana._models import (
 )
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse
+from lakana.resources._model_json import _maybe_number
 from lakana.resources.artifacts import _object
 from lakana.resources.table_profiles import column_profile_from_json
 
@@ -152,6 +153,7 @@ def drift_summary_from_json(data: object) -> ModelDriftSummary | None:
             fired=int(data["fired"]),
             checked_at=datetime.fromisoformat(data["checked_at"]),
             run_id=_text(data.get("run_id")),
+            version=_maybe_number(data.get("version")),
         )
     except (AssertionError, KeyError, TypeError, ValueError):
         raise InvalidResponse(_ODD.format(what="a model version's drift")) from None

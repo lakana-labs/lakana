@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ import pytest
 from lakana._config import ResolvedConfig
 from lakana._http import HttpTransport
 from lakana._models import (
+    ModelDriftSummary,
     ModelFeature,
     ModelInfo,
     ModelInput,
@@ -547,3 +549,54 @@ def test_an_odd_pointer_answer_is_refused(body: dict[str, Any]) -> None:
             models.pointers.history("dev", "models.churn", "champion")
         else:
             models.pointers.list("dev", "models.churn")
+
+
+def test_sdk_model_has_trained_at_and_drift() -> None:
+    sent: list[httpx.Request] = []
+    body = {
+        "name": "churn",
+        "namespace": "models",
+        "uuid": "u",
+        "current_version": 2,
+        "versions": 2,
+        "latest_format": "pickle",
+        "runs_code_versions": 1,
+        "trained_at": "2026-12-10T06:00:00Z",
+        "drift": {
+            "state": "a_state_from_a_newer_server",
+            "fired": 1,
+            "checked_at": "2026-12-11T06:00:00Z",
+            "run_id": None,
+            "version": 2,
+        },
+    }
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        if request.url.path.endswith("/churn"):
+            return httpx.Response(200, json=body)
+        return httpx.Response(200, json={"items": [body], "next_cursor": None})
+
+    http = httpx.Client(transport=httpx.MockTransport(answer), base_url=_CONFIG.url)
+    transport = HttpTransport(_CONFIG, http_client=http)
+    models = Models(transport, Artifacts(transport))
+    (listed,) = models.list("dev", q="CHURN")
+    assert sent[-1].url.params["q"] == "CHURN"
+    assert [m.name for m in models.iter("dev", q="ch")] == ["churn"]
+    assert sent[-1].url.params["q"] == "ch"
+    assert listed.trained_at == datetime(2026, 12, 10, 6, tzinfo=UTC)
+    assert listed.drift == ModelDriftSummary(
+        state="a_state_from_a_newer_server",
+        fired=1,
+        checked_at=datetime(2026, 12, 11, 6, tzinfo=UTC),
+        run_id=None,
+        version=2,
+    )
+    assert models.get("dev", "models.churn") == listed
+    # An older server sends neither field.
+    del body["trained_at"], body["drift"]
+    older = models.get("dev", "models.churn")
+    assert (older.trained_at, older.drift) == (None, None)
+    body["trained_at"] = "yesterday"
+    with pytest.raises(InvalidResponse):
+        models.get("dev", "models.churn")

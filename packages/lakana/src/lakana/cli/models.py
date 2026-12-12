@@ -10,10 +10,10 @@ import typer
 
 from lakana._models import ModelInfo, ModelPointer, ModelPointerMove, ModelVersion
 from lakana.cli import _output
-from lakana.cli._paging import CURSOR, PAGE_LIMIT, more_results
+from lakana.cli._paging import CURSOR, PAGE_LIMIT, SEARCH, more_results
 from lakana.cli._state import CliState, resolve_environment, state_of
 from lakana.cli.model_ab_tests import ab_test_app, running_line
-from lakana.cli.model_drift import drift_app, profile_app, summary_line
+from lakana.cli.model_drift import drift_app, profile_app, summary_line, utc_minute
 
 model_app = typer.Typer(
     help=(
@@ -62,6 +62,10 @@ class _ModelRow:
         Its newest version's format.
     runs_code
         How many live versions run code when loaded.
+    drift
+        How it drifts, with the version scored (``fired v7``); empty when nothing was scored.
+    trained
+        When its current version was stored; empty without a live version.
     defined_in
         The file that declares it, as ``repository/path``.
     """
@@ -72,7 +76,28 @@ class _ModelRow:
     versions: int
     format: str
     runs_code: int
+    drift: str
+    trained: str
     defined_in: str
+
+
+def _drift_word(model: ModelInfo) -> str:
+    """Say in a word or two how a model drifts, for its listing line.
+
+    Parameters
+    ----------
+    model
+        The model.
+
+    Returns
+    -------
+    str
+        The state and the version scored (``fired v7``); empty when nothing was scored.
+    """
+    if model.drift is None:
+        return ""
+    version = "" if model.drift.version is None else f" v{model.drift.version}"
+    return _output.inline(f"{model.drift.state}{version}", 100)
 
 
 def _row(model: ModelInfo) -> _ModelRow:
@@ -95,6 +120,8 @@ def _row(model: ModelInfo) -> _ModelRow:
         model.versions,
         model.latest_format or "",
         model.runs_code_versions,
+        _drift_word(model),
+        "" if model.trained_at is None else utc_minute(model.trained_at),
         ""
         if model.defined_by is None
         else f"{model.defined_by.repository}/{model.defined_by.path}",
@@ -107,6 +134,7 @@ def list_models(
     namespace: Annotated[
         str | None, typer.Option("--namespace", help="Only this namespace, e.g. gold.")
     ] = None,
+    search: SEARCH = None,
     env: _ENV = None,
     limit: PAGE_LIMIT = None,
     cursor: CURSOR = None,
@@ -114,9 +142,13 @@ def list_models(
     """List the models you may read, one page at a time.
 
     Shows the current version, how many versions there were, the newest version's format, how
-    many live versions run code when they are loaded (`runs_code`: stored with pickle) and the
-    file that declares the model. The last line names the command for the next page when there
-    is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
+    many live versions run code when they are loaded (`runs_code`: stored with pickle), how the
+    model drifts, when it was last trained and the file that declares it. `drift` is the state
+    of the newest scoring run that most needs a look among the versions its pointers name (the
+    current version's when no pointer stands), with the version: `fired v7`; it is empty when
+    none was scored. `--search TEXT` lists only the models whose name (`gold.churn_model`)
+    contains TEXT, in any letter case. The last line names the command for the next page when
+    there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
 
     Parameters
     ----------
@@ -124,6 +156,8 @@ def list_models(
         The Typer context.
     namespace
         List only the models of this namespace.
+    search
+        `--search`: only names that contain this text.
     env
         The environment the models are in.
     limit
@@ -133,7 +167,9 @@ def list_models(
     """
     state = state_of(ctx)
     environment = resolve_environment(state, env)
-    page = state.client().models.list(environment, namespace=namespace, limit=limit, cursor=cursor)
+    page = state.client().models.list(
+        environment, namespace=namespace, q=search, limit=limit, cursor=cursor
+    )
     if state.output == "json":
         _output.print_json(page)
     else:
@@ -147,15 +183,17 @@ def list_models(
                 "versions",
                 "format",
                 "runs_code",
+                "drift",
+                "trained",
                 "defined in",
             ],
             derived={"defined in": lambda row: row.defined_in},
-            droppable=["defined in", "runs_code", "versions"],
+            droppable=["defined in", "trained", "drift", "runs_code", "versions"],
         )
     more_results(
         state,
         ["lakana", "model", "list"],
-        {"--env": env, "--namespace": namespace, "--limit": limit},
+        {"--env": env, "--namespace": namespace, "--search": search, "--limit": limit},
         page.next_cursor,
     )
 

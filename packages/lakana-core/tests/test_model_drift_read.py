@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from core_test_helpers import artifact_document, artifact_service, ensure_table, python_task_run
+from core_test_helpers import (
+    artifact_document,
+    artifact_service,
+    ensure_table,
+    python_task_run,
+    stored_model_version,
+)
 from model_drift_test_helpers import (
     NOW,
     amounts,
@@ -17,7 +25,7 @@ from model_drift_test_helpers import (
     scoring_marker,
 )
 from model_drift_test_helpers import versions as stored_versions
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from lakana_core.artifacts.service import ArtifactService
@@ -31,11 +39,23 @@ from lakana_core.auth import (
 from lakana_core.db import db_now
 from lakana_core.drift.model_drift import judge_features, judge_predictions
 from lakana_core.drift.profile import ColumnProfile, Profile
-from lakana_core.drift.read import DriftFilter, drift_summaries, training_profile_view
+from lakana_core.drift.read import (
+    DriftFilter,
+    DriftSummary,
+    drift_summaries,
+    model_drift_summaries,
+    training_profile_view,
+)
 from lakana_core.errors import PermissionDenied, ValidationError
 from lakana_core.identifiers import TableRef
 from lakana_core.ml.service import MlModelService
-from lakana_core.models import ArtifactVersion, Environment, MlDriftResult, MlModelVersion
+from lakana_core.models import (
+    ArtifactVersion,
+    Environment,
+    MlDriftResult,
+    MlModelPointer,
+    MlModelVersion,
+)
 from lakana_core.pagination import encode_tuple_cursor
 
 _MODEL = TableRef.from_dotted("dev", "gold.m")
@@ -579,3 +599,233 @@ def test_the_period_starts_by_the_database_clock(
     before = db_now(session)
     since = _models(session, artifacts).drift_since(30)
     assert before - timedelta(days=30) <= since <= db_now(session) - timedelta(days=30)
+
+
+def _point(session: Session, version: MlModelVersion, pointer: str) -> None:
+    """Make a pointer of the version's model stand on it, as a deploy would.
+
+    Parameters
+    ----------
+    session
+        Database session; commits.
+    version
+        The version the pointer names.
+    pointer
+        The pointer's name.
+    """
+    session.add(
+        MlModelPointer(
+            id=uuid.uuid4(),
+            environment_id=_environment_id(session),
+            artifact_id=version.artifact_id,
+            pointer=pointer,
+            seq=1,
+            version=version.version,
+            job_version_id=uuid.uuid4(),
+            commit_sha="a" * 40,
+            set_at=NOW,
+        )
+    )
+    session.commit()
+
+
+def _listed_drift(models: MlModelService, principal: PrincipalRef) -> DriftSummary | None:
+    """Give the drift summary the models list shows for `gold.m`, checking `get_model` agrees.
+
+    Parameters
+    ----------
+    models
+        The model service.
+    principal
+        The reader.
+
+    Returns
+    -------
+    DriftSummary or None
+        The summary.
+    """
+    (listed,) = models.list_models(principal, "dev").items
+    assert models.get_model(principal, _MODEL).drift == listed.drift
+    return listed.drift
+
+
+def test_trained_at_is_the_current_versions_time(
+    session: Session, artifacts: ArtifactService, principal: PrincipalRef
+) -> None:
+    first, second = versions(session, 1, 2)
+    for record, minutes in ((first, 60), (second, 5)):
+        row = session.get(ArtifactVersion, record.artifact_version_id)
+        assert row is not None
+        row.created_at = NOW - timedelta(minutes=minutes)
+    session.commit()
+    models = _models(session, artifacts)
+    (listed,) = models.list_models(principal, "dev").items
+    assert (listed.current_version, listed.trained_at) == (2, NOW - timedelta(minutes=5))
+    assert models.get_model(principal, _MODEL).trained_at == listed.trained_at
+
+    for record in (second, first):
+        row = session.get(ArtifactVersion, record.artifact_version_id)
+        assert row is not None
+        row.deleted_at = NOW
+        session.commit()
+        (listed,) = models.list_models(principal, "dev").items
+        expected = None if record is first else NOW - timedelta(minutes=60)
+        assert listed.trained_at == expected
+
+
+def test_drift_is_the_worst_of_the_pointed_versions(
+    session: Session, artifacts: ArtifactService, principal: PrincipalRef
+) -> None:
+    champion, challenger, newest = versions(session, 1, 2, 3)
+    _point(session, champion, "champion")
+    _point(session, challenger, "challenger")
+    _stored(session, champion, minutes=1, run_id=_RUN_1, state="ok")
+    _stored(session, challenger, minutes=5, run_id=_RUN_2, state="fired")
+    _stored(session, challenger, minutes=5, run_id=_RUN_2, state="ok", column="b")
+    # The current version is not pointed at, so its fired run does not count.
+    _stored(session, newest, minutes=1, run_id=uuid.UUID(int=3), state="no_metrics")
+
+    shown = _listed_drift(_models(session, artifacts), principal)
+    assert shown == DriftSummary(
+        state="fired", fired=1, checked_at=NOW - timedelta(minutes=5), run_id=_RUN_2, version=2
+    )
+
+
+def test_drift_ties_go_to_the_newest_run(
+    session: Session, artifacts: ArtifactService, principal: PrincipalRef
+) -> None:
+    champion, challenger = versions(session, 1, 2)
+    _point(session, champion, "champion")
+    _point(session, challenger, "challenger")
+    _stored(session, champion, minutes=1, run_id=_RUN_1, state="no_metrics")
+    _stored(session, challenger, minutes=9, run_id=_RUN_2, state="no_metrics")
+
+    shown = _listed_drift(_models(session, artifacts), principal)
+    assert shown is not None
+    assert (shown.state, shown.version, shown.run_id) == ("no_metrics", 1, _RUN_1)
+
+
+def test_drift_without_pointers_is_the_current_versions(
+    session: Session, artifacts: ArtifactService, principal: PrincipalRef
+) -> None:
+    first, second = versions(session, 1, 2)
+    _stored(session, first, minutes=1, run_id=_RUN_1, state="fired")
+    _stored(session, second, minutes=9, run_id=_RUN_2, state="no_history")
+
+    shown = _listed_drift(_models(session, artifacts), principal)
+    assert shown is not None
+    assert (shown.state, shown.version, shown.fired) == ("no_history", 2, 0)
+
+
+def test_drift_is_null_when_nothing_was_scored(
+    session: Session, artifacts: ArtifactService, principal: PrincipalRef
+) -> None:
+    first, second = versions(session, 1, 2)
+    models = _models(session, artifacts)
+    assert _listed_drift(models, principal) is None
+    # A pointer stands on version 1, which was never scored: the current version's run is not
+    # what is in production, so the list says nothing rather than something else.
+    _point(session, first, "champion")
+    _stored(session, second, minutes=1, run_id=_RUN_1, state="fired")
+    assert _listed_drift(models, principal) is None
+
+
+def test_drift_of_a_deleted_version_is_never_shown(
+    session: Session, artifacts: ArtifactService, principal: PrincipalRef
+) -> None:
+    first, second = versions(session, 1, 2)
+    _stored(session, second, minutes=1, run_id=_RUN_1, state="fired")
+    row = session.get(ArtifactVersion, second.artifact_version_id)
+    assert row is not None
+    row.deleted_at = NOW
+    session.commit()
+    models = _models(session, artifacts)
+    assert _listed_drift(models, principal) is None
+    assert model_drift_summaries(session, {first.artifact_id: [2]}) == {}
+
+
+def test_a_versions_own_summary_names_its_version(
+    session: Session, artifacts: ArtifactService, principal: PrincipalRef
+) -> None:
+    (first,) = versions(session, 1)
+    _stored(session, first, minutes=1, run_id=_RUN_1, state="ok")
+    shown = _models(session, artifacts).get_version(principal, _MODEL, 1).drift
+    assert shown is not None
+    assert shown.version == 1
+
+
+def test_q_matches_the_dotted_name_in_any_case(
+    session: Session, artifacts: ArtifactService, principal: PrincipalRef
+) -> None:
+    for name in ("gold.churn_model", "gold.price", "silver.churn"):
+        stored_model_version(session, "dev", name, 1)
+    models = _models(session, artifacts)
+
+    def names(q: str | None) -> list[str]:
+        return [m.ref.dotted() for m in models.list_models(principal, "dev", q=q).items]
+
+    assert names("CHURN") == ["gold.churn_model", "silver.churn"]
+    assert names("d.ch") == ["gold.churn_model"]
+    assert names("%") == []
+    assert names("  ") == names(None) == ["gold.churn_model", "gold.price", "silver.churn"]
+    first = models.list_models(principal, "dev", q="churn", limit=1)
+    assert [m.ref.dotted() for m in first.items] == ["gold.churn_model"]
+    rest = models.list_models(principal, "dev", q="churn", cursor=first.next_cursor)
+    assert ([m.ref.dotted() for m in rest.items], rest.next_cursor) == (["silver.churn"], None)
+
+
+def test_q_lists_only_models_the_reader_may_read(
+    session: Session, artifacts: ArtifactService, principal: PrincipalRef
+) -> None:
+    stored_model_version(session, "dev", "gold.churn_model", 1)
+    versions(session, 1)
+    reader = _models(session, artifacts, _Reads(set()))
+    assert [m.ref.dotted() for m in reader.list_models(principal, "dev", q="").items] == ["gold.m"]
+    assert reader.list_models(principal, "dev", q="churn").items == []
+
+
+@contextmanager
+def _statements(session: Session) -> Generator[list[str]]:
+    """Record the statements the session's engine runs inside the block.
+
+    Parameters
+    ----------
+    session
+        Database session.
+
+    Yields
+    ------
+    list of str
+        The statements, filled as they run.
+    """
+    engine = session.get_bind()
+    ran: list[str] = []
+
+    def record(_conn: object, _cursor: object, statement: str, *_rest: object) -> None:
+        ran.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield ran
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+
+def test_summaries_cost_the_same_queries_for_one_model_or_a_hundred(session: Session) -> None:
+    wanted: dict[uuid.UUID, list[int]] = {}
+    for number in range(100):
+        artifact_id = stored_model_version(session, "dev", f"gold.m{number}", 1)
+        record = session.scalars(
+            select(MlModelVersion).where(MlModelVersion.artifact_id == artifact_id)
+        ).one()
+        _stored(session, record, minutes=number + 1, run_id=uuid.UUID(int=number + 1))
+        wanted[artifact_id] = [1]
+    one = dict(list(wanted.items())[:1])
+    with _statements(session) as few:
+        assert len(model_drift_summaries(session, one)) == 1
+    with _statements(session) as many:
+        assert len(model_drift_summaries(session, wanted)) == 100
+    assert len(many) == len(few) <= 3
+    with _statements(session) as none:
+        assert model_drift_summaries(session, {}) == {}
+    assert none == []

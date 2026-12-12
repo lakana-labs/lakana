@@ -38,7 +38,7 @@ import dataclasses
 import logging
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
@@ -74,6 +74,7 @@ from lakana_core.drift.read import (
     ModelProfileView,
     drift_summaries,
     list_model_drift,
+    model_drift_summaries,
     model_drift_view,
     stored_snapshot_tables,
     training_profile_view,
@@ -210,6 +211,11 @@ class ModelInfo:
         The deployed project file that declares it; `None` when none does.
     pointers
         Each pointer that stands in its environment, by name, to the version it names.
+    trained_at
+        When its current version was stored; `None` when it has no live version.
+    drift
+        How the newest scoring runs of its pointed versions compared, the one that most needs
+        a look (with no pointer standing, its current version's); `None` when none was scored.
     """
 
     ref: TableRef
@@ -220,6 +226,8 @@ class ModelInfo:
     runs_code_versions: int
     defined_by: DefiningFile | None = None
     pointers: Mapping[str, int] = field(default_factory=dict)
+    trained_at: datetime | None = None
+    drift: DriftSummary | None = None
 
 
 @dataclass(frozen=True)
@@ -1224,11 +1232,13 @@ class MlModelService:
         joined = select(MlModelVersion).join(
             ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id
         )
-        current = self._session.scalar(
-            select(func.max(MlModelVersion.version))
+        current = self._session.execute(
+            select(MlModelVersion.version, ArtifactVersion.created_at)
             .join(ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id)
             .where(mine, live)
-        )
+            .order_by(MlModelVersion.version.desc())
+            .limit(1)
+        ).first()
         count = self._session.scalar(select(func.count(MlModelVersion.id)).where(mine)) or 0
         latest = self._session.scalars(
             joined.where(mine).order_by(MlModelVersion.version.desc()).limit(1)
@@ -1250,13 +1260,35 @@ class MlModelService:
         return ModelInfo(
             ref=ref,
             id=row.id,
-            current_version=current,
+            current_version=None if current is None else current[0],
             versions=int(count),
             latest_format=None if latest is None else latest.format,
             runs_code_versions=int(runs_code),
             defined_by=found if owned_by_git(found, "ARTIFACT") else None,
             pointers=dict(pointers),
+            trained_at=None if current is None else current[1],
         )
+
+    def _with_drift(self, infos: Sequence[ModelInfo]) -> list[ModelInfo]:
+        """Add each model's drift summary, in one batch for all of them.
+
+        Parameters
+        ----------
+        infos
+            The models, with their pointers and current version.
+
+        Returns
+        -------
+        list of ModelInfo
+            The same models, in the same order, each with `drift`.
+        """
+        wanted = {
+            info.id: set(info.pointers.values())
+            or ({info.current_version} if info.current_version is not None else set())
+            for info in infos
+        }
+        found = model_drift_summaries(self._session, wanted)
+        return [replace(info, drift=found.get(info.id)) for info in infos]
 
     def list_models(
         self,
@@ -1264,6 +1296,7 @@ class MlModelService:
         environment: str,
         namespace: NamespacePath | None = None,
         *,
+        q: str | None = None,
         limit: int = LIST_LIMIT_DEFAULT,
         cursor: str | None = None,
     ) -> Page[ModelInfo]:
@@ -1277,17 +1310,21 @@ class MlModelService:
             The environment.
         namespace
             Only this namespace; every namespace when `None`.
+        q
+            Only models whose dotted name (``gold.churn_model``) contains this text, in any
+            letter case; blank means every model.
         limit
             Most models returned (1 to `PAGE_LIMIT_MAX`).
         cursor
-            The `next_cursor` of the previous page.
+            The `next_cursor` of the previous page. It holds the last name of that page, so
+            send the same `namespace` and `q` with every page.
 
         Returns
         -------
         Page of ModelInfo
-            One page, ordered by namespace parts and name. A model the caller may not read is
-            left out, as if it did not exist, before the cursor applies; an artifact that is
-            not a model is never listed.
+            One page, ordered by namespace parts and name, each model with its drift summary.
+            A model the caller may not read is left out, as if it did not exist, before the
+            cursor applies; an artifact that is not a model is never listed.
 
         Raises
         ------
@@ -1309,11 +1346,18 @@ class MlModelService:
                 recorded.where(MlModelVersion.artifact_id.in_([row.id for _, row in candidates]))
             )
         )
+        text = (q or "").strip().casefold()
         models = [
             (ref, row)
             for ref, row in candidates
-            if row.id in with_records
-            or (ref.dotted() in declared and TableRef.from_dotted(environment, ref.dotted()) == ref)
+            if (
+                row.id in with_records
+                or (
+                    ref.dotted() in declared
+                    and TableRef.from_dotted(environment, ref.dotted()) == ref
+                )
+            )
+            and text in ref.dotted().casefold()
         ]
         answers = permits_each(
             self._authz,
@@ -1336,10 +1380,8 @@ class MlModelService:
             limit_max=PAGE_LIMIT_MAX,
         )
         standing = standing_by_artifact(self._session, [row.id for _, row in page.items])
-        return Page(
-            [self._info(ref, row, entries, standing.get(row.id, {})) for ref, row in page.items],
-            page.next_cursor,
-        )
+        infos = [self._info(ref, row, entries, standing.get(row.id, {})) for ref, row in page.items]
+        return Page(self._with_drift(infos), page.next_cursor)
 
     def get_model(self, p: PrincipalRef, ref: TableRef) -> ModelInfo:
         """Show one model.
@@ -1369,7 +1411,8 @@ class MlModelService:
         environment_id = resolve_environment_id(self._session, ref.environment)
         entries = deployed_entries(self._session, environment_id) if environment_id else {}
         standing = standing_by_artifact(self._session, [row.id])
-        return self._info(ref, row, entries, standing.get(row.id, {}))
+        (info,) = self._with_drift([self._info(ref, row, entries, standing.get(row.id, {}))])
+        return info
 
     @staticmethod
     def _view(
