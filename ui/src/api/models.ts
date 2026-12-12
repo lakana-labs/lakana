@@ -15,6 +15,9 @@ import { environmentPath, pageQuery, withQuery, type CursorPage } from "./manage
 import type { ColumnProfileOut } from "./profiles";
 import type { DefinedByOut } from "./table";
 
+/** What the version and drift reads keep whole: the snapshot ids, 64-bit integers. */
+const EXACT = { exactIntegerMaps: ["snapshots"] } as const;
+
 /** The size of a page of a model's versions and pointers: a model has few, so one page holds most. */
 const LONG_PAGE = 1000;
 
@@ -114,8 +117,8 @@ interface ModelInputOut {
   readonly name: string;
   /** `table`, `artifact` or `training_set`. */
   readonly kind: string;
-  /** Each table its reads saw, to the snapshot read. */
-  readonly snapshots: Readonly<Record<string, number | null>>;
+  /** Each table its reads saw, to the snapshot read: as text, every digit kept. */
+  readonly snapshots: Readonly<Record<string, string | null>>;
   /** The artifact version read, for an artifact input. */
   readonly version: number | null;
 }
@@ -473,7 +476,12 @@ export function getModelVersion(
   ref: ModelRef,
   version: number | "current",
 ): Promise<ModelVersionOut> {
-  return api.request<ModelVersionOut>("GET", modelApiPath(ref, `/versions/${String(version)}`));
+  return api.request<ModelVersionOut>(
+    "GET",
+    modelApiPath(ref, `/versions/${String(version)}`),
+    undefined,
+    EXACT,
+  );
 }
 
 /**
@@ -614,8 +622,11 @@ export interface ModelDriftOut {
   readonly table: string | null;
   /** The scoring set's parameter of a feature result; null for a prediction one. */
   readonly scoring_set: string | null;
-  /** The snapshot of each table the scoring read or wrote, of the tables the reader may read. */
-  readonly snapshots: Readonly<Record<string, number | null>>;
+  /**
+   * The snapshot of each table the scoring read or wrote, of the tables the reader may read: as
+   * text, every digit kept.
+   */
+  readonly snapshots: Readonly<Record<string, string | null>>;
   /** When it was judged. */
   readonly observed_at: string;
 }
@@ -720,6 +731,8 @@ export async function listDrift(
   const page = await api.request<PageOut<ModelDriftOut>>(
     "GET",
     withQuery(modelApiPath(ref, "/drift"), query),
+    undefined,
+    EXACT,
   );
   return { items: page.items, nextCursor: page.next_cursor };
 }

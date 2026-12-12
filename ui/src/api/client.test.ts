@@ -281,6 +281,33 @@ describe("send", () => {
     });
   });
 
+  it("keeps every digit of the integer values of the maps it is asked to keep exact", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(
+            '{"version":7,"snapshots":{"gold.a\\"}":4589123456789012345,"gold.b":null,"x:{":-7},' +
+              '"inputs":[{"snapshots": {}, "rows": 12, "note": "\\"snapshots\\":{\\"a\\":1}"},' +
+              '{"snapshots":{"gold.c":12},"version":3,"other":{"gold.d":9007199254740993}}]}',
+            { status: 200 },
+          ),
+        ),
+      ),
+    );
+
+    await expect(
+      send("GET", "/api/v1/things", undefined, { exactIntegerMaps: ["snapshots"] }),
+    ).resolves.toEqual({
+      version: 7,
+      snapshots: { 'gold.a"}': "4589123456789012345", "gold.b": null, "x:{": "-7" },
+      inputs: [
+        { snapshots: {}, rows: 12, note: '"snapshots":{"a":1}' },
+        { snapshots: { "gold.c": "12" }, version: 3, other: { "gold.d": 9007199254740992 } },
+      ],
+    });
+  });
+
   it("names an unreachable server as a network error", async () => {
     vi.stubGlobal(
       "fetch",

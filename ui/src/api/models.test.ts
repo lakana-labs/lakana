@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   abTestHistory,
@@ -23,6 +23,28 @@ import { fakeServer } from "../test/server";
 const PAGE = { status: 200, body: { items: [], next_cursor: null } } as const;
 
 describe("models api", () => {
+  it("keeps every digit of the snapshots a version and its drift results read", async () => {
+    const answers = [
+      '{"version":7,"inputs":[{"parameter":"train","snapshots":{"gold.customers":4589123456789012345,"gold.plans":null},"version":null}]}',
+      '{"items":[{"version":7,"snapshots":{"gold.churn_scores":9007199254740993}}],"next_cursor":null}',
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(new Response(answers.shift() ?? "{}", { status: 200 }))),
+    );
+    const ref = { environment: "prod", namespace: "gold", name: "churn_model" };
+
+    const version = await getModelVersion(ref, 7);
+    const drift = await listDrift(ref, { version: 7 });
+
+    expect(version.inputs[0]?.snapshots).toEqual({
+      "gold.customers": "4589123456789012345",
+      "gold.plans": null,
+    });
+    expect(version.version).toBe(7);
+    expect(drift.items[0]?.snapshots).toEqual({ "gold.churn_scores": "9007199254740993" });
+  });
+
   it("asks for a version's profile and a model's drift with their filters", async () => {
     const base = "/api/v1/environments/prod/namespaces/gold/models/churn_model";
     const server = fakeServer({
