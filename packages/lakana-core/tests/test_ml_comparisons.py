@@ -364,3 +364,37 @@ def _output_columns(module: str) -> frozenset[str]:
 def test_shapes_match_the_sdk_output_columns() -> None:
     assert _output_columns("evaluation.py") == METRICS_COLUMNS
     assert _output_columns("ab_compare.py") == GROUPS_COLUMNS
+
+
+def test_the_nearest_tables_are_examined_first(world: World) -> None:
+    # The prediction table sorts after every comparison table by name, yet it is nearer, so it
+    # takes one of the fifty places and only 49 comparison tables are examined.
+    world.table("zz_scores", ("customer_id", "model_pointer", "score"))
+    names = [f"a_cmp_{i:02}" for i in range(MAX_COMPARISON_TABLES)]
+    for name in names:
+        world.table(name, ("model_pointer", *_METRICS))
+    world.deploy([_TRAINER, _scoring("zz_scores"), *(_sql(n, "zz_scores") for n in names)])
+    tables, truncated = _find(world)
+    assert truncated
+    assert [t.table for t in tables] == [f"gold.{n}" for n in names[: MAX_COMPARISON_TABLES - 1]]
+
+
+def test_a_model_downstream_is_not_examined(world: World) -> None:
+    # A model trained on the predictions is an artifact: it holds no columns and takes no place
+    # among the fifty, so 49 comparison tables and the prediction table fit without a cut.
+    world.table("aa_model", (), TableType.ARTIFACT)
+    names = [f"cmp_{i:02}" for i in range(MAX_COMPARISON_TABLES - 1)]
+    for name in names:
+        world.table(name, ("model_pointer", *_METRICS))
+    stacked = {
+        "table": "gold.aa_model",
+        "kind": "python",
+        "path": "assets/aa_model.py",
+        "inputs": {"rows": "gold.churn_scores"},
+        "output": "model",
+    }
+    world.deploy(
+        [_TRAINER, _scoring("churn_scores"), stacked, *(_sql(n, "churn_scores") for n in names)]
+    )
+    tables, truncated = _find(world)
+    assert ([t.table for t in tables], truncated) == ([f"gold.{n}" for n in names], False)

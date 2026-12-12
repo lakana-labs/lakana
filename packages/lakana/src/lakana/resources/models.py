@@ -686,8 +686,7 @@ def comparison_from_json(data: object) -> ModelComparison:
         raise InvalidResponse(_ODD.format(what="a model's comparison table")) from None
 
 
-# jscpd:ignore-start -- the constructor and the paged `list` signature of every model resource,
-# as `ModelVersions` has them; a public method states its own parameters.
+# jscpd:ignore-start -- the constructor every model resource has, as `ModelVersions` has it.
 class ModelComparisons:
     """The tables downstream of a model that hold a comparison of its predictions.
 
@@ -706,6 +705,8 @@ class ModelComparisons:
     def __init__(self, transport: HttpTransport, artifacts: Artifacts) -> None:
         self._transport = transport
         self._artifacts = artifacts
+
+    # jscpd:ignore-end
 
     def list(
         self,
@@ -762,8 +763,6 @@ class ModelComparisons:
             next_cursor=next_cursor,
             truncated=truncated,
         )
-
-    # jscpd:ignore-end
 
     def iter(
         self, environment: str, qualified_name: str, *, page_size: int = 100

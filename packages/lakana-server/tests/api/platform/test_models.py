@@ -1153,12 +1153,14 @@ def test_the_page_is_items_and_next_cursor(compared: TestClient) -> None:
         ["gold.churn_comparison"],
         None,
     )
-    other = compared.get(f"{_MODELS}/pointers?limit=1", headers=AUTH_HEADER)
-    assert other.status_code == 200
-    foreign = compared.get(
-        f"{_MODELS}/comparisons", params={"cursor": "bm90LWEtY3Vyc29y"}, headers=AUTH_HEADER
-    )
-    assert foreign.status_code == 422
+    # Another list's real cursor is refused, as is one that is no cursor at all.
+    versions = compared.get(f"{_MODELS}/versions?limit=1", headers=AUTH_HEADER).json()
+    assert versions["next_cursor"] is not None
+    for cursor in (versions["next_cursor"], "bm90LWEtY3Vyc29y"):
+        foreign = compared.get(
+            f"{_MODELS}/comparisons", params={"cursor": cursor}, headers=AUTH_HEADER
+        )
+        assert foreign.status_code == 422, cursor
     too_many = compared.get(f"{_MODELS}/comparisons?limit=1001", headers=AUTH_HEADER)
     assert too_many.status_code == 422
 
@@ -1211,10 +1213,14 @@ def test_comparisons_answer_one_403_whatever_exists(compared: TestClient, grants
 def test_comparisons_of_a_table_or_a_plain_artifact_are_refused_as_for_the_model(
     compared: TestClient,
 ) -> None:
-    table = compared.get(f"{_ENV}/namespaces/gold/models/churn_scores/comparisons")
-    assert table.status_code == 401
-    as_admin = compared.get(
-        f"{_ENV}/namespaces/gold/models/churn_scores/comparisons", headers=AUTH_HEADER
-    )
-    model = compared.get(f"{_ENV}/namespaces/gold/models/churn_scores", headers=AUTH_HEADER)
-    assert (as_admin.status_code, as_admin.json()) == (model.status_code, model.json())
+    upload_artifact(compared, "dev", "models.notes", {"m": b"m"}, is_directory=False)
+    anonymous = compared.get(f"{_ENV}/namespaces/gold/models/churn_scores/comparisons")
+    assert anonymous.status_code == 401
+    for path, name in (("gold", "churn_scores"), ("models", "notes")):
+        base = f"{_ENV}/namespaces/{path}/models/{name}"
+        listed = compared.get(f"{base}/comparisons", headers=AUTH_HEADER)
+        model = compared.get(base, headers=AUTH_HEADER)
+        assert listed.status_code in {404, 422}, name
+        assert (listed.status_code, listed.json()) == (model.status_code, model.json()), name
+    notes = compared.get(f"{_ENV}/namespaces/models/models/notes/comparisons", headers=AUTH_HEADER)
+    assert notes.json()["code"] == "not_a_model"
