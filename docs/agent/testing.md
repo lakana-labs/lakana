@@ -1604,7 +1604,11 @@ regression.
 - **Stable pictures.** Every screen is shown at one fixed moment (`NOW`: `page.clock.setFixedTime`
   in the browser, and a fixed `Date` in the test process, whose connection stubs write their
   times relative to now), in UTC, with reduced motion (the theme fade and the running pulse
-  stop), animations disabled and the caret hidden. A shot waits for its data (`ready`), runs
+  stop), animations disabled, the caret hidden and text antialiased in grayscale
+  (`--disable-lcd-text`: with LCD text on, Chromium draws text grayscale only inside a composited
+  layer without an opaque background, which a part of a page got on some runs only, and
+  `catalog-glossary` differed by a band of text, #1091; `catalog-glossary-layered` takes the
+  same picture with that part in a layer of its own, through `baseline`). A shot waits for its data (`ready`), runs
   its `act` (a dialog, a menu, a typed query, each waiting for what it opens), then waits until
   no request of the page has been open for 500 ms, counting every request since the page
   opened, those of `act` and of navigations inside the page included (so a place's Actions,

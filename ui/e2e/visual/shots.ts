@@ -36,8 +36,13 @@ import { ADMIN_SESSION, askJoinPath, signInAsAdmin } from "../session";
 
 /** One screenshot: a screen, or a state of one. */
 export interface Shot {
-  /** The file's name, without `.png`. */
+  /** The test's name, and its picture's file name without `.png` unless `baseline` names another. */
   readonly name: string;
+  /**
+   * The picture it is compared with, when it is another shot's: the same screen, drawn in another
+   * way that must not change the picture.
+   */
+  readonly baseline?: string;
   /** Answers the screen's routes like a server would. */
   readonly stub: (page: Page) => Promise<unknown>;
   /** Its address. */
@@ -477,6 +482,22 @@ export const SHOTS: readonly Shot[] = [
     stub: admin(stubGlossary),
     path: "/catalog?env=prod&view=glossary",
     ready: (page) => page.getByRole("region", { name: "Glossary terms" }),
+    phone: true,
+  },
+  {
+    // The same picture with the region above the list in a composited layer of its own, which
+    // Chromium gave it on some runs only: its text must be drawn as everywhere else (#1091).
+    name: "catalog-glossary-layered",
+    baseline: "catalog-glossary",
+    stub: admin(stubGlossary),
+    path: "/catalog?env=prod&view=glossary",
+    ready: (page) => page.getByRole("region", { name: "Glossary terms" }),
+    act: async (page) => {
+      // CSSOM, not a style tag: the content security policy refuses inline styles.
+      await page.locator(".catalog-main").evaluate((main) => {
+        (main as HTMLElement).style.willChange = "transform";
+      });
+    },
     phone: true,
   },
   {
