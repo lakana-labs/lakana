@@ -15,14 +15,14 @@ Usage: `lakana model compare [OPTIONS] {name} [versions]...`
 
 Compare versions of model NAME (namespace.name) side by side on their metrics.
 
-Each column is a version, headed by its number and the pointers that name it (`version 3 (champion)`), and each row a metric; a cell is empty where a version has no such metric. Name the versions to compare (at most 10, in the order shown); by default the command takes the versions `champion` and `challenger` name, or the two newest live versions where those pointers do not stand. Each version is one training run, with its own run, commit and metrics (`lakana model version show NAME NUMBER`).
+Each column is a version, headed by its number and the pointers that name it (`version 3 (champion)`), and each row a metric; a cell is empty where a version has no such metric. Name the versions to compare (at most 10, in the order shown). By default the command takes the versions `champion` and `challenger` name; when those are fewer than two distinct versions (one pointer stands, both name one version, or neither stands), the newest live versions are added beside them up to two, in ascending order. Each version is one training run, with its own run, commit and metrics (`lakana model version show NAME NUMBER`).
 
-Below the table are the model's outcome comparison tables: tables downstream of it that your own assets write with `lakana.compare` (kind `metrics`: Champion against Challenger on the same rows) or `lakana.compare_groups` (kind `groups`: the groups of an A/B test). Each comes with the `lakana table preview` command that shows its rows. Only tables you may read are listed. `--output json` prints one object: `{"versions": [...], "comparisons": [...], "comparisons_truncated": ...}`, each version as `lakana model version show` prints it.
+Below the table are the model's outcome comparison tables: tables downstream of it that your own assets write with `lakana.compare` (kind `metrics`: Champion against Challenger on the same rows) or `lakana.compare_groups` (kind `groups`: the groups of an A/B test). Each comes with the `lakana table preview` command that shows its rows. Only tables you may read are listed. `--output json` prints one object: `{"versions": [...], "comparisons": [...], "comparisons_truncated": ...}`, each version as `lakana model version show` prints it. When the tables cannot be listed (the server is busy, say), the versions are still printed (`comparisons` is `null` in JSON), then the error, and the command exits with the error's code.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
-| `VERSIONS` | whole number, repeatable | none | The versions, in the order shown (at most 10); by default the versions champion and challenger name, or else the two newest. |
+| `VERSIONS` | whole number, repeatable | none | The versions, in the order shown (at most 10); by default the versions champion and challenger name, with the newest live versions added up to two. |
 | `--env` | text | none | Environment (default: the profile's). |
 
 ## `lakana model list`

@@ -7,15 +7,11 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 from conftest import FakeApi, invoke, make_state
 from typer.testing import Result
 
 _CHURN = "/api/v1/environments/dev/namespaces/gold/models/churn_model"
-_DENIED = {
-    "detail": "You may not read gold.churn_model in dev.",
-    "type": "PermissionDenied",
-    "code": "permission_denied",
-}
 _METRICS_TABLE: dict[str, Any] = {
     "table": "gold.churn_comparison",
     "kind": "metrics",
@@ -302,19 +298,47 @@ def test_model_compare_marks_a_deleted_version(tmp_path: Path) -> None:
     assert _flat(result.stdout).startswith("metric version 2 (deleted) version 3")
 
 
+_REFUSAL = {
+    "detail": "'ana' may not READ_TABLE this.",
+    "type": "PermissionDenied",
+    "code": "permission_denied",
+}
+"""The server's answer to a reader without READ_TABLE on a model's name, whether or not the model
+exists: the name is checked before anything is looked up, and the text names neither."""
+
+
+@pytest.mark.parametrize("output", [[], ["--output", "json"]], ids=["table", "json"])
+@pytest.mark.parametrize("named", [[], ["3", "4"]], ids=["default", "named"])
 def test_model_compare_refused_alike_for_a_missing_and_an_unreadable_model(
-    tmp_path: Path,
+    tmp_path: Path, output: list[str], named: list[str]
 ) -> None:
+    first = "versions/3" if named else "pointers"
+    # The unreadable model exists: every route behind the refused one would answer with its
+    # data, so a second request, or a different word for it, changes the output.
+    unreadable = _api(**_CHAMPION_AND_CHALLENGER, comparisons=[_METRICS_TABLE])
+    unreadable.on("GET", f"{_CHURN}/{first}", status=403, json=_REFUSAL)
+    # The missing one has nothing behind the refusal.
+    missing_model = "/api/v1/environments/dev/namespaces/gold/models/nope_model"
+    missing = FakeApi()
+    missing.on("GET", f"{missing_model}/{first}", status=403, json=_REFUSAL)
     answers = []
-    for name in ("churn_model", "nope_model"):
-        api = FakeApi()
-        path = f"/api/v1/environments/dev/namespaces/gold/models/{name}/pointers"
-        api.on("GET", path, status=403, json={**_DENIED, "detail": "You may not read it."})
-        result = _compare(tmp_path, api, f"gold.{name}")
-        assert result.exit_code == 5
-        assert [r.url.path for r in api.requests] == [path]
-        answers.append(result.stderr)
-    assert answers[0] == answers[1] == "Error: You may not read it.\n"
+    for api, name in ((unreadable, "gold.churn_model"), (missing, "gold.nope_model")):
+        result = _compare(tmp_path, api, *output, name, *named)
+        requests = [r.url.path.replace("nope_model", "churn_model") for r in api.requests]
+        answers.append((result.exit_code, result.stdout, result.stderr, requests))
+    assert answers[0] == answers[1]
+    exit_code, stdout, stderr, requests = answers[0]
+    assert (exit_code, stdout, requests) == (5, "", [f"{_CHURN}/{first}"])
+    if output:
+        assert json.loads(stderr) == {
+            "error": {
+                "type": "PermissionDenied",
+                "message": "'ana' may not READ_TABLE this.",
+                "code": "permission_denied",
+            }
+        }
+    else:
+        assert stderr == "Error: 'ana' may not READ_TABLE this.\n"
 
 
 def test_model_compare_a_missing_version_names_the_next_step(tmp_path: Path) -> None:
@@ -371,7 +395,9 @@ def test_model_compare_says_when_the_list_was_cut(tmp_path: Path) -> None:
     api = _api(**_CHAMPION_AND_CHALLENGER, comparisons=[_METRICS_TABLE], truncated=True)
     result = _compare(tmp_path, api, "gold.churn_model")
     assert result.exit_code == 0, result.stderr
-    assert result.stderr == ("Only the first 50 tables downstream were examined; more may exist.\n")
+    assert result.stderr == (
+        "The search for comparison tables stopped at its limit; more may lie further downstream.\n"
+    )
 
 
 def test_model_compare_with_no_outcome_table_says_how_to_make_one(tmp_path: Path) -> None:
@@ -414,3 +440,81 @@ def test_model_compare_escapes_a_table_name_in_its_command(tmp_path: Path) -> No
     assert result.exit_code == 0, result.stderr
     assert "\x1b" not in result.stdout
     assert "    lakana table preview 'gold.odd name\\x1b[2J' --env dev\n" in result.stdout
+
+
+def test_model_compare_takes_one_version_once_when_both_pointers_name_it(tmp_path: Path) -> None:
+    api = _api(
+        pointers=[_pointer("challenger", 3), _pointer("champion", 3)],
+        versions=[
+            _version(4, {"auc": 0.9}),
+            _version(3, {"auc": 0.8}, pointers=("champion", "challenger")),
+        ],
+    )
+    result = _compare(tmp_path, api, "gold.churn_model")
+    assert result.exit_code == 0, result.stderr
+    assert _flat(result.stdout).startswith("metric version 3 (champion, challenger) version 4")
+
+
+def test_model_compare_with_one_live_version_says_how_many_were_deleted(tmp_path: Path) -> None:
+    gone = "2026-12-08T12:00:00Z"
+    api = _api(
+        pointers=[],
+        versions=[
+            _version(3, {"auc": 0.9}, deleted_at=gone),
+            _version(2, {"auc": 0.8}),
+            _version(1, {"auc": 0.7}, deleted_at=gone),
+        ],
+    )
+    result = _compare(tmp_path, api, "gold.churn_model")
+    assert result.exit_code == 0, result.stderr
+    assert _flat(result.stdout).startswith("metric version 2 auc 0.8")
+    assert result.stderr == (
+        "gold.churn_model has one live version (2 versions were deleted); train it again to "
+        "compare two.\n"
+    )
+
+
+def test_model_compare_without_a_live_version_says_they_were_deleted(tmp_path: Path) -> None:
+    api = _api(pointers=[], versions=[_version(1, {"auc": 0.7}, deleted_at="2026-12-08T12:00:00Z")])
+    result = _compare(tmp_path, api, "gold.churn_model")
+    assert result.exit_code == 6
+    assert _flat(result.stderr) == (
+        "Error: gold.churn_model has no live version: 1 version was deleted; run the asset that "
+        "trains it to store a new one."
+    )
+
+
+_BUSY = {
+    "detail": "The lineage graph is busy; try again in a minute.",
+    "type": "GraphBusyError",
+    "code": "graph_busy",
+}
+
+
+def test_model_compare_keeps_the_versions_when_the_outcome_tables_cannot_be_listed(
+    tmp_path: Path,
+) -> None:
+    api = _api(**_CHAMPION_AND_CHALLENGER)
+    api.on("GET", f"{_CHURN}/comparisons", status=503, json=_BUSY)
+    result = _compare(tmp_path, api, "gold.churn_model")
+    assert result.exit_code == 11
+    out = _flat(result.stdout)
+    assert out == ("metric version 3 (champion) version 4 (challenger) auc 0.81 0.83 log_loss 0.42")
+    assert _flat(result.stderr) == _flat(
+        "The outcome comparison tables could not be listed; the versions above are complete. "
+        "Run the command again later to list them.\n"
+        "Error: The lineage graph is busy; try again in a minute."
+    )
+
+
+def test_model_compare_as_json_has_no_outcome_tables_when_they_cannot_be_listed(
+    tmp_path: Path,
+) -> None:
+    api = _api(**_CHAMPION_AND_CHALLENGER)
+    api.on("GET", f"{_CHURN}/comparisons", status=503, json=_BUSY)
+    result = _compare(tmp_path, api, "--output", "json", "gold.churn_model")
+    assert result.exit_code == 11
+    body = json.loads(result.stdout)
+    assert [v["artifact"]["version"] for v in body["versions"]] == [3, 4]
+    assert (body["comparisons"], body["comparisons_truncated"]) == (None, None)
+    assert json.loads(result.stderr)["error"]["message"] == _BUSY["detail"]

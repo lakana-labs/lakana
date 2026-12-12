@@ -9,7 +9,7 @@ import typer
 
 from lakana.cli import _output
 from lakana.cli._state import CliError, CliState, resolve_environment, state_of
-from lakana.errors import NotFound
+from lakana.errors import LakanaError, NotFound
 
 if TYPE_CHECKING:
     import lakana
@@ -30,23 +30,50 @@ _VERSIONS = Annotated[
         show_default=False,
         help=(
             "The versions, in the order shown (at most 10); by default the versions champion "
-            "and challenger name, or else the two newest."
+            "and challenger name, with the newest live versions added up to two."
         ),
     ),
 ]
 
 _NO_VERSION_YET = "{name} has no version yet; run the asset that trains it."
+_NO_LIVE_VERSION = (
+    "{name} has no live version: {deleted} deleted; run the asset that trains it to store "
+    "a new one."
+)
 _ONE_VERSION = "{name} has one version; train it again to compare two."
+_ONE_LIVE_VERSION = (
+    "{name} has one live version ({deleted} deleted); train it again to compare two."
+)
 _NO_OUTCOMES = (
     "No outcome comparison yet: an asset that writes lakana.compare or lakana.compare_groups "
     "output adds one."
 )
-_CUT = "Only the first 50 tables downstream were examined; more may exist."
+_CUT = "The search for comparison tables stopped at its limit; more may lie further downstream."
+_NOT_LISTED = (
+    "The outcome comparison tables could not be listed; the versions above are complete. "
+    "Run the command again later to list them."
+)
+
+
+def _deleted(count: int) -> str:
+    """Say how many versions were deleted.
+
+    Parameters
+    ----------
+    count
+        How many.
+
+    Returns
+    -------
+    str
+        ``1 version was`` or ``3 versions were``.
+    """
+    return "1 version was" if count == 1 else f"{count} versions were"
 
 
 def _newest_live(
     client: lakana.Client, environment: str, name: str, chosen: list[int], wanted: int
-) -> list[int]:
+) -> tuple[list[int], int]:
     """Find the newest live versions not chosen yet.
 
     Parameters
@@ -64,21 +91,26 @@ def _newest_live(
 
     Returns
     -------
-    list of int
-        At most `wanted` numbers, newest first.
+    tuple
+        At most `wanted` numbers, newest first, and how many deleted versions the walk passed;
+        when fewer than `wanted` were found, the walk saw every version, so that is all of
+        them.
     """
     found: list[int] = []
+    deleted = 0
     for version in client.models.versions.iter(environment, name, page_size=10):
         if len(found) == wanted:
             break
-        if version.artifact.deleted_at is None and version.version not in chosen:
+        if version.artifact.deleted_at is not None:
+            deleted += 1
+        elif version.version not in chosen:
             found.append(version.version)
-    return found
+    return found, deleted
 
 
 def _chosen_versions(
     client: lakana.Client, environment: str, name: str, asked: list[int] | None
-) -> list[int]:
+) -> tuple[list[int], str | None]:
     """Decide which versions to compare.
 
     Parameters
@@ -94,31 +126,39 @@ def _chosen_versions(
 
     Returns
     -------
-    list of int
-        The asked versions in their order without repeats; by default the versions
-        ``champion`` and ``challenger`` name, in that order, and when fewer than two stand,
-        the newest live versions fill up to two, all in ascending order.
+    tuple
+        The versions: the asked ones in their order without repeats; by default the versions
+        ``champion`` and ``challenger`` name, in that order, and when they are fewer than two
+        distinct versions, the newest live versions added beside them up to two, all in
+        ascending order. Then the sentence for the reader when the default found only one
+        live version, or `None`.
 
     Raises
     ------
     CliError
-        When the model has no version yet (exit 6).
+        When the model has no live version (exit 6), saying when versions were deleted.
     """
     if asked:
-        return list(dict.fromkeys(asked))
+        return list(dict.fromkeys(asked)), None
     standing = {p.pointer: p.version for p in client.models.pointers.iter(environment, name)}
     chosen = list(dict.fromkeys(standing[p] for p in _DEFAULT_POINTERS if p in standing))
     if len(chosen) >= 2:
-        return chosen
-    chosen = sorted(chosen + _newest_live(client, environment, name, chosen, 2 - len(chosen)))
+        return chosen, None
+    added, deleted = _newest_live(client, environment, name, chosen, 2 - len(chosen))
+    chosen = sorted(chosen + added)
+    shown = _output.inline(name)
     if not chosen:
-        raise CliError(
-            _NO_VERSION_YET.format(name=_output.inline(name)),
-            exit_code=6,
-            kind="NotFound",
-            code="no_model_version_yet",
+        message = (
+            _NO_LIVE_VERSION.format(name=shown, deleted=_deleted(deleted))
+            if deleted
+            else _NO_VERSION_YET.format(name=shown)
         )
-    return chosen
+        raise CliError(message, exit_code=6, kind="NotFound", code="no_model_version_yet")
+    if len(chosen) == 1:
+        if deleted:
+            return chosen, _ONE_LIVE_VERSION.format(name=shown, deleted=_deleted(deleted))
+        return chosen, _ONE_VERSION.format(name=shown)
+    return chosen, None
 
 
 def _read_version(client: lakana.Client, environment: str, name: str, number: int) -> ModelVersion:
@@ -262,12 +302,10 @@ def _outcome_lines(tables: list[ModelComparison], environment: str) -> str:
 
 def _print(
     state: CliState,
-    name: str,
     environment: str,
     found: list[ModelVersion],
-    outcomes: tuple[list[ModelComparison], bool],
-    *,
-    defaulted: bool,
+    outcomes: tuple[list[ModelComparison], bool] | None,
+    note: str | None,
 ) -> None:
     """Print the comparison: one JSON object, or the table and the outcome tables.
 
@@ -275,28 +313,27 @@ def _print(
     ----------
     state
         The CLI state.
-    name
-        The model.
     environment
         The environment.
     found
         The versions, in their columns' order.
     outcomes
-        The outcome comparison tables and whether their search was cut.
-    defaulted
-        Whether the versions were chosen for the reader, who then learns when there was only
-        one to choose.
+        The outcome comparison tables and whether their search was cut; `None` when they could
+        not be listed (JSON then has `null` for both).
+    note
+        A sentence for the reader on standard error, such as how to get a second version.
     """
-    tables, truncated = outcomes
+    tables, truncated = outcomes if outcomes is not None else (None, None)
     if state.output == "json":
         _output.print_json(
             {"versions": found, "comparisons": tables, "comparisons_truncated": truncated}
         )
         return
     _output.emit_text_table(["metric", *(_header(v) for v in found)], _metric_rows(found))
-    typer.echo(_outcome_lines(tables, environment), nl=False)
-    if defaulted and len(found) == 1:
-        _output.next_step(state, _ONE_VERSION.format(name=_output.inline(name)))
+    if tables is not None:
+        typer.echo(_outcome_lines(tables, environment), nl=False)
+    if note:
+        _output.next_step(state, note)
     if truncated:
         _output.next_step(state, _CUT)
 
@@ -306,10 +343,11 @@ def compare(ctx: typer.Context, name: _NAME, versions: _VERSIONS = None, env: _E
 
     Each column is a version, headed by its number and the pointers that name it (`version 3
     (champion)`), and each row a metric; a cell is empty where a version has no such metric.
-    Name the versions to compare (at most 10, in the order shown); by default the command
-    takes the versions `champion` and `challenger` name, or the two newest live versions where
-    those pointers do not stand. Each version is one training run, with its own run, commit
-    and metrics (`lakana model version show NAME NUMBER`).
+    Name the versions to compare (at most 10, in the order shown). By default the command takes
+    the versions `champion` and `challenger` name; when those are fewer than two distinct
+    versions (one pointer stands, both name one version, or neither stands), the newest live
+    versions are added beside them up to two, in ascending order. Each version is one training
+    run, with its own run, commit and metrics (`lakana model version show NAME NUMBER`).
 
     Below the table are the model's outcome comparison tables: tables downstream of it that
     your own assets write with `lakana.compare` (kind `metrics`: Champion against Challenger on
@@ -317,6 +355,9 @@ def compare(ctx: typer.Context, name: _NAME, versions: _VERSIONS = None, env: _E
     comes with the `lakana table preview` command that shows its rows. Only tables you may read
     are listed. `--output json` prints one object: `{"versions": [...], "comparisons": [...],
     "comparisons_truncated": ...}`, each version as `lakana model version show` prints it.
+    When the tables cannot be listed (the server is busy, say), the versions are still
+    printed (`comparisons` is `null` in JSON), then the error, and the command exits with the
+    error's code.
 
     Parameters
     ----------
@@ -333,13 +374,20 @@ def compare(ctx: typer.Context, name: _NAME, versions: _VERSIONS = None, env: _E
     ------
     CliError
         For more than `MAX_COMPARED` versions (exit 2), before any request.
+    LakanaError
+        The failure to list the outcome tables, after the versions are printed.
     """
     if versions and len(dict.fromkeys(versions)) > MAX_COMPARED:
         raise CliError(f"Compare at most {MAX_COMPARED} versions at a time.")
     state = state_of(ctx)
     environment = resolve_environment(state, env)
     client = state.client()
-    numbers = _chosen_versions(client, environment, name, versions)
+    numbers, note = _chosen_versions(client, environment, name, versions)
     found = [_read_version(client, environment, name, number) for number in numbers]
-    outcomes = _comparisons(client, environment, name)
-    _print(state, name, environment, found, outcomes, defaulted=not versions)
+    try:
+        outcomes = _comparisons(client, environment, name)
+    except LakanaError:
+        _print(state, environment, found, None, note)
+        _output.next_step(state, _NOT_LISTED)
+        raise
+    _print(state, environment, found, outcomes, note)
