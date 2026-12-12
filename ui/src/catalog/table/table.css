@@ -301,6 +301,10 @@
 .source-dialog a,
 .used-by-dialog a,
 .join-path-dialog a,
+.check-history-dialog a {
+  color: var(--color-accent);
+}
+
 /* A column's profile beside its reference: side by side where both fit, one under the other on a
    narrow screen. */
 .profile-pair {
@@ -312,10 +316,6 @@
 .profile-pair > section {
   flex: 1 1 280px;
   min-width: 0;
-}
-
-.check-history-dialog a {
-  color: var(--color-accent);
 }
 
 /* How does this join to…: the field and Show the path, then the answer; each step on its own
