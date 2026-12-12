@@ -214,7 +214,24 @@
     "drift": "Drift",
     "deleted": "Deleted",
     "deletedLine": "by {{by}}",
-    "notKnown": "Not known"
+    "notKnown": "Not known",
+    "tabsLabel": "The version's tabs",
+    "tabs": {
+      "overview": "Overview",
+      "training": "Training data",
+      "lineage": "Lineage",
+      "drift": "Drift"
+    },
+    "tracked": "Tracked",
+    "trackedRows": "Params and metrics are rows of {{params}} and {{metrics}}.",
+    "notTracked": "Not written to the model's tables yet.",
+    "files": "Files",
+    "metrics": "Metrics",
+    "params": "Params",
+    "name": "Name",
+    "value": "Value",
+    "noMetrics": "The training run logged no metric.",
+    "noParams": "The training run logged no param."
   },
   "history": {
     "title": "History of {{pointer}}",

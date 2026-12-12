@@ -23,6 +23,9 @@ import type { FakeAnswer, FakeRoute } from "./server";
 /** The model's path on the server. */
 export const MODEL_API = "/api/v1/environments/prod/namespaces/gold/models/churn_model";
 
+/** The model's path as an artifact, where its files are read. */
+export const ARTIFACT_API = "/api/v1/environments/prod/namespaces/gold/artifacts/churn_model";
+
 /**
  * The model `gold.churn_model`: seven versions, a champion and a challenger, one pickle, the
  * challenger needing a look.
@@ -261,6 +264,22 @@ export function modelRoutes(over: Record<string, FakeRoute> = {}): Record<string
     [`GET ${MODEL_API}`]: { status: 200, body: aModel() },
     [`GET ${MODEL_API}/versions`]: pageOf(VERSIONS),
     [`GET ${MODEL_API}/versions/5`]: { status: 200, body: VERSIONS[2] },
+    [`GET ${MODEL_API}/versions/7`]: { status: 200, body: VERSIONS[0] },
+    [`GET ${ARTIFACT_API}/versions/7`]: {
+      status: 200,
+      body: {
+        ...VERSIONS[0],
+        files: [
+          {
+            path: "model.skops",
+            size: 48_213,
+            sha256: "5d41402abc4b2a76b9719d911017c592b1c5e8f0a3d2e4c6b8a0f1e2d3c4b5a6",
+          },
+        ],
+        deleted_versions: [],
+        actions: [],
+      },
+    },
     [`GET ${MODEL_API}/pointers`]: pageOf([aPointer("challenger", 5), aPointer("champion", 3)]),
     [`GET ${MODEL_API}/pointers/champion/history`]: pageOf(CHAMPION_MOVES),
     [`GET ${MODEL_API}/ab-tests`]: pageOf([

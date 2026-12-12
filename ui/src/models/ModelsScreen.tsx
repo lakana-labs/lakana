@@ -20,8 +20,9 @@ import {
   modelRefOf,
   paramOf,
   VERSION_ROUTE,
+  type VersionTab,
 } from "./paths";
-import { VersionPage } from "./VersionPage";
+import { VERSION_TABS, VersionPage } from "./VersionPage";
 
 /**
  * The model the address names, the same object while the address names the same model, so the
@@ -57,18 +58,26 @@ function Model(): JSX.Element {
 }
 
 /**
- * Renders a version's page, afresh for each version.
+ * Renders a version's page on the tab the address names, afresh for each version but not for
+ * each tab; an address below the version that is no tab shows the not-found state.
  *
  * @returns The page.
  */
 function Version(): JSX.Element {
   const ref = useModelRef();
-  const version = paramOf(useParams(), "version");
+  const params = useParams();
+  const version = paramOf(params, "version");
+  const below = params["tab"];
+  const tab = VERSION_TABS.find((each) => each !== "overview" && each === below);
+  if (below !== undefined && tab === undefined) {
+    return <NotFound />;
+  }
   return (
     <VersionPage
       key={`${ref.environment}/${ref.namespace}/${ref.name}/${version}`}
       modelRef={ref}
       version={version}
+      tab={tab ?? ("overview" satisfies VersionTab)}
     />
   );
 }
@@ -93,7 +102,7 @@ function AbTest(): JSX.Element {
 /**
  * The Models screen: the list at `/models`, a model's Overview at
  * `/models/{environment}/{namespace}/{name}` with its Versions and A/B tests tabs below it, a
- * version at `…/versions/{version}`, a test at `…/ab-tests/{test}`, and the not-found state for
+ * version at `…/versions/{version}` with its Training data, Lineage and Drift tabs below it, a test at `…/ab-tests/{test}`, and the not-found state for
  * every other address.
  *
  * @returns The place the address names.
@@ -104,7 +113,7 @@ export function AreaScreen(): JSX.Element {
       <Routes>
         <Route index element={<ModelList />} />
         <Route path={`${MODEL_ROUTE}/:tab?`} element={<Model />} />
-        <Route path={VERSION_ROUTE} element={<Version />} />
+        <Route path={`${VERSION_ROUTE}/:tab?`} element={<Version />} />
         <Route path={AB_TEST_ROUTE} element={<AbTest />} />
         <Route path="*" element={<NotFound />} />
       </Routes>

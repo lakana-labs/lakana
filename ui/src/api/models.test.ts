@@ -6,8 +6,10 @@ import {
   getAbTest,
   getModel,
   getModelVersion,
+  getVersionProfile,
   isModel,
   listAbTests,
+  listDrift,
   listModels,
   listModelVersions,
   listPointers,
@@ -21,6 +23,42 @@ import { fakeServer } from "../test/server";
 const PAGE = { status: 200, body: { items: [], next_cursor: null } } as const;
 
 describe("models api", () => {
+  it("asks for a version's profile and a model's drift with their filters", async () => {
+    const base = "/api/v1/environments/prod/namespaces/gold/models/churn_model";
+    const server = fakeServer({
+      [`GET ${base}/versions/7/profile`]: {
+        status: 200,
+        body: { version: 7, state: "none", profiled_at: null, training_sets: [] },
+      },
+      [`GET ${base}/versions/current/profile`]: {
+        status: 200,
+        body: { version: 7, state: "none", profiled_at: null, training_sets: [] },
+      },
+      [`GET ${base}/drift`]: { status: 200, body: { items: [], next_cursor: "c2" } },
+    });
+    const ref = { environment: "prod", namespace: "gold", name: "churn_model" };
+
+    await getVersionProfile(ref, 7);
+    await getVersionProfile(ref, "current");
+    const page = await listDrift(ref, {
+      version: 7,
+      kind: "feature",
+      column: "tenure months",
+      state: "fired",
+      runId: "9c8b7a6d",
+      days: 30,
+    });
+    await listDrift(ref, {}, "c2", 1000);
+
+    expect(page).toEqual({ items: [], nextCursor: "c2" });
+    expect(server.sent.map((request) => request.path)).toEqual([
+      `${base}/versions/7/profile`,
+      `${base}/versions/current/profile`,
+      `${base}/drift?limit=100&version=7&kind=feature&column=tenure+months&state=fired&run_id=9c8b7a6d&days=30`,
+      `${base}/drift?limit=1000&cursor=c2`,
+    ]);
+  });
+
   it("asks for the models of an environment with its filters", async () => {
     const server = fakeServer({
       "GET /api/v1/environments/prod/models": {

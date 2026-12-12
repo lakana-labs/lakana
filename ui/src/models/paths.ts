@@ -8,10 +8,13 @@ import type { ModelRef } from "../api/models";
 /** The tabs of a model's page. */
 export type ModelTab = "overview" | "versions" | "ab-tests";
 
+/** The tabs of a version's page. */
+export type VersionTab = "overview" | "training" | "lineage" | "drift";
+
 /** The route of a model's page below `/models`; its tab is the optional last part. */
 export const MODEL_ROUTE = ":environment/:namespace/:name";
 
-/** The route of a version's page below `/models`. */
+/** The route of a version's page below `/models`; its tab is the optional part after it. */
 export const VERSION_ROUTE = `${MODEL_ROUTE}/versions/:version`;
 
 /** The route of an A/B test's page below `/models`. */
@@ -60,11 +63,17 @@ export function modelPath(ref: ModelRef, tab: ModelTab = "overview"): string {
  * The address of a model version's page.
  *
  * @param ref - The model.
- * @param version - The version's number.
+ * @param version - The version's number, or `current` for the highest live one.
+ * @param tab - The tab; Overview, the page's own address, by default.
  * @returns The path.
  */
-export function versionPath(ref: ModelRef, version: number): string {
-  return `${modelPath(ref)}/versions/${String(version)}`;
+export function versionPath(
+  ref: ModelRef,
+  version: number | "current",
+  tab: VersionTab = "overview",
+): string {
+  const base = `${modelPath(ref)}/versions/${String(version)}`;
+  return tab === "overview" ? base : `${base}/${tab}`;
 }
 
 /**

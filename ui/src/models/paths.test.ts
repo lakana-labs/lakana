@@ -52,6 +52,19 @@ describe("the Models area's addresses", () => {
     expect(test?.["test"]).toBe("retention/jan");
   });
 
+  it("names a version's tabs below its address, the current version too", () => {
+    expect(versionPath(REF, 7, "overview")).toBe(versionPath(REF, 7));
+    expect(versionPath(REF, 7, "training")).toBe(
+      "/models/pr%20d/gold.ml/churn%25model/versions/7/training",
+    );
+    expect(versionPath(REF, "current", "drift")).toBe(
+      "/models/pr%20d/gold.ml/churn%25model/versions/current/drift",
+    );
+    const tab = paramsOf(`${VERSION_ROUTE}/:tab?`, versionPath(REF, 7, "lineage"));
+    expect(tab?.["version"]).toBe("7");
+    expect(tab?.["tab"]).toBe("lineage");
+  });
+
   it("puts the list's environment and filters in the query", () => {
     expect(modelsPath(null)).toBe("/models");
     expect(modelsPath("prod")).toBe("/models?env=prod");
