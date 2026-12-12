@@ -944,6 +944,24 @@ none is renamed or removed without a major release. The parameters and errors ar
 [SDK reference](sdk/evaluation.md); a comparison asset that writes the table, and the promotion
 after it: [Promote a challenger](../how-to/train-and-score-a-model.md#promote-a-challenger).
 
+### Finding the comparison tables
+
+Lakana finds the tables `lakana.compare` and `lakana.compare_groups` wrote by lineage and by their
+columns, without a mark of its own: it walks the declared lineage downstream of the model, at most
+two hops (the prediction table, then the asset that compares it), and keeps each table whose
+columns hold every column one of the two functions writes. A table with all of
+`compare_groups`'s columns is a `groups` table; one with all of `compare`'s is a `metrics` table.
+`by` is the table's other columns, in its schema order: the columns it compares by, such as
+`model_pointer`, or the group column, such as `ab_group`. Renaming or dropping one of the
+promised columns hides the table from the list; adding columns does not.
+
+The walk is yours: a table you may not read is not listed, and neither is a comparison downstream
+of a prediction table you may not read. Lakana looks at the first 50 tables it reaches, nearest
+first; when there were more, `truncated` is `true`, and a comparison further away may be missing.
+The tables are listed by `GET …/models/{name}/comparisons`, `client.models.comparisons` and the
+Compare page of the web interface, which reads their rows as you, with your masks and row
+filters ([Look at a model](../how-to/look-at-a-model.md#5-compare-versions)).
+
 ## Drift
 
 A model learns what its training data held. When the rows it scores stop looking like that data,
@@ -1334,7 +1352,7 @@ Any other refusal has the default code of its kind, such as `not_found`, `permis
 
 ## REST
 
-Fourteen routes under `/api/v1/environments/{env}`. `{path}` is the namespace and `{name}` the model.
+Fifteen routes under `/api/v1/environments/{env}`. `{path}` is the namespace and `{name}` the model.
 The file's begin, blobs and download are the [artifact routes](artifacts.md#rest).
 
 | Method and path | Action | Required permission |
@@ -1353,6 +1371,7 @@ The file's begin, blobs and download are the [artifact routes](artifacts.md#rest
 | `GET /namespaces/{path}/models/{name}/ab-tests/{test}` | One test, as the list shows it. 404 `ab_test_not_found` when it never ran. | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/ab-tests/{test}/history` (optional `limit`, `cursor` queries) | Every change, newest first: `{items: [{change, before, after, moved_share, at, commit_sha, deployed_by}], next_cursor}`, the fields of a deploy's `ab_test_changes`. | `READ_TABLE` |
 | `GET /namespaces/{path}/models/{name}/ab-tests/{test}/runs` (optional `limit`, `cursor` queries) | The group sizes of every scoring run, newest recorded first: `{items: [{run_id, recorded_at, table, arm, entities, rows}], next_cursor, hidden_tables}`. | `READ_TABLE`; each item needs `READ_TABLE` on its table |
+| `GET /namespaces/{path}/models/{name}/comparisons` (optional `limit`, `cursor` queries) | The [comparison tables](#finding-the-comparison-tables) downstream of the model, by name: `{items: [{table, kind, by, columns}], next_cursor, truncated}`. `kind` is `metrics` or `groups`, an open list. `limit` is 1 to 1,000 (default 100). Names and columns only, never a row. | `READ_TABLE`; each table needs `READ_TABLE`, and the walk `READ_ENVIRONMENT` |
 
 A version has every field of an artifact version, the fields of [What a version
 records](#what-a-version-records), and `tracked` ([Params and metrics in
@@ -1368,8 +1387,8 @@ in a commit's answer. `deployed_by` is a principal's name,
 
 ## SDK
 
-`client.models`, `client.models.versions`, `client.models.pointers`, `client.models.drift` and
-`client.models.ab_tests`, in the Python SDK. Every method takes the environment first, then the
+`client.models`, `client.models.versions`, `client.models.pointers`, `client.models.drift`,
+`client.models.ab_tests` and `client.models.comparisons`, in the Python SDK. Every method takes the environment first, then the
 model's name; every optional argument is a keyword:
 
 | Method | What it does |
@@ -1392,6 +1411,7 @@ model's name; every optional argument is a keyword:
 | `models.ab_tests.get(environment, qualified_name, test)` | One test, as `AbTest`, with `sizes` (`AbTestSizes`) and `hidden_tables`. |
 | `models.ab_tests.history(environment, qualified_name, test, *, limit=None, cursor=None)` / `.iter_history(...)` | One page of the test's changes, newest first: an `AbTestHistoryPage` of `AbTestHistoryEntry`. |
 | `models.ab_tests.runs.list(environment, qualified_name, test, *, limit=None, cursor=None)` / `.iter(...)` | One page of group sizes, newest recorded first: an `AbTestRunPage` of `AbTestRun`, with `hidden_tables`. |
+| `models.comparisons.list(environment, qualified_name, *, limit=None, cursor=None)` / `.iter(...)` | One page of the [comparison tables](#finding-the-comparison-tables) downstream of the model, by name: a `ModelComparisonPage` of `ModelComparison` (`table`, `kind`, `by`, `columns`), with `truncated`; `iter` walks every page. A `kind` the SDK does not know is kept as text. |
 | `models.store(environment, qualified_name, path, *, record, sources=None)` | Store a model file with its record. Only the task harness of a model asset calls it; anyone else is refused. When the commit answers `tracked: false`, it sends the same commit once more. |
 
 A `ModelVersion` has `artifact` (the `ArtifactVersion`, with its files and run), `version`,

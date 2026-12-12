@@ -2,7 +2,8 @@
 
 After this guide you can find a model in the web interface, see which of its versions are
 Champion and Challenger, what a version was trained on and what scored it, whether a scored
-version needs a look for drift, and how an A/B test splits the scoring. You need read permission
+version needs a look for drift, how an A/B test splits the scoring, and how versions compare on
+their metrics and on outcomes. You need read permission
 (`READ_TABLE`) on the model and permission to read its environment. The Models area only shows;
 training, pointers and tests change through the project's Git repository (see
 [Train a model and score with its features](train-and-score-a-model.md)).
@@ -84,6 +85,36 @@ shows the arms and their shares, when, at which commit and by whom it started, a
 - the test's changes, headed by their count (such as "2 changes"): each start, change of share
   and end, with the shares before and after;
 - the sizes of every scoring run, newest first, headed by their count (such as "2 sizes").
+
+Below the panels, a link opens the test's outcomes on the Compare page.
+
+## 5. Compare versions
+
+On the **Versions** tab, tick the box of each version to compare, 2 to 5 live versions, and
+choose **Compare 2 versions** (the button counts the ticks). **Compare** with no box ticked
+compares Champion with Challenger, or the newest two live versions when the model has no such
+pair. The Compare page shows, a column per version:
+
+- **Metrics**: every metric the versions' training runs logged, with **Not logged** where a version
+  has none;
+- **Params**: every param, and whether it **Differs** between the versions or is the **Same**.
+
+The page's address names the versions (`…/compare?versions=3,5`), so it can be shared. A deleted
+version cannot be compared; the page names it and sends you back to the Versions tab.
+
+**On outcomes** lists the tables your project's assets write with `lakana.compare` (Champion
+against Challenger, or one version against another, on rows whose outcome is known) and
+`lakana.compare_groups` (the groups of an A/B test), found downstream of the model; see
+[Finding the comparison tables](../reference/models.md#finding-the-comparison-tables). Choose
+**Show** next to a table to read its rows: a metrics table shows a column per pointer or version
+with the rows each metric was computed on, and a groups table shows each group's rows, its value,
+the difference from the control with its interval, and whether it had **Enough rows** or **Too few
+rows to compare**. The page shows numbers only, no charts; open a table in the Catalog for more.
+
+The rows are read with a query that runs as you, with your masks and row filters, so **Show**
+needs the right to run queries in the environment; without it, the page says so and sends no
+query. A table you may not read is not listed, and when no table is found the page says what to
+write and links to the reference.
 
 ## If you are refused
 

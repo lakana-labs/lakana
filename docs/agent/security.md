@@ -3463,6 +3463,30 @@ its own. What each part reads, and why it reveals nothing the routes do not:
   reader without the feature table sees the version without it`, `a version's drift and profile
   show for a reader of the model`), `scoredBy.test.ts`, `unknownValues.test.tsx` and the
   version's tabs in the walk of `hidden-characters.spec.ts`.
+- **The comparisons** (`GET …/models/{name}/comparisons`, `ml/comparisons.py`, and
+  `ui/src/models/ComparePage.tsx`, PR E of slice 7). The route reads the model first
+  (`_model_row`), so a model the caller may not read answers the same 403 as a missing one,
+  whatever lies downstream, and a table's name in the model's place is refused like any missing
+  model. It then walks the declared lineage downstream of the model as the caller
+  (`GraphService.lineage`, two hops, `READ_TABLE` per node; no `READ_ENVIRONMENT` walks nothing):
+  a table the caller may not read is neither returned nor walked through, so a comparison behind
+  an unreadable prediction table is not found either. Of the readable tables it examines at most
+  the first 50 (`truncated` says so) and keeps those whose `table_columns` hold every column
+  `lakana.compare` or `lakana.compare_groups` writes; as hidden tables never enter the 50,
+  `truncated` cannot count them. The route reads names and columns only, never a row. The page
+  reads the comparison list and, on **Show**, the table's rows through the Catalog's preview
+  (`usePreview`), as the person: masks and row filters apply, a masked cell says so, a person
+  without the query right gets the Preview's sentence and no query is sent, and a table gone
+  since the list was read says so. Versions come from `?versions=` and are read through the
+  version route; a deleted version is named, a number that is not one reads nothing. The table
+  names, `by` values and group values go through `VisibleText`/`markedText`; a comparison kind
+  or a state the interface does not know is shown as sent. Pins:
+  `test_ml_comparisons.py` (`test_a_table_the_caller_may_not_read_is_not_listed_or_counted`,
+  `test_a_comparison_behind_a_prediction_table_the_caller_may_not_read_is_not_found`,
+  `test_a_reader_without_the_environment_walks_nothing`), the comparison tests of `api/platform/test_models.py` (one 403
+  whatever exists, a table's name refused as the model), `ui/e2e-server/models.spec.ts` (`a
+  person without the query right sees the comparison tables and why their rows are not shown`),
+  `OutcomeComparison.test.tsx` and the Compare page in the walk of `hidden-characters.spec.ts`.
 
 ## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)
