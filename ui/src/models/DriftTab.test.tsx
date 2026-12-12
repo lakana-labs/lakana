@@ -308,6 +308,77 @@ describe("a version's drift", () => {
     expect(driftReads(server)).toEqual([]);
   });
 
+  it("reads back as far as the newest run, past the server's 30 days", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const checked = new Date(Date.now() - 45 * day).toISOString();
+    const { server } = renderDrift({
+      [`GET ${MODEL_API}/versions/7`]: {
+        status: 200,
+        body: aVersion(7, {
+          ...TRAINED,
+          drift: {
+            ...(TRAINED.drift as NonNullable<typeof TRAINED.drift>),
+            checked_at: checked,
+          },
+        }),
+      },
+      // As the server reads: the last `days` days, 30 when none is named.
+      [`GET ${DRIFT_API}`]: (request: SentRequest) => {
+        const days = Number(new URL(request.path, "http://x").searchParams.get("days") ?? 30);
+        const since = Date.now() - days * day;
+        return pageOf(
+          [aDriftResult({ observed_at: checked })].filter(
+            (each) => Date.parse(each.observed_at) >= since,
+          ),
+        );
+      },
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "1 result of the newest run" }),
+    ).toBeInTheDocument();
+    expect(driftReads(server)).toEqual([
+      `${DRIFT_API}?limit=100&version=7&run_id=${NEWEST_RUN}&days=47`,
+    ]);
+  });
+
+  it("reads a day less when the server keeps no more than that", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const checked = new Date(Date.now() - 89.5 * day).toISOString();
+    const { server } = renderDrift({
+      [`GET ${MODEL_API}/versions/7`]: {
+        status: 200,
+        body: aVersion(7, {
+          ...TRAINED,
+          drift: {
+            ...(TRAINED.drift as NonNullable<typeof TRAINED.drift>),
+            checked_at: checked,
+          },
+        }),
+      },
+      // The server keeps 90 days.
+      [`GET ${DRIFT_API}`]: (request: SentRequest) =>
+        request.path.includes("days=91")
+          ? {
+              status: 422,
+              body: {
+                type: "ValidationError",
+                detail: "days must be between 1 and 90 (got 91).",
+                code: "drift_days_out_of_range",
+              },
+            }
+          : pageOf([aDriftResult({ observed_at: checked })]),
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "1 result of the newest run" }),
+    ).toBeInTheDocument();
+    expect(driftReads(server)).toEqual([
+      `${DRIFT_API}?limit=100&version=7&run_id=${NEWEST_RUN}&days=91`,
+      `${DRIFT_API}?limit=100&version=7&run_id=${NEWEST_RUN}&days=90`,
+    ]);
+  });
+
   it("says when the newest run's results could not be read", async () => {
     renderDrift({ [`GET ${DRIFT_API}`]: { status: 500, body: { detail: "Down." } } });
 

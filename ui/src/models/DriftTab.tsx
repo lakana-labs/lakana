@@ -8,6 +8,7 @@
  * the training or scoring read was never stored. A table the reader may not read is not named.
  * @packageDocumentation
  */
+import i18next from "i18next";
 import { Fragment, type JSX, useCallback, useId, useState } from "react";
 import { Button } from "react-aria-components";
 import { useTranslation } from "react-i18next";
@@ -19,6 +20,7 @@ import {
   type ModelRef,
   type ModelVersionOut,
 } from "../api/models";
+import { ApiError } from "../api/client";
 import { Unknown, When } from "../catalog/cells";
 import { ListSkeleton } from "../catalog/ListSkeleton";
 import { ReadFailed } from "../catalog/ReadFailed";
@@ -26,12 +28,19 @@ import { bandWords, observedWords, reasonWord } from "../catalog/table/health";
 import "../catalog/table/tableStrings";
 import { useCursorPages } from "../catalog/views/useCursorPages";
 import { ViewList } from "../catalog/views/ViewList";
-import { wordFor } from "../i18n/serverWord";
 import { ChoiceMenu } from "../shell/ChoiceMenu";
 import { PendingButton } from "../shell/PendingButton";
 import { markedText, VisibleText } from "../shell/VisibleText";
+import { StatusLabel } from "../status/StatusLabel";
 import { HeadRow, RunLink } from "./frame";
-import { DriftResultState, DriftState, driftKindWord, measureWord, referenceWord } from "./words";
+import {
+  DriftKindWord,
+  DriftResultState,
+  DriftState,
+  driftKindWord,
+  MeasureWord,
+  ReferenceWord,
+} from "./words";
 import "./versionStrings";
 
 /** The strings of the tab. */
@@ -50,15 +59,19 @@ const STATES = ["fired", "ok", "no_history", "no_metrics"] as const;
 const ALL = "all";
 
 /**
- * Why a drift result holds no values, in words: the model's own reasons, then those it shares
- * with a table's drift, else the reason as sent.
+ * Why a drift result holds no figures, in words: the Models area's own reasons, then a Health
+ * tab's (a column that changed type), else the reason as sent with the glyph of a state the
+ * interface does not know.
  *
- * @param t - The translation function.
- * @param reason - The reason.
+ * @param props - The reason.
+ * @param props.reason - The reason as the server sent it.
  * @returns The words.
  */
-export function driftReasonWord(t: ReturnType<typeof useTranslation>["t"], reason: string): string {
-  return wordFor(t, `models.words.reason.${reason}`, reasonWord(reason, t) ?? reason);
+export function DriftReason({ reason }: { readonly reason: string }): JSX.Element {
+  const { t } = useTranslation();
+  const key = `models.words.reason.${reason}`;
+  const word = i18next.exists(key) ? t(key) : reasonWord(reason, t);
+  return word === null ? <StatusLabel kind="other" value={reason} /> : <VisibleText text={word} />;
 }
 
 /**
@@ -91,14 +104,10 @@ function NewValue({ result }: { readonly result: ModelDriftOut }): JSX.Element {
     return <Unknown words={t("models.version.notKnown")} />;
   }
   const reason = observed["reason"];
-  return (
-    <VisibleText
-      text={
-        typeof reason === "string"
-          ? driftReasonWord(t, reason)
-          : observedWords("drift", observed, t, i18n.language)
-      }
-    />
+  return typeof reason === "string" ? (
+    <DriftReason reason={reason} />
+  ) : (
+    <VisibleText text={observedWords("drift", observed, t, i18n.language)} />
   );
 }
 
@@ -122,7 +131,7 @@ function UsualValue({ result }: { readonly result: ModelDriftOut }): JSX.Element
       <VisibleText text={bandWords("drift", values, result.observed, t, i18n.language)} />
       {typeof reference === "string" && (
         <span className="second">
-          <VisibleText text={referenceWord(t, reference)} />
+          <ReferenceWord reference={reference} />
         </span>
       )}
     </span>
@@ -142,7 +151,7 @@ function ResultCells({ result }: { readonly result: ModelDriftOut }): JSX.Elemen
   return (
     <>
       <td>
-        <VisibleText text={driftKindWord(t, result.kind)} />
+        <DriftKindWord kind={result.kind} />
       </td>
       <td>
         {segment === null ? (
@@ -158,7 +167,7 @@ function ResultCells({ result }: { readonly result: ModelDriftOut }): JSX.Elemen
         {result.measure === null ? (
           <Unknown words={t("models.version.notKnown")} />
         ) : (
-          <VisibleText text={measureWord(t, result.measure)} />
+          <MeasureWord measure={result.measure} />
         )}
       </td>
       <td>
@@ -332,6 +341,54 @@ function ResultRows({ modelRef: ref, result, span }: ResultRowsProps): JSX.Eleme
   );
 }
 
+/** A day, in milliseconds. */
+const DAY = 24 * 60 * 60 * 1000;
+
+/** How far back the drift route reads when it is not told: its own default. */
+const DEFAULT_DAYS = 30;
+
+/**
+ * How many days back reach a run judged at a time: none past the route's default (which may be
+ * shorter where the platform keeps less), else the days since then and one more, for a clock
+ * that runs behind the server's.
+ *
+ * @param checkedAt - When the run was judged.
+ * @param now - The time now, in milliseconds.
+ * @returns The days, or undefined for the route's default.
+ */
+function daysReaching(checkedAt: string, now: number): number | undefined {
+  const days = Math.ceil((now - Date.parse(checkedAt)) / DAY) + 1;
+  return days > DEFAULT_DAYS ? days : undefined;
+}
+
+/**
+ * Reads a page of drift results; a day less when the platform keeps fewer days than asked
+ * (`drift_days_out_of_range`), as the extra day for the clock can reach past them.
+ *
+ * @param ref - The model.
+ * @param filter - The filter, with its days.
+ * @param cursor - The page's cursor.
+ * @returns The page.
+ */
+async function listDriftWithin(
+  ref: ModelRef,
+  filter: DriftFilter,
+  cursor: string | null,
+): ReturnType<typeof listDrift> {
+  try {
+    return await listDrift(ref, filter, cursor);
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      error.code === "drift_days_out_of_range" &&
+      filter.days !== undefined
+    ) {
+      return listDrift(ref, { ...filter, days: filter.days - 1 }, cursor);
+    }
+    throw error;
+  }
+}
+
 /** Properties of {@link NewestRun}. */
 interface NewestRunProps {
   /** The model. */
@@ -340,6 +397,8 @@ interface NewestRunProps {
   readonly version: number;
   /** The newest scoring run. */
   readonly runId: string;
+  /** When it judged the version. */
+  readonly checkedAt: string;
 }
 
 /**
@@ -350,9 +409,11 @@ interface NewestRunProps {
  * @param props.modelRef - The model.
  * @param props.version - The version.
  * @param props.runId - The run.
+ * @param props.checkedAt - When it judged the version: the read reaches back that far, as the
+ *   summary has no period and the route reads 30 days unless told.
  * @returns The panel.
  */
-function NewestRun({ modelRef: ref, version, runId }: NewestRunProps): JSX.Element {
+function NewestRun({ modelRef: ref, version, runId, checkedAt }: NewestRunProps): JSX.Element {
   const { t } = useTranslation();
   const [kind, setKind] = useState<string>(ALL);
   const [state, setState] = useState<string>(ALL);
@@ -367,9 +428,13 @@ function NewestRun({ modelRef: ref, version, runId }: NewestRunProps): JSX.Eleme
         filter.state = state;
       }
       filter.runId = runId;
-      return listDrift(ref, filter, cursor);
+      const days = daysReaching(checkedAt, Date.now());
+      if (days !== undefined) {
+        filter.days = days;
+      }
+      return listDriftWithin(ref, filter, cursor);
     },
-    [ref, version, runId, kind, state],
+    [ref, version, runId, checkedAt, kind, state],
   );
   const pages = useCursorPages(`newest/${kind}/${state}`, load);
   const items = pages.items ?? [];
@@ -464,7 +529,12 @@ export function DriftTab({ modelRef: ref, version }: DriftTabProps): JSX.Element
       </section>
       {drift !== null && drift.run_id === null && <p className="second">{t(`${D}.noRun`)}</p>}
       {drift?.run_id != null && (
-        <NewestRun modelRef={ref} version={version.version} runId={drift.run_id} />
+        <NewestRun
+          modelRef={ref}
+          version={version.version}
+          runId={drift.run_id}
+          checkedAt={drift.checked_at}
+        />
       )}
     </div>
   );
