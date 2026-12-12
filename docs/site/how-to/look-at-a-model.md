@@ -59,16 +59,18 @@ when it is loaded says so above its tabs. The page has four tabs:
   feature's whole profile.
 - **Lineage**: the tables it was trained on and the snapshot of each; what the model feeds, as the
   project declares it; and **Scored by**, the scoring runs of the last 30 days that judged its
-  drift, each with its prediction table, the pointer it scored through and how many columns
-  needed a look. A scoring set with drift switched off is not listed.
+  drift, a row per run and prediction table, with the pointer it scored through and how many
+  columns needed a look. A scoring set with drift switched off is not listed. When the version
+  has more drift results than one read holds, only the newest runs are listed, and a line says
+  so.
 - **Drift**: how the newest scoring run compared each feature and prediction with the training
   data, a row per column, filtered by kind and state. A row that needs a look says what moved;
   choose a column's name for its results of the last 30 days.
 
 A table you may not read is left out: a training set whose spine it is, a feature table and an
 input that reads it are not listed, and a scoring run whose prediction table you may not read
-says **No table you may read**. The profile and the drift of each feature come with the model, so a reader of the model
-sees them for every feature.
+says **No table you may read**. The profile and the drift of each feature come with the model,
+so a reader of the model sees them for every feature.
 
 ## 4. Open an A/B test
 

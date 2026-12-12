@@ -3453,9 +3453,11 @@ its own. What each part reads, and why it reveals nothing the routes do not:
   shows it. The Lineage tab builds "Trained on" from the version record alone; "Feeds" reads the
   declared lineage downstream of the model's dotted name, which keeps only what the person may
   read; "Scored by" groups the version's feature drift results (`GET …/models/{name}/drift`,
-  `kind=feature`) by run, and a result whose `table` is null (unreadable or none) says "No table
-  you may read" without telling the two apart. The Drift tab reads the newest run's results and,
-  on demand, one column's last 30 days. Snapshot ids are 64-bit and kept as text
+  `kind=feature`) by run and prediction table, so a run that wrote a readable and an unreadable
+  table shows two rows and never lends one table's name to the other's results; a result whose
+  `table` is null (unreadable or none) says "No table you may read" without telling the two
+  apart. The Drift tab reads the newest run's results, as far back as the run (`days` past the
+  route's 30), and, on demand, one column's last 30 days. Snapshot ids are 64-bit and kept as text
   (`exactIntegerMaps`), so no digit is lost. A model drift state, kind, measure, reason or profile
   state the interface does not know is shown as sent. Pins: `ui/e2e-server/models.spec.ts` (`a
   reader without the feature table sees the version without it`, `a version's drift and profile
