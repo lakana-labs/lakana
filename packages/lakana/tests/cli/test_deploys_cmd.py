@@ -1075,8 +1075,8 @@ _TEST = {"name": "retention_jan", "split": {"challenger": "10%"}}
     [
         (
             {"models": {"ab_tests": {"gold.m": _TEST}}},
-            "It ends its A/B tests (gold.m retention_jan (challenger 10%)); an asset that splits "
-            "by one scores without the split from its next run.",
+            "It ends its A/B tests (gold.m retention_jan (challenger 10%)); their history stays, "
+            "and a deploy that names a test again resumes it with the same groups.",
             "Ended A/B tests: gold.m retention_jan (challenger 10%)",
         ),
         (
@@ -1088,8 +1088,8 @@ _TEST = {"name": "retention_jan", "split": {"challenger": "10%"}}
         ),
         (
             {"models": {"ab_tests": {}}, "hidden_ab_test_models": 1},
-            "It ends the A/B tests of 1 model you may not read;",
-            "Ended the A/B tests of 1 model you may not read",
+            "It ends the A/B test of 1 model you may not read;",
+            "Ended the A/B test of 1 model you may not read",
         ),
     ],
 )
@@ -1165,12 +1165,48 @@ def test_undeploy_names_no_ab_test_it_cannot_read(tmp_path: Path, manifest: dict
         f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
         json=_version_with(manifest),
     )
+    refused = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev")
+    assert refused.exit_code == 2
+    assert "A/B" not in refused.output
     done = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev", "--yes")
     assert done.exit_code == 0, done.output
     assert "A/B" not in done.output + done.stderr
 
 
+@pytest.mark.parametrize("split", [None, "10%", []], ids=["missing", "text", "list"])
+def test_undeploy_names_a_test_without_a_readable_split_by_its_name(
+    tmp_path: Path, split: object
+) -> None:
+    """The model and the test's name are enough to say which test ends.
+
+    Parameters
+    ----------
+    tmp_path
+        The CLI's state directory.
+    split
+        The test's `split`, `None` for none.
+    """
+    test: dict[str, object] = {"name": "retention_jan"}
+    if split is not None:
+        test["split"] = split
+    api = FakeApi()
+    api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
+    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
+        json=_version_with({"models": {"ab_tests": {"gold.m": test}}}),
+    )
+    refused = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev")
+    assert "It ends its A/B tests (gold.m retention_jan);" in " ".join(
+        _plain(refused.output).split()
+    )
+    done = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev", "--yes")
+    assert _plain(done.stderr).splitlines()[-1] == "Ended A/B tests: gold.m retention_jan"
+
+
 def test_undeploy_names_pointers_and_ab_tests_together(tmp_path: Path) -> None:
+    """Both in one question, pointers first, and one report line each."""
     api = FakeApi()
     api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
     api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
@@ -1187,8 +1223,8 @@ def test_undeploy_names_pointers_and_ab_tests_together(tmp_path: Path) -> None:
     assert asked.startswith(
         "Undeploy analytics from dev? This removes its model pointers (gold.m challenger (5)); "
         "a scoring asset that reads one of them by name fails until a deploy sets it again. It "
-        "ends its A/B tests (gold.m retention_jan (challenger 10%)); an asset that splits by "
-        "one scores without the split from its next run."
+        "ends its A/B tests (gold.m retention_jan (challenger 10%)); their history stays, and a "
+        "deploy that names a test again resumes it with the same groups."
     )
     done = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev", "--yes")
     err = _plain(done.stderr)

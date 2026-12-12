@@ -866,14 +866,15 @@ def undeploy(ctx: typer.Context, repo: _REPO = None, env: _ENV = None, yes: _YES
     pointers = _named(
         "its model pointers",
         "model pointers",
-        "the pointers",
+        ("the pointers", "the pointers"),
         _pointer_lines(manifest),
         _hidden(manifest, "hidden_pointer_models"),
     )
     tests = _named(
         "its A/B tests",
         "A/B tests",
-        "the A/B tests",
+        # A model has at most one open test.
+        ("the A/B test", "the A/B tests"),
         _ab_test_lines(manifest),
         _hidden(manifest, "hidden_ab_test_models"),
     )
@@ -885,8 +886,8 @@ def undeploy(ctx: typer.Context, repo: _REPO = None, env: _ENV = None, yes: _YES
         )
     if tests is not None:
         question += (
-            f" It ends {tests[0]}; an asset that splits by one scores without the split from its "
-            "next run."
+            f" It ends {tests[0]}; their history stays, and a deploy that names a test again "
+            "resumes it with the same groups."
         )
     confirm(state, question, yes)
     # The version the question was asked about: a deploy or rollback landing meanwhile is
@@ -903,7 +904,7 @@ def undeploy(ctx: typer.Context, repo: _REPO = None, env: _ENV = None, yes: _YES
 
 
 def _named(
-    its: str, listed: str, theirs: str, lines: list[str], hidden: int
+    its: str, listed: str, theirs: tuple[str, str], lines: list[str], hidden: int
 ) -> tuple[str, str] | None:
     """Word what an undeploy takes away, for its question and its report.
 
@@ -914,7 +915,8 @@ def _named(
     listed
         What the report calls them (``model pointers``).
     theirs
-        What both call those of models you may not read (``the pointers``).
+        What both call those of models you may not read, of one model and of several
+        (``the A/B test``, ``the A/B tests``).
     lines
         One line per named one, in order.
     hidden
@@ -926,7 +928,11 @@ def _named(
         The question's words and the report's, or `None` when there is nothing to say.
     """
     unread = (
-        f"{theirs} of {hidden} model{'' if hidden == 1 else 's'} you may not read" if hidden else ""
+        f"{theirs[0]} of 1 model you may not read"
+        if hidden == 1
+        else f"{theirs[1]} of {hidden} models you may not read"
+        if hidden
+        else ""
     )
     if not lines:
         return (unread, unread) if unread else None
@@ -1056,7 +1062,10 @@ def _ab_test_lines(manifest: dict[str, Any]) -> list[str]:
             continue
         split = test.get("split")
         arms = (
-            ", ".join(f"{_output.inline(str(p))} {share}" for p, share in split.items())
+            ", ".join(
+                f"{_output.inline(str(p))} {_output.inline(str(share))}"
+                for p, share in split.items()
+            )
             if isinstance(split, dict)
             else ""
         )
