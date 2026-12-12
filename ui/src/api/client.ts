@@ -46,6 +46,12 @@ export interface RequestOptions {
   readonly keepalive?: boolean;
   /** Cancels the request when aborted, as a read the page no longer wants. */
   readonly signal?: AbortSignal | undefined;
+  /**
+   * The keys whose integers the answer carries as text, every digit kept: an Iceberg snapshot's
+   * id is a 64-bit integer, which a JavaScript number would round, and a rounded id names no
+   * snapshot.
+   */
+  readonly exactIntegers?: readonly string[];
 }
 
 /** A download whose body stream broke before it ended, such as a connection cut in the middle. */
@@ -446,7 +452,25 @@ export async function send<T>(
       : { accept: "application/json", body: JSON.stringify(body), contentType: "application/json" },
     options,
   );
-  return json<T>(response);
+  return json<T>(response, options.exactIntegers);
+}
+
+/**
+ * The JSON text with the integer values of the given keys turned into strings. A key's name
+ * followed by `:` outside a string can only be a key, since a quote inside a string is escaped.
+ *
+ * @param text - The JSON text.
+ * @param keys - The keys whose integers to keep whole: names of letters, digits and `_`.
+ * @returns The text to parse.
+ */
+function integersAsText(text: string, keys: readonly string[]): string {
+  if (keys.length === 0) {
+    return text;
+  }
+  return text.replace(
+    new RegExp(`("(?:${keys.join("|")})"\\s*:\\s*)(-?\\d+)(?![\\d.eE])`, "g"),
+    '$1"$2"',
+  );
 }
 
 /**
@@ -454,15 +478,16 @@ export async function send<T>(
  *
  * @template T - The JSON the route answers.
  * @param response - The answer, with a status below 400.
+ * @param exactIntegers - The keys whose integers to keep whole, as text.
  * @returns The parsed answer; undefined for 204.
  * @throws {ApiError} when the answer is not JSON.
  */
-async function json<T>(response: Response): Promise<T> {
+async function json<T>(response: Response, exactIntegers: readonly string[] = []): Promise<T> {
   if (response.status === 204) {
     return undefined as T;
   }
   try {
-    return (await response.json()) as T;
+    return JSON.parse(integersAsText(await response.text(), exactIntegers)) as T;
   } catch {
     throw new ApiError(
       response.status,

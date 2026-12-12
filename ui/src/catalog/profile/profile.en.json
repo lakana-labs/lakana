@@ -1,0 +1,28 @@
+{
+  "kind": "Kind",
+  "kinds": {
+    "number": "Number",
+    "date": "Date",
+    "timestamp": "Timestamp",
+    "category": "Category",
+    "other": "Other"
+  },
+  "rows": "Rows",
+  "nulls": "Empty",
+  "nullsShare": "{{nulls}} ({{share, number(minimumFractionDigits: 1; maximumFractionDigits: 1)}} %)",
+  "distinct": "Distinct values",
+  "about": "About {{count}}",
+  "mean": "Mean",
+  "sampled": "Values from a sample of {{count}} rows.",
+  "countsOnly": "A policy restricted this column when it was profiled.",
+  "valuesHidden": "Hidden by a column mask or row filter.",
+  "deciles": "Deciles",
+  "percentile": "Percentile",
+  "percentileName": "p{{n}}",
+  "value": "Value",
+  "common": "Most common values",
+  "count": "Rows",
+  "share": "Share",
+  "shareValue": "{{share, number(minimumFractionDigits: 1; maximumFractionDigits: 1)}} %",
+  "other": "Other"
+}

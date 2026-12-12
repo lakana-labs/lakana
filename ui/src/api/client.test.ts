@@ -252,6 +252,28 @@ describe("send", () => {
     });
   });
 
+  it("keeps every digit of the integers it is asked to keep exact, as text", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(
+            '{"snapshot_id":4589123456789012345,"rows":12,"items":[{"snapshot_id": -7,"note":"\\"snapshot_id\\":1"},{"snapshot_id":null}]}',
+            { status: 200 },
+          ),
+        ),
+      ),
+    );
+
+    await expect(
+      send("GET", "/api/v1/things", undefined, { exactIntegers: ["snapshot_id"] }),
+    ).resolves.toEqual({
+      snapshot_id: "4589123456789012345",
+      rows: 12,
+      items: [{ snapshot_id: "-7", note: '"snapshot_id":1' }, { snapshot_id: null }],
+    });
+  });
+
   it("names an unreachable server as a network error", async () => {
     vi.stubGlobal(
       "fetch",
