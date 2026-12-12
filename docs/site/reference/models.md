@@ -778,9 +778,10 @@ distinct keys whenever it holds more than twice as many lines, so the files take
 twice the distinct keys' size as text: some 50 MB per million distinct UUID keys, 15 MB per
 million distinct integer keys, and up to twice that. The run counts them before it commits its
 rows, one file at a time, so memory holds about a 64th of a group's distinct keys while it
-counts. If the disk is full, the attempt fails at phase `upload` before anything is written, and
-is tried again. The run removes the files when it ends, and the worker removes the task's
-directory after a cancel or a crash as well.
+counts. If the files cannot be written or read (a full disk, say), the attempt fails at phase
+`upload` before anything is committed, names the error, and is tried again. The run removes the
+files when it ends, and the worker removes the task's directory after a cancel or a crash as
+well.
 
 ### Reading a model's A/B tests
 

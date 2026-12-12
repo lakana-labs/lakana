@@ -7897,6 +7897,32 @@ def test_a_disk_error_of_the_key_files_is_retried_before_any_commit(
     assert world.client.tables.calls == []
 
 
+@pytest.mark.parametrize(
+    ("number", "says", "suggests"),
+    [
+        (errno.ENOSPC, "No space left on device", True),
+        (errno.EDQUOT, "Disk quota exceeded", True),
+        (errno.EACCES, "Permission denied", False),
+    ],
+)
+def test_a_key_file_error_is_told_by_its_cause(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, number: int, says: str, suggests: bool
+) -> None:
+    """Only a full disk or quota suggests freeing space; any error names its reason (#1060)."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 0)
+
+    def fails(*args: object, **kwargs: object) -> NoReturn:
+        raise OSError(number, says)
+
+    monkeypatch.setattr(runner.tempfile, "mkdtemp", fails)
+    frame = pa.table({"customer_id": pa.array([1], pa.int64())})
+    with runner._AbTally(_SPLIT, tmp_path) as tally, pytest.raises(runner.Failure) as caught:
+        tally.arms(frame, "champion")
+    message = str(caught.value.cause)
+    assert says in message
+    assert ("free space on the worker" in message) is suggests
+
+
 def test_key_files_grow_with_distinct_keys_not_rows(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

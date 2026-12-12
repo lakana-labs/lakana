@@ -102,6 +102,7 @@ import contextlib
 import copy
 import ctypes
 import datetime as dt
+import errno
 import importlib.util
 import inspect
 import json
@@ -3704,9 +3705,33 @@ AB_KEY_NULL = (
 
 KEYS_UNWRITABLE = (
     "counting the A/B groups' entities failed: their keys could not be written to or read from "
-    "the task's directory ({reason}); free space on the worker, then the run is tried again"
+    "the task's directory ({reason}); the run is tried again"
 )
 """A split run's key files that cannot be written or read (phase ``upload``, retried)."""
+KEYS_NO_SPACE = (
+    "counting the A/B groups' entities failed: the task's directory has no room for their keys "
+    "({reason}); free space on the worker, then the run is tried again"
+)
+"""The same, for a full disk or quota (``ENOSPC``, ``EDQUOT``)."""
+
+
+def _keys_unwritable(exc: OSError) -> Failure:
+    """Word the failure of a split run's key files by its cause.
+
+    Parameters
+    ----------
+    exc
+        The error writing or reading them.
+
+    Returns
+    -------
+    Failure
+        Of phase ``upload``, which is retried: `KEYS_NO_SPACE` for a full disk or quota, else
+        `KEYS_UNWRITABLE`, each with the error's reason.
+    """
+    reason = str(exc) or type(exc).__name__
+    template = KEYS_NO_SPACE if exc.errno in (errno.ENOSPC, errno.EDQUOT) else KEYS_UNWRITABLE
+    return Failure("upload", KeysUnwritable(template.format(reason=reason)))
 
 
 _ARM_CACHE = 100_000
@@ -3862,8 +3887,8 @@ class _AbTally:
                     self._append(self._part(files, arm, part), (arm, part), lines)
                 keys.clear()
         except OSError as exc:
-            reason = str(exc) or type(exc).__name__
-            raise Failure("upload", KeysUnwritable(KEYS_UNWRITABLE.format(reason=reason))) from exc
+            failure = _keys_unwritable(exc)
+            raise failure from exc
         self._holding = 0
         return files
 
@@ -3996,8 +4021,8 @@ class _AbTally:
                 for arm in self._rows
             ]
         except OSError as exc:
-            reason = str(exc) or type(exc).__name__
-            raise Failure("upload", KeysUnwritable(KEYS_UNWRITABLE.format(reason=reason))) from exc
+            failure = _keys_unwritable(exc)
+            raise failure from exc
         return {"test": self.split.test, "arms": arms}
 
 
