@@ -1378,6 +1378,86 @@ def test_a_refused_input_read_says_so_and_who_grants_the_read(
 
 
 @pytest.mark.parametrize(
+    ("refusal", "hint"),
+    [
+        (
+            "The submitting principal no longer exists.",
+            " The run's principal no longer exists: ask an administrator of the environment to "
+            "bind another run principal (lakana deployments set-run-as).",
+        ),
+        (
+            "Principal is no longer active.",
+            " The run's principal is deactivated: ask an administrator of the environment to "
+            "activate it again, or to bind another run principal (lakana deployments set-run-as).",
+        ),
+        (
+            "Task token no longer valid.",
+            " The run's task token stopped being valid before the read ran (it was revoked or "
+            "expired, or the run's principal was deactivated): run the task again, and if it is "
+            "refused the same way, ask an administrator of the environment whether the run's "
+            "principal is still active.",
+        ),
+    ],
+)
+@pytest.mark.parametrize("training_set", [False, True])
+def test_a_read_refused_for_the_principal_or_token_says_why_not_which_grant(
+    world: _World, refusal: str, hint: str, training_set: bool
+) -> None:
+    """#956: the worker refuses the whole run, not a table; no READ_TABLE grant would help."""
+    error = QueryFailed(refusal, cause="permission_denied")
+    if training_set:
+        overrides = _training_world(world, "return train")
+        world.client.queries.results[_TS_SQL] = error
+        record = _failing(world, "return train", **overrides)
+        what = "'train' (training set of gold.segments, gold.spine)"
+    else:
+        world.client.queries.results[_SELECT] = error
+        record = _failing(world, "return obs")
+        what = "'obs' (silver.weather)"
+    assert record["message"] == f"reading input {what} failed: {refusal}{hint}"
+    assert (record["phase"], record["permission_denied"]) == ("inputs", True)
+    assert record["retryable"] is False
+
+
+def test_the_harness_knows_the_workers_refusals_of_a_whole_run() -> None:
+    """The harness tells them apart by their words: the worker's and its own must not drift."""
+    from lakana_worker import pipeline
+
+    assert set(runner._RUN_REFUSED_HINTS) == {
+        pipeline._DELETED_PRINCIPAL_MESSAGE,
+        pipeline._INACTIVE_PRINCIPAL_MESSAGE,
+        pipeline._INVALID_TASK_TOKEN_MESSAGE,
+    }
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        QueryFailed("may not read silver.weather", cause="permission_denied"),
+        [
+            pa.table({"id": pa.array([1], pa.int64())}),
+            PermissionDenied("may not read silver.weather", status=403),
+        ],
+    ],
+    ids=["at the wait", "at a part"],
+)
+def test_a_refused_batched_read_says_so_and_who_grants_the_read(
+    world: _World, parts: Exception | list[pa.Table | Exception]
+) -> None:
+    """#956: a batched read is refused at its wait or while the function takes its parts."""
+    _batched_world(world, "return pl.concat(list(obs))", [])
+    world.client.queries.results[_SELECT] = parts
+    assert world.run(**_v6(yields=False)) == 1
+    record = world.record()
+    assert (record["phase"], record["permission_denied"]) == ("inputs", True)
+    assert record["retryable"] is False
+    assert record["message"] == (
+        "reading input 'obs' (silver.weather) failed: may not read silver.weather"
+        + runner._INPUT_REFUSED_HINT.format(table="silver.weather")
+    )
+
+
+@pytest.mark.parametrize(
     "error",
     [
         NotFound("no such table", status=404),
@@ -3321,6 +3401,24 @@ def test_a_failed_download_names_the_input_and_is_retried_only_when_it_may_clear
     assert record["permission_denied"] is isinstance(error, PermissionDenied)
     assert record["message"].startswith("reading input 'model' (models.churn, version 4) failed: ")
     assert world.client.tables.calls == []
+
+
+def test_a_refused_download_says_who_grants_the_read(world: _World) -> None:
+    """#956: as for a table, the hint names the grant the run's principal needs."""
+    (world.root / "assets" / "gold" / "scores.py").write_text(_CONSUMER)
+    world.client.artifacts = _Artifacts(PermissionDenied("may not read models.churn", status=403))
+    assert (
+        world.run(
+            inputs={"model": "models.churn", "obs": "silver.weather"},
+            input_kinds={"model": "artifact", "obs": "table"},
+            input_versions={"model": 4},
+        )
+        == 1
+    )
+    assert world.record()["message"] == (
+        "reading input 'model' (models.churn, version 4) failed: may not read models.churn"
+        + runner._INPUT_REFUSED_HINT.format(table="models.churn")
+    )
 
 
 def test_a_404_on_a_table_read_stays_permanent_beside_an_artifact_input(world: _World) -> None:

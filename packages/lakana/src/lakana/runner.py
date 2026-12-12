@@ -129,6 +129,7 @@ from lakana._arrow import (
     schema_to_columns,
 )
 from lakana._artifact_harness import (
+    INPUT_REFUSED_HINT,
     ArtifactInputError,
     InputError,
     InvalidResult,
@@ -264,12 +265,30 @@ _TRAINING_SET_REFUSED_HINT = (
     "table it may not read (lakana grant create), or remove that table from the training set."
 )
 """What to do when a training set's read was refused: the refusal does not say which table."""
-_INPUT_REFUSED_HINT = (
-    " The run's principal needs READ_TABLE on {table}: ask an administrator of the "
-    "environment to grant it (lakana grant create), or to bind another run principal "
-    "(lakana deployments set-run-as)."
-)
+_INPUT_REFUSED_HINT = INPUT_REFUSED_HINT
 """What to do when the read of a table input was refused."""
+_RUN_REFUSED_HINTS = {
+    "The submitting principal no longer exists.": (
+        " The run's principal no longer exists: ask an administrator of the environment to "
+        "bind another run principal (lakana deployments set-run-as)."
+    ),
+    "Principal is no longer active.": (
+        " The run's principal is deactivated: ask an administrator of the environment to "
+        "activate it again, or to bind another run principal (lakana deployments set-run-as)."
+    ),
+    "Task token no longer valid.": (
+        " The run's task token stopped being valid before the read ran (it was revoked or "
+        "expired, or the run's principal was deactivated): run the task again, and if it is "
+        "refused the same way, ask an administrator of the environment whether the run's "
+        "principal is still active."
+    ),
+}
+"""What to do when the worker refused the whole read for its principal or its token.
+
+These refusals carry the cause ``permission_denied`` too, but no grant on a table would help;
+the worker's messages (`lakana_worker.pipeline`) are told apart by their words, and a test keeps
+the two in step.
+"""
 _TRAINING_SET_HINT = (
     " Check that the spine's time column and each feature table's time are a date or a "
     "timestamp, and that the spine has every feature table's key columns."
@@ -2296,7 +2315,7 @@ def _raise_input_error(
     if training_set and isinstance(exc, QueryFailed) and cause not in _NO_TRAINING_SET_HINT:
         hint = _TRAINING_SET_HINT
     if cause == "permission_denied" or isinstance(exc, PermissionDenied):
-        hint = (
+        hint = _RUN_REFUSED_HINTS.get(reason) or (
             _TRAINING_SET_REFUSED_HINT if training_set else _INPUT_REFUSED_HINT.format(table=what)
         )
     raise InputError(f"reading input {parameter!r} ({what}) failed: {reason}{hint}") from exc
