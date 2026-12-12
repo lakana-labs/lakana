@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import {
   AB_TEST_ROUTE,
   abTestPath,
+  COMPARE_ROUTE,
+  comparePath,
   MODEL_ROUTE,
   modelPath,
   modelRefOf,
@@ -63,6 +65,15 @@ describe("the Models area's addresses", () => {
     const tab = paramsOf(`${VERSION_ROUTE}/:tab?`, versionPath(REF, 7, "lineage"));
     expect(tab?.["version"]).toBe("7");
     expect(tab?.["tab"]).toBe("lineage");
+  });
+
+  it("names the Compare page with the versions it compares", () => {
+    expect(comparePath(REF, [])).toBe("/models/pr%20d/gold.ml/churn%25model/compare");
+    expect(comparePath(REF, [3, 5])).toBe(
+      "/models/pr%20d/gold.ml/churn%25model/compare?versions=3,5",
+    );
+    const compare = paramsOf(COMPARE_ROUTE, comparePath(REF, []));
+    expect(compare === null ? null : modelRefOf(compare)).toEqual(REF);
   });
 
   it("puts the list's environment and filters in the query", () => {

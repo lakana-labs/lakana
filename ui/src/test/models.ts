@@ -473,6 +473,7 @@ export function modelRoutes(over: Record<string, FakeRoute> = {}): Record<string
     "GET /api/v1/environments/prod/models": pageOf([aModel()]),
     [`GET ${MODEL_API}`]: { status: 200, body: aModel() },
     [`GET ${MODEL_API}/versions`]: pageOf(VERSIONS),
+    [`GET ${MODEL_API}/versions/3`]: { status: 200, body: VERSIONS[4] },
     [`GET ${MODEL_API}/versions/5`]: { status: 200, body: VERSIONS[2] },
     [`GET ${MODEL_API}/versions/7`]: { status: 200, body: VERSIONS[0] },
     [`GET ${MODEL_API}/versions/7/profile`]: { status: 200, body: aProfile() },
@@ -496,6 +497,10 @@ export function modelRoutes(over: Record<string, FakeRoute> = {}): Record<string
     [`GET ${MODEL_API}/ab-tests/retention_jan/runs`]: {
       status: 200,
       body: { items: AB_RUNS, next_cursor: null, hidden_tables: 0 },
+    },
+    [`GET ${MODEL_API}/comparisons`]: {
+      status: 200,
+      body: { items: [], next_cursor: null, truncated: false },
     },
     ...over,
   };
