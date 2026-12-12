@@ -39,8 +39,10 @@ export const STRING_CODES: Readonly<Record<string, readonly string[]>> = {
   DeliveryOut: ["event"],
   FailureOut: ["code"],
   HealthSignalOut: ["signal"],
+  HealthBandOut: ["reference"],
   HealthSummaryOut: ["item"],
   InstanceStatusOut: ["causes"],
+  ModelDriftOut: ["measure"],
   NotificationOut: ["event"],
   NotifyOut: ["events"],
   SearchHitOut: ["language", "status"],
@@ -380,6 +382,25 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["challenger"]': "-",
   '["learning_rate","n_estimators"]': "-",
   '["auc","log_loss","precision","recall"]': "-",
+  // A version's training data (#13, M8 slice 7, PR D): its training sets with their tables, its
+  // inputs, and the maps of the tables a set or an input read with their snapshots.
+  '["parameter","spine","tables","time"]': "ModelTrainingSetOut",
+  '["columns","key","table","time"]': "ModelTrainingTableOut",
+  '["kind","name","parameter","snapshots","version"]': "ModelInputOut",
+  '["gold.churn_labels","gold.customer_features"]': "-",
+  '["gold.plans"]': "-",
+  // A version's profile, and its drift results with what each observed against its band (the
+  // shapes of a table check's, which they share) and the segment, a map of the scoring set's own.
+  '["profiled_at","state","training_sets","version"]': "ModelProfileOut",
+  '["columns","parameter","rows","sampled"]': "ModelTrainingProfileOut",
+  '["alert","band","column","id","kind","measure","observed","observed_at","pointer","run_id","scoring_set","segment","snapshots","state","table","version"]':
+    "ModelDriftOut",
+  '["kind","measure","median","null_rate","nulls","psi","rows"]': "HealthObservedOut",
+  '["measure","null_rate","nulls","psi","rows","share","top"]': "HealthObservedOut",
+  '["median","null_rate","null_rate_shift","reference","threshold"]': "HealthBandOut",
+  '["null_rate","null_rate_shift","reference","share","threshold","top"]': "HealthBandOut",
+  '["gold.customers"]': "-",
+  '["horizon"]': "-",
 };
 
 /**
