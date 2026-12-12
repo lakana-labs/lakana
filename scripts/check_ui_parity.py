@@ -1,7 +1,7 @@
 """Check ``ui/parity.yaml`` against the live CLI command tree and REST route table.
 
 Every CLI command and every ``/api/v1`` route has one entry saying where the web interface
-covers it (class ``ui`` or ``read`` with a part 1-8), or why it does not (class ``git`` or
+covers it (class ``ui`` or ``read`` with a part 1-9), or why it does not (class ``git`` or
 ``exception`` with a reason). A ``ui`` or ``read`` entry of a finished part must say
 ``done: true``: what the interface does not show yet is class ``git`` with a reason that links the
 issue that builds it. The check walks the real command tree. The routes come from the
@@ -26,9 +26,14 @@ PARITY_FILE = ROOT / "ui" / "parity.yaml"
 OPENAPI_FILE = ROOT / "docs" / "site" / "reference" / "openapi.json"
 
 CLASSES = ("ui", "read", "git", "exception")
-PARTS = range(1, 9)
+PARTS = range(1, 10)
+"""The parts of the interface: M7's eight, and part 9, the Models area (M8)."""
 FINISHED_PARTS = frozenset(PARTS)
-"""The parts whose screens have shipped (all of M7): their ui and read entries need ``done``."""
+"""The parts whose screens have shipped or are being built: their ui and read entries need ``done``.
+
+What part 9 does not show yet stays ``class: git`` with a reason, until the pull request that
+builds it moves it.
+"""
 EXCEPTIONS = frozenset({"task-token mint", "POST /api/v1/task-tokens"})
 """The only keys allowed class ``exception``; a new one is a visible diff here."""
 
@@ -164,7 +169,7 @@ def _invalid(key: str, entry: Mapping[str, Any], finished_parts: Collection[int]
         part = entry.get("part")
         if isinstance(part, bool) or part not in PARTS:
             return (
-                f"{key!r} is class {cls} and needs `part:` 1-8 (the interface part that shows it)."
+                f"{key!r} is class {cls} and needs `part:` 1-9 (the interface part that shows it)."
             )
         if "reason" in entry:
             return f"{key!r} is class {cls}; drop `reason:` (it belongs to git and exception)."
@@ -210,7 +215,7 @@ def problems(
         One message per missing, stale or invalid entry; empty when all is well.
     """
     found = [
-        f"{key!r} has no entry: add it to ui/parity.yaml with class ui or read and a part 1-8, "
+        f"{key!r} has no entry: add it to ui/parity.yaml with class ui or read and a part 1-9, "
         "or class git and a reason (Git is for what a Git repository defines or local tooling)."
         for key in sorted(live - entries.keys())
     ]

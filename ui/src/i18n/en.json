@@ -30,8 +30,9 @@
       "name": "Connections",
       "purpose": "The databases and services your assets load from."
     },
-    "experiments": {
-      "name": "Experiments"
+    "models": {
+      "name": "Models",
+      "purpose": "Your models: their versions, which of them are Champion and Challenger, how they drift and their A/B tests."
     },
     "settings": {
       "name": "Settings",

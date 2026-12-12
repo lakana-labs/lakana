@@ -494,7 +494,7 @@ describe("Interface", () => {
     const names = within(navigation)
       .getAllByRole("link")
       .map((link) => link.textContent);
-    expect(names).toEqual(["Home", "Catalog", "Queries", "Jobs", "Connections", "Settings"]);
+    expect(names).toEqual(["Home", "Catalog", "Queries", "Jobs", "Connections", "Models", "Settings"]);
     const places = screen.getByRole("navigation", { name: "Settings places" });
     expect(
       within(places)

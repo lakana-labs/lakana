@@ -75,7 +75,7 @@ def test_invalid_entries_are_reported() -> None:
     entries = {
         "table undrop": {"class": "maybe"},
         "GET /api/v1/jobs": {"class": "ui"},
-        "a": {"class": "ui", "part": 9},
+        "a": {"class": "ui", "part": 10},
         "b": {"class": "git"},
         "c": {"class": "exception", "reason": "because"},
         "d": {"class": "git", "reason": "x", "part": 3},
@@ -170,6 +170,15 @@ def test_a_ui_or_read_entry_of_a_finished_part_without_done_is_refused() -> None
         assert repr(key) in message
         assert "which is finished, but has no `done: true`" in message
         assert "class git with a reason" in message
+
+
+def test_part_9_is_accepted_and_needs_done() -> None:
+    """Part 9 is the Models area (M8): an entry of it is valid, and like M7's it must be built."""
+    built = {"GET /api/v1/jobs": {"class": "read", "part": 9, "done": True}}
+    assert problems(built, {"GET /api/v1/jobs"}) == []
+    [message] = problems({"GET /api/v1/jobs": {"class": "read", "part": 9}}, {"GET /api/v1/jobs"})
+    assert "'GET /api/v1/jobs'" in message
+    assert "which is finished, but has no `done: true`" in message
 
 
 def test_an_entry_of_a_part_not_yet_finished_may_lack_done() -> None:

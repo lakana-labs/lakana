@@ -38,6 +38,7 @@ const AREA_PAGES: AreaPages = {
   queries: () => import("../queries/QueriesScreen"),
   jobs: () => import("../jobs/JobsScreen"),
   connections: () => import("../connections/ConnectionsScreen"),
+  models: () => import("../models/ModelsScreen"),
   settings: () => import("../settings/SettingsScreen"),
 };
 

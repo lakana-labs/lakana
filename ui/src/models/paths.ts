@@ -1,0 +1,93 @@
+/**
+ * The addresses of the Models area: the list, a model's tabs, a version and an A/B test.
+ *
+ * @packageDocumentation
+ */
+import type { ModelRef } from "../api/models";
+
+/** The tabs of a model's page. */
+export type ModelTab = "overview" | "versions" | "ab-tests";
+
+/** The route of a model's page below `/models`; its tab is the optional last part. */
+export const MODEL_ROUTE = ":environment/:namespace/:name";
+
+/** The route of a version's page below `/models`. */
+export const VERSION_ROUTE = `${MODEL_ROUTE}/versions/:version`;
+
+/** The route of an A/B test's page below `/models`. */
+export const AB_TEST_ROUTE = `${MODEL_ROUTE}/ab-tests/:test`;
+
+/**
+ * The address of the Models list.
+ *
+ * @param environment - The environment; null while none is chosen.
+ * @param filter - The namespace and the text searched for; an empty one is left out.
+ * @param filter.namespace - Only this dotted namespace.
+ * @param filter.q - Only models whose name holds this text.
+ * @returns The path with its query.
+ */
+export function modelsPath(
+  environment: string | null,
+  filter: { readonly namespace?: string; readonly q?: string } = {},
+): string {
+  const query = new URLSearchParams();
+  if (environment !== null) {
+    query.set("env", environment);
+  }
+  if (filter.namespace !== undefined && filter.namespace !== "") {
+    query.set("namespace", filter.namespace);
+  }
+  if (filter.q !== undefined && filter.q !== "") {
+    query.set("q", filter.q);
+  }
+  const search = query.toString();
+  return search === "" ? "/models" : `/models?${search}`;
+}
+
+/**
+ * The address of a model's page.
+ *
+ * @param ref - The model.
+ * @param tab - The tab; Overview, the page's own address, by default.
+ * @returns The path, each part encoded.
+ */
+export function modelPath(ref: ModelRef, tab: ModelTab = "overview"): string {
+  const base = `/models/${encodeURIComponent(ref.environment)}/${encodeURIComponent(ref.namespace)}/${encodeURIComponent(ref.name)}`;
+  return tab === "overview" ? base : `${base}/${tab}`;
+}
+
+/**
+ * The address of a model version's page.
+ *
+ * @param ref - The model.
+ * @param version - The version's number.
+ * @returns The path.
+ */
+export function versionPath(ref: ModelRef, version: number): string {
+  return `${modelPath(ref)}/versions/${String(version)}`;
+}
+
+/**
+ * The address of an A/B test's page.
+ *
+ * @param ref - The model.
+ * @param test - The test's name.
+ * @returns The path, the name encoded.
+ */
+export function abTestPath(ref: ModelRef, test: string): string {
+  return `${modelPath(ref)}/ab-tests/${encodeURIComponent(test)}`;
+}
+
+/**
+ * The model an address names, from the parameters of one of the area's routes.
+ *
+ * @param params - The route's parameters, decoded.
+ * @returns The model.
+ */
+export function modelRefOf(params: Readonly<Record<string, string | undefined>>): ModelRef {
+  return {
+    environment: params["environment"] ?? "",
+    namespace: params["namespace"] ?? "",
+    name: params["name"] ?? "",
+  };
+}

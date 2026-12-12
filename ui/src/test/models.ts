@@ -1,0 +1,300 @@
+/**
+ * What the server answers the Models area with, for tests: the model `gold.churn_model` of `prod`
+ * with seven versions (3 is the champion, 5 the challenger, 6 a pickle, 2 deleted), its pointers
+ * and their moves, the running A/B test `retention_jan` with its history and group sizes, and
+ * routes that serve them.
+ *
+ * @packageDocumentation
+ */
+import type {
+  AbTestHistoryEntryOut,
+  AbTestOut,
+  AbTestRunOut,
+  ModelOut,
+  ModelPointerMoveOut,
+  ModelPointerOut,
+  ModelVersionOut,
+} from "../api/models";
+
+import { readableRoute } from "./connections";
+import { TREE } from "./catalog";
+import type { FakeAnswer, FakeRoute } from "./server";
+
+/** The model's path on the server. */
+export const MODEL_API = "/api/v1/environments/prod/namespaces/gold/models/churn_model";
+
+/**
+ * The model `gold.churn_model`: seven versions, a champion and a challenger, one pickle, the
+ * challenger needing a look.
+ *
+ * @param over - The fields that differ.
+ * @returns The model.
+ */
+export function aModel(over: Partial<ModelOut> = {}): ModelOut {
+  return {
+    name: "churn_model",
+    namespace: "gold",
+    uuid: "0d6f1c2a-8b3e-4c5d-9e7f-1a2b3c4d5e6f",
+    current_version: 7,
+    versions: 7,
+    latest_format: "skops",
+    runs_code_versions: 1,
+    defined_by: null,
+    pointers: { champion: 3, challenger: 5 },
+    trained_at: "2026-12-10T06:00:00Z",
+    drift: {
+      state: "fired",
+      fired: 2,
+      checked_at: "2026-12-11T05:00:00Z",
+      run_id: "9c8b7a6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+      version: 5,
+    },
+    ...over,
+  };
+}
+
+/**
+ * A version of the model, as a listing shows it: skops, trained by the nightly run, with three
+ * metrics.
+ *
+ * @param version - The number.
+ * @param over - The fields that differ.
+ * @returns The version.
+ */
+export function aVersion(version: number, over: Partial<ModelVersionOut> = {}): ModelVersionOut {
+  return {
+    version,
+    manifest_sha256: "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",
+    size_bytes: 48_213,
+    file_count: 1,
+    is_directory: false,
+    task_run_id: "7b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+    run_id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+    project_version_id: "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+    commit_sha: "4f9d2a7c81b3e5f60718293a4b5c6d7e8f901234",
+    created_by: "deploy-bot",
+    created_at: `2026-12-0${String(Math.min(version, 9))}T06:00:00Z`,
+    deleted_at: null,
+    deleted_by: null,
+    format: "skops",
+    runs_code: false,
+    library: "scikit-learn",
+    library_version: "1.7.2",
+    model_class: "sklearn.ensemble.GradientBoostingClassifier",
+    features: [],
+    training_sets: [],
+    inputs: [],
+    restricted: [],
+    params: { n_estimators: 200, learning_rate: 0.05 },
+    metrics: { auc: 0.871, precision: 0.64, recall: 0.58, log_loss: 0.33 },
+    tracked: true,
+    pointers: [],
+    drift: null,
+    ...over,
+  };
+}
+
+/** The model's seven versions, newest first: 6 a pickle, 5 the challenger, 3 the champion, 2 deleted. */
+export const VERSIONS: readonly ModelVersionOut[] = [
+  aVersion(7),
+  aVersion(6, { format: "pickle", runs_code: true, library: "scikit-learn" }),
+  aVersion(5, {
+    pointers: ["challenger"],
+    drift: {
+      state: "fired",
+      fired: 2,
+      checked_at: "2026-12-11T05:00:00Z",
+      run_id: "9c8b7a6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+      version: 5,
+    },
+  }),
+  aVersion(4),
+  aVersion(3, {
+    pointers: ["champion"],
+    drift: {
+      state: "ok",
+      fired: 0,
+      checked_at: "2026-12-11T05:00:00Z",
+      run_id: "9c8b7a6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+      version: 3,
+    },
+  }),
+  aVersion(2, { deleted_at: "2026-12-05T09:00:00Z", deleted_by: "ana.nowak" }),
+  aVersion(1),
+];
+
+/**
+ * A pointer as it stands.
+ *
+ * @param pointer - Its name.
+ * @param version - The version it names.
+ * @returns The pointer.
+ */
+export function aPointer(pointer: string, version: number): ModelPointerOut {
+  return {
+    pointer,
+    version,
+    set_at: "2026-12-08T09:30:00Z",
+    commit_sha: "4f9d2a7c81b3e5f60718293a4b5c6d7e8f901234",
+    deployed_by: "ana.nowak",
+    project_version_id: "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+  };
+}
+
+/** The champion's two moves, newest first: set on 1, moved to 3. */
+const CHAMPION_MOVES: readonly ModelPointerMoveOut[] = [
+  {
+    pointer: "champion",
+    from: 1,
+    to: 3,
+    change: "moved",
+    at: "2026-12-08T09:30:00Z",
+    commit_sha: "4f9d2a7c81b3e5f60718293a4b5c6d7e8f901234",
+    deployed_by: "ana.nowak",
+    project_version_id: "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+  },
+  {
+    pointer: "champion",
+    from: null,
+    to: 1,
+    change: "set",
+    at: "2026-12-01T09:30:00Z",
+    commit_sha: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+    deployed_by: "ana.nowak",
+    project_version_id: "3c4d5e6f-7a8b-4c9d-8e1f-2a3b4c5d6e7f",
+  },
+];
+
+/**
+ * The A/B test `retention_jan`: running, the challenger on 10 %, with the newest run's sizes.
+ *
+ * @param over - The fields that differ.
+ * @returns The test.
+ */
+export function anAbTest(over: Partial<AbTestOut> = {}): AbTestOut {
+  return {
+    name: "retention_jan",
+    status: "running",
+    arms: { challenger: 1000 },
+    started_at: "2026-12-08T09:30:00Z",
+    started_commit: "4f9d2a7c81b3e5f60718293a4b5c6d7e8f901234",
+    started_by: "ana.nowak",
+    ended_at: null,
+    sizes: {
+      run_id: "9c8b7a6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+      recorded_at: "2026-12-11T05:00:00Z",
+      arms: [
+        { arm: "challenger", table: "gold.churn_scores", entities: 4_812, rows: 4_812 },
+        { arm: "champion", table: "gold.churn_scores", entities: 43_390, rows: 43_390 },
+      ],
+    },
+    hidden_tables: 0,
+    ...over,
+  };
+}
+
+/** The test's changes, newest first: started at 5 %, then 10 %. */
+const AB_HISTORY: readonly AbTestHistoryEntryOut[] = [
+  {
+    change: "share_changed",
+    before: { challenger: 500 },
+    after: { challenger: 1000 },
+    moved_share: 500,
+    at: "2026-12-10T09:30:00Z",
+    commit_sha: "4f9d2a7c81b3e5f60718293a4b5c6d7e8f901234",
+    deployed_by: "ana.nowak",
+  },
+  {
+    change: "started",
+    before: null,
+    after: { challenger: 500 },
+    moved_share: 500,
+    at: "2026-12-08T09:30:00Z",
+    commit_sha: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+    deployed_by: "ana.nowak",
+  },
+];
+
+/** The sizes of the test's newest scoring run, one row per arm. */
+const AB_RUNS: readonly AbTestRunOut[] = [
+  {
+    run_id: "9c8b7a6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+    recorded_at: "2026-12-11T05:00:00Z",
+    table: "gold.churn_scores",
+    arm: "challenger",
+    entities: 4_812,
+    rows: 4_812,
+  },
+  {
+    run_id: "9c8b7a6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+    recorded_at: "2026-12-11T05:00:00Z",
+    table: "gold.churn_scores",
+    arm: "champion",
+    entities: 43_390,
+    rows: 43_390,
+  },
+];
+
+/**
+ * A page of a list, as the model routes answer it.
+ *
+ * @param items - The rows.
+ * @param next - The next page's cursor; none by default.
+ * @returns The answer.
+ */
+export function pageOf(items: readonly unknown[], next: string | null = null): FakeAnswer {
+  return { status: 200, body: { items, next_cursor: next } };
+}
+
+/**
+ * The routes of the Models area for `prod/gold.churn_model`: the environments and the tree,
+ * the list, the model, its versions and pointers, the champion's moves and the test.
+ *
+ * @param over - Routes that differ.
+ * @returns The routes.
+ */
+export function modelRoutes(over: Record<string, FakeRoute> = {}): Record<string, FakeRoute> {
+  return {
+    "GET /api/v1/environments": readableRoute(["dev", "prod"], ["prod"]),
+    "GET /api/v1/tables/tree": { status: 200, body: TREE },
+    "GET /api/v1/environments/prod/models": pageOf([aModel()]),
+    [`GET ${MODEL_API}`]: { status: 200, body: aModel() },
+    [`GET ${MODEL_API}/versions`]: pageOf(VERSIONS),
+    [`GET ${MODEL_API}/versions/5`]: { status: 200, body: VERSIONS[2] },
+    [`GET ${MODEL_API}/pointers`]: pageOf([aPointer("challenger", 5), aPointer("champion", 3)]),
+    [`GET ${MODEL_API}/pointers/champion/history`]: pageOf(CHAMPION_MOVES),
+    [`GET ${MODEL_API}/ab-tests`]: pageOf([
+      anAbTest(),
+      anAbTest({
+        name: "retention_dec",
+        status: "ended",
+        arms: { challenger: 500 },
+        started_at: "2026-11-20T09:30:00Z",
+        ended_at: "2026-12-08T09:30:00Z",
+        sizes: null,
+      }),
+    ]),
+    [`GET ${MODEL_API}/ab-tests/retention_jan`]: { status: 200, body: anAbTest() },
+    [`GET ${MODEL_API}/ab-tests/retention_jan/history`]: pageOf(AB_HISTORY),
+    [`GET ${MODEL_API}/ab-tests/retention_jan/runs`]: {
+      status: 200,
+      body: { items: AB_RUNS, next_cursor: null, hidden_tables: 0 },
+    },
+    ...over,
+  };
+}
+
+/** The 403 every route under a model answers alike, whether or not the model exists. */
+export const REFUSED: FakeRoute = {
+  status: 403,
+  body: {
+    type: "PermissionDenied",
+    detail: "You may not read gold.churn_model in prod. Ask an administrator for READ_TABLE on it.",
+  },
+};
+
+/** The 404 a route under a model answers a reader of the name when nothing has it. */
+export const MISSING: FakeRoute = {
+  status: 404,
+  body: { type: "NotFoundError", detail: "No model gold.churn_model in prod." },
+};

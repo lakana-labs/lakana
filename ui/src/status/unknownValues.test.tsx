@@ -26,6 +26,8 @@ import { result } from "../test/table";
 import { InstanceState } from "./instanceStatus";
 import { ServerState } from "./ServerState";
 import { statusOf } from "./status";
+import type { DriftState as DriftStateValue } from "../api/models";
+import { ChangeWord, DriftState, formatWord, PointerPill, TestStatus } from "../models/words";
 
 // A list of values that will grow is open (#964): a newer server may send a status, kind or word
 // the interface does not know. It is shown by its code, beside the neutral glyph of a state the
@@ -234,5 +236,51 @@ describe("values the interface does not know", () => {
     expect(pageCells(page, i18next.t).map((row) => row.map((cell) => cell.text))).toEqual([
       ["withdrawn", "underpowered"],
     ]);
+  });
+
+  it("shows an A/B test status or change it does not know as sent", () => {
+    const { container } = render(
+      <>
+        <TestStatus status="paused" />
+        <ChangeWord change="split_changed" of="test" />
+        <ChangeWord change="parked" of="pointer" />
+        <TestStatus status="running" />
+        <ChangeWord change="share_changed" of="test" />
+      </>,
+    );
+
+    const pills = [...container.querySelectorAll(".status-label")];
+    expect(pills.map((pill) => pill.textContent)).toEqual(["paused", "split_changed", "parked"]);
+    for (const pill of pills) {
+      expect(pill).toHaveClass("pill-neutral");
+      expect(pill.querySelector(".status-glyph-other")).not.toBeNull();
+    }
+    expect(screen.getByText("Running")).toHaveClass("pill-accent");
+    expect(screen.getByText("Share changed")).toBeInTheDocument();
+    expect(screen.queryByText(/models\./)).toBeNull();
+  });
+
+  it("names a model format and a pointer it does not know as sent", () => {
+    const t = i18next.t.bind(i18next);
+    const { container } = render(<PointerPill pointer="shadow" />);
+
+    expect(container.querySelector(".status-glyph-other")).not.toBeNull();
+    expect(container).toHaveTextContent("shadow");
+    expect(formatWord(t, "onnx")).toBe("onnx");
+    expect(formatWord(t, "on\u202enx")).toBe("onU+202Enx");
+    expect(formatWord(t, "xgboost")).toBe("XGBoost");
+  });
+
+  it("shows a model drift state it does not know as sent", () => {
+    const summary = { fired: 0, checked_at: "2026-12-11T05:00:00Z", run_id: null, version: 3 };
+    const { container } = render(
+      <DriftState summary={{ ...summary, state: "drifting" as DriftStateValue }} />,
+    );
+
+    const pill = container.querySelector(".status-label");
+    expect(pill).toHaveTextContent("drifting");
+    expect(pill).toHaveClass("pill-neutral");
+    expect(pill?.querySelector(".status-glyph-other")).not.toBeNull();
+    expect(screen.queryByText(/models\./)).toBeNull();
   });
 });

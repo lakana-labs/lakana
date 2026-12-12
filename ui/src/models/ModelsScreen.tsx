@@ -1,0 +1,104 @@
+/**
+ * The Models area's screen, loaded on demand: the models of an environment, a model's page with
+ * its tabs, a version's page and an A/B test's page. The area only reads: pointers, tests and
+ * models change by commit and deploy.
+ *
+ * @packageDocumentation
+ */
+import { type JSX, useMemo } from "react";
+import { Route, Routes, useParams } from "react-router";
+
+import type { ModelRef } from "../api/models";
+import { NotFound } from "../shell/NotFound";
+import { AbTestPage } from "./AbTestPage";
+import { ModelList } from "./ModelList";
+import { ModelPage } from "./ModelPage";
+import { AB_TEST_ROUTE, MODEL_ROUTE, type ModelTab, modelRefOf, VERSION_ROUTE } from "./paths";
+import { VersionPage } from "./VersionPage";
+
+/**
+ * The model the address names, the same object while the address names the same model, so the
+ * reads keyed by it are not sent again on every render.
+ *
+ * @returns The model.
+ */
+function useModelRef(): ModelRef {
+  const { environment, namespace, name } = modelRefOf(useParams());
+  return useMemo(() => ({ environment, namespace, name }), [environment, namespace, name]);
+}
+
+/** The tabs below a model's own address; Overview is the address itself. */
+const TABS_BELOW: readonly string[] = ["versions", "ab-tests"] satisfies readonly ModelTab[];
+
+/**
+ * Renders a model's page on the tab the address names, afresh for each model but not for each
+ * tab, so a change of tab reads the model no second time; an address below the model that is no
+ * tab shows the not-found state.
+ *
+ * @returns The page.
+ */
+function Model(): JSX.Element {
+  const ref = useModelRef();
+  const below = useParams()["tab"];
+  if (below !== undefined && !TABS_BELOW.includes(below)) {
+    return <NotFound />;
+  }
+  const tab = (below ?? "overview") as ModelTab;
+  return (
+    <ModelPage key={`${ref.environment}/${ref.namespace}/${ref.name}`} modelRef={ref} tab={tab} />
+  );
+}
+
+/**
+ * Renders a version's page, afresh for each version.
+ *
+ * @returns The page.
+ */
+function Version(): JSX.Element {
+  const ref = useModelRef();
+  const version = useParams()["version"] ?? "";
+  return (
+    <VersionPage
+      key={`${ref.environment}/${ref.namespace}/${ref.name}/${version}`}
+      modelRef={ref}
+      version={version}
+    />
+  );
+}
+
+/**
+ * Renders an A/B test's page, afresh for each test.
+ *
+ * @returns The page.
+ */
+function AbTest(): JSX.Element {
+  const ref = useModelRef();
+  const test = useParams()["test"] ?? "";
+  return (
+    <AbTestPage
+      key={`${ref.environment}/${ref.namespace}/${ref.name}/${test}`}
+      modelRef={ref}
+      test={test}
+    />
+  );
+}
+
+/**
+ * The Models screen: the list at `/models`, a model's Overview at
+ * `/models/{environment}/{namespace}/{name}` with its Versions and A/B tests tabs below it, a
+ * version at `…/versions/{version}`, a test at `…/ab-tests/{test}`, and the not-found state for
+ * every other address.
+ *
+ * @returns The place the address names.
+ */
+export function AreaScreen(): JSX.Element {
+  return (
+    <Routes>
+      <Route index element={<ModelList />} />
+      <Route path={`${MODEL_ROUTE}/:tab?`} element={<Model />} />
+      <Route path={VERSION_ROUTE} element={<Version />} />
+      <Route path={AB_TEST_ROUTE} element={<AbTest />} />
+      <Route path="*" element={<NotFound />} />
+    </Routes>
+  );
+}

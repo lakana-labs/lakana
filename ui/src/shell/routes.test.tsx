@@ -17,6 +17,7 @@ const shippedAreas = [
   ["Queries", "/queries", "Queries"],
   ["Jobs", "/jobs", "Jobs"],
   ["Connections", "/connections", "Connections"],
+  ["Models", "/models", "Models"],
   ["Settings", "/settings", "Status"],
 ] as const;
 

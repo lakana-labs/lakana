@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { artifactRoutes } from "../../test/artifacts";
+import { aModel } from "../../test/models";
 import { renderShell } from "../../test/render";
 import { permissions, table, TABLE, TABLE_PATH } from "../../test/table";
 
@@ -143,6 +144,52 @@ describe("Overview", () => {
       .map((heading) => heading.textContent);
     expect(names).toEqual(["Description", "Facts", "Comes from · goes to"]);
     expect(server.sent.some((request) => request.path.includes("/health"))).toBe(false);
+  });
+
+  it("points a model's Catalog page to Models", async () => {
+    const { server } = renderShell("/catalog/prod/ml/model", {
+      routes: {
+        ...artifactRoutes(),
+        "GET /api/v1/environments/prod/namespaces/ml/models/model": {
+          status: 200,
+          body: aModel({ namespace: "ml", name: "model" }),
+        },
+      },
+    });
+
+    expect(await screen.findByText(/^This artifact is a model\./)).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "See its versions, pointers and drift in Models" }),
+    ).toHaveAttribute("href", "/models/prod/ml/model");
+    expect(
+      server.sent.filter((request) => request.path.includes("/models/")).map((r) => r.path),
+    ).toEqual(["/api/v1/environments/prod/namespaces/ml/models/model"]);
+  });
+
+  it("says nothing of Models for a plain artifact", async () => {
+    const { server } = renderShell("/catalog/prod/ml/model", {
+      routes: {
+        ...artifactRoutes(),
+        "GET /api/v1/environments/prod/namespaces/ml/models/model": {
+          status: 404,
+          body: { type: "NotFoundError", detail: "ml.model in prod is an artifact, not a model." },
+        },
+      },
+    });
+
+    await screen.findByRole("heading", { level: 2, name: "Facts" });
+    await waitFor(() => {
+      expect(server.sent.some((request) => request.path.includes("/models/"))).toBe(true);
+    });
+    expect(screen.queryByText(/This artifact is a model/)).toBeNull();
+    expect(screen.queryByText(/ml\.model in prod is an artifact/)).toBeNull();
+  });
+
+  it("asks nothing of Models for a table", async () => {
+    const { server } = renderShell(PAGE);
+
+    await screen.findByRole("heading", { level: 2, name: "Facts" });
+    expect(server.sent.some((request) => request.path.includes("/models/"))).toBe(false);
   });
 
   it("gives administrators Readers › and Health details › on Overview", async () => {
