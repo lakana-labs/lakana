@@ -1110,8 +1110,8 @@ def _stand(session: Session, model: str, name: str) -> None:
 
 
 _NOT_JOINED = (
-    "Input `model` acts on `champion` of `gold.m`, where dev runs A/B test `{test}`; add "
-    "split=[<key columns>] to take part."
+    "gold.scores: input `model` acts on `champion` of `gold.m`, where dev runs A/B test `{test}`; "
+    "add split=[<key columns>] to take part."
 )
 
 
@@ -1134,6 +1134,15 @@ def test_a_standing_test_without_split_warns(
         reader, "dev", uuid.uuid4(), [asset], frozenset({"gold.m"}), ab_tests=configured
     )
     assert warnings == [{"warning": _NOT_JOINED.format(test="spring"), "tables": ["gold.m"]}]
+    # Two assets that do not take part get a line each, naming the asset (#1073).
+    other = dataclasses.replace(asset, table="gold.holdout", path="assets/gold/holdout.py")
+    _, both = DeployService(session, GrantAuthorization(session)).selector_issues(
+        reader, "dev", uuid.uuid4(), [asset, other], frozenset({"gold.m"})
+    )
+    assert [w["warning"] for w in both] == [
+        _NOT_JOINED.format(test="retention_jan").replace("gold.scores:", "gold.holdout:"),
+        _NOT_JOINED.format(test="retention_jan"),
+    ]
     # An asset with split= takes part: no warning.
     splitting = dataclasses.replace(
         asset,
