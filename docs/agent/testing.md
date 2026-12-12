@@ -844,8 +844,8 @@ for the worker's first build. Run it locally the same way: build the wheel into 
 `~/.cache` (not `/tmp`, which is held in RAM), set the variable, and run the runner inside the
 memory scope. The runner's private `HOME` hides uv's cache and the Pythons uv downloaded; the
 example sets `UV_PYTHON` to the interpreter that runs it, and the worker builds with its own cache.
-The ML tutorial's example `predict-churn` (pages `tutorials/train-a-model.md` and, from its second
-part on, `tutorials/compare-test-and-watch-a-model.md`) is the machine-learning exit test: it
+The ML tutorial's example `predict-churn` (the page `tutorials/train-a-model.md`, and the tutorial's
+second part once it lands) is the machine-learning exit test: it
 builds feature tables from a gold fact and a history dimension, trains a model by hand, scores on a
 `* * * * *` schedule as a service account (polled for up to 150 s, as above), checks an analyst's
 refusals, and pauses the job, then waits 65 s to prove that a paused job starts nothing. Each
@@ -853,8 +853,8 @@ check that proves an exit criterion of the ML spec carries a comment `# exit cri
 `test_the_ml_tutorial_checks_every_exit_criterion` in `scripts/tests/test_docs_examples.py` fails
 when one is missing or a number is not in `EXIT_CRITERIA` (shrink that set only when the
 maintainer cuts a section). Its data is generated from `range` with fixed arithmetic and every
-float the page quotes is rounded in SQL, so the tied blocks hold from run to run; run it with
-`TZ=UTC` locally, as CI's runners are, so that the captured times match. `train-and-predict` stays
+float or time the page quotes is rounded or formatted in SQL (times as UTC days), so the tied
+blocks hold from run to run and in any time zone. `train-and-predict` stays
 for the artifact how-tos and references that cite its regions.
 `docs-examples` is a required check; `docs` is not.
 

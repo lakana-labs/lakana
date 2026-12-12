@@ -488,23 +488,23 @@ The run ends as before. Now look at the versions of `C-0007`'s plan:
 
 <!-- source: docs/examples/predict-churn/run.sh#plan-history -->
 ```bash
-lakana sql "SELECT customer_id, plan_price, valid_from, valid_to FROM gold.customer_plan WHERE customer_id = 'C-0007' ORDER BY valid_from"
+lakana sql "SELECT customer_id, plan_price, strftime(timezone('UTC', valid_from), '%Y-%m-%d') AS valid_from, strftime(timezone('UTC', valid_to), '%Y-%m-%d') AS valid_to FROM gold.customer_plan WHERE customer_id = 'C-0007' ORDER BY valid_from"
 ```
 
 <!-- output: predict-churn#plan-history -->
 ```text
-┏━━━━━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ customer_id ┃ plan_price ┃ valid_from                ┃ valid_to                  ┃
-┡━━━━━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ C-0007      │ 20.0       │ 0001-01-01T00:00:00+00:00 │ 2026-02-15T00:00:00+00:00 │
-│ C-0007      │ 40.0       │ 2026-02-15T00:00:00+00:00 │                           │
-└─────────────┴────────────┴───────────────────────────┴───────────────────────────┘
+┏━━━━━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━━━┓
+┃ customer_id ┃ plan_price ┃ valid_from ┃ valid_to   ┃
+┡━━━━━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━━━┩
+│ C-0007      │ 20.0       │ 0001-01-01 │ 2026-02-15 │
+│ C-0007      │ 40.0       │ 2026-02-15 │            │
+└─────────────┴────────────┴────────────┴────────────┘
 2 rows
 ```
 
 The plus plan (20 euros) held until 15 February, and the pro plan (40 euros) since. The first
 version reaches back to the earliest time, so that every order finds a version of its customer.
-The times are shown in the time zone of your machine; this page shows UTC.
+The query shows each start and end as a day in UTC.
 
 ## The spine and the training set
 
@@ -715,8 +715,8 @@ lakana model version show gold.churn_model --env dev
 ```
 
 Each version is one training run: its run, its commit and its metrics. Your metrics may differ in
-the last digits. The metrics are also rows of a table beside the model, so you can compare versions
-in SQL:
+the last digits, and the scikit-learn version may differ too. The metrics are also rows of a table
+beside the model, so you can compare versions in SQL:
 
 <!-- source: docs/examples/predict-churn/run.sh#metrics -->
 ```bash
@@ -988,7 +988,9 @@ silver.customers           passed   2 of 2 checks passed
 ```
 
 `trigger` is `schedule`: nobody ran `lakana run`. The run ran as `etl-dev`, rebuilt the data and
-the features, and wrote 2,000 scores. `gold.churn_model` is not among its tasks.
+the features, and wrote 2,000 scores. `gold.dim_customer` and `gold.customer_plan` show 0 rows: a
+history table writes only the versions that changed, and no plan changed since the last run.
+`gold.churn_model` is not among the tasks.
 
 ## Read the predictions
 
@@ -1026,6 +1028,10 @@ lakana grant create --principal ana --action READ_TABLE --kind TABLE --env dev -
 lakana token issue ana ana-laptop
 ```
 
+`lakana principal create` suggests granting `ANALYST` on the environment. Do not follow that hint
+here: `ANALYST` on `dev` lets Ana read every table in `dev`, the model, its metrics and the
+training rows included. The two grants above give her only what she needs.
+
 <!-- output: predict-churn#analyst -->
 ```text
 Created user ana
@@ -1040,25 +1046,28 @@ Issued token 73af932167a4d623 (ana-laptop) for ana; it expires on 2027-03-12 10:
 Token: lakana_pat_73af932167a4d623_<secret>
 ```
 
-Ana signs in once on her own machine, with the token and the address of your instance, as in
-[Give a second person access](../how-to/give-a-second-person-access.md). `$URL` is the address and
-`$TOKEN` the token:
+On her own machine Ana would sign in with this token, as in
+[Give a second person access](../how-to/give-a-second-person-access.md). To try it on yours, sign
+her in to a profile of her own, `ana`, beside your own profile `local`. `$TOKEN` is the token, and
+`$URL` the address of your instance, `http://localhost:8765` unless you started it on another port
+(`lakana profile list` shows it):
 
 <!-- source: docs/examples/predict-churn/run.sh#analyst-login -->
 ```bash
-printf '%s\n' "$TOKEN" | lakana login --url "$URL" --env dev --token-stdin
+printf '%s\n' "$TOKEN" | lakana login --profile ana --url "$URL" --env dev --token-stdin
 ```
 
 <!-- output: predict-churn#analyst-login -->
 ```text
-Logged in as ana (USER) at http://127.0.0.1:33357; saved profile 'default'
+Logged in as ana (USER) at http://127.0.0.1:44059; saved profile 'ana'
 ```
 
-She reads the customers most likely to leave:
+The login does not switch profiles: a command without `--profile ana` still runs as you. Each of
+Ana's commands below names her profile. She reads the customers most likely to leave:
 
 <!-- source: docs/examples/predict-churn/run.sh#analyst-reads -->
 ```bash
-lakana sql "SELECT customer_id, round(churn_score, 2) AS churn_score FROM gold.churn_scores WHERE act ORDER BY churn_score DESC, customer_id LIMIT 3"
+lakana --profile ana sql "SELECT customer_id, round(churn_score, 2) AS churn_score FROM gold.churn_scores WHERE act ORDER BY churn_score DESC, customer_id LIMIT 3"
 ```
 
 <!-- output: predict-churn#analyst-reads -->
@@ -1077,7 +1086,7 @@ The model is refused:
 
 <!-- source: docs/examples/predict-churn/run.sh#analyst-refused -->
 ```bash
-lakana model show gold.churn_model
+lakana --profile ana model show gold.churn_model
 ```
 
 <!-- output: predict-churn#analyst-refused -->
@@ -1123,8 +1132,9 @@ is, and from the customers they score and the features joined to them. The model
 spine and the two feature tables. Each step names exact versions: with `--output json` the edge
 from the model carries the number of the version that scored, and the edges into the model carry
 the snapshots of the tables that version was trained on, the same snapshots its record lists as
-its inputs. In the web interface, **Models** lists `gold.churn_model`, and its **Versions** tab
-shows version 1 with its metrics.
+its inputs. In the web interface, open **Models**, then `gold.churn_model`, then version 1 on its
+**Versions** tab: the version's lineage there shows the same. Ana's lineage of `gold.churn_scores`
+names none of the tables behind it: lineage shows only what its reader may read.
 
 ## Pause the job
 

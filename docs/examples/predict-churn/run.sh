@@ -11,7 +11,7 @@ set -euo pipefail
 #
 # As in the example train-and-predict, the project gets the checkout's lakana wheel from a folder
 # `wheelhouse`; scikit-learn and skops come from the public index, so the example needs a network
-# connection. Run it with TZ=UTC, as CI's runners are, so that the captured times match the page:
+# connection:
 #   uv build --package lakana --wheel --out-dir DIR && export LAKANA_TEST_WHEELHOUSE=DIR
 : "${LAKANA_TEST_WHEELHOUSE:?set LAKANA_TEST_WHEELHOUSE to a folder that holds the lakana wheel (uv build --package lakana --wheel --out-dir DIR)}"
 cd "$WORK"
@@ -197,7 +197,7 @@ grep -Eq '^Run [0-9a-f-]{36} succeeded$' "$captured"
 
 capture_start
 # docs:start plan-history
-lakana sql "SELECT customer_id, plan_price, valid_from, valid_to FROM gold.customer_plan WHERE customer_id = 'C-0007' ORDER BY valid_from"
+lakana sql "SELECT customer_id, plan_price, strftime(timezone('UTC', valid_from), '%Y-%m-%d') AS valid_from, strftime(timezone('UTC', valid_to), '%Y-%m-%d') AS valid_to FROM gold.customer_plan WHERE customer_id = 'C-0007' ORDER BY valid_from"
 # docs:end plan-history
 capture_end
 # The first version reaches back to the earliest time; the second starts on the day the CRM gave.
@@ -421,26 +421,29 @@ grep -Eq '^Created grant [0-9a-f-]{36} \(READ_TABLE on table gold\.churn_scores 
 TOKEN=$(sed -n 's/^Token: //p' "$captured")
 case "$TOKEN" in lakana_pat_*) ;; *) echo "no token in the output" >&2; exit 1 ;; esac
 
-# What Ana types, on a machine of her own: a configuration folder with no profile yet. The address
-# of the instance is the one the administrator's profile holds.
+# Ana's commands run on this machine, as the page has the reader run them: from a profile of her
+# own, named on each command, beside the administrator's profile `local`, which stays the default.
+# The address of the instance is the one the administrator's profile holds (the page names
+# http://localhost:8765 and `lakana profile list`).
 URL=$(lakana --output json profile list | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["url"])')
-admin_config=$XDG_CONFIG_HOME
-export XDG_CONFIG_HOME="$WORK/ana-config"
-mkdir -p "$XDG_CONFIG_HOME"
 capture_start
 # docs:start analyst-login
-printf '%s\n' "$TOKEN" | lakana login --url "$URL" --env dev --token-stdin
+printf '%s\n' "$TOKEN" | lakana login --profile ana --url "$URL" --env dev --token-stdin
 # docs:end analyst-login
 capture_end
 grep -Fq 'Logged in as ana (USER) at' "$captured"
+grep -Fq "saved profile 'ana'" "$captured"
+# Without --profile a command still runs as the administrator: the login did not switch profiles.
+lakana --output json whoami | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["name"] == "admin", d'
+lakana --profile ana --output json whoami | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["name"] == "ana", d'
 
 capture_start
 # docs:start analyst-reads
-lakana sql "SELECT customer_id, round(churn_score, 2) AS churn_score FROM gold.churn_scores WHERE act ORDER BY churn_score DESC, customer_id LIMIT 3"
+lakana --profile ana sql "SELECT customer_id, round(churn_score, 2) AS churn_score FROM gold.churn_scores WHERE act ORDER BY churn_score DESC, customer_id LIMIT 3"
 # docs:end analyst-reads
 capture_end
 # exit criterion 7: everything goes through the API and grants. Ana reads the scores to act on...
-out=$(sql_json "SELECT count(*) AS n FROM gold.churn_scores WHERE act")
+out=$(lakana --profile ana --output json sql "SELECT count(*) AS n FROM gold.churn_scores WHERE act")
 python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"n": 2000}], sys.argv[1]' "$out"
 
 # ...and nothing else: the model is refused with the same words as a model that does not exist,
@@ -449,7 +452,7 @@ trap - ERR
 set +e
 capture_start
 # docs:start analyst-refused
-lakana model show gold.churn_model
+lakana --profile ana model show gold.churn_model
 # docs:end analyst-refused
 status=$?
 capture_end
@@ -459,7 +462,7 @@ test "$status" -eq 5
 grep -Fxq "Error: 'ana' may not READ_TABLE this." "$captured"
 refused_alike() {
   local status=0 text
-  text=$(lakana "$@" 2>&1) || status=$?
+  text=$(lakana --profile ana "$@" 2>&1) || status=$?
   test "$status" -eq 5 || { echo "lakana $* exited $status, not 5: $text" >&2; return 1; }
   test "$text" = "$(cat "$captured")" || { echo "lakana $* said: $text" >&2; return 1; }
 }
@@ -467,10 +470,28 @@ refused_alike model show gold.nope_model
 refused_alike model version show gold.churn_model
 refused_alike model drift list gold.churn_model
 status=0
-lakana sql "SELECT count(*) AS n FROM gold.churn_training_rows" > "$WORK/refused.txt" 2>&1 || status=$?
+lakana --profile ana sql "SELECT count(*) AS n FROM gold.churn_training_rows" > "$WORK/refused.txt" 2>&1 || status=$?
 test "$status" -ne 0
 grep -Fq "PermissionDenied" "$WORK/refused.txt"
-export XDG_CONFIG_HOME=$admin_config
+# Lineage starts at a table she may read, and still names nothing she may not: neither the model
+# nor its spine and feature tables, nor the silver and gold tables behind them.
+HIDDEN='["gold.churn_model", "gold.churn_spine", "gold.customer_activity", "gold.customer_plan", "gold.dim_customer", "gold.fact_orders", "silver.customers", "silver.orders"]'
+out=$(lakana --profile ana --output json table lineage gold.churn_scores)
+python3 -c '
+import json, sys
+d = json.loads(sys.argv[1])
+names = {n["name"] for n in d["nodes"]}
+assert names == {"gold.churn_scores"}, names
+assert not names & set(json.loads(sys.argv[2])) and d["hidden_nodes"] > 0, d
+' "$out" "$HIDDEN"
+out=$(lakana --profile ana --output json graph lineage gold.churn_scores --direction up)
+python3 -c '
+import json, sys
+d = json.loads(sys.argv[1])
+names = {n["name"] for n in d["nodes"]}
+assert not names & set(json.loads(sys.argv[2])), names
+assert "gold.churn_scores" in names, names
+' "$out" "$HIDDEN"
 # The scheduled runs run as etl-dev, never as the administrator who deployed.
 out=$(lakana --output json runs list --env dev --job score_churn)
 python3 -c '
