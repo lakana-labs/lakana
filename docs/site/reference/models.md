@@ -346,7 +346,11 @@ version, a plain artifact version, and a model you may not read are refused with
 model version; `lakana model version list gold.churn_model --env prod` shows which exist.``
 
 A dry run checks the same. The deploy checks the versions again while it records them, so a
-version deleted in between is caught there and nothing of the deploy is recorded. Two pointers
+version deleted in between is caught there and nothing of the deploy is recorded. A refusal that
+names a model, here and for A/B tests below (also one of `lakana.yaml` itself, such as a pointer
+name or too many pointers under `environments.<env>.models.pointers.<model>`), is shown in the
+failed deploy's error only to the one who deployed and to a reader who may read the model, as a
+line about a table you may not read is; to anyone else it is left out. Two pointers
 on one version (`champion: 5, challenger: 5`, as just after a promotion) are both recorded, and
 the deploy warns.
 
@@ -673,7 +677,8 @@ ran it, and when and by whom a later deploy, rollback or undeploy closed it. Eac
 `MODEL_AB_TEST_CHANGED` audit event ([Audit events](#audit-events)). A test belongs to the
 repository that started it: an undeploy of that repository ends its tests. A change of a model
 you may not read is left out of a deploy's answer, and so is, in a project version, the model's
-test (counted in `hidden_ab_test_models`).
+test (counted in `hidden_ab_test_models`). A refusal of a test, which names its model, is shown
+in a failed deploy's error only to the one who deployed and to the model's readers.
 
 **Rolling back.** `lakana rollback` restores the tests of the commit it rolls back to, as a deploy
 of that commit would, under the same checks. A test that cannot be restored, such as one that

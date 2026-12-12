@@ -44,7 +44,12 @@ from lakana_core.projects.credential_scan import ScanRecord
 from lakana_core.projects.dag import build_graph
 from lakana_core.projects.deploys import DeployService
 from lakana_core.projects.diff import DeployDiff
-from lakana_core.projects.issues import ProjectValidationError
+from lakana_core.projects.issues import (
+    WITHHELD_DEPLOY_MESSAGE,
+    ProjectIssue,
+    ProjectValidationError,
+    stored_error,
+)
 from lakana_core.projects.manifest import ML_MODELS_VERSION, build_manifest
 from lakana_core.projects.project_config import ModelsConfig, ResolvedProjectConfig
 
@@ -849,3 +854,52 @@ def test_a_rollback_by_someone_who_may_not_read_the_model_is_refused_as_for_a_mi
     assert deployment.current_job_version_id == second.job_version_id
     assert _rows(session) == [(3, False), (5, True)]
     assert first.job_version_id != second.job_version_id
+
+
+def _shown(
+    session: Session, principal: PrincipalRef, repo: Repository, issues: list[ProjectIssue]
+) -> tuple[str | None, str | None]:
+    """Fail a deploy run with issues, as the worker stores them, and read its error.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The admin, who deploys.
+    repo
+        The repository.
+    issues
+        The deploy's refusals.
+
+    Returns
+    -------
+    tuple
+        The error a reader with `READ_ENVIRONMENT` only is shown, and the one it is shown once
+        it may read `gold.m` (real grants).
+    """
+    run = _run(session, principal, repo, "f" * 40, DeployKind.DEPLOY)
+    run.status = DeployStatus.FAILED
+    run.error_message, run.error_withheld_json = stored_error(issues)
+    session.commit()
+    service = DeployService(session, GrantAuthorization(session))
+    reader = _read_environment_only(session, principal)
+    hidden = service.get(reader, "dev", run.id).error_message
+    _grant_model(session, principal)
+    return hidden, service.get(reader, "dev", run.id).error_message
+
+
+@pytest.mark.parametrize("trained", [True, False])
+def test_a_pointer_refusal_names_the_model_only_to_its_readers(
+    session: Session, env: None, principal: PrincipalRef, trained: bool
+) -> None:
+    """`POINTER_VERSION_MISSING` and `POINTER_NOT_TRAINED_HERE` carry the model (#1049)."""
+    stored_model_version(session, "dev", _MODEL, 3)
+    assets = [_trains()] if trained else [_python("gold.scores", {"model": _MODEL})]
+    service = DeployService(session, AllowAllAuthorization())
+    issues = service.pointer_issues(principal, "dev", assets, {_MODEL: {"champion": 7}})
+    assert [i.message for i in issues] == [_MISSING if trained else _NOT_TRAINED]
+    assert [(i.targets, i.withheld) for i in issues] == [((_MODEL,), "")]
+    hidden, whole = _shown(session, principal, _repo(session), issues)
+    assert hidden == WITHHELD_DEPLOY_MESSAGE
+    assert whole == f"lakana.yaml: {_MISSING if trained else _NOT_TRAINED}"

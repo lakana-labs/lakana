@@ -1344,3 +1344,29 @@ def test_an_unknown_ab_test_key_is_named() -> None:
         "`champion`; `current` and `latest` are not allowed",
         "environments.prod.models.ab_tests.gold.m.shares: Extra inputs are not permitted",
     ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "environments:\n  prod:\n    models:\n      pointers:\n        gold.m: {Champion: 3}\n",
+        "environments:\n  prod:\n    models:\n      pointers:\n        gold.m: {champion: 0}\n",
+        "environments:\n  prod:\n    models:\n      pointers:\n        gold.m: {"
+        + ", ".join(f"p{n}: 1" for n in range(17))
+        + "}\n",
+        _AB % "{name: Bad Name, split: {challenger: 10%}}",
+    ],
+)
+def test_a_refusal_under_a_models_key_names_it_only_to_its_readers(text: str) -> None:
+    """The model is the issue's target; a reader who may not read it is shown no line (#1049)."""
+    issues = _issues(text)
+    assert issues
+    assert {(i.targets, i.withheld) for i in issues} == {(("gold.m",), "")}
+
+
+def test_a_refusal_of_all_models_names_none() -> None:
+    text = "environments:\n  prod:\n    models:\n      pointers:\n" + "".join(
+        f"        gold.m{n}: {{champion: 1}}\n" for n in range(201)
+    )
+    (issue,) = _issues(text)
+    assert (issue.targets, issue.withheld) == ((), None)

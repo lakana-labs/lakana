@@ -1606,15 +1606,46 @@ def pydantic_issues(
             where = key_line(text, parts)
         # A validator's refusal may carry a stable code (`lakana_core.projects.drift.DriftRefusal`).
         code = getattr(error.get("ctx", {}).get("error"), "code", None)
+        model = _model_of(parts)
         issues.append(
             ProjectIssue(
                 path=path,
                 line=where,
                 message=f"{'.'.join(_loc_part(part) for part in parts)}: {message}",
                 code=code if isinstance(code, str) else None,
+                targets=() if model is None else (model,),
+                withheld=None if model is None else "",
             )
         )
     return issues
+
+
+def _model_of(parts: Sequence[object]) -> str | None:
+    """Name the model a refusal under ``environments.<env>.models.<key>.<model>`` tells of.
+
+    Such a refusal names the model, so it is shown only to a reader of the failed deploy who
+    may read the model, as the deploy's own refusals of pointers and A/B tests are (#1049). The
+    model is looked up in the deploy's environment, the only one the run's readers are asked
+    about.
+
+    Parameters
+    ----------
+    parts
+        The refusal's location.
+
+    Returns
+    -------
+    str or None
+        The model's dotted name under ``pointers`` or ``ab_tests``; `None` elsewhere.
+    """
+    if (
+        len(parts) > 4
+        and parts[0] == "environments"
+        and parts[2] == "models"
+        and parts[3] in ("pointers", "ab_tests")
+    ):
+        return str(parts[4])
+    return None
 
 
 def translation_config_issues(config: ProjectConfig, *, text: str, path: str) -> list[ProjectIssue]:
