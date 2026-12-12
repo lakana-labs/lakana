@@ -399,8 +399,26 @@ MODEL_DRIFT_KIND = "model_drift"
 RESULT_STATES = ("ok", "fired", "no_history", "no_metrics")
 """The states of a model drift result; an open list."""
 
-_WORST_FIRST = ("fired", "no_metrics", "no_history", "ok")
-"""The states of a run's results, the one that most needs a look first."""
+_WORST_FIRST = ("fired", "no_metrics", "no_history", None, "ok")
+"""The states of a run's results, the one that most needs a look first; `None` stands for a
+state this server does not know (from a newer worker), which may need a look more than ``ok``."""
+
+
+def _state_rank(state: str) -> int:
+    """Rank a drift state by how much it needs a look, the most first.
+
+    Parameters
+    ----------
+    state
+        The state; one this server does not know ranks just above ``ok``.
+
+    Returns
+    -------
+    int
+        Its place in `_WORST_FIRST`.
+    """
+    return _WORST_FIRST.index(state if state in _WORST_FIRST else None)
+
 
 PROFILE_STATES = ("ready", "due", "failed", "none")
 """The states of a version's training profile; an open list."""
@@ -765,7 +783,7 @@ def drift_summaries(
         .order_by(MlDriftResult.id)
     ):
         runs.setdefault(version_id, run_id)
-        numbers[version_id] = number
+        numbers.setdefault(version_id, number)
     if not runs:
         return {}
     found: dict[uuid.UUID, tuple[set[str], set[tuple[str, str]], datetime]] = {}
@@ -787,7 +805,7 @@ def drift_summaries(
         found[version_id] = (states, fired, max(at, observed_at))
     return {
         version_id: DriftSummary(
-            state=next((s for s in _WORST_FIRST if s in states), min(states)),
+            state=min(states, key=lambda state: (_state_rank(state), state)),
             fired=len(fired),
             checked_at=at,
             run_id=runs[version_id],
@@ -808,11 +826,11 @@ def _need(summary: DriftSummary) -> tuple[int, float, int]:
     Returns
     -------
     tuple
-        The rank of its state (``fired`` first; a state from a newer server after the known
-        ones), then the newest run, then the highest version.
+        The rank of its state (``fired``, ``no_metrics``, ``no_history``, then a state this
+        server does not know, which may need a look, then ``ok``), then the newest run, then
+        the highest version.
     """
-    rank = _WORST_FIRST.index(summary.state) if summary.state in _WORST_FIRST else len(_WORST_FIRST)
-    return rank, -summary.checked_at.timestamp(), -(summary.version or 0)
+    return _state_rank(summary.state), -summary.checked_at.timestamp(), -(summary.version or 0)
 
 
 def model_drift_summaries(
@@ -833,9 +851,9 @@ def model_drift_summaries(
     -------
     dict
         Per model with at least one scored version among them: the summary of the version
-        whose newest run most needs a look (``fired``, then ``no_metrics``, ``no_history`` and
-        ``ok``; a tie goes to the newer run, then to the higher version). A model none of whose
-        versions was scored is left out.
+        whose newest run most needs a look (``fired``, then ``no_metrics``, ``no_history``, a
+        state this server does not know, and ``ok``; a tie goes to the newer run, then to the
+        higher version). A model none of whose versions was scored is left out.
     """
     pairs = [(artifact_id, number) for artifact_id, wanted in versions.items() for number in wanted]
     if not pairs:

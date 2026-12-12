@@ -126,13 +126,17 @@ def drift_result_from_json(data: object) -> ModelDriftResult:
         raise InvalidResponse(_ODD.format(what="a model drift result")) from None
 
 
-def drift_summary_from_json(data: object) -> ModelDriftSummary | None:
-    """Read a version's `drift` the way an older or newer server may send it.
+def drift_summary_from_json(
+    data: object, what: str = "a model version's drift"
+) -> ModelDriftSummary | None:
+    """Read a version's or a model's `drift` the way an older or newer server may send it.
 
     Parameters
     ----------
     data
-        The decoded `drift` field of a model version.
+        The decoded `drift` field of a model version or a model.
+    what
+        What the field belongs to, for the error message.
 
     Returns
     -------
@@ -156,7 +160,7 @@ def drift_summary_from_json(data: object) -> ModelDriftSummary | None:
             version=_maybe_number(data.get("version")),
         )
     except (AssertionError, KeyError, TypeError, ValueError):
-        raise InvalidResponse(_ODD.format(what="a model version's drift")) from None
+        raise InvalidResponse(_ODD.format(what=what)) from None
 
 
 def model_profile_from_json(data: object) -> ModelProfile:

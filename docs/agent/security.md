@@ -3416,7 +3416,8 @@ its own. What each part reads, and why it reveals nothing the routes do not:
   never summed up. A summary holds a state, a count, a time, the run and the version, never a
   table name; it is what each of those versions' own `drift` already shows the same reader.
   `model_out(withhold_run=is_task_caller(...))` withholds the run's id from a task token, as
-  `model_version_out` does. Its cost is three statements for a page, whatever its size.
+  `model_version_out` does. The drift summaries cost three statements per page, whatever its
+  size; the rest of the list still reads each model on its own (`MlModelService._info`).
   Pins: `test_list_hides_models_the_caller_may_not_read_also_with_q`,
   `test_drift_of_a_deleted_version_is_never_shown`, `test_a_task_token_sees_no_run_id_in_the_list`,
   `test_summaries_cost_the_same_queries_for_one_model_or_a_hundred`.

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from conftest import FakeApi, invoke, make_state
 
 _MODELS = "/api/v1/environments/dev/models"
@@ -125,6 +126,38 @@ def test_cli_model_list_search_and_drift_column(tmp_path: Path) -> None:
     first = json.loads(as_json.stdout)["items"][0]
     assert first["drift"]["version"] == 7
     assert first["trained_at"].startswith("2026-12-10T06:00:00")
+
+
+@pytest.mark.parametrize(
+    ("columns", "left_out"),
+    [
+        (200, None),
+        (120, "defined in"),
+        (100, "defined in, trained"),
+        (82, "defined in, trained, drift"),
+        (72, "defined in, trained, drift, runs_code"),
+    ],
+)
+def test_cli_model_list_drops_the_new_columns_before_the_old_ones(
+    tmp_path: Path, columns: int, left_out: str | None
+) -> None:
+    api = FakeApi()
+    drifting = {
+        **_MODEL,
+        "trained_at": "2026-12-10T06:00:00Z",
+        "drift": {"state": "fired", "fired": 2, "checked_at": "2026-12-11T06:00:00Z", "version": 7},
+    }
+    api.on("GET", _MODELS, json={"items": [drifting], "next_cursor": None})
+    out = invoke(
+        make_state(tmp_path, api), "model", "list", "--env", "dev", env={"COLUMNS": str(columns)}
+    ).stdout
+    hint = [line for line in out.splitlines() if line.startswith("Not shown")]
+    if left_out is None:
+        assert hint == []
+    else:
+        pronoun = "it" if "," not in left_out else "them"
+        assert hint == [f"Not shown: {left_out}. Use --output json to see {pronoun}."]
+    assert "churn_model" in out and "…" not in out
 
 
 def test_model_lists_take_a_limit_up_to_1000(tmp_path: Path) -> None:

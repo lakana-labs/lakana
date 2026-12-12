@@ -601,3 +601,11 @@ def test_sdk_model_has_trained_at_and_drift() -> None:
         body["trained_at"] = odd
         with pytest.raises(InvalidResponse):
             models.get("dev", "models.churn")
+    del body["trained_at"]
+    body["drift"] = {"state": "ok"}
+    with pytest.raises(InvalidResponse) as caught:
+        models.get("dev", "models.churn")
+    assert (
+        str(caught.value)
+        == "The server's answer is not a model's drift as a Lakana server sends it."
+    )

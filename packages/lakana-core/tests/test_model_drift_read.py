@@ -682,8 +682,8 @@ def test_drift_is_the_worst_of_the_pointed_versions(
     _stored(session, champion, minutes=1, run_id=_RUN_1, state="ok")
     _stored(session, challenger, minutes=5, run_id=_RUN_2, state="fired")
     _stored(session, challenger, minutes=5, run_id=_RUN_2, state="ok", column="b")
-    # The current version is not pointed at, so its fired run does not count.
-    _stored(session, newest, minutes=1, run_id=uuid.UUID(int=3), state="no_metrics")
+    # The current version is not pointed at, so its newer fired run does not count.
+    _stored(session, newest, minutes=1, run_id=uuid.UUID(int=3), state="fired")
 
     shown = _listed_drift(_models(session, artifacts), principal)
     assert shown == DriftSummary(
@@ -703,6 +703,45 @@ def test_drift_ties_go_to_the_newest_run(
     shown = _listed_drift(_models(session, artifacts), principal)
     assert shown is not None
     assert (shown.state, shown.version, shown.run_id) == ("no_metrics", 1, _RUN_1)
+
+
+def test_drift_ties_of_one_moment_go_to_the_higher_version(
+    session: Session, artifacts: ArtifactService, principal: PrincipalRef
+) -> None:
+    champion, challenger = versions(session, 1, 2)
+    _point(session, champion, "champion")
+    _point(session, challenger, "challenger")
+    _stored(session, champion, minutes=3, run_id=_RUN_1, state="fired")
+    _stored(session, challenger, minutes=3, run_id=_RUN_2, state="fired")
+
+    shown = _listed_drift(_models(session, artifacts), principal)
+    assert shown is not None
+    assert (shown.state, shown.version, shown.run_id) == ("fired", 2, _RUN_2)
+
+
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [("ok", "from_a_newer_worker"), ("no_history", "no_history"), ("fired", "fired")],
+)
+def test_a_state_this_server_does_not_know_ranks_just_above_ok(
+    session: Session, other: str, expected: str
+) -> None:
+    unknown, known = versions(session, 1, 2)
+    # The known state's run is the newer one, so only the rank decides.
+    _stored(session, unknown, minutes=9, run_id=_RUN_1, state="from_a_newer_worker")
+    _stored(session, known, minutes=1, run_id=_RUN_2, state=other)
+
+    found = model_drift_summaries(session, {unknown.artifact_id: [1, 2]})
+    assert found[unknown.artifact_id].state == expected
+
+
+def test_a_runs_summary_shows_a_state_this_server_does_not_know_over_ok(session: Session) -> None:
+    (version,) = versions(session, 1)
+    _stored(session, version, minutes=1, run_id=_RUN_1, state="ok")
+    _stored(session, version, minutes=1, run_id=_RUN_1, state="from_a_newer_worker", column="b")
+    assert drift_summaries(session, [version.id])[version.id].state == "from_a_newer_worker"
+    _stored(session, version, minutes=1, run_id=_RUN_1, state="no_history", column="c")
+    assert drift_summaries(session, [version.id])[version.id].state == "no_history"
 
 
 def test_drift_without_pointers_is_the_current_versions(

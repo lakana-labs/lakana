@@ -1064,11 +1064,13 @@ can see which model in production needs a look without opening each one:
 | Field | Column | What it says |
 |---|---|---|
 | `trained_at` | `trained` | When the current version was stored; `null` while the model has no live version. |
-| `drift` | `drift` | Of the versions the model's pointers name, the newest scoring run that most needs a look: `fired` before `no_metrics`, `no_history` and `ok`, a tie going to the newer run. With no pointer standing, the current version's newest run. `null` (an empty column) when none of those versions was scored. |
+| `drift` | `drift` | Of the versions the model's pointers name, the newest scoring run that most needs a look: `fired` before `no_metrics`, `no_history`, a state this server does not know and `ok`; a tie goes to the newer run, and between runs judged at the same moment to the higher version. With no pointer standing, the current version's newest run. `null` (an empty column) when none of those versions was scored. |
 
 `drift` has the fields of a version's own `drift` (`state`, `fired`, `checked_at`, `run_id`) and
 `version`, the version that run scored; the column prints them as `fired v7`. A version's own
-`drift` carries `version` too. `state` is an open list: keep a value you do not know. A
+`drift` carries `version` too. `state` is an open list: keep a value you do not know. A state a
+newer worker sends that this server does not know ranks just above `ok`, in a run's own summary
+as among versions, so it is shown rather than hidden behind `ok`. A
 deleted version is never summed up. A task token sees no `run_id`, as everywhere.
 
 `--search TEXT` (`?q=`, `q=` in the SDK) lists only the models whose dotted name

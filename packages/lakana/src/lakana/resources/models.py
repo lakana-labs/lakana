@@ -89,7 +89,7 @@ def model_from_json(data: object) -> ModelInfo:
             defined_by=defined_by_from_json(data.get("defined_by")),
             pointers={str(k): _number(v) for k, v in data.get("pointers", {}).items()},
             trained_at=_maybe_time(data.get("trained_at")),
-            drift=drift_summary_from_json(data.get("drift")),
+            drift=drift_summary_from_json(data.get("drift"), "a model's drift"),
         )
     except (AssertionError, AttributeError, KeyError, TypeError, ValueError):
         raise InvalidResponse(_ODD.format(what="a model")) from None
