@@ -299,14 +299,14 @@
     class: read,
     part: 3,
     done: true,
-    note: "the Health tab shows each drift row with the summary of its profile (PSI, median or most common value) against the usual one; the full profile in the interface is #1052",
+    note: "a drift row's Show profile on the Health tab: the column's full profile and the profiled snapshots",
   }
 "table profile show":
   {
     class: read,
     part: 3,
     done: true,
-    note: "the Health tab shows each drift row with the summary of its profile (PSI, median or most common value) against the usual one; the full profile in the interface is #1052",
+    note: "a drift row's Show profile on the Health tab: the column's full profile and the profiled snapshots",
   }
 "table lineage":
   {
@@ -549,14 +549,14 @@
     class: read,
     part: 3,
     done: true,
-    note: "the Health tab shows each drift row with the summary of its profile (PSI, median or most common value) against the usual one; the full profile in the interface is #1052",
+    note: "a drift row's Show profile on the Health tab: the column's full profile and the profiled snapshots",
   }
 "GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/profiles/{snapshot_id}":
   {
     class: read,
     part: 3,
     done: true,
-    note: "the Health tab shows each drift row with the summary of its profile (PSI, median or most common value) against the usual one; the full profile in the interface is #1052",
+    note: "a drift row's Show profile on the Health tab: the column's full profile and the profiled snapshots",
   }
 "GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/lineage":
   {

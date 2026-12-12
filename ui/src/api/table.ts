@@ -602,6 +602,10 @@ interface HealthBandOut extends Readonly<Record<string, unknown>> {
   readonly share?: number;
   /** Drift: the profile kind of the column. The server may add values: compare, and keep a fallback. */
   readonly kind?: "number" | "date" | "timestamp" | "category" | "other";
+  /** Drift: `previous` or the reference time the profile was judged against. */
+  readonly reference?: string;
+  /** Drift: the snapshot whose profile it was judged against. */
+  readonly reference_snapshot_id?: number | null;
 }
 
 /** One health signal of a table, as the caller may see it. */

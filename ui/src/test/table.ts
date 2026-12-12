@@ -27,6 +27,7 @@ import type {
   HealthSignalPageOut,
   RunLineageOut,
 } from "../api/history";
+import type { ColumnProfileOut, TableProfileOut, TableProfilePageOut } from "../api/profiles";
 import type { FakeRoute } from "./server";
 
 /**
@@ -228,6 +229,121 @@ export function signalResult(overrides: Partial<SignalResult> = {}): SignalResul
     ...overrides,
   };
 }
+
+/**
+ * The drift signal of the fact table's `amount`: it fired on snapshot 4823, judged against the
+ * profile of the snapshot before it, 4822.
+ */
+export const DRIFT_SIGNAL: SignalResult = signalResult({
+  id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b1021",
+  signal: "drift",
+  column: "amount",
+  state: "fired",
+  snapshot_id: 4823,
+  observed: { measure: "psi", psi: 0.3127, null_rate: 0, kind: "number", median: 42.1 },
+  band: {
+    threshold: 0.2,
+    null_rate: 0,
+    kind: "number",
+    median: 18.5,
+    reference: "previous",
+    reference_snapshot_id: 4822,
+  },
+  alert: "gold.sales.fact_sales: drift of amount: median 42.10, usually 18.50",
+});
+
+/** The path of the fact table's profiles on the server. */
+export const PROFILES_PATH = `${TABLE_PATH}/profiles`;
+
+/**
+ * The profile of the fact table's `amount` in one snapshot: a number whose median is `median`.
+ *
+ * @param median - Its median; the other deciles stand 10 apart around it.
+ * @param overrides - The fields that differ.
+ * @returns The column's profile.
+ */
+function amountProfile(
+  median: number,
+  overrides: Partial<ColumnProfileOut> = {},
+): ColumnProfileOut {
+  return {
+    name: "amount",
+    kind: "number",
+    rows: 1200,
+    nulls: 0,
+    counts_only: false,
+    quantiles: Array.from({ length: 101 }, (_, index) => median + index - 50),
+    mean: median,
+    top: null,
+    other: null,
+    distinct: 840,
+    values_hidden: false,
+    ...overrides,
+  };
+}
+
+/**
+ * One profile of the fact table, without its columns, as the list holds it.
+ *
+ * @param snapshot - Its snapshot.
+ * @param overrides - The fields that differ.
+ * @returns The profile.
+ */
+export function listedProfile(
+  snapshot: string | null,
+  overrides: Partial<TableProfileOut> = {},
+): TableProfileOut {
+  return {
+    snapshot_id: snapshot,
+    profiled_at: "2026-11-12T06:06:00Z",
+    rows: 1200,
+    sampled: null,
+    reference: false,
+    columns: null,
+    ...overrides,
+  };
+}
+
+/**
+ * One profile of the fact table with its columns: `amount` and `country`.
+ *
+ * @param snapshot - Its snapshot.
+ * @param median - The median of `amount`.
+ * @param overrides - The fields that differ.
+ * @returns The profile.
+ */
+export function tableProfile(
+  snapshot: string,
+  median: number,
+  overrides: Partial<TableProfileOut> = {},
+): TableProfileOut {
+  return listedProfile(snapshot, {
+    columns: [
+      amountProfile(median),
+      {
+        ...amountProfile(0),
+        name: "country",
+        kind: "category",
+        quantiles: null,
+        mean: null,
+        top: [{ value: "SE", count: 1200 }],
+        other: 0,
+        distinct: 1,
+      },
+    ],
+    ...overrides,
+  });
+}
+
+/** The fact table's profiles, newest first: 4823 (judged), 4822 (its reference) and 4821. */
+export const PROFILE_LIST: TableProfilePageOut = {
+  items: [
+    listedProfile("4823"),
+    listedProfile("4822", { profiled_at: "2026-11-11T06:06:00Z", rows: 1100 }),
+    listedProfile("4821", { profiled_at: "2026-11-10T06:06:00Z", rows: 980, sampled: 500 }),
+  ],
+  next_cursor: null,
+};
 
 /** A healthy table's health: one check that passed and one signal that is within its band. */
 export const HEALTH: TableHealthOut = {

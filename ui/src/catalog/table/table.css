@@ -232,7 +232,8 @@
 }
 
 /* A check's history: four short columns, as wide as How does this join to…. */
-.dialog.check-history-dialog {
+.dialog.check-history-dialog,
+.dialog.profile-dialog {
   width: min(720px, 100%);
 }
 

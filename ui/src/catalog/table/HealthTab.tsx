@@ -17,7 +17,7 @@ import { Link, useLocation } from "react-router";
 import { ApiError, getTableHealth, type TableHealthOut, type TableRef } from "../../api";
 import { personPath } from "../../access/personPath";
 import { useMe } from "../../shell/me";
-import { VisibleText } from "../../shell/VisibleText";
+import { markedName, VisibleText } from "../../shell/VisibleText";
 import { wordFor } from "../../i18n/serverWord";
 import { StatusGlyph } from "../../status/StatusGlyph";
 import { When } from "../cells";
@@ -69,6 +69,12 @@ const CheckHistoryDialog = lazy(() => import("./CheckHistoryDialog"));
 /** The address's key that names the check whose history is open. */
 const CHECK = "check";
 
+/** A column's full profile, loaded when the address first opens one. */
+const ProfileDialog = lazy(() => import("../profile/ProfileDialog"));
+
+/** The address's key that names the column whose profile is open. */
+const PROFILE = "profile";
+
 /**
  * A check's name as the link that opens its history (`?check=<name>`), the other keys of the
  * address kept. A long name breaks between its parts in a narrow cell.
@@ -106,6 +112,62 @@ function CheckFromAddress({ health }: HealthProps): JSX.Element | null {
   return (
     <Suspense fallback={null}>
       <CheckHistoryDialog key={name} table={ref} name={name} onClose={close} />
+    </Suspense>
+  );
+}
+
+/**
+ * The link of a drift signal's row that opens its column's full profile (`?profile=<column>`),
+ * the other keys of the address kept.
+ *
+ * @param props - The column.
+ * @param props.column - The drifting column.
+ * @returns The link.
+ */
+function ProfileLink({ column }: { readonly column: string }): JSX.Element {
+  const { t } = useTranslation();
+  const link = useDialogLink(PROFILE, column);
+  return (
+    <Link
+      {...link}
+      aria-label={t("table.healthTab.signals.showProfileOf", { column: markedName(column) })}
+    >
+      {t("table.healthTab.signals.showProfile")}
+    </Link>
+  );
+}
+
+/**
+ * The full profile of the column the address names (`?profile=<column>`), for a column a drift
+ * signal of the table watches: the profile of the snapshot it judged beside its reference, and
+ * the profiled snapshots. It closes as {@link useAddressDialog} says.
+ *
+ * @param props - The health.
+ * @param props.health - The health the server answered.
+ * @returns The dialog, or nothing.
+ */
+function ProfileFromAddress({ health }: HealthProps): JSX.Element | null {
+  const { ref } = useTableData();
+  const { asked, close } = useAddressDialog(PROFILE);
+  if (asked === null) {
+    return null;
+  }
+  const signal = health.signals.find((each) => each.signal === "drift" && each.column === asked);
+  if (signal === undefined) {
+    return null;
+  }
+  const reference = signal.band?.reference_snapshot_id;
+  // A new column is a new dialog: nothing read for the last one stays.
+  return (
+    <Suspense fallback={null}>
+      <ProfileDialog
+        key={asked}
+        table={ref}
+        column={asked}
+        snapshot={signal.snapshot_id}
+        reference={typeof reference === "number" ? reference : null}
+        onClose={close}
+      />
     </Suspense>
   );
 }
@@ -237,6 +299,11 @@ function SignalRow({ signal }: { readonly signal: Signal }): JSX.Element {
       <td className="one-line">
         <When iso={signal.last_fired_at ?? null} never={t("table.healthTab.signals.neverFired")} />
       </td>
+      <td className="one-line">
+        {signal.signal === "drift" && signal.column !== null && (
+          <ProfileLink column={signal.column} />
+        )}
+      </td>
     </tr>
   );
 }
@@ -285,6 +352,9 @@ function Signals({ health }: HealthProps): JSX.Element {
                       </SortHeader>
                     ),
                   )}
+                  <th scope="col">
+                    <span className="visually-hidden">{t("table.healthTab.signals.profile")}</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -512,6 +582,7 @@ export default function HealthTab(): JSX.Element {
           <Checks health={health} />
           <CheckFromAddress health={health} />
           <Signals health={health} />
+          <ProfileFromAddress health={health} />
           <SignalHistory />
           <Maintenance health={health} />
           <Readers health={health} refused={readersRefused} />

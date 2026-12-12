@@ -7,7 +7,7 @@
 import type { TopValueOut } from "../../api/profiles";
 
 /** A common value with its count and its share of the sampled non-null rows. */
-export interface Share {
+interface Share {
   /** The value as text. */
   readonly value: string;
   /** Its rows in the sample. */

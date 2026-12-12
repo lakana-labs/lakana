@@ -7,13 +7,17 @@ import type { FakeServer } from "../../test/server";
 import {
   CHECKS_PATH,
   checkResult,
+  DRIFT_SIGNAL,
   health,
   HISTORY_CHECK,
   MAINTENANCE,
+  PROFILE_LIST,
+  PROFILES_PATH,
   READERS,
   signalResult,
   table,
   TABLE_PATH,
+  tableProfile,
 } from "../../test/table";
 import { sortBy, sortState } from "../../test/sorting";
 import { firedLines } from "./health";
@@ -393,6 +397,8 @@ describe("HealthTab", () => {
         "900 to 1,100 rows added",
         "Blocks publication",
         "1 day ago",
+        // Only a drift signal has a profile to open.
+        "",
       ],
       [
         "Empty values",
@@ -402,6 +408,7 @@ describe("HealthTab", () => {
         "No usual band yet",
         "Warns",
         "–Never",
+        "",
       ],
     ]);
     const sentence = firedLines(health({ checks: [], signals: [fired] }), i18next.t)[0]?.sentence;
@@ -539,6 +546,70 @@ describe("HealthTab", () => {
         "No usual band yet",
       ],
     ]);
+  });
+
+  it("opens a drift row's column profile with the profiled snapshots", async () => {
+    const { router, server, user } = renderShell(`${TAB}?signals=column`, {
+      routes: {
+        [HEALTH_ROUTE]: {
+          status: 200,
+          body: health({ signals: [signalResult(), DRIFT_SIGNAL] }),
+        },
+        [`GET ${PROFILES_PATH}`]: { status: 200, body: PROFILE_LIST },
+        [`GET ${PROFILES_PATH}/4823`]: { status: 200, body: tableProfile("4823", 42.1) },
+        [`GET ${PROFILES_PATH}/4822`]: { status: 200, body: tableProfile("4822", 18.5) },
+      },
+    });
+    const signals = await section("Signals");
+    // Only a drift row has a profile to show.
+    expect(within(signals).getAllByRole("link", { name: /^Show profile/ })).toHaveLength(1);
+    const link = within(signals).getByRole("link", { name: "Show profile of amount" });
+    expect(link).toHaveTextContent("Show profile");
+    expect(link).toHaveAttribute("href", `${TAB}?signals=column&profile=amount`);
+
+    await user.click(link);
+
+    const dialog = await screen.findByRole("dialog", { name: "Profile of amount" });
+    expect(
+      await within(dialog).findByRole("heading", { level: 3, name: "Profiled snapshots" }),
+    ).toBeVisible();
+    await within(dialog).findByRole("heading", { level: 3, name: "Reference: snapshot 4822" });
+    expect(new URLSearchParams(router.state.location.search).get("profile")).toBe("amount");
+    expect(
+      server.sent.filter((request) => request.path.startsWith(PROFILES_PATH)).map((r) => r.path),
+    ).toEqual([`${PROFILES_PATH}?limit=50`, `${PROFILES_PATH}/4823`, `${PROFILES_PATH}/4822`]);
+
+    await user.click(within(dialog).getByRole("button", { name: "Close dialog" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(router.state.location.search).toBe("?signals=column");
+    await waitFor(() => {
+      expect(link).toHaveFocus();
+    });
+  });
+
+  it("opens no profile for a column without a drift signal", async () => {
+    const { server } = renderShell(`${TAB}?profile=customer_email`, {
+      routes: {
+        [HEALTH_ROUTE]: {
+          status: 200,
+          body: health({
+            signals: [
+              signalResult({ signal: "null_rate", column: "customer_email" }),
+              // A drift signal names its column; one without has no profile to show.
+              signalResult({ id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b1031", signal: "drift" }),
+              DRIFT_SIGNAL,
+            ],
+          }),
+        },
+      },
+    });
+
+    const signals = await section("Signals");
+    expect(within(signals).getAllByRole("link", { name: /^Show profile/ })).toHaveLength(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(server.sent.filter((request) => request.path.startsWith(PROFILES_PATH))).toEqual([]);
   });
 
   it("says when a signal's values are hidden for you", async () => {

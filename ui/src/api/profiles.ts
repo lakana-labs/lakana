@@ -23,7 +23,7 @@ export interface TopValueOut {
  * The kind of a profiled column. The server may add values: compare, and keep a fallback.
  * Dates are days since 1970-01-01 and timestamps microseconds UTC.
  */
-export type ProfileKind = "number" | "date" | "timestamp" | "category" | "other";
+type ProfileKind = "number" | "date" | "timestamp" | "category" | "other";
 
 /** One column of a profile, as the caller may see it. */
 export interface ColumnProfileOut {

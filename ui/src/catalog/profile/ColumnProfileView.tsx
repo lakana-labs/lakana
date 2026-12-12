@@ -17,7 +17,7 @@ import { useTranslation } from "react-i18next";
 
 import type { ColumnProfileOut, TopValueOut } from "../../api/profiles";
 import { VisibleText } from "../../shell/VisibleText";
-import { wordOr } from "../table/healthWords";
+import { wordFor } from "../../i18n/serverWord";
 import { deciles, profileValue, shares } from "./profile";
 import "./profileStrings";
 
@@ -144,22 +144,19 @@ export function ColumnProfileView({ column, sampled }: ColumnProfileViewProps): 
   const values = known && !hidden && !column.counts_only;
   const fact = (term: string, answer: ReactNode): JSX.Element => (
     <>
-      <dt>{t(`${P}.${term}`)}</dt>
+      <dt>{term}</dt>
       <dd>{answer}</dd>
     </>
   );
   return (
     <div className="column-profile">
       <dl className="fact-list">
-        {fact(
-          "kind",
-          wordOr(KINDS, column.kind, (kind) => t(`${P}.kinds.${kind}`)),
-        )}
-        {fact("rows", new Intl.NumberFormat(i18n.language).format(column.rows))}
+        {fact(t(`${P}.kind`), wordFor(t, `${P}.kinds.${column.kind}`, column.kind))}
+        {fact(t(`${P}.rows`), new Intl.NumberFormat(i18n.language).format(column.rows))}
         {!hidden &&
           column.nulls !== null &&
           fact(
-            "nulls",
+            t(`${P}.nulls`),
             t(`${P}.nullsShare`, {
               nulls: column.nulls,
               share: column.rows === 0 ? 0 : (column.nulls / column.rows) * 100,
@@ -167,10 +164,10 @@ export function ColumnProfileView({ column, sampled }: ColumnProfileViewProps): 
           )}
         {values &&
           column.distinct !== null &&
-          fact("distinct", t(`${P}.about`, { count: column.distinct }))}
+          fact(t(`${P}.distinct`), t(`${P}.about`, { count: column.distinct }))}
         {values &&
           column.mean !== null &&
-          fact("mean", profileValue(column.kind, column.mean, i18n.language))}
+          fact(t(`${P}.mean`), profileValue(column.kind, column.mean, i18n.language))}
       </dl>
       {hidden && <p>{t(`${P}.valuesHidden`)}</p>}
       {!hidden && column.counts_only && <p>{t(`${P}.countsOnly`)}</p>}

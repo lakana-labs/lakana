@@ -24,5 +24,28 @@
   "count": "Rows",
   "share": "Share",
   "shareValue": "{{share, number(minimumFractionDigits: 1; maximumFractionDigits: 1)}} %",
-  "other": "Other"
+  "other": "Other",
+  "dialog": {
+    "title": "Profile of {{column}}",
+    "reading": "Reading the profiles…",
+    "readingProfile": "Reading the profile…",
+    "none": "The table has no profile yet.",
+    "snapshot": "Snapshot {{id}}",
+    "reference": "Reference: snapshot {{id}}",
+    "profiledAt": "Profiled {{when}}.",
+    "gone": "This profile is gone: the retention removed it. Pick another snapshot below.",
+    "noColumn": "This snapshot's profile holds no column {{column}}.",
+    "snapshots": "Profiled snapshots",
+    "snapshotsRegion": "The profiled snapshots",
+    "snapshotHead": "Snapshot",
+    "profiledHead": "Profiled",
+    "rowsHead": "Rows",
+    "markHead": "Mark",
+    "noSnapshot": "No snapshot",
+    "unreadable": "Unreadable",
+    "shown": "Shown",
+    "referenceMark": "Reference",
+    "showMore": "Show more",
+    "close": "Close"
+  }
 }

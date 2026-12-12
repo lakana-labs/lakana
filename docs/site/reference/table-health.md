@@ -626,6 +626,30 @@ list, or `all`), `reference`, `threshold` and `every` in seconds; `null` for a t
 opt in. The Health tab of the web interface shows each `drift` row with its PSI and median (or most
 common value), against the threshold and the usual value.
 
+### In the web interface
+
+Each `drift` row of a table's Health tab has **Show profile**. It opens the column's full profile in
+a dialog, with its own address (`…/health?profile=amount`), so a link to it opens it too:
+
+- the profile of the snapshot the signal judged, and under it the profile it was judged against
+  (**Reference: snapshot 4820**), each with when it was profiled;
+- for each profile, the column's kind, rows and empty rows (with their share), and the approximate
+  number of distinct values; a number, date or timestamp adds its mean and its deciles (p0, p10 …
+  p100 of the 101 percentiles), and a category its most common values with their rows and shares,
+  and the rest as **Other**. Dates and timestamps are written as dates, a timestamp in your own time
+  zone. The line "Values from a sample of 1,000,000 rows" says when the values come from a sample;
+- **Profiled snapshots**: every profiled snapshot, newest first, 50 at a time with **Show more**,
+  with when it was profiled and its rows. The one shown is marked **Shown**, and the reference
+  **Reference** (the profile the signal was judged against, or the one `reference:` names).
+  Pick a snapshot to see its own profile; the reference stands beside the judged snapshot only.
+
+The dialog shows what the two routes above answer and nothing more. A column a policy restricted
+when it was profiled shows its counts and "A policy restricted this column when it was profiled". A
+column a mask or a row filter hides from you shows its rows and "Hidden by a column mask or row
+filter", and no other value. A kind the interface does not know shows its counts and the kind as
+sent. A profile the retention removed says so ("This profile is gone: the retention removed it"),
+and the list offers the others. The figures are numbers in tables; there are no charts.
+
 ## How long signals are kept
 
 | Setting | Default | Meaning |
