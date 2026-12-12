@@ -597,6 +597,7 @@ def test_sdk_model_has_trained_at_and_drift() -> None:
     del body["trained_at"], body["drift"]
     older = models.get("dev", "models.churn")
     assert (older.trained_at, older.drift) == (None, None)
-    body["trained_at"] = "yesterday"
-    with pytest.raises(InvalidResponse):
-        models.get("dev", "models.churn")
+    for odd in ("yesterday", 1_765_000_000):
+        body["trained_at"] = odd
+        with pytest.raises(InvalidResponse):
+            models.get("dev", "models.churn")
