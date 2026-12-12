@@ -85,7 +85,8 @@ exception's text, prefixed with its class name when the repository's own code ra
 when the SDK's `Conflict` was raised by the upload call itself, so an exception
 the user's function raises (even one named `Conflict`) never reads as one;
 `permission_denied` is true only when the server refused the run's principal the harness's own
-read of an input (phase ``inputs``: a table, a training set or an artifact version);
+read of an input (phase ``inputs``: a table, a training set or an artifact version) or its
+write of the result (phase ``upload``);
 `error_type` is the exception's class name, for display only. A failed record also has
 ``"failure_connection": str`` when the exception is an error of `lakana.ingest` that names its
 connection (`IngestError.connection`); the worker keeps it only for a connection the asset
@@ -4833,7 +4834,7 @@ def _safe(read: Callable[[], str], default: str) -> str:
 
 
 def _refused_read(phase: str, cause: BaseException) -> bool:
-    """Say whether the failure is the server refusing the run's principal the read of an input.
+    """Say whether the failure is the server refusing the run's principal the harness's own access.
 
     Parameters
     ----------
@@ -4847,9 +4848,12 @@ def _refused_read(phase: str, cause: BaseException) -> bool:
     bool
         `True` for a read of an input (a table, a training set or an artifact version) that the
         query or artifact API refused (`PermissionDenied`, or a query that failed with the cause
-        ``permission_denied``); `False` for anything else, also a refusal the function's own
-        code or the upload met.
+        ``permission_denied``), and for the write of the result that the API refused
+        (`PermissionDenied` in phase ``upload``); `False` for anything else, also a refusal the
+        function's own code met.
     """
+    if phase == "upload":
+        return isinstance(cause, PermissionDenied)
     if phase != "inputs" or not isinstance(cause, InputError):
         return False
     origin = cause.__cause__

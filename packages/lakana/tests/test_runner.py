@@ -1476,18 +1476,35 @@ def test_an_input_read_that_was_not_refused_is_no_permission_failure(
     assert "READ_TABLE" not in str(record["message"])
 
 
-def test_a_refusal_the_function_or_the_upload_meets_is_no_refused_read(world: _World) -> None:
-    """Only the harness's own read of an input counts; a write or the user's own call does not."""
+def test_a_refusal_the_functions_own_call_meets_is_no_permission_failure(world: _World) -> None:
+    """Only the harness's own read or write counts; the user's own call does not."""
     record = _failing(
         world,
         "from lakana.errors import PermissionDenied\n"
         "raise PermissionDenied('own call', status=403)",
     )
     assert (record["phase"], record["permission_denied"]) == ("function", False)
+
+
+def test_a_refused_upload_is_a_permission_failure(world: _World) -> None:
+    """#956: the run's principal may not write the table; another upload failure is not one."""
     world.client.queries.results[_SELECT] = _WEATHER
     world.client.tables.outcome = PermissionDenied("may not write gold.scores", status=403)
     record = _failing(world, "return obs")
+    assert (record["phase"], record["permission_denied"]) == ("upload", True)
+    assert record["retryable"] is False
+    world.client.tables.outcome = NotFound("no environment dev", status=404)
+    record = _failing(world, "return obs")
     assert (record["phase"], record["permission_denied"]) == ("upload", False)
+
+
+def test_a_refused_artifact_upload_is_a_permission_failure(world: _World) -> None:
+    """#956: an artifact's write is the harness's own too."""
+    world.client.queries.results[_SELECT] = _WEATHER
+    refused = PermissionDenied("may not write models.churn", status=403)
+    assert world.run(**_artifact_world(world, _PRODUCER, refused)) == 1
+    record = world.record()
+    assert (record["phase"], record["permission_denied"]) == ("upload", True)
 
 
 def test_a_query_lost_with_its_worker_is_retried_by_a_python_task(world: _World) -> None:
