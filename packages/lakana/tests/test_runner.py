@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import datetime
 import errno
 import io
@@ -15,6 +16,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 from collections.abc import Callable, Mapping
@@ -7800,6 +7802,85 @@ def test_a_full_arm_cache_is_forgotten_without_changing_the_sizes(
         {"arm": "challenger", "entities": 0, "rows": 0},
         {"arm": "champion", "entities": champion, "rows": 2 * champion},
     ]
+
+
+_SPLIT = runner.SplitRead(
+    "retention_jan", "gold.churn_model", {"challenger": 5000}, ("customer_id",), "champion"
+)
+
+
+def test_distinct_entities_spill_to_disk_and_stay_exact(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Past the keys held in memory, the acted keys go to files; the count stays exact (#1060)."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 3)
+    exact = runner._AbTally(_SPLIT)  # every key in memory
+    with runner._AbTally(_SPLIT, tmp_path) as tally:
+        for start in (0, 5, 0, 10, 5):  # every key comes twice or more, in other batches
+            frame = pa.table({"customer_id": pa.array(range(start, start + 10), pa.int64())})
+            for counted in (tally, exact):
+                counted.arms(frame, "champion")
+                counted.arms(frame, "challenger")
+            assert all(len(keys) <= 3 for keys in tally._held.values())
+        (spilled,) = tmp_path.iterdir()  # one private directory of the task's own
+        assert spilled.name.startswith("ab-keys-")
+        assert (spilled.stat().st_mode & 0o777) == 0o700
+        assert any(spilled.iterdir())
+        assert tally.record() == exact.record()
+        arms = cast("list[dict[str, int]]", tally.record()["arms"])
+        assert sum(arm["entities"] for arm in arms) == 20
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_keys_of_every_type_count_apart(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A key read back from disk is the key that went in: 1 and "1" are two entities."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 1)
+    split = dataclasses.replace(_SPLIT, key=("a", "b"), arms={"challenger": 1})
+    frame = pa.table(
+        {
+            "a": pa.array(["1", "1", "x\ny", "x\ny", "é"]),
+            "b": pa.array([1, 1, 2, 2, 3], pa.int64()),
+        }
+    )
+    other = pa.table({"a": pa.array(["1"]), "b": pa.array([2], pa.int64())})
+    with runner._AbTally(split, tmp_path) as tally:
+        tally.arms(frame, "champion")
+        tally.arms(other, "champion")
+        arms = cast("list[dict[str, object]]", tally.record()["arms"])
+        assert arms[1] == {"arm": "champion", "entities": 4, "rows": 6}
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_split_run_leaves_no_key_files(
+    world: _World, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """Whether the run succeeds or fails, its key files are gone when it ends (#1060)."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 1)
+    body = "for frame in rows:\n    yield frame.select('customer_id')"
+    if fails:
+        body += "\nif model.pointer == 'challenger':\n    raise RuntimeError('late')"
+    overrides = _split_world(world, body, yields=True, batched=1000)
+    world.client.queries.results[_SCORE_SQL] = [_SCORE_ROWS, _SCORE_ROWS]
+    world.client.queries.results[_CHALLENGER_SQL] = [_CHALLENGER_ROWS]
+    made: list[Path] = []
+    real = tempfile.mkdtemp
+
+    def mkdtemp(prefix: str, dir: Path) -> str:
+        path = real(prefix=prefix, dir=dir)
+        made.append(Path(path))
+        return path
+
+    monkeypatch.setattr(runner.tempfile, "mkdtemp", mkdtemp)
+    assert world.run(**overrides) == (1 if fails else 0), world.record()
+    spilled = [path for path in made if path.name.startswith("ab-keys-")]
+    assert len(spilled) == 1
+    assert spilled[0].parent == world.result_path.parent
+    assert not spilled[0].exists()
+    if not fails:
+        assert world.record()["ab_sizes"]["arms"] == [
+            {"arm": "challenger", "entities": 1, "rows": 1},
+            {"arm": "champion", "entities": 1, "rows": 2},
+        ]
 
 
 # --- Version 7: an outcome set ---------------------------------------------------------------

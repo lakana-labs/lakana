@@ -108,6 +108,7 @@ import json
 import math
 import os
 import re
+import shutil
 import signal
 import stat
 import sys
@@ -115,6 +116,7 @@ import tempfile
 import traceback
 import types
 import unicodedata
+import zlib
 from collections.abc import Callable, Collection, Generator, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -3586,6 +3588,10 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
             with _Phase("inputs"):
                 values[parameter] = _read_outcome_set(client, description, parameter, decimals, log)
         tally = _tally(description)
+        if tally is not None:
+            # Its key files go when the run ends, whatever ends it; the worker removes the
+            # task's directory after a cancel or a kill too.
+            stack.enter_context(tally)
         if description.predictions is not None:
             calls = _calls(description, description.predictions)
             loaded: dict[int, Model] = {}
@@ -3699,25 +3705,143 @@ _ARM_CACHE = 100_000
 run's memory does not grow with the arms of every key it has seen."""
 
 
+_KEYS_IN_MEMORY = 1_000_000
+"""How many distinct acted keys `_AbTally` holds in memory, every arm together, before it writes
+them to its files: past it, a split run's memory does not grow with the table (#1060)."""
+
+_KEY_PARTS = 64
+"""How many files each arm's keys are spread over by their hash; the count reads one at a time,
+so it holds about a 64th of an arm's keys at once."""
+
+
 class _AbTally:
     """Assign rows to the arms of a split's test, and count the acted-on rows of each arm.
 
     A key's arm is remembered while the cache holds fewer than `_ARM_CACHE` keys, so the calls
-    and horizons of one batch hash it once. The distinct keys acted on in each arm are kept for
-    the whole run: the sizes count each entity once, whatever batch it comes in.
+    and horizons of one batch hash it once. The distinct keys acted on in each arm are counted
+    exactly, each entity once, whatever batch it comes in: up to `_KEYS_IN_MEMORY` of them are
+    held in memory, and past that, with a directory, they are written to files in a private
+    directory of its own under it, `_KEY_PARTS` per arm by the key's hash, which the count
+    reads one at a time. As a context manager it removes those files when it ends.
 
     Parameters
     ----------
     split
         The test.
+    directory
+        Where to make the directory of key files: the task's own directory. `None` holds every
+        key in memory.
     """
 
-    def __init__(self, split: SplitRead) -> None:
+    def __init__(self, split: SplitRead, directory: Path | None = None) -> None:
         self.split = split
         self._arm: dict[tuple[object, ...], str] = {}
         arms = sorted({*split.arms, split.default})
-        self._entities: dict[str, set[tuple[object, ...]]] = {arm: set() for arm in arms}
+        self._held: dict[str, set[tuple[object, ...]]] = {arm: set() for arm in arms}
+        self._holding = 0
         self._rows: dict[str, int] = dict.fromkeys(arms, 0)
+        self._directory = directory
+        self._files: Path | None = None
+        self._written: set[str] = set()
+
+    def __enter__(self) -> _AbTally:
+        """Start the run's count.
+
+        Returns
+        -------
+        _AbTally
+            Itself.
+        """
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        """Remove the key files, whatever ended the run (`close`).
+
+        Parameters
+        ----------
+        *exc
+            The exception, if any; not suppressed.
+        """
+        self.close()
+
+    def close(self) -> None:
+        """Remove the directory of key files, if one was made."""
+        if self._files is not None:
+            shutil.rmtree(self._files, ignore_errors=True)
+            self._files = None
+            self._written.clear()
+
+    def _part(self, files: Path, arm: str, part: int) -> Path:
+        """Name one file of an arm's keys.
+
+        Parameters
+        ----------
+        files
+            The directory of key files.
+        arm
+            The arm.
+        part
+            The file's number, below `_KEY_PARTS`.
+
+        Returns
+        -------
+        Path
+            The file.
+        """
+        return files / f"{sorted(self._held).index(arm)}-{part}"
+
+    def _write(self) -> Path:
+        """Move the keys held in memory to the files, made private on first use.
+
+        Returns
+        -------
+        Path
+            The directory of key files.
+        """
+        files = self._files
+        if files is None:
+            # Mode 0700, in the task's own directory; `None` (no directory) writes to TMPDIR,
+            # the task's too, which only a caller outside a run reaches.
+            files = self._files = Path(tempfile.mkdtemp(prefix="ab-keys-", dir=self._directory))
+        for arm, keys in self._held.items():
+            if not keys:
+                continue
+            parts: dict[int, list[bytes]] = {}
+            for key in keys:
+                # The repr of an integer, a text, a date or a UUID tuple is one line that tells
+                # them apart (1 and "1" too), and Python reads back no other way.
+                line = repr(key).encode("utf-8") + b"\n"
+                parts.setdefault(zlib.crc32(line) % _KEY_PARTS, []).append(line)
+            for part, lines in parts.items():
+                with self._part(files, arm, part).open("ab") as file:
+                    file.writelines(lines)
+            self._written.add(arm)
+            keys.clear()
+        self._holding = 0
+        return files
+
+    def _entities(self, arm: str) -> int:
+        """Count the distinct keys acted on in one arm.
+
+        Parameters
+        ----------
+        arm
+            The arm.
+
+        Returns
+        -------
+        int
+            How many, from memory, or from its files one at a time once it has any.
+        """
+        if arm not in self._written:
+            return len(self._held[arm])
+        files = self._write()
+        count = 0
+        for part in range(_KEY_PARTS):
+            path = self._part(files, arm, part)
+            if path.exists():
+                count += len(set(path.read_bytes().split(b"\n"))) - 1  # the empty last line
+        return count
 
     def arms(self, arrow: pa.Table, pointer: str) -> list[str]:
         """Assign each row of one call to its arm, and count the rows it acts on.
@@ -3767,8 +3891,13 @@ class _AbTally:
                 arm = self._arm[key] = _ab.arm_of(bucket, self.split.arms, self.split.default)
             found.append(arm)
             if arm == pointer:
-                self._entities[arm].add(key)
+                held = self._held[arm]
+                before = len(held)
+                held.add(key)
+                self._holding += len(held) - before
                 self._rows[arm] += 1
+                if self._directory is not None and self._holding > _KEYS_IN_MEMORY:
+                    self._write()
         return found
 
     def record(self) -> dict[str, object]:
@@ -3783,7 +3912,7 @@ class _AbTally:
         return {
             "test": self.split.test,
             "arms": [
-                {"arm": arm, "entities": len(self._entities[arm]), "rows": self._rows[arm]}
+                {"arm": arm, "entities": self._entities(arm), "rows": self._rows[arm]}
                 for arm in self._rows
             ],
         }
@@ -3800,11 +3929,12 @@ def _tally(description: TaskDescription) -> _AbTally | None:
     Returns
     -------
     _AbTally or None
-        For the model input the rows come from, when it splits by a test; `None` otherwise.
+        For the model input the rows come from, when it splits by a test, writing its keys
+        past `_KEYS_IN_MEMORY` under the task's own directory (`work_dir`); `None` otherwise.
     """
     predictions = description.predictions
     split = None if predictions is None else description.split.get(predictions.model)
-    return None if split is None else _AbTally(split)
+    return None if split is None else _AbTally(split, Path(description.work_dir))
 
 
 def _sized(record: dict[str, object], tally: _AbTally | None) -> dict[str, object]:
