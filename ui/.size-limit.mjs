@@ -137,12 +137,19 @@ const NAMED_LIMITS = [
   // version's page and a test's page, with their strings.
   // #13 slice 7 PR D: 9.38 kB measured (2026-12-12), within it: a version's page moved to a chunk
   // of its own (VersionPage-), and only the loader and the tabs' names stay here.
-  { name: "Models", prefix: "ModelsScreen-", limit: "9.58 kB" },
+  // Raised to the measured 10.23 kB (2026-12-12, #13 slice 7 PR E) + 10 %: picking versions on
+  // the Versions tab (the boxes, the picks kept in the address, the Compare button), the Compare
+  // route's loader and the link from a test's page; the Compare page loads on its own.
+  { name: "Models", prefix: "ModelsScreen-", limit: "11.25 kB" },
   // Measured 4.55 kB (2026-12-12, #13 slice 7 PR D) + 10 %: a model version's page, loaded when
   // one is first opened: its tabs, its Overview (facts, metrics, params, the files as the
   // Catalog lists them) and the strings of every tab; Training data, Lineage and Drift load on
   // their own when opened (on the shared limit).
   { name: "a model version's page", prefix: "VersionPage-", limit: "5.01 kB" },
+  // Measured 5.05 kB (2026-12-12, #13 slice 7 PR E) + 10 %: a model's Compare page, loaded when
+  // it is first opened: the versions side by side on metrics and params, the comparison tables
+  // on outcomes with their rows read through the Catalog's preview, and the page's strings.
+  { name: "a model's Compare page", prefix: "ComparePage-", limit: "5.56 kB" },
   // Measured 4.71 kB (2026-11-17) + 10 %: Add a connection, loaded on demand by its route: the
   // environment and the nine kinds, the name checked on blur, each kind's fields (http's after
   // its auth, the CA certificate read from a file), the secret as password fields or an existing
