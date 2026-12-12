@@ -533,7 +533,8 @@ def _asset_gone(session: Session, row: DriftProfile) -> bool:
     """Say whether a scoring marker's asset was dropped since the marker was queued (#1057).
 
     Its results would be filed under the dropped row, which their foreign key refuses, so the
-    marker could never finish; it is finished with no result instead, and the log says so.
+    marker could never finish; it is finished with no result instead, and the log says so. A
+    row still there is locked against deletion (``FOR KEY SHARE``) until the caller commits.
 
     Parameters
     ----------
@@ -550,7 +551,13 @@ def _asset_gone(session: Session, row: DriftProfile) -> bool:
     if row.subject != SCORING:
         return False
     asset, _ = filed_under(row)
-    if asset is not None and session.get(Table, asset) is not None:
+    # A key-share lock (on Postgres) holds the row until the caller commits, so a drop cannot
+    # land between this check and the insert of the results that name it.
+    if (
+        asset is not None
+        and session.get(Table, asset, with_for_update={"key_share": True}, populate_existing=True)
+        is not None
+    ):
         return False
     logger.warning(
         "The scoring asset of drift profile %s no longer exists; it is not judged.", row.id

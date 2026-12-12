@@ -987,7 +987,7 @@ def test_a_scoring_asset_that_is_gone_is_not_judged(
     ]
 
 
-@pytest.mark.parametrize("last", [False, True])
+@pytest.mark.parametrize("last", [False, True], ids=["worker", "sweep"])
 def test_a_scoring_asset_dropped_before_its_profile_is_not_judged(
     world: World, caplog: pytest.LogCaptureFixture, last: bool
 ) -> None:
