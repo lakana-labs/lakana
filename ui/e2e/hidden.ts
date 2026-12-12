@@ -268,7 +268,9 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["last_read_at","principal","read_count"]': "ReaderOut",
   '["memory_limit_bytes","memory_used_bytes","slots_busy","slots_total","workers"]':
     "StatusDetailOut",
-  '["name","type"]': "ResultColumnOut",
+  // A preview's result column: a model's feature has the same two fields and no other, so it is
+  // the closer fit. Neither type holds a code, so each value carries the override either way.
+  '["name","type"]': "ModelFeatureOut",
   // A group (GroupOut) and an owner without its kind: the name is free text in both.
   '["name"]': "GroupOut",
   '["nulls","rate","values"]': "HealthObservedOut",
@@ -353,6 +355,31 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["capped","count","kind","results","searched"]': "SearchKindOut",
   '["column","column_type","job","kind","language","matched","model_kind","name","namespace","principal","principal_type","repository","run_id","snippet","started_at","status","table","table_kind","term","translated"]':
     "SearchHitOut",
+  // The Models area (#13, M8 slice 7): a model, its versions and pointers, a pointer's moves, an
+  // A/B test with its sizes, changes and runs, and the open maps of a model (its pointers, a
+  // test's arms, a version's params and metrics), which no type has.
+  '["current_version","defined_by","drift","latest_format","name","namespace","pointers","runs_code_versions","trained_at","uuid","versions"]':
+    "ModelOut",
+  '["checked_at","fired","run_id","state","version"]': "ModelDriftSummaryOut",
+  '["commit_sha","created_at","created_by","deleted_at","deleted_by","drift","features","file_count","format","inputs","is_directory","library","library_version","manifest_sha256","metrics","model_class","params","pointers","project_version_id","restricted","run_id","runs_code","size_bytes","task_run_id","tracked","training_sets","version"]':
+    "ModelVersionOut",
+  '["commit_sha","deployed_by","pointer","project_version_id","set_at","version"]':
+    "ModelPointerOut",
+  '["at","change","commit_sha","deployed_by","from","pointer","project_version_id","to"]':
+    "ModelPointerMoveOut",
+  '["arms","ended_at","hidden_tables","name","sizes","started_at","started_by","started_commit","status"]':
+    "AbTestOut",
+  '["arms","recorded_at","run_id"]': "AbTestSizesOut",
+  '["arm","entities","rows","table"]': "AbTestArmSizeOut",
+  '["after","at","before","change","commit_sha","deployed_by","moved_share"]':
+    "AbTestHistoryEntryOut",
+  '["arm","entities","recorded_at","rows","run_id","table"]': "AbTestRunOut",
+  // A page of a test's runs: its items are read on their own (AbTestRunOut).
+  '["hidden_tables","items","next_cursor"]': "WirePage",
+  '["challenger","champion"]': "-",
+  '["challenger"]': "-",
+  '["learning_rate","n_estimators"]': "-",
+  '["auc","log_loss","precision","recall"]': "-",
 };
 
 /**

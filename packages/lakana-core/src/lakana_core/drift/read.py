@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 from lakana_core.drift.profile import ColumnProfile, Profile, parse_profile
 from lakana_core.drift.queue import DONE, DUE, FAILED, TABLE, TRAINING
 from lakana_core.errors import NotFoundError, ValidationError
-from lakana_core.models import DriftProfile, MlDriftResult
+from lakana_core.models import ArtifactVersion, DriftProfile, MlDriftResult, MlModelVersion
 from lakana_core.pagination import BAD_CURSOR, Page, decode_tuple_cursor, encode_tuple_cursor
 from lakana_core.projects.drift import entry_drift, stored_drift
 
@@ -399,8 +399,26 @@ MODEL_DRIFT_KIND = "model_drift"
 RESULT_STATES = ("ok", "fired", "no_history", "no_metrics")
 """The states of a model drift result; an open list."""
 
-_WORST_FIRST = ("fired", "no_metrics", "no_history", "ok")
-"""The states of a run's results, the one that most needs a look first."""
+_WORST_FIRST = ("fired", "no_metrics", "no_history", None, "ok")
+"""The states of a run's results, the one that most needs a look first; `None` stands for a
+state this server does not know (from a newer worker), which may need a look more than ``ok``."""
+
+
+def _state_rank(state: str) -> int:
+    """Rank a drift state by how much it needs a look, the most first.
+
+    Parameters
+    ----------
+    state
+        The state; one this server does not know ranks just above ``ok``.
+
+    Returns
+    -------
+    int
+        Its place in `_WORST_FIRST`.
+    """
+    return _WORST_FIRST.index(state if state in _WORST_FIRST else None)
+
 
 PROFILE_STATES = ("ready", "due", "failed", "none")
 """The states of a version's training profile; an open list."""
@@ -512,12 +530,15 @@ class DriftSummary:
         When its newest result was judged.
     run_id
         The run.
+    version
+        The model version the run scored.
     """
 
     state: str
     fired: int
     checked_at: datetime
     run_id: uuid.UUID
+    version: int | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -749,8 +770,9 @@ def drift_summaries(
         .subquery()
     )
     runs: dict[uuid.UUID, uuid.UUID] = {}
-    for version_id, run_id in session.execute(
-        select(MlDriftResult.model_version_id, MlDriftResult.run_id)
+    numbers: dict[uuid.UUID, int] = {}
+    for version_id, run_id, number in session.execute(
+        select(MlDriftResult.model_version_id, MlDriftResult.run_id, MlDriftResult.version)
         .join(
             newest,
             and_(
@@ -761,6 +783,7 @@ def drift_summaries(
         .order_by(MlDriftResult.id)
     ):
         runs.setdefault(version_id, run_id)
+        numbers.setdefault(version_id, number)
     if not runs:
         return {}
     found: dict[uuid.UUID, tuple[set[str], set[tuple[str, str]], datetime]] = {}
@@ -782,13 +805,77 @@ def drift_summaries(
         found[version_id] = (states, fired, max(at, observed_at))
     return {
         version_id: DriftSummary(
-            state=next((s for s in _WORST_FIRST if s in states), min(states)),
+            state=min(states, key=lambda state: (_state_rank(state), state)),
             fired=len(fired),
             checked_at=at,
             run_id=runs[version_id],
+            version=numbers[version_id],
         )
         for version_id, (states, fired, at) in found.items()
     }
+
+
+def _need(summary: DriftSummary) -> tuple[int, float, int]:
+    """Order summaries by how much they need a look: the most first.
+
+    Parameters
+    ----------
+    summary
+        A version's summary.
+
+    Returns
+    -------
+    tuple
+        The rank of its state (``fired``, ``no_metrics``, ``no_history``, then a state this
+        server does not know, which may need a look, then ``ok``), then the newest run, then
+        the highest version.
+    """
+    return _state_rank(summary.state), -summary.checked_at.timestamp(), -(summary.version or 0)
+
+
+def model_drift_summaries(
+    session: Session, versions: Mapping[uuid.UUID, Collection[int]]
+) -> dict[uuid.UUID, DriftSummary]:
+    """Sum up, per model, the newest scoring runs of some of its versions, in three queries.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    versions
+        Per model (its artifact's id), the version numbers to sum up: the ones its pointers
+        name, or its current one. A deleted version, or a number the model never had, counts
+        as never scored.
+
+    Returns
+    -------
+    dict
+        Per model with at least one scored version among them: the summary of the version
+        whose newest run most needs a look (``fired``, then ``no_metrics``, ``no_history``, a
+        state this server does not know, and ``ok``; a tie goes to the newer run, then to the
+        higher version). A model none of whose versions was scored is left out.
+    """
+    pairs = [(artifact_id, number) for artifact_id, wanted in versions.items() for number in wanted]
+    if not pairs:
+        return {}
+    records = {
+        version_id: artifact_id
+        for version_id, artifact_id in session.execute(
+            select(MlModelVersion.id, MlModelVersion.artifact_id)
+            .join(ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id)
+            .where(
+                tuple_(MlModelVersion.artifact_id, MlModelVersion.version).in_(pairs),
+                ArtifactVersion.deleted_at.is_(None),
+            )
+        )
+    }
+    worst: dict[uuid.UUID, DriftSummary] = {}
+    for version_id, summary in drift_summaries(session, records).items():
+        artifact_id = records[version_id]
+        held = worst.get(artifact_id)
+        if held is None or _need(summary) < _need(held):
+            worst[artifact_id] = summary
+    return worst
 
 
 def training_profile_view(

@@ -8,7 +8,9 @@ import { Button } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { getLineage, getTableHealth } from "../../api";
+import { getLineage, getTableHealth, type TableRef } from "../../api";
+import { isModel } from "../../api/models";
+import { modelPath } from "../../models/paths";
 import { languageName } from "../../i18n/languageName";
 import { useResource } from "../../shell/useResource";
 import { VisibleText } from "../../shell/VisibleText";
@@ -125,6 +127,36 @@ function Health(): JSX.Element {
 }
 
 /**
+ * The line that leads from a model's artifact page to its page in Models, where its versions,
+ * pointers and drift are. It asks the models list (`isModel`), which answers 200 for a plain
+ * artifact too and lists only models the person may read, so the read tells them nothing new; an
+ * artifact that is no model, one in an environment they may not list, or any failure shows
+ * nothing.
+ *
+ * @param props - The artifact.
+ * @param props.place - The artifact.
+ * @returns The line, or nothing.
+ */
+function ModelLine({ place }: { readonly place: TableRef }): JSX.Element | null {
+  const { t } = useTranslation();
+  const { environment, namespace, name } = place;
+  const load = useCallback(
+    () => isModel({ environment, namespace, name }),
+    [environment, namespace, name],
+  );
+  const model = useResource(load);
+  if (model.data !== true) {
+    return null;
+  }
+  return (
+    <p>
+      {t("table.model.line")}{" "}
+      <Link to={modelPath({ environment, namespace, name })}>{t("table.model.link")}</Link>
+    </p>
+  );
+}
+
+/**
  * Renders the description with where it comes from, the first five columns, health in a
  * sentence, the facts, and the tables directly upstream and downstream. Health is read without
  * the readers' names and lineage one step each way; nothing here runs a preview. A block whose
@@ -145,6 +177,7 @@ export function Overview(): JSX.Element {
   return (
     <div className="overview">
       <div className="overview-main">
+        {table.kind === "ARTIFACT" && <ModelLine place={ref} />}
         <DescriptionBlock />
         {table.schema.length > 0 && (
           <section className="first-columns flat-panel">

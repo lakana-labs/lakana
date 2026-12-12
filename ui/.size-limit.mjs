@@ -131,6 +131,11 @@ const NAMED_LIMITS = [
   // connection (its skeleton, Try again and not-found state in the Edit page) before the form
   // loads on demand.
   { name: "Connections", prefix: "ConnectionsScreen-", limit: "12.02 kB" },
+  // Measured 8.71 kB (2026-12-12, #13 slice 7 PR B) + 10 %: the Models area in one chunk, as
+  // Connections is: the list with its filters, a model's page (Overview with the pointers, the
+  // running test, drift and facts; the Versions and A/B tests tabs; a pointer's history), a
+  // version's page and a test's page, with their strings.
+  { name: "Models", prefix: "ModelsScreen-", limit: "9.58 kB" },
   // Measured 4.71 kB (2026-11-17) + 10 %: Add a connection, loaded on demand by its route: the
   // environment and the nine kinds, the name checked on blur, each kind's fields (http's after
   // its auth, the CA certificate read from a file), the secret as password fields or an existing

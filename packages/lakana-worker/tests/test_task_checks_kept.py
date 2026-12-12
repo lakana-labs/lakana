@@ -820,11 +820,12 @@ def test_a_task_without_a_note_writes_nothing_more(world: World, checked: bool) 
     assert _statements_of(world, claimed) == _STATEMENTS[checked]
 
 
-_DRIFT_STATEMENTS = 108
-"""Statements of the same task for a table with `drift:` (#341): 34 more than `_STATEMENTS`, for
-the drift rows each health-word refresh reads, the marker the commit queues and the profile the
+_DRIFT_STATEMENTS = 110
+"""Statements of the same task for a table with `drift:` (#341): 36 more than `_STATEMENTS`, for
+the drift rows each health-word refresh reads, the marker the commit queues, the profile the
 worker computes after the outcome (its claim, its read of the table, and the recording of its
-rows). A table without `drift:` pays none of them."""
+rows), and the task's `drift_worker`, set with the outcome and cleared after the profile (#1069).
+A table without `drift:` pays none of them."""
 
 
 def test_a_drift_table_pays_for_its_profile_and_no_other_does(world: World) -> None:

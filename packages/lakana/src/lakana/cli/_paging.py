@@ -32,7 +32,7 @@ SEARCH = Annotated[
     str | None,
     typer.Option("--search", help="Only names that contain this text, in any letter case."),
 ]
-"""The `--search` option of the principal and group lists."""
+"""The `--search` option of the principal, group and model lists."""
 
 ORDER = Annotated[
     str | None,

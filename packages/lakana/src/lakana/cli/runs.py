@@ -594,10 +594,16 @@ def _emit_notifications(state: CliState, run: Run) -> None:
         )
 
 
+JUDGING_DRIFT = "Judging the drift the run's writes queued"
+"""The line `lakana run` prints, once, when the run ended and its drift is still being judged:
+the worker that ran a task profiles what its writes queued right after it (#1069)."""
+
+
 class _Progress:
     """Prints one plain line per task status change.
 
-    A line for a changed status or attempt carries the task's reason for waiting when it is
+    Once the run has ended while its drift is still being judged, one `JUDGING_DRIFT` line says
+    so. A line for a changed status or attempt carries the task's reason for waiting when it is
     `no_worker`, `workers_busy` or `retry`. When only the reason's code changes to one of these,
     a line of its own is printed; `starting` and `upstream` print nothing, as they are the
     normal course of a run. The numbers in a sentence changing without the code never print
@@ -613,6 +619,7 @@ class _Progress:
         self._state = state
         self._seen: dict[str, tuple[str, int]] = {}
         self._codes: dict[str, str | None] = {}
+        self._judging = False
 
     def __call__(self, run: Run) -> None:
         """Print the tasks whose status or attempt changed since the last poll.
@@ -643,6 +650,10 @@ class _Progress:
                 message = _output.inline(reason.message, _PROGRESS_REASON_LIMIT)
                 if message.strip():
                     typer.echo(f"{task.asset}  {_status(task)}  {message}")
+        if run.status in _FINISHED and run.drift_due and not self._judging:
+            self._judging = True
+            noun = "profile" if run.drift_due == 1 else "profiles"
+            typer.echo(f"{JUDGING_DRIFT}  {run.drift_due} {noun} due")
 
 
 def _summary(state: CliState, run: Run) -> None:

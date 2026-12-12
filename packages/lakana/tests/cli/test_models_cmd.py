@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from conftest import FakeApi, invoke, make_state
 
 _MODELS = "/api/v1/environments/dev/models"
@@ -98,6 +99,67 @@ def test_model_list_shows_formats_and_code_and_pages(tmp_path: Path) -> None:
     assert (page["items"][0]["runs_code_versions"], page["next_cursor"]) == (1, "next-1")
 
 
+def test_cli_model_list_search_and_drift_column(tmp_path: Path) -> None:
+    api = FakeApi()
+    drifting = {
+        **_MODEL,
+        "trained_at": "2026-12-10T06:00:00Z",
+        "drift": {
+            "state": "fired",
+            "fired": 2,
+            "checked_at": "2026-12-11T06:00:00Z",
+            "run_id": None,
+            "version": 7,
+        },
+    }
+    quiet = {**_MODEL, "name": "price", "trained_at": None, "drift": None}
+    api.on("GET", _MODELS, json={"items": [drifting, quiet], "next_cursor": "next-1"})
+    result = invoke(make_state(tmp_path, api), "model", "list", "--env", "dev", "--search", "CHURN")
+    assert result.exit_code == 0, result.stderr
+    assert api.requests[-1].url.params["q"] == "CHURN"
+    text = _flat(result.stdout)
+    assert "drift" in text and "trained" in text
+    assert "fired v7" in text
+    assert "2026-12-10 06:00 UTC" in text
+    assert "More results: lakana model list --env dev --search CHURN --cursor next-1" in text
+    as_json = invoke(make_state(tmp_path, api), "--output", "json", "model", "list", "--env", "dev")
+    first = json.loads(as_json.stdout)["items"][0]
+    assert first["drift"]["version"] == 7
+    assert first["trained_at"].startswith("2026-12-10T06:00:00")
+
+
+@pytest.mark.parametrize(
+    ("columns", "left_out"),
+    [
+        (200, None),
+        (120, "defined in"),
+        (100, "defined in, trained"),
+        (82, "defined in, trained, drift"),
+        (72, "defined in, trained, drift, runs_code"),
+    ],
+)
+def test_cli_model_list_drops_the_new_columns_before_the_old_ones(
+    tmp_path: Path, columns: int, left_out: str | None
+) -> None:
+    api = FakeApi()
+    drifting = {
+        **_MODEL,
+        "trained_at": "2026-12-10T06:00:00Z",
+        "drift": {"state": "fired", "fired": 2, "checked_at": "2026-12-11T06:00:00Z", "version": 7},
+    }
+    api.on("GET", _MODELS, json={"items": [drifting], "next_cursor": None})
+    out = invoke(
+        make_state(tmp_path, api), "model", "list", "--env", "dev", env={"COLUMNS": str(columns)}
+    ).stdout
+    hint = [line for line in out.splitlines() if line.startswith("Not shown")]
+    if left_out is None:
+        assert hint == []
+    else:
+        pronoun = "it" if "," not in left_out else "them"
+        assert hint == [f"Not shown: {left_out}. Use --output json to see {pronoun}."]
+    assert "churn_model" in out and "…" not in out
+
+
 def test_model_lists_take_a_limit_up_to_1000(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", _MODELS, json={"items": [], "next_cursor": None})
@@ -123,13 +185,16 @@ def test_model_list_of_a_model_nobody_declares(tmp_path: Path) -> None:
 
 def test_model_show_shows_one_model(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _CHURN, json=_MODEL)
+    drift = {"state": "ok", "fired": 0, "checked_at": "2026-12-11T06:00:00Z", "version": 2}
+    api.on("GET", _CHURN, json={**_MODEL, "trained_at": "2026-12-10T06:00:00Z", "drift": drift})
     api.on("GET", f"{_CHURN}/ab-tests", json={"items": [], "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "model", "show", "gold.churn_model", "--env", "dev")
     assert result.exit_code == 0, result.stderr
     text = _flat(result.stdout)
     assert "current_version 2" in text
     assert "latest_format pickle" in text
+    assert "trained_at 2026-12-10T06:00:00" in text
+    assert '"state": "ok"' in text and '"version": 2' in text
 
 
 def test_cli_version_list_prints_the_page_as_json(tmp_path: Path) -> None:

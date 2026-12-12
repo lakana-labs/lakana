@@ -13,15 +13,21 @@ describe("areas", () => {
       "Queries",
       "Jobs",
       "Connections",
+      "Models",
       "Settings",
     ]);
   });
 
-  it("never shows Experiments before M8", () => {
-    expect(visibleAreas(ALL_SHIPPED).map((area) => area.id)).not.toContain("experiments");
-    expect(
-      visibleAreas(new Set(AREAS.map((area) => area.id))).map((area) => area.id),
-    ).not.toContain("experiments");
+  it("shows Models after Connections, under the Catalog's rule", () => {
+    const ids = visibleAreas(new Set(AREAS.map((area) => area.id))).map((area) => area.id);
+    expect(ids.indexOf("models")).toBe(ids.indexOf("connections") + 1);
+    expect(AREAS.find((area) => area.id === "models")).toMatchObject({
+      path: "/models",
+      part: 9,
+      cli: "lakana model list",
+    });
+    expect(areasFor(false).has("models")).toBe(true);
+    expect(areasFor(true).has("models")).toBe(false);
   });
 
   it("hides an area the user cannot use", () => {
@@ -46,11 +52,12 @@ describe("areas", () => {
       "queries",
       "jobs",
       "connections",
+      "models",
       "settings",
     ]);
   });
 
-  it("hides the Catalog from a person with no access yet", () => {
+  it("hides the Catalog and Models from a person with no access yet", () => {
     expect([...areasFor(true)]).toEqual(["home", "queries", "jobs", "connections", "settings"]);
     expect(areasFor(true).has("catalog")).toBe(false);
   });

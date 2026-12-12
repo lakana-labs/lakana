@@ -5,11 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+import pytest
 from test_resources_jobs import _RUN
 
 from lakana._config import ResolvedConfig
 from lakana._http import HttpTransport
 from lakana._models import Failure
+from lakana.errors import RunFailed
 from lakana.resources.queries import _status_from_json
 from lakana.resources.runs import Runs, run_from_json
 
@@ -203,3 +205,24 @@ def test_failed_reads_items_task_failure_and_truncated() -> None:
     )
     assert first.run.status == "failed"
     assert (second.task, second.failure, second.run.error_message) == (None, None, "Code changed.")
+
+
+def test_wait_raises_for_a_failed_run_once_its_drift_is_judged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed run's succeeded tasks may have queued drift too: it is waited for first (#1069)."""
+    bodies = iter(
+        [{**_RUN, "status": "failed", "drift_due": 1}, {**_RUN, "status": "failed", "drift_due": 0}]
+    )
+    seen: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=next(bodies))
+
+    monkeypatch.setattr("lakana.resources.runs.time.sleep", lambda _: None)
+    client = httpx.Client(transport=httpx.MockTransport(handler), base_url=_CONFIG.url)
+    runs = Runs(HttpTransport(_CONFIG, http_client=client))
+    with pytest.raises(RunFailed, match="failed"):
+        runs.wait("dev", _RUN["id"], on_update=lambda r: seen.append(r.drift_due))
+    assert seen == [1, 0]
+    assert run_from_json(_RUN).drift_due == 0

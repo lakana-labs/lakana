@@ -535,8 +535,10 @@ counts come from every row, the rest from a sample of at most 1,000,000 rows, th
 the same data. A profile reads the table as Lakana does, with no reader's policies; what you see of
 it depends on yours (see [Who sees what](#who-sees-what)).
 
-**When.** The worker that ran the write profiles it right after the task. A write outside a run,
-and a profile that failed or whose worker stopped, is taken by the workers' sweep
+**When.** The worker that ran the write profiles it right after the task. The run may end
+first: its `drift_due` counts the profiles still being judged, and `lakana run` and
+`client.runs.wait` wait until it is 0, so a `table health` after them sees the result. A write
+outside a run, and a profile that failed or whose worker stopped, is taken by the workers' sweep
 (`LAKANA_RUN__SWEEP_INTERVAL`), at most 50 profiles and 5 minutes per sweep. A table that already
 has a profile newer than `every` gets none, so a table written every 5 minutes is profiled once an
 hour by default. A compaction and a write that adds no data (a delete) are never profiled. A

@@ -1560,6 +1560,7 @@ How a model version's newest scoring run compared, in one line.
 | `fired` | `int` | How many of its columns fired (a column fired in several segments counts once). |
 | `checked_at` | `datetime` | When its newest result was judged. |
 | `run_id` | `str | None` | The scoring run; `None` for a task token. |
+| `version` | `int | None` | The model version the run scored; `None` from a server that predates the field. |
 
 ## `ModelFeature`
 
@@ -1585,6 +1586,8 @@ One model: an artifact whose versions carry the record of what they were trained
 | `runs_code_versions` | `int` | How many of its live versions run code when loaded (format ``pickle``). |
 | `defined_by` | `DefinedBy | None` | The deployed project file that declares it; `None` when none does. |
 | `pointers` | `dict[str, int]` | Each pointer that stands in the environment, by name, to the version it names (``{"champion": 3}``); empty when none does, and from a server that predates pointers. |
+| `trained_at` | `datetime | None` | When its current version was stored; `None` while it has no live version, and from a server that predates the field. |
+| `drift` | `ModelDriftSummary | None` | How it drifts: of the versions its pointers name, the newest scoring run that most needs a look (with no pointer standing, the current version's), with the version it scored; `None` when none of them was scored, and from a server that predates the field. |
 
 ## `ModelInput`
 
@@ -2526,6 +2529,7 @@ A run of a deployed project version.
 | `actions` | `tuple[str, ...]` | The words of what your rights allow on it: ``cancel``, ``resume``. Rights only; offer a control when the word is listed and the run's state allows it. Empty from a server that predates them. |
 | `total_tasks` | `int` | How many tasks the run has, also in listings; 0 from a server that predates the field. |
 | `ended_tasks` | `int` | How many of them ended (``succeeded``, ``failed``, ``upstream_failed`` or ``cancelled``), also in listings; 0 from a server that predates the field. |
+| `drift_due` | `int` | How many drift profiles the run's writes queued are still being profiled by the worker that ran each task, right after it, also in listings: a finished run's table and model drift is complete once this is 0 (`Runs.wait` waits for it). 0 from a server that predates the field. |
 
 ## `RunPage`
 

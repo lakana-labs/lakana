@@ -6049,6 +6049,13 @@ class RunOut(BaseModel):
     ended_tasks
         How many of its tasks ended (``succeeded``, ``failed``, ``upstream_failed`` or
         ``cancelled``); also in listings, so a list can show a running run's progress.
+    drift_due
+        How many drift profiles the run's writes queued are still being profiled by the worker
+        that ran each task, right after it; also in listings. The run can be finished while
+        they are: its table and model drift is complete once this is 0, usually seconds after
+        the run and at most one task's own profiling later (10 profiles of up to 2 minutes
+        each), so bound a wait for it. A worker that stopped leaves its profiles to the
+        workers' sweep, and they are not counted.
     actions
         The words of what the caller's rights allow on it: ``cancel``, ``resume``. Rights
         only, as for a table's `actions`: offer a control only when the word is listed and the
@@ -6081,6 +6088,7 @@ class RunOut(BaseModel):
     failed_tasks: int = 0
     total_tasks: int = 0
     ended_tasks: int = 0
+    drift_due: int = 0
     actions: list[str] = Field(default_factory=list)
 
 
@@ -7259,6 +7267,12 @@ class ModelOut(BaseModel):
     pointers
         Each pointer that stands in this environment, by name, to the version it names
         (`{"champion": 3}`); empty when none does.
+    trained_at
+        When its current version was stored; `null` while it has no live version.
+    drift
+        How it drifts: of the versions its pointers name, the newest scoring run that most
+        needs a look (with no pointer standing, the current version's), with the version it
+        scored; `null` when none of them was scored.
     """
 
     name: str
@@ -7270,6 +7284,8 @@ class ModelOut(BaseModel):
     runs_code_versions: int
     defined_by: DefinedByOut | None = None
     pointers: dict[str, int] = Field(default_factory=dict)
+    trained_at: datetime | None = None
+    drift: ModelDriftSummaryOut | None = None
 
 
 class ModelPage(BaseModel):
@@ -7428,12 +7444,15 @@ class ModelDriftSummaryOut(BaseModel):
         When its newest result was judged.
     run_id
         The scoring run; `null` for a task token.
+    version
+        The model version the run scored.
     """
 
     state: str = Field(json_schema_extra={"enum": list(DRIFT_RESULT_STATES)})
     fired: int
     checked_at: datetime
     run_id: str | None
+    version: int | None = None
 
 
 class ModelDriftOut(BaseModel):

@@ -48,6 +48,8 @@ from lakana_core.identifiers import TableRef
 from lakana_core.models import (
     DriftProfile,
     MlDriftResult,
+    Run,
+    RunStatus,
     Table,
     TableHealthSignal,
     TaskRun,
@@ -175,6 +177,123 @@ def test_a_marker_without_drift_any_more_is_dropped(
         (marker,) = _profiles(session)
         assert marker.state == "failed"
     assert _signals(world) == []
+
+
+def test_the_run_ends_while_its_worker_judges_and_says_so(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run can end before the worker profiled what its task queued (#1069).
+
+    The task's success is recorded with its worker as `drift_worker`, so the run's reader can
+    see that drift is still to come; the worker clears it when its own profiles are done.
+    """
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    monkeypatch.setattr(tasks_module, "profile_own_markers", lambda *_a, **_k: None)
+    task_run = _load(world)
+    with world.session() as session:
+        task = session.get(TaskRun, task_run)
+        assert task is not None and task.drift_worker == "w1"
+        run = session.get(Run, task.run_id)
+        assert run is not None and run.status is RunStatus.SUCCEEDED
+        (marker,) = _profiles(session)
+        assert marker.state == "due"
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+    with world.session() as session:
+        task = session.get(TaskRun, task_run)
+        assert task is not None and task.drift_worker is None
+        (marker,) = _profiles(session)
+        assert marker.state == "done"
+
+
+def test_the_pass_clears_only_its_own_name(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A task that names another worker since keeps that name; the readers still wait for it."""
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    monkeypatch.setattr(tasks_module, "profile_own_markers", lambda *_a, **_k: None)
+    task_run = _load(world)
+    with world.session() as session:
+        session.execute(update(TaskRun).values(drift_worker="w2"))
+        session.commit()
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+    with world.session() as session:
+        task = session.get(TaskRun, task_run)
+        assert task is not None and task.drift_worker == "w2"
+
+
+def test_a_refused_recording_runs_no_pass(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A worker whose claim was lost at the recording profiles nothing and names nobody."""
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    passes: list[uuid.UUID] = []
+    monkeypatch.setattr(
+        tasks_module, "profile_own_markers", lambda _s, _e, task_run_id: passes.append(task_run_id)
+    )
+    monkeypatch.setattr(tasks_module, "record_attempt", lambda *_a, **_k: False)
+    with world.session() as session:
+        stored = session.scalar(select(Table.drift_config).where(Table.name == "clean"))
+    world.set_manifest(
+        _entry("silver.clean", "SELECT 1::BIGINT AS id, 1.0 AS amount", drift=stored)
+    )
+    _start(world, Selection(patterns=("silver.clean",)))
+    run_claimed(_engine(world), _claim(world))
+    assert passes == []
+    task = _task(world, "silver.clean")
+    assert task.drift_worker is None
+
+
+def test_a_task_that_queued_no_drift_names_no_worker(world: World) -> None:
+    """A table without `drift:` queues nothing, so its task names no judging worker."""
+    task_run = _load(world)
+    with world.session() as session:
+        task = session.get(TaskRun, task_run)
+        assert task is not None and task.drift_worker is None
+
+
+def test_a_pass_that_fails_still_hands_its_markers_on(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever stops the worker's own pass, the run no longer waits for it; the sweep goes on."""
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    monkeypatch.setattr(tasks_module, "profile_own_markers", lambda *_a, **_k: None)
+    task_run = _load(world)
+    monkeypatch.setattr(drift_phase, "claim_due", _raise)
+    with world.session() as session:
+        drift_phase.profile_own_markers(session, _engine(world), task_run)
+    with world.session() as session:
+        task = session.get(TaskRun, task_run)
+        assert task is not None and task.drift_worker is None
+        (marker,) = _profiles(session)
+        assert marker.state == "due"
+
+
+def test_a_name_that_cannot_be_cleared_only_logs(caplog: pytest.LogCaptureFixture) -> None:
+    """Clearing `drift_worker` never raises: the run's reader stops waiting with the heartbeat."""
+
+    class _Gone:
+        """A session whose database went away."""
+
+        def rollback(self) -> None:
+            """Roll back nothing."""
+
+        def execute(self, *_args: object) -> None:
+            """Fail as a database that went away.
+
+            Parameters
+            ----------
+            *_args
+                Ignored.
+
+            Raises
+            ------
+            RuntimeError
+                Always.
+            """
+            raise RuntimeError("gone")
+
+    drift_phase._hand_on(_Gone(), uuid.uuid4(), "w1")  # ty: ignore[invalid-argument-type]
+    assert "could not be marked as done with its drift profiles (RuntimeError)" in caplog.text
 
 
 def test_profiling_own_markers_never_raises(

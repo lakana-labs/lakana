@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+from datetime import datetime
 from typing import Any
 
 from lakana.errors import InvalidResponse
@@ -48,6 +49,33 @@ def _maybe_number(value: object) -> int | None:
         `value`.
     """
     return None if value is None else _number(value)
+
+
+def _maybe_time(value: object) -> datetime | None:
+    """Check a time the server sent, or its absence.
+
+    Parameters
+    ----------
+    value
+        The decoded value: ISO 8601 text, or null.
+
+    Returns
+    -------
+    datetime or None
+        The time.
+
+    Raises
+    ------
+    TypeError
+        If it is neither text nor null.
+    ValueError
+        If the text is not an ISO 8601 time.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError(value)
+    return datetime.fromisoformat(value)
 
 
 def _maybe_text(value: object) -> str | None:

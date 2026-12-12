@@ -188,13 +188,13 @@ gates are in "The `ui/` gates" in `docs/agent/testing.md`.
 
 - **Every CLI command and REST route has an entry in `ui/parity.yaml`.** The key is the command
   path (`table undrop`) or `METHOD /api/v1/path`; the value is `class: ui` or `read` with a
-  `part` 1-8 of the interface, or `class: git` with a `reason`. The principle: whatever a person
+  `part` 1-9 of the interface (9 is the Models area of M8), or `class: git` with a `reason`. The principle: whatever a person
   does by hand is in the UI; whatever a Git repository defines (assets, schedules, access files,
   deploys) or local tooling does (`init`, `profile`, `load`) is Git. `exception` is reserved for
   the two task-token minting entries. `scripts/tests/test_ui_parity.py` walks the live command
   tree and reads the routes from the committed `docs/site/reference/openapi.json` (kept equal to the app
   by CI's `generate_reference.py --check`) and fails on a missing, stale or invalid entry, naming it and the next step.
-  A `ui` or `read` entry may carry `done: true` once the interface shows it (set by the pull request that builds it); `git` and `exception` entries refuse it, and only `true` is accepted. Every part of M7 is finished, so the test fails on a `ui` or `read` entry without `done: true` (`FINISHED_PARTS` in `scripts/check_ui_parity.py`); what the interface does not show yet is `class: git` with a reason that links the issue that builds it.
+  A `ui` or `read` entry may carry `done: true` once the interface shows it (set by the pull request that builds it); `git` and `exception` entries refuse it, and only `true` is accepted. Every part of M7 is finished and part 9 is built entry by entry, so the test fails on a `ui` or `read` entry without `done: true` (`FINISHED_PARTS` in `scripts/check_ui_parity.py`); what the interface does not show yet is `class: git` with a reason that links the issue that builds it.
 - **Exact pins, one tool per pull request.** Every dependency is an exact version
   (`ui/.npmrc`: `save-exact`, `engine-strict`, `ignore-scripts`), Node is the `26` line
   (`ui/.nvmrc`, `engines.node`). Dependabot groups what ships (`ui-runtime`) and the few

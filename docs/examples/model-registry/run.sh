@@ -361,6 +361,8 @@ capture_end
 grep -Eq '^Run [0-9a-f-]{36} succeeded$' "$captured"
 shifted=$(grep -Eo '^Run [0-9a-f-]{36} succeeded$' "$captured" | cut -d' ' -f2)
 
+# `lakana run` returned only once the worker had judged the drift the scoring task queued (the
+# run itself can end first, #1069), so the default period lists the result at once, without a wait.
 # At 136 columns the run id and the time ("11 Dec 09:55 UTC") of the alert each stay on one
 # line, where the page's check can mask them.
 export COLUMNS=136

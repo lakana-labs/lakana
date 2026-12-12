@@ -4604,6 +4604,11 @@ class Run:
     ended_tasks
         How many of them ended (``succeeded``, ``failed``, ``upstream_failed`` or
         ``cancelled``), also in listings; 0 from a server that predates the field.
+    drift_due
+        How many drift profiles the run's writes queued are still being profiled by the worker
+        that ran each task, right after it, also in listings: a finished run's table and model
+        drift is complete once this is 0 (`Runs.wait` waits for it). 0 from a server that
+        predates the field.
     """
 
     id: str
@@ -4632,6 +4637,7 @@ class Run:
     actions: tuple[str, ...] = ()
     total_tasks: int = 0
     ended_tasks: int = 0
+    drift_due: int = 0
 
 
 @dataclass(frozen=True)
@@ -5400,6 +5406,14 @@ class ModelInfo:
     pointers
         Each pointer that stands in the environment, by name, to the version it names
         (``{"champion": 3}``); empty when none does, and from a server that predates pointers.
+    trained_at
+        When its current version was stored; `None` while it has no live version, and from a
+        server that predates the field.
+    drift
+        How it drifts: of the versions its pointers name, the newest scoring run that most
+        needs a look (with no pointer standing, the current version's), with the version it
+        scored; `None` when none of them was scored, and from a server that predates the
+        field.
     """
 
     name: str
@@ -5411,6 +5425,8 @@ class ModelInfo:
     runs_code_versions: int
     defined_by: DefinedBy | None = None
     pointers: dict[str, int] = field(default_factory=dict)
+    trained_at: datetime | None = None
+    drift: ModelDriftSummary | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -5553,12 +5569,15 @@ class ModelDriftSummary:
         When its newest result was judged.
     run_id
         The scoring run; `None` for a task token.
+    version
+        The model version the run scored; `None` from a server that predates the field.
     """
 
     state: str
     fired: int
     checked_at: datetime
     run_id: str | None = None
+    version: int | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
