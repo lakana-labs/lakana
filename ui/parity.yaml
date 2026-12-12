@@ -179,6 +179,7 @@
 "model ab-test show": { class: read, part: 9, done: true }
 "model ab-test history": { class: read, part: 9, done: true }
 "model ab-test run list": { class: read, part: 9, done: true }
+"model compare": { class: read, part: 9, done: true }
 "ns create": { class: ui, part: 3, done: true, note: "properties are set from the CLI" }
 "ns delete": { class: ui, part: 3, done: true }
 "ns rename":

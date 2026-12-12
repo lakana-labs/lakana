@@ -96,6 +96,7 @@ DOMAIN_VERBS = {
     "remove-member",
     "pause",
     "history",
+    "compare",
 }
 """The domain verbs ``conventions.md`` lists; ``set-*`` is the one family."""
 

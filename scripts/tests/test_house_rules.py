@@ -728,3 +728,11 @@ def test_every_rule_is_described_in_the_conventions(rule: str) -> None:
     """`docs/agent/conventions.md` names every rule the ratchet checks."""
     conventions = (ROOT / "docs/agent/conventions.md").read_text(encoding="utf-8")
     assert f"`{rule}`" in conventions
+
+
+def test_compare_is_a_domain_verb() -> None:
+    """`lakana model compare` puts versions of one model side by side; the conventions list it."""
+    found = _cli({"lakana model": _GROUP, "lakana model compare": _command(["--env"])})
+    assert found == set()
+    verbs = " ".join((ROOT / "docs" / "agent" / "conventions.md").read_text().split())
+    assert "`compare` (versions of one model side by side: `lakana model compare`)" in verbs
