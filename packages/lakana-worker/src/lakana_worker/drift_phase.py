@@ -405,7 +405,9 @@ def _fail_for_good(session: Session, row: DriftProfile, attempt: int, reason: st
 
     When writing its ``no_metrics`` rows (or anything `_fail` does) raises, the marker is
     finished as failed without results, and the error is logged once with its traceback, so it
-    is not claimed again every claim period (#1086).
+    is not claimed again every claim period (#1086). Every `Exception` is caught, a transient
+    database error too: the attempts are spent, and a marker that fails with no results is
+    better than one claimed again for ever. Should finishing it fail as well, that error leaves.
 
     Parameters
     ----------
@@ -422,17 +424,25 @@ def _fail_for_good(session: Session, row: DriftProfile, attempt: int, reason: st
     try:
         _fail(session, row, db_now(session), attempt, reason)
         session.commit()
-    except Exception:
+    except Exception as exc:
         session.rollback()
-        logger.warning(
-            "The drift profile %s could not record its failure; it is finished without results.",
-            marker,
-            exc_info=True,
-        )
         again = session.get(DriftProfile, marker)
-        if again is not None:
-            finish_profile(session, again, None, failed=True, now=db_now(session), attempt=attempt)
+        finished = again is not None and finish_profile(
+            session, again, None, failed=True, now=db_now(session), attempt=attempt
+        )
         session.commit()
+        outcome = (
+            "finished it as failed without results"
+            if finished
+            else "left it as it was: it is gone, or another worker took its claim over"
+        )
+        logger.warning(
+            "The drift profile %s could not record its failure (%s); the worker %s.",
+            marker,
+            type(exc).__name__,
+            outcome,
+            exc_info=exc,
+        )
 
 
 def handle_marker(session: Session, engine: RunEngine, row: DriftProfile) -> bool:

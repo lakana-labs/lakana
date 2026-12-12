@@ -647,6 +647,30 @@ def test_a_last_attempt_of_a_table_without_drift_records_nothing(
     assert _signals(world) == []
 
 
+def test_a_table_marker_whose_failure_cannot_be_recorded_still_finishes(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A table's failure rows that cannot be written end the marker failed, logged (#1086)."""
+    _held(world, monkeypatch)
+
+    def unwritable(*_args: object, **_kwargs: object) -> None:
+        raise OSError("the signals could not be written")
+
+    monkeypatch.setattr(drift_phase, "record_drift", unwritable)
+    caplog.set_level(logging.WARNING, logger=drift_phase.__name__)
+    with world.session() as session:
+        session.execute(update(DriftProfile).values(attempts=MAX_ATTEMPTS + 1))
+        session.commit()
+        (row,) = _profiles(session)
+        assert drift_phase.handle_marker(session, _engine(world), row) is True
+        (marker,) = _profiles(session)
+        assert marker.state == "failed"
+    assert _signals(world) == []
+    (logged,) = [r for r in caplog.records if "could not record its failure" in r.getMessage()]
+    assert "finished it as failed without results" in logged.getMessage()
+    assert logged.exc_info is not None
+
+
 def test_the_first_build_of_a_drift_table_profiles_its_first_snapshot(world: World) -> None:
     drift = entry_drift(DriftConfig(columns=("amount",)))
     world.set_manifest(
