@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -65,6 +66,44 @@ def test_taking_over_a_claimed_marker_clears_the_name_its_worker_left(
     _left(world, monkeypatch)
     with world.session() as session:
         assert _named(session) == ["w1"]
+        drift_sweep.sweep_drift(session, _engine(world), should_stop=lambda: False)
+        assert _named(session) == [None]
+
+
+def test_a_marker_taken_over_while_its_worker_is_on_another_keeps_the_name(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed attempt keeps its claim while the worker goes on: the name stays until it is done.
+
+    The task's first marker failed and its claim aged; its worker holds a fresh claim on the
+    second. Taking the first over leaves the name. Once no claim of the task is fresh, taking
+    the second over clears it.
+    """
+    _left(world, monkeypatch)
+    with world.session() as session:
+        (first,) = _profiles(session)
+        second = DriftProfile(
+            **{
+                column.key: getattr(first, column.key)
+                for column in DriftProfile.__table__.columns
+                if column.key != "id"
+            }
+        )
+        second.id = uuid.uuid4()
+        second.created_at = first.created_at + timedelta(seconds=1)
+        second.claimed_at = datetime.now(UTC)
+        session.add(second)
+        session.commit()
+        drift_sweep.sweep_drift(session, _engine(world), should_stop=lambda: False)
+        taken = session.get(DriftProfile, first.id)
+        assert taken is not None and taken.state != "due"
+        assert _named(session) == ["w1"]
+        session.execute(
+            update(DriftProfile)
+            .where(DriftProfile.id == second.id)
+            .values(claimed_at=datetime.now(UTC) - timedelta(seconds=CLAIM_SECONDS + 5))
+        )
+        session.commit()
         drift_sweep.sweep_drift(session, _engine(world), should_stop=lambda: False)
         assert _named(session) == [None]
 
