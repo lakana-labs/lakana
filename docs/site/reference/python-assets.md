@@ -441,14 +441,19 @@ run that fails, at any batch, writes nothing.
 - **Columns:** every batch has the columns of the first, in the same order and with the same
   types. A column whose values are all missing in a later batch (Polars gives it the type `Null`)
   takes the first batch's type. The first batch sets the types, so there such a column is
-  refused: give it a type, for example `pl.lit(None, dtype=pl.String)`. A column the first batch
+  refused, as is one the first batch lacks: give it a type, for example
+  `pl.lit(None, dtype=pl.String)`. A column the first batch
   declares not null (a `pyarrow` schema with `nullable=False`) may not have nulls in a later
   batch.
 - **No batch at all:** an append to a table that exists writes nothing and succeeds, as an empty
   result does; otherwise the run fails, because the table's columns are not known. A batch
   without columns (`pl.DataFrame()`) counts as none on an append, and is refused on a replace.
-- **A stop** (a cancel, or the task's timeout) withdraws the upload at once: the batches sent so
-  far are deleted, and nothing is committed.
+- **A stop** (a cancel, the task's timeout, or any other `SIGTERM`) withdraws the upload at once:
+  the batches sent so far are deleted, and nothing is committed, unless the commit has already
+  begun. Then the stop waits for the commit, which decides the run's outcome. An asset that
+  catches the stop still writes nothing. A stop the worker did not ask for (an operator's, or a
+  service manager's) fails the attempt with `the task was stopped (SIGTERM) before it finished`,
+  and it is retried.
 - **The total** is bounded by `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS` rows, and each batch by
   `LAKANA_APPEND__MAX_BYTES` (a larger batch is sent in several parts).
 - `evolve_schema=True` works as for a returned DataFrame.
@@ -475,7 +480,7 @@ lambda or class does not count.
 
 | What happened | Phase | The message |
 |---|---|---|
-| A batch has other columns or types than the first | `validate` | ``batch 1 has other columns than batch 0: column `id` is string, not long. Yield the same columns, in the same order and with the same types, from every batch`` (or ``… column `id` has null values where it is declared not null. …``) |
+| A batch has other columns or types than the first | `validate` | ``batch 1 has other columns than batch 0: column `id` is string, not long. Yield the same columns, in the same order and with the same types, from every batch`` (or ``batch 1 has null values in column `id`, which batch 0 declares not null; fill them (for example with fill_null), or declare the column nullable in batch 0``) |
 | The first batch has a column whose values are all missing | `validate` | ``column `note` of batch 0 holds only nulls, so its type is not known; give it a type, for example pl.lit(None, dtype=pl.String) or pl.Series(values, dtype=pl.Int64)`` |
 | A batch without columns, for a replace | `validate` | ``batch 0 has no columns; yield a DataFrame with the table's columns (it may have no rows)`` |
 | Only batches without columns, for an append to a table that does not exist yet | `validate` | ``the asset yielded no columns, so there is nothing to create gold.scores from; its source had no data yet (check the pattern or the query); the first run must find data`` |

@@ -17,7 +17,7 @@ import subprocess
 import sys
 import textwrap
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -238,6 +238,8 @@ class _Upload:
         WriteResult
             The scripted result.
         """
+        if self.tables.on_commit is not None:
+            self.tables.on_commit()
         self.committed += 1
         if isinstance(self.tables.commit_outcome, Exception):
             raise self.tables.commit_outcome
@@ -245,6 +247,8 @@ class _Upload:
 
     def abort(self) -> None:
         """Record the abort; it may fail, as an expired upload's does."""
+        if self.tables.on_abort is not None:
+            self.tables.on_abort()
         self.aborted += 1
         if self.tables.abort_error is not None:
             raise self.tables.abort_error
@@ -273,6 +277,8 @@ class _Tables:
         self.begin_error: Exception | None = None
         self.add_error: Exception | None = None
         self.abort_error: Exception | None = None
+        self.on_commit: Callable[[], None] | None = None
+        self.on_abort: Callable[[], None] | None = None
         self.commit_outcome: WriteResult | Exception = WriteResult(rows=5, files=2, snapshot_id=46)
 
     def begin_upload(self, environment: str, qualified_name: str, **options: object) -> _Upload:
@@ -5916,9 +5922,7 @@ def test_a_missing_value_where_batch_0_allows_none_is_refused(world: _World) -> 
     assert world.run(**_v6(batched={})) == 1
     record = world.record()
     assert record["phase"] == "validate"
-    assert record["message"] == runner.BATCH_SCHEMA_CHANGED.format(
-        number=1, difference="column `n` has null values where it is declared not null"
-    )
+    assert record["message"] == runner.BATCH_NULLS.format(number=1, column="n")
 
 
 @pytest.mark.parametrize(
@@ -7431,10 +7435,13 @@ def test_a_later_pointers_value_that_does_not_fit_fails_in_words(world: _World) 
     assert world.run(**overrides) == 1
     record = world.record()
     assert record["phase"] == "validate"
-    assert record["message"].startswith(
-        "the rows scored with pointer `challenger` do not have the columns of those scored with "
-        "pointer `champion`: column `n` has null values where it is declared not null; return "
-        "the same columns for every pointer"
+    assert record["message"] == runner.POINTER_NULLS.format(
+        other="challenger", first="champion", column="n"
+    )
+    assert runner.POINTER_NULLS == (
+        "the rows scored with pointer `{other}` have null values in column `{column}`, which "
+        "those scored with pointer `{first}` declare not null; fill them (for example with "
+        "fill_null), or declare the column nullable for every pointer"
     )
     assert world.client.tables.calls == []
 
@@ -8082,10 +8089,7 @@ def test_a_later_batch_with_nulls_in_a_column_batch_0_declared_not_null_is_refus
     """#945: in words, and also when a column without a type takes batch 0's."""
     with pytest.raises(InvalidResult) as refused:
         runner._batch_to_arrow(later, _NOT_NULL, 1)
-    assert str(refused.value) == runner.BATCH_SCHEMA_CHANGED.format(
-        number=1,
-        difference="column `id` has null values where it is declared not null",
-    )
+    assert str(refused.value) == runner.BATCH_NULLS.format(number=1, column="id")
 
 
 def test_a_later_batch_without_rows_may_leave_a_not_null_column_without_a_type() -> None:
@@ -8123,3 +8127,112 @@ def test_run_cli_stops_on_sigterm(world: _World, monkeypatch: pytest.MonkeyPatch
     finally:
         signal.signal(signal.SIGTERM, before)
     assert handlers == [runner._stopped]
+
+
+def _stop() -> None:
+    """Send this process the worker's stop, as the worker does."""
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+@contextlib.contextmanager
+def _stoppable() -> Generator[None]:
+    """Install the harness's ``SIGTERM`` handler for one test, and restore pytest's after.
+
+    Yields
+    ------
+    None
+        Nothing.
+    """
+    before = signal.getsignal(signal.SIGTERM)
+    try:
+        runner.stop_on_sigterm()
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, before)
+        runner._STOP_ASKED.clear()
+
+
+def test_a_stop_is_retried_in_any_phase_and_names_no_cause() -> None:
+    """A stop another attempt may outlive is retried, and says nothing it cannot know.
+
+    A SIGTERM not from the worker's own stop (an operator, systemd) leaves the record to decide.
+    """
+    for phase in runner.PHASES:
+        record = runner._failure_record(
+            runner.Failure(phase, runner.TaskStopped(runner.STOPPED)), "a-token-not-in-it"
+        )
+        assert (record["retryable"], record["message"]) == (True, runner.STOPPED), phase
+    assert runner.STOPPED == "the task was stopped (SIGTERM) before it finished"
+
+
+def test_a_caught_stop_still_commits_nothing(world: _World) -> None:
+    """#945 review: code that swallows the stop cannot carry the run on to a commit."""
+    _write_asset(
+        world,
+        "import os, signal\nyield obs\ntry:\n    os.kill(os.getpid(), signal.SIGTERM)\n"
+        "except BaseException:\n    pass\nyield obs",
+    )
+    with _stoppable():
+        assert world.run(**_v6(batched={})) == 1
+    (upload,) = world.client.tables.uploads
+    assert (len(upload.parts), upload.committed, upload.aborted) == (2, 0, 1)
+    assert world.record()["message"] == runner.STOPPED
+
+
+def test_a_caught_stop_writes_no_returned_result(world: _World) -> None:
+    _write_asset(
+        world,
+        "import os, signal\ntry:\n    os.kill(os.getpid(), signal.SIGTERM)\n"
+        "except BaseException:\n    pass\nreturn obs",
+    )
+    with _stoppable():
+        assert world.run() == 1
+    assert world.client.tables.calls == []
+    assert world.record()["message"] == runner.STOPPED
+
+
+def test_a_stop_during_the_commit_waits_for_it(world: _World) -> None:
+    """#945 review: once the commit began, its outcome is the run's."""
+    _write_asset(world, "yield obs")
+    world.client.tables.on_commit = _stop
+    with _stoppable():
+        assert world.run(**_v6(batched={})) == 0, world.record()
+    (upload,) = world.client.tables.uploads
+    assert (upload.committed, upload.aborted) == (1, 0)
+    assert world.record()["status"] == "succeeded"
+
+
+def test_a_stop_during_the_withdrawal_keeps_the_real_error(world: _World) -> None:
+    """#945 review: the upload is still withdrawn, and the record says what failed."""
+    _write_asset(world, "yield obs\nraise RuntimeError('model failed')")
+    world.client.tables.on_abort = _stop
+    with _stoppable():
+        assert world.run(**_v6(batched={})) == 1
+    (upload,) = world.client.tables.uploads
+    assert (upload.committed, upload.aborted) == (0, 1)
+    assert world.record()["message"] == "RuntimeError: model failed"
+
+
+def test_a_later_pointers_extra_column_without_values_is_named(world: _World) -> None:
+    """#945 review: not Arrow's raw "unsupported Arrow type: null"."""
+    body = (
+        "if model.pointer == 'challenger':\n"
+        "    yield rows.select('customer_id').with_columns(extra=pl.lit(None))\n"
+        "    return\n"
+        "yield rows.select('customer_id')"
+    )
+    overrides = _shadow_world(world, body, yields=True)
+    assert world.run(**overrides) == 1
+    assert world.record()["message"] == runner.NULL_COLUMN.format(column="extra", where="batch 1")
+
+
+def test_nulls_where_batch_0_declares_none_say_what_to_do() -> None:
+    """#945 review: fill them or declare the column nullable, not the changed-schema remedy."""
+    later = pa.table({"id": pa.array([None, 1], pa.int64())})
+    with pytest.raises(InvalidResult) as refused:
+        runner._batch_to_arrow(later, _NOT_NULL, 1)
+    assert str(refused.value) == runner.BATCH_NULLS.format(number=1, column="id")
+    assert runner.BATCH_NULLS == (
+        "batch {number} has null values in column `{column}`, which batch 0 declares not null; "
+        "fill them (for example with fill_null), or declare the column nullable in batch 0"
+    )

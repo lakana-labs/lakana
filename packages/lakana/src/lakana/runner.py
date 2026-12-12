@@ -112,6 +112,7 @@ import signal
 import stat
 import sys
 import tempfile
+import threading
 import traceback
 import types
 import unicodedata
@@ -350,8 +351,15 @@ NULL_COLUMN = (
 )
 """Why a column of type ``null`` is refused where nothing gives it a type: a whole result or
 batch 0 (a later batch takes batch 0's type)."""
-STOPPED = "the worker stopped this task: it was cancelled or ran past its timeout"
-"""The message of a run the worker stopped with ``SIGTERM``."""
+STOPPED = "the task was stopped (SIGTERM) before it finished"
+"""The message of a run stopped with ``SIGTERM``: by the worker (a cancel or the timeout), whose
+own stop then decides the outcome, or by anyone else (an operator, a service manager), when this
+record does and another attempt may run."""
+BATCH_NULLS = (
+    "batch {number} has null values in column `{column}`, which batch 0 declares not null; "
+    "fill them (for example with fill_null), or declare the column nullable in batch 0"
+)
+"""Why a later batch is refused that has nulls in a column batch 0's schema declares not null."""
 _TASK_MEMORY_HINT = (
     " The task ran out of memory: use less data (narrow the inputs with an upstream SQL asset, "
     "or work in smaller pieces), or run it on a machine or in a container with more memory."
@@ -449,6 +457,10 @@ def _retryable(phase: str, cause: BaseException) -> bool:
         bounded, and the worker fails an input with no live version for good).
     """
     origin = cause.__cause__ if isinstance(cause, InputError) else cause
+    if isinstance(cause, TaskStopped):
+        # A stop the worker did not ask for (an operator, a service manager) leaves the record
+        # to decide; the worker's own stop decides by itself.
+        return True
     if phase == "function" and isinstance(cause, IngestError) and cause.retryable is not None:
         return cause.retryable
     if isinstance(origin, MemoryError) or (phase == "function" and isinstance(cause, TypeError)):
@@ -2900,21 +2912,23 @@ def _typed(table: pa.Table, where: str, first: pa.Schema | None) -> pa.Table:
     -------
     pa.Table
         The rows; a column that batch 0 has takes its type (nullable: the comparison with
-        batch 0 checks the nulls), and one it lacks is left for that comparison to name.
+        batch 0 checks the nulls).
 
     Raises
     ------
     InvalidResult
-        For a column of type ``null`` where nothing gives its type (`NULL_COLUMN`).
+        For a column of type ``null`` where nothing gives its type (`NULL_COLUMN`): in a whole
+        result, in batch 0, or in a later batch that batch 0 lacks (the plain path names a
+        different set of columns before it gets here).
     """
     for index, column in enumerate(table.schema):
         if not pa.types.is_null(column.type):
             continue
-        if first is None:
+        if first is None or column.name not in first.names:
+            # Batch 0 sets the types; a later batch's column batch 0 lacks has no type to take.
             raise InvalidResult(NULL_COLUMN.format(column=shown(column.name), where=where))
-        if column.name in first.names:
-            typed = first.field(column.name).with_nullable(True)
-            table = table.set_column(index, typed, table.column(index).cast(typed.type))
+        typed = first.field(column.name).with_nullable(True)
+        table = table.set_column(index, typed, table.column(index).cast(typed.type))
     return table
 
 
@@ -3742,6 +3756,12 @@ POINTER_SCHEMAS = (
     "pointer `{first}`: {difference}; return the same columns for every pointer"
 )
 """Frames of two pointers that cannot be stacked into one table (phase ``validate``)."""
+POINTER_NULLS = (
+    "the rows scored with pointer `{other}` have null values in column `{column}`, which those "
+    "scored with pointer `{first}` declare not null; fill them (for example with fill_null), or "
+    "declare the column nullable for every pointer"
+)
+"""Rows of a later pointer with nulls in a column the first pointer's rows declare not null."""
 AB_KEY_MISSING = (
     "The rows of pointer `{pointer}` have no column `{column}`, which split= names; return the "
     "key columns with the predictions."
@@ -4180,8 +4200,7 @@ def _schema_difference(arrow: pa.Table, first: pa.Schema) -> str | None:
     Returns
     -------
     str or None
-        The first difference; `None` when the names and the types are the same, and no column
-        the schema declares not null has nulls.
+        The first difference; `None` when the names and the types are the same.
     """
     if arrow.schema.names != first.names:
         return f"its columns are {_listed(arrow.schema.names)}, not {_listed(first.names)}"
@@ -4190,10 +4209,32 @@ def _schema_difference(arrow: pa.Table, first: pa.Schema) -> str | None:
             return (
                 f"column `{shown(column.name)}` is {_type_name(column)}, not {_type_name(expected)}"
             )
-    for values, expected in zip(arrow.columns, first, strict=True):
-        if not expected.nullable and values.null_count:
-            return f"column `{shown(expected.name)}` has null values where it is declared not null"
     return None
+
+
+def _null_column(arrow: pa.Table, first: pa.Schema) -> str | None:
+    """Name a column with nulls that a schema of the same columns declares not null.
+
+    Parameters
+    ----------
+    arrow
+        The table, with the schema's columns in its order.
+    first
+        The schema.
+
+    Returns
+    -------
+    str or None
+        The first such column, as shown in messages; `None` when there is none.
+    """
+    return next(
+        (
+            shown(expected.name)
+            for values, expected in zip(arrow.columns, first, strict=True)
+            if not expected.nullable and values.null_count
+        ),
+        None,
+    )
 
 
 def _stacked(scored: list[tuple[_Call, pa.Table]], description: TaskDescription) -> pa.Table:
@@ -4221,6 +4262,11 @@ def _stacked(scored: list[tuple[_Call, pa.Table]], description: TaskDescription)
     stacked = [first]
     for call, arrow in others:
         difference = _schema_difference(arrow, first.schema)
+        column = None if difference is not None else _null_column(arrow, first.schema)
+        if column is not None:
+            raise InvalidResult(
+                POINTER_NULLS.format(other=call.pointer, first=first_call.pointer, column=column)
+            )
         if difference is None and not arrow.schema.equals(first.schema):
             try:
                 arrow = arrow.cast(first.schema)
@@ -4339,6 +4385,9 @@ def _batch_to_arrow(value: object, first: pa.Schema | None, number: int) -> pa.T
         raise InvalidResult(BATCH_SCHEMA_CHANGED.format(number=number, difference=difference))
     arrow = _storable(_typed(raw, f"batch {number}", first))
     difference = _schema_difference(arrow, first)
+    column = None if difference is not None else _null_column(arrow, first)
+    if column is not None:
+        raise InvalidResult(BATCH_NULLS.format(number=number, column=column))
     if difference is None and not arrow.schema.equals(first):
         try:
             # The same types in the table's terms (`string` and `large_string`), or only another
@@ -4499,6 +4548,13 @@ def _upload_batches(
                                     difference=difference,
                                 )
                             )
+                        column = _null_column(converted, first)
+                        if column is not None:
+                            raise InvalidResult(
+                                POINTER_NULLS.format(
+                                    other=call.pointer, first=first_call.pointer, column=column
+                                )
+                            )
                     first_call = call if first_call is None else first_call
                     value = converted
                 elif _columnless(value):
@@ -4524,7 +4580,8 @@ def _upload_batches(
             with _Phase("validate"):
                 refusal = NOTHING_YIELDED if columnless else NO_BATCHES
                 raise InvalidResult(refusal.format(table=description.table))
-        with _Phase("upload"), _refused(description):
+        _raise_if_stopped()
+        with _Phase("upload"), _refused(description), _stop_held():
             written = upload.commit()
     except BaseException:
         if upload is not None:
@@ -4564,12 +4621,15 @@ def _columnless(value: object) -> bool:
 def _abort(upload: TableUpload) -> None:
     """Withdraw an upload, as best it can be: one that cannot be withdrawn expires.
 
+    A stop that arrives meanwhile waits until the withdrawal is done, and the failure that
+    led here stays the run's.
+
     Parameters
     ----------
     upload
         The upload.
     """
-    with contextlib.suppress(LakanaError):
+    with _stop_held(), contextlib.suppress(LakanaError):
         upload.abort()
 
 
@@ -4661,6 +4721,7 @@ def _upload(client: Client, description: TaskDescription, arrow: pa.Table) -> di
     dict
         What `_write_result` returns.
     """
+    _raise_if_stopped()
     with _sending_files_read(_files_read_record(description, arrow)):
         return _write_result(client, description, arrow)
 
@@ -4996,6 +5057,7 @@ def main(stdin: TextIO | None = None, client_factory: Callable[..., Client] | No
         0 after a ``succeeded`` record, 1 after a failure (with a ``failed``
         record when it could be written), 2 when the description is unreadable.
     """
+    _STOP_ASKED.clear()  # one run per process; a test runs several
     try:
         description = parse_description((stdin or sys.stdin).read())
     except ValueError as exc:
@@ -5098,8 +5160,11 @@ class TaskStopped(BaseException):
     """
 
 
-def _stopped(signum: int, frame: object) -> NoReturn:
-    """End the run at once: ignore a second ``SIGTERM``, so that the withdrawal can finish.
+def _stopped(signum: int, frame: object) -> None:
+    """End the run at once, unless a commit or a withdrawal runs; ignore a second ``SIGTERM``.
+
+    The stop is remembered either way (`_STOP_ASKED`), so code that caught it, or a stop held
+    back during a commit, cannot carry the run on to another write.
 
     Parameters
     ----------
@@ -5111,10 +5176,58 @@ def _stopped(signum: int, frame: object) -> NoReturn:
     Raises
     ------
     TaskStopped
-        Always.
+        Unless a commit or a withdrawal runs (`_stop_held`).
     """
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    _STOP_ASKED.set()
+    if _STOP_HELD.is_set():
+        return  # a commit or a withdrawal runs; it ends first (`_stop_held`)
     raise TaskStopped(STOPPED)
+
+
+_STOP_ASKED = threading.Event()
+"""Set once a ``SIGTERM`` arrived: code that caught `TaskStopped` cannot carry the run on to a
+write (`_raise_if_stopped`)."""
+
+
+def _raise_if_stopped() -> None:
+    """Refuse to write once the run was stopped, even if the asset's code caught the stop.
+
+    Raises
+    ------
+    TaskStopped
+        When a ``SIGTERM`` arrived.
+    """
+    if _STOP_ASKED.is_set():
+        raise TaskStopped(STOPPED)
+
+
+_STOP_HELD = threading.Event()
+"""Set while a commit or a withdrawal runs: the handler then remembers a stop and returns."""
+
+
+@contextlib.contextmanager
+def _stop_held() -> Generator[None]:
+    """Hold a ``SIGTERM`` back while a commit or a withdrawal runs, and drop it.
+
+    Once a commit began, its outcome is the run's: a stop meanwhile would withdraw an upload
+    the server may be committing. A withdrawal runs to its end, and the failure that led to it
+    stays the run's. A stop held back is remembered (`_STOP_ASKED`), so nothing later writes.
+    Python runs a signal's handler on the main thread whichever thread the signal reached, so
+    the handler itself holds it back (`_stopped`).
+
+    Yields
+    ------
+    None
+        Nothing.
+    """
+    held = _STOP_HELD.is_set()
+    _STOP_HELD.set()
+    try:
+        yield
+    finally:
+        if not held:
+            _STOP_HELD.clear()
 
 
 def stop_on_sigterm() -> None:
