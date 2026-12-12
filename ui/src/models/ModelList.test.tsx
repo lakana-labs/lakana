@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it } from "vitest";
@@ -118,6 +118,56 @@ describe("the Models list", () => {
       `${LIST}?limit=100&q=churn`,
       `${LIST}?limit=100&namespace=gold&q=churn`,
     ]);
+  });
+
+  it("starts again without a cursor when the namespace changes", async () => {
+    const { server, user } = renderAt("/models?env=prod&q=churn", {
+      [`GET ${LIST}`]: (request) =>
+        request.path.includes("cursor=")
+          ? pageOf([aModel({ name: "churn_later" })])
+          : pageOf([aModel()], "c2"),
+    });
+    await screen.findByRole("link", { name: "gold.churn_model" });
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByRole("link", { name: "gold.churn_later" });
+
+    await user.click(screen.getByRole("button", { name: /Namespace/ }));
+    await user.click(await screen.findByRole("option", { name: "gold" }));
+    await waitFor(() => {
+      expect(listReads(server)).toHaveLength(3);
+    });
+    expect(listReads(server)).toEqual([
+      `${LIST}?limit=100&q=churn`,
+      `${LIST}?limit=100&q=churn&cursor=c2`,
+      `${LIST}?limit=100&namespace=gold&q=churn`,
+    ]);
+  });
+
+  it("keeps the search field in step with the address, so Back is not undone", async () => {
+    const server = fakeServer(modelRoutes());
+    const router = createMemoryRouter([{ path: "/models", element: <ModelList /> }], {
+      initialEntries: ["/models?env=prod&q=old", "/models?env=prod&q=new"],
+      initialIndex: 1,
+    });
+    render(<RouterProvider router={router} />);
+    const field = await screen.findByRole("searchbox", { name: "Find a model by name" });
+    expect(field).toHaveValue("new");
+
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    expect(field).toHaveValue("old");
+    // Past the typing pause, the address is still the one Back went to.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(router.state.location.search).toBe("?env=prod&q=old");
+    expect(server.sent.map((request) => request.path)).toContain(`${LIST}?limit=100&q=old`);
+  });
+
+  it("takes no more than 255 characters in the search field", async () => {
+    renderAt("/models?env=prod");
+
+    const field = await screen.findByRole("searchbox", { name: "Find a model by name" });
+    expect(field).toHaveAttribute("maxlength", "255");
   });
 
   it("reads the next page and keeps 'The first 100 models' while more can be read", async () => {

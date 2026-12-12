@@ -9,6 +9,7 @@ import {
   recordModel,
   skipTheWelcome,
   uniqueName,
+  uploadArtifact,
   violations,
 } from "./helpers";
 
@@ -120,6 +121,39 @@ test.describe("the Models area against the server", () => {
       expect(texts[0], `the page ${suffix || "of the model"}`).toBe(texts[1]);
     }
     expect(await violations(page), "the refusal").toEqual([]);
+    await page.context().close();
+  });
+
+  test("the Catalog page of a model's artifact points to Models, and a plain artifact's does not", async ({
+    browser,
+    request,
+  }) => {
+    const environment = await lake(request);
+    await uploadArtifact(request, environment, "gold.notes", { "README.md": "# Notes\n" });
+    const page = await reader(browser, request, environment, ["churn", "notes"]);
+    const failed: string[] = [];
+    page.on("response", (response) => {
+      if (response.status() >= 400) failed.push(`${String(response.status())} ${response.url()}`);
+    });
+    page.on("console", (message) => {
+      if (message.type() === "error") failed.push(message.text());
+    });
+
+    await page.goto(`/catalog/${environment}/gold/churn`);
+    await expect(page.getByRole("heading", { level: 1, name: "churn" })).toBeVisible();
+    await expect(page.getByText("This artifact is a model.")).toBeVisible();
+    const link = page.getByRole("link", { name: "See its versions, pointers and drift in Models" });
+    await expect(link).toHaveAttribute("href", `/models/${environment}/gold/churn`);
+    expect(await violations(page), "the model's artifact").toEqual([]);
+    await link.click();
+    await expect(page.getByRole("heading", { level: 1, name: "gold.churn" })).toBeVisible();
+
+    await page.goto(`/catalog/${environment}/gold/notes`);
+    await expect(page.getByRole("heading", { level: 1, name: "notes" })).toBeVisible();
+    // The list was asked and answered; a plain artifact gets no line.
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByText("This artifact is a model.")).toHaveCount(0);
+    expect(failed, "no request failed and nothing was logged as an error").toEqual([]);
     await page.context().close();
   });
 

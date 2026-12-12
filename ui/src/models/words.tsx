@@ -15,67 +15,63 @@ import { wordFor } from "../i18n/serverWord";
 import { StatusLabel } from "../status/StatusLabel";
 import "./modelStrings";
 
-/** The pointers with a word of their own, and the tint of each pill. */
-const POINTER_TONES: Readonly<Record<string, "accent" | "neutral">> = {
-  champion: "accent",
-  challenger: "neutral",
-};
-
-/** The A/B test states with a word of their own, and the tint of each pill. */
-const STATUS_TONES: Readonly<Record<string, "accent" | "neutral">> = {
-  running: "accent",
-  ended: "neutral",
-};
+/** The pointers with a word of their own: roles, so each is a quiet pill, never a tinted one. */
+const POINTERS: ReadonlySet<string> = new Set(["champion", "challenger"]);
 
 /**
- * A known value's pill, or a value a newer server sends as `other`, named as sent.
+ * A known value's quiet pill, or a value a newer server sends as `other`, named as sent.
  *
- * @param props - The value, its key and the tints.
+ * @param props - The value, its key and the values with a word.
  * @param props.value - The server's value.
- * @param props.prefix - The key its word sits under, such as `models.words.status`.
- * @param props.tones - The tint of each value with a word.
+ * @param props.prefix - The key its word sits under, such as `models.words.pointer`.
+ * @param props.known - The values with a word.
  * @returns The pill.
  */
 function NamedPill({
   value,
   prefix,
-  tones,
+  known,
 }: {
   readonly value: string;
   readonly prefix: string;
-  readonly tones: Readonly<Record<string, "accent" | "neutral">>;
+  readonly known: ReadonlySet<string>;
 }): JSX.Element {
   const { t } = useTranslation();
-  const tone = Object.hasOwn(tones, value) ? tones[value] : undefined;
-  return tone === undefined ? (
-    <StatusLabel kind="other" value={value} />
+  return known.has(value) ? (
+    <span className="pill pill-neutral">{t(`${prefix}.${value}`)}</span>
   ) : (
-    <span className={`pill pill-${tone}`}>{t(`${prefix}.${value}`)}</span>
+    <StatusLabel kind="other" value={value} />
   );
 }
 
 /**
- * A pointer's name as a pill: the champion in the accent, the challenger quiet, any other name
- * as sent.
+ * A pointer's name as a quiet pill (a role, not a state), any other name as sent.
  *
  * @param props - The pointer.
  * @param props.pointer - Its name.
  * @returns The pill.
  */
 export function PointerPill({ pointer }: { readonly pointer: string }): JSX.Element {
-  return <NamedPill value={pointer} prefix="models.words.pointer" tones={POINTER_TONES} />;
+  return <NamedPill value={pointer} prefix="models.words.pointer" known={POINTERS} />;
 }
 
+/** The A/B test states with a quiet pill of their own; Running has the running glyph. */
+const QUIET_STATUSES: ReadonlySet<string> = new Set(["ended"]);
+
 /**
- * An A/B test's state as a pill: Running in the accent (still, as no run moves it), Ended
- * quiet, any other state as sent.
+ * An A/B test's state as a pill: Running with the running glyph, Ended quiet, any other state as
+ * sent.
  *
  * @param props - The state.
  * @param props.status - The state as the server sent it.
  * @returns The pill.
  */
 export function TestStatus({ status }: { readonly status: string }): JSX.Element {
-  return <NamedPill value={status} prefix="models.words.status" tones={STATUS_TONES} />;
+  const { t } = useTranslation();
+  if (status === "running") {
+    return <StatusLabel kind="running" label={t("models.words.status.running")} />;
+  }
+  return <NamedPill value={status} prefix="models.words.status" known={QUIET_STATUSES} />;
 }
 
 /**

@@ -6,14 +6,14 @@
  */
 import "./models.css";
 
-import { type JSX, useCallback, useEffect, useState } from "react";
+import { type JSX, useCallback, useEffect } from "react";
 import { Input, Label, SearchField } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 
 import { getTableTree } from "../api";
 import { type EnvironmentChoice, listEnvironments } from "../api/environments";
-import { listModels, type ModelOut } from "../api/models";
+import { listModels, MAX_Q, type ModelOut } from "../api/models";
 import { openFromCell, Unknown, When } from "../catalog/cells";
 import { ListSkeleton } from "../catalog/ListSkeleton";
 import { ReadFailed } from "../catalog/ReadFailed";
@@ -22,6 +22,7 @@ import { ViewList } from "../catalog/views/ViewList";
 import { ChoiceMenu } from "../shell/ChoiceMenu";
 import { EnvironmentPicker } from "../shell/EnvironmentPicker";
 import { Page } from "../shell/Page";
+import { useTypedText } from "../shell/useTypedText";
 import { useResource } from "../shell/useResource";
 import { markedText, VisibleText } from "../shell/VisibleText";
 import { modelPath, modelsPath } from "./paths";
@@ -171,7 +172,7 @@ function ModelRows({
   onFilter,
 }: ModelRowsProps): JSX.Element {
   const { t } = useTranslation();
-  const [typed, setTyped] = useState(q);
+  const [typed, setTyped] = useTypedText(q);
   useEffect(() => {
     if (typed === q) return undefined;
     const timer = setTimeout(() => {
@@ -206,7 +207,7 @@ function ModelRows({
         search: (
           <SearchField className="field" value={typed} onChange={setTyped}>
             <Label className="visually-hidden">{t("models.list.find")}</Label>
-            <Input placeholder={t("models.list.find")} />
+            <Input placeholder={t("models.list.find")} maxLength={MAX_Q} />
           </SearchField>
         ),
         filters: (

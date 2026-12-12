@@ -23,8 +23,9 @@ describe("the Models area's words", () => {
       </>,
     );
 
-    expect(screen.getByText("Champion")).toHaveClass("pill-accent");
+    expect(screen.getByText("Champion")).toHaveClass("pill-neutral");
     expect(screen.getByText("Challenger")).toHaveClass("pill-neutral");
+    expect(container.querySelector(".pill-accent")).toBeNull();
     const other = container.querySelectorAll(".pill")[2];
     expect(other).toHaveTextContent("shadowU+202E");
     expect(other?.querySelector(".status-glyph-other")).not.toBeNull();

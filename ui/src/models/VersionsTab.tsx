@@ -111,7 +111,8 @@ function VersionRow({ modelRef: ref, version, metrics }: VersionRowProps): JSX.E
 
 /**
  * Renders the versions with Show more while the server has another page. The metric columns are
- * the newest version's first three metrics, in its order, and stay the same on every page.
+ * the first three metrics of the newest live version that logged any, in its order, and stay the
+ * same on every page.
  *
  * @param props - The model.
  * @param props.modelRef - The model.
@@ -122,7 +123,11 @@ export function VersionsTab({ modelRef: ref }: { readonly modelRef: ModelRef }):
   const load = useCallback((cursor: string | null) => listModelVersions(ref, cursor), [ref]);
   const pages = useCursorPages("versions", load);
   const versions = pages.items ?? [];
-  const metrics = Object.keys(versions[0]?.metrics ?? {}).slice(0, METRIC_COLUMNS);
+  // A deleted version may keep no metrics; the newest live one that logged some names them.
+  const named = versions.find(
+    (version) => version.deleted_at === null && Object.keys(version.metrics).length > 0,
+  );
+  const metrics = Object.keys(named?.metrics ?? {}).slice(0, METRIC_COLUMNS);
   return (
     <ViewList
       pages={pages}

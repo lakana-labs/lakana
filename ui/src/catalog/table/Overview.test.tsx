@@ -179,7 +179,7 @@ describe("Overview", () => {
     ).toHaveAttribute("href", "/models/prod/ml/model");
     // One read of the models whose name holds the artifact's, in its namespace: an answer of 200
     // for a plain artifact too.
-    expect(modelReads(server)).toEqual([`${MODELS}?limit=100&namespace=ml&q=ml.model`]);
+    expect(modelReads(server)).toEqual([`${MODELS}?limit=1000&namespace=ml&q=ml.model`]);
   });
 
   it("says nothing of Models for a plain artifact", async () => {

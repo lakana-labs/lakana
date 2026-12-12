@@ -90,7 +90,7 @@ function PointersPanel({ modelRef: ref }: PanelProps): JSX.Element {
                 <td>
                   <PointerPill pointer={pointer.pointer} />
                 </td>
-                <td>
+                <td className="one-line">
                   <Link to={versionPath(ref, pointer.version)}>
                     {t("models.overview.versionNumber", { version: String(pointer.version) })}
                   </Link>
@@ -190,7 +190,8 @@ function RunningTestPanel({ modelRef: ref }: PanelProps): JSX.Element | null {
               {test.sizes.arms.map((size) => (
                 <li key={`${size.table}/${size.arm}`}>
                   {t("models.overview.sizeLine", {
-                    arm: markedText(size.arm),
+                    arm: pointerName(t, size.arm),
+                    table: markedText(size.table),
                     entities: numbers.format(size.entities),
                   })}
                 </li>

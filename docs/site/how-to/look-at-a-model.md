@@ -39,20 +39,22 @@ Choose the model's name. Its page has three tabs:
   the version.
 - **A/B tests**: every test of the model, running or ended, with each arm's share.
 
-Files, access and deletion stay in the Catalog: the line under the tabs opens the model there. The
-other way round, the Overview of an artifact in the Catalog says when the artifact is a model and
-links to its page in Models.
+Files, access and deletion stay in the Catalog: the line under the model's name, above the tabs,
+opens the model there. The other way round, the Overview of an artifact in the Catalog says when
+the artifact is a model and links to its page in Models; that line needs read access to the
+artifact's environment, as the list of models does.
 
 ## 3. Open an A/B test
 
-Choose a test's name on the **A/B tests** tab, or **Open the test** on the Overview. Its page
-shows the arms and their shares, when and by whom it started, and:
+Choose a test's name on the **A/B tests** tab, or in the A/B test panel of the Overview. Its page
+shows the arms and their shares, when, at which commit and by whom it started, and three panels:
 
 - **Group sizes**: how many entities and rows each arm had in the newest scoring run, per
   prediction table. A prediction table you may not read is left out, and a line says how many
   were;
-- **History**: each start, change of share and end, with the shares before and after;
-- **Runs**: the sizes of every scoring run, newest first.
+- the test's changes, headed by their count (such as "2 changes"): each start, change of share
+  and end, with the shares before and after;
+- the sizes of every scoring run, newest first, headed by their count (such as "2 sizes").
 
 ## If you are refused
 

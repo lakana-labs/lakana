@@ -97,3 +97,8 @@
 .models-history-dialog {
   width: min(880px, 100%);
 }
+
+/* A date or a "Version 5" in a table: on one line, at every width. */
+.models-area .one-line {
+  white-space: nowrap;
+}

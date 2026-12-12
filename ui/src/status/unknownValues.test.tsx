@@ -249,13 +249,14 @@ describe("values the interface does not know", () => {
       </>,
     );
 
-    const pills = [...container.querySelectorAll(".status-label")];
+    const pills = [...container.querySelectorAll(".status-label:has(.status-glyph-other)")];
     expect(pills.map((pill) => pill.textContent)).toEqual(["paused", "split_changed", "parked"]);
     for (const pill of pills) {
       expect(pill).toHaveClass("pill-neutral");
-      expect(pill.querySelector(".status-glyph-other")).not.toBeNull();
     }
-    expect(screen.getByText("Running")).toHaveClass("pill-accent");
+    // A state it knows has its own glyph: Running, the running one.
+    const running = screen.getByText("Running").closest(".status-label");
+    expect(running?.querySelector(".status-glyph-running")).not.toBeNull();
     expect(screen.getByText("Share changed")).toBeInTheDocument();
     expect(screen.queryByText(/models\./)).toBeNull();
   });

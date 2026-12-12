@@ -38,7 +38,11 @@ describe("a model's A/B tests", () => {
     renderAt(`${PAGE}/ab-tests`);
 
     const running = (await screen.findByRole("link", { name: "retention_jan" })).closest("tr");
-    expect(within(running as HTMLElement).getByText("Running")).toHaveClass("pill-accent");
+    const runningPill = within(running as HTMLElement)
+      .getByText("Running")
+      .closest(".pill");
+    expect(runningPill).toHaveClass("status-label");
+    expect(runningPill?.querySelector(".status-glyph-running")).not.toBeNull();
     expect(running).toHaveTextContent("Challenger 10 %");
     const ended = screen.getByRole("link", { name: "retention_dec" }).closest("tr");
     expect(within(ended as HTMLElement).getByText("Ended")).toHaveClass("pill-neutral");

@@ -189,6 +189,20 @@ describe("a model's page", () => {
     expect(one).toHaveTextContent("0.7");
   });
 
+  it("takes the metric columns from the newest live version when the newest is deleted", async () => {
+    renderAt(`${PAGE}/versions`, {
+      [`GET ${MODEL_API}/versions`]: pageOf([
+        aVersion(3, { deleted_at: "2026-12-05T09:00:00Z", deleted_by: "ana.nowak", metrics: {} }),
+        aVersion(2),
+      ]),
+    });
+
+    await screen.findByRole("link", { name: "2" });
+    expect(screen.getAllByRole("columnheader").map((head) => head.textContent)).toEqual(
+      expect.arrayContaining(["auc", "precision", "recall"]),
+    );
+  });
+
   it.each([
     ["missing", MISSING],
     ["refused", REFUSED],
@@ -220,7 +234,8 @@ describe("a model's page", () => {
       `${PAGE}/ab-tests/retention_jan`,
     );
     expect(panel).toHaveTextContent("Challenger 10 %");
-    expect(panel).toHaveTextContent("challenger: 4,812 entities");
+    expect(panel).toHaveTextContent("Challenger in gold.churn_scores: 4,812 entities");
+    expect(panel).toHaveTextContent("Champion in gold.churn_scores: 43,390 entities");
   });
 
   it("leaves the test panel out when no test runs", async () => {
@@ -326,6 +341,28 @@ describe("a model's page", () => {
       "No scoring run has written a prediction table you may read yet.",
     );
     expect(panel).toHaveTextContent(/Challenger 10 %.*shadow 2 %/u);
+  });
+
+  it("names each size's arm and prediction table, so two tables tell apart", async () => {
+    const sizes = {
+      run_id: "9c8b7a6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+      recorded_at: "2026-12-11T05:00:00Z",
+      arms: [
+        { arm: "challenger", table: "gold.churn_scores", entities: 12, rows: 12 },
+        { arm: "challenger", table: "gold.churn_scores_eu", entities: 7, rows: 7 },
+        { arm: "shadow\u202e", table: "gold.churn_scores", entities: 3, rows: 3 },
+      ],
+    };
+    renderAt(PAGE, { [`GET ${MODEL_API}/ab-tests`]: pageOf([anAbTest({ sizes })]) });
+
+    const panel = await screen.findByRole("region", { name: "A/B test" });
+    await within(panel).findByText("Challenger in gold.churn_scores: 12 entities");
+    const lines = [...panel.querySelectorAll(".models-sizes li")].map((item) => item.textContent);
+    expect(lines).toEqual([
+      "Challenger in gold.churn_scores: 12 entities",
+      "Challenger in gold.churn_scores_eu: 7 entities",
+      "shadowU+202E in gold.churn_scores: 3 entities",
+    ]);
   });
 
   it("says when the pointers or the running test could not be read", async () => {

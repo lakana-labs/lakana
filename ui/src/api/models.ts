@@ -287,6 +287,8 @@ export interface ModelFilter {
   readonly q?: string;
   /** The cursor of the page; none for the first. */
   readonly cursor?: string | null;
+  /** The most models on the page; 100 when absent, at most 1000. */
+  readonly limit?: number;
 }
 
 /** A list page as the model routes answer it. */
@@ -344,6 +346,9 @@ export async function listModels(
   filter: ModelFilter,
 ): Promise<CursorPage<ModelOut>> {
   const query = pageQuery(null);
+  if (filter.limit !== undefined) {
+    query.set("limit", String(filter.limit));
+  }
   if (filter.namespace !== undefined && filter.namespace !== "") {
     query.set("namespace", filter.namespace);
   }
@@ -361,12 +366,42 @@ export async function listModels(
 }
 
 /** The longest text the models list takes as `q`. */
-const MAX_Q = 255;
+export const MAX_Q = 255;
+
+/** The most models one page of the list holds, the route's own limit. */
+const LONGEST_MODELS_PAGE = 1000;
+
+/** The most pages `isModel` reads before it gives up, so a list that never ends stops. */
+const MOST_MODEL_PAGES = 10;
+
+/**
+ * Compares two names by code point, as the server sorts them (not by UTF-16 unit).
+ *
+ * @param a - One name.
+ * @param b - The other.
+ * @returns Below zero when `a` sorts first, zero when equal, above zero when `b` does.
+ */
+function byCodePoint(a: string, b: string): number {
+  // UTF-8 keeps the order of code points, byte by byte.
+  const encoder = new TextEncoder();
+  const left = encoder.encode(a);
+  const right = encoder.encode(b);
+  for (const [i, byte] of left.entries()) {
+    const other = right[i];
+    if (other === undefined) return 1;
+    if (byte !== other) return byte - other;
+  }
+  return left.length - right.length;
+}
 
 /**
  * Whether an artifact the reader opened is a model, asked so that no answer is an error: the
- * models of its namespace whose name holds its own, read only in an environment the reader may
- * list. The exact name sorts first among those that start with it, so the first page holds it.
+ * models of its namespace whose dotted name holds its own, read only in an environment the
+ * reader may list. The server matches the text without regard to case but sorts by code point,
+ * so names such as `Churn_a` or a legacy `a.x.churn` may come before the exact name: the pages
+ * are read on until it is found, the list ends, or a name sorts past it (at most ten pages of a
+ * thousand). A namespace with a legacy dot inside one part is split by the route into other
+ * parts, so its models get no answer here, and false is returned.
  *
  * @param ref - The artifact.
  * @returns True when it is a model the list shows.
@@ -378,8 +413,24 @@ export async function isModel(ref: ModelRef): Promise<boolean> {
   if (q.length > MAX_Q || !readable.some((choice) => choice.name === ref.environment)) {
     return false;
   }
-  const page = await listModels(ref.environment, { namespace: ref.namespace, q });
-  return page.items.some((model) => model.namespace === ref.namespace && model.name === ref.name);
+  let cursor: string | null = null;
+  for (let read = 0; read < MOST_MODEL_PAGES; read += 1) {
+    const page = await listModels(ref.environment, {
+      namespace: ref.namespace,
+      q,
+      cursor,
+      limit: LONGEST_MODELS_PAGE,
+    });
+    if (page.items.some((model) => model.namespace === ref.namespace && model.name === ref.name)) {
+      return true;
+    }
+    const last = page.items.at(-1);
+    if (page.nextCursor === null || last === undefined || byCodePoint(last.name, ref.name) > 0) {
+      return false;
+    }
+    cursor = page.nextCursor;
+  }
+  return false;
 }
 
 /**
