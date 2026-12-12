@@ -987,6 +987,67 @@ def test_a_scoring_asset_that_is_gone_is_not_judged(
     ]
 
 
+@pytest.mark.parametrize("last", [False, True])
+def test_a_scoring_asset_dropped_before_its_profile_is_not_judged(
+    world: World, caplog: pytest.LogCaptureFixture, last: bool
+) -> None:
+    """Dropped after its marker was queued: the marker finishes, with no result (#1057).
+
+    On the worker's path and on the last attempt's failure path alike; a result filed under the
+    dropped row would fail its foreign key, so the marker would never finish.
+    """
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+    with world.session() as session:
+        clean = session.scalars(select(Table).where(Table.name == "clean")).one()
+        art = Table(
+            id=uuid.uuid4(),
+            namespace_id=clean.namespace_id,
+            name="art",
+            table_type=TableType.ARTIFACT,
+        )
+        session.add(art)
+        art_id = art.id
+        session.commit()
+        pins = {"silver.clean": _clean_snapshot(session)}
+    read = ScoringRead(
+        parameter="scores", model="silver.m", version=1, pointer=None, sql=TRAINING_SQL
+    )
+    marks = model_drift_phase.ModelMarks(
+        task_run_id=task,
+        principal_id=world.admin.id,
+        environment="dev",
+        asset="silver.art",
+        scoring=(read,),
+    )
+    with world.session() as session:
+        marks(session)
+        marker = session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).one()
+        marker.read = {**(marker.read or {}), "pins": pins}
+        if last:
+            marker.attempts = MAX_ATTEMPTS
+        gone = session.get(Table, art_id)
+        session.delete(gone)
+        session.commit()
+        if last:
+            session.execute(
+                update(DriftProfile).values(
+                    claimed_at=datetime.now(UTC) - timedelta(seconds=CLAIM_SECONDS + 5)
+                )
+            )
+            session.commit()
+            sweep_drift(session, _engine(world), should_stop=lambda: False)
+        else:
+            profile_own_markers(session, _engine(world), task)
+        marker = session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).one()
+        assert marker.state == "failed"
+        assert session.scalars(select(MlDriftResult)).all() == []
+    assert (
+        f"The scoring asset of drift profile {marker.id} no longer exists; it is not judged."
+        in [r.getMessage() for r in caplog.records if r.name == model_drift_phase.__name__]
+    )
+
+
 def test_a_read_the_harness_did_not_make_says_not_read(world: World) -> None:
     """A scoring set the task never read has nothing to read again: no_metrics, not_read."""
     task = _load(world)
@@ -1325,8 +1386,13 @@ def test_a_failed_prediction_profile_says_so_per_version_and_column(
     ]
 
 
-def test_a_prediction_profile_of_a_table_gone_queues_nothing(world: World) -> None:
-    """Without the prediction table, or with a damaged `drift:`, no marker is queued."""
+def test_a_prediction_profile_of_a_table_gone_queues_nothing(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Without the prediction table, or with a damaged `drift:`, no marker is queued.
+
+    A table gone is logged, as a scoring set's asset gone is.
+    """
     task = _load(world)
     for table, drift in (("silver.gone", {"columns": ["q50"]}), ("silver.clean", {"columns": 5})):
         marks = model_drift_phase.ModelMarks(
@@ -1347,3 +1413,7 @@ def test_a_prediction_profile_of_a_table_gone_queues_nothing(world: World) -> No
         with world.session() as session:
             marks(session)
             assert _profiles(session) == []
+    assert [r.getMessage() for r in caplog.records if r.name == model_drift_phase.__name__] == [
+        f"The prediction table silver.gone of task run {task} no longer exists; its predictions' "
+        "drift is not judged."
+    ]
