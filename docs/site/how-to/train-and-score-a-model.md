@@ -246,13 +246,13 @@ lakana model list --env dev
 
 <!-- output: model-registry#list -->
 ```text
-┏━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━┓
-┃ name            ┃ namespace ┃ current_version ┃ versions ┃ format   ┃ runs_code ┃
-┡━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━┩
-│ churn_model     │ gold      │ 1               │ 1        │ skops    │ 0         │
-│ churn_model_gbm │ gold      │ 1               │ 1        │ lightgbm │ 0         │
-│ churn_model_xgb │ gold      │ 1               │ 1        │ xgboost  │ 0         │
-└─────────────────┴───────────┴─────────────────┴──────────┴──────────┴───────────┘
+┏━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━┓
+┃ name            ┃ namespace ┃ current_version ┃ versions ┃ format   ┃ runs_code ┃ drift ┃ trained              ┃
+┡━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━┩
+│ churn_model     │ gold      │ 1               │ 1        │ skops    │ 0         │ ok v1 │ 2026-12-12 09:30 UTC │
+│ churn_model_gbm │ gold      │ 1               │ 1        │ lightgbm │ 0         │ ok v1 │ 2026-12-12 09:30 UTC │
+│ churn_model_xgb │ gold      │ 1               │ 1        │ xgboost  │ 0         │ ok v1 │ 2026-12-12 09:30 UTC │
+└─────────────────┴───────────┴─────────────────┴──────────┴──────────┴───────────┴───────┴──────────────────────┘
 Not shown: defined in. Use --output json to see it.
 ```
 

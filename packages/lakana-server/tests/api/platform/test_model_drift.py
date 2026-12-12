@@ -15,7 +15,9 @@ from lakana_core.models import DriftProfile, Environment, MlDriftResult, MlModel
 from tests.api.platform.test_models import (
     _MODELS,
     _READ_ENV,
+    _begin,
     _commit_version,
+    _record,
     _token_for,
     _trainer,
 )
@@ -370,3 +372,98 @@ def test_a_profiled_version_shows_its_features(trained: TestClient) -> None:
         None,
         None,
     )
+
+
+_LIST = "/api/v1/environments/dev/models"
+
+
+def _train_price(client: TestClient) -> None:
+    """Store version 1 of a second model, `models.price`.
+
+    Parameters
+    ----------
+    client
+        The test client; `dev` and `models` exist.
+    """
+    trainer = _trainer(client, "models.price")
+    upload_id = _begin(
+        client, trainer.headers, "/api/v1/environments/dev/namespaces/models/artifacts/price"
+    )
+    committed = client.post(
+        f"/api/v1/environments/dev/namespaces/models/models/price/uploads/{upload_id}/commit",
+        headers=trainer.headers,
+        json={"record": _record(client, trainer)},
+    )
+    assert committed.status_code == 201, committed.text
+
+
+def test_the_list_says_when_a_model_was_trained_and_how_it_drifts(trained: TestClient) -> None:
+    (listed,) = trained.get(_LIST, headers=AUTH_HEADER).json()["items"]
+    version = trained.get(f"{_MODELS}/versions/1", headers=AUTH_HEADER).json()
+    assert (listed["trained_at"], listed["drift"]) == (version["created_at"], None)
+
+    _stored(trained, minutes=10, run_id=_RUN_1, state="fired")
+    _stored(trained, minutes=2, run_id=_RUN_2, state="ok")
+    (listed,) = trained.get(_LIST, headers=AUTH_HEADER).json()["items"]
+    shown = trained.get(f"{_MODELS}/versions/1", headers=AUTH_HEADER).json()["drift"]
+    assert listed["drift"] == shown
+    assert (shown["state"], shown["version"], shown["run_id"]) == ("ok", 1, str(_RUN_2))
+    assert trained.get(_MODELS, headers=AUTH_HEADER).json()["drift"] == shown
+
+
+def test_list_hides_models_the_caller_may_not_read_also_with_q(trained: TestClient) -> None:
+    _train_price(trained)
+    _stored(trained, minutes=1, state="fired")
+
+    def names(headers: dict[str, str], q: str | None) -> list[str]:
+        page = trained.get(_LIST, params={} if q is None else {"q": q}, headers=headers)
+        assert page.status_code == 200, page.text
+        return [f"{m['namespace']}.{m['name']}" for m in page.json()["items"]]
+
+    assert names(AUTH_HEADER, "MODELS.") == ["models.churn", "models.price"]
+    assert names(AUTH_HEADER, "PRI") == ["models.price"]
+    caller = _token_for(trained, "caller", [_READ_ENV, _READ_MODEL])
+    assert names(caller, None) == names(caller, "") == ["models.churn"]
+    assert names(caller, "price") == []
+    assert names(caller, "m") == ["models.churn"]
+    # A reader of the model who may not read the table its scoring wrote sees the summary the
+    # version's own page shows it, and nothing more.
+    (listed,) = trained.get(_LIST, headers=caller).json()["items"]
+    own = trained.get(f"{_MODELS}/versions/1", headers=caller).json()["drift"]
+    assert listed["drift"] == own
+    assert set(listed["drift"]) == {"state", "fired", "checked_at", "run_id", "version"}
+    nobody = _token_for(trained, "nobody", [_READ_ENV])
+    assert names(nobody, "churn") == []
+
+
+def test_q_pages_by_name(trained: TestClient) -> None:
+    _train_price(trained)
+    first = trained.get(_LIST, params={"q": "models", "limit": 1}, headers=AUTH_HEADER).json()
+    rest = trained.get(
+        _LIST, params={"q": "models", "cursor": first["next_cursor"]}, headers=AUTH_HEADER
+    ).json()
+    assert [m["name"] for m in first["items"] + rest["items"]] == ["churn", "price"]
+    assert rest["next_cursor"] is None
+
+
+@pytest.mark.parametrize(
+    ("q", "detail"),
+    [
+        ("a\x00b", "`q` must not contain a NUL character. Remove it and send the request again."),
+        ("x" * 256, None),
+    ],
+)
+def test_a_bad_q_is_refused(trained: TestClient, q: str, detail: str | None) -> None:
+    assert trained.get(_LIST, params={"q": "x" * 255}, headers=AUTH_HEADER).status_code == 200
+    refused = trained.get(_LIST, params={"q": q}, headers=AUTH_HEADER)
+    assert refused.status_code == 422
+    if detail is not None:
+        assert refused.json()["detail"] == detail
+
+
+def test_a_task_token_sees_no_run_id_in_the_list(trained: TestClient) -> None:
+    _stored(trained, minutes=1, state="fired")
+    reader = bound_task_token(trained, "gold.scores", {"inputs": {"m": "models.churn"}})
+    (listed,) = trained.get(_LIST, headers=reader.headers).json()["items"]
+    assert (listed["drift"]["state"], listed["drift"]["run_id"]) == ("fired", None)
+    assert trained.get(_MODELS, headers=reader.headers).json()["drift"]["run_id"] is None

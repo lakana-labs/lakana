@@ -36,7 +36,7 @@ _VERSION = Annotated[
 ]
 
 
-def _when(moment: datetime) -> str:
+def utc_minute(moment: datetime) -> str:
     """Write a time as the drift lines show it.
 
     Parameters
@@ -233,7 +233,7 @@ def _heading(profile: ModelProfile) -> str:
             f"Version {profile.version}'s training profile could not be made; its features are "
             "not judged. The worker's log says why."
         )
-    when = "" if profile.profiled_at is None else f", profiled {_when(profile.profiled_at)}"
+    when = "" if profile.profiled_at is None else f", profiled {utc_minute(profile.profiled_at)}"
     return f"Version {profile.version}{when}."
 
 
@@ -295,4 +295,4 @@ def summary_line(summary: ModelDriftSummary | None) -> str:
         return "not scored yet"
     fired = "" if not summary.fired else f", {summary.fired} column(s) fired"
     run = "" if summary.run_id is None else f" in run {summary.run_id}"
-    return _output.inline(f"{summary.state}{fired}{run}, {_when(summary.checked_at)}", 1000)
+    return _output.inline(f"{summary.state}{fired}{run}, {utc_minute(summary.checked_at)}", 1000)

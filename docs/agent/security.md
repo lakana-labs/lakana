@@ -3401,6 +3401,27 @@ version is. Pins: `test_a_pointer_resolves_as_it_stood_at_a_moment`,
 `test_a_returned_column_named_like_lakanas_is_refused`,
 `test_an_artifact_read_at_two_versions_names_each`.
 
+## Models area (M8)
+
+The web interface's Models area reads only the model routes, as the person, and adds no check of
+its own. What each part reads, and why it reveals nothing the routes do not:
+
+- **The models list** (`GET /environments/{env}/models`, PR A of slice 7). `MlModelService.list_models`
+  asks `READ_TABLE` for every candidate in one batch and drops the others before the page is cut,
+  so `q` (a case-insensitive substring of the dotted name, filtered in Python, never sent to the
+  database as a pattern) cannot tell a reader that a model it may not read exists: the empty page
+  is the same. `trained_at` is the current live version's `created_at`, which the reader sees on
+  the version. `drift` (`model_drift_summaries`) sums up only the versions the model's standing
+  pointers name, or its current version, and only live ones: a deleted version's results are
+  never summed up. A summary holds a state, a count, a time, the run and the version, never a
+  table name; it is what each of those versions' own `drift` already shows the same reader.
+  `model_out(withhold_run=is_task_caller(...))` withholds the run's id from a task token, as
+  `model_version_out` does. The drift summaries cost three statements per page, whatever its
+  size; the rest of the list still reads each model on its own (`MlModelService._info`).
+  Pins: `test_list_hides_models_the_caller_may_not_read_also_with_q`,
+  `test_drift_of_a_deleted_version_is_never_shown`, `test_a_task_token_sees_no_run_id_in_the_list`,
+  `test_summaries_cost_the_same_queries_for_one_model_or_a_hundred`.
+
 ## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)
 
