@@ -516,8 +516,9 @@ the champion's rows have `act` true. A downstream asset that acts on the scores 
   for every pointer`` (phase `validate`).
 - A shadow pointer the environment does not set is warned about at the deploy
   (``gold.churn_scores: input `model` shadows pointer `challenger` of `gold.churn_model`, which
-  prod does not set; its runs score without it until it is set.``). At run time it is left out: the task scores with the other
-  pointers, and the worker's log says so.
+  prod does not set; its runs score without it until it is set.``), shown only to the one who
+  deployed and to a reader who may read both the model and the asset. At run time it is left
+  out: the task scores with the other pointers, and the worker's log says so.
 - Two pointers on one version (as just after a promotion) load the version once and score it
   once per pointer.
 - With [`lakana.batched`](python-assets.md#batches), the acted-on pointer's call goes through
