@@ -83,7 +83,7 @@ A how-to guide solves one task by the shortest path, for someone who knows what 
 - [Build a training set](build-a-training-set.md): join a spine to feature tables as of each row's time, so a model learns only from what was known then.
 - [Train a model and score with its features](train-and-score-a-model.md): store each model version with what it was trained on, and score with exactly its features.
 - [Score a large table in batches](score-a-large-table.md): read an input and write a result larger than the task's memory, one batch at a time, committed once.
-- [Look at a model in the web interface](look-at-a-model.md): see a model's pointers, versions, drift and A/B tests in the Models area.
+- [Look at a model in the web interface](look-at-a-model.md): see a model's pointers, versions, what a version was trained on, drift and A/B tests in the Models area.
 - [Inspect and download artifact versions](inspect-and-download-artifact-versions.md): see what an artifact holds and copy a version to your machine.
 - [Limit how many versions are kept](limit-artifact-versions.md): keep only the newest versions of an artifact.
 - [Delete an artifact version](delete-an-artifact-version.md): remove one version or a whole artifact; Lakana cannot undo it.

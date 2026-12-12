@@ -1,10 +1,11 @@
 # Look at a model in the web interface
 
 After this guide you can find a model in the web interface, see which of its versions are
-Champion and Challenger, whether a scored version needs a look for drift, and how an A/B test
-splits the scoring. You need read permission (`READ_TABLE`) on the model and permission to read its
-environment. The Models area only shows; training, pointers and tests change through the project's
-Git repository (see [Train a model and score with its features](train-and-score-a-model.md)).
+Champion and Challenger, what a version was trained on and what scored it, whether a scored
+version needs a look for drift, and how an A/B test splits the scoring. You need read permission
+(`READ_TABLE`) on the model and permission to read its environment. The Models area only shows;
+training, pointers and tests change through the project's Git repository (see
+[Train a model and score with its features](train-and-score-a-model.md)).
 
 A **model** is an artifact whose versions a training run stored with what they were trained on.
 The **pointers**, such as `champion` and `challenger`, name the version each scoring asset uses.
@@ -44,7 +45,32 @@ opens the model there. The other way round, the Overview of an artifact in the C
 the artifact is a model and links to its page in Models; that line needs read access to the
 artifact's environment, as the list of models does.
 
-## 3. Open an A/B test
+## 3. Open a version
+
+Choose a version's number on the **Versions** tab. A version stored in a format that runs code
+when it is loaded says so above its tabs. The page has four tabs:
+
+- **Overview**: the version's format, library, class, when and by whom it was trained, the run and
+  commit that trained it, its pointers and its drift; where its params and metrics are kept, every
+  metric and param it logged, and its files with the command that downloads them.
+- **Training data**: its features and their types; each training set, with its spine, its time
+  column and the feature tables it joined; each input with the snapshots it read; and the profile
+  of the training data, a row per feature. **Show profile** next to a feature shows that
+  feature's whole profile.
+- **Lineage**: the tables it was trained on and the snapshot of each; what the model feeds, as the
+  project declares it; and **Scored by**, the scoring runs of the last 30 days that judged its
+  drift, each with its prediction table, the pointer it scored through and how many columns
+  needed a look. A scoring set with drift switched off is not listed.
+- **Drift**: how the newest scoring run compared each feature and prediction with the training
+  data, a row per column, filtered by kind and state. A row that needs a look says what moved;
+  choose a column's name for its results of the last 30 days.
+
+A table you may not read is left out: a training set whose spine it is, a feature table and an
+input that reads it are not listed, and a scoring run whose prediction table you may not read
+says **No table you may read**. The profile and the drift of each feature come with the model, so a reader of the model
+sees them for every feature.
+
+## 4. Open an A/B test
 
 Choose a test's name on the **A/B tests** tab, or in the A/B test panel of the Overview. Its page
 shows the arms and their shares, when, at which commit and by whom it started, and three panels:
@@ -65,5 +91,6 @@ administrator for `READ_TABLE` on it.
 ## The same from the command line
 
 Each part of the area has a `lakana model` command: `lakana model list`, `lakana model show`,
-`lakana model version list`, `lakana model pointer list` and `history`, and `lakana model ab-test
-list`, `show`, `history` and `run list`. See [lakana model](../reference/cli/lakana-model.md).
+`lakana model version list` and `show`, `lakana model profile show`, `lakana model drift list`,
+`lakana model pointer list` and `history`, and `lakana model ab-test list`, `show`, `history` and
+`run list`. See [lakana model](../reference/cli/lakana-model.md).
