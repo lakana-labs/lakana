@@ -551,3 +551,18 @@ def test_the_docs_examples_jobs_restore_no_uv_cache(name: str) -> None:
 
     assert not [s for s in job["steps"] if "actions/cache@" in str(s.get("uses", ""))]
     assert "DOCS_UV_CACHE" not in str(job)
+
+
+# The spec's exit criteria for machine learning: the ML tutorial's example checks each one, with a
+# comment `# exit criterion N: <what it proves>` above the check. 4 and 5 come with part 2 of the
+# tutorial; the set shrinks only when the maintainer cuts a section.
+EXIT_CRITERIA = {1, 2, 3, 6, 7}
+
+
+def test_the_ml_tutorial_checks_every_exit_criterion() -> None:
+    """Each exit criterion has its check in the tutorial's example, and no other number does."""
+    text = (EXAMPLES / "predict-churn" / "run.sh").read_text(encoding="utf-8")
+
+    found = {int(n) for n in re.findall(r"^# exit criterion (\d): \S", text, re.MULTILINE)}
+
+    assert found == EXIT_CRITERIA

@@ -37,6 +37,6 @@ start with [The catalog and the web interface](../how-to/index.md#the-catalog-an
 
     <span class="lakana-level">Advanced</span>
 
-    Store a trained model as an artifact, make predictions with it, and look at and download the model.
+    Build features from your star schema, train a model, and score on a schedule into gold.
 
 </div>

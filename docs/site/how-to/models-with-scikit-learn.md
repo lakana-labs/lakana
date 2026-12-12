@@ -55,9 +55,8 @@ project's environment:
 uv lock
 ```
 
-You commit `pyproject.toml` and `uv.lock` with the assets in step 4. The tutorial
-[Train a model and score with it](../tutorials/train-a-model.md) runs these steps, a scikit-learn
-model included, in a test on every change.
+You commit `pyproject.toml` and `uv.lock` with the assets in step 4. A project with these steps,
+a scikit-learn model stored as an artifact included, runs in a test on every change.
 
 Both assets of one project run from the same lock, so they use the same scikit-learn version. That
 matters: a model saved by one version of scikit-learn may not load in another. If the
@@ -151,9 +150,9 @@ A table of customers too large for the task's memory can be scored in batches: r
 ## 4. Deploy and run
 
 Commit both files and the new `uv.lock`, and deploy, as in "Deploy, dry-run, roll back" in
-[Projects and deploys](projects.md). The tutorial
-[Train a model and score with it](../tutorials/train-a-model.md) shows the same steps, from the
-first commit, with what you will see. Then run the project:
+[Projects and deploys](projects.md). The tutorial's section
+[Commit, deploy and run](../tutorials/train-a-model.md#commit-deploy-and-run) shows a first
+commit and deploy, with what you will see. Then run the project:
 
 <!-- source: docs/examples/train-and-predict/run.sh#run -->
 ```bash

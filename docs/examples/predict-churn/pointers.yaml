@@ -1,0 +1,7 @@
+environments:
+  prod:
+    secrets_scan: block
+  dev:
+    models:
+      pointers:
+        gold.churn_model: {champion: 1}

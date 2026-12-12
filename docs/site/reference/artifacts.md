@@ -113,9 +113,9 @@ otherwise the current version (see "Versions"). The consumer's lineage records t
 
 ### The two assets, as code
 
-The [tutorial "Train a model and score with it"](../tutorials/train-a-model.md) has a complete
-example that runs. This is a different example from the tutorial's: the first asset stores a small
-JSON file; the second reads it. The block is parsed for syntax, not run.
+[Train a scikit-learn model and score with it](../how-to/models-with-scikit-learn.md) shows a
+producer that saves a scikit-learn model and a consumer that loads it. This is a different
+example: the first asset stores a small JSON file; the second reads it. The block is parsed for syntax, not run.
 
 ```python
 import json
