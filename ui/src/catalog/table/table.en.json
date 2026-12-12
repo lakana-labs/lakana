@@ -466,5 +466,9 @@
     "policiesCut": "Only the first 200 are shown.",
     "managePolicies": "Manage row filters and masks"
   },
-  "loadingTab": "Loading the tab…"
+  "loadingTab": "Loading the tab…",
+  "model": {
+    "line": "This artifact is a model.",
+    "link": "See its versions, pointers and drift in Models"
+  }
 }

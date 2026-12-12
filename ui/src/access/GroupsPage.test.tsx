@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { areasFor } from "../shell/areas";
@@ -90,6 +90,20 @@ describe("GroupsPage", () => {
     await screen.findByText(/^\d+ groups?$/);
     expect(search).toHaveFocus();
     expect(search).toBeInTheDocument();
+  });
+
+  it("follows the address when it changes from outside, and never writes the old words back", async () => {
+    const { router } = renderShell(`${PATH}?q=ops`, { routes: groupRoutes() });
+    const search = await screen.findByRole("searchbox", { name: "Find groups" });
+    expect(search).toHaveValue("ops");
+
+    await act(async () => {
+      await router.navigate(PATH);
+    });
+    expect(search).toHaveValue("");
+    // Past the typing pause, the address is still the one the link went to.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(router.state.location.search).toBe("");
   });
 
   it("keeps the words on Refresh", async () => {

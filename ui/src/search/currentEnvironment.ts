@@ -31,7 +31,7 @@ function after(
 
 /**
  * The environment of the current page: `?env=`, `?environment=`, else the one an address of a
- * table, job, query, connection or environment names.
+ * table, job, query, connection, model or environment names.
  *
  * @param pathname - The address's path.
  * @param search - The address's query, with its `?`.
@@ -59,6 +59,7 @@ export function currentEnvironment(pathname: string, search: string): string | n
     after(segments, "jobs", 3, ["job", "runs", "versions"]) ??
     after(segments, "queries", 3, ["runs", "saved"]) ??
     after(segments, "connections", 2) ??
+    after(segments, "models", 3) ??
     (segments[0] === "settings" && segments[1] === "environments" && segments.length > 2
       ? (segments[2] as string)
       : null)

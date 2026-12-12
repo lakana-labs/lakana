@@ -18,6 +18,7 @@ import type { ListSortSpec } from "../shell/listSort";
 import { SortHeader } from "../shell/SortHeader";
 import { useListSort } from "../shell/useListSort";
 import { useFocusAfter } from "../shell/useFocusAfter";
+import { useTypedText } from "../shell/useTypedText";
 import { VisibleText } from "../shell/VisibleText";
 import "./access.css";
 import "./accessStrings";
@@ -119,7 +120,7 @@ export function GroupsPage(): JSX.Element {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   const words = params.get("q") ?? "";
-  const [typed, setTyped] = useState(words);
+  const [typed, setTyped] = useTypedText(words);
   const [round, setRound] = useState(0);
   const [creating, setCreating] = useState(false);
   const [note, setNote] = useState("");
