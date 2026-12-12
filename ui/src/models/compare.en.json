@@ -30,6 +30,7 @@
       "show": "Show",
       "showTable": "Show the rows of {{table}}",
       "hide": "Hide",
+      "hideTable": "Hide the rows of {{table}}",
       "reading": "Reading the rows…",
       "readingSlow": "Reading the rows: waiting for a worker…",
       "firstRows": "Showing the first 100 rows; open the table's Preview for the rest.",
@@ -41,11 +42,10 @@
       "refresh": "Refresh the list",
       "failed": "The rows could not be read: {{error}}",
       "truncated": "The search looked at the first 50 tables downstream of the model; a comparison further away may be missing.",
-      "none": "No comparison table was found downstream of this model.",
-      "noneHow": "Write one in an asset that reads the model's prediction table, with lakana.compare for Champion against Challenger or lakana.compare_groups for the groups of an A/B test.",
+      "none": "No comparison table was found among the tables you may read downstream of this model.",
+      "noneHow": "A table is listed when an asset you may see writes it from the model's predictions, with lakana.compare for Champion against Challenger or lakana.compare_groups for the groups of an A/B test. Seeing assets needs read access to the environment.",
       "howMetrics": "Comparing versions",
       "howGroups": "Comparing the groups",
-      "readFailed": "The comparison tables could not be read.",
       "metricsRegion": "{{table}}: metrics",
       "groupsRegion": "{{table}}: groups",
       "prediction": "Prediction",
@@ -68,8 +68,8 @@
       },
       "masked": "Masked",
       "maskedWords": "Masked for you",
-      "noValue": "No value",
-      "columns": "{{count}} columns"
+      "masksUnknown": "This read does not name every column masked for you, so a value here may be masked.",
+      "noValue": "No value"
     }
   }
 }

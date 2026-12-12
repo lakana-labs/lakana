@@ -100,7 +100,8 @@ pair. The Compare page shows, a column per version:
 - **Params**: every param, and whether it **Differs** between the versions or is the **Same**.
 
 The page's address names the versions (`…/compare?versions=3,5`), so it can be shared. A deleted
-version cannot be compared; the page names it and sends you back to the Versions tab.
+version cannot be compared; the page names it and sends you back to the Versions tab. The outcomes
+below stay on the page when the versions cannot be compared.
 
 **On outcomes** lists the tables your project's assets write with `lakana.compare` (Champion
 against Challenger, or one version against another, on rows whose outcome is known) and
@@ -113,8 +114,10 @@ rows to compare**. The page shows numbers only, no charts; open a table in the C
 
 The rows are read with a query that runs as you, with your masks and row filters, so **Show**
 needs the right to run queries in the environment; without it, the page says so and sends no
-query. A table you may not read is not listed, and when no table is found the page says what to
-write and links to the reference.
+query. A masked column says **Masked** in its cells, and a line above the rows names the masked
+columns. A table you may not read is not listed. When none is found, the page says how a table is
+found and links to the reference: an asset you may see must write it from the model's
+predictions, and seeing assets needs read access to the environment.
 
 ## If you are refused
 

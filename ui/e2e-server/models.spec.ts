@@ -424,7 +424,20 @@ test.describe("the Models area against the server", () => {
     const asked: string[] = [];
     page.on("request", (sent) => asked.push(`${sent.method()} ${decodeURIComponent(sent.url())}`));
 
+    const listed = page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        new URL(response.url()).pathname.endsWith("/comparisons"),
+    );
     await page.goto(`/models/${environment}/gold/churn/compare?versions=2,3`);
+    // The server's answer itself leaves the hidden table out: not listed, and not counted.
+    const answer = await listed;
+    expect(answer.status()).toBe(200);
+    const text = await answer.text();
+    expect(text).not.toContain("hidden_outcome");
+    const body = JSON.parse(text) as { items: { table: string }[]; truncated: boolean };
+    expect(body.items.map((item) => item.table)).toEqual(["gold.ab_outcome", "gold.outcome"]);
+    expect(body.truncated).toBe(false);
     await expect(page.getByRole("heading", { level: 1, name: "Compare" })).toBeVisible();
     const outcomes = page.locator("#outcomes");
     await expect(outcomes.getByRole("link", { name: "gold.ab_outcome" })).toBeVisible();
@@ -443,11 +456,10 @@ test.describe("the Models area against the server", () => {
     ).toBeVisible();
     await page.waitForLoadState("networkidle");
     expect(await violations(page), "the comparison").toEqual([]);
-    // No query was sent, and the hidden table was named in no request.
+    // No query was sent.
     expect(asked.filter((sent) => sent.startsWith("POST") && sent.includes("/preview"))).toEqual(
       [],
     );
-    expect(asked.filter((sent) => sent.includes("hidden_outcome"))).toEqual([]);
     await page.context().close();
   });
 });

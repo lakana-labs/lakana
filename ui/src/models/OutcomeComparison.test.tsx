@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18next from "i18next";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -122,6 +122,8 @@ describe("outcomes on the Compare page", () => {
     renderCompare([METRICS], previewRoutes("churn_comparison", METRIC_ROWS));
 
     expect(await screen.findByRole("heading", { level: 2, name: "On outcomes" })).toBeVisible();
+    // A panel, as Metrics and Params are.
+    expect(screen.getByRole("region", { name: "On outcomes" })).toHaveClass("flat-panel");
     expect(await screen.findByRole("link", { name: "gold.churn_comparison" })).toHaveAttribute(
       "href",
       "/catalog/prod/gold/churn_comparison",
@@ -195,6 +197,75 @@ describe("outcomes on the Compare page", () => {
     expect(rows[1]).toBe("aucchurn_scoreMaskedMasked for you48,210");
   });
 
+  it("marks masked metric, prediction and group columns too, and names every masked column", async () => {
+    const masked = rowsPage(METRIC_COLUMNS, [[null, null, null, 0.84, "48210"]], {
+      masked_columns: ["model_pointer", "metric", "prediction"].map((column) => ({
+        table: "gold.churn_comparison",
+        column,
+      })),
+    });
+    renderCompare([METRICS], previewRoutes("churn_comparison", masked));
+
+    await show("gold.churn_comparison");
+    expect(await rowsOf("gold.churn_comparison: metrics")).toEqual([
+      "MetricPredictionMaskedMasked for youRows (Masked)",
+      "MaskedMasked for youMaskedMasked for you0.8448,210",
+    ]);
+    expect(screen.getByText("Masked for you:").closest("p")).toHaveTextContent(
+      "Masked for you: model_pointer, metric, prediction",
+    );
+    cleanup();
+
+    const group = rowsPage(
+      GROUP_COLUMNS,
+      [[null, "9000", "310", "12", 0.112, null, null, null, null, "ok"]],
+      {
+        masked_columns: [{ table: "gold.churn_ab_result", column: "ab_group" }],
+      },
+    );
+    renderCompare([GROUPS], previewRoutes("churn_ab_result", group));
+    await show("gold.churn_ab_result");
+    const rows = await rowsOf("gold.churn_ab_result: groups");
+    expect(rows[1]).toMatch(/^MaskedMasked for you9,000/u);
+  });
+
+  it("says when the masked columns were not all named", async () => {
+    const unknown = rowsPage(METRIC_COLUMNS, METRIC_ROWS.rows, { masked_columns: null });
+    renderCompare([METRICS], previewRoutes("churn_comparison", unknown));
+
+    await show("gold.churn_comparison");
+    expect(
+      await screen.findByText(
+        "This read does not name every column masked for you, so a value here may be masked.",
+      ),
+    ).toBeInTheDocument();
+    cleanup();
+
+    const cut = rowsPage(METRIC_COLUMNS, METRIC_ROWS.rows, {
+      masked_columns: [{ table: "gold.churn_comparison", column: "value" }],
+      masked_columns_cut: 2,
+    });
+    renderCompare([METRICS], previewRoutes("churn_comparison", cut));
+    await show("gold.churn_comparison");
+    expect((await screen.findByText("Masked for you:")).closest("p")).toHaveTextContent(
+      "Masked for you: value and 2 more",
+    );
+    expect(
+      screen.getByText(
+        "This read does not name every column masked for you, so a value here may be masked.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("names the table on its Hide button", async () => {
+    renderCompare([METRICS], previewRoutes("churn_comparison", METRIC_ROWS));
+
+    await show("gold.churn_comparison");
+    expect(
+      await screen.findByRole("button", { name: "Hide the rows of gold.churn_comparison" }),
+    ).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("explains a refused preview with the next step", async () => {
     const server = renderCompare([METRICS], {
       "GET /api/v1/principals/ana.nowak/permissions": {
@@ -238,12 +309,16 @@ describe("outcomes on the Compare page", () => {
     expect(reads()).toBe(2);
   });
 
-  it("tells how to write a comparison when none is found", async () => {
+  it("says how a comparison is found when none is, without telling why", async () => {
+    // The same answer for no table and for a reader who sees no asset: neither is told apart.
     renderCompare([]);
 
     expect(
-      await screen.findByText("No comparison table was found downstream of this model."),
+      await screen.findByText(
+        "No comparison table was found among the tables you may read downstream of this model.",
+      ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/Write one/u)).toBeNull();
     expect(screen.getByRole("link", { name: "Comparing versions" })).toHaveAttribute(
       "href",
       "https://lakana-labs.github.io/lakana/reference/models/#comparing-versions",

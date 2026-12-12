@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 
-import { aModel, aVersion, MODEL_API, modelRoutes, pageOf, REFUSED } from "../test/models";
+import { aModel, aVersion, METRICS, MODEL_API, modelRoutes, pageOf, REFUSED } from "../test/models";
 import { fakeServer, type FakeRoute } from "../test/server";
 import { AreaScreen } from "./ModelsScreen";
 
@@ -111,6 +111,65 @@ describe("the Compare page: versions side by side", () => {
     expect(versionReads(server)).toEqual(["/versions?limit=1000", "/versions/8", "/versions/7"]);
   });
 
+  it("reads past the first page for the newest two live versions", async () => {
+    const server = renderAt(`${PAGE}/compare`, {
+      [`GET ${MODEL_API}`]: { status: 200, body: aModel({ pointers: {} }) },
+      [`GET ${MODEL_API}/versions`]: (request) =>
+        request.path.includes("cursor=")
+          ? pageOf([aVersion(8), aVersion(7)])
+          : pageOf([aVersion(9, { deleted_at: "2026-12-11T06:00:00Z" })], "next"),
+      [`GET ${MODEL_API}/versions/8`]: { status: 200, body: aVersion(8) },
+      [`GET ${MODEL_API}/versions/7`]: { status: 200, body: aVersion(7) },
+    });
+
+    expect(await screen.findByRole("table", { name: "Metrics" })).toBeInTheDocument();
+    expect(versionReads(server)).toEqual([
+      "/versions?limit=1000",
+      "/versions?limit=1000&cursor=next",
+      "/versions/8",
+      "/versions/7",
+    ]);
+  });
+
+  it("still lists the outcomes when the versions cannot be compared", async () => {
+    const comparisons = {
+      [`GET ${MODEL_API}/comparisons`]: {
+        status: 200,
+        body: { items: [METRICS], next_cursor: null, truncated: false },
+      },
+    };
+    renderAt(`${PAGE}/compare?versions=2,3`, {
+      ...comparisons,
+      [`GET ${MODEL_API}/versions/2`]: {
+        status: 200,
+        body: aVersion(2, { deleted_at: "2026-12-05T09:00:00Z", deleted_by: "ana.nowak" }),
+      },
+    });
+    expect(
+      await screen.findByText("Version 2 is deleted, so it cannot be compared."),
+    ).toBeInTheDocument();
+    const deleted = await screen.findByRole("region", { name: "On outcomes" });
+    expect(
+      await within(deleted).findByRole("link", { name: "gold.churn_comparison" }),
+    ).toBeVisible();
+    cleanup();
+
+    // The A/B test page links to the default pair (and #outcomes, whose scroll the outcome
+    // tests check); a model with one live version has none.
+    renderAt(`${PAGE}/compare`, {
+      ...comparisons,
+      [`GET ${MODEL_API}`]: { status: 200, body: aModel({ pointers: {} }) },
+      [`GET ${MODEL_API}/versions`]: pageOf([aVersion(8)]),
+    });
+    expect(
+      await screen.findByText(
+        "This model has fewer than two live versions, so there is nothing to compare yet.",
+      ),
+    ).toBeInTheDocument();
+    const few = await screen.findByRole("region", { name: "On outcomes" });
+    expect(await within(few).findByRole("link", { name: "gold.churn_comparison" })).toBeVisible();
+  });
+
   it("marks params that differ in words", async () => {
     renderAt(`${PAGE}/compare?versions=3,5`, {
       [`GET ${MODEL_API}/versions/3`]: {
@@ -121,6 +180,8 @@ describe("the Compare page: versions side by side", () => {
 
     expect(await screen.findByRole("table", { name: "Params" })).toBeInTheDocument();
     expect(rowsOf("Params")).toEqual(["n_estimators200200Same", "learning_rate0.10.05Differs"]);
+    // A param that differs is a fact, not a warning: the pill claims no colour.
+    expect(screen.getByText("Differs", { selector: ".pill" })).not.toHaveClass("pill-warn");
   });
 
   it("refuses one version or more than five with the next step", async () => {
@@ -173,10 +234,10 @@ describe("the Versions tab: choosing versions to compare", () => {
 
     const compare = await screen.findByRole("link", { name: "Compare" });
     expect(compare).toHaveAttribute("href", `${PAGE}/compare`);
-    await user.click(await screen.findByRole("checkbox", { name: "Pick 3 to compare" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Pick version 3 to compare" }));
     // A deleted version cannot be picked.
-    expect(screen.queryByRole("checkbox", { name: "Pick 2 to compare" })).toBeNull();
-    await user.click(screen.getByRole("checkbox", { name: "Pick 5 to compare" }));
+    expect(screen.queryByRole("checkbox", { name: "Pick version 2 to compare" })).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: "Pick version 5 to compare" }));
 
     expect(router.state.location.search).toBe("?pick=3%2C5");
     expect(router.state.location.pathname).toBe(`${PAGE}/versions`);
@@ -184,7 +245,7 @@ describe("the Versions tab: choosing versions to compare", () => {
       "href",
       `${PAGE}/compare?versions=3,5`,
     );
-    await user.click(screen.getByRole("checkbox", { name: "Pick 3 to compare" }));
+    await user.click(screen.getByRole("checkbox", { name: "Pick version 3 to compare" }));
     expect(screen.getByRole("link", { name: "Compare 1 version" })).toHaveAttribute(
       "href",
       `${PAGE}/compare?versions=5`,

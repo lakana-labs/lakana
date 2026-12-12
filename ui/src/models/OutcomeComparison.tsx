@@ -20,6 +20,7 @@ import { usePreview } from "../catalog/table/usePreview";
 import { DOCS_URL } from "../shell/docs";
 import { PendingButton } from "../shell/PendingButton";
 import { useResource } from "../shell/useResource";
+import { pageCells, ResultNotes } from "../shell/ResultGrid";
 import { markedText, VisibleText } from "../shell/VisibleText";
 import { StatusLabel } from "../status/StatusLabel";
 import { TableLink } from "./frame";
@@ -48,8 +49,9 @@ const HOW_TO = {
 } as const;
 
 /**
- * A comparison state as a quiet pill: its words for a state the page knows, and one a newer
- * helper writes as the table holds it, with the glyph of a state the interface does not know.
+ * A comparison state as a pill with its glyph: Enough rows is well, Too few rows to compare
+ * warns (the group has no interval to go by), and a state a newer helper writes is shown as the
+ * table holds it, with the glyph of a state the interface does not know.
  *
  * @param props - The state.
  * @param props.state - The state as the table holds it.
@@ -57,10 +59,14 @@ const HOW_TO = {
  */
 export function ComparisonState({ state }: { readonly state: string }): JSX.Element {
   const { t } = useTranslation();
-  return COMPARISON_STATES.has(state) ? (
-    <span className="pill pill-neutral">{comparisonStateWord(t, state)}</span>
-  ) : (
-    <StatusLabel kind="other" value={state} />
+  if (!COMPARISON_STATES.has(state)) {
+    return <StatusLabel kind="other" value={state} />;
+  }
+  return (
+    <StatusLabel
+      kind={state === "ok" ? "succeeded" : "warning"}
+      label={comparisonStateWord(t, state)}
+    />
   );
 }
 
@@ -137,6 +143,9 @@ function MetricsRows({ table, page, by, masked }: RowsProps): JSX.Element {
   const numbers = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 4 });
   const pivot = metricsTable(page, by);
   const none = t("models.compare.outcomes.noValue");
+  // A masked `by` column masks every head: the values under it are the mask's, not the groups'.
+  const maskedBy = by.some((name) => masked.has(name));
+  const maskedWord = t("models.compare.outcomes.masked");
   return (
     <div className="list-scroll compare-scroll">
       <table
@@ -149,12 +158,14 @@ function MetricsRows({ table, page, by, masked }: RowsProps): JSX.Element {
             <th scope="col">{t("models.compare.outcomes.prediction")}</th>
             {pivot.heads.map((head) => (
               <th key={head} scope="col" className="number">
-                <VisibleText text={head} />
+                {maskedBy ? maskedCell(t) : <VisibleText text={head} />}
               </th>
             ))}
             {pivot.heads.map((head) => (
               <th key={`rows ${head}`} scope="col" className="number">
-                {t("models.compare.outcomes.rowsOf", { head: markedText(head) })}
+                {t("models.compare.outcomes.rowsOf", {
+                  head: maskedBy ? maskedWord : markedText(head),
+                })}
               </th>
             ))}
           </tr>
@@ -164,11 +175,11 @@ function MetricsRows({ table, page, by, masked }: RowsProps): JSX.Element {
             <tr key={JSON.stringify([row.metric, row.prediction])}>
               <th scope="row">
                 <span className="row-name">
-                  <VisibleText text={row.metric} />
+                  {masked.has("metric") ? maskedCell(t) : <VisibleText text={row.metric} />}
                 </span>
               </th>
               <td>
-                <VisibleText text={row.prediction} />
+                {masked.has("prediction") ? maskedCell(t) : <VisibleText text={row.prediction} />}
               </td>
               {row.values.map((value, at) => (
                 <td key={pivot.heads[at]} className="number">
@@ -213,6 +224,7 @@ function GroupsRows({ table, page, by, masked }: RowsProps): JSX.Element {
   const none = t("models.compare.outcomes.noValue");
   const figure = (name: string, value: number | null): ReactNode =>
     masked.has(name) ? maskedCell(t) : numberCell(numbers, value, none);
+  const maskedBy = by.some((name) => masked.has(name));
   return (
     <div className="list-scroll compare-scroll">
       <table
@@ -242,7 +254,7 @@ function GroupsRows({ table, page, by, masked }: RowsProps): JSX.Element {
             <tr key={index}>
               <th scope="row">
                 <span className="row-name">
-                  <VisibleText text={group.group} />
+                  {maskedBy ? maskedCell(t) : <VisibleText text={group.group} />}
                 </span>
               </th>
               {FIGURES.map((name) => (
@@ -368,6 +380,10 @@ function Rows({ environment, comparison, parts, onBusy, onRefresh }: TableRowsPr
   const props = { table: comparison.table, page, by: comparison.by, masked };
   return (
     <>
+      <ResultNotes page={page} cells={pageCells(page, t)} own={comparison.table} />
+      {(page.masked_columns === null || page.masked_columns_cut > 0) && (
+        <p className="second">{t("models.compare.outcomes.masksUnknown")}</p>
+      )}
       {cut && (
         <p className="second">
           {t("models.compare.outcomes.firstRows")}{" "}
@@ -413,7 +429,7 @@ function ComparisonPanel({
   const parts = splitDotted(comparison.table);
   const known = KINDS.has(comparison.kind) && parts !== null;
   return (
-    <section className="flat-panel" aria-labelledby={heading}>
+    <section className="compare-outcome" aria-labelledby={heading}>
       <div className="panel-head">
         <h3 className="panel-title" id={heading}>
           <TableLink environment={environment} dotted={comparison.table} />
@@ -423,11 +439,10 @@ function ComparisonPanel({
             className="button"
             pending={shown && busy}
             aria-expanded={shown}
-            aria-label={
-              shown
-                ? t("models.compare.outcomes.hide")
-                : t("models.compare.outcomes.showTable", { table: markedText(comparison.table) })
-            }
+            aria-label={t(
+              shown ? "models.compare.outcomes.hideTable" : "models.compare.outcomes.showTable",
+              { table: markedText(comparison.table) },
+            )}
             onPress={() => {
               setShown((was) => !was);
               setBusy(false);
@@ -493,7 +508,7 @@ export function OutcomeComparison({ modelRef: ref }: { readonly modelRef: ModelR
       );
   } else if (found.items.length === 0) {
     body = (
-      <div className="flat-panel">
+      <div>
         <p>{t("models.compare.outcomes.none")}</p>
         <p>{t("models.compare.outcomes.noneHow")}</p>
         <p className="button-row">
@@ -504,7 +519,7 @@ export function OutcomeComparison({ modelRef: ref }: { readonly modelRef: ModelR
     );
   } else {
     body = (
-      <div className="panel-stack">
+      <div className="compare-outcomes">
         {found.items.map((comparison) => (
           <ComparisonPanel
             key={comparison.table}
@@ -517,10 +532,12 @@ export function OutcomeComparison({ modelRef: ref }: { readonly modelRef: ModelR
     );
   }
   return (
-    <section ref={section} className="panel-stack" id="outcomes" aria-labelledby={heading}>
-      <h2 className="panel-title" id={heading}>
-        {t("models.compare.outcomes.title")}
-      </h2>
+    <section ref={section} className="flat-panel" id="outcomes" aria-labelledby={heading}>
+      <div className="panel-head">
+        <h2 className="panel-title" id={heading}>
+          {t("models.compare.outcomes.title")}
+        </h2>
+      </div>
       <p className="second">{t("models.compare.outcomes.line")}</p>
       {found?.truncated === true && (
         <p className="panel-note">{t("models.compare.outcomes.truncated")}</p>

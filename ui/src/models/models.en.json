@@ -239,7 +239,7 @@
     "link": "Compare",
     "linkCount_one": "Compare {{count}} version",
     "linkCount_other": "Compare {{count}} versions",
-    "pick": "Pick {{version}} to compare",
+    "pick": "Pick version {{version}} to compare",
     "picked": "Versions to compare",
     "testOutcomes": "Outcomes of this test on the Compare page"
   }

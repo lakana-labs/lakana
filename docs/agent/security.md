@@ -3475,17 +3475,25 @@ its own. What each part reads, and why it reveals nothing the routes do not:
   `lakana.compare` or `lakana.compare_groups` writes; as hidden tables never enter the 50,
   `truncated` cannot count them. The route reads names and columns only, never a row. The page
   reads the comparison list and, on **Show**, the table's rows through the Catalog's preview
-  (`usePreview`), as the person: masks and row filters apply, a masked cell says so, a person
+  (`usePreview`), as the person: masks and row filters apply, a masked cell says so in every
+  column (a masked `by` column masks the heads or groups), the masked columns are named above
+  the rows, and a page that does not name them all (`masked_columns` null or cut) says a value
+  may be masked; a person
   without the query right gets the Preview's sentence and no query is sent, and a table gone
   since the list was read says so. Versions come from `?versions=` and are read through the
-  version route; a deleted version is named, a number that is not one reads nothing. The table
+  version route; a deleted version is named, a number that is not one reads nothing. The
+  outcomes stay when the versions cannot be compared, but a refused version read shows the one
+  refusal and sends nothing more. When nothing is found the page says how a table is found
+  (through assets the person may see, which needs read access to the environment), the same for
+  no table and for a reader without `READ_ENVIRONMENT`, so it tells neither apart. The table
   names, `by` values and group values go through `VisibleText`/`markedText`; a comparison kind
   or a state the interface does not know is shown as sent. Pins:
   `test_ml_comparisons.py` (`test_a_table_the_caller_may_not_read_is_not_listed_or_counted`,
   `test_a_comparison_behind_a_prediction_table_the_caller_may_not_read_is_not_found`,
-  `test_a_reader_without_the_environment_walks_nothing`), the comparison tests of `api/platform/test_models.py` (one 403
-  whatever exists, a table's name refused as the model), `ui/e2e-server/models.spec.ts` (`a
-  person without the query right sees the comparison tables and why their rows are not shown`),
+  `test_a_reader_without_the_environment_walks_nothing`), the comparison tests of
+  `api/platform/test_models.py` (one 403 whatever exists, a table's name refused as the model),
+  `ui/e2e-server/models.spec.ts` (`a person without the query right sees the comparison tables
+  and why their rows are not shown`, which reads the route's own answer for the hidden table),
   `OutcomeComparison.test.tsx` and the Compare page in the walk of `hidden-characters.spec.ts`.
 
 ## Table writes sent in parts (#22)

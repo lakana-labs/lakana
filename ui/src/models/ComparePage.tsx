@@ -29,7 +29,7 @@ import {
   sideBySide,
   type VersionColumns,
 } from "./compareVersions";
-import { modelTrail, Unread } from "./frame";
+import { isRefusal, modelTrail, Unread } from "./frame";
 import { OutcomeComparison } from "./OutcomeComparison";
 import { modelPath } from "./paths";
 import { PointerPill } from "./words";
@@ -42,7 +42,8 @@ type Compared =
 
 /**
  * The versions to compare when the address names none: the champion and the challenger, or the
- * newest two live versions when either pointer is missing.
+ * newest two live versions when either pointer is missing, read page after page until two are
+ * found, as a page may hold deleted versions only.
  *
  * @param ref - The model.
  * @returns The versions' numbers; fewer than two when the model has fewer live versions.
@@ -54,11 +55,18 @@ async function defaultVersions(ref: ModelRef): Promise<number[]> {
   if (champion !== undefined && challenger !== undefined && champion !== challenger) {
     return [champion, challenger];
   }
-  const page = await listModelVersions(ref, null);
-  return page.items
-    .filter((version) => version.deleted_at === null)
-    .slice(0, MIN_COMPARED)
-    .map((version) => version.version);
+  const live: number[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await listModelVersions(ref, cursor);
+    live.push(
+      ...page.items
+        .filter((version) => version.deleted_at === null)
+        .map((version) => version.version),
+    );
+    cursor = page.nextCursor;
+  } while (live.length < MIN_COMPARED && cursor !== null);
+  return live.slice(0, MIN_COMPARED);
 }
 
 /**
@@ -255,7 +263,7 @@ function VersionTables({
           label: t("models.compare.differs"),
           cells: columns.params.map((param) =>
             param.differs ? (
-              <span className="pill pill-warn">{t("models.compare.differs")}</span>
+              <span className="pill pill-neutral">{t("models.compare.differs")}</span>
             ) : (
               <span className="pill pill-neutral">{t("models.compare.same")}</span>
             ),
@@ -267,8 +275,10 @@ function VersionTables({
 }
 
 /**
- * Reads the versions and shows them side by side, then the outcomes. A refusal of any version
- * read shows the area's one permission state, and nothing more is read.
+ * Reads the versions and shows them side by side, then the outcomes. The outcomes stay when the
+ * versions cannot be compared (too few, a deleted one, a read that failed), since the A/B test
+ * page links to them; a refusal of any version read shows the area's one permission state, and
+ * nothing more is read.
  *
  * @param props - The model and the versions the address names.
  * @param props.modelRef - The model.
@@ -291,19 +301,24 @@ function Compare({
   );
   const resource = useResource(load);
   const compared = resource.data;
-  if (compared === undefined) {
+  if (compared === undefined && (resource.error === null || isRefusal(resource.failure))) {
     return <Unread modelRef={ref} resource={resource} />;
   }
-  if (compared.kind === "too_few") {
-    return (
+  let versions: ReactNode;
+  const deleted =
+    compared?.kind === "versions"
+      ? compared.versions.filter((version) => version.deleted_at !== null)
+      : [];
+  if (compared === undefined) {
+    versions = <Unread modelRef={ref} resource={resource} />;
+  } else if (compared.kind === "too_few") {
+    versions = (
       <PickOnVersions modelRef={ref}>
         <p>{t("models.compare.tooFew")}</p>
       </PickOnVersions>
     );
-  }
-  const deleted = compared.versions.filter((version) => version.deleted_at !== null);
-  if (deleted.length > 0) {
-    return (
+  } else if (deleted.length > 0) {
+    versions = (
       <PickOnVersions modelRef={ref}>
         <p>
           {t("models.compare.deleted", {
@@ -314,11 +329,17 @@ function Compare({
         <p>{t("models.compare.deletedNext")}</p>
       </PickOnVersions>
     );
+  } else {
+    versions = (
+      <>
+        <p className="second">{t("models.compare.versionsLine")}</p>
+        <VersionTables versions={compared.versions} />
+      </>
+    );
   }
   return (
     <div className="panel-stack">
-      <p className="second">{t("models.compare.versionsLine")}</p>
-      <VersionTables versions={compared.versions} />
+      {versions}
       <OutcomeComparison modelRef={ref} />
     </div>
   );

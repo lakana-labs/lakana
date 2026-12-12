@@ -396,5 +396,14 @@ describe("values the interface does not know", () => {
     expect(knownWord(<ComparisonState state="ok" />)).toBe("Enough rows");
     expect(knownWord(<ComparisonState state="too_few" />)).toBe("Too few rows to compare");
     expect(otherWord(<ComparisonState state="underpowered" />)).toBe("underpowered");
+    // A state it knows is a pill with its own glyph too, so one column shows one form.
+    for (const [state, glyph] of [
+      ["ok", "succeeded"],
+      ["too_few", "warning"],
+    ] as const) {
+      const { container, unmount } = render(<ComparisonState state={state} />);
+      expect(container.querySelector(`.status-label .status-glyph-${glyph}`)).not.toBeNull();
+      unmount();
+    }
   });
 });

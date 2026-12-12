@@ -127,7 +127,9 @@ test.describe("the Models area", () => {
 
     await openPage(page, "/versions", "gold.churn_model");
     for (const version of [3, 5]) {
-      const box = page.getByRole("checkbox", { name: `Pick ${String(version)} to compare` });
+      const box = page.getByRole("checkbox", {
+        name: `Pick version ${String(version)} to compare`,
+      });
       await box.click();
       await expect(box).toBeChecked();
     }
