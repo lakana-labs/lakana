@@ -283,6 +283,15 @@ version 17 and its tasks get task description version 7, as other model assets d
 server and every worker first, and lock the project with the `lakana` of this release. A bound
 task token also reads the two tables of an outcome set. A project without one is unchanged.
 
+### Compare a model's versions from the command line
+
+`lakana model compare NAME` puts versions of a model side by side on their metrics, champion and
+challenger by default, and lists the comparison tables your assets write downstream of the model
+with `lakana.compare` and `lakana.compare_groups`, each with the command that shows its rows
+([Comparing versions from the command line](../reference/models.md#comparing-versions-from-the-command-line)).
+It reads the server's list of a model's comparison tables, so it needs a server of this release.
+Nothing else changes.
+
 ### Compare the groups of an A/B test
 
 `lakana.compare_groups(frame, outcome=..., kind="proportion")` gives each group of a test its

@@ -558,6 +558,34 @@ lakana sql "SELECT metric, round(max(value) FILTER (WHERE model_pointer = 'champ
 8 rows
 ```
 
+`lakana model compare` puts the two versions side by side on the metrics their training logged,
+champion and challenger by default, and lists the comparison tables it finds downstream of the
+model, each with the command that shows its rows:
+
+<!-- source: docs/examples/model-registry/run.sh#model-compare -->
+```bash
+lakana model compare gold.churn_model --env dev
+```
+
+<!-- output: model-registry#model-compare -->
+```text
+┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ metric        ┃ version 2 (champion) ┃ version 3 (challenger) ┃
+┡━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ accuracy      │ 0.915                │ 0.915                  │
+│ auc           │ 0.691445             │ 0.690615               │
+│ brier         │ 0.089859             │ 0.0910026              │
+│ f1            │ 0.585366             │ 0.585366               │
+│ log_loss      │ 0.379216             │ 0.373941               │
+│ positive_rate │ 0.065                │ 0.065                  │
+│ precision     │ 0.923077             │ 0.923077               │
+│ recall        │ 0.428571             │ 0.428571               │
+└───────────────┴──────────────────────┴────────────────────────┘
+Outcome comparisons:
+  gold.churn_comparison  metrics by model_version, model_pointer
+    lakana table preview gold.churn_comparison --env dev
+```
+
 In the web interface, the model's Compare page finds `gold.churn_comparison` downstream of the
 model and shows the same rows beside the two versions' logged metrics
 ([Compare versions](look-at-a-model.md#5-compare-versions)).

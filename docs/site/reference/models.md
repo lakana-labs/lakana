@@ -958,9 +958,32 @@ promised columns hides the table from the list; adding columns does not.
 The walk is yours: a table you may not read is not listed, and neither is a comparison downstream
 of a prediction table you may not read. Lakana looks at the first 50 tables it reaches, nearest
 first; when there were more, `truncated` is `true`, and a comparison further away may be missing.
-The tables are listed by `GET …/models/{name}/comparisons`, `client.models.comparisons` and the
-Compare page of the web interface, which reads their rows as you, with your masks and row
-filters ([Look at a model](../how-to/look-at-a-model.md#5-compare-versions)).
+The tables are listed by `GET …/models/{name}/comparisons`, `client.models.comparisons`,
+`lakana model compare` and the Compare page of the web interface, which reads their rows as you,
+with your masks and row filters ([Look at a model](../how-to/look-at-a-model.md#5-compare-versions)).
+
+### Comparing versions from the command line
+
+`lakana model compare` puts versions of one model side by side: a column per version, headed by
+its number and the pointers that name it (`version 2 (champion)`), and a row per metric its
+training logged, with an empty cell where a version has no such metric. Each version is one
+training run, with its own run, commit and metrics. Without version numbers it compares the
+versions `champion` and `challenger` name, or the two newest live versions where those pointers do
+not stand; name up to 10 versions to compare them in the order given. Below the table it lists the
+comparison tables found downstream of the model, as above, each with the `lakana table preview`
+command that shows its rows:
+
+<!-- source: docs/examples/model-registry/run.sh#model-compare -->
+```bash
+lakana model compare gold.churn_model --env dev
+```
+
+A reader who may not read the model is refused (exit 5) with the same words whether it exists or
+not, and a table the reader may not read is not listed. `--output json` prints one object:
+`versions` (each as `lakana model version show` prints it), `comparisons` (each with `table`,
+`kind`, `by` and `columns`) and `comparisons_truncated`. The whole example, with its output:
+[Score it in shadow](../how-to/train-and-score-a-model.md#score-it-in-shadow). The options are in the
+[CLI reference](cli/lakana-model.md#lakana-model-compare).
 
 ## Drift
 
