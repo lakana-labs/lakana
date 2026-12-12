@@ -30,6 +30,7 @@ import {
   type VersionColumns,
 } from "./compareVersions";
 import { modelTrail, Unread } from "./frame";
+import { OutcomeComparison } from "./OutcomeComparison";
 import { modelPath } from "./paths";
 import { PointerPill } from "./words";
 import "./compareStrings";
@@ -318,6 +319,7 @@ function Compare({
     <div className="panel-stack">
       <p className="second">{t("models.compare.versionsLine")}</p>
       <VersionTables versions={compared.versions} />
+      <OutcomeComparison modelRef={ref} />
     </div>
   );
 }
