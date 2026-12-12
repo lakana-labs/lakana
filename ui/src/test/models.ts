@@ -13,6 +13,7 @@ import type {
   AbTestRunOut,
   ModelOut,
   ModelPointerMoveOut,
+  ModelDriftOut,
   ModelPointerOut,
   ModelProfileOut,
   ModelVersionOut,
@@ -245,6 +246,55 @@ export const VERSIONS: readonly ModelVersionOut[] = [
   aVersion(2, { deleted_at: "2026-12-05T09:00:00Z", deleted_by: "ana.nowak" }),
   aVersion(1),
 ];
+
+/** The newest scoring run of version 7, the champion's. */
+export const NEWEST_RUN = "9c8b7a6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d";
+
+/** The scoring run before it. */
+export const EARLIER_RUN = "8b7a6d5c-4f3e-4a2b-1c0d-9e8f7a6b5c4d";
+
+/**
+ * A drift result of version 7: the feature `tenure_months` of the scoring set `customers` in
+ * the newest run, steady, judged against the training data.
+ *
+ * @param over - The fields that differ.
+ * @returns The result.
+ */
+export function aDriftResult(over: Partial<ModelDriftOut> = {}): ModelDriftOut {
+  return {
+    id: "d1e2f3a4-b5c6-4d7e-8f9a-0b1c2d3e4f5a",
+    version: 7,
+    pointer: "champion",
+    run_id: NEWEST_RUN,
+    kind: "feature",
+    column: "tenure_months",
+    segment: null,
+    state: "ok",
+    measure: "psi",
+    observed: {
+      measure: "psi",
+      psi: 0.04,
+      null_rate: 0.01,
+      rows: 48_000,
+      nulls: 480,
+      median: 24,
+      kind: "number",
+    },
+    band: {
+      threshold: 0.2,
+      null_rate: 0.01,
+      null_rate_shift: 0.1,
+      median: 23,
+      reference: "training",
+    },
+    alert: null,
+    table: "gold.churn_scores",
+    scoring_set: "customers",
+    snapshots: { "gold.customers": "4589123456789012399" },
+    observed_at: "2026-12-11T05:00:00Z",
+    ...over,
+  };
+}
 
 /**
  * A pointer as it stands.

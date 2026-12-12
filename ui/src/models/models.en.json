@@ -301,5 +301,31 @@
     "hideProfile": "Hide profile",
     "showProfileOf": "Show the profile of {{column}}",
     "hideProfileOf": "Hide the profile of {{column}}"
+  },
+  "lineage": {
+    "trainedOn": "Trained on",
+    "noTraining": "The record names no table you may read that this version was trained on.",
+    "table": "Table",
+    "role": "Read as",
+    "snapshot": "Snapshot",
+    "spineOf": "Spine of {{parameter}}",
+    "featureTableOf": "Feature table of {{parameter}}",
+    "input": "Input {{parameter}}",
+    "feeds": "Feeds",
+    "feedsRegion": "What {{name}} feeds",
+    "feedsNothing": "No asset the project declares reads this model.",
+    "reach_one": "Showing {{count}} step downstream.",
+    "reach_other": "Showing {{count}} steps downstream.",
+    "scoredBy": "Scored by",
+    "run": "Run",
+    "predictions": "Prediction table",
+    "pointer": "Pointer",
+    "at": "Judged",
+    "fired": "Drift",
+    "noTable": "No table you may read",
+    "noPointer": "None",
+    "noneFired": "None needs a look",
+    "notScored": "No scoring run judged this version's drift in the last 30 days. A scoring set with drift switched off leaves no trace here.",
+    "scoredNote": "Scoring runs of the last 30 days that judged drift; a scoring set with drift switched off is not listed."
   }
 }
