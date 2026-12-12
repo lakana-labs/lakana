@@ -277,7 +277,8 @@ is a model, and those about the spine or the feature tables tell whether they ex
 are or lack, and which columns a feature table taken whole has. A reader of the failed deploy
 who may not read the model, the spine or those feature tables (other than the project's own
 tables) is shown the line for an input that is no model in its place, in the same order, so a
-missing table reads as one they may not read; the one about a model trained on its own scores is
+missing table reads as one they may not read. As the feature tables are checked before the
+spine, every refusal about the spine tells of them too; the one about a model trained on its own scores is
 left out for them.
 
 **At run time** the task fails for good (`code_changed`) when the loaded version does not fit

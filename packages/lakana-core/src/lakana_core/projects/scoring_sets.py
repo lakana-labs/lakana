@@ -383,11 +383,13 @@ def resolve_scoring_sets(
             tables = told(*(feature.table for feature in training.features))
             problems.append(_of_model(text, model, not_a_model, *tables, parameter=parameter))
             continue
+        # Every refusal from here on tells that each feature table exists (checked just now).
+        features = tuple(feature.table for feature in training.features)
         spine = _spine_problem(parameter, declared.spine, declared.time, lookup, environment)
         if isinstance(spine, str):
             # Missing too: a reader who may not read the spine cannot tell that from the others,
             # which tell what it is or lacks.
-            tables = told(declared.spine)
+            tables = told(declared.spine, *features)
             problems.append(_of_model(spine, model, not_a_model, *tables, parameter=parameter))
             continue
         folded = {column.casefold() for column in spine}
@@ -406,7 +408,7 @@ def resolve_scoring_sets(
                 table=table,
                 model=model,
             )
-            tables = told(declared.spine, table)
+            tables = told(declared.spine, table, *features)
             problems.append(_of_model(text, model, not_a_model, *tables, parameter=parameter))
             continue
         clash = _clash(spine, training.features, lookup)
@@ -415,7 +417,7 @@ def resolve_scoring_sets(
             text = SPINE_CLASH.format(
                 parameter=parameter, spine=declared.spine, column=column, model=model
             )
-            tables = told(declared.spine, *whole)
+            tables = told(declared.spine, *whole, *features)
             problems.append(_of_model(text, model, not_a_model, *tables, parameter=parameter))
             continue
         found.append(

@@ -30,10 +30,13 @@ from lakana_core.grants.service import GrantService
 from lakana_core.models import (
     DeployKind,
     DeployRun,
+    DeployStatus,
     Environment,
     JobVersion,
     MlAbTest,
     MlModelPointer,
+    Principal,
+    PrincipalType,
     Repository,
     Table,
 )
@@ -1252,10 +1255,13 @@ def test_a_scoring_set_refusal_names_the_model_only_to_its_readers(
     [
         ({"sets": None}, ("gold.m",)),
         ({"sets": (_TRAINED, dataclasses.replace(_TRAINED, parameter="other"))}, ("gold.m",)),
-        ({"spine": None}, ("gold.m", "gold.c")),
+        ({"spine": None}, ("gold.m", "gold.c", "gold.f")),
         ({"features": None}, ("gold.m", "gold.f")),
-        ({"spine": TargetInfo(None, (), False, None, artifact=True)}, ("gold.m", "gold.c")),
-        ({"time": "when"}, ("gold.m", "gold.c")),
+        (
+            {"spine": TargetInfo(None, (), False, None, artifact=True)},
+            ("gold.m", "gold.c", "gold.f"),
+        ),
+        ({"time": "when"}, ("gold.m", "gold.c", "gold.f")),
         ({"spine": TargetInfo(None, (), False, ("id", "as_of"))}, ("gold.m", "gold.c", "gold.f")),
         (
             {"spine": TargetInfo(None, (), False, ("id", "as_of")), "own": frozenset({"gold.c"})},
@@ -1275,7 +1281,7 @@ def test_a_scoring_set_refusal_names_the_model_only_to_its_readers(
                     ),
                 ),
             },
-            ("gold.m", "gold.c"),
+            ("gold.m", "gold.c", "gold.f"),
         ),
     ],
 )
@@ -1369,10 +1375,13 @@ def test_a_missing_table_reads_as_an_unreadable_one_to_a_reader_of_the_model(
     assert hidden == of_the_model == issue.render_message(_NOT_A_MODEL)
 
 
-def test_a_refusal_of_the_projects_own_spine_is_shown_to_a_reader_of_the_model(
+def test_a_refusal_of_the_projects_own_spine_is_shown_to_a_reader_of_its_tables(
     session: Session, env: None, principal: PrincipalRef
 ) -> None:
-    """The project's own spine is no target: its version holds it anyway (#1049)."""
+    """The project's own spine is no target, its version holds it anyway; the feature table is.
+
+    (#1049)
+    """
     _deployed_manifest(session, principal, _repo(session, "other"), _producer_manifest())
     stored_model_version(session, "dev", "gold.m", 1)
     ensure_table(session, "dev", "gold", "f")
@@ -1387,7 +1396,24 @@ def test_a_refusal_of_the_projects_own_spine_is_shown_to_a_reader_of_the_model(
         models=frozenset({"gold.m"}),
     )
     (issue,) = issues
-    assert issue.targets == ("gold.m",)
+    # The feature table was checked first: the line tells that it exists (#1049).
+    assert issue.targets == ("gold.m", "gold.f")
     hidden, of_the_model = _shown(session, principal, repo, issues)
-    assert hidden == issue.render_message(_NOT_A_MODEL)
-    assert of_the_model == issue.render()
+    assert hidden == of_the_model == issue.render_message(_NOT_A_MODEL)
+    GrantService(session, AllowAllAuthorization()).grant(
+        principal,
+        principal="reader",
+        action=Action.READ_TABLE,
+        kind=SecurableKind.TABLE,
+        environment="dev",
+        namespace="gold",
+        table="f",
+    )
+    run = session.scalars(select(DeployRun).where(DeployRun.status == DeployStatus.FAILED)).one()
+    reader = PrincipalRef(
+        id=session.scalars(select(Principal.id).where(Principal.name == "reader")).one(),
+        name="reader",
+        type=PrincipalType.USER,
+    )
+    service = DeployService(session, GrantAuthorization(session))
+    assert service.get(reader, "dev", run.id).error_message == issue.render()
