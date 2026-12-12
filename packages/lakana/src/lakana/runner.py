@@ -3589,8 +3589,21 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
         if description.predictions is not None:
             calls = _calls(description, description.predictions)
             loaded: dict[int, Model] = {}
-            each = [
-                _call_values(
+
+            def values_of(call: _Call) -> dict[str, object]:
+                """Read one call's arguments (`_call_values`).
+
+                Parameters
+                ----------
+                call
+                    The call.
+
+                Returns
+                -------
+                dict
+                    Its arguments.
+                """
+                return _call_values(
                     function,
                     client,
                     description,
@@ -3601,9 +3614,11 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
                     per_call,
                     loaded,
                 )
-                for call in calls
-            ]
+
             if description.yields:
+                # `_scored_batches` interleaves the calls' batches, so it takes every call's
+                # arguments at once; a batched input's parts come in only as they are taken.
+                each = [values_of(call) for call in calls]
                 # Inside the workspace: the generator may still read an artifact input's files.
                 written = _upload_batches(
                     client,
@@ -3614,7 +3629,7 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
                     tally=tally,
                 )
                 return _sized(written, tally)
-            scored = _scored_frames(function, description, calls, each, tally)
+            scored = _scored_frames(function, description, calls, values_of, tally)
             result = None
         else:
             scored = None
@@ -4037,10 +4052,14 @@ def _scored_frames(
     function: Callable[..., object],
     description: TaskDescription,
     calls: list[_Call],
-    each: list[dict[str, object]],
+    values_of: Callable[[_Call], dict[str, object]],
     tally: _AbTally | None = None,
 ) -> list[tuple[_Call, pa.Table]]:
     """Call the function once per pointer and add Lakana's columns to each result.
+
+    Each call's arguments are read just before it and let go after it, and its result is
+    converted at once: at any time the task holds one pointer's scoring set, besides the rows
+    converted so far (#1022).
 
     Parameters
     ----------
@@ -4050,8 +4069,8 @@ def _scored_frames(
         The task description, with `predictions`.
     calls
         The calls (`_calls`).
-    each
-        Each call's arguments (`_call_values`).
+    values_of
+        Reads one call's arguments (`_call_values`).
     tally
         The run's A/B test, when it splits by one.
 
@@ -4068,18 +4087,60 @@ def _scored_frames(
         cannot be written.
     """
     predictions = cast("PredictionsRead", description.predictions)
-    results: list[tuple[_Call, object]] = []
-    for call, values in zip(calls, each, strict=True):
-        with _UserCode(values):
-            results.append((call, function(**values)))
-    # A call without rows adds none, whatever its columns; the first call's stand for all.
-    kept = [(call, result) for call, result in results if _row_count(result) != 0] or results[:1]
     scored: list[tuple[_Call, pa.Table]] = []
-    with _Phase("validate"):
-        for call, result in kept:
-            arrow = _to_arrow(result, columns_optional=description.write != "replace")
-            scored.append((call, _with_columns(arrow, call, predictions, tally)))
+    # A call without rows adds none, whatever its columns; the first call's stand for all when
+    # no call has any. Kept unconverted, as it is only converted then.
+    empty: tuple[_Call, object] | None = None
+    for call in calls:
+        values = values_of(call)
+        with _UserCode(values):
+            result = function(**values)
+        del values
+        if _row_count(result) == 0:
+            empty = empty or (call, result)
+            continue
+        scored.append(_scored_frame(description, predictions, call, result, tally))
+        del result
+    if not scored and empty is not None:
+        scored.append(_scored_frame(description, predictions, *empty, tally))
     return scored
+
+
+def _scored_frame(
+    description: TaskDescription,
+    predictions: PredictionsRead,
+    call: _Call,
+    result: object,
+    tally: _AbTally | None,
+) -> tuple[_Call, pa.Table]:
+    """Convert one call's result and add Lakana's columns to it.
+
+    Parameters
+    ----------
+    description
+        The task description.
+    predictions
+        Its `predictions`.
+    call
+        The call.
+    result
+        What the function returned.
+    tally
+        The run's A/B test, when it splits by one.
+
+    Returns
+    -------
+    tuple
+        The call with its rows.
+
+    Raises
+    ------
+    Failure
+        Of phase ``validate`` for a result that cannot be written.
+    """
+    with _Phase("validate"):
+        arrow = _to_arrow(result, columns_optional=description.write != "replace")
+        return call, _with_columns(arrow, call, predictions, tally)
 
 
 def _row_count(value: object) -> int | None:

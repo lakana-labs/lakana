@@ -17,6 +17,7 @@ import subprocess
 import sys
 import textwrap
 import time
+import weakref
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -73,7 +74,10 @@ from lakana.runner import (
     SplitRead,
     TaskDescription,
     TrainingSetRead,
+    _Call,
+    _calls,
     _import_dependencies,
+    _scored_frames,
     main,
     parse_description,
 )
@@ -7030,6 +7034,34 @@ def test_one_call_per_pointer_with_its_model(world: _World) -> None:
     }
     assert [d["directory"] for d in world.client.artifacts.downloads] == ["model.v3", "model.v4"]
     assert (_CHALLENGER_SQL, "dev") in world.client.queries.submitted
+
+
+def test_whole_frame_scoring_holds_one_pointers_inputs_at_a_time(world: _World) -> None:
+    """Each pointer's scoring set is read just before its call and let go after it (#1022)."""
+    description = parse_description(world.description(**_shadow_world(world, _SCORE_BODY)))
+    assert description.predictions is not None
+    live: weakref.WeakSet[object] = weakref.WeakSet()
+    seen: list[tuple[str | None, int]] = []
+
+    class _Set:
+        """Stands for one pointer's scoring set."""
+
+    def values_of(call: _Call) -> dict[str, object]:
+        seen.append((call.pointer, len(live)))
+        held = _Set()
+        live.add(held)
+        return {"rows": held}
+
+    def function(rows: object) -> pa.Table:
+        return pa.table({"customer_id": [1], "score": [0.5]})
+
+    scored = _scored_frames(
+        function, description, _calls(description, description.predictions), values_of
+    )
+    # No other pointer's set is alive when the next one is read, nor once all are called.
+    assert seen == [("champion", 0), ("challenger", 0)]
+    assert len(live) == 0
+    assert [call.pointer for call, _ in scored] == ["champion", "challenger"]
 
 
 def test_only_the_act_pointers_rows_are_acted_on(world: _World) -> None:
