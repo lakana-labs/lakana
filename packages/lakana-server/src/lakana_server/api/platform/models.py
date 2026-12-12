@@ -1354,9 +1354,9 @@ def list_model_comparisons(
     tables; `truncated` says when more lay downstream. Only tables the caller may read are
     listed or counted, and the walk does not go through what the caller may not see (it needs
     `READ_ENVIRONMENT` to cross an asset). No data is read: read a table's rows with a query.
-    Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model exists,
-    404 when the caller may read the name and no model has it, and 422 when the cursor is not
-    one this list issued.
+    The model is checked before the walk: without `READ_TABLE` on its name the answer is 403,
+    worded the same whether or not the model exists or anything lies downstream; a readable
+    name that is no model's is 404, and a cursor this list did not issue is 422.
 
     Parameters
     ----------
