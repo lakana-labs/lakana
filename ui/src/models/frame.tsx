@@ -16,7 +16,7 @@ import { Unknown } from "../catalog/cells";
 import { splitDotted, tablePath } from "../catalog/paths";
 import { jobRunPath, projectVersionPath } from "../jobs/paths";
 import type { Crumb } from "../shell/Breadcrumbs";
-import { VisibleText } from "../shell/VisibleText";
+import { markedText, VisibleText } from "../shell/VisibleText";
 import { modelPath, modelsPath } from "./paths";
 import { PointerPill, shareText } from "./words";
 import "./modelStrings";
@@ -34,7 +34,7 @@ const SHORT_RUN = 8;
  * @returns `namespace.name`.
  */
 export function modelTitle(ref: ModelRef): string {
-  return `${ref.namespace}.${ref.name}`;
+  return markedText(`${ref.namespace}.${ref.name}`);
 }
 
 /**
@@ -78,7 +78,7 @@ export function Refused({ modelRef }: { readonly modelRef: ModelRef }): JSX.Elem
       <p>
         {t("models.page.refusedNext", {
           name: modelTitle(modelRef),
-          environment: modelRef.environment,
+          environment: markedText(modelRef.environment),
         })}
       </p>
       <Link className="button" to={modelsPath(modelRef.environment)}>

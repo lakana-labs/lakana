@@ -86,8 +86,22 @@ export function abTestPath(ref: ModelRef, test: string): string {
  */
 export function modelRefOf(params: Readonly<Record<string, string | undefined>>): ModelRef {
   return {
-    environment: params["environment"] ?? "",
-    namespace: params["namespace"] ?? "",
-    name: params["name"] ?? "",
+    environment: paramOf(params, "environment"),
+    namespace: paramOf(params, "namespace"),
+    name: paramOf(params, "name"),
   };
+}
+
+/**
+ * One parameter of an address, decoded; empty when the route has none of that name.
+ *
+ * @param params - The route's parameters.
+ * @param name - The parameter.
+ * @returns Its value.
+ */
+export function paramOf(
+  params: Readonly<Record<string, string | undefined>>,
+  name: string,
+): string {
+  return params[name] ?? "";
 }

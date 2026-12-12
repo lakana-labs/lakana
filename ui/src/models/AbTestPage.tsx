@@ -17,6 +17,7 @@ import { useCursorPages } from "../catalog/views/useCursorPages";
 import { ViewList } from "../catalog/views/ViewList";
 import { Page } from "../shell/Page";
 import { useResource } from "../shell/useResource";
+import { markedText } from "../shell/VisibleText";
 import {
   ArmShares,
   Commit,
@@ -326,7 +327,7 @@ export function AbTestPage({ modelRef: ref, test: name }: AbTestPageProps): JSX.
   const { t } = useTranslation();
   const load = useCallback(() => getAbTest(ref, name), [ref, name]);
   const resource = useResource(load);
-  const title = t("models.test.title", { name });
+  const title = t("models.test.title", { name: markedText(name) });
   const trail = modelTrail(t, ref, true);
   const test = resource.data;
   let body: JSX.Element;

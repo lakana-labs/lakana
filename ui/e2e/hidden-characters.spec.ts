@@ -58,6 +58,7 @@ import {
   VERSIONS,
 } from "./jobs";
 import { MANAGE_STUBBED, stubGitOwned, stubManagement } from "./manage";
+import { MODELS_STUBBED, stubModels } from "./models";
 import { PLACES_STUBBED, stubPlaces } from "./places";
 import { ADMIN_SESSION, askJoinPath, signInAsAdmin, STUBBED } from "./session";
 
@@ -1065,6 +1066,33 @@ walk(
     await expect(page.getByRole("dialog")).toBeVisible();
     await expectMarked(page, "the Delete dialog", ["scratch", "dev"]);
     expectOnlyStubbed(paths, CONNECTIONS_STUBBED);
+  },
+);
+walk(
+  "the Models area, a model's page, a version and an A/B test mark hidden characters",
+  async ({ page }) => {
+    const paths = apiPaths(page);
+    await stubModels(poisoned(page));
+    // The list names the model and its namespace.
+    await visit(page, `/models?env=${n("prod")}`, ["churn_model", "gold"]);
+    const model = `/models/${n("prod")}/${n("gold")}/${n("churn_model")}`;
+    // The Overview names the pointers, who set them, and the running test.
+    await visit(page, model, ["champion", "ana.nowak", "retention_jan"]);
+    await page.getByRole("button", { name: /^History of champion/ }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expectMarked(page, "the champion's history", ["ana.nowak"]);
+    await page.keyboard.press("Escape");
+    await visit(page, `${model}/versions`, ["churn_model"]);
+    await visit(page, `${model}/ab-tests`, ["retention_jan", "retention_dec"]);
+    // A version names its library, its class and who trained it.
+    await visit(page, `${model}/versions/6`, [
+      "scikit-learn",
+      "sklearn.ensemble.GradientBoostingClassifier",
+      "deploy-bot",
+    ]);
+    // The test names its prediction table and who changed it.
+    await visit(page, `${model}/ab-tests/${n("retention_jan")}`, ["churn_scores", "ana.nowak"]);
+    expectOnlyStubbed(paths, MODELS_STUBBED);
   },
 );
 walk("the job, run and task pages mark hidden characters", async ({ page }) => {

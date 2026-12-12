@@ -13,7 +13,14 @@ import { NotFound } from "../shell/NotFound";
 import { AbTestPage } from "./AbTestPage";
 import { ModelList } from "./ModelList";
 import { ModelPage } from "./ModelPage";
-import { AB_TEST_ROUTE, MODEL_ROUTE, type ModelTab, modelRefOf, VERSION_ROUTE } from "./paths";
+import {
+  AB_TEST_ROUTE,
+  MODEL_ROUTE,
+  type ModelTab,
+  modelRefOf,
+  paramOf,
+  VERSION_ROUTE,
+} from "./paths";
 import { VersionPage } from "./VersionPage";
 
 /**
@@ -56,7 +63,7 @@ function Model(): JSX.Element {
  */
 function Version(): JSX.Element {
   const ref = useModelRef();
-  const version = useParams()["version"] ?? "";
+  const version = paramOf(useParams(), "version");
   return (
     <VersionPage
       key={`${ref.environment}/${ref.namespace}/${ref.name}/${version}`}
@@ -73,7 +80,7 @@ function Version(): JSX.Element {
  */
 function AbTest(): JSX.Element {
   const ref = useModelRef();
-  const test = useParams()["test"] ?? "";
+  const test = paramOf(useParams(), "test");
   return (
     <AbTestPage
       key={`${ref.environment}/${ref.namespace}/${ref.name}/${test}`}

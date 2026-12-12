@@ -18,7 +18,7 @@ import { DefinedIn } from "../catalog/table/DefinedIn";
 import { wordFor } from "../i18n/serverWord";
 import { ListHead } from "../shell/ListHead";
 import { useResource } from "../shell/useResource";
-import { VisibleText } from "../shell/VisibleText";
+import { markedText, VisibleText } from "../shell/VisibleText";
 import { ArmShares, Commit, Person } from "./frame";
 import { abTestPath, versionPath } from "./paths";
 import { PointerHistoryDialog } from "./PointerHistoryDialog";
@@ -66,7 +66,9 @@ function PointersPanel({ modelRef: ref }: PanelProps): JSX.Element {
       );
   } else if (pointers.data.items.length === 0) {
     body = (
-      <p className="second">{t("models.overview.noPointers", { environment: ref.environment })}</p>
+      <p className="second">
+        {t("models.overview.noPointers", { environment: markedText(ref.environment) })}
+      </p>
     );
   } else {
     body = (
@@ -109,7 +111,9 @@ function PointersPanel({ modelRef: ref }: PanelProps): JSX.Element {
                 <td>
                   <Button
                     className="link-button"
-                    aria-label={t("models.overview.historyOf", { pointer: pointer.pointer })}
+                    aria-label={t("models.overview.historyOf", {
+                      pointer: markedText(pointer.pointer),
+                    })}
                     onPress={() => {
                       setHistory(pointer.pointer);
                     }}
@@ -157,53 +161,56 @@ function RunningTestPanel({ modelRef: ref }: PanelProps): JSX.Element | null {
   const load = useCallback(() => listAbTests(ref, null, "running"), [ref]);
   const tests = useResource(load);
   const test = tests.data?.items[0];
-  if (test === undefined && tests.error === null) {
+  const numbers = new Intl.NumberFormat(i18n.language);
+  let body: JSX.Element;
+  if (test !== undefined) {
+    body = (
+      <dl className="fact-list">
+        <dt>{t("models.tests.name")}</dt>
+        <dd>
+          <Link to={abTestPath(ref, test.name)}>
+            <VisibleText text={test.name} />
+          </Link>
+        </dd>
+        <dt>{t("models.overview.arms")}</dt>
+        <dd>
+          <ArmShares arms={test.arms} />
+          <span className="second">{t("models.overview.everyoneElse")}</span>
+        </dd>
+        <dt>{t("models.overview.started")}</dt>
+        <dd>
+          <When iso={test.started_at} never="" />
+        </dd>
+        <dt>{t("models.overview.newestSizes")}</dt>
+        <dd>
+          {test.sizes === null || test.sizes.arms.length === 0 ? (
+            t("models.overview.noSizes")
+          ) : (
+            <ul className="models-sizes">
+              {test.sizes.arms.map((size) => (
+                <li key={`${size.table}/${size.arm}`}>
+                  {t("models.overview.sizeLine", {
+                    arm: markedText(size.arm),
+                    entities: numbers.format(size.entities),
+                  })}
+                </li>
+              ))}
+            </ul>
+          )}
+        </dd>
+      </dl>
+    );
+  } else if (tests.error !== null) {
+    body = <ReadFailed message={tests.error} onRetry={tests.reload} />;
+  } else {
     return null;
   }
-  const numbers = new Intl.NumberFormat(i18n.language);
   return (
     <section className="flat-panel" aria-labelledby={heading}>
       <h2 className="panel-title" id={heading}>
         {t("models.overview.test")}
       </h2>
-      {test === undefined ? (
-        <ReadFailed message={tests.error ?? ""} onRetry={tests.reload} />
-      ) : (
-        <dl className="fact-list">
-          <dt>{t("models.tests.name")}</dt>
-          <dd>
-            <Link to={abTestPath(ref, test.name)}>
-              <VisibleText text={test.name} />
-            </Link>
-          </dd>
-          <dt>{t("models.overview.arms")}</dt>
-          <dd>
-            <ArmShares arms={test.arms} />
-            <span className="second">{t("models.overview.everyoneElse")}</span>
-          </dd>
-          <dt>{t("models.overview.started")}</dt>
-          <dd>
-            <When iso={test.started_at} never="" />
-          </dd>
-          <dt>{t("models.overview.newestSizes")}</dt>
-          <dd>
-            {test.sizes === null || test.sizes.arms.length === 0 ? (
-              t("models.overview.noSizes")
-            ) : (
-              <ul className="models-sizes">
-                {test.sizes.arms.map((size) => (
-                  <li key={`${size.table}/${size.arm}`}>
-                    {t("models.overview.sizeLine", {
-                      arm: size.arm,
-                      entities: numbers.format(size.entities),
-                    })}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </dd>
-        </dl>
-      )}
+      {body}
     </section>
   );
 }

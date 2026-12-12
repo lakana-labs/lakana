@@ -14,6 +14,7 @@ const AREAS = [
   ["Queries", "/queries", "Queries"],
   ["Jobs", "/jobs", "Jobs"],
   ["Connections", "/connections", "Connections"],
+  ["Models", "/models", "Models"],
   ["Settings", "/settings", "Status"],
 ] as const;
 
@@ -253,7 +254,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
 
       const order: string[] = [];
-      for (let stop = 0; stop < 10; stop += 1) {
+      for (let stop = 0; stop < 11; stop += 1) {
         await page.keyboard.press("Tab");
         order.push(await page.evaluate(() => document.activeElement?.textContent.trim() ?? ""));
       }
@@ -264,6 +265,7 @@ for (const theme of ["light", "dark"] as const) {
         "Queries",
         "Jobs",
         "Connections",
+        "Models",
         "Settings",
         "Help",
         // The user menu's text: "Signed in as" is visually hidden before the name.

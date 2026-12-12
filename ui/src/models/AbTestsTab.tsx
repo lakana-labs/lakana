@@ -12,7 +12,7 @@ import { listAbTests, type ModelRef } from "../api/models";
 import { openFromCell, When } from "../catalog/cells";
 import { useCursorPages } from "../catalog/views/useCursorPages";
 import { ViewList } from "../catalog/views/ViewList";
-import { VisibleText } from "../shell/VisibleText";
+import { markedText, VisibleText } from "../shell/VisibleText";
 import { ArmShares, HeadRow } from "./frame";
 import { abTestPath } from "./paths";
 import { TestStatus } from "./words";
@@ -34,7 +34,7 @@ export function AbTestsTab({ modelRef: ref }: { readonly modelRef: ModelRef }): 
     <ViewList
       pages={pages}
       rowCount={tests.length}
-      empty={t("models.tests.none", { environment: ref.environment })}
+      empty={t("models.tests.none", { environment: markedText(ref.environment) })}
       region={t("models.tests.region")}
       rowsOpen
       scroll="models-scroll"

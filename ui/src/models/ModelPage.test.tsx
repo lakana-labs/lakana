@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   aModel,
   aPointer,
+  anAbTest,
   aVersion,
   MISSING,
   MODEL_API,
@@ -15,6 +16,7 @@ import {
   VERSIONS,
 } from "../test/models";
 import { fakeServer, type FakeRoute } from "../test/server";
+import { DEFINITION } from "../test/table";
 import { AreaScreen } from "./ModelsScreen";
 
 /**
@@ -177,6 +179,16 @@ describe("a model's page", () => {
     expect(VERSIONS).toHaveLength(7);
   });
 
+  it("says a metric an older version did not log is not logged", async () => {
+    renderAt(`${PAGE}/versions`, {
+      [`GET ${MODEL_API}/versions`]: pageOf([aVersion(2), aVersion(1, { metrics: { auc: 0.7 } })]),
+    });
+
+    const one = (await screen.findByRole("link", { name: "1" })).closest("tr") as HTMLElement;
+    expect(within(one).getAllByText("Not logged")).toHaveLength(2);
+    expect(one).toHaveTextContent("0.7");
+  });
+
   it.each([
     ["missing", MISSING],
     ["refused", REFUSED],
@@ -244,5 +256,106 @@ describe("a model's page", () => {
     );
     expect(panel).toHaveTextContent("2 columns need a look");
     expect(within(panel).getByText("Needs a look")).toBeInTheDocument();
+  });
+
+  it("names a scored version no pointer names, and leaves the version out when none is sent", async () => {
+    const drift = {
+      state: "ok" as const,
+      fired: 0,
+      checked_at: "2026-12-11T05:00:00Z",
+      run_id: null,
+    };
+    renderAt(PAGE, {
+      [`GET ${MODEL_API}`]: { status: 200, body: aModel({ drift: { ...drift, version: 7 } }) },
+    });
+
+    const panel = await screen.findByRole("region", { name: "Drift" });
+    expect(within(panel).getByRole("link", { name: "Version 7" })).toHaveAttribute(
+      "href",
+      `${PAGE}/versions/7`,
+    );
+    expect(panel).not.toHaveTextContent("need a look");
+  });
+
+  it("shows the drift without a version when the summary names none", async () => {
+    renderAt(PAGE, {
+      [`GET ${MODEL_API}`]: {
+        status: 200,
+        body: aModel({
+          drift: {
+            state: "no_metrics",
+            fired: 0,
+            checked_at: "2026-12-11T05:00:00Z",
+            run_id: null,
+            version: null,
+          },
+        }),
+      },
+    });
+
+    const panel = await screen.findByRole("region", { name: "Drift" });
+    expect(within(panel).getByText("Not judged: no figures recorded")).toBeInTheDocument();
+    expect(within(panel).queryByRole("link")).toBeNull();
+  });
+
+  it("names the file that defines the model", async () => {
+    renderAt(PAGE, {
+      [`GET ${MODEL_API}`]: {
+        status: 200,
+        body: aModel({ defined_by: { repository: "analytics", path: "assets/churn.py" } }),
+      },
+      "GET /api/v1/environments/prod/namespaces/gold/tables/churn_model/definition": {
+        status: 200,
+        body: DEFINITION,
+      },
+    });
+
+    const facts = await screen.findByRole("region", { name: "Facts" });
+    expect(await within(facts).findByText("Defined in")).toBeInTheDocument();
+  });
+
+  it("says a running test has no sizes yet, and lists its arms in order", async () => {
+    renderAt(PAGE, {
+      [`GET ${MODEL_API}/ab-tests`]: pageOf([
+        anAbTest({ arms: { shadow: 200, challenger: 1000 }, sizes: null }),
+      ]),
+    });
+
+    const panel = await screen.findByRole("region", { name: "A/B test" });
+    expect(panel).toHaveTextContent(
+      "No scoring run has written a prediction table you may read yet.",
+    );
+    expect(panel).toHaveTextContent(/Challenger 10 %.*shadow 2 %/u);
+  });
+
+  it("says when the pointers or the running test could not be read", async () => {
+    const failed = { status: 500, body: { detail: "The database is down." } };
+    renderAt(PAGE, {
+      [`GET ${MODEL_API}/pointers`]: failed,
+      [`GET ${MODEL_API}/ab-tests`]: failed,
+    });
+
+    const pointers = await screen.findByRole("region", { name: "Pointers" });
+    expect(await within(pointers).findByRole("button", { name: "Try again" })).toBeInTheDocument();
+    const test = await screen.findByRole("region", { name: "A/B test" });
+    expect(within(test).getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  it("says when the model could not be read, and is no refusal", async () => {
+    renderAt(PAGE, {
+      [`GET ${MODEL_API}`]: { status: 500, body: { detail: "The database is down." } },
+    });
+
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.queryByText("You may not read this model, or there is no such page.")).toBeNull();
+  });
+
+  it("shows the not-found state below a model for a tab it does not have", () => {
+    const { server } = renderAt(`${PAGE}/drift`);
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "This page does not exist" }),
+    ).toBeInTheDocument();
+    expect(server.sent).toEqual([]);
   });
 });

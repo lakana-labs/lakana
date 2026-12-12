@@ -194,4 +194,100 @@ describe("a version's page", () => {
     ).toBeInTheDocument();
     expect(server.sent).toEqual([]);
   });
+
+  it("shows a version's unknown facts as not known, and no pointer as none", async () => {
+    renderAt(`${PAGE}/versions/current`, {
+      [`GET ${MODEL_API}/versions/current`]: {
+        status: 200,
+        body: aVersion(7, {
+          library: null,
+          library_version: null,
+          model_class: null,
+          commit_sha: null,
+          created_by: null,
+          run_id: null,
+        }),
+      },
+    });
+
+    // The heading names the number once the version is read.
+    expect(await screen.findByRole("heading", { level: 1, name: "Version 7" })).toBeInTheDocument();
+    const facts = screen.getByRole("region", { name: "Facts" });
+    // Library, class, by, run and commit.
+    expect(within(facts).getAllByText("Not known")).toHaveLength(5);
+    expect(within(facts).getByText("None")).toBeInTheDocument();
+  });
+
+  it("says when a version was deleted and by whom", async () => {
+    renderAt(`${PAGE}/versions/2`, {
+      [`GET ${MODEL_API}/versions/2`]: {
+        status: 200,
+        body: aVersion(2, { deleted_at: "2026-12-05T09:00:00Z", deleted_by: "ana.nowak" }),
+      },
+    });
+
+    const facts = await screen.findByRole("region", { name: "Facts" });
+    expect(within(facts).getByText("Deleted")).toBeInTheDocument();
+    expect(within(facts).getByText("ana.nowak")).toBeInTheDocument();
+  });
+
+  it("names a library without its version when none is sent", async () => {
+    renderAt(`${PAGE}/versions/5`, {
+      [`GET ${MODEL_API}/versions/5`]: {
+        status: 200,
+        body: aVersion(5, { library: "lightgbm", library_version: null }),
+      },
+    });
+
+    expect(await screen.findByText("lightgbm")).toBeInTheDocument();
+  });
+
+  it("reads no version for a number larger than any version", () => {
+    const { server } = renderAt(`${PAGE}/versions/2147483648`);
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "This page does not exist" }),
+    ).toBeInTheDocument();
+    expect(server.sent).toEqual([]);
+  });
+
+  it("says when a version could not be read", async () => {
+    renderAt(`${PAGE}/versions/5`, {
+      [`GET ${MODEL_API}/versions/5`]: { status: 500, body: { detail: "The database is down." } },
+    });
+
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+});
+
+describe("a test's page, read in part", () => {
+  it("says when the test could not be read", async () => {
+    renderAt(`${PAGE}/ab-tests/retention_jan`, {
+      [`GET ${TEST_API}`]: { status: 500, body: { detail: "The database is down." } },
+    });
+
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  it("shows a test with no arms, and a table name it cannot split as sent", async () => {
+    renderAt(`${PAGE}/ab-tests/retention_jan`, {
+      [`GET ${TEST_API}`]: {
+        status: 200,
+        body: anAbTest({
+          arms: {},
+          sizes: {
+            run_id: null,
+            recorded_at: "2026-12-11T05:00:00Z",
+            arms: [{ arm: "champion", table: "scores", entities: 10, rows: 10 }],
+          },
+        }),
+      },
+    });
+
+    const facts = await screen.findByRole("region", { name: "Facts" });
+    expect(within(facts).getByText("None")).toBeInTheDocument();
+    const sizes = screen.getByRole("region", { name: "Group sizes" });
+    expect(within(sizes).getByText("scores")).not.toHaveAttribute("href");
+    expect(within(sizes).queryByRole("link", { name: "scores" })).toBeNull();
+  });
 });

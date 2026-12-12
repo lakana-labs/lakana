@@ -163,4 +163,96 @@ describe("the Models list", () => {
 
     expect(router.state.location.pathname).toBe("/models/prod/gold/churn_model");
   });
+
+  it("says a model has no version and was never trained", async () => {
+    renderAt("/models?env=prod", {
+      [`GET ${LIST}`]: pageOf([
+        aModel({
+          current_version: null,
+          versions: 0,
+          latest_format: null,
+          runs_code_versions: 0,
+          pointers: {},
+          trained_at: null,
+          drift: null,
+        }),
+      ]),
+    });
+
+    const row = (await screen.findByRole("link", { name: "gold.churn_model" })).closest("tr");
+    expect(row).toHaveTextContent("No version yet");
+    expect(row).toHaveTextContent("Not trained yet");
+    expect(row).toHaveTextContent("Not scored");
+    expect(row).not.toHaveTextContent("Runs code when loaded");
+  });
+
+  it("starts the list again in the environment chosen, with no filter", async () => {
+    const { router, server, user } = renderAt("/models?env=prod&namespace=gold&q=churn", {
+      "GET /api/v1/environments/dev/models": pageOf([]),
+    });
+    await screen.findByRole("link", { name: "gold.churn_model" });
+
+    await user.click(screen.getByRole("button", { name: /^Environment: prod/ }));
+    await user.click(await screen.findByRole("option", { name: "dev" }));
+
+    expect(
+      await screen.findByText("There is no model in dev that you may read."),
+    ).toBeInTheDocument();
+    expect(router.state.location.search).toBe("?env=dev");
+    expect(server.sent.map((request) => request.path)).toContain(
+      "/api/v1/environments/dev/models?limit=100",
+    );
+    expect(screen.getByRole("searchbox", { name: "Find a model by name" })).toHaveValue("");
+  });
+
+  it("goes back to every namespace", async () => {
+    const { router, user } = renderAt("/models?env=prod&namespace=gold");
+    await screen.findByRole("link", { name: "gold.churn_model" });
+
+    await user.click(screen.getByRole("button", { name: /Namespace/ }));
+    await user.click(await screen.findByRole("option", { name: "All namespaces" }));
+
+    await waitFor(() => {
+      expect(router.state.location.search).toBe("?env=prod");
+    });
+  });
+
+  it("offers no namespace of an environment the tree does not hold", async () => {
+    const { user } = renderAt("/models?env=prod", {
+      "GET /api/v1/tables/tree": { status: 200, body: { count: 0, environments: [] } },
+    });
+    await screen.findByRole("link", { name: "gold.churn_model" });
+
+    await user.click(screen.getByRole("button", { name: /Namespace/ }));
+
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "All namespaces",
+    ]);
+  });
+
+  it("says when no environment may be read, and reads no models", async () => {
+    const { server } = renderAt("/models?env=prod", {
+      "GET /api/v1/environments": { status: 200, body: [] },
+    });
+
+    expect(
+      await screen.findByText(
+        "You may read no environment yet, so there is no model to show. Ask an administrator for a grant.",
+      ),
+    ).toBeInTheDocument();
+    expect(listReads(server)).toEqual([]);
+  });
+
+  it("says when the environments could not be read, and reads them again on Try again", async () => {
+    const { server, user } = renderAt("/models?env=prod", {
+      "GET /api/v1/environments": { status: 500, body: { detail: "The database is down." } },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+
+    expect(server.sent.filter((request) => request.path === "/api/v1/environments")).toHaveLength(
+      2,
+    );
+    expect(listReads(server)).toEqual([]);
+  });
 });

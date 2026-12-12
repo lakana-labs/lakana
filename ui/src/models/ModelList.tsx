@@ -23,7 +23,7 @@ import { ChoiceMenu } from "../shell/ChoiceMenu";
 import { EnvironmentPicker } from "../shell/EnvironmentPicker";
 import { Page } from "../shell/Page";
 import { useResource } from "../shell/useResource";
-import { VisibleText } from "../shell/VisibleText";
+import { markedText, VisibleText } from "../shell/VisibleText";
 import { modelPath, modelsPath } from "./paths";
 import { DriftState, formatWord, RunsCodePill } from "./words";
 import "./modelStrings";
@@ -194,8 +194,8 @@ function ModelRows({
       rowCount={rows.length}
       empty={
         filtered
-          ? t("models.list.noMatch", { environment })
-          : t("models.list.none", { environment })
+          ? t("models.list.noMatch", { environment: markedText(environment) })
+          : t("models.list.none", { environment: markedText(environment) })
       }
       emptyNext={filtered ? undefined : <p>{t("models.list.noneHow")}</p>}
       region={t("models.list.region")}

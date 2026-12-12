@@ -7,6 +7,7 @@
  *
  * @packageDocumentation
  */
+import type { StoredVersionOut } from "./artifacts";
 import { api } from "./client";
 import { environmentPath, pageQuery, withQuery, type CursorPage } from "./manage";
 import type { DefinedByOut } from "./table";
@@ -117,33 +118,7 @@ interface ModelInputOut {
 }
 
 /** One version of a model with its training record, filtered for the reader. */
-export interface ModelVersionOut {
-  /** The number. */
-  readonly version: number;
-  /** The digest of the canonical manifest. */
-  readonly manifest_sha256: string;
-  /** The summed size of its files. */
-  readonly size_bytes: number;
-  /** The number of its files. */
-  readonly file_count: number;
-  /** Whether it is a directory. */
-  readonly is_directory: boolean;
-  /** The task run that committed it, if one did. */
-  readonly task_run_id: string | null;
-  /** That task run's run. */
-  readonly run_id: string | null;
-  /** The project version the run executed. */
-  readonly project_version_id: string | null;
-  /** The commit of that project version. */
-  readonly commit_sha: string | null;
-  /** Who committed it. */
-  readonly created_by: string | null;
-  /** When it was committed. */
-  readonly created_at: string;
-  /** When it was deleted; null while it is live. */
-  readonly deleted_at: string | null;
-  /** Who deleted it. */
-  readonly deleted_by: string | null;
+export interface ModelVersionOut extends StoredVersionOut {
   /** `skops`, `lightgbm`, `xgboost` or `pickle`; an open list. */
   readonly format: string;
   /** Whether loading the file runs code it carries. */

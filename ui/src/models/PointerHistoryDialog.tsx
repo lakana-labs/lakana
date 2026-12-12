@@ -13,6 +13,7 @@ import { Unknown, When } from "../catalog/cells";
 import { useCursorPages } from "../catalog/views/useCursorPages";
 import { ViewList } from "../catalog/views/ViewList";
 import { DialogClose } from "../shell/DialogClose";
+import { markedText } from "../shell/VisibleText";
 import { ChangeWord } from "./words";
 import { Commit, HeadRow, Person } from "./frame";
 import "./modelStrings";
@@ -68,7 +69,7 @@ export function PointerHistoryDialog({
         <Dialog className="palette-dialog dialog-framed">
           <div className="dialog-body">
             <Heading slot="title" level={2} tabIndex={-1}>
-              {t("models.history.title", { pointer })}
+              {t("models.history.title", { pointer: markedText(pointer) })}
             </Heading>
             <ViewList
               pages={pages}

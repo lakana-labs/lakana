@@ -3421,6 +3421,26 @@ its own. What each part reads, and why it reveals nothing the routes do not:
   Pins: `test_list_hides_models_the_caller_may_not_read_also_with_q`,
   `test_drift_of_a_deleted_version_is_never_shown`, `test_a_task_token_sees_no_run_id_in_the_list`,
   `test_summaries_cost_the_same_queries_for_one_model_or_a_hundred`.
+- **The screens** (`ui/src/models/`, PR B of slice 7). The list reads `GET /environments` (the
+  environments the person may read, for the picker and the protected mark), the tables tree (the
+  namespaces of the filter) and the models list; it reads no models of an environment the person
+  may not read, and starts again without a cursor whenever `q` or the namespace changes, as a
+  cursor carries neither. A model's page reads the model first; on a 403 or a 404 it shows one
+  refusal, worded alike for both ("You may not read this model, or there is no such page."), and
+  sends no other request, so no later answer can tell a hidden model from a missing one. A
+  version's page and a test's page do the same with their own read; a version number that is not
+  one is "not found" without a request. The Overview reads the pointers and the running test;
+  the Versions tab, the A/B tests tab, a pointer's history and a test's history and runs each
+  read their own route. A test's `hidden_tables` is shown as a count, never as names, and the
+  screens never infer what a route left out: a prediction table, a version or a model that is not
+  in an answer is not mentioned. The Catalog's Overview of an artifact asks
+  `GET .../models/{name}` (the same `READ_TABLE` its own read needed) and links to Models only on
+  a 200; a 404 shows nothing. Every name a route returns goes through `VisibleText`/`markedText`,
+  and a drift state, an A/B status, a change, a format or a pointer the interface does not know
+  is shown as sent, with the `other` glyph. Pins: `ui/e2e-server/models.spec.ts` (`a person
+  without read on the model is refused alike for every page`, `a reader sees sizes only for
+  prediction tables they may read`), `ModelList.test.tsx` (the cursor restart),
+  `unknownValues.test.tsx`, and the area's walk in `hidden-characters.spec.ts`.
 
 ## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)

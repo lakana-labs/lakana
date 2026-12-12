@@ -8,6 +8,7 @@ import {
   modelPath,
   modelRefOf,
   modelsPath,
+  paramOf,
   VERSION_ROUTE,
   versionPath,
 } from "./paths";
@@ -58,5 +59,11 @@ describe("the Models area's addresses", () => {
       "/models?env=prod&namespace=gold&q=churn+model",
     );
     expect(modelsPath("prod", { namespace: "", q: "" })).toBe("/models?env=prod");
+  });
+
+  it("reads a parameter the route does not have as empty", () => {
+    expect(modelRefOf({})).toEqual({ environment: "", namespace: "", name: "" });
+    expect(paramOf({ version: "5" }, "version")).toBe("5");
+    expect(paramOf({}, "test")).toBe("");
   });
 });
