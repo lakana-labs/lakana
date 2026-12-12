@@ -28,7 +28,19 @@ import { InstanceState } from "./instanceStatus";
 import { ServerState } from "./ServerState";
 import { statusOf } from "./status";
 import type { DriftState as DriftStateValue } from "../api/models";
-import { ChangeWord, DriftState, formatWord, PointerPill, TestStatus } from "../models/words";
+import { driftReasonWord } from "../models/DriftTab";
+import { ProfileState } from "../models/TrainingTab";
+import {
+  ChangeWord,
+  DriftResultState,
+  DriftState,
+  driftKindWord,
+  formatWord,
+  measureWord,
+  PointerPill,
+  referenceWord,
+  TestStatus,
+} from "../models/words";
 
 // A list of values that will grow is open (#964): a newer server may send a status, kind or word
 // the interface does not know. It is shown by its code, beside the neutral glyph of a state the
@@ -312,5 +324,38 @@ describe("values the interface does not know", () => {
     expect(pill).toHaveClass("pill-neutral");
     expect(pill?.querySelector(".status-glyph-other")).not.toBeNull();
     expect(screen.queryByText(/models\./)).toBeNull();
+  });
+
+  it("shows a model drift state, kind, measure or reason it does not know as sent", () => {
+    const t = i18next.t.bind(i18next);
+    const { container } = render(
+      <>
+        <DriftResultState state="drifting" />
+        <DriftResultState state="no_metrics" />
+      </>,
+    );
+
+    const pill = container.querySelector(".status-label");
+    expect(pill).toHaveTextContent("drifting");
+    expect(pill?.querySelector(".status-glyph-other")).not.toBeNull();
+    expect(screen.getByText("Not judged: no figures recorded")).toBeInTheDocument();
+    expect(driftKindWord(t, "label")).toBe("label");
+    expect(driftKindWord(t, "prediction")).toBe("Prediction");
+    expect(measureWord(t, "wasserstein")).toBe("wasserstein");
+    expect(measureWord(t, "psi")).toBe("PSI");
+    expect(referenceWord(t, "baseline")).toBe("baseline");
+    expect(driftReasonWord(t, "too_many_segments")).toBe("Too many segments to profile");
+    expect(driftReasonWord(t, "retyped")).toBe("The column changed type");
+    expect(driftReasonWord(t, "sampled_out")).toBe("sampled_out");
+    expect(driftReasonWord(t, "sa\u202empled")).toBe("saU+202Empled");
+    expect(screen.queryByText(/models\./)).toBeNull();
+  });
+
+  it("shows a training profile state it does not know as sent", () => {
+    const { container } = render(<ProfileState state="stale" />);
+
+    const pill = container.querySelector(".status-label");
+    expect(pill).toHaveTextContent("stale");
+    expect(pill?.querySelector(".status-glyph-other")).not.toBeNull();
   });
 });

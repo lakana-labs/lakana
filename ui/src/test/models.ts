@@ -101,12 +101,20 @@ export function aVersion(version: number, over: Partial<ModelVersionOut> = {}): 
 }
 
 /**
- * What version 7 was trained on, as a reader of `gold` sees it: the training set `train` on the
+ * What version 7 was trained on, as a reader of `gold` sees it, and its newest scoring run, in
+ * which one feature fired: the training set `train` on the
  * spine `gold.churn_labels` with the feature table `gold.customer_features`, the input
  * `gold.plans`, and three features. The third, `monthly_spend`, comes from a table the reader may
  * not read, so the record names no table for it.
  */
 export const TRAINED: Partial<ModelVersionOut> = {
+  drift: {
+    state: "fired",
+    fired: 1,
+    checked_at: "2026-12-11T05:00:00Z",
+    run_id: "9c8b7a6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+    version: 7,
+  },
   features: [
     { name: "tenure_months", type: "int" },
     { name: "plan", type: "string" },

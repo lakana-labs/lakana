@@ -85,9 +85,31 @@ export function RunsCodePill(): JSX.Element {
 }
 
 /**
- * How a model or a version drifts, as a pill: Needs a look warns, Steady is well, a run not
- * judged is quiet with its reason, and a model never scored says so. A state a newer server
- * sends is shown as sent.
+ * A drift state as a pill: Needs a look warns, Steady is well, a result not judged is quiet with
+ * its reason, and a state a newer server sends is shown as sent.
+ *
+ * @param props - The state.
+ * @param props.state - The state as the server sent it.
+ * @returns The pill.
+ */
+export function DriftResultState({ state }: { readonly state: string }): JSX.Element {
+  const { t } = useTranslation();
+  switch (state) {
+    case "fired":
+      return <StatusLabel kind="warning" label={t("models.words.drift.fired")} />;
+    case "ok":
+      return <StatusLabel kind="succeeded" label={t("models.words.drift.ok")} />;
+    case "no_history":
+    case "no_metrics":
+      return <span className="pill pill-neutral">{t(`models.words.drift.${state}`)}</span>;
+    default:
+      return <StatusLabel kind="other" value={state} />;
+  }
+}
+
+/**
+ * How a model or a version drifts, as a pill: the state of its newest scoring run's results that
+ * most needs a look, or Not scored for a model never scored.
  *
  * @param props - The summary.
  * @param props.summary - The newest scoring run's summary; null when none was scored.
@@ -102,18 +124,7 @@ export function DriftState({
   if (summary == null) {
     return <span className="pill pill-neutral">{t("models.words.drift.none")}</span>;
   }
-  switch (summary.state as string) {
-    case "fired":
-      return <StatusLabel kind="warning" label={t("models.words.drift.fired")} />;
-    case "ok":
-      return <StatusLabel kind="succeeded" label={t("models.words.drift.ok")} />;
-    case "no_history":
-      return <span className="pill pill-neutral">{t("models.words.drift.no_history")}</span>;
-    case "no_metrics":
-      return <span className="pill pill-neutral">{t("models.words.drift.no_metrics")}</span>;
-    default:
-      return <StatusLabel kind="other" value={summary.state} />;
-  }
+  return <DriftResultState state={summary.state} />;
 }
 
 /**
@@ -125,6 +136,39 @@ export function DriftState({
  */
 export function formatWord(t: TFunction, format: string): string {
   return wordFor(t, `models.words.format.${format}`, format);
+}
+
+/**
+ * A drift result's kind in words (Feature, Prediction), or the kind as sent.
+ *
+ * @param t - The translation function.
+ * @param kind - The kind.
+ * @returns The word.
+ */
+export function driftKindWord(t: TFunction, kind: string): string {
+  return wordFor(t, `models.words.driftKind.${kind}`, kind);
+}
+
+/**
+ * The measure a drift result judged, in words (PSI, Empty share), or the measure as sent.
+ *
+ * @param t - The translation function.
+ * @param measure - The measure.
+ * @returns The word.
+ */
+export function measureWord(t: TFunction, measure: string): string {
+  return wordFor(t, `models.words.measure.${measure}`, measure);
+}
+
+/**
+ * What a drift result was compared with, in words, or the reference as sent.
+ *
+ * @param t - The translation function.
+ * @param reference - `training`, `first_run` or `previous`.
+ * @returns The words.
+ */
+export function referenceWord(t: TFunction, reference: string): string {
+  return wordFor(t, `models.words.reference.${reference}`, reference);
 }
 
 /**

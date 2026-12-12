@@ -62,6 +62,24 @@
       "share_changed": "Share changed",
       "ended": "Ended",
       "resumed": "Resumed"
+    },
+    "driftKind": {
+      "feature": "Feature",
+      "prediction": "Prediction"
+    },
+    "measure": {
+      "psi": "PSI",
+      "null_rate": "Empty share"
+    },
+    "reason": {
+      "no_training_profile": "No training profile to compare with",
+      "not_read": "The scoring task did not read this scoring set",
+      "too_many_segments": "Too many segments to profile"
+    },
+    "reference": {
+      "training": "against the training data",
+      "first_run": "against the first run",
+      "previous": "against the previous run"
     }
   },
   "page": {
@@ -231,7 +249,8 @@
     "name": "Name",
     "value": "Value",
     "noMetrics": "The training run logged no metric.",
-    "noParams": "The training run logged no param."
+    "noParams": "The training run logged no param.",
+    "loadingTab": "Opening the tab…"
   },
   "history": {
     "title": "History of {{pointer}}",
@@ -327,5 +346,34 @@
     "noneFired": "None needs a look",
     "notScored": "No scoring run judged this version's drift in the last 30 days. A scoring set with drift switched off leaves no trace here.",
     "scoredNote": "Scoring runs of the last 30 days that judged drift; a scoring set with drift switched off is not listed."
+  },
+  "drift": {
+    "summary": "Drift",
+    "checked": "checked",
+    "never": "This version was never scored with drift on. A scoring run with drift on judges each feature against the training data.",
+    "noRun": "The newest run is not named, so its results cannot be listed.",
+    "newest": "Results of the newest run",
+    "count_one": "{{count}} result of the newest run",
+    "count_other": "{{count}} results of the newest run",
+    "countFirst_one": "The first {{count}} result of the newest run",
+    "countFirst_other": "The first {{count}} results of the newest run",
+    "kind": "Kind",
+    "allKinds": "All kinds",
+    "state": "State",
+    "allStates": "All states",
+    "column": "Column",
+    "segment": "Segment",
+    "measure": "Measure",
+    "new": "New",
+    "usual": "Usual",
+    "none": "The newest run recorded no result.",
+    "noMatch": "No result of the newest run matches these filters.",
+    "historyOf": "History of {{column}}",
+    "hideHistoryOf": "Hide the history of {{column}}",
+    "judged": "Judged",
+    "run": "Run",
+    "noHistory": "No result for this column in the last 30 days.",
+    "showMore": "Show more",
+    "historyNote": "The last 30 days, newest first."
   }
 }

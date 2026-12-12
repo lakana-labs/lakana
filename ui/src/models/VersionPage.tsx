@@ -6,7 +6,7 @@
  */
 import "./models.css";
 
-import { type JSX, useCallback } from "react";
+import { type JSX, lazy, type ReactNode, Suspense, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 
 import { getModelVersion, type ModelRef } from "../api/models";
@@ -18,11 +18,31 @@ import { SectionTabs } from "../shell/SectionTabs";
 import { useResource } from "../shell/useResource";
 import { isRefusal, modelTrail, Refused } from "./frame";
 import { versionPath, type VersionTab } from "./paths";
-import { TrainingTab } from "./TrainingTab";
-import { VersionLineageTab } from "./VersionLineageTab";
 import { VersionOverview } from "./VersionOverview";
 import { RunsCodePill } from "./words";
 import "./modelStrings";
+
+// The tabs past Overview load when one is first opened: the profile view, the lineage drawing
+// and the Health tab's words stay out of the area's chunk.
+const TrainingTab = lazy(async () => ({ default: (await import("./TrainingTab")).TrainingTab }));
+const VersionLineageTab = lazy(async () => ({
+  default: (await import("./VersionLineageTab")).VersionLineageTab,
+}));
+const DriftTab = lazy(async () => ({ default: (await import("./DriftTab")).DriftTab }));
+
+/**
+ * A tab that loads on demand, with a sentence while its code arrives.
+ *
+ * @param props - The tab.
+ * @param props.children - The tab.
+ * @returns The tab, or the sentence.
+ */
+function OnDemand({ children }: { readonly children: ReactNode }): JSX.Element {
+  const { t } = useTranslation();
+  return (
+    <Suspense fallback={<p role="status">{t("models.version.loadingTab")}</p>}>{children}</Suspense>
+  );
+}
 
 /** The largest version number the server takes, as its routes bound it. */
 const MAX_VERSION = 2 ** 31 - 1;
@@ -133,8 +153,21 @@ function VersionRead({
         }))}
       />
       {tab === "overview" && <VersionOverview modelRef={ref} version={version} />}
-      {tab === "training" && <TrainingTab modelRef={ref} version={version} />}
-      {tab === "lineage" && <VersionLineageTab modelRef={ref} version={version} />}
+      {tab === "training" && (
+        <OnDemand>
+          <TrainingTab modelRef={ref} version={version} />
+        </OnDemand>
+      )}
+      {tab === "lineage" && (
+        <OnDemand>
+          <VersionLineageTab modelRef={ref} version={version} />
+        </OnDemand>
+      )}
+      {tab === "drift" && (
+        <OnDemand>
+          <DriftTab modelRef={ref} version={version} />
+        </OnDemand>
+      )}
     </Page>
   );
 }
