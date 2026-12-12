@@ -475,8 +475,11 @@ lakana deploy --env dev
 lakana run --env dev --select gold.churn_model
 ```
 
-On the holdout, versions 2 and 3 are close. Whether a retention offer to the customers each one
-picks keeps more of them is what the test answers. **Acting** on a score means using it to decide
+On the holdout, versions 2 and 3 rank customers about equally well: their `auc` and `brier`
+barely differ. They differ in how many customers they flag. Version 3 flags more of them, so its
+`recall` is higher at about the same `precision`; `lakana model compare` at the end of this
+section shows the numbers. Whether a retention offer to the customers each one picks keeps more
+of them is what the test answers. **Acting** on a score means using it to decide
 something: in a real shop, a step after the scores reads `gold.churn_offer_scores WHERE act` and
 sends the offer to the customers with the highest scores, so each group's offers follow its own
 version. In this tutorial nothing sends an offer, so the scores cannot change what the customers
