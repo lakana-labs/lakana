@@ -22,12 +22,12 @@ function expected(): Set<string> {
   for (const shot of SHOTS) {
     if (shot.phoneOnly !== true) {
       for (const project of DESKTOP_PROJECTS) {
-        paths.add(`${project}/${shot.name}.png`);
+        paths.add(`${project}/${shot.baseline ?? shot.name}.png`);
       }
     }
     if (shot.phone === true || shot.phoneOnly === true) {
       for (const project of PHONE_PROJECTS) {
-        paths.add(`${project}/${shot.name}.png`);
+        paths.add(`${project}/${shot.baseline ?? shot.name}.png`);
       }
     }
   }
