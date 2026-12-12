@@ -7,9 +7,8 @@ Docker or a database server.
 
 Lakana is pre-1.0: the API and the data layout may change between 0.x releases, so do not put
 production data in it yet. Everything in this tutorial is done in a terminal with the CLI;
-the web interface is under way. A preview of it, with Home and the Catalog, where you find a
-table and open its page (see [Start in the web interface](../how-to/start-in-the-web-interface.md)),
-is off by default: set `LAKANA_UI__ENABLED` to `true` in the environment you start the instance
+the web interface ([Start in the web interface](../how-to/start-in-the-web-interface.md)) is off
+by default: set `LAKANA_UI__ENABLED` to `true` in the environment you start the instance
 from, and the start opens it in your browser, signed in (see the
 [settings reference](../reference/settings.md)).
 

@@ -103,8 +103,9 @@ instead stores a file such as a trained model as a numbered version that another
 [Artifacts](docs/site/reference/artifacts.md). With `output="model"` it trains a model that is
 stored in a safe format with what it was trained on, scored by pointer and watched for drift; see
 [Train a model and score with it](docs/site/tutorials/train-a-model.md) and
-[Machine learning in Lakana](docs/site/explanation/machine-learning.md). `lakana init --template python` writes the sample
-with one Python asset and its lock, ready to deploy; see
+[Machine learning in Lakana](docs/site/explanation/machine-learning.md).
+`lakana init --template python` writes the sample with one Python asset and its lock, ready to
+deploy; see
 [Build a table with Python](docs/site/tutorials/python-sample.md).
 
 ```python

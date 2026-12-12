@@ -203,7 +203,7 @@ interface.
    by default (`LAKANA_UI__ENABLED`).
 7. **M8, ML (under way).** Experiment tracking, the model registry, and the offline feature store, all
     queryable and tied to commits. The registry is the artifact store of M5c2b. It adds named
-    pointers such as `production`, pinned versions that a consumer can name, and metrics on a
+    pointers such as `champion`, pinned versions that a consumer can name, and metrics on a
     version. All its parts come before v1.0.0, with two additions: a safe model format for
     forecasting libraries (#978) and public run metadata on `ctx` for task code (#979). Done when
     a model can be traced to the exact code, data and parameters that produced it. Built so far:
