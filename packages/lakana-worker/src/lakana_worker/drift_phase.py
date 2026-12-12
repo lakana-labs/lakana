@@ -500,14 +500,19 @@ def profile_own_markers(session: Session, engine: RunEngine, task_run_id: uuid.U
             exc_info=True,
         )
     finally:
-        _hand_on(session, task_run_id)
+        _hand_on(session, task_run_id, engine.settings.worker_id)
 
 
-def _hand_on(session: Session, task_run_id: uuid.UUID) -> None:
-    """Clear a task's `drift_worker`: its worker is done with its markers; never raises.
+def _hand_on(session: Session, task_run_id: uuid.UUID, worker_id: str) -> None:
+    """Clear a task's `drift_worker` if it names this worker, done with its markers; never raises.
 
-    A failure only logs: the run's reader then waits for the markers until this worker's
-    heartbeat stops or the reader's time limit ends.
+    Only this worker's own name is cleared: the task may name a worker that took it over since.
+
+    A failure only logs. The run's reader then counts the task's markers that are still due
+    until the first of these: this worker's heartbeat stops (one lease); the sweep finishes
+    them; the sweep takes over one this worker had claimed and clears the name
+    (`lakana_worker.drift_sweep.sweep_drift`: `CLAIM_SECONDS` after that claim, at the next
+    sweep); the reader's own time limit ends.
 
     Parameters
     ----------
@@ -515,10 +520,16 @@ def _hand_on(session: Session, task_run_id: uuid.UUID) -> None:
         Database session; committed.
     task_run_id
         The task run.
+    worker_id
+        This worker's id.
     """
     try:
         session.rollback()
-        session.execute(update(TaskRun).where(TaskRun.id == task_run_id).values(drift_worker=None))
+        session.execute(
+            update(TaskRun)
+            .where(TaskRun.id == task_run_id, TaskRun.drift_worker == worker_id)
+            .values(drift_worker=None)
+        )
         session.commit()
     except Exception as exc:
         session.rollback()

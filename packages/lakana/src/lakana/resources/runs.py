@@ -944,7 +944,9 @@ class Runs:
         The scheduler finishes a run once its tasks have ended; the worker that ran a task
         profiles the table and model drift the task's writes queued right after it. So a run
         is waited for until it is finished and `Run.drift_due` is 0, and a drift read that
-        follows sees the run's results.
+        follows sees the run's results. That is usually seconds after the run, at most one
+        task's own profiling (10 profiles of up to 2 minutes each); `timeout` bounds the
+        whole wait.
 
         Parameters
         ----------
@@ -989,7 +991,8 @@ class Runs:
                 if finished:
                     raise TimeoutError(
                         f"Run {run_id} {run.status}, but its drift was still being judged "
-                        f"after {timeout}s ({run.drift_due} profiles due)"
+                        f"after {timeout}s ({run.drift_due} "
+                        f"{'profile' if run.drift_due == 1 else 'profiles'} due)"
                     )
                 raise TimeoutError(f"Run {run_id} still {run.status} after {timeout}s")
             time.sleep(interval)

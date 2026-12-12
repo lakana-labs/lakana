@@ -320,6 +320,7 @@ def test_only_a_task_line_is_progress(line: str) -> None:
         "silver.clean  cancelled",
         "silver.clean  setting the table back  attempt 1/3",
         "Judging the drift the run's writes queued  2 profiles due",
+        "Judging the drift the run's writes queued  1 profile due",
     ],
 )
 def test_a_line_of_a_task_that_changed_state_is_progress(line: str) -> None:

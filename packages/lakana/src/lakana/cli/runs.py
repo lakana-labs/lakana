@@ -652,7 +652,8 @@ class _Progress:
                     typer.echo(f"{task.asset}  {_status(task)}  {message}")
         if run.status in _FINISHED and run.drift_due and not self._judging:
             self._judging = True
-            typer.echo(f"{JUDGING_DRIFT}  {run.drift_due} profiles due")
+            noun = "profile" if run.drift_due == 1 else "profiles"
+            typer.echo(f"{JUDGING_DRIFT}  {run.drift_due} {noun} due")
 
 
 def _summary(state: CliState, run: Run) -> None:

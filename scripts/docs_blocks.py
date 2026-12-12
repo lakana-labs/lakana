@@ -934,7 +934,7 @@ _PROGRESS = re.compile(
     r"^(?:[A-Za-z_]\w*\.[\w.]+  "
     r"(?:pending|ready|running|succeeded|failed|cancelled|upstream_failed|setting the table back)"
     r"(?:  |$)"
-    r"|Judging the drift the run's writes queued  \d+ profiles due$)"
+    r"|Judging the drift the run's writes queued  \d+ profiles? due$)"
 )
 
 

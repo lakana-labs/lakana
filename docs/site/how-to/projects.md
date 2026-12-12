@@ -458,7 +458,9 @@ summary (every task; at most 50 error texts, then `+N more failed tasks` — `--
 them all). A run ends when its tasks have; the worker that ran a task then profiles the table and
 model drift its writes queued. `lakana run` waits for those profiles too, so the drift a command
 after it reads is complete. While they are being judged it prints `Judging the drift the run's
-writes queued  N profiles due` once, and the run's `drift_due` counts them. `lakana runs list` returns the newest 100 runs, or `--limit N` (1–200); `--status`, `--trigger`,
+writes queued  N profiles due` once, and the run's `drift_due` counts them. That wait is usually
+a few seconds; at worst it is the worker's profiling of one task, at most 10 profiles of up to 2
+minutes each. `--timeout` bounds the whole wait, run and drift together. `lakana runs list` returns the newest 100 runs, or `--limit N` (1–200); `--status`, `--trigger`,
 `--job`, `--since` and `--repo` narrow it and a long list names the command for the next page (see
 [Find a run, a query or a deploy](find-a-run.md)). Exit 0 on
 success; 1 when the run fails, is cancelled or `--timeout` elapses, which covers the drift too (the run keeps going; the message names `lakana runs show RUN_ID --env ENV`); 7 when a run of the repository

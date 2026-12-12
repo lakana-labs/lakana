@@ -705,7 +705,7 @@ def _finish(
     marks: Callable[[Session], None] | None = None,
     sizes: Callable[[Session], None] | None = None,
     judging: bool = False,
-) -> None:
+) -> bool:
     """Append the attempt's log block and record the attempt, in that order.
 
     The block is written inside the recording, before its commit (see `record_attempt`), so a
@@ -731,6 +731,12 @@ def _finish(
         Whether this worker profiles the drift the attempt's writes queued right after it: a
         success names the worker as the task's `drift_worker`, so a reader of the run, which
         may finish first, waits for those profiles (#1069).
+
+    Returns
+    -------
+    bool
+        Whether the attempt was recorded; `False` when the claim was lost before the recording
+        (`record_attempt`), so nothing of it, the worker's name included, was written.
     """
     session.rollback()
     in_transaction = outcome.in_transaction
@@ -773,7 +779,7 @@ def _finish(
                 .values(drift_worker=engine.settings.worker_id)
             )
 
-    record_attempt(
+    return record_attempt(
         session,
         claimed.task_run_id,
         engine.settings.worker_id,
@@ -1395,8 +1401,8 @@ def _run_claimed(
                     else outcome.snapshot_id,
                 )
             judging = outcome.kind is None and (drift or marks is not None)
-            _finish(session, engine, claimed, outcome, marks, sizes, judging)
-            if judging:
+            recorded = _finish(session, engine, claimed, outcome, marks, sizes, judging)
+            if judging and recorded:
                 # Outside the lease, which `_finish` ended; never fails the recorded task. A task
                 # of an asset without `drift:` and without a model queued nothing and pays
                 # nothing here.

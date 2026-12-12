@@ -13,10 +13,12 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from lakana_core.db import db_now
 from lakana_core.drift.queue import claim_due
+from lakana_core.models import TaskRun
 from lakana_worker.drift_phase import handle_marker
 
 if TYPE_CHECKING:
@@ -30,6 +32,9 @@ DRIFT_SWEEP_MAX_SECONDS = 300.0
 
 def sweep_drift(session: Session, engine: RunEngine, *, should_stop: Callable[[], bool]) -> int:
     """Profile the markers no worker profiled, one at a time.
+
+    Taking over a marker that was claimed before also clears its task's `drift_worker` (#1069):
+    the worker that ran the task is done with it, whether or not it could clear its name.
 
     Parameters
     ----------
@@ -52,6 +57,12 @@ def sweep_drift(session: Session, engine: RunEngine, *, should_stop: Callable[[]
             break
         # One claim at a time, so a sweep that stops leaves no claim behind.
         rows = claim_due(session, limit=1, now=db_now(session))
+        if rows and rows[0].task_run_id is not None and rows[0].attempts > 1:
+            # A marker claimed before is one its task's worker gave up on: that worker is done
+            # with the task, and a name it could not clear stops holding the run's readers.
+            session.execute(
+                update(TaskRun).where(TaskRun.id == rows[0].task_run_id).values(drift_worker=None)
+            )
         session.commit()
         if not rows:
             break

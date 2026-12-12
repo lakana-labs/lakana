@@ -1204,8 +1204,9 @@ class RunService:
     def _task_counts(self, run_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, TaskCounts]:
         """Count each run's tasks, the ended ones and the failed ones, and its drift still due.
 
-        One query for the tasks, one for the drift profiles; the workers' heartbeats are read
-        only when a profile is due.
+        One query for the tasks. Only when a task names the worker judging its drift (rare and
+        short) are the due drift profiles of those runs counted, and the workers' heartbeats
+        read when one is due.
 
         Parameters
         ----------
@@ -1218,22 +1219,29 @@ class RunService:
             Run id to its counts; all 0 for a run without tasks.
         """
         counts = dict.fromkeys(run_ids, TaskCounts(0, 0, 0))
-        for run_id, total, ended, failed in self._session.execute(
+        judged: list[uuid.UUID] = []
+        for run_id, total, ended, failed, naming in self._session.execute(
             select(
                 TaskRun.run_id,
                 func.count(),
                 func.count(case((TaskRun.status.in_(TERMINAL_TASK_STATUSES), 1))),
                 func.count(case((TaskRun.status == TaskStatus.FAILED, 1))),
+                func.count(TaskRun.drift_worker),
             )
             .where(TaskRun.run_id.in_(run_ids))
             .group_by(TaskRun.run_id)
         ):
             counts[run_id] = TaskCounts(total, ended, failed)
+            if naming:
+                judged.append(run_id)
+        if not judged:
+            # Almost every page: no task is having its drift judged, so no profile is read.
+            return counts
         due = self._session.execute(
             select(TaskRun.run_id, TaskRun.drift_worker, func.count())
             .join(DriftProfile, DriftProfile.task_run_id == TaskRun.id)
             .where(
-                TaskRun.run_id.in_(run_ids),
+                TaskRun.run_id.in_(judged),
                 TaskRun.drift_worker.is_not(None),
                 DriftProfile.state == DUE,
             )

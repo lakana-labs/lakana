@@ -308,7 +308,9 @@ issued right after `lakana run` could miss the run's results. A run now carries 
 profiles its workers are still judging (also in lists; 0 from an older server), and `lakana run`,
 `lakana job run` and `client.runs.wait` wait until it is 0, within their `--timeout` or `timeout`;
 the run's status and `finished_at` are unchanged. A run whose drift takes a while prints
-`Judging the drift the run's writes queued  N profiles due` once. Migration `0107` adds the
+`Judging the drift the run's writes queued  N profiles due` once. The wait is usually a few
+seconds and at most a task's own profiling (10 profiles of up to 2 minutes each); a script that
+passes `--timeout` keeps its bound, which now covers the drift too. Migration `0107` adds the
 nullable column `task_runs.drift_worker`; nothing has to be filled. Going back drops it, and the
 wait with it. Upgrade the workers with the server: an older worker never names itself, so nothing
 waits for its profiles.

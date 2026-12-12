@@ -678,6 +678,7 @@ def test_a_run_whose_drift_outlasts_the_timeout_says_so(tmp_path: Path) -> None:
     )
     assert result.exit_code == 1
     assert "succeeded, but its drift was still being judged after 0" in _plain(result.stderr)
+    assert f"{runs_module.JUDGING_DRIFT}  1 profile due" in result.stdout.splitlines()
 
 
 def test_progress_lines_say_plainly_what_each_state_means(tmp_path: Path) -> None:

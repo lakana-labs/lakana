@@ -263,7 +263,7 @@ Signature: `client.runs.wait(environment: str, run_id: str, timeout: float | Non
 
 Poll a run until it finishes and the drift its writes queued is judged.
 
-The scheduler finishes a run once its tasks have ended; the worker that ran a task profiles the table and model drift the task's writes queued right after it. So a run is waited for until it is finished and `Run.drift_due` is 0, and a drift read that follows sees the run's results.
+The scheduler finishes a run once its tasks have ended; the worker that ran a task profiles the table and model drift the task's writes queued right after it. So a run is waited for until it is finished and `Run.drift_due` is 0, and a drift read that follows sees the run's results. That is usually seconds after the run, at most one task's own profiling (10 profiles of up to 2 minutes each); `timeout` bounds the whole wait.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

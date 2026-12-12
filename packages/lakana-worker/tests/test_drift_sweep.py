@@ -7,13 +7,14 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from drift_test_helpers import _load, _older, _opt_in, _profiles, _signals
 from sqlalchemy import select, update
+from sqlalchemy.orm import Session
 from task_run_helpers import World, _engine
 
 import lakana_worker.drift_phase as drift_phase
 import lakana_worker.drift_sweep as drift_sweep
 import lakana_worker.tasks as tasks_module
 from lakana_core.drift.queue import CLAIM_SECONDS, MAX_ATTEMPTS
-from lakana_core.models import DriftProfile, TableHealthSignal
+from lakana_core.models import DriftProfile, TableHealthSignal, TaskRun
 from lakana_core.projects.drift import DriftConfig
 from lakana_worker.executor import QueryTimeout
 
@@ -55,6 +56,52 @@ def test_a_marker_left_by_a_dead_worker_is_swept(
         (marker,) = _profiles(session)
         assert (marker.state, marker.attempts) == ("done", 2)
     assert _signals(world) == [("amount", "no_history")]
+
+
+def test_taking_over_a_claimed_marker_clears_the_name_its_worker_left(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker that could not clear its name stops holding the run's readers (#1069)."""
+    _left(world, monkeypatch)
+    with world.session() as session:
+        assert _named(session) == ["w1"]
+        drift_sweep.sweep_drift(session, _engine(world), should_stop=lambda: False)
+        assert _named(session) == [None]
+
+
+def test_an_unclaimed_marker_leaves_the_name_of_a_worker_still_on_it(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its worker may still be profiling the task's other markers: the name stays."""
+    _left(world, monkeypatch)
+    with world.session() as session:
+        session.execute(update(DriftProfile).values(attempts=0, claimed_at=None))
+        session.commit()
+        drift_sweep.sweep_drift(session, _engine(world), should_stop=lambda: False)
+        (marker,) = _profiles(session)
+        assert marker.state == "done"
+        assert _named(session) == ["w1"]
+
+
+def _named(session: Session) -> list[str | None]:
+    """Read the `drift_worker` of the tasks that queued a marker.
+
+    Parameters
+    ----------
+    session
+        Database session.
+
+    Returns
+    -------
+    list of str or None
+        One name per task with a marker.
+    """
+    session.expire_all()
+    return list(
+        session.scalars(
+            select(TaskRun.drift_worker).where(TaskRun.id.in_(select(DriftProfile.task_run_id)))
+        )
+    )
 
 
 def test_a_marker_whose_last_attempt_died_fails(
