@@ -33,8 +33,11 @@ shadow-score other pointers beside it ([Scoring by pointer](models.md#scoring-by
 [Shadow scoring](models.md#shadow-scoring)). An entry may
   be a scoring set, `lakana.scoring_set(spine=..., model=...)`: its parameter receives the spine
   joined to exactly the features of the model input `model=` names ([Scoring
-  sets](models.md#scoring-sets)). One input, a table, a view, a training set or a scoring set,
-  may be wrapped in `lakana.batched(...)`: its parameter then gets the input one batch at a time,
+  sets](models.md#scoring-sets)). An entry may be an outcome set,
+  `lakana.outcome_set(spine=..., outcome=..., within=...)`: its parameter receives the rows of a
+  time-stamped table with the outcome that followed each one ([Outcome sets](#outcome-sets)). One
+  input, a table, a view, a training set, a scoring set or an outcome set, may be wrapped in
+  `lakana.batched(...)`: its parameter then gets the input one batch at a time,
   for an input larger than the task's memory ([Batches](#batches)). An asset
   that reads its own table declares it as an input. The table must exist before such an asset
   runs: the first run of an asset that reads itself fails at once, before its environment is
@@ -229,6 +232,162 @@ shadow-score other pointers beside it ([Scoring by pointer](models.md#scoring-by
   a grant on it does not show the old one. It is counted in `hidden_nodes` instead. To let a
   colleague see the history, grant them read on the namespace.
 
+## Outcome sets
+
+`lakana.outcome_set(...)` is an input that joins to each row of a time-stamped table (the
+**spine**) the outcome that followed it, from another table. It is how an asset judges
+predictions: did the customer a score called likely to leave actually leave within 30 days?
+
+```python
+import polars as pl
+
+import lakana
+from lakana import asset
+
+
+@asset(
+    inputs={
+        "rows": lakana.outcome_set(
+            spine="gold.churn_scores",
+            outcome="gold.fact_cancellations",
+            within="30d",
+            columns=["reason"],
+            name="churned",
+        )
+    }
+)
+def churn_judged(rows: pl.DataFrame) -> pl.DataFrame:
+    """Each score of the last months, with whether the customer left within 30 days."""
+    return rows.filter(pl.col("churned_state") == "known").with_columns(
+        churned=pl.col("churned_at").is_not_null()
+    )
+```
+
+| Argument | What it is |
+|---|---|
+| `spine` | The table or view whose rows get an outcome, such as a prediction table. |
+| `outcome` | The table of outcomes. It declares `time:` (when each outcome happened) and has the key columns. |
+| `within` | A window after each spine row's time, such as `"30d"`, `"12h"`, `"90m"` or `"45s"` (1 second to 3660 days): the first outcome after the row's time and at most this long after it counts. |
+| `at` | In place of `within`: the spine's column that holds each row's target time. The outcome row at exactly that time counts. |
+| `settle` | How long after the window's end (or the target time) an outcome may still arrive, `"1d"` by default; `"0d"` for none. |
+| `columns` | The outcome table's columns to take, at most 32; none by default. |
+| `name` | The prefix of the added columns, `"outcome"` by default: 1 to 32 letters, digits and underscores, starting with a letter. |
+| `key` | The entity key columns, the same names in both tables (at most 8). Left out, the spine's `split=` columns if it is a prediction table ([Scoring in an A/B test](models.md#scoring-in-an-ab-test)), else its declared `key:`. |
+| `time` | The spine's column that holds each row's time, with `within` only. Left out, the spine's `scored_at` column if it is a prediction table ([Prediction columns](models.md#prediction-columns)), else its declared `time:`. |
+
+Give exactly one of `within` and `at`. The function's parameter receives every column of the
+spine, then:
+
+| Column | What it holds |
+|---|---|
+| `<name>_at` | The time of the outcome: the first one in the window, or the one at the target time. Null when there is none. |
+| `<name>_<column>` | Each column of `columns`, from that outcome row. |
+| `<name>_state` | `known`, `open` or `missing`. |
+
+The state says how far the outcome can be trusted at the run's time (when the run was scheduled,
+else when it started; every attempt of a run reads the same states):
+
+- `open`: the window has not ended yet, or ended less than `settle` ago. An outcome may still
+  come, so a null `<name>_at` means "nothing yet", not "no".
+- `known`: the window and `settle` have passed. With `within`, a null `<name>_at` now means the
+  outcome did not happen.
+- `missing`: the spine row has no time (or no target time), or, with `at`, the target time has
+  passed and the outcome table has no row for it: not zero, but not there.
+
+An outcome is taken only if its time column is no later than the run's time, so an `open` row
+never shows an outcome timed after the run. The states depend only on the run's time, so every
+attempt of a run reads the same states. The bound is on the outcome's time, not on when its row
+was written: an outcome timed before the run's time but loaded between attempts can still change
+a retry's values. Compare only `known` rows, or a judgement
+made too early counts every open row as a miss. New
+states may come in later releases; treat one you do not know as not `known`
+([Open lists](stability.md#open-lists)).
+
+When several outcome rows tie for first, the one with the earliest time wins, then the smallest
+value of each column of `columns` in order, nulls last, so every run picks the same one.
+
+A forecast is judged at its target time with `at`. Each row of `gold.sales_forecast` says how
+many units a store will sell on `target_date`; the outcome is the sales of that day:
+
+```python
+import polars as pl
+
+import lakana
+from lakana import asset
+
+
+@asset(
+    inputs={
+        "rows": lakana.outcome_set(
+            spine="gold.sales_forecast",
+            outcome="gold.fact_daily_sales",
+            at="target_date",
+            key=["store_id"],
+            columns=["units"],
+            name="actual",
+            settle="2d",
+        )
+    }
+)
+def forecast_error(rows: pl.DataFrame) -> pl.DataFrame:
+    """The absolute error of each forecast whose day's sales are in."""
+    return rows.filter(pl.col("actual_state") == "known").select(
+        "store_id",
+        "target_date",
+        error=(pl.col("forecast_units") - pl.col("actual_units")).abs(),
+    )
+```
+
+The outcome rows are matched on the key and on time alone, so `gold.fact_daily_sales` needs one
+row per store and day, with `time: sale_date` declared on its asset.
+
+**Read as the run principal.** The read applies the run principal's grants, row filters and
+column masks to both tables, as any input does: a masked outcome column arrives masked, and an
+outcome row a row filter hides counts as no outcome (a `known` row with a null `<name>_at`).
+Give the run principal a read of the outcome table without a row filter when the asset judges
+outcomes. The task's token reads the spine and the outcome table and nothing else; the deploy
+orders both before the asset, the [layer rules](lakana-yaml.md#layers) judge them as inputs, and
+the written table's lineage names both.
+
+**`outcome_set()` refuses** at import, and the deploy with the same words (code
+`outcome_set_invalid`, or `outcome_column_clash` for the last row):
+
+| Message | Why |
+|---|---|
+| `spine= must name a table or view, such as "gold.churn_scores"` (and `outcome=`) | Not a dotted table name. |
+| ``outcome_set() takes within= or at=, exactly one: within="30d" takes the first outcome in a window after each row's time, at="<column>" the outcome at the time a spine column names`` | Both or neither. |
+| `within= must be a duration from 1s to 3660d, such as "30d" or "12h", not …`, `settle= must be a duration from 0d to 3660d, such as "1d" or "0d", not …` | A number without its unit, another unit, or out of range. |
+| `at= must name the spine's column that holds each row's target time, such as at="target_date"` | `at` is empty or not a string. |
+| `time= is for within=: at= takes the outcome at the time its spine column names, so remove time=` | `time` beside `at`. |
+| `columns= must be a list of the outcome table's column names, such as ["churned"]`, `key= must be a list of the entity key columns both tables have, …`, `columns= names 33 columns; an outcome set takes at most 32`, `key= names column customer_id twice; name each column once` | A wrong list. |
+| `name= must be 1 to 32 letters, digits and underscores, starting with a letter, such as name="outcome"` | A wrong name. |
+| `outcome_set() adds the column churned_at, which is the spine's key= column churned_at (names are compared ignoring case); choose another name=, or take one column fewer` | An added column has the name of a column you named, or of another added column. |
+
+**The deploy refuses:**
+
+| Message | Code | Why |
+|---|---|---|
+| ``Outcome set `<parameter>`: spine `<table>` does not exist in environment `<env>`, or you may not read it; build it first, or ask for READ_TABLE on it.`` (and `outcome`) | `outcome_set_invalid` | The table is missing or unreadable. |
+| ``Outcome set `<parameter>`: `<table>` is an artifact, not a table; name a table or a view.`` | `outcome_set_invalid` | An artifact or a model. |
+| ``Outcome set `<parameter>` reads `<table>`, the table this asset writes; …`` | `outcome_set_invalid` | The asset's own table. |
+| ``Outcome set `<parameter>`: `<table>` has no `time:` column; declare when each outcome happened with `time:` in its asset.`` | `outcome_time_missing` | The outcome table declares no time. |
+| ``Outcome set `<parameter>`: say which columns of `<spine>` name the entity: …`` | `outcome_set_invalid` | No `key`, and the spine gives none. |
+| ``Outcome set `<parameter>`: say which column of `<spine>` holds each row's time: …`` | `outcome_set_invalid` | No `time` with `within`, and the spine gives none. |
+| ``Outcome set `<parameter>`: the spine `<spine>` has no column `<column>`; name one of its columns.`` (and `the outcome table`) | `outcome_set_invalid` | A key, time, `at` or outcome column the table lacks, when the deploy knows its columns. |
+| ``Outcome set `<parameter>`: it adds the column `<column>`, which the spine `<spine>` already has (names are compared ignoring case); …`` | `outcome_column_clash` | An added column has the name of a spine column. |
+
+When the deploy does not know the spine's columns yet (a spine deployed in the same change, before
+its first run), a clash with a spine column fails the task for good at phase `inputs`:
+``Outcome set `<parameter>`: it adds the column `<column>`, which the spine already has (names are
+compared ignoring case); choose another `name=`, or rename the spine's column``.
+
+A failed read names the outcome set's tables:
+`reading input 'rows' (outcome set of gold.churn_scores, gold.fact_cancellations) failed: ...`.
+
+**Upgrading.** An asset with an outcome set gets manifest version 17 and task description
+version 7, as a model asset does: upgrade the server and every worker first, and lock the project
+with the `lakana` of this release.
+
 ## Batches
 
 By default an input arrives whole and the function returns its whole result: simple, and right
@@ -245,7 +404,7 @@ example.
 
 | Argument | What it is |
 |---|---|
-| `source` | A table or view, such as `"gold.customers"`, a `lakana.training_set(...)` or a `lakana.scoring_set(...)`. |
+| `source` | A table or view, such as `"gold.customers"`, a `lakana.training_set(...)`, a `lakana.scoring_set(...)` or a `lakana.outcome_set(...)`. |
 | `rows` | The most rows of one batch, from 1,000 to 1,000,000; 100,000 when left out. A batch of wide rows may hold fewer, so that a batch stays at most 64 MiB. |
 
 The function's parameter is an iterable: each turn of a `for` loop over it gets the next batch as a
@@ -295,7 +454,7 @@ Each is one issue of the deploy (and the same `ValueError` when the file is impo
 | Refused | The deploy says |
 |---|---|
 | The call written in a way the deploy cannot read | ``input 'rows': batches are written `lakana.batched("<table>", rows=<n>)` or `lakana.batched(lakana.training_set(...))` with `import lakana`, or `batched(...)` with `from lakana import batched`; aliases, variables and positional rows are not resolved`` |
-| A source that is not a table name, a training set or a scoring set | ``input 'rows': batched() takes a table or view name, such as "gold.customers", lakana.training_set(...) or lakana.scoring_set(...)`` |
+| A source that is not a table name, a training set, a scoring set or an outcome set | ``input 'rows': batched() takes a table or view name, such as "gold.customers", lakana.training_set(...), lakana.scoring_set(...) or lakana.outcome_set(...)`` |
 | `rows` out of range | ``input 'rows': rows= must be from 1000 to 1000000, not 500`` |
 | Two batched inputs | ``inputs 'a' and 'b' are both batched; only one input can arrive in batches, read the others whole`` |
 | A batched artifact | ``input 'model': models.churn is an artifact; only a table, a view or a training set can arrive in batches`` |
@@ -553,8 +712,8 @@ worker gives the process a **task token**: a credential that is valid for this o
 only while it runs. With it, your code can:
 
 - read the tables and artifacts declared in `inputs` (and, when an input is a view, the tables that
-  view reads: a view is not a security boundary here), and the spine and feature tables of each
-  training set in `inputs`;
+  view reads: a view is not a security boundary here), the spine and feature tables of each
+  training set in `inputs`, and the spine and outcome table of each outcome set;
 - replace its own table, or add a version to its own artifact if it produces one, whether or not
   the environment is protected (a token belongs to one environment);
 - read the deploys and runs of its environment.
@@ -562,7 +721,7 @@ only while it runs. With it, your code can:
 It can do nothing else: no other table or artifact, no `DROP`, no deleting an artifact version, no
 listing of tables, no administrative action. It also cannot do more than the run principal could
 (see [Run principals](../how-to/projects.md#run-principals)): grant that principal `READ_TABLE` on
-the inputs (tables, artifacts, and each training set's tables) and `CREATE_TABLE` and `WRITE_TABLE`
+the inputs (tables, artifacts, and each training set's and outcome set's tables) and `CREATE_TABLE` and `WRITE_TABLE`
 on the output. The token never appears on a command line, in the environment or in the task log.
 
 The worker unpacks your repository fresh for every attempt into a private, read-only

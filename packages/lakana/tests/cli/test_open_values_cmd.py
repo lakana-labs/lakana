@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pyarrow as pa
 import pytest
 from conftest import FakeApi, invoke, make_state
 from test_connections_cmd import _BASE as _CONNECTIONS
@@ -21,6 +22,7 @@ from test_model_ab_tests_resource import RUNNING as _AB_TEST
 from test_model_drift_cmd import _FIRED as _DRIFT
 from test_model_drift_cmd import _PROFILE as _MODEL_PROFILE
 from test_models_cmd import _CHURN, _VERSION
+from test_queries import _api as _query_api
 from test_runs_cmd import _run, _task
 from test_table_profile_cmd import _AMOUNT as _PROFILE_COLUMN
 from test_table_profile_cmd import _SHOWN as _PROFILE
@@ -325,3 +327,34 @@ def test_a_text_source_this_release_does_not_know_is_printed_as_sent(tmp_path: P
     assert result.exit_code == 0, result.stderr
     assert "Label (template): Sales" in result.stdout
     assert "Description (template): One row per sale." in result.stdout
+
+
+def test_outcome_and_comparison_states_this_release_does_not_know_print_as_sent(
+    tmp_path: Path,
+) -> None:
+    """An outcome set's `<name>_state` and `compare_groups`' `state` are data: printed as stored.
+
+    A newer SDK may write a state this release does not list into a table; `lakana sql` shows it
+    as it is, in table and JSON mode.
+    """
+    rows = pa.table({"outcome_state": ["withdrawn"], "state": ["underpowered"]})
+    wide = {"COLUMNS": "200"}
+
+    table = invoke(
+        make_state(tmp_path, _query_api(rows)), "sql", "SELECT 1", "--env", "dev", env=wide
+    )
+    as_json = invoke(
+        make_state(tmp_path, _query_api(rows)),
+        "--output",
+        "json",
+        "sql",
+        "SELECT 1",
+        "--env",
+        "dev",
+    )
+
+    assert table.exit_code == 0, table.stderr
+    assert "withdrawn" in table.stdout
+    assert "underpowered" in table.stdout
+    assert as_json.exit_code == 0, as_json.stderr
+    assert json.loads(as_json.stdout) == [{"outcome_state": "withdrawn", "state": "underpowered"}]

@@ -350,3 +350,251 @@ def test_a_scoring_set_joins_every_row_as_of_the_runs_time(tmp_path: Path, time_
         (2, 30.0, None),
         (3, None, None),
     ]
+
+
+_JUDGED = _at(2026, 3, 1)
+"""When the outcomes below are judged: 50 days after the spine's 10 January."""
+
+
+def _outcome_rows(
+    tmp_path: Path,
+    spine: pa.Table,
+    outcome: pa.Table,
+    *,
+    at: str | None = None,
+    columns: tuple[str, ...] = (),
+    settle: timedelta = timedelta(0),
+    evaluated_at: datetime = _JUDGED,
+) -> list[dict[str, object]]:
+    """Join `gold.o` to `gold.spine` on `customer_id`, judged at `evaluated_at`, and run it.
+
+    Parameters
+    ----------
+    tmp_path
+        Where the parquet files go.
+    spine
+        The spine's rows: `customer_id`, `as_of` and perhaps `target`.
+    outcome
+        The outcome's rows: `customer_id`, `happened` and the value columns.
+    at
+        The spine's target column; `None` joins within 30 days after `as_of`.
+    columns
+        The value columns.
+    settle
+        The wait for late outcomes.
+    evaluated_at
+        The run's time; `_JUDGED` by default.
+
+    Returns
+    -------
+    list of dict
+        The rows, by column name.
+    """
+    sql = outcome_window_sql(
+        "gold.spine",
+        "" if at else "as_of",
+        ["customer_id"],
+        "gold.o",
+        "happened",
+        within=None if at else timedelta(days=30),
+        at=at,
+        name="o",
+        columns=columns,
+        settle=settle,
+        evaluated_at=evaluated_at,
+    )
+    return _run(tmp_path, sql, {"gold.spine": spine, "gold.o": outcome})
+
+
+def test_value_columns_come_from_the_first_outcome(tmp_path: Path) -> None:
+    t = _at(2026, 1, 10)
+    spine = pa.table({"customer_id": [1, 2], "as_of": pa.array([t, t], TZ)})
+    outcome = pa.table(
+        {
+            "customer_id": [1, 1, 1, 2],
+            "happened": pa.array(
+                [_at(2026, 1, 20), _at(2026, 1, 15), _at(2026, 3, 1), _at(2026, 1, 1)], TZ
+            ),
+            "churned": [False, True, False, True],
+        }
+    )
+    rows = _outcome_rows(tmp_path, spine, outcome, columns=("churned",))
+    assert rows == [
+        {
+            "customer_id": 1,
+            "as_of": t,
+            "o_at": _at(2026, 1, 15),
+            "o_churned": True,
+            "o_state": "known",
+        },
+        {"customer_id": 2, "as_of": t, "o_at": None, "o_churned": None, "o_state": "known"},
+    ]
+
+
+def test_a_window_still_open_is_open(tmp_path: Path) -> None:
+    """A window that ends after the run's time is open, whether or not an outcome came."""
+    late = _at(2026, 2, 20)
+    spine = pa.table({"customer_id": [1, 2], "as_of": pa.array([late, late], TZ)})
+    outcome = pa.table(
+        {
+            "customer_id": [1],
+            "happened": pa.array([_at(2026, 2, 25)], TZ),
+            "churned": [True],
+        }
+    )
+    rows = _outcome_rows(tmp_path, spine, outcome, columns=("churned",))
+    assert [(r["o_churned"], r["o_state"]) for r in rows] == [(True, "open"), (None, "open")]
+
+
+def test_a_late_outcome_inside_settle_is_open(tmp_path: Path) -> None:
+    """The window ended a day ago; with two days to settle it is still open, with none known."""
+    start = _JUDGED - timedelta(days=31)
+    spine = pa.table({"customer_id": [1], "as_of": pa.array([start], TZ)})
+    outcome = pa.table({"customer_id": [9], "happened": pa.array([start], TZ), "churned": [True]})
+    settled = _outcome_rows(tmp_path, spine, outcome, settle=timedelta(days=2))
+    assert [(r["o_at"], r["o_state"]) for r in settled] == [(None, "open")]
+    at_once = _outcome_rows(tmp_path, spine, outcome, settle=timedelta(0))
+    assert [(r["o_at"], r["o_state"]) for r in at_once] == [(None, "known")]
+
+
+def test_at_mode_matches_the_target_time_only(tmp_path: Path) -> None:
+    """A forecast row per horizon: the actual of its own day, never of a neighbour."""
+    spine = pa.table(
+        {
+            "customer_id": [1, 1, 1],
+            "target": pa.array([_at(2026, 1, 10), _at(2026, 1, 11), _at(2026, 1, 12)], TZ),
+        }
+    )
+    outcome = pa.table(
+        {
+            "customer_id": [1, 1],
+            "happened": pa.array([_at(2026, 1, 10), _at(2026, 1, 12, 1)], TZ),
+            "units": [7, 9],
+        }
+    )
+    rows = _outcome_rows(tmp_path, spine, outcome, at="target", columns=("units",))
+    assert [(r["o_units"], r["o_state"]) for r in rows] == [
+        (7, "known"),
+        (None, "missing"),
+        (None, "missing"),
+    ]
+
+
+def test_at_mode_without_a_row_is_missing_once_known_and_open_before(tmp_path: Path) -> None:
+    spine = pa.table(
+        {
+            "customer_id": [1, 1, 1],
+            "target": pa.array([_at(2026, 1, 10), _JUDGED, None], TZ),
+        }
+    )
+    outcome = pa.table(
+        {"customer_id": [2], "happened": pa.array([_at(2026, 1, 10)], TZ), "units": [1]}
+    )
+    rows = _outcome_rows(
+        tmp_path, spine, outcome, at="target", columns=("units",), settle=timedelta(days=1)
+    )
+    assert sorted((str(r["target"]), r["o_state"]) for r in rows) == sorted(
+        [
+            (str(_at(2026, 1, 10)), "missing"),
+            (str(_JUDGED), "open"),
+            ("None", "missing"),
+        ]
+    )
+
+
+def test_ties_resolve_deterministically(tmp_path: Path) -> None:
+    """Two outcomes at one time: the smaller value of the first column, nulls last."""
+    t = _at(2026, 1, 10)
+    spine = pa.table({"customer_id": [1, 2], "as_of": pa.array([t, t], TZ)})
+    same = _at(2026, 1, 12)
+    outcome = pa.table(
+        {
+            "customer_id": [1, 1, 2, 2],
+            "happened": pa.array([same] * 4, TZ),
+            "reason": [None, "price", "service", "price"],
+        }
+    )
+    rows = _outcome_rows(tmp_path, spine, outcome, columns=("reason",))
+    assert [r["o_reason"] for r in rows] == ["price", "price"]
+
+
+def test_a_spine_row_without_a_time_is_missing(tmp_path: Path) -> None:
+    spine = pa.table({"customer_id": [1], "as_of": pa.array([None], TZ)})
+    outcome = pa.table({"customer_id": [1], "happened": pa.array([_JUDGED], TZ)})
+    rows = _outcome_rows(tmp_path, spine, outcome)
+    assert [(r["o_at"], r["o_state"]) for r in rows] == [(None, "missing")]
+
+
+_MICRO = timedelta(microseconds=1)
+
+
+def test_the_window_holds_its_end_and_not_its_start(tmp_path: Path) -> None:
+    """``(t, t + 30d]``: exactly the end counts, a microsecond later, the start or before do not."""
+    t = _at(2026, 1, 10)
+    end = t + timedelta(days=30)
+    spine = pa.table({"customer_id": [1, 2, 3, 4], "as_of": pa.array([t] * 4, TZ)})
+    outcome = pa.table(
+        {
+            "customer_id": [1, 2, 3, 4],
+            "happened": pa.array([end, end + _MICRO, t, t - timedelta(days=1)], TZ),
+        }
+    )
+    rows = _outcome_rows(tmp_path, spine, outcome)
+    assert [(r["customer_id"], r["o_at"], r["o_state"]) for r in rows] == [
+        (1, end, "known"),
+        (2, None, "known"),
+        (3, None, "known"),
+        (4, None, "known"),
+    ]
+
+
+def test_a_row_is_known_exactly_at_the_end_plus_settle(tmp_path: Path) -> None:
+    """Open a microsecond before the window's end plus `settle`, known from that instant on."""
+    t = _at(2026, 1, 10)
+    settle = timedelta(days=2)
+    settled = t + timedelta(days=30) + settle
+    spine = pa.table({"customer_id": [1], "as_of": pa.array([t], TZ)})
+    outcome = pa.table({"customer_id": [1], "happened": pa.array([t + _MICRO], TZ)})
+    states = [
+        _outcome_rows(tmp_path, spine, outcome, settle=settle, evaluated_at=when)[0]["o_state"]
+        for when in (settled - _MICRO, settled)
+    ]
+    assert states == ["open", "known"]
+
+
+def test_an_outcome_after_the_runs_time_is_not_shown(tmp_path: Path) -> None:
+    """An open row says "nothing yet, as of the run": an outcome stored later stays out."""
+    t = _at(2026, 2, 20)
+    spine = pa.table({"customer_id": [1, 2], "as_of": pa.array([t, t], TZ)})
+    outcome = pa.table(
+        {
+            "customer_id": [1, 2],
+            "happened": pa.array([_JUDGED, _JUDGED + _MICRO], TZ),
+            "churned": [True, True],
+        }
+    )
+    rows = _outcome_rows(tmp_path, spine, outcome, columns=("churned",))
+    assert [(r["o_at"], r["o_churned"], r["o_state"]) for r in rows] == [
+        (_JUDGED, True, "open"),
+        (None, None, "open"),
+    ]
+
+
+def test_ties_go_to_the_earliest_time_then_each_column_in_order(tmp_path: Path) -> None:
+    """An earlier outcome beats a smaller value; at one time, the first column, then the next."""
+    t = _at(2026, 1, 10)
+    spine = pa.table({"customer_id": [1, 2], "as_of": pa.array([t, t], TZ)})
+    first, later = _at(2026, 1, 12), _at(2026, 1, 13)
+    outcome = pa.table(
+        {
+            "customer_id": [1, 1, 2, 2, 2],
+            "happened": pa.array([later, first, first, first, first], TZ),
+            "reason": ["a", "z", "price", "price", "service"],
+            "amount": [1, 9, 7, 3, 1],
+        }
+    )
+    rows = _outcome_rows(tmp_path, spine, outcome, columns=("reason", "amount"))
+    assert [(r["o_at"], r["o_reason"], r["o_amount"]) for r in rows] == [
+        (first, "z", 9),
+        (first, "price", 3),
+    ]

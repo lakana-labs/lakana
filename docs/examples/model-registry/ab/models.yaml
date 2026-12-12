@@ -1,0 +1,5 @@
+    models:
+      pointers:
+        gold.churn_model: {champion: 3, challenger: 4}
+      ab_tests:
+        gold.churn_model: {name: retention_jan, split: {challenger: 10%}}

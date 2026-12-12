@@ -37,6 +37,7 @@ from lakana_core.connections.kinds import NAME
 from lakana_core.ml import formats as core_formats
 from lakana_core.ml import record as core_record
 from lakana_core.projects import asset_model, model_selectors
+from lakana_core.projects import outcome_sets as core_outcomes
 from lakana_core.projects.asset_model import (
     EVOLVE_NEEDS_REPLACE,
     FEATURE_KEY_NONE,
@@ -57,6 +58,7 @@ from lakana_core.projects.asset_model import (
     WRITE_CHOICES,
     BatchedDecl,
     ModelSelector,
+    OutcomeSetDecl,
     ParsedAsset,
     PredictionsDecl,
     ScoringSetDecl,
@@ -65,6 +67,7 @@ from lakana_core.projects.asset_model import (
 )
 from lakana_core.projects.deploys import ARTIFACT_PARAMETER, _artifact_parameter_issues
 from lakana_core.projects.discovery import DiscoveredAsset
+from lakana_core.projects.point_in_time import MAX_WITHIN
 from lakana_core.projects.project_config import (
     POINTER_PATTERN,
     RESERVED_POINTERS,
@@ -1668,3 +1671,135 @@ def test_the_model_input_rules_are_the_same_in_core_and_the_sdk() -> None:
         asset_model.DEFAULT_TEST_COLUMN,
         asset_model.DEFAULT_GROUP_COLUMN,
     )
+
+
+_OUTCOME = """\
+import lakana
+
+
+@lakana.asset(inputs={"rows": ROWS})
+def scores(rows):
+    return None
+"""
+"""An evaluation asset; ROWS stands for its one input's literal."""
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        'lakana.outcome_set(spine="gold.s", outcome="gold.o", within="30d")',
+        'lakana.outcome_set(spine="gold.s", outcome="gold.o", at="target", columns=["units"], '
+        'name="actual", settle="0d", key=["store_id"])',
+        'lakana.outcome_set(spine="gold.s", outcome="gold.o", within="12h", time="as_of", '
+        'columns=("churned",))',
+        'lakana.batched(lakana.outcome_set(spine="gold.s", outcome="gold.o", within="1d"), '
+        "rows=2000)",
+    ],
+)
+def test_an_outcome_set_is_read_alike_by_deploy_and_the_decorator(rows: str) -> None:
+    source = _OUTCOME.replace("ROWS", rows)
+    parsed = _discovered(source)
+    assert parsed is not None
+    namespace: dict[str, object] = {"__name__": "parity"}
+    exec(compile(source, _PATH, "exec"), namespace)  # nosec B102 -- the test's own literal
+    declared = getattr(namespace["scores"], ASSET_ATTRIBUTE).inputs["rows"]
+    if isinstance(declared, sdk_assets.Batched):
+        assert parsed.batched == BatchedDecl("rows", declared.rows)
+        declared = declared.source
+    assert parsed.outcome_sets == (("rows", OutcomeSetDecl(**vars(declared))),)
+    assert parsed.references == ("gold.o", "gold.s")
+
+
+def test_an_outcome_set_through_its_imported_name_is_read_alike() -> None:
+    source = _OUTCOME.replace("import lakana\n", "import lakana\nfrom lakana import outcome_set\n")
+    source = source.replace("ROWS", 'outcome_set(spine="gold.s", outcome="gold.o", within="1d")')
+    parsed = _discovered(source)
+    assert parsed is not None
+    assert parsed.outcome_sets == (
+        ("rows", OutcomeSetDecl(spine="gold.s", outcome="gold.o", within="1d")),
+    )
+
+
+_OUTCOME_REFUSALS = {
+    "spine": 'spine="s", outcome="gold.o", within="1d"',
+    "outcome": 'spine="gold.s", outcome=3, within="1d"',
+    "neither": 'spine="gold.s", outcome="gold.o"',
+    "both": 'spine="gold.s", outcome="gold.o", within="1d", at="t"',
+    "within-zero": 'spine="gold.s", outcome="gold.o", within="0d"',
+    "within-unit": 'spine="gold.s", outcome="gold.o", within="1w"',
+    "at-empty": 'spine="gold.s", outcome="gold.o", at=""',
+    "at-format": 'spine="gold.s", outcome="gold.o", at="a\\u200bb"',
+    "time-with-at": 'spine="gold.s", outcome="gold.o", at="t", time="as_of"',
+    "settle": 'spine="gold.s", outcome="gold.o", within="1d", settle="-1d"',
+    "columns-string": 'spine="gold.s", outcome="gold.o", within="1d", columns="x"',
+    "columns-twice": 'spine="gold.s", outcome="gold.o", within="1d", columns=["x", "X"]',
+    "columns-format": 'spine="gold.s", outcome="gold.o", within="1d", columns=["a\\nb"]',
+    "name": 'spine="gold.s", outcome="gold.o", within="1d", name="1st"',
+    "key-empty": 'spine="gold.s", outcome="gold.o", within="1d", key=[]',
+    "time-empty": 'spine="gold.s", outcome="gold.o", within="1d", time=""',
+    "clash": 'spine="gold.s", outcome="gold.o", within="1d", columns=["at"]',
+}
+"""Every kind of refusal of `outcome_set`, as its arguments."""
+
+
+@pytest.mark.parametrize("name", sorted(_OUTCOME_REFUSALS))
+def test_deploy_refuses_an_outcome_set_with_the_sdk_s_words(name: str) -> None:
+    source = _OUTCOME.replace("ROWS", f"lakana.outcome_set({_OUTCOME_REFUSALS[name]})")
+    refusal = _call(source)
+    assert refusal is not None
+    assert _deploy_messages(source) == [f"input 'rows': {refusal}"]
+
+
+def test_the_outcome_set_codes_tell_a_clash_from_the_rest() -> None:
+    def codes(arguments: str) -> list[str | None]:
+        parsed = parse_python_asset(
+            DiscoveredAsset(
+                path=_PATH,
+                table="gold.scores",
+                text=_OUTCOME.replace("ROWS", f"lakana.outcome_set({arguments})"),
+                kind="python",
+            ),
+            AssetDefaults(),
+        )
+        assert not isinstance(parsed, ParsedAsset)
+        return [issue.code for issue in parsed]
+
+    assert codes(_OUTCOME_REFUSALS["clash"]) == ["outcome_column_clash"]
+    assert codes(_OUTCOME_REFUSALS["both"]) == ["outcome_set_invalid"]
+    assert codes('spine="gold.s", outcome="gold.o", within=x') == ["outcome_set_invalid"]
+
+
+def test_an_outcome_set_deploy_cannot_read_is_refused_with_its_form() -> None:
+    source = _OUTCOME.replace("ROWS", 'lakana.outcome_set("gold.s", outcome="gold.o")')
+    assert _deploy_messages(source) == [
+        "input 'rows': write an outcome set as `lakana.outcome_set(spine=..., outcome=..., "
+        'within="30d")` with `import lakana`, or as `outcome_set(...)` with `from lakana import '
+        "outcome_set`; aliases, variables and positional arguments are not resolved"
+    ]
+
+
+def test_the_outcome_set_rules_are_the_same_in_core_and_the_sdk() -> None:
+    for name in (
+        "MAX_OUTCOME_COLUMNS",
+        "MAX_OUTCOME_KEY",
+        "MAX_OUTCOME_SECONDS",
+        "OUTCOME_UNITS",
+        "OUTCOME_SPINE",
+        "OUTCOME_TABLE",
+        "OUTCOME_MODE",
+        "OUTCOME_WITHIN",
+        "OUTCOME_SETTLE",
+        "OUTCOME_AT",
+        "OUTCOME_TIME",
+        "OUTCOME_TIME_WITH_AT",
+        "OUTCOME_COLUMNS",
+        "OUTCOME_KEY",
+        "OUTCOME_TOO_MANY",
+        "OUTCOME_TWICE",
+        "OUTCOME_NAME_TEXT",
+        "OUTCOME_CLASH",
+    ):
+        assert getattr(sdk_assets, name) == getattr(core_outcomes, name), name
+    assert sdk_assets.OUTCOME_NAME.pattern == core_outcomes.OUTCOME_NAME.pattern
+    assert sdk_assets.OUTCOME_DURATION.pattern == core_outcomes.OUTCOME_DURATION.pattern
+    assert MAX_WITHIN.total_seconds() == core_outcomes.MAX_OUTCOME_SECONDS

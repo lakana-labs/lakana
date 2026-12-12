@@ -33,6 +33,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 from lakana_core.errors import ValidationError
 from lakana_core.identifiers import shown
@@ -360,6 +361,100 @@ def point_in_time_sql(
     )
 
 
+OUTCOME_MODE_MESSAGE = (
+    "an outcome takes `within` or `at`, exactly one: `within` for a window after each spine row's "
+    "time, `at` for the outcome at the time a spine column names"
+)
+"""The refusal of an outcome with both `within` and `at`, or neither."""
+
+SETTLE_MESSAGE = (
+    "`settle` must be from zero to 3660 days: set `settle` to zero or more and at most 3660 days"
+)
+"""The refusal of a wait for late outcomes that is negative or longer than `MAX_WITHIN`."""
+
+OUTCOME_STATES = ("known", "open", "missing")
+"""The values of an outcome's state column: an open list (a client keeps a value it does not
+know)."""
+
+_OUTCOME = "__lakana_outcome"
+"""The struct column the subquery gives each spine row: the first outcome's time and values."""
+
+
+def _unsafe_name(what: str, name: str) -> None:
+    """Refuse a name an identifier may not hold.
+
+    Parameters
+    ----------
+    what
+        What the name is, for the message, such as ``the outcome name``.
+    name
+        The name.
+
+    Raises
+    ------
+    ValidationError
+        If `name` holds a character an identifier may not hold.
+    """
+    if unsafe_identifier(name):
+        raise ValidationError(
+            f"{what} {shown(name)} {IDENTIFIER_MESSAGE}: remove that character from the name"
+        )
+
+
+def _added_columns(
+    spine: str, known: Sequence[str], name: str, columns: Sequence[str], *, state: bool
+) -> tuple[str, ...]:
+    """Name the columns an outcome adds to the spine, refusing a name given twice.
+
+    Parameters
+    ----------
+    spine
+        The spine's dotted name, for the message.
+    known
+        The spine's columns the builder knows of: its time, its key and an ``at`` column.
+    name
+        The outcome's name.
+    columns
+        The outcome's value columns.
+    state
+        Whether the state column is added.
+
+    Returns
+    -------
+    tuple of str
+        ``<name>_at``, ``<name>_<column>`` per value column and, with `state`,
+        ``<name>_state``.
+
+    Raises
+    ------
+    ValidationError
+        If two added names, or an added name and a known spine column, are one name ignoring
+        case, as DuckDB binds them.
+    """
+    added = (
+        f"{name}_at",
+        *(f"{name}_{column}" for column in columns),
+        *((f"{name}_state",) if state else ()),
+    )
+    seen: dict[str, str] = {}
+    for column in added:
+        first = seen.get(column.casefold())
+        if first is not None:
+            raise ValidationError(
+                f"the outcome columns {shown(first)} and {shown(column)} have one name (names "
+                "are compared ignoring case): give the outcome another name, or take one column "
+                "fewer"
+            )
+        for spine_column in known:
+            if spine_column.casefold() == column.casefold():
+                raise ValidationError(
+                    f"the outcome column {shown(column)} has the name of the spine "
+                    f"{shown(spine)}'s column {shown(spine_column)}: give the outcome another name"
+                )
+        seen[column.casefold()] = column
+    return added
+
+
 def outcome_window_sql(
     spine: str,
     spine_time: str,
@@ -367,17 +462,36 @@ def outcome_window_sql(
     outcome: str,
     outcome_time: str,
     *,
-    within: timedelta,
+    within: timedelta | None = None,
+    at: str | None = None,
     name: str,
+    columns: Sequence[str] = (),
+    settle: timedelta = timedelta(0),
+    evaluated_at: datetime | None = None,
 ) -> str:
-    """Find each spine row's first outcome after its time and at most `within` later.
+    """Find each spine row's outcome: the first one in a window after its time, or one at a time.
+
+    With `within` alone (no value column, no evaluation time) the query is slice 1's: every
+    spine column and ``<name>_at``, the first outcome's time in ``(t, t + within]``. Otherwise
+    one subquery per spine row takes the first outcome row by ``arg_min`` over its time and then
+    its value columns in order (nulls last), so ties resolve the same way on every run, and the
+    result adds ``<name>_at``, ``<name>_<column>`` per value column and, with `evaluated_at`,
+    ``<name>_state``:
+
+    - ``open`` while `evaluated_at` is before the window's end plus `settle` (in `at` mode, the
+      target time plus `settle`): an outcome may still arrive, so "nothing yet" is not "no";
+      an outcome after `evaluated_at` is never taken, so an open row shows only what had
+      happened by then;
+    - ``known`` after it: in `within` mode a null ``<name>_at`` then means nothing happened;
+    - ``missing`` for a spine row without a time (or target), and in `at` mode for a known row
+      with no outcome row at its target time: not zero, but not there.
 
     Parameters
     ----------
     spine
         The spine's dotted name.
     spine_time
-        The spine's time column.
+        The spine's time column; not read in `at` mode (empty there).
     key
         The entity key columns, the same names in the spine and the outcome table.
     outcome
@@ -386,41 +500,129 @@ def outcome_window_sql(
         The outcome table's time column.
     within
         How long after the spine time an outcome counts: the window is ``(t, t + within]``.
+    at
+        The spine column whose time the outcome row must have (``"at the target time"``).
     name
-        The outcome's name; the result column is ``<name>_at``, NULL when nothing happened.
+        The outcome's name, the prefix of every added column.
+    columns
+        The outcome table's value columns to take, in order.
+    settle
+        How long after the window's end an outcome may still arrive late; zero to `MAX_WITHIN`.
+    evaluated_at
+        When the outcome is judged (the run's time), written as a UTC literal: a read query may
+        not hold a placeholder. `None` adds no state column.
 
     Returns
     -------
     str
-        A read query: every spine column, then ``<name>_at``, one row per spine row,
+        A read query: every spine column, then the added columns, one row per spine row,
         ``ORDER BY ALL``.
 
     Raises
     ------
     ValidationError
-        If `key` is empty, `within` is not more than zero or exceeds `MAX_WITHIN`, `name`
-        has a character an identifier may not hold, or ``<name>_at`` is, ignoring case, the
-        spine time or a key column.
+        If `key` is empty, not exactly one of `within` and `at` is given, `within` is not more
+        than zero or exceeds `MAX_WITHIN`, `settle` is negative or exceeds it, `name`, a column
+        or `at` has a character an identifier may not hold, or an added column is, ignoring
+        case, another added column, the spine time, a key column or `at`.
     """
     _check_key(
         key,
         f"the outcome {shown(outcome)} has no key column: "
         "name the entity key the spine and the outcome table share",
     )
-    if not timedelta(0) < within <= MAX_WITHIN:
+    if (within is None) == (at is None):
+        raise ValidationError(OUTCOME_MODE_MESSAGE)
+    if within is not None and not timedelta(0) < within <= MAX_WITHIN:
         raise ValidationError(WITHIN_MESSAGE)
-    if unsafe_identifier(name):
-        raise ValidationError(
-            f"the outcome name {shown(name)} {IDENTIFIER_MESSAGE}: "
-            "remove that character from the name"
+    if not timedelta(0) <= settle <= MAX_WITHIN:
+        raise ValidationError(SETTLE_MESSAGE)
+    _unsafe_name("the outcome name", name)
+    for column in columns:
+        _unsafe_name("the outcome column", column)
+    if at is not None:
+        _unsafe_name("the target column", at)
+    known = [c for c in (spine_time if at is None else "", *key, at or "") if c]
+    added = _added_columns(spine, known, name, columns, state=evaluated_at is not None)
+    if within is not None and not columns and evaluated_at is None:
+        return _first_outcome_sql(spine, spine_time, key, outcome, outcome_time, within, added[0])
+    happened = _epoch("o", outcome_time)
+    if within is not None:
+        start = _epoch("s", spine_time)
+        window = within // _MICROSECOND
+        match = f"{happened} > {start} AND {happened} <= {start} + {window}"
+        when, end = spine_time, f"{start} + {window} + {settle // _MICROSECOND}"
+    else:
+        target = cast("str", at)
+        match = f"{happened} = {_epoch('s', target)}"
+        when, end = target, f"{_epoch('s', target)} + {settle // _MICROSECOND}"
+    if evaluated_at is not None:
+        # The bound is on the outcome's time column, not on when its row was written: an outcome
+        # timed after the run's time stays out, so every attempt reads the same states. A row
+        # timed before it but loaded between attempts can still change a retry's values.
+        match += f" AND {happened} <= epoch_us({_instant(evaluated_at)})"
+    values = [outcome_time, *columns]
+    picked = ", ".join(f'"v{i}" := o.{quote_identifier(c)}' for i, c in enumerate(values))
+    order = ", ".join(
+        f'"k{i}" := ' + (happened if i == 0 else f"o.{quote_identifier(c)}")
+        for i, c in enumerate(values)
+    )
+    first = (
+        f"SELECT arg_min(struct_pack({picked}), struct_pack({order}))"  # nosec B608 -- identifiers quoted
+        f" FROM {quote_table(outcome)} AS o WHERE {_key_match('o', 's', key)} AND {match}"
+    )
+    struct = f"s.{quote_identifier(_OUTCOME)}"
+    taken = [
+        f'{struct}."v{i}" AS {quote_identifier(c)}' for i, c in enumerate(added[: len(values)])
+    ]
+    if evaluated_at is not None:
+        missing = f" WHEN {struct} IS NULL THEN 'missing'" if at is not None else ""
+        taken.append(
+            f"CASE WHEN s.{quote_identifier(when)} IS NULL THEN 'missing'"
+            f" WHEN epoch_us({_instant(evaluated_at)}) < {end} THEN 'open'{missing}"
+            f" ELSE 'known' END AS {quote_identifier(added[-1])}"
         )
-    column = f"{name}_at"
-    for known in (spine_time, *key):
-        if known.casefold() == column.casefold():
-            raise ValidationError(
-                f"the outcome column {shown(column)} has the name of the spine "
-                f"{shown(spine)}'s column {shown(known)}: give the outcome another name"
-            )
+    return (
+        f"SELECT s.* EXCLUDE ({quote_identifier(_OUTCOME)}), {', '.join(taken)}\n"  # nosec B608 -- identifiers quoted
+        f"FROM (SELECT s.*, ({first}) AS {quote_identifier(_OUTCOME)}"
+        f" FROM {quote_table(spine)} AS s) AS s\n"
+        "ORDER BY ALL"
+    )
+
+
+def _first_outcome_sql(
+    spine: str,
+    spine_time: str,
+    key: Sequence[str],
+    outcome: str,
+    outcome_time: str,
+    within: timedelta,
+    column: str,
+) -> str:
+    """Write slice 1's outcome window: the first outcome's time in ``(t, t + within]``.
+
+    Parameters
+    ----------
+    spine
+        The spine's dotted name.
+    spine_time
+        The spine's time column.
+    key
+        The entity key columns.
+    outcome
+        The outcome table's dotted name.
+    outcome_time
+        The outcome table's time column.
+    within
+        The window's length.
+    column
+        The result column, ``<name>_at``.
+
+    Returns
+    -------
+    str
+        The read query.
+    """
     at, happened = _epoch("s", spine_time), _epoch("o", outcome_time)
     window = within // _MICROSECOND
     after = f"{happened} > {at} AND {happened} <= {at} + {window}"

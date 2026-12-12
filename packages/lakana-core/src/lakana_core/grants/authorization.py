@@ -852,13 +852,13 @@ class GrantAuthorization:
                 if dotted in bound.readable:
                     raise PermissionDenied(
                         f"{principal.name!r}'s task may read only its declared inputs and the "
-                        f"tables of its training and scoring sets; {_named(dotted)} has a dot "
-                        "inside one of its names, which makes it another table than the input of "
-                        "that name."
+                        "tables of its training, scoring and outcome sets; "
+                        f"{_named(dotted)} has a dot inside one of its names, which makes it "
+                        "another table than the input of that name."
                     )
                 raise PermissionDenied(
                     f"{principal.name!r}'s task may read only its declared inputs and the "
-                    f"tables of its training and scoring sets, not {_named(dotted)}."
+                    f"tables of its training, scoring and outcome sets, not {_named(dotted)}."
                 )
             return
         if action in _BOUND_WRITES:

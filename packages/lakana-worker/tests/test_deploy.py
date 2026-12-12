@@ -85,7 +85,13 @@ from lakana_core.projects.glossary import DiscoveredGlossaryFile, parse_glossary
 from lakana_core.projects.issues import ProjectIssue, ProjectValidationError, error_for_reader
 from lakana_core.projects.layers import MEDALLION_LAYERS, MEDALLION_LAYERS_FLOW
 from lakana_core.projects.limits import DeployLimits
-from lakana_core.projects.manifest import FEATURES_VERSION, entry_training_sets, manifest_assets
+from lakana_core.projects.manifest import (
+    FEATURES_VERSION,
+    ML_MODELS_VERSION,
+    entry_outcome_sets,
+    entry_training_sets,
+    manifest_assets,
+)
 from lakana_core.projects.package_indexes import PackageIndexService
 from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.repositories import RepositoryService
@@ -5331,3 +5337,81 @@ def test_a_history_feature_that_inherits_warn_fails_the_deploy(
         "could add rows to the training set of `gold.m`. Set `checks: key: block` for "
         "`gold.seg` and deploy again."
     )
+
+
+_OUTCOMES_SQL = (
+    "/* lakana\nkind: fact\ngrain: One row per customer and cancellation.\nkey: none\n"
+    "time: cancelled_at\n*/\n"
+    "SELECT id AS customer_id, CURRENT_DATE AS cancelled_at, 'price' AS reason FROM silver.clean\n"
+)
+
+
+def test_a_deploy_records_an_outcome_set_and_orders_both_tables_first(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """The spine and the outcome table are edges into the asset; the entry records the set."""
+    judged = (
+        "import lakana\nfrom lakana import asset\n\n"
+        "@asset(inputs={'rows': lakana.outcome_set(spine='gold.spine', "
+        "outcome='gold.outcomes', within='30d', key=['customer_id'], columns=['reason'])})\n"
+        "def judged(rows):\n"
+        '    """Each moment with the cancellation that followed it."""\n'
+        "    return rows\n"
+    )
+    run = _deploy_training_set(
+        session,
+        principal,
+        world,
+        {
+            "assets/gold/spine.sql": _SPINE_SQL,
+            "assets/gold/outcomes.sql": _OUTCOMES_SQL,
+            "assets/gold/judged.py": judged,
+        },
+    )
+    assert (run.status, run.error_message) == (DeployStatus.SUCCEEDED, None)
+    version = session.get(JobVersion, run.job_version_id)
+    assert version is not None
+    manifest = version.manifest_json
+    assert manifest["version"] == ML_MODELS_VERSION
+    assert ["gold.outcomes", "gold.judged"] in manifest["edges"]
+    assert ["gold.spine", "gold.judged"] in manifest["edges"]
+    stored = entry_outcome_sets(manifest_assets(manifest)["gold.judged"])
+    assert stored is not None
+    (resolved,) = stored.values()
+    assert (resolved.spine, resolved.outcome, resolved.key, resolved.time) == (
+        "gold.spine",
+        "gold.outcomes",
+        ("customer_id",),
+        "as_of",
+    )
+    assert (resolved.outcome_time, resolved.within, resolved.columns) == (
+        "cancelled_at",
+        30 * 86_400,
+        ("reason",),
+    )
+
+
+def test_a_deploy_refuses_an_outcome_table_without_time(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """The resolver's words, at the decorator, and the deploy fails."""
+    judged = (
+        "import lakana\nfrom lakana import asset\n\n"
+        "@asset(inputs={'rows': lakana.outcome_set(spine='gold.spine', "
+        "outcome='silver.clean', within='30d', key=['customer_id'])})\n"
+        "def judged(rows):\n"
+        '    """Each moment with the outcome that followed it."""\n'
+        "    return rows\n"
+    )
+    run = _deploy_training_set(
+        session,
+        principal,
+        world,
+        {"assets/gold/spine.sql": _SPINE_SQL, "assets/gold/judged.py": judged},
+    )
+    assert run.status is DeployStatus.FAILED
+    assert run.error_message is not None
+    assert (
+        "assets/gold/judged.py:4: Outcome set `rows`: `silver.clean` has no `time:` column; "
+        "declare when each outcome happened with `time:` in its asset."
+    ) in run.error_message.splitlines()

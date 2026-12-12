@@ -1541,6 +1541,41 @@ def test_a_scoring_set_read_of_a_model_task_is_filed_under_it(
     assert row.inputs_json["rows"]["kind"] == "model"
 
 
+def test_an_outcome_set_read_of_a_model_task_is_filed_under_it(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """Its spine and outcome table are the parameter's reach, as a training set's tables are."""
+    artifacts, models = _services(session, tmp_path)
+    judged = {
+        "judged": {
+            "spine": "silver.customers",
+            "outcome": "gold.usage",
+            "key": ["customer_id"],
+            "time": "day",
+            "outcome_time": "day",
+            "within": 86400,
+            "at": None,
+            "settle": 0,
+            "columns": [],
+            "name": "used",
+        }
+    }
+    trainer = _trainer(session, principal, outcome_sets=judged)
+    read = _read(session, principal, trainer.token, {"silver.customers": 12, "gold.usage": 23})
+    reads = {"train": trainer.reads["train"], "judged": [read]}
+    record = _record(trainer, reads={k: [str(v) for v in ids] for k, ids in reads.items()})
+    models.commit_model(
+        trainer.actor, ARTIFACT_REF, _upload(artifacts, trainer.actor), record, sources=[]
+    )
+    row = session.scalars(select(MlModelVersion)).one()
+    assert row.inputs_json["judged"] == {
+        "name": "silver.customers",
+        "kind": "outcome_set",
+        "snapshots": {"silver.customers": 12, "gold.usage": 23},
+        "version": None,
+    }
+
+
 def test_a_model_input_resolves_its_own_runs_version_else_current(session: Session) -> None:
     """Without a pin: the highest live version (no task of this run stored one)."""
     stored_model_version(session, "dev", "gold.m", 1)

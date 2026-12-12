@@ -119,6 +119,7 @@ from lakana_core.projects.manifest import (
     entry_history,
     entry_input_kinds,
     entry_model_selectors,
+    entry_outcome_sets,
     entry_output,
     entry_predictions,
     entry_scoring_sets,
@@ -128,6 +129,7 @@ from lakana_core.projects.manifest import (
     manifest_models_config,
     manifest_python,
 )
+from lakana_core.projects.outcome_sets import ResolvedOutcomeSet
 from lakana_core.projects.package_indexes import registered_indexes
 from lakana_core.projects.package_sources import KnownSources, RegisteredIndex
 from lakana_core.projects.point_in_time import (
@@ -184,6 +186,7 @@ from lakana_worker.runners import (
     CodeUnpackError,
     CodeUnpackFailed,
     FeatureColumns,
+    OutcomeSetRead,
     PointedModel,
     Predictions,
     PythonTask,
@@ -628,6 +631,41 @@ def _check_spine_time(
             ),
             FailureCode.QUERY_INVALID,
         )
+
+
+def _outcome_set_reads(
+    outcome_sets: Mapping[str, ResolvedOutcomeSet], at: datetime
+) -> dict[str, OutcomeSetRead]:
+    """Build each outcome set's read, evaluated at the run's time.
+
+    The run's time is fixed when the run is created (its schedule, else its start), so every
+    attempt of the run reads the same states.
+
+    Parameters
+    ----------
+    outcome_sets
+        Parameter → the outcome set the manifest recorded.
+    at
+        The run's time.
+
+    Returns
+    -------
+    dict
+        Parameter → its read and its two tables.
+
+    Raises
+    ------
+    TaskFailure
+        Permanent when `outcome_window_sql` refuses the outcome set, with its text.
+    """
+    reads: dict[str, OutcomeSetRead] = {}
+    for parameter, outcome_set in outcome_sets.items():
+        try:
+            sql = outcome_set.sql(at)
+        except ValidationError as exc:
+            raise TaskFailure(FailureKind.PERMANENT, str(exc), FailureCode.QUERY_INVALID) from exc
+        reads[parameter] = OutcomeSetRead(sql, outcome_set.tables())
+    return reads
 
 
 def _named_columns(
@@ -1460,6 +1498,9 @@ class _Prepared:
         (#341); `None` otherwise.
     split
         Model input's parameter → the A/B test it splits by (`_resolve_split`).
+    outcome_sets
+        Parameter → the read of each outcome set, evaluated at the run's time
+        (`_outcome_set_reads`).
     """
 
     environment: str
@@ -1494,6 +1535,7 @@ class _Prepared:
     predictions: Predictions | None = None
     prediction_drift: object = None
     split: dict[str, SplitPlan] = field(default_factory=dict)
+    outcome_sets: dict[str, OutcomeSetRead] = field(default_factory=dict)
 
     @property
     def connections(self) -> dict[str, dict[str, object]]:
@@ -2444,6 +2486,7 @@ class PythonRuntime:
                     models=prepared.models,
                     predictions=prepared.predictions,
                     split=prepared.split,
+                    outcome_sets=prepared.outcome_sets,
                 ),
                 sink,
                 stop,
@@ -2857,10 +2900,12 @@ class PythonRuntime:
         batched, yields = entry_batched(entry), entry_yields(entry)
         scoring_sets, selectors = entry_scoring_sets(entry), entry_model_selectors(entry)
         predictions_read, declared = entry_predictions(entry)
+        outcome_sets = entry_outcome_sets(entry)
         if (
             batched is None
             or yields is None
             or scoring_sets is None
+            or outcome_sets is None
             or selectors is None
             or not predictions_read
         ):
@@ -2982,6 +3027,7 @@ class PythonRuntime:
             at,
             pointed_records,
         )
+        judged = _outcome_set_reads(outcome_sets, at)
         models_read = sorted({inputs[p] for p, kind in kinds.items() if kind == "model"})
         ensure_namespaces(session, catalog, principal, env.name, ref.namespace.parts)
         try:
@@ -3036,6 +3082,7 @@ class PythonRuntime:
             and entry.get("evolve_schema") is True,
             history=entry_history(entry) if write == "history" else None,
             training_sets=reads,
+            outcome_sets=judged,
             batched=batched,
             yields=yields,
             skops_trusted=models.skops_trusted if output == "model" or models_read else (),

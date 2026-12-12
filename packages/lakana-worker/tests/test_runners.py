@@ -45,6 +45,7 @@ from lakana_worker.runners import (
     CodeUnpackFailed,
     FeatureColumns,
     LocalProcessRunner,
+    OutcomeSetRead,
     PointedModel,
     Predictions,
     PythonTask,
@@ -2789,6 +2790,31 @@ def test_the_sdk_parses_a_scoring_description(harness: Harness) -> None:
     )
 
 
+_OUTCOME_READ = OutcomeSetRead('SELECT 1 AS "outcome_state"', ("gold.cancellations", "gold.scores"))
+
+
+def test_an_evaluation_task_gets_its_outcome_sets_in_description_version_7(
+    harness: Harness,
+) -> None:
+    """Each outcome set's read and tables; a description without one has no such key."""
+    description = _description(harness, outcome_sets={"rows": _OUTCOME_READ})
+    assert description["version"] == 7
+    assert description["outcome_sets"] == {
+        "rows": {
+            "sql": 'SELECT 1 AS "outcome_state"',
+            "tables": ["gold.cancellations", "gold.scores"],
+        }
+    }
+    assert "outcome_sets" not in _description(harness, output="model")
+
+
+def test_the_sdk_parses_an_outcome_set_description(harness: Harness) -> None:
+    harness.fields = {"outcome_sets": {"rows": _OUTCOME_READ}}
+    parsed = _real_parse(harness)
+    (read,) = parsed.outcome_sets.values()
+    assert (read.sql, read.tables) == (_OUTCOME_READ.sql, _OUTCOME_READ.tables)
+
+
 def test_every_description_version_the_harness_reads_has_its_first_release() -> None:
     assert sorted(runners_module.DESCRIPTION_SINCE) == list(runner.DESCRIPTION_VERSIONS)
     assert set(runners_module.DESCRIPTION_SINCE.values()) == {"1.0.0"}
@@ -2830,6 +2856,12 @@ _SHAPES: list[tuple[str, dict[str, object], int]] = [
     (
         '@lakana.asset(inputs={"model": "models.churn", "rows": "gold.c"})',
         {"input_kinds": {"model": "model", "rows": "table"}},
+        7,
+    ),
+    (
+        '@lakana.asset(inputs={"rows": lakana.outcome_set(spine="gold.s", outcome="gold.o", '
+        'within="30d")})',
+        {"outcome_sets": {"rows": OutcomeSetRead("SELECT 1", ("gold.o", "gold.s"))}},
         7,
     ),
 ]

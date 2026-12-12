@@ -569,6 +569,355 @@ def scoring_set(
     return ScoringSet(spine=spine, model=model, time=time, drift=drift)
 
 
+MAX_OUTCOME_COLUMNS = 32
+"""The most value columns one outcome set takes; deploy checks the same."""
+MAX_OUTCOME_KEY = 8
+"""The most key columns one outcome set joins on; deploy checks the same."""
+MAX_OUTCOME_SECONDS = 3660 * 86_400
+"""The longest outcome window and the longest wait for late outcomes: 3660 days."""
+# `lakana_core.projects.outcome_sets` has the same texts and checks: the SDK may not import core,
+# and `test_discovery_harness_parity` runs both sides.
+# jscpd:ignore-start
+OUTCOME_NAME = re.compile(r"\A[A-Za-z][A-Za-z0-9_]{0,31}\Z")
+"""An outcome's name: a letter, then up to 31 letters, digits and underscores."""
+OUTCOME_DURATION = re.compile(r"\A([0-9]{1,7})([smhd])\Z")
+"""A duration as `outcome_set` takes it: a whole number and a unit (``s``, ``m``, ``h``, ``d``)."""
+OUTCOME_UNITS = {"s": 1, "m": 60, "h": 3_600, "d": 86_400}
+"""Each unit of a duration, in seconds."""
+OUTCOME_SPINE = 'spine= must name a table or view, such as "gold.churn_scores"'
+OUTCOME_TABLE = 'outcome= must name a table or view, such as "gold.fact_churn_outcome"'
+OUTCOME_MODE = (
+    'outcome_set() takes within= or at=, exactly one: within="30d" takes the first outcome in a '
+    'window after each row\'s time, at="<column>" the outcome at the time a spine column names'
+)
+OUTCOME_WITHIN = 'within= must be a duration from 1s to 3660d, such as "30d" or "12h", not {value}'
+OUTCOME_SETTLE = 'settle= must be a duration from 0d to 3660d, such as "1d" or "0d", not {value}'
+OUTCOME_AT = (
+    "at= must name the spine's column that holds each row's target time, such as at=\"target_date\""
+)
+OUTCOME_TIME = (
+    "time= must name the spine's column that holds each row's time, such as time=\"scored_at\", "
+    "or be left out to use the spine's scored_at column or its declared time"
+)
+OUTCOME_TIME_WITH_AT = (
+    "time= is for within=: at= takes the outcome at the time its spine column names, so remove "
+    "time="
+)
+OUTCOME_COLUMNS = (
+    'columns= must be a list of the outcome table\'s column names, such as ["churned"]'
+)
+OUTCOME_KEY = (
+    'key= must be a list of the entity key columns both tables have, such as ["customer_id"], '
+    "or be left out to use the spine's split or declared key"
+)
+OUTCOME_TOO_MANY = "{argument}= names {count} columns; an outcome set takes at most {most}"
+OUTCOME_TWICE = "{argument}= names column {name} twice; name each column once"
+OUTCOME_NAME_TEXT = (
+    "name= must be 1 to 32 letters, digits and underscores, starting with a letter, such as "
+    'name="outcome"'
+)
+OUTCOME_CLASH = (
+    "outcome_set() adds the column {column}, which is {other} (names are compared ignoring "
+    "case); choose another name=, or take one column fewer"
+)
+"""Why an outcome set whose added columns clash is refused (outcome_column_clash)."""
+
+
+def outcome_duration(value: object, *, low: int) -> int | None:
+    """Read a duration of `outcome_set` into seconds.
+
+    Parameters
+    ----------
+    value
+        The value given.
+    low
+        The fewest seconds allowed.
+
+    Returns
+    -------
+    int or None
+        Its seconds; `None` for anything but a string such as ``"30d"`` from `low` seconds to
+        3660 days.
+    """
+    found = OUTCOME_DURATION.fullmatch(value) if isinstance(value, str) else None
+    if found is None:
+        return None
+    seconds = int(found.group(1)) * OUTCOME_UNITS[found.group(2)]
+    return seconds if low <= seconds <= MAX_OUTCOME_SECONDS else None
+
+
+def _outcome_columns(argument: str, value: object, most: int, shape: str) -> str | None:
+    """Judge a list of column names given to `outcome_set`.
+
+    Parameters
+    ----------
+    argument
+        ``columns`` or ``key``.
+    value
+        The value given.
+    most
+        The most names allowed.
+    shape
+        The refusal of a value that is not a list of non-empty strings.
+
+    Returns
+    -------
+    str or None
+        The first refusal, or `None`.
+    """
+    if not isinstance(value, (list, tuple)) or not all(
+        isinstance(column, str) and column for column in value
+    ):
+        return shape
+    if len(value) > most:
+        return OUTCOME_TOO_MANY.format(argument=argument, count=len(value), most=most)
+    seen: set[str] = set()
+    for column in value:
+        if _unsafe(column):
+            return f"{argument}= {_IDENTIFIER_MESSAGE}"
+        if column.casefold() in seen:
+            return OUTCOME_TWICE.format(argument=argument, name=_said(column))
+        seen.add(column.casefold())
+    return None
+
+
+def _outcome_clash(
+    name: str, columns: Sequence[str], spine: Sequence[tuple[str, str]]
+) -> str | None:
+    """Refuse an added column whose name another column of the result already has.
+
+    Parameters
+    ----------
+    name
+        The outcome's name.
+    columns
+        Its value columns.
+    spine
+        The spine columns given by name, as ``(argument, column)``: each of ``key``, ``time``
+        and ``at``.
+
+    Returns
+    -------
+    str or None
+        `OUTCOME_CLASH`, or `None`.
+    """
+    taken: dict[str, str] = {}
+    for argument, column in spine:
+        taken.setdefault(column.casefold(), f"the spine's {argument}= column {_said(column)}")
+    for column in (f"{name}_at", *(f"{name}_{c}" for c in columns), f"{name}_state"):
+        other = taken.get(column.casefold())
+        if other is not None:
+            return OUTCOME_CLASH.format(column=_said(column), other=other)
+        taken[column.casefold()] = f"another column it adds, {_said(column)}"
+    return None
+
+
+def outcome_set_problem(
+    *,
+    spine: object,
+    outcome: object,
+    within: object = None,
+    at: object = None,
+    columns: object = (),
+    name: object = "outcome",
+    settle: object = "1d",
+    key: object = None,
+    time: object = None,
+) -> str | None:
+    """Apply the checks of `outcome_set`, in its order and with its words.
+
+    Parameters
+    ----------
+    spine, outcome, within, at, columns, name, settle, key, time
+        `outcome_set`'s arguments, as given.
+
+    Returns
+    -------
+    str or None
+        The first refusal, or `None`.
+    """
+    if not _dotted(spine):
+        return OUTCOME_SPINE
+    if not _dotted(outcome):
+        return OUTCOME_TABLE
+    if (within is None) == (at is None):
+        return OUTCOME_MODE
+    if within is not None and outcome_duration(within, low=1) is None:
+        return OUTCOME_WITHIN.format(value=_said(within))
+    if at is not None and (not isinstance(at, str) or not at):
+        return OUTCOME_AT
+    if at is not None and _unsafe(cast("str", at)):
+        return f"at= {_IDENTIFIER_MESSAGE}"
+    if at is not None and time is not None:
+        return OUTCOME_TIME_WITH_AT
+    if outcome_duration(settle, low=0) is None:
+        return OUTCOME_SETTLE.format(value=_said(settle))
+    problem = _outcome_columns("columns", columns, MAX_OUTCOME_COLUMNS, OUTCOME_COLUMNS)
+    if problem is not None:
+        return problem
+    if not isinstance(name, str) or OUTCOME_NAME.fullmatch(name) is None:
+        return OUTCOME_NAME_TEXT
+    if key is not None:
+        problem = _outcome_columns("key", key, MAX_OUTCOME_KEY, OUTCOME_KEY)
+        if problem is not None or not key:
+            return problem or OUTCOME_KEY
+    if time is not None and (not isinstance(time, str) or not time or _unsafe(time)):
+        return OUTCOME_TIME
+    given = [("key", column) for column in cast("Sequence[str]", key or ())]
+    given += [(argument, value) for argument, value in (("time", time), ("at", at)) if value]
+    return _outcome_clash(name, cast("Sequence[str]", columns), given)
+
+
+# jscpd:ignore-end
+
+
+@dataclass(frozen=True, kw_only=True)
+class OutcomeSet:
+    """An outcome set, as `outcome_set` returns it: rows of a table with the outcome joined.
+
+    Parameters
+    ----------
+    spine
+        The dotted name of the table or view whose rows get an outcome, such as a prediction
+        table.
+    outcome
+        The dotted name of the table that holds the outcomes, with the entity key and a declared
+        ``time``.
+    name
+        The prefix of the columns the outcome adds.
+    within
+        The window after each spine row's time in which the first outcome counts, such as
+        ``"30d"``; `None` in `at` mode.
+    at
+        The spine's column whose time an outcome row must have; `None` in `within` mode.
+    settle
+        How long after a window's end (or the target time) an outcome may still arrive.
+    columns
+        The outcome table's columns taken, in order.
+    key
+        The entity key columns both tables have; `None` for the spine's split or declared key.
+    time
+        The spine's time column; `None` for its ``scored_at`` column or its declared time.
+    """
+
+    spine: str
+    outcome: str
+    name: str = "outcome"
+    within: str | None = None
+    at: str | None = None
+    settle: str = "1d"
+    columns: tuple[str, ...] = ()
+    key: tuple[str, ...] | None = None
+    time: str | None = None
+
+
+def outcome_set(
+    *,
+    spine: str,
+    outcome: str,
+    within: str | None = None,
+    at: str | None = None,
+    columns: Sequence[str] = (),
+    name: str = "outcome",
+    settle: str = "1d",
+    key: Sequence[str] | None = None,
+    time: str | None = None,
+) -> OutcomeSet:
+    """Declare an outcome set: every row of a time-stamped table, with the outcome that followed.
+
+    Outcomes arrive later through ordinary ingestion, as a table with the entity key and the
+    time each outcome happened (its asset declares ``time``). An outcome set joins them to any
+    table with a key and a time, such as a prediction table: ``within="30d"`` takes the first
+    outcome in the 30 days after each row's time, and ``at="target_date"`` takes the outcome
+    whose time equals a spine column, such as the day a forecast row is for. The function's
+    parameter receives every spine row plus the added columns, each named after `name`
+    (``"outcome"`` by default): ``outcome_at`` (the outcome's time, null for none),
+    ``outcome_reason`` for a column ``reason`` in `columns`, and ``outcome_state``:
+
+    - ``open`` while the window (or the target time) plus `settle` has not passed at the run's
+      time: an outcome may still come, so "nothing yet" is not "no";
+    - ``known`` once it has: in ``within`` mode a null ``outcome_at`` then means it did not
+      happen;
+    - ``missing`` for a row without a time, and in ``at`` mode for a known row with no outcome
+      row at its target time.
+
+    More states may be added; treat a value you do not know like ``open``.
+
+    Write it as the value of an input of `asset`, with literals only, since deploy reads it
+    without running the file:
+    ``inputs={"rows": lakana.outcome_set(spine="gold.churn_scores",
+    outcome="gold.fact_churn_outcome", within="30d", columns=["churned"])}``. It may be wrapped
+    in `batched`.
+
+    Parameters
+    ----------
+    spine
+        The table or view whose rows get an outcome. For a table with Lakana's prediction
+        columns, `key` defaults to the columns its model input splits by and `time` to its
+        ``scored_at`` column.
+    outcome
+        The table with the outcomes: it has the key columns and declares its ``time``.
+    within
+        A duration such as ``"30d"`` or ``"12h"`` (``s``, ``m``, ``h``, ``d``), up to
+        ``"3660d"``: the first outcome after each row's time and at most this much later counts.
+    at
+        The spine's column with each row's target time; the outcome row with exactly that time
+        counts. Give `within` or `at`, not both.
+    columns
+        The outcome table's columns to take, each added after `name` (``outcome_reason`` for
+        ``reason``); at most 32.
+    name
+        The prefix of the added columns: 1 to 32 letters, digits and underscores.
+    settle
+        How long after the window's end an outcome may still arrive late, from ``"0d"`` to
+        ``"3660d"``; until then the row is ``open``. Set ``"0d"`` when outcomes land at once.
+    key
+        The entity key columns both tables have, such as ``["customer_id"]``; leave it out to
+        use the spine's split columns, else its declared key.
+    time
+        The spine's column with each row's time, for `within`; leave it out to use the spine's
+        ``scored_at`` column, else its declared time.
+
+    Returns
+    -------
+    OutcomeSet
+        What was given, with `columns` and `key` as tuples.
+
+    Raises
+    ------
+    ValueError
+        For a `spine` or an `outcome` that is not a dotted name of two or more parts, both or
+        neither of `within` and `at`, a duration out of range, a column name that is empty,
+        repeated or holds a character deploy refuses, too many columns, a `name` that is not
+        1 to 32 letters, digits and underscores, `time` together with `at`, and an added column
+        whose name another column of the result already has.
+    """
+    problem = outcome_set_problem(
+        spine=spine,
+        outcome=outcome,
+        within=within,
+        at=at,
+        columns=columns,
+        name=name,
+        settle=settle,
+        key=key,
+        time=time,
+    )
+    if problem is not None:
+        raise ValueError(problem)
+    return OutcomeSet(
+        spine=spine,
+        outcome=outcome,
+        name=name,
+        within=within,
+        at=at,
+        settle=settle,
+        columns=tuple(columns),
+        key=None if key is None else tuple(key),
+        time=time,
+    )
+
+
 def _pointer_problem(argument: str, value: object) -> str | None:
     """Judge one pointer name given to `model_input`.
 
@@ -1153,8 +1502,8 @@ MAX_BATCH_ROWS = 1_000_000
 """The most rows a batch may be asked to hold."""
 
 _BATCHED_SOURCE = (
-    'batched() takes a table or view name, such as "gold.customers", lakana.training_set(...) or '
-    "lakana.scoring_set(...)"
+    'batched() takes a table or view name, such as "gold.customers", lakana.training_set(...), '
+    "lakana.scoring_set(...) or lakana.outcome_set(...)"
 )
 _TWO_BATCHED = (
     "inputs {first!r} and {second!r} are both batched; only one input can arrive in batches, "
@@ -1183,13 +1532,13 @@ class Batched:
     Parameters
     ----------
     source
-        The dotted name of the table or view, or the `TrainingSet` or `ScoringSet`, read in
-        batches.
+        The dotted name of the table or view, or the `TrainingSet`, `ScoringSet` or
+        `OutcomeSet`, read in batches.
     rows
         The most rows of one batch.
     """
 
-    source: str | TrainingSet | ScoringSet
+    source: str | TrainingSet | ScoringSet | OutcomeSet
     rows: int = DEFAULT_BATCH_ROWS
 
 
@@ -1211,7 +1560,9 @@ def _rows_shown(rows: object) -> str:
     return repr(rows)
 
 
-def batched(source: str | TrainingSet | ScoringSet, *, rows: int = DEFAULT_BATCH_ROWS) -> Batched:
+def batched(
+    source: str | TrainingSet | ScoringSet | OutcomeSet, *, rows: int = DEFAULT_BATCH_ROWS
+) -> Batched:
     """Declare an input that arrives in batches: for an input larger than the task's memory.
 
     By default an input arrives whole, as one ``polars.DataFrame``. Wrapped in `batched`, the
@@ -1230,7 +1581,8 @@ def batched(source: str | TrainingSet | ScoringSet, *, rows: int = DEFAULT_BATCH
     Parameters
     ----------
     source
-        The table or view, such as ``"gold.customers"``, a `training_set` or a `scoring_set`.
+        The table or view, such as ``"gold.customers"``, a `training_set`, a `scoring_set` or an
+        `outcome_set`.
     rows
         The most rows of one batch: from 1,000 to 1,000,000, 100,000 by default. A batch of
         wide rows may hold fewer, so that it stays at most 64 MiB.
@@ -1244,11 +1596,11 @@ def batched(source: str | TrainingSet | ScoringSet, *, rows: int = DEFAULT_BATCH
     ------
     ValueError
         For a `source` that is neither a dotted name of two or more parts (without ``@``) nor a
-        `TrainingSet` or `ScoringSet`, and for `rows` that is not an integer from 1,000 to
-        1,000,000.
+        `TrainingSet`, `ScoringSet` or `OutcomeSet`, and for `rows` that is not an integer from
+        1,000 to 1,000,000.
     """
     if not (
-        isinstance(source, TrainingSet | ScoringSet)
+        isinstance(source, TrainingSet | ScoringSet | OutcomeSet)
         or (_dotted(source) and "@" not in cast("str", source))
     ):
         raise ValueError(_BATCHED_SOURCE)
@@ -1313,10 +1665,11 @@ class AssetSpec:
     ----------
     inputs
         Parameter name → dotted table name (a model's perhaps with ``@<number>`` or
-        ``@<pointer>``), a `ModelSelection`, a `TrainingSet`, a `ScoringSet`, or a `Batched`
-        wrapping one. Every parameter of the function receives that table, the joined training
-        set or scoring set, as a `polars.DataFrame` (a batched one as an iterable of them, one
-        per batch), an artifact as a path, and a model as a loaded `lakana.Model`.
+        ``@<pointer>``), a `ModelSelection`, a `TrainingSet`, a `ScoringSet`, an `OutcomeSet`, or
+        a `Batched` wrapping one. Every parameter of the function receives that table, the joined
+        training set, scoring set or outcome set, as a `polars.DataFrame` (a batched one as an
+        iterable of them, one per batch), an artifact as a path, and a model as a loaded
+        `lakana.Model`.
     description
         Human description; deploy falls back to the docstring's first paragraph.
     owner
@@ -1386,7 +1739,7 @@ class AssetSpec:
         none.
     """
 
-    inputs: dict[str, str | ModelSelection | TrainingSet | ScoringSet | Batched]
+    inputs: dict[str, str | ModelSelection | TrainingSet | ScoringSet | OutcomeSet | Batched]
     description: str | None
     owner: str | None
     tags: tuple[str, ...]
@@ -2535,7 +2888,8 @@ def asset(
     function: object = None,
     /,
     *,
-    inputs: Mapping[str, str | ModelSelection | TrainingSet | ScoringSet | Batched] | None = None,
+    inputs: Mapping[str, str | ModelSelection | TrainingSet | ScoringSet | OutcomeSet | Batched]
+    | None = None,
     description: str | None = None,
     label: str | None = None,
     owner: str | None = None,
@@ -2576,8 +2930,8 @@ def asset(
         Never pass this. It only catches a bare ``@asset``.
     inputs
         Parameter name → dotted table name, a `training_set` joined point in time, a
-        `scoring_set` or a `model_input`; each but a model may be wrapped in `batched` to arrive
-        in batches (one input at most). A model input (the name of an asset with
+        `scoring_set`, an `outcome_set` or a `model_input`; each but a model may be wrapped in
+        `batched` to arrive in batches (one input at most). A model input (the name of an asset with
         ``output="model"``) arrives as a loaded `lakana.Model` of its latest version;
         ``"gold.churn_model@champion"`` reads the version the pointer ``champion`` names in the
         environment, and ``"gold.churn_model@7"`` pins version 7, which must exist there.

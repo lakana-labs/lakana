@@ -17,6 +17,7 @@ from lakana.assets import (
     AssetSpec,
     Batched,
     ModelSelection,
+    OutcomeSet,
     PredictionColumns,
     ScoringSet,
     TrainingSet,
@@ -1156,8 +1157,8 @@ def test_training_set_takes_keywords_only() -> None:
 
 
 _BATCHED_SOURCE = (
-    'batched() takes a table or view name, such as "gold.customers", lakana.training_set(...) or '
-    "lakana.scoring_set(...)"
+    'batched() takes a table or view name, such as "gold.customers", lakana.training_set(...), '
+    "lakana.scoring_set(...) or lakana.outcome_set(...)"
 )
 
 
@@ -1817,3 +1818,192 @@ def test_test_and_group_are_renamable_and_clash_checked() -> None:
             inputs={"model": splitting}, predictions=lakana.prediction_columns(group="arm")
         )
     )
+
+
+_ROWS = {"spine": "gold.churn_scores", "outcome": "gold.fact_churn_outcome"}
+"""The two tables of the outcome sets below."""
+
+
+def test_outcome_set_keeps_what_it_was_given() -> None:
+    assert lakana.outcome_set(**_ROWS, within="30d") == OutcomeSet(
+        spine="gold.churn_scores", outcome="gold.fact_churn_outcome", within="30d"
+    )
+    given = lakana.outcome_set(
+        **_ROWS,
+        at="target_date",
+        columns=["units", "price"],
+        name="actual",
+        settle="0d",
+        key=["store_id", "sku"],
+    )
+    assert given == OutcomeSet(
+        spine="gold.churn_scores",
+        outcome="gold.fact_churn_outcome",
+        name="actual",
+        at="target_date",
+        settle="0d",
+        columns=("units", "price"),
+        key=("store_id", "sku"),
+    )
+    assert lakana.outcome_set(**_ROWS, within="12h", time="as_of").time == "as_of"
+    assert "outcome_set" in lakana.__all__
+    assert lakana.outcome_set is lakana.assets.outcome_set
+
+
+def test_outcome_set_refuses_within_and_at_together() -> None:
+    for chosen in ({}, {"within": "30d", "at": "target_date"}):
+        with pytest.raises(ValueError) as caught:
+            lakana.outcome_set(**_ROWS, **chosen)
+        assert str(caught.value) == (
+            'outcome_set() takes within= or at=, exactly one: within="30d" takes the first '
+            'outcome in a window after each row\'s time, at="<column>" the outcome at the time a '
+            "spine column names"
+        )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        (
+            {"spine": "scores", "outcome": "gold.o", "within": "1d"},
+            'spine= must name a table or view, such as "gold.churn_scores"',
+        ),
+        (
+            {"spine": "gold.s", "outcome": 3, "within": "1d"},
+            'outcome= must name a table or view, such as "gold.fact_churn_outcome"',
+        ),
+        (
+            {**_ROWS, "within": "0d"},
+            'within= must be a duration from 1s to 3660d, such as "30d" or "12h", not \'0d\'',
+        ),
+        (
+            {**_ROWS, "within": "3661d"},
+            'within= must be a duration from 1s to 3660d, such as "30d" or "12h", not \'3661d\'',
+        ),
+        (
+            {**_ROWS, "within": 30},
+            'within= must be a duration from 1s to 3660d, such as "30d" or "12h", not int',
+        ),
+        (
+            {**_ROWS, "at": ""},
+            "at= must name the spine's column that holds each row's target time, such as "
+            'at="target_date"',
+        ),
+        (
+            {**_ROWS, "at": "a\u200bb"},
+            "at= must not contain a control, format or surrogate character or a line separator",
+        ),
+        (
+            {**_ROWS, "at": "target_date", "time": "scored_at"},
+            "time= is for within=: at= takes the outcome at the time its spine column names, so "
+            "remove time=",
+        ),
+        (
+            {**_ROWS, "within": "1d", "settle": "1w"},
+            'settle= must be a duration from 0d to 3660d, such as "1d" or "0d", not \'1w\'',
+        ),
+        (
+            {**_ROWS, "within": "1d", "columns": "churned"},
+            'columns= must be a list of the outcome table\'s column names, such as ["churned"]',
+        ),
+        (
+            {**_ROWS, "within": "1d", "columns": [""]},
+            'columns= must be a list of the outcome table\'s column names, such as ["churned"]',
+        ),
+        (
+            {**_ROWS, "within": "1d", "columns": [f"c{i}" for i in range(33)]},
+            "columns= names 33 columns; an outcome set takes at most 32",
+        ),
+        (
+            {**_ROWS, "within": "1d", "columns": ["a\nb"]},
+            "columns= must not contain a control, format or surrogate character or a line "
+            "separator",
+        ),
+        (
+            {**_ROWS, "within": "1d", "columns": ["churned", "Churned"]},
+            "columns= names column 'Churned' twice; name each column once",
+        ),
+        (
+            {**_ROWS, "within": "1d", "name": "1st"},
+            "name= must be 1 to 32 letters, digits and underscores, starting with a letter, such "
+            'as name="outcome"',
+        ),
+        (
+            {**_ROWS, "within": "1d", "key": []},
+            "key= must be a list of the entity key columns both tables have, such as "
+            '["customer_id"], or be left out to use the spine\'s split or declared key',
+        ),
+        (
+            {**_ROWS, "within": "1d", "key": [f"k{i}" for i in range(9)]},
+            "key= names 9 columns; an outcome set takes at most 8",
+        ),
+        (
+            {**_ROWS, "within": "1d", "time": ""},
+            "time= must name the spine's column that holds each row's time, such as "
+            'time="scored_at", or be left out to use the spine\'s scored_at column or its '
+            "declared time",
+        ),
+    ],
+)
+def test_an_outcome_set_refuses_what_deploy_refuses(kwargs: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError) as caught:
+        lakana.outcome_set(**kwargs)
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        (
+            {"within": "1d", "columns": ["at"]},
+            "outcome_set() adds the column 'outcome_at', which is another column it adds, "
+            "'outcome_at' (names are compared ignoring case); choose another name=, or take one "
+            "column fewer",
+        ),
+        (
+            {"within": "1d", "columns": ["State"]},
+            "outcome_set() adds the column 'outcome_state', which is another column it adds, "
+            "'outcome_State' (names are compared ignoring case); choose another name=, or take "
+            "one column fewer",
+        ),
+        (
+            {"within": "1d", "key": ["outcome_at"]},
+            "outcome_set() adds the column 'outcome_at', which is the spine's key= column "
+            "'outcome_at' (names are compared ignoring case); choose another name=, or take one "
+            "column fewer",
+        ),
+        (
+            {"at": "o_State", "name": "o"},
+            "outcome_set() adds the column 'o_state', which is the spine's at= column 'o_State' "
+            "(names are compared ignoring case); choose another name=, or take one column fewer",
+        ),
+    ],
+)
+def test_an_added_column_clashing_is_refused(kwargs: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError) as caught:
+        lakana.outcome_set(**_ROWS, **kwargs)
+    assert str(caught.value) == message
+
+
+def test_an_outcome_set_is_an_input_and_can_be_batched() -> None:
+    rows = lakana.outcome_set(**_ROWS, within="30d")
+    whole = lakana.batched(rows, rows=5_000)
+    assert whole == Batched(rows, 5_000)
+
+    @lakana.asset(inputs={"rows": whole})
+    def result(rows: object) -> None:
+        return None
+
+    assert getattr(result, ASSET_ATTRIBUTE).inputs["rows"] == whole
+
+
+def test_outcome_durations_cover_every_unit() -> None:
+    read = lakana.assets.outcome_duration
+    assert [read(v, low=0) for v in ("0d", "90s", "15m", "12h", "3660d")] == [
+        0,
+        90,
+        900,
+        43_200,
+        3660 * 86_400,
+    ]
+    assert read("0s", low=1) is None
