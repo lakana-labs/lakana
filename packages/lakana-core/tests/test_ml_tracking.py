@@ -59,8 +59,10 @@ from lakana_core.ml.tracking import (
     METRICS_SCHEMA,
     PARAMS_SCHEMA,
     TRACKING_EXISTS,
+    TRACKING_NOT_GRANTED,
     TRACKING_NOT_OWN,
     TRACKING_OF_PROPERTY,
+    TRACKING_REFUSED,
     TRACKING_TAKEN,
     tracking_names,
 )
@@ -1186,13 +1188,14 @@ def test_a_table_someone_else_made_under_the_name_never_becomes_the_models(
             name="gold.churn__params", environment="dev", what="params", model="gold.churn"
         )
     ]
-    # Deployed all the same (as the check above would refuse): the first version, without
-    # params, records nothing of the foreign table and stays untracked.
-    first = _commit(artifacts, models, _trainer(session, principal), params={})
-    assert (first.params_table_id, first.params_snapshot_id) == (None, None)
-    assert models.get_version(principal, _MODEL, 1).tracked is False
-    second = _commit(artifacts, models, _trainer(session, principal))
-    assert second.params_table_id is None
+    # Deployed all the same (as the check above would refuse): the commit is refused before a
+    # version is stored, with or without params, and records nothing of the foreign table.
+    not_own = TRACKING_NOT_OWN.format(name="gold.churn__params", model="gold.churn")
+    for params in ({}, {"C": 1.0}):
+        with pytest.raises(ValidationError) as caught:
+            _commit(artifacts, models, _trainer(session, principal), params=params)
+        assert str(caught.value) == not_own
+    assert _versions(session) == []
     assert _validate(session, principal) == [taken]
     loaded = _catalog(session).load_table(principal, _PARAMS)
     assert StaticTable.from_metadata(loaded.metadata_location).scan().to_arrow().num_rows == 0
@@ -1243,3 +1246,128 @@ def test_no_route_creates_a_table_with_the_models_mark(
             schema=_minimal_schema(),
             properties={TRACKING_OF_PROPERTY: str(uuid.uuid4())},
         )
+
+
+class _Denies(AllowAllAuthorization):
+    """Permits everything but one action on one table, as a missing grant would."""
+
+    def __init__(self, action: Action, table: str) -> None:
+        self.action = action
+        self.table = table
+
+    def authorize(self, principal: PrincipalRef, action: Action, securable: Securable) -> None:
+        """Refuse the one action on the one table.
+
+        Parameters
+        ----------
+        principal
+            The caller.
+        action
+            The action.
+        securable
+            The object.
+
+        Raises
+        ------
+        PermissionDenied
+            For the one action on the one table.
+        """
+        if not self.permits(principal, action, securable):
+            raise PermissionDenied(f"no grant of {action.value} on {securable.table}")
+
+    def permits(self, principal: PrincipalRef, action: Action, securable: Securable) -> bool:
+        """Answer one question.
+
+        Parameters
+        ----------
+        principal
+            The caller.
+        action
+            The action.
+        securable
+            The object.
+
+        Returns
+        -------
+        bool
+            `False` for the one action on the one table.
+        """
+        return not (action is self.action and securable.table == self.table)
+
+
+def _versions(session: Session) -> list[int]:
+    """List the stored model versions.
+
+    Parameters
+    ----------
+    session
+        Database session.
+
+    Returns
+    -------
+    list of int
+        Their numbers, in order.
+    """
+    return sorted(session.scalars(select(MlModelVersion.version)))
+
+
+@pytest.mark.parametrize(
+    ("action", "table", "first"),
+    [
+        (Action.CREATE_TABLE, "churn__params", False),
+        (Action.CREATE_TABLE, "churn__metrics", False),
+        (Action.WRITE_TABLE, "churn__metrics", True),
+    ],
+)
+def test_a_commit_its_principal_may_not_track_stores_no_version(
+    session: Session,
+    tmp_path: Path,
+    principal: PrincipalRef,
+    action: Action,
+    table: str,
+    first: bool,
+) -> None:
+    """A missing grant is refused before the version is stored, so a retry stores none (#991)."""
+    artifacts, models = _services(session, tmp_path)
+    if first:
+        _commit(artifacts, models, _trainer(session, principal))
+    authz = _Denies(action, table)
+    refused = MlModelService(session, artifacts, authz)
+    with pytest.raises(PermissionDenied) as caught:
+        _commit(artifacts, refused, _trainer(session, principal))
+    assert caught.value.code == "model_tracking_not_granted"
+    assert str(caught.value) == TRACKING_NOT_GRANTED.format(
+        model="gold.churn",
+        name=f"gold.{table}",
+        what="params" if table.endswith("params") else "metrics",
+        action=action.value,
+    )
+    assert _versions(session) == ([1] if first else [])
+    # Granted, the next run stores its version.
+    _commit(artifacts, models, _trainer(session, principal))
+    assert _versions(session) == ([1, 2] if first else [1])
+
+
+def test_a_tracking_refusal_after_the_version_is_answered_as_a_refusal(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not `tracked: false`, which the harness retries and so stores another version (#991).
+
+    A refusal of the write itself (here the guard's, as a lockdown begun after the check) repeats
+    on every attempt; the version is stored by then and stays untracked.
+    """
+    refusal = PermissionDenied("the environment is locked down", code="protected_write_denied")
+
+    def refused(*args: object, **kwargs: object) -> object:
+        raise refusal
+
+    artifacts, models = _services(session, tmp_path)
+    monkeypatch.setattr(CatalogService, "write_batches", refused)
+    with pytest.raises(PermissionDenied) as caught:
+        _commit(artifacts, models, _trainer(session, principal))
+    assert str(caught.value) == TRACKING_REFUSED.format(
+        version=1, model="gold.churn", cause=str(refusal)
+    )
+    assert caught.value.code == "protected_write_denied"
+    assert _versions(session) == [1]
+    assert models.get_version(principal, _MODEL, 1).tracked is False

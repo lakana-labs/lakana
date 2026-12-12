@@ -358,8 +358,12 @@ def commit_model(
     not the deployed one. A repeated commit of the same upload returns the stored version.
 
     After the version is stored, its params and metrics are appended to the model's tables
-    ``<model>__params`` and ``<model>__metrics``; when that fails, the version is stored all the
-    same and answers ``tracked: false``, and a repeated commit writes what is missing.
+    ``<model>__params`` and ``<model>__metrics``. A task that may not create or write them, or a
+    table under either name the model did not create, is refused before a version is stored
+    (403 ``model_tracking_not_granted``, or 422). A write refused after the version is stored
+    answers 403, the version stored. When the write fails for another reason, the version is
+    stored all the same and answers ``tracked: false``, and a repeated commit writes what is
+    missing.
 
     Parameters
     ----------
@@ -386,7 +390,8 @@ def commit_model(
     Raises
     ------
     lakana_core.errors.PermissionDenied
-        Mapped to 403, if the caller may not write the name or is not the model's task.
+        Mapped to 403, if the caller may not write the name or is not the model's task, or may
+        not create or write the model's params and metrics tables.
     lakana_core.errors.ValidationError
         Mapped to 422, if the record or a source is refused.
     lakana_core.errors.NotFoundError

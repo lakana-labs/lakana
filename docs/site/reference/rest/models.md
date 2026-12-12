@@ -13,7 +13,7 @@ Commit a model upload with its training record
 
 Turns an upload begun with the artifact routes into the model's next version, with its training record, in one transaction. Only the bound task token of a running attempt of the asset that trains the model (`@asset(output="model")`) may call it; anyone else is refused with 403 after the artifact's own write authorization. Answers 409 when the upload expired, does not exist or files of it are not stored yet; 422 when the record is malformed or over a limit, names a query run that is not a read of this attempt, or a training set that is not the deployed one. A repeated commit of the same upload returns the stored version.
 
-After the version is stored, its params and metrics are appended to the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``; when that fails, the version is stored all the same and answers ``tracked: false``, and a repeated commit writes what is missing.
+After the version is stored, its params and metrics are appended to the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``. A task that may not create or write them, or a table under either name the model did not create, is refused before a version is stored (403 ``model_tracking_not_granted``, or 422). A write refused after the version is stored answers 403, the version stored. When the write fails for another reason, the version is stored all the same and answers ``tracked: false``, and a repeated commit writes what is missing.
 
 Parameters:
 

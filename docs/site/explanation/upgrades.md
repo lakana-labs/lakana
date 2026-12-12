@@ -149,6 +149,17 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### A model whose run principal may not write its tables fails once
+
+A model asset whose run principal may not create or write the model's `<model>__params` and
+`<model>__metrics` tables used to store a version on every attempt, each untracked, and the
+retries could push older versions out under `keep_versions`. The commit now checks those rights
+before it stores the version and refuses with `model_tracking_not_granted` (403); the task fails
+once and is not retried
+([Params and metrics in SQL](../reference/models.md#params-and-metrics-in-sql)). Give the run
+principal `CREATE_TABLE` and `WRITE_TABLE` on the model's namespace. A table under either name that
+the model did not create is refused the same way, before a version is stored.
+
 ### A command line or SDK newer than the server is refused in words
 
 The SDK and the command line now send their version with every request

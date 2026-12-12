@@ -844,7 +844,9 @@ class Models:
         Raises
         ------
         lakana.errors.PermissionDenied
-            If the caller is not the model's task.
+            If the caller is not the model's task, or may not create or write the model's
+            params and metrics tables (code ``model_tracking_not_granted``: no version is
+            stored); also when that write is refused after the version is stored.
         lakana.errors.ValidationError
             If the server refuses the record.
         lakana.errors.Conflict

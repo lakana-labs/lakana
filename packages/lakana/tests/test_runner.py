@@ -6553,6 +6553,19 @@ def test_a_refused_model_commit_fails_at_upload(
     assert "names other tables" in record["message"]
 
 
+def test_a_model_its_principal_may_not_track_fails_once(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The commit's 403 for a missing grant on the model's tables is not retried (#991)."""
+    _model_world(world, monkeypatch, "return lakana.Model(Pipeline())")
+    message = "The run principal lacks CREATE_TABLE on `models.churn__params`"
+    world.client.models.refusal = PermissionDenied(message)
+    assert world.run(**_v7()) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("upload", False)
+    assert message in record["message"]
+
+
 def test_logs_are_closed_outside_the_model_function(
     world: _World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
