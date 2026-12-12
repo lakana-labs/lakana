@@ -301,6 +301,19 @@
 .source-dialog a,
 .used-by-dialog a,
 .join-path-dialog a,
+/* A column's profile beside its reference: side by side where both fit, one under the other on a
+   narrow screen. */
+.profile-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--panel-gap);
+}
+
+.profile-pair > section {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
 .check-history-dialog a {
   color: var(--color-accent);
 }

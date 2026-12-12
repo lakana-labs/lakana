@@ -242,24 +242,26 @@ export default function ProfileDialog({
   } else {
     body = (
       <>
-        {shown !== null && (
-          <SnapshotProfile
-            key={`shown ${shown}`}
-            table={table}
-            column={column}
-            id={shown}
-            heading={t(`${D}.snapshot`, { id: shown })}
-          />
-        )}
-        {shown === judged && referenceId !== null && referenceId !== shown && (
-          <SnapshotProfile
-            key={`reference ${referenceId}`}
-            table={table}
-            column={column}
-            id={referenceId}
-            heading={t(`${D}.reference`, { id: referenceId })}
-          />
-        )}
+        <div className="profile-pair">
+          {shown !== null && (
+            <SnapshotProfile
+              key={`shown ${shown}`}
+              table={table}
+              column={column}
+              id={shown}
+              heading={t(`${D}.snapshot`, { id: shown })}
+            />
+          )}
+          {shown === judged && referenceId !== null && referenceId !== shown && (
+            <SnapshotProfile
+              key={`reference ${referenceId}`}
+              table={table}
+              column={column}
+              id={referenceId}
+              heading={t(`${D}.reference`, { id: referenceId })}
+            />
+          )}
+        </div>
         <section className="profile-snapshots" ref={holder}>
           <h3 className="block-subheading">{t(`${D}.snapshots`)}</h3>
           <div

@@ -102,6 +102,7 @@ const LITERAL_CODES: Record<string, string> = {
   CheckResultOut: "outcome",
   CiTrustRuleCreate: "kinds",
   CiTrustRuleOut: "kinds",
+  ColumnProfileOut: "kind",
   ConfigurationSettingOut: "source",
   ConnectionCreateIn: "kind",
   ConnectionEnvironmentOut: "actions",
