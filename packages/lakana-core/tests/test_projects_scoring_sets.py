@@ -1299,6 +1299,26 @@ def test_every_refusal_of_a_model_input_tells_of_the_model(
     assert (plain.message, plain.targets, plain.withheld) == (_NOT_A_MODEL, (), None)
 
 
+def test_a_missing_key_tells_of_every_feature_table() -> None:
+    """With two feature tables, the key one lacks is refused with both as targets (#1049).
+
+    Both were checked before the spine, so the line tells that each exists.
+    """
+    other = FeatureJoin("gold.g", ("account_id",), "day", None)
+    trained = dataclasses.replace(_TRAINED, features=(_JOIN, other))
+    infos = {
+        "gold.c": TargetInfo(None, (), False, ("customer_id", "as_of")),
+        "gold.f": _FEATURES,
+        "gold.g": TargetInfo("feature", ("account_id",), False, ("account_id", "day")),
+    }
+    _, (refusal,) = resolve_scoring_sets(
+        _scorer(), infos.get, lambda name: (trained,), lambda name: True, "dev"
+    )
+    assert "no column `account_id`" in refusal.message
+    assert refusal.targets == ("gold.m", "gold.c", "gold.g", "gold.f")
+    assert refusal.withheld == _NOT_A_MODEL
+
+
 def test_a_pin_to_a_missing_version_names_the_model_only_to_its_readers(
     session: Session, env: None, principal: PrincipalRef
 ) -> None:
