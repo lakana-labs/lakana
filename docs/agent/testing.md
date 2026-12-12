@@ -1503,7 +1503,11 @@ all of them).
   `connection-tests.spec.ts`, whose connection tests must end: each starts a
   `lakana-worker` on the server's database in `beforeAll` (`startWorker` in the helpers, with the
   server's settings from `playwright.server.config.ts`) and stops it in `afterAll`; stopped with
-  SIGTERM, the worker drains and removes its heartbeat, so the server counts no worker again. Locally, `npx --prefix ui playwright install firefox
+  SIGTERM, the worker drains and removes its heartbeat, so the server counts no worker again.
+  `startWorker` adds its wait (up to 90 s for the worker to count as alive) and the stop it
+  returns adds its own (up to 30 s before the kill) to the timeout of the test or hook that calls
+  them, so no caller sets a timeout for the worker, and a slow start fails in the helper with the
+  worker's log instead of as the test's timeout (#1077). Locally, `npx --prefix ui playwright install firefox
   webkit` works without `--with-deps`, but WebKit does not start until the system libraries
   (`sudo npx playwright install-deps`) are installed; CI covers it.
 - **When it runs.** The `ui (…)` jobs run on drafts too, and each skips its steps when a

@@ -18,6 +18,7 @@ import {
   type CDPSession,
   expect,
   type Page,
+  test,
 } from "@playwright/test";
 
 import { runAxe } from "../e2e/axe";
@@ -1450,6 +1451,28 @@ export async function queryStatusAs(
 }
 
 /**
+ * How long `startWorker` waits for the worker it started to count as alive. A worker usually counts
+ * within seconds (about one locally); this is a ceiling, reached only when it never does.
+ */
+const WORKER_START_MS = 90_000;
+
+/** How long the stop `startWorker` returns waits for the worker to drain before it kills it. */
+const WORKER_STOP_MS = 30_000;
+
+/**
+ * Gives the running test or hook more time, for a wait of its own that a helper adds.
+ *
+ * @param ms - The time the helper may take, in milliseconds.
+ */
+function allowMore(ms: number): void {
+  const info = test.info();
+  // 0 means no timeout at all.
+  if (info.timeout > 0) {
+    info.setTimeout(info.timeout + ms);
+  }
+}
+
+/**
  * How many workers the server counts as alive, as the bootstrap administrator.
  *
  * @param request - The request context.
@@ -1477,12 +1500,17 @@ async function workersAlive(request: APIRequestContext): Promise<number> {
  * without stopping it (an aborted run), ends the worker too, not only `uv`. A worker left behind
  * would take the next run's queued queries.
  *
+ * The wait (`WORKER_START_MS`) and the stop (`WORKER_STOP_MS`) are added to the timeout of the
+ * test or hook that calls them, so a caller needs no timeout of its own for the worker, and a
+ * slow start fails here, with the worker's log, rather than as the test's timeout (#1077).
+ *
  * @param request - The request context.
  * @returns A function that stops the worker and resolves once it has exited.
- * @throws {Error} when the worker cannot start, exits or is not alive within 90 s, with the end
- *   of its log.
+ * @throws {Error} when the worker cannot start, exits or is not alive within
+ *   `WORKER_START_MS`, with the end of its log.
  */
 export async function startWorker(request: APIRequestContext): Promise<() => Promise<void>> {
+  allowMore(WORKER_START_MS);
   const server = serverConfig.webServer;
   const settings = (Array.isArray(server) ? server[0] : server)?.env ?? {};
   const worker = spawn("uv", ["run", "--frozen", "--python", "3.14", "lakana-worker"], {
@@ -1522,8 +1550,10 @@ export async function startWorker(request: APIRequestContext): Promise<() => Pro
   };
   process.once("exit", reap);
   const stop = async (): Promise<void> => {
+    // The kill comes after WORKER_STOP_MS; the group's exit after it takes a moment more.
+    allowMore(WORKER_STOP_MS + 5_000);
     signal("SIGTERM");
-    const hard = setTimeout(reap, 30_000);
+    const hard = setTimeout(reap, WORKER_STOP_MS);
     await exited;
     clearTimeout(hard);
     // `uv` waits for its child, but a child it left would still be in the group.
@@ -1542,7 +1572,7 @@ export async function startWorker(request: APIRequestContext): Promise<() => Pro
           }
           return workersAlive(request);
         },
-        { timeout: 90_000, intervals: [500] },
+        { timeout: WORKER_START_MS, intervals: [500] },
       )
       .toBeGreaterThan(0);
   } catch (error) {
