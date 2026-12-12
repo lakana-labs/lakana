@@ -1,8 +1,9 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 
-import { aVersion, MISSING, MODEL_API, modelRoutes, REFUSED } from "../test/models";
+import { aProfile, aVersion, MISSING, MODEL_API, modelRoutes, REFUSED } from "../test/models";
 import { fakeServer, type FakeRoute } from "../test/server";
 import { AreaScreen } from "./ModelsScreen";
 
@@ -138,6 +139,50 @@ describe("a version's Overview", () => {
       expect(server.sent.map((request) => request.path)).toEqual([`${MODEL_API}/versions/5`]);
     },
   );
+
+  it("shows a version with no drift and no profile in words", async () => {
+    const user = userEvent.setup();
+    renderAt(`${PAGE}/versions/7`, {
+      [`GET ${MODEL_API}/versions/7`]: { status: 200, body: aVersion(7, { drift: null }) },
+      [`GET ${MODEL_API}/versions/7/profile`]: {
+        status: 200,
+        body: aProfile({ state: "none", profiled_at: null, training_sets: [] }),
+      },
+    });
+
+    const facts = await screen.findByRole("region", { name: "Facts" });
+    expect(within(facts).getByText("Not scored")).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "Training data" }));
+    expect(await screen.findByText("Trained before profiles were kept")).toBeInTheDocument();
+  });
+
+  it("lists 40 metrics and 300 features without cutting a name", async () => {
+    const user = userEvent.setup();
+    const long = (index: number): string =>
+      `customer_${"lifetime_".repeat(6)}feature_${String(index)}`;
+    renderAt(`${PAGE}/versions/7`, {
+      [`GET ${MODEL_API}/versions/7`]: {
+        status: 200,
+        body: aVersion(7, {
+          metrics: Object.fromEntries(
+            Array.from({ length: 40 }, (_, index) => [`metric_${String(index)}`, index / 10]),
+          ),
+          features: Array.from({ length: 300 }, (_, index) => ({
+            name: long(index),
+            type: "double",
+          })),
+        }),
+      },
+    });
+
+    const metrics = await screen.findByRole("table", { name: "Metrics" });
+    expect(within(metrics).getAllByRole("row")).toHaveLength(41);
+    expect(within(metrics).getByText("metric_39")).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "Training data" }));
+    const features = await screen.findByRole("table", { name: "Features" });
+    expect(within(features).getAllByRole("row")).toHaveLength(301);
+    expect(within(features).getByText(long(299))).toBeInTheDocument();
+  });
 
   it("shows the not-found state for a tab a version does not have", () => {
     const { server } = renderAt(`${PAGE}/versions/7/files`);

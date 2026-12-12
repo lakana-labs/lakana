@@ -18,6 +18,7 @@ import { SectionTabs } from "../shell/SectionTabs";
 import { useResource } from "../shell/useResource";
 import { isRefusal, modelTrail, Refused } from "./frame";
 import { versionPath, type VersionTab } from "./paths";
+import { TrainingTab } from "./TrainingTab";
 import { VersionOverview } from "./VersionOverview";
 import { RunsCodePill } from "./words";
 import "./modelStrings";
@@ -131,6 +132,7 @@ function VersionRead({
         }))}
       />
       {tab === "overview" && <VersionOverview modelRef={ref} version={version} />}
+      {tab === "training" && <TrainingTab modelRef={ref} version={version} />}
     </Page>
   );
 }

@@ -102,3 +102,24 @@
 .models-area .one-line {
   white-space: nowrap;
 }
+
+/* An input's snapshots and the restricted tables: one per line, no bullets. */
+.models-snapshots,
+.models-restricted {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A table and the snapshot read: side by side on one baseline, wrapping when narrow. */
+.models-snapshots li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+}
+
+/* A training set after another in its panel: a set's facts, then its tables. */
+.models-training-set + .models-training-set {
+  margin-top: var(--space-4);
+}
