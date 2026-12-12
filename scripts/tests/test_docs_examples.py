@@ -554,9 +554,10 @@ def test_the_docs_examples_jobs_restore_no_uv_cache(name: str) -> None:
 
 
 # The spec's exit criteria for machine learning: the ML tutorial's example checks each one, with a
-# comment `# exit criterion N: <what it proves>` above the check. 4 and 5 come with part 2 of the
-# tutorial; the set shrinks only when the maintainer cuts a section.
-EXIT_CRITERIA = {1, 2, 3, 6, 7}
+# comment `# exit criterion N: <what it proves>` above the check. Part 1 of the tutorial checks 1,
+# 2, 3, 6 and 7, part 2 checks 4, 5 and 6 again; the set shrinks only when the maintainer cuts a
+# section.
+EXIT_CRITERIA = {1, 2, 3, 4, 5, 6, 7}
 
 
 def test_the_ml_tutorial_checks_every_exit_criterion() -> None:
