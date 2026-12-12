@@ -3,7 +3,14 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 
-import { aProfile, aVersion, MODEL_API, modelRoutes, TRAINED } from "../test/models";
+import {
+  aColumnProfile,
+  aProfile,
+  aVersion,
+  MODEL_API,
+  modelRoutes,
+  TRAINED,
+} from "../test/models";
 import { fakeServer, type FakeRoute } from "../test/server";
 import { AreaScreen } from "./ModelsScreen";
 
@@ -147,6 +154,57 @@ describe("a version's training data", () => {
     const profile = await screen.findByRole("region", { name: "Profile" });
     expect(await within(profile).findByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Features" })).toBeInTheDocument();
+  });
+
+  it("says in words what the record and the profile leave unknown", async () => {
+    renderTraining({
+      [`GET ${MODEL_API}/versions/7`]: {
+        status: 200,
+        body: aVersion(7, {
+          ...TRAINED,
+          features: [{ name: "tenure_months", type: null }],
+          training_sets: [
+            {
+              parameter: "train",
+              spine: "gold.churn_labels",
+              time: "as_of",
+              tables: [{ table: "gold.customer_features", key: [], time: null, columns: [] }],
+            },
+          ],
+        }),
+      },
+      [`GET ${MODEL_API}/versions/7/profile`]: {
+        status: 200,
+        body: aProfile({
+          training_sets: [
+            { parameter: "train", rows: null, sampled: null, columns: [] },
+            {
+              parameter: "holdout",
+              rows: 2_000,
+              sampled: 1_000,
+              columns: [aColumnProfile("tenure_months", { nulls: null })],
+            },
+          ],
+        }),
+      },
+    });
+
+    const features = await screen.findByRole("table", { name: "Features" });
+    expect(rowsOf(features)).toEqual(["tenure_months–Not known"]);
+    const tables = screen.getByRole("table", { name: "Feature tables of train" });
+    expect(within(tables).getAllByText("None")).toHaveLength(2);
+    expect(within(tables).getByText("None: the table keeps history")).toBeInTheDocument();
+    const profile = screen.getByRole("region", { name: "Profile" });
+    expect(
+      await within(profile).findByText(
+        "The server cannot read this training set's stored profile.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(profile).getByText("2,000 rows profiled; values from a sample of 1,000."),
+    ).toBeInTheDocument();
+    const holdout = within(profile).getByRole("table", { name: "Profile of holdout" });
+    expect(within(holdout).getByText("Not known")).toBeInTheDocument();
   });
 
   it("says a version has no training set and no input in words", async () => {

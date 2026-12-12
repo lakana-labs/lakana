@@ -224,6 +224,90 @@ describe("a version's drift", () => {
     expect(driftReads(server)).toEqual([]);
   });
 
+  it("shows a result without figures as not known, and a reason in words", async () => {
+    renderDrift({
+      [`GET ${DRIFT_API}`]: pageOf([
+        aDriftResult({ observed: null, band: null, measure: null }),
+        aDriftResult({
+          id: "e2",
+          column: "plan",
+          state: "no_metrics",
+          segment: { region: "north" },
+          observed: { reason: "not_read" },
+        }),
+      ]),
+    });
+
+    await screen.findByRole("heading", { name: "2 results of the newest run" });
+    const results = screen.getByRole("region", { name: "Results of the newest run" });
+    const bare = within(results).getByRole("row", { name: /tenure_months/ });
+    // The segment, the measure, the new and the usual value.
+    expect(within(bare).getAllByText("Not known")).toHaveLength(4);
+    const unread = within(results).getByRole("row", { name: /^plan/ });
+    expect(within(unread).getByText("region north")).toBeInTheDocument();
+    expect(
+      within(unread).getByText("The scoring task did not read this scoring set"),
+    ).toBeInTheDocument();
+  });
+
+  it("says when a column has no history in the last 30 days", async () => {
+    const { user } = renderDrift({
+      [`GET ${DRIFT_API}`]: (request: SentRequest) =>
+        request.path.includes("column=") ? pageOf([]) : pageOf(NEWEST),
+    });
+    const results = await newestResults();
+
+    await user.click(within(results).getByRole("button", { name: "History of tenure_months" }));
+
+    expect(
+      await screen.findByText("No result for this column in the last 30 days."),
+    ).toBeInTheDocument();
+  });
+
+  it("says when a column's history, or its next page, could not be read", async () => {
+    const { user } = renderDrift({
+      [`GET ${DRIFT_API}`]: (request: SentRequest) => {
+        if (request.path.includes("column=plan")) {
+          return { status: 500, body: { detail: "Down." } };
+        }
+        if (request.path.includes("cursor=")) {
+          return { status: 500, body: { detail: "Down." } };
+        }
+        return request.path.includes("column=") ? pageOf([aDriftResult()], "h2") : pageOf(NEWEST);
+      },
+    });
+    const results = await newestResults();
+
+    await user.click(within(results).getByRole("button", { name: "History of plan" }));
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+
+    await user.click(within(results).getByRole("button", { name: "History of tenure_months" }));
+    const history = await screen.findByRole("table", { name: "History of tenure_months" });
+    await user.click(
+      within(history.parentElement as HTMLElement).getByRole("button", { name: "Show more" }),
+    );
+    expect(
+      await within(history.parentElement as HTMLElement).findByRole("alert"),
+    ).toBeInTheDocument();
+  });
+
+  it("says when the newest run is not named", async () => {
+    const { server } = renderDrift({
+      [`GET ${MODEL_API}/versions/7`]: {
+        status: 200,
+        body: aVersion(7, {
+          ...TRAINED,
+          drift: { ...(TRAINED.drift as NonNullable<typeof TRAINED.drift>), run_id: null },
+        }),
+      },
+    });
+
+    expect(
+      await screen.findByText("The newest run is not named, so its results cannot be listed."),
+    ).toBeInTheDocument();
+    expect(driftReads(server)).toEqual([]);
+  });
+
   it("says when the newest run's results could not be read", async () => {
     renderDrift({ [`GET ${DRIFT_API}`]: { status: 500, body: { detail: "Down." } } });
 

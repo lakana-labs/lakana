@@ -100,8 +100,9 @@ export function DriftResultState({ state }: { readonly state: string }): JSX.Ele
     case "ok":
       return <StatusLabel kind="succeeded" label={t("models.words.drift.ok")} />;
     case "no_history":
+      return <span className="pill pill-neutral">{t("models.words.drift.no_history")}</span>;
     case "no_metrics":
-      return <span className="pill pill-neutral">{t(`models.words.drift.${state}`)}</span>;
+      return <span className="pill pill-neutral">{t("models.words.drift.no_metrics")}</span>;
     default:
       return <StatusLabel kind="other" value={state} />;
   }

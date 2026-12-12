@@ -164,7 +164,7 @@ export const TRAINED: Partial<ModelVersionOut> = {
  * @param over - The fields that differ.
  * @returns The column's profile: a number of 120,000 rows with 1,200 empty.
  */
-function aColumnProfile(
+export function aColumnProfile(
   name: string,
   over: Partial<ColumnProfileOut> = {},
 ): ColumnProfileOut {

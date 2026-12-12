@@ -486,9 +486,6 @@ function integersAsText(text: string, keys: readonly string[]): string {
   );
 }
 
-/** A JSON number where the scan stands (sticky: it matches only there). */
-const NUMBER = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/uy;
-
 /**
  * The JSON text with the integer values of the given keys' maps turned into strings: a key's
  * object, one level deep, where each value that is an integer is quoted. Strings are read whole,
@@ -530,8 +527,13 @@ function mapIntegersAsText(text: string, keys: readonly string[]): string {
     } else if (char === ",") {
       valueOf = null;
     } else if (char === "-" || (char >= "0" && char <= "9")) {
-      NUMBER.lastIndex = index;
-      const number = NUMBER.exec(text)?.[0] ?? char;
+      // A JSON number runs on in these characters; what follows it (`,`, `}`, `]`, a space) never
+      // is one of them.
+      let end = index + 1;
+      while (end < text.length && /[\d.eE+-]/u.test(text.charAt(end))) {
+        end += 1;
+      }
+      const number = text.slice(index, end);
       const whole = !/[.eE]/u.test(number);
       out.push(whole && valueOf !== null && open.at(-1) === true ? `"${number}"` : number);
       index += number.length;

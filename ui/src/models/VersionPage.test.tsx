@@ -3,7 +3,15 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 
-import { aProfile, aVersion, MISSING, MODEL_API, modelRoutes, REFUSED } from "../test/models";
+import {
+  aProfile,
+  ARTIFACT_API,
+  aVersion,
+  MISSING,
+  MODEL_API,
+  modelRoutes,
+  REFUSED,
+} from "../test/models";
 import { fakeServer, type FakeRoute } from "../test/server";
 import { AreaScreen } from "./ModelsScreen";
 
@@ -258,6 +266,20 @@ describe("a version's facts", () => {
       screen.getByRole("heading", { level: 1, name: "This page does not exist" }),
     ).toBeInTheDocument();
     expect(server.sent).toEqual([]);
+  });
+
+  it("says in the Files panel when the version's files are gone", async () => {
+    renderAt(`${PAGE}/versions/7`, {
+      [`GET ${ARTIFACT_API}/versions/7`]: {
+        status: 404,
+        body: { type: "NotFoundError", detail: "Version 7 of gold.churn_model was deleted." },
+      },
+    });
+
+    const files = await screen.findByRole("region", { name: "Files" });
+    expect(await within(files).findByRole("alert")).toHaveTextContent(
+      "Version 7 of gold.churn_model was deleted.",
+    );
   });
 
   it("says when a version could not be read", async () => {

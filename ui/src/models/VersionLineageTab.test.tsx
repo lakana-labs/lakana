@@ -2,7 +2,14 @@ import { render, screen, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 
-import { aDriftResult, EARLIER_RUN, MODEL_API, modelRoutes, pageOf } from "../test/models";
+import {
+  aDriftResult,
+  aVersion,
+  EARLIER_RUN,
+  MODEL_API,
+  modelRoutes,
+  pageOf,
+} from "../test/models";
 import { fakeServer, type FakeRoute } from "../test/server";
 import { assetNode, graphEdge, graphNode, LINEAGE_PATH } from "../test/table";
 import { AreaScreen } from "./ModelsScreen";
@@ -148,6 +155,27 @@ describe("a version's lineage", () => {
         "No scoring run judged this version's drift in the last 30 days. A scoring set with drift switched off leaves no trace here.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("says when the record names no training table, the drawing is cut and a run is not named", async () => {
+    renderLineage({
+      [`GET ${MODEL_API}/versions/7`]: { status: 200, body: aVersion(7) },
+      [`GET ${LINEAGE_PATH}`]: { ...FEEDS, body: { ...FEEDS.body, next_cursor: "n2" } },
+      [`GET ${MODEL_API}/drift`]: pageOf([aDriftResult({ run_id: null })]),
+    });
+
+    expect(
+      await screen.findByText(
+        "The record names no table you may read that this version was trained on.",
+      ),
+    ).toBeInTheDocument();
+    const feeds = screen.getByRole("region", { name: "Feeds" });
+    expect(
+      await within(feeds).findByText("Showing the first 500 nodes each way."),
+    ).toBeInTheDocument();
+    const scored = await screen.findByRole("table", { name: "Scored by" });
+    expect(within(scored).getAllByRole("row")).toHaveLength(2);
+    expect(within(scored).queryByRole("link", { name: /^Run / })).toBeNull();
   });
 
   it("says when the scoring runs or the lineage could not be read", async () => {
