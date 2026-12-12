@@ -15,6 +15,7 @@ from test_ml_pointers import _shown
 from test_projects_deploys import (
     _claimed,
     _feature,
+    _principal,
     _python,
     _read_environment_only,
     _repo,
@@ -23,8 +24,9 @@ from test_projects_deploys import (
     env,
 )
 
-from lakana_core.auth import AllowAllAuthorization, PrincipalRef
+from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef, SecurableKind
 from lakana_core.grants.authorization import GrantAuthorization
+from lakana_core.grants.service import GrantService
 from lakana_core.models import (
     DeployKind,
     DeployRun,
@@ -1250,8 +1252,8 @@ def test_a_scoring_set_refusal_names_the_model_only_to_its_readers(
     [
         ({"sets": None}, ("gold.m",)),
         ({"sets": (_TRAINED, dataclasses.replace(_TRAINED, parameter="other"))}, ("gold.m",)),
-        ({"spine": None}, ("gold.m",)),
-        ({"features": None}, ("gold.m",)),
+        ({"spine": None}, ("gold.m", "gold.c")),
+        ({"features": None}, ("gold.m", "gold.f")),
         ({"spine": TargetInfo(None, (), False, None, artifact=True)}, ("gold.m", "gold.c")),
         ({"time": "when"}, ("gold.m", "gold.c")),
         ({"spine": TargetInfo(None, (), False, ("id", "as_of"))}, ("gold.m", "gold.c", "gold.f")),
@@ -1317,3 +1319,75 @@ def test_an_unreadable_pointed_version_tells_of_the_model() -> None:
     )
     assert isinstance(refused, Refusal)
     assert (refused.targets, refused.withheld) == (("gold.m",), _NOT_A_MODEL)
+
+
+@pytest.mark.parametrize("missing", ["spine", "feature table"])
+def test_a_missing_table_reads_as_an_unreadable_one_to_a_reader_of_the_model(
+    session: Session, env: None, principal: PrincipalRef, missing: str
+) -> None:
+    """A reader of the model alone cannot tell a missing spine or feature table (#1049).
+
+    It is shown the line an input that is no model gets, as for a spine or feature table that
+    exists and is refused for what it is or lacks. The deployer here may read the model and the
+    spine, not the feature table (or the spine does not exist).
+    """
+    _deployed_manifest(session, principal, _repo(session, "other"), _producer_manifest())
+    stored_model_version(session, "dev", "gold.m", 1)
+    ensure_table(session, "dev", "gold", "f")
+    if missing == "feature table":
+        ensure_table(session, "dev", "gold", "c")
+    deployer = _principal(session, "deployer")
+    grants = GrantService(session, AllowAllAuthorization())
+    grants.grant(
+        principal,
+        principal="deployer",
+        action=Action.READ_ENVIRONMENT,
+        kind=SecurableKind.ENVIRONMENT,
+        environment="dev",
+    )
+    for table in ("m", "c", *(("f",) if missing == "spine" else ())):
+        if table == "c" and missing == "spine":
+            continue
+        grants.grant(
+            principal,
+            principal="deployer",
+            action=Action.READ_TABLE,
+            kind=SecurableKind.TABLE,
+            environment="dev",
+            namespace="gold",
+            table=table,
+        )
+    repo = _repo(session)
+    service = DeployService(session, GrantAuthorization(session))
+    _, issues = service.resolve_scoring_sets(
+        deployer, "dev", repo.id, [_scorer()], training_sets={}, models=frozenset({"gold.m"})
+    )
+    (issue,) = issues
+    told = "does not exist" if missing == "spine" else "may not read every feature table"
+    assert told in issue.message
+    hidden, of_the_model = _shown(session, principal, repo, issues)
+    assert hidden == of_the_model == issue.render_message(_NOT_A_MODEL)
+
+
+def test_a_refusal_of_the_projects_own_spine_is_shown_to_a_reader_of_the_model(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """The project's own spine is no target: its version holds it anyway (#1049)."""
+    _deployed_manifest(session, principal, _repo(session, "other"), _producer_manifest())
+    stored_model_version(session, "dev", "gold.m", 1)
+    ensure_table(session, "dev", "gold", "f")
+    repo = _repo(session)
+    service = DeployService(session, AllowAllAuthorization())
+    _, issues = service.resolve_scoring_sets(
+        principal,
+        "dev",
+        repo.id,
+        [_spine_fact("gold.c"), _scorer(time="when")],
+        training_sets={},
+        models=frozenset({"gold.m"}),
+    )
+    (issue,) = issues
+    assert issue.targets == ("gold.m",)
+    hidden, of_the_model = _shown(session, principal, repo, issues)
+    assert hidden == issue.render_message(_NOT_A_MODEL)
+    assert of_the_model == issue.render()

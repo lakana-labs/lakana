@@ -379,13 +379,15 @@ def resolve_scoring_sets(
         # Before any check whose text names a feature table, its key or its columns.
         if any(lookup(feature.table) is None for feature in training.features):
             text = FEATURES_UNREADABLE.format(parameter=parameter, model=model)
-            problems.append(_of_model(text, model, not_a_model, parameter=parameter))
+            # A feature table dropped since training reads as one the deployer may not read.
+            tables = told(*(feature.table for feature in training.features))
+            problems.append(_of_model(text, model, not_a_model, *tables, parameter=parameter))
             continue
         spine = _spine_problem(parameter, declared.spine, declared.time, lookup, environment)
         if isinstance(spine, str):
-            # A missing spine's text tells nothing of it; the others tell what it is or lacks.
-            found_spine = lookup(declared.spine) is not None
-            tables = told(declared.spine) if found_spine else ()
+            # Missing too: a reader who may not read the spine cannot tell that from the others,
+            # which tell what it is or lacks.
+            tables = told(declared.spine)
             problems.append(_of_model(spine, model, not_a_model, *tables, parameter=parameter))
             continue
         folded = {column.casefold() for column in spine}
