@@ -269,6 +269,14 @@ def test_a_spine_of_unknown_columns_is_left_to_the_run() -> None:
     )
 
 
+_CONSUMER_OWN_PREDICTIONS = (
+    "`gold.m` is trained on `gold.scores`, the table this asset writes (training set `train`); "
+    "a model's own predictions cannot be its features: stop reading `gold.m` here, or ask its "
+    "owners to remove `gold.scores` from its training set."
+)
+"""The consumer's side words its own fix: the training set is in the model's repository (#988)."""
+
+
 @pytest.mark.parametrize("scoring", [True, False])
 def test_reading_a_model_trained_on_these_predictions_is_refused(scoring: bool) -> None:
     """The consumer's side of the one hop: a plain model input, or a scoring set's model."""
@@ -277,9 +285,7 @@ def test_reading_a_model_trained_on_these_predictions_is_refused(scoring: bool) 
     )
     asset = _scorer() if scoring else dataclasses.replace(_scorer(), scoring_sets=())
     assert own_prediction_issues(asset, lambda name: name == "gold.m", lambda name: (trained,)) == [
-        "Training set `train` of `gold.m` reads `gold.scores`, which scores with this model; a "
-        "model's own predictions cannot be its features: remove `gold.scores` from the training "
-        "set."
+        _CONSUMER_OWN_PREDICTIONS
     ]
     assert own_prediction_issues(asset, lambda name: False, lambda name: (trained,)) == []
     assert own_prediction_issues(asset, lambda name: True, lambda name: None) == []
@@ -1072,11 +1078,7 @@ def test_a_plain_model_input_trained_on_these_predictions_is_refused_one_hop_awa
         principal, "dev", _repo(session).id, [plain], training_sets={}, models=frozenset({"gold.m"})
     )
     assert resolved == {}
-    assert [i.message for i in issues] == [
-        "Training set `train` of `gold.m` reads `gold.scores`, which scores with this model; a "
-        "model's own predictions cannot be its features: remove `gold.scores` from the training "
-        "set."
-    ]
+    assert [i.message for i in issues] == [_CONSUMER_OWN_PREDICTIONS]
 
 
 def _stand(session: Session, model: str, name: str) -> None:
