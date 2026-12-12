@@ -772,11 +772,15 @@ the table gives the same numbers; what an entity did afterwards is for your own 
 say ([Comparing versions](#comparing-versions)). To count each entity once, a run keeps the
 distinct keys it acted on until it ends, also in batched mode. It holds up to a million of them
 in memory. Past that, it writes them to disk, in a private directory inside the task's own
-directory on the worker, spread over 64 files per group by their hash. At the end it counts one
-file at a time, so the count stays exact and memory holds about a 64th of a group's keys. The
-files take about the keys' size as text plus a few bytes each: some 50 MB per million UUID keys,
-15 MB per million integer keys. The run removes them when it ends, and the worker removes the
-task's directory after a cancel or a crash as well.
+directory on the worker, spread over 64 files per group by their hash. A key acted on again
+later (another batch, another horizon) may be written again, but a file is compacted to its
+distinct keys whenever it holds more than twice as many lines, so the files take at most about
+twice the distinct keys' size as text: some 50 MB per million distinct UUID keys, 15 MB per
+million distinct integer keys, and up to twice that. The run counts them before it commits its
+rows, one file at a time, so memory holds about a 64th of a group's distinct keys while it
+counts. If the disk is full, the attempt fails at phase `upload` before anything is written, and
+is tried again. The run removes the files when it ends, and the worker removes the task's
+directory after a cancel or a crash as well.
 
 ### Reading a model's A/B tests
 

@@ -3619,11 +3619,14 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
                     predicted=True,
                     tally=tally,
                 )
-                return _sized(written, tally)
+                return written
             scored = _scored_frames(function, description, calls, each, tally)
+            # Final once every call is scored; taken while the key files are still there,
+            # and before anything is committed (#1060).
+            sizes = None if tally is None else tally.record()
             result = None
         else:
-            scored = None
+            scored = sizes = None
         logged = context.ModelLog() if description.output == "model" else None
         context._set_model_log(logged)
         try:
@@ -3669,7 +3672,7 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
         if description.write == "history":
             _check_history_rows(arrow, description.key, description.table, description.valid_from)
     with _Phase("upload"):
-        return _sized(_upload(client, description, arrow), tally)
+        return _sized(_upload(client, description, arrow), sizes)
 
 
 PREDICTION_COLUMN_CLASH = (
@@ -3699,6 +3702,12 @@ AB_KEY_NULL = (
 )
 """A key column with a null (ab_key_null, phase ``validate``)."""
 
+KEYS_UNWRITABLE = (
+    "counting the A/B groups' entities failed: their keys could not be written to or read from "
+    "the task's directory ({reason}); free space on the worker, then the run is tried again"
+)
+"""A split run's key files that cannot be written or read (phase ``upload``, retried)."""
+
 
 _ARM_CACHE = 100_000
 """How many keys' arms `_AbTally` remembers before it forgets them all: a cache, so a batched
@@ -3711,7 +3720,14 @@ them to its files: past it, a split run's memory does not grow with the table (#
 
 _KEY_PARTS = 64
 """How many files each arm's keys are spread over by their hash; the count reads one at a time,
-so it holds about a 64th of an arm's keys at once."""
+so it holds about a 64th of an arm's distinct keys at once."""
+
+
+class KeysUnwritable(Exception):
+    """The key files of a split run's count could not be written or read (a full disk, say).
+
+    Reported at phase ``upload``, before anything is committed, and retried.
+    """
 
 
 class _AbTally:
@@ -3721,8 +3737,11 @@ class _AbTally:
     and horizons of one batch hash it once. The distinct keys acted on in each arm are counted
     exactly, each entity once, whatever batch it comes in: up to `_KEYS_IN_MEMORY` of them are
     held in memory, and past that, with a directory, they are written to files in a private
-    directory of its own under it, `_KEY_PARTS` per arm by the key's hash, which the count
-    reads one at a time. As a context manager it removes those files when it ends.
+    directory of its own under it, `_KEY_PARTS` per arm by the key's hash. A file that holds
+    more than twice the distinct keys it had when last compacted is compacted again, so the
+    files grow with the distinct keys, not the rows; the count reads one file at a time, line
+    by line. As a context manager it removes those files when it ends; the count is taken
+    before (`record`), and cannot be taken after.
 
     Parameters
     ----------
@@ -3742,7 +3761,10 @@ class _AbTally:
         self._rows: dict[str, int] = dict.fromkeys(arms, 0)
         self._directory = directory
         self._files: Path | None = None
-        self._written: set[str] = set()
+        # Per file: the lines in it, and its distinct keys when it was last compacted.
+        self._lines: dict[tuple[str, int], int] = {}
+        self._compacted: dict[tuple[str, int], int] = {}
+        self._closed = False
 
     def __enter__(self) -> _AbTally:
         """Start the run's count.
@@ -3765,11 +3787,11 @@ class _AbTally:
         self.close()
 
     def close(self) -> None:
-        """Remove the directory of key files, if one was made."""
+        """Remove the directory of key files, if one was made; the count is over."""
+        self._closed = True
         if self._files is not None:
             shutil.rmtree(self._files, ignore_errors=True)
             self._files = None
-            self._written.clear()
 
     def _part(self, files: Path, arm: str, part: int) -> Path:
         """Name one file of an arm's keys.
@@ -3790,6 +3812,23 @@ class _AbTally:
         """
         return files / f"{sorted(self._held).index(arm)}-{part}"
 
+    @staticmethod
+    def _distinct(path: Path) -> set[bytes]:
+        """Read one file's distinct keys, a line at a time.
+
+        Parameters
+        ----------
+        path
+            The file.
+
+        Returns
+        -------
+        set of bytes
+            Its lines, each once.
+        """
+        with path.open("rb") as file:
+            return set(file)
+
     def _write(self) -> Path:
         """Move the keys held in memory to the files, made private on first use.
 
@@ -3797,50 +3836,82 @@ class _AbTally:
         -------
         Path
             The directory of key files.
+
+        Raises
+        ------
+        Failure
+            Of phase ``upload`` (`KeysUnwritable`), when a file cannot be made or written.
+        RuntimeError
+            For a tally without a directory, which never writes.
         """
-        files = self._files
-        if files is None:
-            # Mode 0700, in the task's own directory; `None` (no directory) writes to TMPDIR,
-            # the task's too, which only a caller outside a run reaches.
-            files = self._files = Path(tempfile.mkdtemp(prefix="ab-keys-", dir=self._directory))
-        for arm, keys in self._held.items():
-            if not keys:
-                continue
-            parts: dict[int, list[bytes]] = {}
-            for key in keys:
-                # The repr of an integer, a text, a date or a UUID tuple is one line that tells
-                # them apart (1 and "1" too), and Python reads back no other way.
-                line = repr(key).encode("utf-8") + b"\n"
-                parts.setdefault(zlib.crc32(line) % _KEY_PARTS, []).append(line)
-            for part, lines in parts.items():
-                with self._part(files, arm, part).open("ab") as file:
-                    file.writelines(lines)
-            self._written.add(arm)
-            keys.clear()
+        if self._directory is None:
+            raise RuntimeError("a tally without a directory holds its keys in memory")
+        try:
+            files = self._files
+            if files is None:
+                # Mode 0700, in the task's own directory.
+                files = self._files = Path(tempfile.mkdtemp(prefix="ab-keys-", dir=self._directory))
+            for arm, keys in self._held.items():
+                parts: dict[int, list[bytes]] = {}
+                for key in keys:
+                    # The repr of an integer, a text, a date or a UUID tuple is one line that
+                    # tells them apart (1 and "1" too), and Python reads back no other way.
+                    line = repr(key).encode("utf-8") + b"\n"
+                    parts.setdefault(zlib.crc32(line) % _KEY_PARTS, []).append(line)
+                for part, lines in parts.items():
+                    self._append(self._part(files, arm, part), (arm, part), lines)
+                keys.clear()
+        except OSError as exc:
+            reason = str(exc) or type(exc).__name__
+            raise Failure("upload", KeysUnwritable(KEYS_UNWRITABLE.format(reason=reason))) from exc
         self._holding = 0
         return files
 
-    def _entities(self, arm: str) -> int:
+    def _append(self, path: Path, which: tuple[str, int], lines: list[bytes]) -> None:
+        """Add keys to one file, compacting it once it holds too many repeats.
+
+        Parameters
+        ----------
+        path
+            The file.
+        which
+            Its arm and number.
+        lines
+            The keys' lines; distinct among themselves.
+        """
+        with path.open("ab") as file:
+            file.writelines(lines)
+        written = self._lines.get(which, 0) + len(lines)
+        if written > 2 * self._compacted.get(which, 0) + 2:
+            distinct = self._distinct(path)
+            with path.open("wb") as file:
+                file.writelines(distinct)
+            written = len(distinct)
+            self._compacted[which] = written
+        self._lines[which] = written
+
+    def _entities(self, arm: str, files: Path | None) -> int:
         """Count the distinct keys acted on in one arm.
 
         Parameters
         ----------
         arm
             The arm.
+        files
+            The directory of key files, once there is one; the held keys are in them.
 
         Returns
         -------
         int
-            How many, from memory, or from its files one at a time once it has any.
+            How many, from memory, or from its files one at a time.
         """
-        if arm not in self._written:
+        if files is None:
             return len(self._held[arm])
-        files = self._write()
         count = 0
         for part in range(_KEY_PARTS):
             path = self._part(files, arm, part)
             if path.exists():
-                count += len(set(path.read_bytes().split(b"\n"))) - 1  # the empty last line
+                count += len(self._distinct(path))
         return count
 
     def arms(self, arrow: pa.Table, pointer: str) -> list[str]:
@@ -3908,14 +3979,26 @@ class _AbTally:
         dict
             ``{"test", "arms": [{"arm", "entities", "rows"}, ...]}``, every arm (the default
             one too) in name order: the distinct keys and the rows acted on in it.
+
+        Raises
+        ------
+        Failure
+            Of phase ``upload`` (`KeysUnwritable`), when the key files cannot be written or read.
+        RuntimeError
+            Once the tally is closed: its files, and so its count, are gone.
         """
-        return {
-            "test": self.split.test,
-            "arms": [
-                {"arm": arm, "entities": self._entities(arm), "rows": self._rows[arm]}
+        if self._closed:
+            raise RuntimeError("the count of a closed tally is gone with its files")
+        files = None if self._files is None else self._write()
+        try:
+            arms = [
+                {"arm": arm, "entities": self._entities(arm, files), "rows": self._rows[arm]}
                 for arm in self._rows
-            ],
-        }
+            ]
+        except OSError as exc:
+            reason = str(exc) or type(exc).__name__
+            raise Failure("upload", KeysUnwritable(KEYS_UNWRITABLE.format(reason=reason))) from exc
+        return {"test": self.split.test, "arms": arms}
 
 
 def _tally(description: TaskDescription) -> _AbTally | None:
@@ -3937,24 +4020,25 @@ def _tally(description: TaskDescription) -> _AbTally | None:
     return None if split is None else _AbTally(split, Path(description.work_dir))
 
 
-def _sized(record: dict[str, object], tally: _AbTally | None) -> dict[str, object]:
+def _sized(record: dict[str, object], sizes: dict[str, object] | None) -> dict[str, object]:
     """Add the arms' sizes to a result record that wrote rows.
 
     Parameters
     ----------
     record
         The ``succeeded`` record.
-    tally
-        The run's tally; `None` for a run that splits by no test.
+    sizes
+        The run's arms' sizes (`_AbTally.record`), taken before the commit; `None` for a run
+        that splits by no test.
 
     Returns
     -------
     dict
         `record`, with ``ab_sizes`` when the run split and committed a snapshot.
     """
-    if tally is None or record.get("snapshot_id") is None:
+    if sizes is None or record.get("snapshot_id") is None:
         return record
-    return {**record, "ab_sizes": tally.record()}
+    return {**record, "ab_sizes": sizes}
 
 
 @dataclass(frozen=True)
@@ -4521,7 +4605,8 @@ def _upload_batches(
     -------
     dict
         The ``succeeded`` record: the commit's snapshot and rows, or no snapshot and ``rows`` 0
-        for an append with no rows on a table that exists (the upload is withdrawn).
+        for an append with no rows on a table that exists (the upload is withdrawn); with
+        ``ab_sizes`` from `tally`, counted before the commit, when it committed.
 
     Raises
     ------
@@ -4585,6 +4670,8 @@ def _upload_batches(
         if number == 0:
             with _Phase("validate"):
                 raise InvalidResult(NO_BATCHES.format(table=description.table))
+        # The count reads the key files: before the commit, so its failure writes nothing.
+        sizes = None if tally is None else tally.record()
         with _Phase("upload"), _refused(description):
             written = upload.commit()
     except BaseException:
@@ -4595,7 +4682,8 @@ def _upload_batches(
         if inspect.isgenerator(batches):
             with contextlib.suppress(Exception):  # its own cleanup must not hide the outcome
                 batches.close()
-    return {"status": "succeeded", "snapshot_id": written.snapshot_id, "rows": written.rows}
+    done = {"status": "succeeded", "snapshot_id": written.snapshot_id, "rows": written.rows}
+    return _sized(done, sizes)
 
 
 _NO_BATCH = object()
