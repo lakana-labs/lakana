@@ -52,6 +52,7 @@ from lakana_core.models import (
     RunStatus,
     Table,
     TableHealthSignal,
+    TableType,
     TaskRun,
     TaskStatus,
 )
@@ -861,7 +862,11 @@ def test_a_pinned_read_reads_only_a_recorded_snapshot_still_in_the_history(world
 
 
 def _scoring(
-    world: World, task_run_id: uuid.UUID, pins: dict[str, int] | None
+    world: World,
+    task_run_id: uuid.UUID,
+    pins: dict[str, int] | None,
+    *,
+    asset: str = "silver.clean",
 ) -> list[MlDriftResult]:
     """Queue and profile a scoring run of `silver.m` version 1, with the pins its read recorded.
 
@@ -873,6 +878,8 @@ def _scoring(
         The scoring task run.
     pins
         The snapshots the task's read recorded; `None` for a read the task never made.
+    asset
+        The scoring asset.
 
     Returns
     -------
@@ -886,7 +893,7 @@ def _scoring(
         task_run_id=task_run_id,
         principal_id=world.admin.id,
         environment="dev",
-        asset="silver.clean",
+        asset=asset,
         scoring=(read,),
     )
     with world.session() as session:
@@ -931,6 +938,53 @@ def test_a_shifted_scoring_set_fires_against_the_training_data(world: World) -> 
     with world.session() as session:
         clean = session.scalars(select(Table.id).where(Table.name == "clean")).one()
     assert (moved.table_id, moved.scoring_set) == (clean, "scores")
+
+
+def test_an_artifact_scoring_asset_files_its_results_under_its_artifact(world: World) -> None:
+    """An asset that writes an artifact, not a table, has its own key all the same (#1057).
+
+    Its artifact is a catalog row, so two artifact assets that score one version under one
+    scoring set's name never share a key.
+    """
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+    with world.session() as session:
+        clean = session.scalars(select(Table).where(Table.name == "clean")).one()
+        artifacts = {}
+        for name in ("art_a", "art_b"):
+            row = Table(
+                id=uuid.uuid4(),
+                namespace_id=clean.namespace_id,
+                name=name,
+                table_type=TableType.ARTIFACT,
+            )
+            session.add(row)
+            artifacts[name] = row.id
+        session.commit()
+        pins = {"silver.clean": _clean_snapshot(session)}
+    (first,) = _scoring(world, task, pins, asset="silver.art_a")
+    both = _scoring(world, task, pins, asset="silver.art_b")
+    assert (first.table_id, first.scoring_set) == (artifacts["art_a"], "scores")
+    assert sorted((r.table_id, r.scoring_set) for r in both) == sorted(
+        (artifacts[name], "scores") for name in ("art_a", "art_b")
+    )
+
+
+def test_a_scoring_asset_that_is_gone_is_not_judged(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Results filed under no asset would share their key with any other such asset (#1057)."""
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+    assert _scoring(world, task, None, asset="silver.gone") == []
+    with world.session() as session:
+        assert (
+            session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).all() == []
+        )
+    assert [r.getMessage() for r in caplog.records if r.name == model_drift_phase.__name__] == [
+        f"The scoring asset silver.gone of task run {task} no longer exists; its scoring sets' "
+        "drift is not judged."
+    ]
 
 
 def test_a_read_the_harness_did_not_make_says_not_read(world: World) -> None:

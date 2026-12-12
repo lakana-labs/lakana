@@ -58,7 +58,7 @@ from lakana_core.drift.queue import (
     model_version,
     tables_behind_each,
 )
-from lakana_core.identifiers import TableRef
+from lakana_core.identifiers import TableRef, shown
 from lakana_core.models import (
     Environment,
     MlDriftResult,
@@ -648,7 +648,9 @@ class ModelMarks:
     environment
         The environment's name.
     asset
-        The scoring asset's dotted name: the table its results are filed under.
+        The scoring asset's dotted name: the table or artifact its results are filed under.
+        When neither exists any more as the attempt is recorded, its scoring sets are not
+        judged.
     scoring
         The reads of the scoring sets, one per scoring set and version scored.
     predictions
@@ -728,14 +730,25 @@ class ModelMarks:
                 asset = resolve_table_id(
                     session, self.environment, ref.namespace.joined(), ref.name
                 )
-                rows = mark_scoring_due(
-                    session,
-                    task_run=task_run,
-                    reads=self.scoring,
-                    principal_id=self.principal_id,
-                    now=now,
-                    asset=asset,
-                )
+                rows = []
+                if asset is not None:
+                    rows = mark_scoring_due(
+                        session,
+                        task_run=task_run,
+                        reads=self.scoring,
+                        principal_id=self.principal_id,
+                        now=now,
+                        asset=asset,
+                    )
+                elif self.scoring:
+                    # Results filed under no asset would share their key with those of any
+                    # other asset gone the same way (#1057).
+                    logger.warning(
+                        "The scoring asset %s of task run %s no longer exists; its scoring "
+                        "sets' drift is not judged.",
+                        shown(self.asset),
+                        self.task_run_id,
+                    )
                 if self.predictions is not None:
                     rows += self._predictions(session, task_run, self.predictions, now)
                 session.add_all(rows)
