@@ -964,6 +964,55 @@ def test_undeploy_names_the_model_pointers_it_removes(
     )
 
 
+@pytest.mark.parametrize(
+    ("manifest", "asked", "removed"),
+    [
+        (
+            {"models": {"pointers": {}}, "hidden_pointer_models": 2},
+            "This removes the pointers of 2 models you may not read;",
+            "Removed the pointers of 2 models you may not read",
+        ),
+        (
+            {"models": {"pointers": {"gold.m": {"champion": 3}}}, "hidden_pointer_models": 1},
+            "This removes its model pointers (gold.m champion (3)) and the pointers of 1 model "
+            "you may not read;",
+            "Removed model pointers: gold.m champion (3), and the pointers of 1 model you may not "
+            "read",
+        ),
+    ],
+)
+def test_undeploy_counts_the_pointers_of_models_you_may_not_read(
+    tmp_path: Path, manifest: dict[str, Any], asked: str, removed: str
+) -> None:
+    """The server removes them too: the question and the report say how many models (#1000).
+
+    Parameters
+    ----------
+    tmp_path
+        The CLI's state directory.
+    manifest
+        The current project version's manifest, as the server filtered it.
+    asked
+        What the question says.
+    removed
+        What stderr says after the undeploy.
+    """
+    api = FakeApi()
+    api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
+    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
+        json=_version_with(manifest),
+    )
+    refused = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev")
+    assert refused.exit_code == 2
+    assert asked in " ".join(_plain(refused.output).split())
+    done = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev", "--yes")
+    assert done.exit_code == 0, done.output
+    assert removed in " ".join(_plain(done.stderr).split())
+
+
 def test_undeploy_names_no_pointers_when_the_version_cannot_be_read_but_still_sends_it(
     tmp_path: Path,
 ) -> None:
