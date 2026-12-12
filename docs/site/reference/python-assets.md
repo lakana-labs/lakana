@@ -439,10 +439,16 @@ run that fails, at any batch, writes nothing.
 - **Writes:** `write="replace"` (the default) or `write="append"` (with its `watermark`). A merge
   and a history write need every row at once.
 - **Columns:** every batch has the columns of the first, in the same order and with the same
-  types. A column whose values are all missing in one batch (Polars gives it the type `Null`)
-  takes the first batch's type.
+  types. A column whose values are all missing in a later batch (Polars gives it the type `Null`)
+  takes the first batch's type. The first batch sets the types, so there such a column is
+  refused: give it a type, for example `pl.lit(None, dtype=pl.String)`. A column the first batch
+  declares not null (a `pyarrow` schema with `nullable=False`) may not have nulls in a later
+  batch.
 - **No batch at all:** an append to a table that exists writes nothing and succeeds, as an empty
-  result does; otherwise the run fails, because the table's columns are not known.
+  result does; otherwise the run fails, because the table's columns are not known. A batch
+  without columns (`pl.DataFrame()`) counts as none on an append, and is refused on a replace.
+- **A stop** (a cancel, or the task's timeout) withdraws the upload at once: the batches sent so
+  far are deleted, and nothing is committed.
 - **The total** is bounded by `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS` rows, and each batch by
   `LAKANA_APPEND__MAX_BYTES` (a larger batch is sent in several parts).
 - `evolve_schema=True` works as for a returned DataFrame.
@@ -469,7 +475,10 @@ lambda or class does not count.
 
 | What happened | Phase | The message |
 |---|---|---|
-| A batch has other columns or types than the first | `validate` | ``batch 1 has other columns than batch 0: column `id` is string, not long. Yield the same columns, in the same order and with the same types, from every batch`` |
+| A batch has other columns or types than the first | `validate` | ``batch 1 has other columns than batch 0: column `id` is string, not long. Yield the same columns, in the same order and with the same types, from every batch`` (or ``… column `id` has null values where it is declared not null. …``) |
+| The first batch has a column whose values are all missing | `validate` | ``column `note` of batch 0 holds only nulls, so its type is not known; give it a type, for example pl.lit(None, dtype=pl.String) or pl.Series(values, dtype=pl.Int64)`` |
+| A batch without columns, for a replace | `validate` | ``batch 0 has no columns; yield a DataFrame with the table's columns (it may have no rows)`` |
+| Only batches without columns, for an append to a table that does not exist yet | `validate` | ``the asset yielded no columns, so there is nothing to create gold.scores from; its source had no data yet (check the pattern or the query); the first run must find data`` |
 | The function yielded nothing, for a replace | `validate` | ``the asset yielded no batches, so the columns of gold.scores are not known; yield at least one DataFrame (it may have no rows)`` |
 | The function raised at a batch | `function` | its own exception; nothing is written |
 
@@ -759,7 +768,7 @@ no bytes read.
 | The worker stops for using too much memory (cause `out_of_memory` on the query run) | The message names the limit and the setting to raise. On Linux a running Python task is always ended first and retried (the row above), so this row reaches only a SQL task and a Python task still building its environment. Such a task is **not retried** when the worker was running only this task (and its own query runs): it would need the same memory again. A SQL task whose write had already been committed is `succeeded` instead (the row above; a task whose table has [checks](../how-to/check-your-data.md) is taken again and only checks). On macOS every task is handled this way. When an unrelated query was running on the worker too, the blame is uncertain and the task is retried while it has attempts left. |
 | A Python asset raises `MemoryError` | Fails with `MemoryError. The task ran out of memory: use less data …, or run it on a machine or in a container with more memory.` Not retried. The machine or container itself had no memory left: narrow the inputs with an upstream SQL asset, work in smaller pieces, or give the worker's machine or container more memory. |
 | A Python asset's function raises `TypeError` | Fails with `TypeError: <the exception's text>` and a second line: `This error is almost always a mistake in the asset's code, so it is not retried. Fix the function, deploy, and run again.` Not retried: a wrong type is almost always a mistake in the code, and every attempt repeats it. If the cause can be transient (a library raising `TypeError` on a value an HTTP call did not return this time, for example), catch it in the function and raise another exception type, such as `RuntimeError`, which is retried. This holds for a `TypeError` (or a subclass) raised out of the function itself, not for one raised while the file is imported. Any other exception of the function (`ValueError`, `KeyError`, `NameError`, a failed network call, ...) is retried until `retries` runs out, because it can depend on the data or on the moment. |
-| A return value that cannot become a table | Fails and is not retried: `the asset returned a polars LazyFrame; call .collect() …`, `… a pandas DataFrame; return pl.from_pandas(df)`, ``… a pyarrow RecordBatchReader; read it with `.read_all()` and return the table``, `… a DataFrame without columns` (`… a table without columns` for a `pyarrow.Table`), or `column 'x' has type …, which cannot be stored in a table`. A column of type `Int128` or `UInt128` is refused by name, with the way out: `cast it to Int64 (pl.col('x').cast(pl.Int64)), or to a decimal such as pl.Decimal(38, 0) if the values do not fit into 64 bits` (Polars 2 gives `Int128` when you add a signed and an unsigned integer column). An `Extension` column (an Arrow extension type Polars does not know) is refused with `take its stored values with pl.col('x').ext.storage() and cast them to a type a table stores`. A table stores no list, struct or map either: such a column is refused as `Column 'x' has an unsupported Arrow type: …`. |
+| A return value that cannot become a table | Fails and is not retried: `the asset returned a polars LazyFrame; call .collect() …`, `… a pandas DataFrame; return pl.from_pandas(df)`, ``… a pyarrow RecordBatchReader; read it with `.read_all()` and return the table``, `… a DataFrame without columns` (`… a table without columns` for a `pyarrow.Table`), or `column 'x' has type …, which cannot be stored in a table`. A column of type `Int128` or `UInt128` is refused by name, with the way out: `cast it to Int64 (pl.col('x').cast(pl.Int64)), or to a decimal such as pl.Decimal(38, 0) if the values do not fit into 64 bits` (Polars 2 gives `Int128` when you add a signed and an unsigned integer column). An `Extension` column (an Arrow extension type Polars does not know) is refused with `take its stored values with pl.col('x').ext.storage() and cast them to a type a table stores`. A table stores no list, struct or map either: such a column is refused as `Column 'x' has an unsupported Arrow type: …`. A column whose values are all missing (Polars gives it the type `Null`) is refused with ``column `x` of what the asset returned holds only nulls, so its type is not known; give it a type, …``. |
 | The output schema changed | Without `evolve_schema=True`: fails and is not retried, `the asset's output no longer matches the schema of <table> …`, with the remedy (see [When the output changes shape](#when-the-output-changes-shape)). |
 | An append or merge's first run returns no columns | ``the asset returned no columns, so there is nothing to create <table> from; …``. Not retried. Run it again once its source has data. |
 | The watermark column is missing or has another type | ``watermark column `ts` is not a column of what the asset returned; return it, or change the asset's watermark=`` or ``watermark column `name` is a string; it must be one of int, long, decimal, date, timestamp, timestamptz``. Not retried. |

@@ -5865,9 +5865,8 @@ def test_a_null_column_in_a_later_batch_takes_the_first_type(world: _World) -> N
         ("obs.with_columns(id=pl.col('id').cast(pl.String))", "column `id` is string, not long"),
         ("obs.with_columns(more=pl.lit(1))", "its columns are `id`, `more`, not `id`"),
         ("obs.select(other=pl.col('id'))", "its columns are `other`, not `id`"),
-        ("pl.DataFrame()", "its columns are none, not `id`"),
     ],
-    ids=["type", "added", "renamed", "none"],
+    ids=["type", "added", "renamed"],
 )
 def test_a_batch_with_another_type_is_refused_in_words(
     world: _World, second: str, difference: str
@@ -5918,7 +5917,7 @@ def test_a_missing_value_where_batch_0_allows_none_is_refused(world: _World) -> 
     record = world.record()
     assert record["phase"] == "validate"
     assert record["message"] == runner.BATCH_SCHEMA_CHANGED.format(
-        number=1, difference="Casting field 'n' with null values to non-nullable"
+        number=1, difference="column `n` has null values where it is declared not null"
     )
 
 
@@ -7434,7 +7433,8 @@ def test_a_later_pointers_value_that_does_not_fit_fails_in_words(world: _World) 
     assert record["phase"] == "validate"
     assert record["message"].startswith(
         "the rows scored with pointer `challenger` do not have the columns of those scored with "
-        "pointer `champion`: Casting field 'n' with null values to non-nullable"
+        "pointer `champion`: column `n` has null values where it is declared not null; return "
+        "the same columns for every pointer"
     )
     assert world.client.tables.calls == []
 
@@ -7986,3 +7986,140 @@ def test_a_clash_in_a_batched_outcome_set_is_refused_for_good(world: _World) -> 
         "(names are compared ignoring case); choose another `name=`, or rename the spine's column"
     )
     assert world.client.tables.calls == []
+
+
+def test_a_column_without_values_in_batch_0_is_refused_with_its_remedy(world: _World) -> None:
+    """#945: batch 0 sets the types; a later batch takes batch 0's type of such a column."""
+    _write_asset(world, "yield obs.with_columns(note=pl.lit(None))")
+    assert world.run(**_v6(batched={})) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("validate", False)
+    assert record["message"] == runner.NULL_COLUMN.format(column="note", where="batch 0")
+    assert runner.NULL_COLUMN == (
+        "column `{column}` of {where} holds only nulls, so its type is not known; give it a "
+        "type, for example pl.lit(None, dtype=pl.String) or pl.Series(values, dtype=pl.Int64)"
+    )
+
+
+def test_a_returned_column_without_values_is_refused_with_its_remedy(world: _World) -> None:
+    _write_asset(world, "return obs.with_columns(note=pl.lit(None))")
+    assert world.run() == 1
+    assert world.record()["message"] == runner.NULL_COLUMN.format(
+        column="note", where="what the asset returned"
+    )
+
+
+def test_a_later_shadow_batch_without_values_takes_batch_0s_type(world: _World) -> None:
+    """#945: the scored path holds to the same rule as a plain yielding asset."""
+    body = (
+        "if model.pointer == 'challenger':\n"
+        "    yield rows.select('customer_id').with_columns(note=pl.lit(None))\n"
+        "    return\n"
+        "yield rows.select('customer_id').with_columns(note=pl.lit('a'))"
+    )
+    overrides = _shadow_world(world, body, yields=True)
+    assert world.run(**overrides) == 0, world.record()
+    (upload,) = world.client.tables.uploads
+    assert [part.column("note").to_pylist() for part in upload.parts] == [
+        ["a", "a"],
+        [None, None],
+    ]
+
+
+def test_a_first_batch_without_columns_on_an_append_with_nothing_new_writes_nothing(
+    world: _World,
+) -> None:
+    """#945: as a returned DataFrame without columns does."""
+    _write_asset(world, "yield pl.DataFrame()")
+    assert world.run(**{**_v6("append", batched={}), "table_exists": True}) == 0, world.record()
+    assert world.record() == {"status": "succeeded", "snapshot_id": None, "rows": 0}
+
+
+def test_batches_without_columns_cannot_create_an_appended_table(world: _World) -> None:
+    _write_asset(world, "yield pl.DataFrame()")
+    fields = {**_v6("append", batched={}), "table_exists": False, "expected_snapshot_id": "none"}
+    assert world.run(**fields) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("validate", False)
+    assert record["message"] == runner.NOTHING_YIELDED.format(table="gold.scores")
+    assert runner.NOTHING_YIELDED == (
+        "the asset yielded no columns, so there is nothing to create {table} from; its source "
+        "had no data yet (check the pattern or the query); the first run must find data"
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "batch"), [("yield pl.DataFrame()", 0), ("yield obs\nyield pl.DataFrame()", 1)]
+)
+def test_a_batch_without_columns_on_a_replace_says_it_was_yielded(
+    world: _World, body: str, batch: int
+) -> None:
+    _write_asset(world, body)
+    assert world.run(**_v6(batched={})) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("validate", False)
+    assert record["message"] == runner.BATCH_NO_COLUMNS.format(number=batch)
+    assert runner.BATCH_NO_COLUMNS == (
+        "batch {number} has no columns; yield a DataFrame with the table's columns (it may have "
+        "no rows)"
+    )
+
+
+_NOT_NULL = pa.schema([pa.field("id", pa.int64(), nullable=False)])
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        pa.table({"id": pa.array([None, 1], pa.int64())}),
+        pa.table({"id": pa.array([None], pa.null())}),
+    ],
+    ids=["typed", "without a type"],
+)
+def test_a_later_batch_with_nulls_in_a_column_batch_0_declared_not_null_is_refused(
+    later: pa.Table,
+) -> None:
+    """#945: in words, and also when a column without a type takes batch 0's."""
+    with pytest.raises(InvalidResult) as refused:
+        runner._batch_to_arrow(later, _NOT_NULL, 1)
+    assert str(refused.value) == runner.BATCH_SCHEMA_CHANGED.format(
+        number=1,
+        difference="column `id` has null values where it is declared not null",
+    )
+
+
+def test_a_later_batch_without_rows_may_leave_a_not_null_column_without_a_type() -> None:
+    empty = pa.table({"id": pa.array([], pa.null())})
+    assert runner._batch_to_arrow(empty, _NOT_NULL, 1).schema.equals(_NOT_NULL)
+
+
+def test_a_stop_aborts_the_upload(world: _World) -> None:
+    """#945: the worker's SIGTERM (a cancel or a timeout) withdraws the staged parts at once."""
+    _write_asset(
+        world,
+        "import os, signal\nyield obs\nos.kill(os.getpid(), signal.SIGTERM)\nyield obs",
+    )
+    before = signal.getsignal(signal.SIGTERM)
+    try:
+        runner.stop_on_sigterm()
+        assert world.run(**_v6(batched={})) == 1
+        assert signal.getsignal(signal.SIGTERM) == signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    (upload,) = world.client.tables.uploads
+    assert (len(upload.parts), upload.committed, upload.aborted) == (1, 0, 1)
+    assert world.record()["message"] == runner.STOPPED
+
+
+def test_run_cli_stops_on_sigterm(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    handlers: list[object] = []
+    monkeypatch.setattr(runner.os, "_exit", lambda code: None)
+    monkeypatch.setattr(
+        runner, "main", lambda: handlers.append(signal.getsignal(signal.SIGTERM)) or 0
+    )
+    before = signal.getsignal(signal.SIGTERM)
+    try:
+        runner.run_cli()
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    assert handlers == [runner._stopped]
