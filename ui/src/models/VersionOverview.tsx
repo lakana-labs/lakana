@@ -13,7 +13,7 @@ import { VersionFiles } from "../catalog/artifact/VersionFiles";
 import { Unknown, When } from "../catalog/cells";
 import { VisibleText } from "../shell/VisibleText";
 import { Commit, Person, RunLink } from "./frame";
-import { DriftState, formatWord, PointerPill } from "./words";
+import { DriftState, FormatWord, PointerPill } from "./words";
 import "./versionStrings";
 
 /** Properties of the Overview's panels. */
@@ -78,7 +78,9 @@ function Facts({ modelRef: ref, version }: PanelProps): JSX.Element {
     <section className="flat-panel" aria-label={t("models.version.facts")}>
       <dl className="fact-list">
         <dt>{t("models.version.format")}</dt>
-        <dd>{formatWord(t, version.format)}</dd>
+        <dd>
+          <FormatWord format={version.format} />
+        </dd>
         <dt>{t("models.version.library")}</dt>
         <dd>
           {library === null ? (

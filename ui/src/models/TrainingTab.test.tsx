@@ -146,6 +146,15 @@ describe("a version's training data", () => {
     },
   );
 
+  it("names the profile's state and its time apart", async () => {
+    renderTraining();
+
+    const profile = await screen.findByRole("region", { name: "Profile" });
+    await within(profile).findByText(/rows profiled/);
+    expect(within(profile).getAllByText("Profiled")).toHaveLength(1);
+    expect(within(profile).getByText("Profiled at")).toBeInTheDocument();
+  });
+
   it("says when the profile could not be read, and keeps the record", async () => {
     renderTraining({
       [`GET ${MODEL_API}/versions/7/profile`]: { status: 500, body: { detail: "Down." } },

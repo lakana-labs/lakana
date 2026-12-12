@@ -15,7 +15,7 @@ import { ViewList } from "../catalog/views/ViewList";
 import { markedText } from "../shell/VisibleText";
 import { HeadRow, Person } from "./frame";
 import { versionPath } from "./paths";
-import { DriftState, formatWord, PointerPill, RunsCodePill } from "./words";
+import { DriftState, FormatWord, PointerPill, RunsCodePill } from "./words";
 import "./modelStrings";
 
 /** How many metrics the list shows as columns. */
@@ -73,7 +73,7 @@ function VersionRow({ modelRef: ref, version, metrics }: VersionRowProps): JSX.E
       </td>
       <td>
         <span className="models-format">
-          {formatWord(t, version.format)}
+          <FormatWord format={version.format} />
           {version.runs_code && <RunsCodePill />}
         </span>
       </td>

@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import i18next from "i18next";
 import { describe, expect, it } from "vitest";
 
-import { DriftState, formatWord, PointerPill, RunsCodePill, shareText } from "./words";
+import { DriftState, FormatWord, PointerPill, RunsCodePill, shareText } from "./words";
 
 const t = i18next.t.bind(i18next);
 
@@ -31,9 +31,22 @@ describe("the Models area's words", () => {
     expect(other?.querySelector(".status-glyph-other")).not.toBeNull();
   });
 
-  it("words a format it knows and shows another as sent", () => {
-    expect(formatWord(t, "lightgbm")).toBe("LightGBM");
-    expect(formatWord(t, "onnx")).toBe("onnx");
+  it("words a format it knows and shows another as sent, with the glyph of an unknown state", () => {
+    const { container } = render(
+      <>
+        <span data-testid="known">
+          <FormatWord format="lightgbm" />
+        </span>
+        <span data-testid="other">
+          <FormatWord format="onnx" />
+        </span>
+      </>,
+    );
+
+    expect(screen.getByTestId("known")).toHaveTextContent("LightGBM");
+    expect(screen.getByTestId("known").querySelector(".status-label")).toBeNull();
+    expect(screen.getByTestId("other")).toHaveTextContent("onnx");
+    expect(container.querySelector("[data-testid=other] .status-glyph-other")).not.toBeNull();
   });
 
   it("warns of a version that runs code when loaded", () => {
