@@ -4269,6 +4269,9 @@ def _scored_batches(
         try:
             for value in produced:
                 yield call, value
+                # Sent by now: a batch may share the scoring set's buffers, which must go
+                # before the next call's read.
+                del value
         finally:
             if inspect.isgenerator(produced):
                 produced.close()
@@ -4487,6 +4490,9 @@ def _upload_batches(
         first_call: _Call | None = None
         rows = number = 0
         while True:
+            # The batch sent last may share a call's scoring set's buffers: let go of it before
+            # `next` reads the next call's (`_scored_batches`).
+            value = converted = arrow = None
             with _UserCode(values):
                 value = next(batches, _NO_BATCH)
             if value is _NO_BATCH:
