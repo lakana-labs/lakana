@@ -20,22 +20,47 @@ describe("the scoring runs of a version", () => {
       aDriftResult(),
     ];
 
+    // A run and table each make a row: the newest run wrote a table the reader may read and one
+    // they may not (null); the earlier run's unnamed table is a row of its own too.
     expect(scoredBy(results)).toEqual([
+      {
+        runId: NEWEST_RUN,
+        table: null,
+        pointer: "champion",
+        at: "2026-12-11T05:00:00Z",
+        fired: 1,
+      },
       {
         runId: NEWEST_RUN,
         table: "gold.churn_scores",
         pointer: "champion",
         at: "2026-12-11T05:00:00Z",
-        fired: 2,
+        fired: 1,
+      },
+      {
+        runId: EARLIER_RUN,
+        table: null,
+        pointer: null,
+        at: "2026-12-10T05:01:00Z",
+        fired: 0,
       },
       {
         runId: EARLIER_RUN,
         table: "gold.churn_scores",
         pointer: "champion",
-        at: "2026-12-10T05:01:00Z",
+        at: "2026-12-10T05:00:00Z",
         fired: 1,
       },
     ]);
+  });
+
+  it("dates a run by its newest result", () => {
+    const results = [
+      aDriftResult({ observed_at: "2026-12-11T05:00:00Z" }),
+      aDriftResult({ column: "plan", observed_at: "2026-12-11T05:02:00Z" }),
+    ];
+
+    expect(scoredBy(results)[0]?.at).toBe("2026-12-11T05:02:00Z");
   });
 
   it("counts a column that fired in several segments once", () => {
@@ -60,7 +85,7 @@ describe("the scoring runs of a version", () => {
     expect(runs).toHaveLength(20);
     expect(runs[0]?.runId).toBe("run-24");
     expect(runs.at(-1)?.runId).toBe("run-05");
-    expect(scoredBy(results, 3)).toHaveLength(3);
+    expect(scoredBy(results, false, 3)).toHaveLength(3);
   });
 
   it("keeps the results of a run whose id is withheld together", () => {
@@ -70,5 +95,18 @@ describe("the scoring runs of a version", () => {
     ];
 
     expect(scoredBy(results)).toEqual([expect.objectContaining({ runId: null, fired: 0 })]);
+  });
+
+  it("leaves out the run a cut page may hold only in part", () => {
+    // Results come newest first, so the last one's run may go on past the page.
+    const results = [
+      aDriftResult({ state: "fired" }),
+      aDriftResult({ run_id: EARLIER_RUN, observed_at: "2026-12-10T05:00:00Z" }),
+    ];
+
+    expect(scoredBy(results, true)).toEqual([
+      expect.objectContaining({ runId: NEWEST_RUN, fired: 1 }),
+    ]);
+    expect(scoredBy(results, false)).toHaveLength(2);
   });
 });

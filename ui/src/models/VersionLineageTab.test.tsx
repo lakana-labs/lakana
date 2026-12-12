@@ -171,11 +171,63 @@ describe("a version's lineage", () => {
     ).toBeInTheDocument();
     const feeds = screen.getByRole("region", { name: "Feeds" });
     expect(
-      await within(feeds).findByText("Showing the first 500 nodes each way."),
+      await within(feeds).findByText("Showing the first 500 nodes downstream."),
     ).toBeInTheDocument();
     const scored = await screen.findByRole("table", { name: "Scored by" });
     expect(within(scored).getAllByRole("row")).toHaveLength(2);
     expect(within(scored).queryByRole("link", { name: /^Run / })).toBeNull();
+  });
+
+  it("says only the newest runs are listed when more results exist than one read holds", async () => {
+    renderLineage({
+      [`GET ${MODEL_API}/drift`]: pageOf(
+        [
+          aDriftResult({ state: "fired" }),
+          aDriftResult({ run_id: EARLIER_RUN, observed_at: "2026-12-10T05:00:00Z" }),
+        ],
+        "c2",
+      ),
+    });
+
+    const scored = await screen.findByRole("table", { name: "Scored by" });
+    // The earlier run may go on past the read, so it is not counted short.
+    expect(within(scored).getAllByRole("row")).toHaveLength(2);
+    expect(within(scored).getByText("1 column needs a look")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Only the newest scoring runs are listed: the version's drift results of the last 30 days are more than one read holds.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says only that the list is cut when the one run read may go on past the read", async () => {
+    renderLineage({
+      [`GET ${MODEL_API}/drift`]: pageOf([aDriftResult({ state: "fired" })], "c2"),
+    });
+
+    expect(
+      await screen.findByText(
+        "Only the newest scoring runs are listed: the version's drift results of the last 30 days are more than one read holds.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Scored by" })).toBeNull();
+  });
+
+  it("lists a run that wrote two prediction tables once per table", async () => {
+    renderLineage({
+      [`GET ${MODEL_API}/drift`]: pageOf([
+        aDriftResult({ state: "fired" }),
+        aDriftResult({ column: "plan", table: null }),
+      ]),
+    });
+
+    const scored = await screen.findByRole("table", { name: "Scored by" });
+    const rows = within(scored).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("gold.churn_scores");
+    expect(rows[0]).toHaveTextContent("1 column needs a look");
+    expect(rows[1]).toHaveTextContent("No table you may read");
+    expect(rows[1]).toHaveTextContent("None needs a look");
   });
 
   it("says when the scoring runs or the lineage could not be read", async () => {

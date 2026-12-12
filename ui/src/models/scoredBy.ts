@@ -6,17 +6,17 @@
  */
 import type { ModelDriftOut } from "../api/models";
 
-/** One scoring run of a version, as its drift results tell it. */
+/** One scoring run of a version and the prediction table it wrote, as its drift results tell it. */
 export interface Scoring {
   /** The run; null when the server withholds its id. */
   readonly runId: string | null;
-  /** The prediction table the scoring asset writes; null when none the reader may read. */
+  /** The prediction table the scoring asset wrote; null when none the reader may read. */
   readonly table: string | null;
   /** The pointer the run scored the version through; null when none was recorded. */
   readonly pointer: string | null;
   /** When its newest result was judged. */
   readonly at: string;
-  /** How many of its features fired; a feature fired in several segments counts once. */
+  /** How many of its features fired for that table; one fired in several segments counts once. */
   readonly fired: number;
 }
 
@@ -30,31 +30,40 @@ interface Gathered {
 }
 
 /**
- * Groups a version's feature drift results into the scoring runs they came from, newest first.
- * A run's prediction table and pointer come from any of its results that names one.
+ * Groups a version's feature drift results into the scoring runs they came from, a row per run
+ * and prediction table (a run that wrote two tables has two), newest first. A row's pointer
+ * comes from any of its results that names one. The results come newest first, so when more
+ * results exist than were read, the run of the last one may be only partly read: it is left out
+ * rather than counted short.
  *
- * @param results - The version's drift results; prediction results are left out.
- * @param most - The most runs to keep; 20 by default.
- * @returns The runs.
+ * @param results - The version's drift results, newest first; prediction results are left out.
+ * @param cut - Whether more results exist than these.
+ * @param most - The most rows to keep; 20 by default.
+ * @returns The rows.
  */
-export function scoredBy(results: readonly ModelDriftOut[], most = 20): readonly Scoring[] {
-  const runs = new Map<string | null, Gathered>();
+export function scoredBy(
+  results: readonly ModelDriftOut[],
+  cut = false,
+  most = 20,
+): readonly Scoring[] {
+  const partial = cut ? results.at(-1)?.run_id : undefined;
+  const runs = new Map<string, Gathered>();
   for (const result of results) {
-    if (result.kind !== "feature") {
+    if (result.kind !== "feature" || (partial !== undefined && result.run_id === partial)) {
       continue;
     }
-    let run = runs.get(result.run_id);
+    const key = JSON.stringify([result.run_id, result.table]);
+    let run = runs.get(key);
     if (run === undefined) {
       run = {
         runId: result.run_id,
-        table: null,
+        table: result.table,
         pointer: null,
         at: result.observed_at,
         fired: new Set(),
       };
-      runs.set(result.run_id, run);
+      runs.set(key, run);
     }
-    run.table ??= result.table;
     run.pointer ??= result.pointer;
     if (Date.parse(result.observed_at) > Date.parse(run.at)) {
       run.at = result.observed_at;

@@ -171,7 +171,7 @@ function Feeds({ modelRef: ref }: { readonly modelRef: ModelRef }): JSX.Element 
     const reach = Math.max(0, ...down.nodes.map((node) => node.distance));
     body = (
       <>
-        {down.next_cursor !== null && <p className="second">{t("table.lineage.cut")}</p>}
+        {down.next_cursor !== null && <p className="second">{t(`${L}.feedsCut`)}</p>}
         <div
           className="lineage-region"
           role="region"
@@ -215,8 +215,12 @@ function ScoredBy({ modelRef: ref, version }: PartProps): JSX.Element {
     [ref, number],
   );
   const resource = useResource(load);
+  const cut = resource.data !== undefined && resource.data.nextCursor !== null;
   const runs = useMemo(
-    () => (resource.data === undefined ? undefined : scoredBy(resource.data.items)),
+    () =>
+      resource.data === undefined
+        ? undefined
+        : scoredBy(resource.data.items, resource.data.nextCursor !== null),
     [resource.data],
   );
   const heading = t(`${L}.scoredBy`);
@@ -226,7 +230,7 @@ function ScoredBy({ modelRef: ref, version }: PartProps): JSX.Element {
   } else if (runs === undefined) {
     body = <ListSkeleton />;
   } else if (runs.length === 0) {
-    body = <p className="second">{t(`${L}.notScored`)}</p>;
+    body = <p className="second">{t(cut ? `${L}.scoredCut` : `${L}.notScored`)}</p>;
   } else {
     body = (
       <>
@@ -245,7 +249,7 @@ function ScoredBy({ modelRef: ref, version }: PartProps): JSX.Element {
             </thead>
             <tbody>
               {runs.map((run) => (
-                <tr key={run.runId ?? ""}>
+                <tr key={JSON.stringify([run.runId, run.table])}>
                   <td>
                     <RunLink environment={ref.environment} runId={run.runId} />
                   </td>
@@ -276,6 +280,7 @@ function ScoredBy({ modelRef: ref, version }: PartProps): JSX.Element {
             </tbody>
           </table>
         </div>
+        {cut && <p className="second">{t(`${L}.scoredCut`)}</p>}
         <p className="second">{t(`${L}.scoredNote`)}</p>
       </>
     );

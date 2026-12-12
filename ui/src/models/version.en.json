@@ -57,7 +57,7 @@
       "failed": "Profiling failed",
       "none": "Trained before profiles were kept"
     },
-    "profiled": "Profiled",
+    "profiled": "Profiled at",
     "profileOf": "Profile of {{parameter}}",
     "rows": "Rows",
     "empty": "Empty",
@@ -83,6 +83,7 @@
     "feeds": "Feeds",
     "feedsRegion": "What {{name}} feeds",
     "feedsNothing": "No asset the project declares reads this model.",
+    "feedsCut": "Showing the first 500 nodes downstream.",
     "thisModel": "(this model)",
     "reach_one": "Showing {{count}} step downstream.",
     "reach_other": "Showing {{count}} steps downstream.",
@@ -96,7 +97,8 @@
     "noPointer": "None",
     "noneFired": "None needs a look",
     "notScored": "No scoring run judged this version's drift in the last 30 days. A scoring set with drift switched off leaves no trace here.",
-    "scoredNote": "Scoring runs of the last 30 days that judged drift; a scoring set with drift switched off is not listed."
+    "scoredNote": "Scoring runs of the last 30 days that judged drift; a scoring set with drift switched off is not listed.",
+    "scoredCut": "Only the newest scoring runs are listed: the version's drift results of the last 30 days are more than one read holds."
   },
   "drift": {
     "summary": "Drift",
