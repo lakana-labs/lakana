@@ -34,8 +34,9 @@ Each row has the name, the namespace, the current version, how many versions the
 the size of the live versions, `keep` (how many live versions the project that declares it keeps;
 empty keeps all) and `defined in` (the repository and file that declare it; empty for an artifact
 you uploaded that no deployed project declares). The list shows 100 artifacts at most; a last line
-`More results: ...` names the command for the next page. The examples on this page come from the
-[tutorial](../tutorials/train-a-model.md). Add `--namespace models` to see one namespace, and `--env NAME` for an environment
+`More results: ...` names the command for the next page. The examples on this page come from a project
+whose asset stores a scikit-learn model as an artifact, as in
+[Train a scikit-learn model and score with it](models-with-scikit-learn.md). Add `--namespace models` to see one namespace, and `--env NAME` for an environment
 other than your profile's default. An artifact you may not read is not listed. A namespace you may
 not see gives an empty list, not an error.
 
