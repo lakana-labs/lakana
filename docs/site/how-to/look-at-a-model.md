@@ -6,7 +6,9 @@ version needs a look for drift, how an A/B test splits the scoring, and how vers
 their metrics and on outcomes. You need read permission
 (`READ_TABLE`) on the model and permission to read its environment. The Models area only shows;
 training, pointers and tests change through the project's Git repository (see
-[Train a model and score with its features](train-and-score-a-model.md)).
+[Train a model and score with its features](train-and-score-a-model.md)). The tutorial
+[Compare, test and watch a model](../tutorials/compare-test-and-watch-a-model.md) builds a model
+with every page below filled in.
 
 A **model** is an artifact whose versions a training run stored with what they were trained on.
 The **pointers**, such as `champion` and `challenger`, name the version each scoring asset uses.
@@ -128,6 +130,6 @@ administrator for `READ_TABLE` on it.
 ## The same from the command line
 
 Each part of the area has a `lakana model` command: `lakana model list`, `lakana model show`,
-`lakana model version list` and `show`, `lakana model profile show`, `lakana model drift list`,
+`lakana model version list` and `show`, `lakana model compare`, `lakana model profile show`, `lakana model drift list`,
 `lakana model pointer list` and `history`, and `lakana model ab-test list`, `show`, `history` and
 `run list`. See [lakana model](../reference/cli/lakana-model.md).

@@ -1161,14 +1161,17 @@ else, and every score leads back to the model version and the data it was traine
 
 ## Stop the instance
 
-Go to the terminal where the instance runs and press Ctrl-C, or run `lakana server stop` from any
-terminal. Your tables and your model stay where they are, and `lakana server start --local` brings
-the instance back with them. Delete the folder `~/churn` when you no longer need it.
+If you go on with [the second part](compare-test-and-watch-a-model.md), leave the instance running
+and keep the folder `~/churn`. Otherwise go to the terminal where the instance runs and press
+Ctrl-C, or run `lakana server stop` from any terminal. Your tables and your model stay where they
+are, and `lakana server start --local` brings the instance back with them. Delete the folder
+`~/churn` when you no longer need it.
 
 ## Where next
 
-- [Train a model and score with its features](../how-to/train-and-score-a-model.md) adds a
-  challenger scored in shadow, drift and an A/B test to a churn model.
+- [Compare, test and watch a model](compare-test-and-watch-a-model.md), the tutorial's second
+  part, judges a challenger in shadow, catches a shift in the data with a drift alert, and runs an
+  A/B test on this project.
 - [Look at a model in the web interface](../how-to/look-at-a-model.md) shows the Models area.
 - [Build a training set](../how-to/build-a-training-set.md) and
   [Feature tables](../reference/features.md) say every rule of the point-in-time join.

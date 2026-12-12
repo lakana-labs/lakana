@@ -844,11 +844,14 @@ for the worker's first build. Run it locally the same way: build the wheel into 
 `~/.cache` (not `/tmp`, which is held in RAM), set the variable, and run the runner inside the
 memory scope. The runner's private `HOME` hides uv's cache and the Pythons uv downloaded; the
 example sets `UV_PYTHON` to the interpreter that runs it, and the worker builds with its own cache.
-The ML tutorial's example `predict-churn` (the page `tutorials/train-a-model.md`, and the
-tutorial's second part once it lands) is the machine-learning exit test: it builds feature tables
-from a gold fact and a history dimension, trains a model by hand, scores on a `* * * * *` schedule
-as a service account (polled for up to 150 s, as above), checks an analyst's refusals, and pauses
-the job, then waits 65 s to prove that a paused job starts nothing. Each check that proves an exit
+The ML tutorial's example `predict-churn` (the pages `tutorials/train-a-model.md` and
+`tutorials/compare-test-and-watch-a-model.md`) is the machine-learning exit test. Part 1 builds
+feature tables from a gold fact and a history dimension, trains a model by hand, scores on a
+`* * * * *` schedule as a service account (polled for up to 150 s, as above), checks an analyst's
+refusals, and pauses the job, then waits 65 s to prove that a paused job starts nothing. Part 2
+runs everything by hand from the paused job on: a challenger in shadow, compared and promoted; a
+shift injected into `silver.orders` and reverted; an A/B test with outcomes from bronze; and at the
+end it checks that the job still started no run. Each check that proves an exit
 criterion of the ML spec carries a comment `# exit criterion N: ...`;
 `test_the_ml_tutorial_checks_every_exit_criterion` in `scripts/tests/test_docs_examples.py` fails
 when one is missing or a number is not in `EXIT_CRITERIA` (shrink that set only when the

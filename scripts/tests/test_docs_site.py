@@ -582,7 +582,7 @@ LEVELS = ("Beginner", "Intermediate", "Advanced")
 LEARN_NOW = {
     "Beginner": ["../tutorials/getting-started.md"],
     "Intermediate": ["../tutorials/python-sample.md"],
-    "Advanced": ["../tutorials/train-a-model.md"],
+    "Advanced": ["../tutorials/train-a-model.md", "../tutorials/compare-test-and-watch-a-model.md"],
 }
 """Today's tutorials stand under their levels until the lessons that fold them in land."""
 
