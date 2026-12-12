@@ -672,7 +672,10 @@ that fails.
 period of the test: its name and share, the commit and the project version of the deploy, who
 ran it, and when and by whom a later deploy, rollback or undeploy closed it. Each change is one
 `MODEL_AB_TEST_CHANGED` audit event ([Audit events](#audit-events)). A test belongs to the
-repository that started it: an undeploy of that repository ends its tests. A change of a model
+repository that started it: an undeploy of that repository ends its tests. `lakana undeploy`
+says so in its question and after it, naming the tests of models you may read (``gold.churn_model
+retention_jan (challenger 10%)``) and counting the others ("the A/B tests of 2 models you may not
+read"); an asset that splits by an ended test scores without the split from its next run. A change of a model
 you may not read is left out of a deploy's answer, and so is, in a project version, the model's
 test (counted in `hidden_ab_test_models`).
 
