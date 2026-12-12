@@ -10,6 +10,7 @@ Pages:
 - [What leaves the machine](what-leaves-the-machine.md): the outbound connections Lakana makes.
 - [Artifacts: what they are and what they are not](artifacts.md): what a stored model is, who can read and write it, and what deleting removes.
 - [Python assets: what they are for and how far they are trusted](python-assets.md): why SQL first, and why one instance is one trust domain.
+- [Machine learning in Lakana](machine-learning.md): why features are tables, why the registry is the artifact store, why promotion promotes code, why safe formats by default, who sees what a model learned, and what is not there.
 - [When a table's columns change](when-columns-change.md): what `evolve_schema` does to a table, and what a removed column means for queries, views, downstream assets and old snapshots.
 - [Security overview](security.md): who may do what, where secrets live, what the audit log records and how a query is kept inside its limits.
 - [How Lakana looks and why](how-lakana-looks.md): the look of the web interface, its tokens, status glyphs and patterns, and what was weighed; for anyone who changes a screen.

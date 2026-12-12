@@ -142,6 +142,7 @@ nav:
       - explanation/what-leaves-the-machine.md
       - explanation/artifacts.md
       - explanation/python-assets.md
+      - explanation/machine-learning.md
       - explanation/when-columns-change.md
       - explanation/how-lakana-looks.md
   - Reference:

@@ -220,7 +220,12 @@ interface.
     later by `lakana.outcome_set` and the groups compared with intervals by
     `lakana.compare_groups`; and the Models area of the web interface, which shows the models,
     their versions, pointers, drift and A/B tests, and compares versions on their metrics and on
-    the outcome tables those two functions write.
+    the outcome tables those two functions write; `lakana model compare`, which does the same on
+    the command line; and a tutorial in two parts that walks the whole path, from features in gold
+    to an A/B test, and runs end to end as M8's exit test. Still to come before M8 is done: the
+    safe format for forecasting libraries (#978), run metadata on `ctx` (#979) and the open
+    follow-up fixes. See [Machine learning in Lakana](machine-learning.md) for why it is built
+    this way.
 8. **M12, stable contract.** The written stability promise for every public surface (#966), and
     every surface brought to it before v1.0.0. The first phase runs beside M8: the rules, reserved
     names, open value lists, the rule for a client and a server of different versions, and room
