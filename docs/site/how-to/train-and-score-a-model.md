@@ -582,7 +582,7 @@ Checks:
 Model pointers:
   gold.churn_model challenger: removed (was 3)
   gold.churn_model champion: 2 → 3
-warning: Input `model` shadows pointer `challenger` of `gold.churn_model`, which dev does not set; its runs score without it until it is set.
+warning: gold.churn_holdout_scores: input `model` shadows pointer `challenger` of `gold.churn_model`, which dev does not set; its runs score without it until it is set.
 Hint: run 'lakana run --env dev' to run what you just deployed.
 ```
 
