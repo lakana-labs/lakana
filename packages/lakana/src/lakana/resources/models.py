@@ -33,7 +33,14 @@ from lakana._models import (
 )
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse
-from lakana.resources._model_json import _maybe_number, _maybe_text, _number, _page, _text
+from lakana.resources._model_json import (
+    _maybe_number,
+    _maybe_text,
+    _maybe_time,
+    _number,
+    _page,
+    _text,
+)
 from lakana.resources.artifacts import (
     Artifacts,
     _object,
@@ -81,6 +88,8 @@ def model_from_json(data: object) -> ModelInfo:
             runs_code_versions=int(data["runs_code_versions"]),
             defined_by=defined_by_from_json(data.get("defined_by")),
             pointers={str(k): _number(v) for k, v in data.get("pointers", {}).items()},
+            trained_at=_maybe_time(data.get("trained_at")),
+            drift=drift_summary_from_json(data.get("drift"), "a model's drift"),
         )
     except (AssertionError, AttributeError, KeyError, TypeError, ValueError):
         raise InvalidResponse(_ODD.format(what="a model")) from None
@@ -673,6 +682,7 @@ class Models:
         environment: str,
         *,
         namespace: str | None = None,
+        q: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
     ) -> ModelPage:
@@ -686,17 +696,20 @@ class Models:
             The environment name.
         namespace
             Only this dot-joined namespace path; every namespace when `None`.
+        q
+            Only models whose dotted name (``gold.churn_model``) contains this text, in any
+            letter case (at most 255 characters); every model when `None`.
         limit
             Most models returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
-            A previous page's `next_cursor`. Send the same `namespace`.
+            A previous page's `next_cursor`. Send the same `namespace` and `q`.
 
         Returns
         -------
         ModelPage
-            The models, ordered by namespace and name, and the cursor of the next page (`None`
-            on the last). An artifact that is not a model, and a model you may not read, are not
-            listed.
+            The models, ordered by namespace and name, each with when it was last trained and
+            how it drifts, and the cursor of the next page (`None` on the last). An artifact
+            that is not a model, and a model you may not read, are not listed.
 
         Raises
         ------
@@ -705,20 +718,26 @@ class Models:
         lakana.errors.NotFound
             If the environment does not exist.
         lakana.errors.ValidationError
-            If `cursor` is not one the server issued.
+            If `q` is longer than 255 characters or holds a NUL character, or `cursor` is not
+            one the server issued.
         lakana.errors.InvalidResponse
             If the server's answer is not what a Lakana server sends.
         """
         response = self._transport.request(
             ROUTES["models.list"],
             path_params={"env": environment},
-            params=query_params(namespace=namespace, limit=limit, cursor=cursor),
+            params=query_params(namespace=namespace, q=q, limit=limit, cursor=cursor),
         )
         items, next_cursor = _page(response, "the list of models")
         return ModelPage(items=[model_from_json(item) for item in items], next_cursor=next_cursor)
 
     def iter(
-        self, environment: str, *, namespace: str | None = None, page_size: int = 100
+        self,
+        environment: str,
+        *,
+        namespace: str | None = None,
+        q: str | None = None,
+        page_size: int = 100,
     ) -> Iterator[ModelInfo]:
         """Yield every model you may read, in namespace and name order, fetching pages as needed.
 
@@ -728,6 +747,8 @@ class Models:
             The environment name.
         namespace
             Only this dot-joined namespace path; every namespace when `None`.
+        q
+            Only models whose dotted name contains this text, in any letter case.
         page_size
             Models per request (1 to 1,000).
 
@@ -738,7 +759,7 @@ class Models:
         """
         return every_page(
             lambda cursor: self.list(
-                environment, namespace=namespace, limit=page_size, cursor=cursor
+                environment, namespace=namespace, q=q, limit=page_size, cursor=cursor
             )
         )
 

@@ -16425,6 +16425,24 @@
             "description": "Only this dot-joined namespace path."
           },
           {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 255
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            },
+            "description": "Only models whose dotted name contains this text, in any letter case."
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -16453,7 +16471,7 @@
               ],
               "title": "Cursor"
             },
-            "description": "The `next_cursor` of the previous page; send the same `namespace`."
+            "description": "The `next_cursor` of the previous page; send the same `namespace` and `q`."
           },
           {
             "name": "authorization",
@@ -46194,6 +46212,18 @@
             ],
             "title": "Run Id",
             "description": "The scoring run; `null` for a task token."
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "The model version the run scored."
           }
         },
         "type": "object",
@@ -46359,6 +46389,30 @@
             "type": "object",
             "title": "Pointers",
             "description": "Each pointer that stands in this environment, by name, to the version it names (`{\"champion\": 3}`); empty when none does."
+          },
+          "trained_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trained At",
+            "description": "When its current version was stored; `null` while it has no live version."
+          },
+          "drift": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelDriftSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it drifts: of the versions its pointers name, the newest scoring run that most needs a look (with no pointer standing, the current version's), with the version it scored; `null` when none of them was scored."
           }
         },
         "type": "object",

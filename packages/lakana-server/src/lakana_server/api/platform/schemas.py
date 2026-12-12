@@ -7267,6 +7267,12 @@ class ModelOut(BaseModel):
     pointers
         Each pointer that stands in this environment, by name, to the version it names
         (`{"champion": 3}`); empty when none does.
+    trained_at
+        When its current version was stored; `null` while it has no live version.
+    drift
+        How it drifts: of the versions its pointers name, the newest scoring run that most
+        needs a look (with no pointer standing, the current version's), with the version it
+        scored; `null` when none of them was scored.
     """
 
     name: str
@@ -7278,6 +7284,8 @@ class ModelOut(BaseModel):
     runs_code_versions: int
     defined_by: DefinedByOut | None = None
     pointers: dict[str, int] = Field(default_factory=dict)
+    trained_at: datetime | None = None
+    drift: ModelDriftSummaryOut | None = None
 
 
 class ModelPage(BaseModel):
@@ -7436,12 +7444,15 @@ class ModelDriftSummaryOut(BaseModel):
         When its newest result was judged.
     run_id
         The scoring run; `null` for a task token.
+    version
+        The model version the run scored.
     """
 
     state: str = Field(json_schema_extra={"enum": list(DRIFT_RESULT_STATES)})
     fired: int
     checked_at: datetime
     run_id: str | None
+    version: int | None = None
 
 
 class ModelDriftOut(BaseModel):

@@ -40,6 +40,7 @@ from lakana_server.api.platform.artifacts import (
     parse_version,
     version_out,
 )
+from lakana_server.api.platform.catalog import _no_nul
 from lakana_server.api.platform.listing import TableCursorParam
 from lakana_server.api.platform.schemas import (
     AbTestArmSizeOut,
@@ -90,13 +91,15 @@ environment_router = APIRouter(
 )
 
 
-def model_out(info: ModelInfo) -> ModelOut:
+def model_out(info: ModelInfo, *, withhold_run: bool = False) -> ModelOut:
     """Map the service's view of a model to the response model.
 
     Parameters
     ----------
     info
         The model.
+    withhold_run
+        Leave out the id of the scoring run its drift summary names, for a task token.
 
     Returns
     -------
@@ -117,6 +120,8 @@ def model_out(info: ModelInfo) -> ModelOut:
             else DefinedByOut(repository=info.defined_by.repository, path=info.defined_by.path)
         ),
         pointers=dict(info.pointers),
+        trained_at=info.trained_at,
+        drift=_summary_out(info.drift, withhold=withhold_run),
     )
 
 
@@ -209,6 +214,7 @@ def _summary_out(summary: DriftSummary | None, *, withhold: bool) -> ModelDriftS
         fired=summary.fired,
         checked_at=summary.checked_at,
         run_id=None if withhold else str(summary.run_id),
+        version=summary.version,
     )
 
 
@@ -411,6 +417,7 @@ def commit_model(
 def list_models(
     env: str,
     namespace: str | None = Query(default=None, max_length=1024),
+    q: str | None = Query(default=None, max_length=255),
     limit: int = Query(default=100, ge=1, le=1000),
     cursor: TableCursorParam = None,
     principal: PrincipalRef = Depends(get_principal),
@@ -429,10 +436,12 @@ def list_models(
         Environment name.
     namespace
         Only this dot-joined namespace path.
+    q
+        Only models whose dotted name contains this text, in any letter case.
     limit
         Most models returned (1 to 1,000).
     cursor
-        The `next_cursor` of the previous page; send the same `namespace`.
+        The `next_cursor` of the previous page; send the same `namespace` and `q`.
     principal
         The authenticated caller.
     service
@@ -450,11 +459,17 @@ def list_models(
     lakana_core.errors.NotFoundError
         Mapped to 404, if the environment does not exist.
     lakana_core.errors.ValidationError
-        Mapped to 422, if the namespace path is malformed or the cursor is not valid.
+        Mapped to 422, if the namespace path is malformed, `q` holds a NUL character or the
+        cursor is not valid.
     """
+    _no_nul("q", q)
     parsed = None if namespace is None else NamespacePath.from_parts(namespace.split("."))
-    page = service.list_models(principal, env, parsed, limit=limit, cursor=cursor)
-    return ModelPage(items=[model_out(info) for info in page.items], next_cursor=page.next_cursor)
+    page = service.list_models(principal, env, parsed, q=q, limit=limit, cursor=cursor)
+    withhold = is_task_caller(principal)
+    return ModelPage(
+        items=[model_out(info, withhold_run=withhold) for info in page.items],
+        next_cursor=page.next_cursor,
+    )
 
 
 # jscpd:ignore-end
@@ -501,7 +516,8 @@ def get_model(
     lakana_core.errors.ValidationError
         Mapped to 422, if the name belongs to a table or a view.
     """
-    return model_out(service.get_model(principal, artifact_ref(env, path, name)))
+    info = service.get_model(principal, artifact_ref(env, path, name))
+    return model_out(info, withhold_run=is_task_caller(principal))
 
 
 @router.get("/{name}/versions", response_model=ModelVersionPage, responses=errors(403, 404))

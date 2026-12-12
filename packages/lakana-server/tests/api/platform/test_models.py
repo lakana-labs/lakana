@@ -362,6 +362,8 @@ def test_a_model_version_is_shown_with_its_record(trained: TestClient) -> None:
         "runs_code_versions": 1,
         "defined_by": None,
         "pointers": {},
+        "trained_at": body["created_at"],
+        "drift": None,
     }
     page = trained.get(f"{_ENV}/models", headers=AUTH_HEADER).json()
     assert ([m["name"] for m in page["items"]], page["next_cursor"]) == (["churn"], None)

@@ -116,6 +116,8 @@ Answer fields: `ModelOut`
 | `runs_code_versions` | whole number | yes | How many live versions run code when loaded (format ``pickle``). |
 | `defined_by` | `DefinedByOut` or null | no | The deployed project file that declares it; `None` when none does. |
 | `pointers` | mapping of text to whole number | no | Each pointer that stands in this environment, by name, to the version it names (`{"champion": 3}`); empty when none does. |
+| `trained_at` | text (date-time) or null | no | When its current version was stored; `null` while it has no live version. |
+| `drift` | `ModelDriftSummaryOut` or null | no | How it drifts: of the versions its pointers name, the newest scoring run that most needs a look (with no pointer standing, the current version's), with the version it scored; `null` when none of them was scored. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions`
 
@@ -554,8 +556,9 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `namespace` | query | no | text or null | Only this dot-joined namespace path. |
+| `q` | query | no | text or null | Only models whose dotted name contains this text, in any letter case. |
 | `limit` | query | no | whole number | Most models returned (1 to 1,000). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page; send the same `namespace`. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page; send the same `namespace` and `q`. |
 
 Answers:
 
