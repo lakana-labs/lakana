@@ -73,7 +73,7 @@ def _deleted(count: int) -> str:
 
 def _newest_live(
     client: lakana.Client, environment: str, name: str, chosen: list[int], wanted: int
-) -> tuple[list[int], int]:
+) -> tuple[list[int], int, int]:
     """Find the newest live versions not chosen yet.
 
     Parameters
@@ -92,20 +92,23 @@ def _newest_live(
     Returns
     -------
     tuple
-        At most `wanted` numbers, newest first, and how many deleted versions the walk passed;
-        when fewer than `wanted` were found, the walk saw every version, so that is all of
-        them.
+        At most `wanted` numbers, newest first; how many deleted versions the walk passed, a
+        chosen one included; and how many of those were chosen (a pointer that names a deleted
+        version). When fewer than `wanted` were found, the walk saw every version, so the
+        counts are of all of them.
     """
     found: list[int] = []
     deleted = 0
+    chosen_deleted = 0
     for version in client.models.versions.iter(environment, name, page_size=10):
         if len(found) == wanted:
             break
         if version.artifact.deleted_at is not None:
             deleted += 1
+            chosen_deleted += version.version in chosen
         elif version.version not in chosen:
             found.append(version.version)
-    return found, deleted
+    return found, deleted, chosen_deleted
 
 
 def _chosen_versions(
@@ -131,7 +134,7 @@ def _chosen_versions(
         ``champion`` and ``challenger`` name, in that order, and when they are fewer than two
         distinct versions, the newest live versions added beside them up to two, all in
         ascending order. Then the sentence for the reader when the default found only one
-        live version, or `None`.
+        version, or `None`: one live version, or none when a pointer names a deleted one.
 
     Raises
     ------
@@ -144,7 +147,9 @@ def _chosen_versions(
     chosen = list(dict.fromkeys(standing[p] for p in _DEFAULT_POINTERS if p in standing))
     if len(chosen) >= 2:
         return chosen, None
-    added, deleted = _newest_live(client, environment, name, chosen, 2 - len(chosen))
+    added, deleted, chosen_deleted = _newest_live(
+        client, environment, name, chosen, 2 - len(chosen)
+    )
     chosen = sorted(chosen + added)
     shown = _output.inline(name)
     if not chosen:
@@ -155,6 +160,9 @@ def _chosen_versions(
         )
         raise CliError(message, exit_code=6, kind="NotFound", code="no_model_version_yet")
     if len(chosen) == 1:
+        if chosen_deleted:
+            # The one version is a pointer's and was deleted: shown, and counted as deleted.
+            return chosen, _NO_LIVE_VERSION.format(name=shown, deleted=_deleted(deleted))
         if deleted:
             return chosen, _ONE_LIVE_VERSION.format(name=shown, deleted=_deleted(deleted))
         return chosen, _ONE_VERSION.format(name=shown)

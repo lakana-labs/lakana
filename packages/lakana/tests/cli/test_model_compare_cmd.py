@@ -484,6 +484,24 @@ def test_model_compare_without_a_live_version_says_they_were_deleted(tmp_path: P
     )
 
 
+def test_model_compare_does_not_call_a_deleted_pointer_version_live(tmp_path: Path) -> None:
+    gone = "2026-12-08T12:00:00Z"
+    api = _api(
+        pointers=[_pointer("champion", 2)],
+        versions=[
+            _version(2, {"auc": 0.8}, pointers=("champion",), deleted_at=gone),
+            _version(1, {"auc": 0.7}, deleted_at=gone),
+        ],
+    )
+    result = _compare(tmp_path, api, "gold.churn_model")
+    assert result.exit_code == 0, result.stderr
+    assert _flat(result.stdout).startswith("metric version 2 (champion, deleted) auc 0.8")
+    assert result.stderr == (
+        "gold.churn_model has no live version: 2 versions were deleted; run the asset that "
+        "trains it to store a new one.\n"
+    )
+
+
 _BUSY = {
     "detail": "The lineage graph is busy; try again in a minute.",
     "type": "GraphBusyError",

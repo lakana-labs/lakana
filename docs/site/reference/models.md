@@ -971,7 +971,9 @@ training run, with its own run, commit and metrics. Without version numbers it c
 versions `champion` and `challenger` name. When those are fewer than two distinct versions (one
 pointer stands, both name the same version, or neither stands), it adds the newest live versions
 beside them up to two, in ascending order; a model with one live version is shown alone, with a
-line that says so and how many versions were deleted. Name up to 10 versions to compare them in
+line that says so and how many versions were deleted. A pointer that names a deleted version
+shows it, marked `deleted`; when no live version stands beside it, the line says the model has no
+live version and counts that one among the deleted. Name up to 10 versions to compare them in
 the order given. Below the table it lists the
 comparison tables found downstream of the model, as above, each with the `lakana table preview`
 command that shows its rows:
