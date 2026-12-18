@@ -129,7 +129,7 @@ names exactly those columns.
 | `the asset has <count> training sets; say which columns the model uses with lakana.Model(model, features=[...])` | `validate` | Name the features. |
 | `param '<name>' is given twice; log each param once per run` | `validate` (or `function`, from `log_params`) | Give each param once. |
 | `lakana.log_metrics() and lakana.log_params() are available only while an asset declared with output="model" runs as a task` | `function` | Log only inside a model asset. |
-| A refusal of the server ([Who may store a version](#who-may-store-a-version)) | `upload` | As the refusal says. A refusal that another attempt may not meet (the columns of a read not found, storage not reachable) is retried; the others fail the run. |
+| A refusal of the server ([Who may store a version](#who-may-store-a-version), [Params and metrics in SQL](#params-and-metrics-in-sql)) | `upload` | As the refusal says. A refusal that another attempt may not meet (the columns of a read not found, storage not reachable) is retried; the others fail the run. |
 
 The upload phase follows the rules of an artifact's upload (the commit is retried while its answer
 is lost, and a refused upload is withdrawn).
@@ -1253,19 +1253,33 @@ role on the namespace or the environment gives.
 and `ModelVersion.tracked`): `true` once written and `false` while not. (`null` appears only for a
 version a development build stored before this was added; no release stores one.)
 
-The version is stored first; when the rows cannot be written (the run principal may not create
-or write a table, storage fails, any other error), the version is stored all the same and says
-`tracked: false`, and the server's log says why. The task harness then sends the same commit once
-more, which writes what is missing and nothing twice; if the version is still not tracked, the
-task fails at phase `upload`:
+Before the version is stored, the commit checks what the write will check: that the run principal
+may create each table (`CREATE_TABLE`, while it does not exist) or write it (`WRITE_TABLE`), and
+that a table under either name is the model's own. If not, nothing is stored and the task fails
+once at phase `upload`, not retried, with the refusal (403, code `model_tracking_not_granted`):
+``The run principal lacks CREATE_TABLE or WRITE_TABLE on `gold.churn_model__params`, where Lakana writes the params of the model `gold.churn_model`, so no version was stored. Give the run principal CREATE_TABLE and WRITE_TABLE on the model's namespace (a role on the namespace or the environment does), then run the asset again.``
+or, for a table under either name that the model did not create (422, code `model_tracking_not_own`):
+`<table> holds a table that the model <model> did not create; its params and metrics are not written there. Drop or rename that table, then run the asset again.`
+So give the run principal those rights (a role on the namespace or the environment) before the model's first
+run.
+
+The version is stored first, then the rows are written. When the write itself is refused (the
+environment was locked down, a grant revoked after the check, or the attempt superseded or
+cancelled), the version stays stored and untracked, and the commit answers 403 with code
+`model_tracking_refused`, so the task fails once, not retried:
+``Version <n> of the model `<model>` is stored, but its params and metrics were not written to their tables: <refusal> The version stays stored and untracked, and this attempt is not retried; delete the version by hand if you do not want it.``
+A repeated commit of an upload that already stored its version (the SDK resends it when an answer
+is lost) is not checked again before it: a write refused then answers the same way.
+When the write fails for another reason (storage fails, another writer won three times, any other
+error), the version is stored all the same and says `tracked: false`, and the server's log says
+why. The task harness then sends the same commit once more, which writes what is missing and
+nothing twice; if the version is still not tracked, the task fails at phase `upload`:
 `version <n> of <model> is stored, but the server could not write its params and metrics to the tables <model>__params and <model>__metrics, also when asked again; another attempt stores a new version. The server's log says why`.
-What stays: the failed attempt's version is live, and is the model's current version for a
-scoring asset until a later one is stored. The task is retried like any failure that another
-attempt may not meet again, and **each retry stores another version** (with its own record, and
-under `keep_versions` pushing older ones out). When the cause repeats, such as a run principal
-without `CREATE_TABLE` and `WRITE_TABLE` on the model's namespace, every attempt ends the same
-way: give the run principal those rights (a role on the namespace or the environment) before the
-model's first run, and delete the untracked versions by hand if you do not want them.
+What stays in either case: the failed attempt's version is live, and is the model's current
+version for a scoring asset until a later one is stored. The last kind of failure is retried like
+any failure that another attempt may not meet again, and each retry stores another version (with
+its own record, and under `keep_versions` pushing older ones out); delete the untracked versions
+by hand if you do not want them.
 
 ## What a reader sees
 
@@ -1319,6 +1333,9 @@ json` error shows it too, and the SDK's exceptions have it as `code`. The model'
 | Code | Status | When |
 |---|---|---|
 | `model_commit_task_only` | 403 | The model commit was sent by anyone but the run of the asset that trains the model. |
+| `model_tracking_not_granted` | 403 | The run principal may not create or write the model's [params and metrics tables](#params-and-metrics-in-sql); no version is stored. |
+| `model_tracking_not_own` | 422 | A table under the name of the model's params or metrics is not the model's; no version is stored. |
+| `model_tracking_refused` | 403 | The write of the version's params and metrics was refused after the version was stored: the version stays stored and untracked. |
 | `is_a_model` | 409 | An artifact upload or commit to a model's name, by someone who may read it. Someone who may not gets `conflict`, so the answer does not say that the name is a model. |
 | `model_needs_record` | 422 | A model task used the plain artifact commit. |
 | `not_a_model` | 404 | The name is an artifact that is not a model. |
