@@ -10,6 +10,7 @@
 import type { Page, Route } from "@playwright/test";
 
 import type { SearchHitOut, SearchKind, SearchKindOut } from "../src/api/search";
+import { stubNow } from "./clock";
 
 /** The kinds in the order of every screen. */
 const KINDS: readonly SearchKind[] = ["table", "column", "run", "principal", "term"];
@@ -111,7 +112,7 @@ const COLUMN_HITS: readonly SearchHitOut[] = [
  */
 function prodKinds(perKind: number): { kinds: SearchKindOut[] } {
   // A little over two hours, since the page reads the time a moment before the stub does.
-  const twoHoursAgo = new Date(Date.now() - 125 * 60_000).toISOString();
+  const twoHoursAgo = new Date(stubNow() - 125 * 60_000).toISOString();
   const found: Record<SearchKind, Partial<SearchKindOut>> = {
     table: {
       count: 2,
