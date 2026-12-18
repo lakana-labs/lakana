@@ -22,7 +22,7 @@ jobs:
       released: ${{ steps.release.outputs.release_created }}
       tag: ${{ steps.release.outputs.tag_name }}
     steps:
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7  # v5
+      - uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759  # v5
         id: release
         with:
           config-file: release-please-config.json
@@ -48,7 +48,7 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.release-please.outputs.tag }}
       # No npm cache: nothing a cache could hold reaches a release.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version-file: ui/.nvmrc
       - name: Install the interface's dependencies
@@ -84,7 +84,7 @@ jobs:
         with:
           name: ui-dist
           path: packages/lakana-server/src/lakana_server/ui_dist
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       - name: Build all packages
         run: uv build --all-packages -o dist
       # The image installs this wheel (Dockerfile), so it carries the same three files.
@@ -126,7 +126,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ needs.release-please.outputs.tag }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version-file: ui/.nvmrc
       - name: Install the interface's dependencies
@@ -273,7 +273,7 @@ jobs:
         with: {ref: "${{ needs.release-please.outputs.tag }}"}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with: {name: dist, path: dist}
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       - name: Generate the pinned requirements file (with hashes) for the image build
         # The shared `dist` artifact only has wheels/sdists; the Dockerfile
         # also needs dist/requirements.txt. Generated here rather than added
@@ -310,7 +310,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with: {ref: "${{ needs.release-please.outputs.tag }}"}
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       - name: Generate the check environment's pinned requirements (with hashes) for the image build
         run: uv export --frozen --only-group check --no-emit-workspace -o dist/check-requirements.txt
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4
@@ -438,7 +438,7 @@ jobs:
         with: {ref: "${{ needs.release-please.outputs.tag }}", fetch-depth: 0}
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
         with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       - id: version
         run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
         env: {TAG: "${{ needs.release-please.outputs.tag }}"}
@@ -549,7 +549,7 @@ jobs:
           fetch-depth: 0          # hatch-vcs needs tags to compute a version
           persist-credentials: false
           ref: ${{ needs.release-please.outputs.tag }}
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       - run: uv sync --locked --all-packages --group docs
       - run: uv run python scripts/docs_blocks.py
       - name: Build the site
