@@ -1611,8 +1611,10 @@ regression.
   delete them by hand. The project `baselines` (`baselines.visual.ts`, in every run) fails on
   any picture under `screenshots/` that no shot of a project takes, naming it.
 - **Stable pictures.** Every screen is shown at one fixed moment (`NOW`: `page.clock.setFixedTime`
-  in the browser, and a fixed `Date` in the test process, whose connection stubs write their
-  times relative to now), in UTC, with reduced motion (the theme fade and the running pulse
+  in the browser, and `fixStubNow` of `e2e/clock.ts` for the stubs, which write their times
+  relative to `stubNow()`; never replace the test process's own `Date`, which Playwright's clock
+  reads too: a fixed moment more than 24.9 days back then stopped every timer and animation
+  frame in the page), in UTC, with reduced motion (the theme fade and the running pulse
   stop), animations disabled and the caret hidden. A shot waits for its data (`ready`), runs
   its `act` (a dialog, a menu, a typed query, each waiting for what it opens), then waits until
   no request of the page has been open for 500 ms, counting every request since the page
