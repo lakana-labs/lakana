@@ -3,10 +3,10 @@ members = ["packages/*"]
 
 [dependency-groups]
 dev = [
-    "hypothesis>=6.170.27",
+    "hypothesis>=6.174.1",
     "polars>=2.2.0",
     "import-linter>=2.17",
-    "pip-licenses>=5",
+    "pip-licenses>=6.0.2",
     "pytest>=9.2.0",
     "pytest-cov>=6",
     "testcontainers[postgres,minio]>=4.15.0",
@@ -16,9 +16,9 @@ dev = [
     "pg8000>=1.31.7",
     "ruff==0.17.6",
     "ty==1.0.0",
-    "uvicorn>=0.55.0",
+    "uvicorn>=0.57.0",
     "httpx>=0.29.0",
-    "mutmut==3.9.0",
+    "mutmut==3.10.0",
     # Already an implicit PEP 517 build dependency of every package
     # (`[build-system].requires`); declared explicitly too so
     # `packages/lakana/hatch_build.py`'s metadata hook is importable from a
@@ -26,17 +26,17 @@ dev = [
     "hatchling>=1.33.0",
     # Test-only here: parses the generated compose.yaml in test_deploy_init.py.
     # lakana-core declares its own runtime dependency on it. MIT.
-    "pyyaml>=6.0.4",
-    "pytest-xdist>=3.8.0",
+    "pyyaml>=6.0.5",
+    "pytest-xdist>=3.9.0",
     # Test-only here: `packages/lakana/tests/sdk_tls_fixture.py` makes certificate authorities with it
     # (the package itself needs none). Apache-2.0 OR BSD-3-Clause.
     "cryptography>=51.0.0",
     # Test-only: polars' `write_excel` makes the spreadsheets of the files helper's tests.
     # BSD-2-Clause.
-    "xlsxwriter>=3.3.5",
+    "xlsxwriter>=3.3.6",
     # Test-only here: the spreadsheet reader `lakana[assets]` brings to a task; the tests of
     # `lakana.ingest.files` run without that extra installed. MIT.
-    "fastexcel>=0.21",
+    "fastexcel>=0.22.0",
     # Test-only here: the object-store client `lakana[assets]` brings to a task; the tests of
     # `lakana.ingest.files` run without that extra installed. MIT.
     "obstore>=0.12.1,<0.13",
@@ -68,7 +68,7 @@ fuzz = [
 ]
 # The documentation site (docs/site), built in CI.
 docs = [
-    "zensical>=0.1.4",
+    "zensical>=0.1.6",
 ]
 
 [tool.ruff]
