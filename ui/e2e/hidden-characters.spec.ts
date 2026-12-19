@@ -105,6 +105,7 @@ const LITERAL_CODES: Record<string, string> = {
   CheckResultOut: "outcome",
   CiTrustRuleCreate: "kinds",
   CiTrustRuleOut: "kinds",
+  ColumnProfileOut: "kind",
   ConfigurationSettingOut: "source",
   ConnectionCreateIn: "kind",
   ConnectionEnvironmentOut: "actions",
@@ -564,6 +565,11 @@ walk(
     await page.getByRole("link", { name: /^gold\.sales\.fact_sales\/unique_sale_id/ }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await expectMarked(page, "the check history dialog", ["The table could not be read."]);
+    await page.keyboard.press("Escape");
+    await page.getByRole("link", { name: /^Show profile of amount/ }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.getByRole("dialog").getByRole("table", { name: "Deciles" })).toHaveCount(2);
+    await expectMarked(page, "the column profile dialog", ["amount"]);
     await page.keyboard.press("Escape");
     await expectMarked(page, "the signal history", ["customer_email"]);
     expectOnlyStubbed(paths, STUBBED);

@@ -105,6 +105,25 @@ describe("table", () => {
     expect(server.sent[1]?.path).toMatch(/\/health\?days=7$/);
   });
 
+  it("keeps a signal's snapshot and its reference whole, past what a number holds", async () => {
+    fakeServer({
+      "GET /api/v1/environments/prod/namespaces/gold.sales/tables/fact_sales/health": {
+        status: 200,
+        blob: new Blob(
+          [
+            '{"days":7,"last_maintenance":null,"checks":[],"readers":null,"hidden_checks":0,"signals":[{"id":"s1","signal":"drift","column":"amount","state":"ok","effect":"warn","snapshot_id":4589123456789012345,"observed_at":"2026-11-12T06:06:00Z","observed":null,"band":{"reference":"previous","reference_snapshot_id":4589123456789012001},"alert":null,"values_hidden":false}]}',
+          ],
+          { type: "application/json" },
+        ),
+      },
+    });
+
+    const [signal] = (await getTableHealth(REF, { readers: false })).signals;
+
+    expect(signal?.snapshot_id).toBe("4589123456789012345");
+    expect(signal?.band?.reference_snapshot_id).toBe("4589123456789012001");
+  });
+
   it("reads one step of lineage from a node, up and down, at most 500 nodes", async () => {
     const server = fakeServer({
       [`GET ${LINEAGE_PATH}`]: (request) => ({
