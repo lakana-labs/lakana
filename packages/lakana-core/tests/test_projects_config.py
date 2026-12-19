@@ -1359,6 +1359,9 @@ def test_an_unknown_ab_test_key_is_named() -> None:
         "        gold.m: {champion: 2}\n",
         "environments:\n  prod:\n    models:\n      ab_tests:\n        gold.m:\n"
         "          name: t\n          name: u\n",
+        # Keys after the model's block are searched too before it is found.
+        "environments:\n  prod:\n    models:\n      pointers:\n        gold.m: {champion: 1}\n"
+        "        gold.m: {champion: 2}\nmain_language: en\n",
         "models:\n  pointers:\n    gold.m: {Champion: 3}\n",
         "models:\n  pointers:\n    gold.m: {champion: 1}\n    gold.m: {champion: 2}\n",
         "models:\n  ab_tests:\n    gold.m: {name: t, split: {challenger: 10%}, shares: 1}\n",
@@ -1376,6 +1379,15 @@ def test_a_duplicate_key_outside_a_models_key_names_no_model() -> None:
     (issue,) = _issues(text)
     assert "duplicate key 'pointers'" in issue.message
     assert (issue.targets, issue.withheld) == ((), None)
+
+
+def test_a_duplicate_key_inside_a_mapping_used_as_a_key_is_refused_at_its_line() -> None:
+    """A key that is itself a mapping lies on no key path; a key repeated in it is still refused."""
+    text = "environments:\n  prod:\n    models:\n      pointers:\n        ? {a: 1, a: 2}\n"
+    text += "        : 1\n"
+    (issue,) = _issues(text)
+    assert "duplicate key 'a'" in issue.message
+    assert issue.line == 5
 
 
 def test_a_refusal_of_all_models_names_none() -> None:
