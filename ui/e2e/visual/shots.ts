@@ -36,7 +36,7 @@ import { ADMIN_SESSION, askJoinPath, signInAsAdmin } from "../session";
 
 /** One screenshot: a screen, or a state of one. */
 export interface Shot {
-  /** The test's name, and its picture's file name without `.png` unless `baseline` names another. */
+  /** The test's name, and its picture's file name (no `.png`) unless `baseline` names another. */
   readonly name: string;
   /**
    * The picture it is compared with, when it is another shot's: the same screen, drawn in another

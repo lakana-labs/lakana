@@ -7,7 +7,8 @@
  * runs in this process too and records `Date.now()` when `page.clock.setFixedTime` is called;
  * the page then counts the gap from that moment to the real time as time that has passed. Once
  * the fixed moment lay more than 2^31 ms (about 24.86 days) in the past, the page's clock never
- * fired a timer or an animation frame again. Only the stubs' times may be fixed, never `Date` itself.
+ * fired a timer or an animation frame again. Only the stubs' times may be fixed, never `Date`
+ * itself.
  *
  * @packageDocumentation
  */
