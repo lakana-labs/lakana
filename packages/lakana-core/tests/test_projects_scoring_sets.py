@@ -11,10 +11,11 @@ import pytest
 from core_test_helpers import ensure_table, stored_model_version
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from test_ml_pointers import _run
+from test_ml_pointers import _run, _shown
 from test_projects_deploys import (
     _claimed,
     _feature,
+    _principal,
     _python,
     _read_environment_only,
     _repo,
@@ -29,10 +30,13 @@ from lakana_core.grants.service import GrantService
 from lakana_core.models import (
     DeployKind,
     DeployRun,
+    DeployStatus,
     Environment,
     JobVersion,
     MlAbTest,
     MlModelPointer,
+    Principal,
+    PrincipalType,
     Repository,
     Table,
 )
@@ -53,9 +57,11 @@ from lakana_core.projects.model import TargetInfo
 from lakana_core.projects.point_in_time import FeatureJoin
 from lakana_core.projects.project_config import AbTestConfig, ResolvedProjectConfig
 from lakana_core.projects.scoring_sets import (
+    Refusal,
     ResolvedScoringSet,
     own_prediction_issues,
     resolve_scoring_sets,
+    with_pointed_tables,
     with_scoring_set_reads,
 )
 from lakana_core.projects.training_sets import ResolvedTrainingSet
@@ -142,6 +148,39 @@ def _resolve(
     spine: TargetInfo | None = _SPINE,
     features: TargetInfo | None = _FEATURES,
 ) -> tuple[tuple[ResolvedScoringSet, ...], list[str]]:
+    """Resolve a scoring asset against fixed answers, its refusals as their messages.
+
+    Parameters
+    ----------
+    asset
+        The scoring asset.
+    sets
+        As `_refusals`.
+    model
+        As `_refusals`.
+    spine
+        As `_refusals`.
+    features
+        As `_refusals`.
+
+    Returns
+    -------
+    tuple
+        The resolved scoring sets, and the refusals' messages.
+    """
+    found, refusals = _refusals(asset, sets=sets, model=model, spine=spine, features=features)
+    return found, [refusal.message for refusal in refusals]
+
+
+def _refusals(
+    asset: ParsedAsset,
+    *,
+    sets: tuple[ResolvedTrainingSet, ...] | None = (_TRAINED,),
+    model: bool = True,
+    spine: TargetInfo | None = _SPINE,
+    features: TargetInfo | None = _FEATURES,
+    own: frozenset[str] = frozenset(),
+) -> tuple[tuple[ResolvedScoringSet, ...], list[Refusal]]:
     """Resolve a scoring asset against fixed answers.
 
     Parameters
@@ -157,6 +196,8 @@ def _resolve(
     features
         What the lookup knows of the feature table `gold.f`; `None` when the deployer may not
         read it.
+    own
+        The project's own tables.
 
     Returns
     -------
@@ -169,6 +210,7 @@ def _resolve(
         lambda name: sets,
         lambda name: model,
         "dev",
+        own=own,
     )
 
 
@@ -278,11 +320,15 @@ def test_reading_a_model_trained_on_these_predictions_is_refused(scoring: bool) 
         _TRAINED, features=(_JOIN, FeatureJoin("gold.scores", ("customer_id",), None, None))
     )
     asset = _scorer() if scoring else dataclasses.replace(_scorer(), scoring_sets=())
-    assert own_prediction_issues(asset, lambda name: name == "gold.m", lambda name: (trained,)) == [
+    (refused,) = own_prediction_issues(
+        asset, lambda name: name == "gold.m", lambda name: (trained,)
+    )
+    assert refused.message == (
         "Training set `train` of `gold.m` reads `gold.scores`, which scores with this model; a "
         "model's own predictions cannot be its features: remove `gold.scores` from the training "
         "set."
-    ]
+    )
+    assert (refused.targets, refused.withheld) == (("gold.m",), "")
     assert own_prediction_issues(asset, lambda name: False, lambda name: (trained,)) == []
     assert own_prediction_issues(asset, lambda name: True, lambda name: None) == []
 
@@ -807,6 +853,33 @@ def test_a_pointed_versions_unreadable_table_is_refused_without_its_name(
         ]
 
 
+def test_refusals_of_scoring_sets_keep_their_parameters_order(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A pointed version's refusal sits where an input that is no model has its line (#1049).
+
+    Last, it would tell a reader who may not read the model that its input is one.
+    """
+    _deployed_manifest(session, principal, _repo(session, "other"), _producer_manifest())
+    for table in ("f", "f2", "c"):
+        ensure_table(session, "dev", "gold", table)
+    stored_model_version(session, "dev", "gold.m", 1)
+    stored_model_version(session, "dev", "gold.m", 2, training=_trained_on("gold.f", "gold.f2"))
+    _point(session, "gold.m", "champion", 1)
+    _point(session, "gold.m", "challenger", 2)
+    reader = _read_environment_only(session, principal, "gold.m", "gold.f", "gold.c")
+    sets = (
+        ("a", ScoringSetDecl("gold.c", "model", None)),
+        ("b", ScoringSetDecl("gold.none", "model", None)),
+    )
+    asset = dataclasses.replace(_scorer(selector=_CHAMPION), scoring_sets=sets)
+    service = DeployService(session, GrantAuthorization(session))
+    _, issues = service.resolve_scoring_sets(
+        reader, "dev", _repo(session).id, [asset], training_sets={}, models=frozenset({"gold.m"})
+    )
+    assert [i.message.split(":")[0] for i in issues] == ["Scoring set `a`", "Scoring set `b`"]
+
+
 def test_a_pointer_selector_deploys_and_records_no_warning_when_set(
     session: Session, env: None, principal: PrincipalRef
 ) -> None:
@@ -1040,8 +1113,8 @@ def test_a_pin_on_an_artifact_is_refused(
 ) -> None:
     stored_model_version(session, "dev", "gold.m", 7, record=False)
     assert _pin_issues(session, principal, _scorer(pin=7), frozenset()) == [
-        "Input `model` pins version 7 of `gold.m`, which is not a model; only a model input may "
-        'be pinned: remove "@7".'
+        "Input `model` pins version 7 of `gold.m`, which is not a model, or you may not read it; "
+        'only a model input may be pinned: remove "@7".'
     ]
 
 
@@ -1191,3 +1264,221 @@ def test_the_not_joined_warning_is_shown_only_to_readers_of_the_model_and_the_as
         table="scores",
     )
     assert service.get(reader, "dev", run.id).warnings == [_NOT_JOINED.format(test="retention_jan")]
+
+
+_NOT_A_MODEL = (
+    "Scoring set `rows`: input `model` reads `gold.m`, which is not a model, or you may not "
+    'read it; name the input of an asset declared with output="model" in model=, or ask '
+    "for READ_TABLE on it."
+)
+
+
+def test_a_scoring_set_refusal_names_the_model_only_to_its_readers(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """A refusal that tells the input is a model reads as one that is not, to others (#1049)."""
+    stored_model_version(session, "dev", "gold.m", 1)
+    repo = _repo(session)
+    service = DeployService(session, AllowAllAuthorization())
+    _, issues = service.resolve_scoring_sets(
+        principal,
+        "dev",
+        repo.id,
+        [_spine_fact("gold.c"), _scorer()],
+        training_sets={},
+        models=frozenset({"gold.m"}),
+    )
+    (issue,) = issues
+    assert "is not trained from a training set" in issue.message
+    hidden, whole = _shown(session, principal, repo, issues)
+    assert hidden == issue.render_message(_NOT_A_MODEL)
+    assert whole == issue.render()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "targets"),
+    [
+        ({"sets": None}, ("gold.m",)),
+        ({"sets": (_TRAINED, dataclasses.replace(_TRAINED, parameter="other"))}, ("gold.m",)),
+        ({"spine": None}, ("gold.m", "gold.c", "gold.f")),
+        ({"features": None}, ("gold.m", "gold.f")),
+        (
+            {"spine": TargetInfo(None, (), False, None, artifact=True)},
+            ("gold.m", "gold.c", "gold.f"),
+        ),
+        ({"time": "when"}, ("gold.m", "gold.c", "gold.f")),
+        ({"spine": TargetInfo(None, (), False, ("id", "as_of"))}, ("gold.m", "gold.c", "gold.f")),
+        (
+            {"spine": TargetInfo(None, (), False, ("id", "as_of")), "own": frozenset({"gold.c"})},
+            ("gold.m", "gold.f"),
+        ),
+        # `gold.f` is taken whole: the clash tells of its columns now, not the model's features.
+        (
+            {"spine": TargetInfo(None, (), False, ("customer_id", "revenue"))},
+            ("gold.m", "gold.c", "gold.f"),
+        ),
+        (
+            {
+                "spine": TargetInfo(None, (), False, ("customer_id", "revenue")),
+                "sets": (
+                    dataclasses.replace(
+                        _TRAINED, features=(dataclasses.replace(_JOIN, columns=("revenue",)),)
+                    ),
+                ),
+            },
+            ("gold.m", "gold.c", "gold.f"),
+        ),
+    ],
+)
+def test_every_refusal_of_a_model_input_tells_of_the_model(
+    kwargs: dict[str, Any], targets: tuple[str, ...]
+) -> None:
+    """Each is withheld as an input that is no model is refused, its tables too (#1049).
+
+    Every table it tells of is a target, but the project's own.
+    """
+    time = kwargs.pop("time", None)
+    ((refusal,),) = _refusals(_scorer(time=time), **kwargs)[1:]
+    assert (refusal.targets, refusal.withheld) == (targets, _NOT_A_MODEL)
+    ((plain,),) = _refusals(_scorer(), model=False)[1:]
+    assert (plain.message, plain.targets, plain.withheld) == (_NOT_A_MODEL, (), None)
+
+
+def test_a_missing_key_tells_of_every_feature_table() -> None:
+    """With two feature tables, the key one lacks is refused with both as targets (#1049).
+
+    Both were checked before the spine, so the line tells that each exists.
+    """
+    other = FeatureJoin("gold.g", ("account_id",), "day", None)
+    trained = dataclasses.replace(_TRAINED, features=(_JOIN, other))
+    infos = {
+        "gold.c": TargetInfo(None, (), False, ("customer_id", "as_of")),
+        "gold.f": _FEATURES,
+        "gold.g": TargetInfo("feature", ("account_id",), False, ("account_id", "day")),
+    }
+    _, (refusal,) = resolve_scoring_sets(
+        _scorer(), infos.get, lambda name: (trained,), lambda name: True, "dev"
+    )
+    assert "no column `account_id`" in refusal.message
+    assert refusal.targets == ("gold.m", "gold.c", "gold.g", "gold.f")
+    assert refusal.withheld == _NOT_A_MODEL
+
+
+def test_a_pin_to_a_missing_version_names_the_model_only_to_its_readers(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """Others read the refusal a pin on what is not a model gets (#1049)."""
+    stored_model_version(session, "dev", "gold.m", 6)
+    service = DeployService(session, AllowAllAuthorization())
+    issues, _ = service.selector_issues(
+        principal, "dev", uuid.uuid4(), [_scorer(pin=7)], frozenset({"gold.m"}), None
+    )
+    (issue,) = issues
+    assert issue.message == _MISSING.format(n=7)
+    hidden, whole = _shown(session, principal, _repo(session), issues)
+    assert hidden == issue.render_message(
+        "Input `model` pins version 7 of `gold.m`, which is not a model, or you may not read it; "
+        'only a model input may be pinned: remove "@7".'
+    )
+    assert whole == issue.render()
+
+
+def test_an_unreadable_pointed_version_tells_of_the_model() -> None:
+    """Others are shown the line an input that is no model gets (#1049)."""
+    refused = with_pointed_tables(
+        _SCORED, [1, 2], lambda version: ("gold.f", "gold.f2"), lambda table: table != "gold.f2"
+    )
+    assert isinstance(refused, Refusal)
+    assert (refused.targets, refused.withheld) == (("gold.m",), _NOT_A_MODEL)
+
+
+@pytest.mark.parametrize("missing", ["spine", "feature table"])
+def test_a_missing_table_reads_as_an_unreadable_one_to_a_reader_of_the_model(
+    session: Session, env: None, principal: PrincipalRef, missing: str
+) -> None:
+    """A reader of the model alone cannot tell a missing spine or feature table (#1049).
+
+    It is shown the line an input that is no model gets, as for a spine or feature table that
+    exists and is refused for what it is or lacks. The deployer here may read the model and the
+    spine, not the feature table (or the spine does not exist).
+    """
+    _deployed_manifest(session, principal, _repo(session, "other"), _producer_manifest())
+    stored_model_version(session, "dev", "gold.m", 1)
+    ensure_table(session, "dev", "gold", "f")
+    if missing == "feature table":
+        ensure_table(session, "dev", "gold", "c")
+    deployer = _principal(session, "deployer")
+    grants = GrantService(session, AllowAllAuthorization())
+    grants.grant(
+        principal,
+        principal="deployer",
+        action=Action.READ_ENVIRONMENT,
+        kind=SecurableKind.ENVIRONMENT,
+        environment="dev",
+    )
+    for table in ("m", "c", *(("f",) if missing == "spine" else ())):
+        if table == "c" and missing == "spine":
+            continue
+        grants.grant(
+            principal,
+            principal="deployer",
+            action=Action.READ_TABLE,
+            kind=SecurableKind.TABLE,
+            environment="dev",
+            namespace="gold",
+            table=table,
+        )
+    repo = _repo(session)
+    service = DeployService(session, GrantAuthorization(session))
+    _, issues = service.resolve_scoring_sets(
+        deployer, "dev", repo.id, [_scorer()], training_sets={}, models=frozenset({"gold.m"})
+    )
+    (issue,) = issues
+    told = "does not exist" if missing == "spine" else "may not read every feature table"
+    assert told in issue.message
+    hidden, of_the_model = _shown(session, principal, repo, issues)
+    assert hidden == of_the_model == issue.render_message(_NOT_A_MODEL)
+
+
+def test_a_refusal_of_the_projects_own_spine_is_shown_to_a_reader_of_its_tables(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """The project's own spine is no target, its version holds it anyway; the feature table is.
+
+    (#1049)
+    """
+    _deployed_manifest(session, principal, _repo(session, "other"), _producer_manifest())
+    stored_model_version(session, "dev", "gold.m", 1)
+    ensure_table(session, "dev", "gold", "f")
+    repo = _repo(session)
+    service = DeployService(session, AllowAllAuthorization())
+    _, issues = service.resolve_scoring_sets(
+        principal,
+        "dev",
+        repo.id,
+        [_spine_fact("gold.c"), _scorer(time="when")],
+        training_sets={},
+        models=frozenset({"gold.m"}),
+    )
+    (issue,) = issues
+    # The feature table was checked first: the line tells that it exists (#1049).
+    assert issue.targets == ("gold.m", "gold.f")
+    hidden, of_the_model = _shown(session, principal, repo, issues)
+    assert hidden == of_the_model == issue.render_message(_NOT_A_MODEL)
+    GrantService(session, AllowAllAuthorization()).grant(
+        principal,
+        principal="reader",
+        action=Action.READ_TABLE,
+        kind=SecurableKind.TABLE,
+        environment="dev",
+        namespace="gold",
+        table="f",
+    )
+    run = session.scalars(select(DeployRun).where(DeployRun.status == DeployStatus.FAILED)).one()
+    reader = PrincipalRef(
+        id=session.scalars(select(Principal.id).where(Principal.name == "reader")).one(),
+        name="reader",
+        type=PrincipalType.USER,
+    )
+    service = DeployService(session, GrantAuthorization(session))
+    assert service.get(reader, "dev", run.id).error_message == issue.render()

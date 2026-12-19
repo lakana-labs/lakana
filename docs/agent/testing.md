@@ -1503,7 +1503,16 @@ all of them).
   `connection-tests.spec.ts`, whose connection tests must end: each starts a
   `lakana-worker` on the server's database in `beforeAll` (`startWorker` in the helpers, with the
   server's settings from `playwright.server.config.ts`) and stops it in `afterAll`; stopped with
-  SIGTERM, the worker drains and removes its heartbeat, so the server counts no worker again. Locally, `npx --prefix ui playwright install firefox
+  SIGTERM, the worker drains and removes its heartbeat, so the server counts no worker again.
+  `startWorker` adds its wait (up to 90 s for the worker to count as alive) and the stop it
+  returns adds its own (30 s before the kill, and 5 s for the exit; once, however often it is
+  called) to the timeout of the test or hook that calls them, so a caller budgets only for its
+  own steps (`jobs.spec.ts` and `audit.spec.ts` set 90 s for theirs, a wait of up to 60 s for
+  the worker's work included), and a slow start fails in
+  the helper with the worker's log instead of as the test's timeout (#1077). In a test body they
+  are added to the test's timeout. A hook passes `{ hook: true }`: Playwright starts a
+  `beforeAll` or `afterAll` at the project's timeout while `testInfo.timeout` there reads a
+  test's, so each hook gets the project's 30 s plus its part (120 s to start, 65 s to stop). Locally, `npx --prefix ui playwright install firefox
   webkit` works without `--with-deps`, but WebKit does not start until the system libraries
   (`sudo npx playwright install-deps`) are installed; CI covers it.
 - **When it runs.** The `ui (…)` jobs run on drafts too, and each skips its steps when a
@@ -1602,8 +1611,10 @@ regression.
   delete them by hand. The project `baselines` (`baselines.visual.ts`, in every run) fails on
   any picture under `screenshots/` that no shot of a project takes, naming it.
 - **Stable pictures.** Every screen is shown at one fixed moment (`NOW`: `page.clock.setFixedTime`
-  in the browser, and a fixed `Date` in the test process, whose connection stubs write their
-  times relative to now), in UTC, with reduced motion (the theme fade and the running pulse
+  in the browser, and `fixStubNow` of `e2e/clock.ts` for the stubs, which write their times
+  relative to `stubNow()`; never replace the test process's own `Date`, which Playwright's clock
+  reads too: a fixed moment more than 24.9 days back then stopped every timer and animation
+  frame in the page), in UTC, with reduced motion (the theme fade and the running pulse
   stop), animations disabled and the caret hidden. A shot waits for its data (`ready`), runs
   its `act` (a dialog, a menu, a typed query, each waiting for what it opens), then waits until
   no request of the page has been open for 500 ms, counting every request since the page

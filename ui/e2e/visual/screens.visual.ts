@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
+import { fixStubNow } from "../clock";
 import { SHOTS } from "./shots";
 
 // Screenshots of every screen of the interface in light and dark, compared with the committed
@@ -11,24 +12,10 @@ import { SHOTS } from "./shots";
 /** The moment every screen is shown at: after the stubs' times, so "ago" reads the same. */
 const NOW = Date.parse("2026-11-18T10:30:00Z");
 
-// The connection stubs write their times from the clock of this process ("an hour ago");
-// fixed, they give the same answer on every run, as the browser's fixed clock does.
-const RealDate = Date;
-class FixedDate extends RealDate {
-  constructor(...args: unknown[]) {
-    if (args.length === 0) {
-      super(NOW);
-    } else {
-      // @ts-expect-error -- Date's overloads take what the caller gave.
-      super(...args);
-    }
-  }
-
-  static override now(): number {
-    return NOW;
-  }
-}
-globalThis.Date = FixedDate as DateConstructor;
+// The stubs write their times from NOW ("an hour ago"), so they give the same answer on every
+// run, as the browser's fixed clock does. This process's own Date stays real: Playwright's clock
+// runs here too and needs it (e2e/clock.ts).
+fixStubNow(NOW);
 
 /**
  * Counts the page's requests that have not ended yet.
@@ -59,7 +46,6 @@ const QUIET_MS = 500;
  * @param open.count - How many are open now.
  */
 async function quiet(open: { count: number }): Promise<void> {
-  // performance.now(): Date is fixed in this process.
   let since = performance.now();
   await expect
     .poll(
