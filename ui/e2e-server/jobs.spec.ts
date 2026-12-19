@@ -76,7 +76,9 @@ test("an administrator sees the job's facts, starts a run that stays queued with
   browser,
   request,
 }) => {
-  test.setTimeout(180_000);
+  // Its own steps, the wait of up to 60 s for the worker's work among them; `startWorker` and
+  // its stop add the time they take.
+  test.setTimeout(90_000);
   const { address } = await deployed(request);
   const page = await administrator(browser, request);
 
@@ -236,7 +238,9 @@ test("an administrator lists the job in two environments, filters to one across 
   browser,
   request,
 }) => {
-  test.setTimeout(180_000);
+  // Its own steps, the wait of up to 60 s for the worker's work among them; `startWorker` and
+  // its stop add the time they take.
+  test.setTimeout(90_000);
   const { tag, first, second } = await deployedTwice(request);
   const page = await administrator(browser, request);
   const all = page.getByRole("region", { name: "Every job listed" });
@@ -552,7 +556,9 @@ test("an undeploy refused while a run is queued shows the server's sentence and 
 });
 
 test("an administrator sends a test and reads why it failed", async ({ browser, request }) => {
-  test.setTimeout(180_000);
+  // Its own steps, the wait of up to 60 s for the worker's work among them; `startWorker` and
+  // its stop add the time they take.
+  test.setTimeout(90_000);
   const { address } = await deployed(request);
   const page = await administrator(browser, request);
   // The job's `notify:` names a secret the environment does not have: the first attempt fails.

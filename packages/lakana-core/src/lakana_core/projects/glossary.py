@@ -37,7 +37,7 @@ from lakana_core.projects.discovery import (
     _read,
     folder_entry_refused,
 )
-from lakana_core.projects.issues import ProjectIssue
+from lakana_core.projects.issues import ProjectIssue, yaml_issue
 from lakana_core.projects.project_config import (
     IDENTIFIER_MESSAGE,
     MAX_DESCRIPTION_CHARS,
@@ -813,7 +813,7 @@ def parse_glossary(
             )
             continue
         except YamlError as exc:
-            issues.append(ProjectIssue(item.path, exc.line, str(exc)))
+            issues.append(yaml_issue(item.path, exc.line, exc))
             continue
         lines_of[item.path] = lines
         raw = {} if raw is None else raw

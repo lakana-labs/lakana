@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import pydantic
 import pytest
 
-from lakana_core.projects.issues import ProjectIssue, ProjectValidationError
+from lakana_core.projects.issues import UNNAMED_TARGET, ProjectIssue, ProjectValidationError
 from lakana_core.projects.limits import DeployLimits
 from lakana_core.projects.project_config import (
     NEEDS_MAIN_LANGUAGE,
@@ -1068,16 +1068,23 @@ def test_models_config_is_read_and_checked() -> None:
     assert ModelsConfig().is_default()
 
 
+def test_a_wrong_skops_entry_is_not_quoted_to_every_reader() -> None:
+    """A model's name listed by mistake is not quoted: its place withholds nothing (#1049)."""
+    (issue,) = _issues("models:\n  skops_trusted: [gold.churn-model]\n")
+    assert "gold.churn-model" not in issue.message
+    assert (issue.targets, issue.withheld) == ((), None)
+
+
 @pytest.mark.parametrize(
     ("value", "words"),
     [
         (
             "models:\n  skops_trusted: [Clip]\n",
-            "models.skops_trusted.0: lists 'Clip', which is not a dotted Python type name such "
+            "models.skops_trusted.0: lists a name that is not a dotted Python type name such "
             'as "mypackage.transformers.Clip"',
         ),
-        ("models:\n  skops_trusted: ['a.b c']\n", "lists 'a.b c', which is not a dotted"),
-        (f"models:\n  skops_trusted: [a.{'b' * 300}]\n", "which is not a dotted"),
+        ("models:\n  skops_trusted: ['a.b c']\n", "lists a name that is not a dotted"),
+        (f"models:\n  skops_trusted: [a.{'b' * 300}]\n", "lists a name that is not a dotted"),
         (
             f"models:\n  skops_trusted: [{', '.join(['a.B'] * 201)}]\n",
             "at most 200 items",
@@ -1344,3 +1351,138 @@ def test_an_unknown_ab_test_key_is_named() -> None:
         "`champion`; `current` and `latest` are not allowed",
         "environments.prod.models.ab_tests.gold.m.shares: Extra inputs are not permitted",
     ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "environments:\n  prod:\n    models:\n      pointers:\n        gold.m: {Champion: 3}\n",
+        "environments:\n  prod:\n    models:\n      pointers:\n        gold.m: {champion: 0}\n",
+        "environments:\n  prod:\n    models:\n      pointers:\n        gold.m: {"
+        + ", ".join(f"p{n}: 1" for n in range(17))
+        + "}\n",
+        _AB % "{name: Bad Name, split: {challenger: 10%}}",
+        "environments:\n  prod:\n    models:\n      pointers:\n        gold.m: {champion: 1}\n"
+        "        gold.m: {champion: 2}\n",
+        "environments:\n  prod:\n    models:\n      ab_tests:\n        gold.m:\n"
+        "          name: t\n          name: u\n",
+        # Keys after the model's block are searched too before it is found.
+        "environments:\n  prod:\n    models:\n      pointers:\n        gold.m: {champion: 1}\n"
+        "        gold.m: {champion: 2}\nmain_language: en\n",
+        "models:\n  pointers:\n    gold.m: {Champion: 3}\n",
+        "models:\n  pointers:\n    gold.m: {champion: 1}\n    gold.m: {champion: 2}\n",
+        "models:\n  ab_tests:\n    gold.m: {name: t, split: {challenger: 10%}, shares: 1}\n",
+    ],
+)
+def test_a_refusal_under_a_models_key_names_it_only_to_its_readers(text: str) -> None:
+    """The model is the issue's target; a reader who may not read it is shown no line (#1049)."""
+    issues = _issues(text)
+    assert issues
+    assert {(i.targets, i.withheld) for i in issues} == {(("gold.m",), "")}
+
+
+def test_a_duplicate_key_outside_a_models_key_names_no_model() -> None:
+    text = "environments:\n  prod:\n    models:\n      pointers: {}\n      pointers: {}\n"
+    (issue,) = _issues(text)
+    assert "duplicate key 'pointers'" in issue.message
+    assert (issue.targets, issue.withheld) == ((), None)
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        (
+            "environments:\n  prod:\n    models:\n      pointers:\n"
+            "        ? {gold.m: 1, gold.m: 2}\n        : 1\n",
+            5,
+        ),
+        ("models:\n  pointers:\n    gold.m:\n      ? [{a: 1, a: 2}]\n      : 1\n", 4),
+        # A key that is a mapping can hold a whole `models:`.
+        ("? {models: {pointers: {gold.m: 1, gold.m: 2}}}\n: 1\n", 1),
+    ],
+)
+def test_a_duplicate_key_inside_a_mapping_used_as_a_key_is_shown_to_no_reader(
+    text: str, line: int
+) -> None:
+    """Such a key lies on no key path and may hold any name, so no reader is shown it (#1049)."""
+    (issue,) = _issues(text)
+    assert "duplicate key '" in issue.message
+    assert issue.line == line
+    assert (issue.targets, issue.withheld) == ((UNNAMED_TARGET,), "")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "models:\n  pointers:\n    gold.m: !!float x\n",
+        # At a model's place too: the value may name another model.
+        "models:\n  pointers:\n    gold.a: !gold.b 1\n",
+        "models:\n  pointers:\n    gold.a: {champion: !!int gold.b}\n",
+        "environments:\n  prod:\n    models:\n      ab_tests:\n        gold.m:\n"
+        "          name: !gold.c t\n",
+        "models:\n  pointers: !!int gold.m\n",
+        "models: !gold.m 1\n",
+        "environments:\n  prod:\n    models: !!int gold.m\n",
+    ],
+)
+def test_a_value_refused_as_it_is_built_under_models_is_shown_to_no_reader(text: str) -> None:
+    """The refusal quotes the value or its tag, which may name any model (#1049)."""
+    (issue,) = _issues(text)
+    assert (issue.targets, issue.withheld) == ((UNNAMED_TARGET,), "")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "models:\n  pointers:\n    gold.a: {gold.b: 1, gold.b: 2}\n",
+        "environments:\n  prod:\n    models:\n      pointers:\n        gold.a: {gold.b: 1}\n",
+        _AB.replace("gold.m", "gold.a") % "{name: t, split: {gold.b: 10%}}",
+    ],
+)
+def test_a_key_below_a_model_that_may_name_another_is_shown_to_no_reader(text: str) -> None:
+    """A key with a dot may be another model's name, so the model's readers are not shown it."""
+    issues = _issues(text)
+    assert any("gold.b" in i.message for i in issues)
+    assert {(i.targets, i.withheld) for i in issues} == {((UNNAMED_TARGET,), "")}
+
+
+@pytest.mark.parametrize(
+    ("text", "quoted"),
+    [
+        ("main_language: !!int en\n", "invalid literal for int()"),
+        # A key whose tag is not `!!str` is quoted as built, not as written.
+        (
+            "models:\n  pointers:\n    gold.a: {!!binary Z29sZC5i: 1, !!binary Z29sZC5i: 2}\n",
+            "b'gold.b'",
+        ),
+        # A dotted key straight under `models:`, or anywhere else in the file.
+        (
+            "environments:\n  prod:\n    models:\n      gold.churn: {champion: 3}\n",
+            "gold.churn",
+        ),
+        ("models:\n  gold.x: 1\n  gold.x: 2\n", "gold.x"),
+        ("gold.x: 1\n", "gold.x"),
+    ],
+)
+def test_a_refusal_that_may_quote_a_name_anywhere_is_shown_to_no_reader(
+    text: str, quoted: str
+) -> None:
+    """One rule for the whole file: a refusal that may quote a name goes to the deployer (#1049)."""
+    issues = _issues(text)
+    assert any(quoted in i.message for i in issues)
+    assert {(i.targets, i.withheld) for i in issues} == {((UNNAMED_TARGET,), "")}
+
+
+def test_a_merge_key_below_a_model_is_shown_to_its_readers() -> None:
+    """`<<` is refused with words that quote no name, so it is no key that may hide one."""
+    (issue,) = _issues("models:\n  pointers:\n    gold.a: {<<: {champion: 1}}\n")
+    assert "merge keys (<<) are not allowed" in issue.message
+    assert (issue.targets, issue.withheld) == (("gold.a",), "")
+
+
+def test_a_refusal_of_all_models_names_none() -> None:
+    text = "environments:\n  prod:\n    models:\n      pointers:\n" + "".join(
+        f"        gold.m{n}: {{champion: 1}}\n" for n in range(201)
+    )
+    (issue,) = _issues(text)
+    assert (issue.targets, issue.withheld) == ((), None)
