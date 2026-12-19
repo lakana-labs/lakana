@@ -1613,9 +1613,13 @@ regression.
 - **Stable pictures.** Every screen is shown at one fixed moment (`NOW`: `page.clock.setFixedTime`
   in the browser, and `fixStubNow` of `e2e/clock.ts` for the stubs, which write their times
   relative to `stubNow()`; never replace the test process's own `Date`, which Playwright's clock
-  reads too: a fixed moment more than 24.9 days back then stopped every timer and animation
-  frame in the page), in UTC, with reduced motion (the theme fade and the running pulse
-  stop), animations disabled and the caret hidden. A shot waits for its data (`ready`), runs
+  reads too: a fixed moment more than 2^31 ms (about 24.86 days) back then stopped every timer and
+  animation frame in the page), in UTC, with reduced motion (the theme fade and the running pulse
+  stop), animations disabled, the caret hidden and text antialiased in grayscale
+  (`--disable-lcd-text`: with LCD text on, Chromium draws text grayscale only inside a composited
+  layer without an opaque background, which a part of a page got on some runs only, and
+  `catalog-glossary` differed by a band of text, #1091; `catalog-glossary-layered` takes the
+  same picture with that part in a layer of its own, through `baseline`). A shot waits for its data (`ready`), runs
   its `act` (a dialog, a menu, a typed query, each waiting for what it opens), then waits until
   no request of the page has been open for 500 ms, counting every request since the page
   opened, those of `act` and of navigations inside the page included (so a place's Actions,
