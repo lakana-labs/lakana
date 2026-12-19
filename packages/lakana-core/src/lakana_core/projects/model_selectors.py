@@ -541,11 +541,12 @@ LATEST_WITH_CHAMPION = (
 )
 """The deploy's warning for a plain model input when the environment names a champion [D2]."""
 AB_TEST_NOT_JOINED = (
-    "Input `{parameter}` acts on `{pointer}` of `{model}`, where {environment} runs A/B test "
-    "`{test}`; add split=[<key columns>] to take part."
+    "{asset}: input `{parameter}` acts on `{pointer}` of `{model}`, where {environment} runs A/B "
+    "test `{test}`; add split=[<key columns>] to take part."
 )
 """The deploy's warning for a model input that acts on a pointer of a model with a standing A/B
-test but takes no part in it (ab_test_not_joined) [D2]."""
+test but takes no part in it (ab_test_not_joined) [D2]. It names the asset: several assets of
+one project may act on the model (#1073)."""
 PREDICTIONS_NOT_A_MODEL = (
     "predictions: input `{parameter}` reads `{name}`, which is not a model, or you may not read "
     "it; name the model input the rows come from with lakana.prediction_columns(model=...)."
@@ -629,7 +630,9 @@ def selector_issues(
         model input when the environment names a champion (`LATEST_WITH_CHAMPION`) and per
         model input that acts on a pointer of a model with a standing A/B test without
         ``split=`` (`AB_TEST_NOT_JOINED`), stored as ``{"warning", "tables": [model]}`` so a
-        reader who may not read the model never sees it.
+        reader who may not read the model never sees it; `AB_TEST_NOT_JOINED`, which names the
+        asset too, as ``[model, asset]``, so it is shown only to a reader of both (and to the
+        deployer).
     """
     issues: list[ProjectIssue] = []
     warnings: list[dict[str, object]] = []
@@ -684,9 +687,14 @@ def selector_issues(
             test = test_of(name)
             if test is not None and not selector.split:
                 text = AB_TEST_NOT_JOINED.format(
-                    **said, pointer=selector.act, environment=environment, test=test
+                    **said,
+                    asset=asset.table,
+                    pointer=selector.act,
+                    environment=environment,
+                    test=test,
                 )
-                warnings.append({"warning": text, "tables": [name]})
+                # It names the asset too: a reader of the model alone is not shown it.
+                warnings.append({"warning": text, "tables": [name, asset.table]})
         issues.extend(
             ProjectIssue(
                 asset.path, line, told.message, targets=told.targets, withheld=told.withheld

@@ -768,8 +768,10 @@ an asset with `split=` that does not keep its prediction columns (``input 'model
 ['customer_id'], so its rows need the columns that say which version scored them and whether to
 act on them: add predictions=lakana.prediction_columns() and keep its version, pointer, act and
 scored_at columns``). An asset that acts on a pointer of a model with a standing test, without
-`split=`, is deployed with a warning: ``Input `model` acts on `champion` of `gold.churn_model`,
-where prod runs A/B test `retention_jan`; add split=[<key columns>] to take part.``
+`split=`, is deployed with a warning that names the asset, one line per such asset:
+``gold.churn_scores: input `model` acts on `champion` of `gold.churn_model`, where prod runs A/B
+test `retention_jan`; add split=[<key columns>] to take part.`` It is shown to the one who
+deployed, and to a reader of the run who may read both the model and the asset's table.
 
 **At run time** the rows of every pointer must carry each key column, of an integer, string,
 date or UUID type, without nulls; otherwise the run fails in phase `validate`, for example:

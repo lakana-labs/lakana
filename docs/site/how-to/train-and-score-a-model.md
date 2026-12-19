@@ -852,8 +852,8 @@ Model pointers:
   gold.churn_model challenger: set to 4
 A/B tests:
   A/B test `retention_jan` of `gold.churn_model` starts: challenger 10%; about 10% of entities move from the act pointer to challenger.
-warning: Input `model` acts on `champion` of `gold.churn_model`, where dev runs A/B test `retention_jan`; add split=[<key columns>] to take part.
-warning: Input `model` acts on `champion` of `gold.churn_model`, where dev runs A/B test `retention_jan`; add split=[<key columns>] to take part.
+warning: gold.churn_holdout_scores: input `model` acts on `champion` of `gold.churn_model`, where dev runs A/B test `retention_jan`; add split=[<key columns>] to take part.
+warning: gold.churn_scores: input `model` acts on `champion` of `gold.churn_model`, where dev runs A/B test `retention_jan`; add split=[<key columns>] to take part.
 Hint: run 'lakana run --env dev' to run what you just deployed.
 ```
 
