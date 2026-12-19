@@ -1,5 +1,66 @@
 # Changelog
 
+## [0.25.0](https://github.com/lakana-labs/lakana/compare/v0.24.0...v0.25.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **catalog:** A new table, view, artifact or asset name may no longer end in two underscores and a word (`x__params`); Lakana keeps these for its own tables. Existing ones still work; a table or view can be renamed with `lakana table rename`, and an artifact stored under a new name and the old one dropped with `lakana artifact drop`. They are refused from 1.0.0.
+
+### Features
+
+* **catalog:** profile opted-in tables after each write and signal drift ([#1048](https://github.com/lakana-labs/lakana/issues/1048)) ([6ac93e3](https://github.com/lakana-labs/lakana/commit/6ac93e3899d0b3b35432935c55e3e12a10faa45e))
+* **catalog:** reserve table names that end in two underscores and a word ([#1014](https://github.com/lakana-labs/lakana/issues/1014)) ([24bfb64](https://github.com/lakana-labs/lakana/commit/24bfb64cdd84ebee35be0476e1e25f23881ea06c))
+* **core:** a model's params and metrics as tables ([#989](https://github.com/lakana-labs/lakana/issues/989)) ([239fffb](https://github.com/lakana-labs/lakana/commit/239fffb323223cb049a13c9e001bd474f9c1d6de))
+* **core:** column profiles and drift measures ([#1026](https://github.com/lakana-labs/lakana/issues/1026)) ([bd26dd5](https://github.com/lakana-labs/lakana/commit/bd26dd5ba9c9f89193241ca145d3227f08488363))
+* **core:** deprecation notices on every surface ([#1004](https://github.com/lakana-labs/lakana/issues/1004)) ([60b9d2b](https://github.com/lakana-labs/lakana/commit/60b9d2b88c6322713b3a6b872aa4f80a1c4513a2))
+* **core:** model versions in the artifact store, with their training record ([#957](https://github.com/lakana-labs/lakana/issues/957)) ([e42abd9](https://github.com/lakana-labs/lakana/commit/e42abd9a4ac3d56bc2efdc448b2cce0052892d53))
+* **core:** named model versions per environment, set by a deploy ([#997](https://github.com/lakana-labs/lakana/issues/997)) ([79864c9](https://github.com/lakana-labs/lakana/commit/79864c9e57b46e3726252691fc0804c002e7af63))
+* **core:** write a table in parts and commit once ([#941](https://github.com/lakana-labs/lakana/issues/941)) ([83c0fd4](https://github.com/lakana-labs/lakana/commit/83c0fd4a3433cd9c8dabe13ea5f819f5645ca61a))
+* **query:** read a task's query result in parts ([#940](https://github.com/lakana-labs/lakana/issues/940)) ([1d0b34a](https://github.com/lakana-labs/lakana/commit/1d0b34a05975e1194eac876493a6d456945b689d))
+* reserve names and values for features after v1.0.0 ([#1006](https://github.com/lakana-labs/lakana/issues/1006)) ([765e238](https://github.com/lakana-labs/lakana/commit/765e2381fc1851dec472fe2e6b6ad4764da3d68b)), closes [#974](https://github.com/lakana-labs/lakana/issues/974)
+* **sdk:** accept values a newer server adds to open lists ([#996](https://github.com/lakana-labs/lakana/issues/996)) ([91985f8](https://github.com/lakana-labs/lakana/commit/91985f89a9028dd07b921b7b26c318d58c21d3d5)), closes [#964](https://github.com/lakana-labs/lakana/issues/964)
+* **sdk:** batched inputs and yielded outputs for Python assets ([#944](https://github.com/lakana-labs/lakana/issues/944)) ([9bcb90d](https://github.com/lakana-labs/lakana/commit/9bcb90dbe00facb6cd95c8dc947fb02369c66ea8))
+* **sdk:** compare model versions with lakana.evaluate and lakana.compare ([#1025](https://github.com/lakana-labs/lakana/issues/1025)) ([f64ce99](https://github.com/lakana-labs/lakana/commit/f64ce993418d04f4db34ffb93755811e641814a9))
+* **sdk:** lakana.compare_groups, and an A/B test end to end ([#1072](https://github.com/lakana-labs/lakana/issues/1072)) ([3a8a4e2](https://github.com/lakana-labs/lakana/commit/3a8a4e25a8a22275af110265a244cdae355d44c5))
+* **sdk:** lakana.outcome_set joins outcomes to any time-stamped table ([#1062](https://github.com/lakana-labs/lakana/issues/1062)) ([580c10c](https://github.com/lakana-labs/lakana/commit/580c10c95b0592930d713be132da10eff6818714))
+* **sdk:** load a model and score with its features ([f356921](https://github.com/lakana-labs/lakana/commit/f3569210ee1242e688e54613bb18b800a0069329))
+* **sdk:** output="model", lakana.Model and logged metrics ([#960](https://github.com/lakana-labs/lakana/issues/960)) ([f17ce9a](https://github.com/lakana-labs/lakana/commit/f17ce9a751c4526359c4547fa2eae4edc2922540))
+* **sdk:** score by pointer, with challengers in shadow ([#1013](https://github.com/lakana-labs/lakana/issues/1013)) ([93d86e7](https://github.com/lakana-labs/lakana/commit/93d86e72cf4dce5bcb771793aed742c516e75198))
+* **sdk:** score with an A/B split, act by arm ([#1058](https://github.com/lakana-labs/lakana/issues/1058)) ([bc44601](https://github.com/lakana-labs/lakana/commit/bc446015edeed8735e1eb5c3f6832978fefe1699))
+* **server:** model routes, SDK and CLI follow the house rules ([af19314](https://github.com/lakana-labs/lakana/commit/af19314d0583cd1159ebb1959c49a6972c914dbc))
+* **server:** read a model's A/B tests, their history and group sizes ([#1061](https://github.com/lakana-labs/lakana/issues/1061)) ([924f81f](https://github.com/lakana-labs/lakana/commit/924f81f4c598f683142c43b79b0cc8fcf359bb7c))
+* **server:** read a model's drift and its training profile ([#1059](https://github.com/lakana-labs/lakana/issues/1059)) ([d68bc59](https://github.com/lakana-labs/lakana/commit/d68bc5912725eb634665918b73a5cc0e6caf0b9c))
+* **server:** read a model's pointers and their history ([#1003](https://github.com/lakana-labs/lakana/issues/1003)) ([3b7081e](https://github.com/lakana-labs/lakana/commit/3b7081e4371493b01ce8f40e07a5f942496fde71))
+* **server:** read a table's profiles, and drift on the Health tab ([#1051](https://github.com/lakana-labs/lakana/issues/1051)) ([236928c](https://github.com/lakana-labs/lakana/commit/236928c03566f4ecbf2cbd3217e34388168f399d))
+* **server:** refuse a newer client in words, and run older locks on a newer worker ([#1019](https://github.com/lakana-labs/lakana/issues/1019)) ([c10bd7f](https://github.com/lakana-labs/lakana/commit/c10bd7f211232e615c10a151c387ad873487b3d8))
+* **server:** when a model was last trained and how it drifts, in the models list ([#1075](https://github.com/lakana-labs/lakana/issues/1075)) ([ef373b4](https://github.com/lakana-labs/lakana/commit/ef373b4ebb9a880f771f173850b465284920219a))
+* **ui:** the Models area, a model's page and its A/B tests ([#1078](https://github.com/lakana-labs/lakana/issues/1078)) ([f4ddb39](https://github.com/lakana-labs/lakana/commit/f4ddb399bc7cc057c71818a2c6e09684b3f34457))
+* **worker:** a model's training profile, feature drift and prediction drift ([#1053](https://github.com/lakana-labs/lakana/issues/1053)) ([d8ad90d](https://github.com/lakana-labs/lakana/commit/d8ad90db6548e9aa24fc0e89b413184e13001381))
+* **worker:** a task's read records the snapshots it read ([#946](https://github.com/lakana-labs/lakana/issues/946)) ([efb6835](https://github.com/lakana-labs/lakana/commit/efb68355dbc587b124b194345817ef9980276711))
+
+
+### Bug Fixes
+
+* **catalog:** keep a dropped tracking table's name from a deploy ([#1021](https://github.com/lakana-labs/lakana/issues/1021)) ([4e88689](https://github.com/lakana-labs/lakana/commit/4e88689e44de2ebd0f0ef83fa5a342de3cdde08c)), closes [#1016](https://github.com/lakana-labs/lakana/issues/1016)
+* **catalog:** show a deploy refusal that names a model only to the model's readers ([#1087](https://github.com/lakana-labs/lakana/issues/1087)) ([5771fe2](https://github.com/lakana-labs/lakana/commit/5771fe2fbf5f04d8dc8e0ac6a49fa629fddb4616)), closes [#1049](https://github.com/lakana-labs/lakana/issues/1049)
+* **cli:** lakana run and runs.wait wait for the drift their run queued ([#1071](https://github.com/lakana-labs/lakana/issues/1071)) ([5c4da6d](https://github.com/lakana-labs/lakana/commit/5c4da6d391e38776516acf4f2081f553255ad421)), closes [#1069](https://github.com/lakana-labs/lakana/issues/1069)
+* **core:** hide a project version's training sets from a reader who may not read their tables ([f356921](https://github.com/lakana-labs/lakana/commit/f3569210ee1242e688e54613bb18b800a0069329))
+* **core:** name the asset in the ab_test_not_joined deploy warning ([#1088](https://github.com/lakana-labs/lakana/issues/1088)) ([d749d4a](https://github.com/lakana-labs/lakana/commit/d749d4a87b384197b33e05a025c665c53ff638a8)), closes [#1073](https://github.com/lakana-labs/lakana/issues/1073)
+* **core:** pick a model's drift summary in one order, whatever the rows' order ([#1107](https://github.com/lakana-labs/lakana/issues/1107)) ([7843697](https://github.com/lakana-labs/lakana/commit/78436971805b4b94f8cbb2fb843174ec5f87afe6))
+* **core:** refuse a model commit whose tables its run may not write, before the version ([#1083](https://github.com/lakana-labs/lakana/issues/1083)) ([acdd849](https://github.com/lakana-labs/lakana/commit/acdd8497eb945f7ca6007a0c34c874c359ef596d)), closes [#991](https://github.com/lakana-labs/lakana/issues/991)
+* **sdk:** count a split run's distinct entities on disk past a million keys ([#1092](https://github.com/lakana-labs/lakana/issues/1092)) ([61d3d37](https://github.com/lakana-labs/lakana/commit/61d3d373f8540954045840cc3ccfda08d4664004)), closes [#1060](https://github.com/lakana-labs/lakana/issues/1060)
+* **sdk:** read each pointer's scoring set just before its call ([#1090](https://github.com/lakana-labs/lakana/issues/1090)) ([a8ab8c0](https://github.com/lakana-labs/lakana/commit/a8ab8c093c766fe8d3cdc4d34328782435b756dc)), closes [#1022](https://github.com/lakana-labs/lakana/issues/1022)
+* **worker:** file every model drift result under its scoring asset ([#1085](https://github.com/lakana-labs/lakana/issues/1085)) ([d1b7783](https://github.com/lakana-labs/lakana/commit/d1b7783c8d2ecbf443ce640b53c02c01c67c6954)), closes [#1057](https://github.com/lakana-labs/lakana/issues/1057)
+* **worker:** record a refused input read as permission_denied, not build_failed ([#954](https://github.com/lakana-labs/lakana/issues/954)) ([317ed17](https://github.com/lakana-labs/lakana/commit/317ed1782c176bd872401edcb355b670d2150354)), closes [#897](https://github.com/lakana-labs/lakana/issues/897)
+
+
+### Documentation
+
+* a stability promise for every public surface, and house rules ([#993](https://github.com/lakana-labs/lakana/issues/993)) ([1b76d9e](https://github.com/lakana-labs/lakana/commit/1b76d9e6623156f3b61f5cff1771866bd4900e51)), closes [#987](https://github.com/lakana-labs/lakana/issues/987)
+* show the spend_model artifact at 640 B, as scikit-learn 1.10 writes it ([#1042](https://github.com/lakana-labs/lakana/issues/1042)) ([8f2dd01](https://github.com/lakana-labs/lakana/commit/8f2dd0119a20b981ddfbd6c19571c960011546c2))
+* the new plan to v1.0.0, with a stable contract for every public surface ([#986](https://github.com/lakana-labs/lakana/issues/986)) ([08eeae2](https://github.com/lakana-labs/lakana/commit/08eeae2f3ed516b90a78046a9f97304626a67958))
+
 ## [0.24.0](https://github.com/lakana-labs/lakana/compare/v0.23.1...v0.24.0) (2026-12-05)
 
 
