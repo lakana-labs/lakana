@@ -163,3 +163,11 @@ def test_a_scoring_asset_with_drift_queues_its_predictions() -> None:
         _model_marks(_CLAIMED, dataclasses.replace(pointed, predictions=lost), snapshot_id=31)
         is None
     )
+
+
+def test_an_artifact_scoring_asset_files_its_marks_under_its_own_name() -> None:
+    """The asset's dotted name, which resolves to its artifact's catalog row (#1057)."""
+    plain = ScoringSetRead("SELECT 4", ("gold.s",), "model", ("amount",))
+    marks = _model_marks(_CLAIMED, _prepared("artifact", scoring_sets={"plain": plain}))
+    assert marks is not None
+    assert (marks.asset, [read.parameter for read in marks.scoring]) == ("gold.scores", ["plain"])

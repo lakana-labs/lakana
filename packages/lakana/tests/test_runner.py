@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import array
 import contextlib
 import dataclasses
 import datetime
@@ -19,7 +20,8 @@ import sys
 import tempfile
 import textwrap
 import time
-from collections.abc import Callable, Mapping
+import weakref
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -50,6 +52,7 @@ from lakana._models import (
     ModelVersion,
     WriteResult,
 )
+from lakana.client import Client
 from lakana.errors import (
     ArtifactCorrupt,
     AuthenticationError,
@@ -75,7 +78,11 @@ from lakana.runner import (
     SplitRead,
     TaskDescription,
     TrainingSetRead,
+    _Call,
+    _calls,
     _import_dependencies,
+    _scored_batches,
+    _scored_frames,
     main,
     parse_description,
 )
@@ -7034,6 +7041,101 @@ def test_one_call_per_pointer_with_its_model(world: _World) -> None:
     assert (_CHALLENGER_SQL, "dev") in world.client.queries.submitted
 
 
+def test_whole_frame_scoring_holds_one_pointers_inputs_at_a_time(world: _World) -> None:
+    """Each pointer's scoring set is read just before its call and let go after it (#1022)."""
+    description = parse_description(world.description(**_shadow_world(world, _SCORE_BODY)))
+    assert description.predictions is not None
+    live: weakref.WeakSet[object] = weakref.WeakSet()
+    seen: list[tuple[str | None, int]] = []
+
+    class _Set:
+        """Stands for one pointer's scoring set."""
+
+    def values_of(call: _Call) -> dict[str, object]:
+        seen.append((call.pointer, len(live)))
+        held = _Set()
+        live.add(held)
+        return {"rows": held}
+
+    def function(rows: object) -> pa.Table:
+        return pa.table({"customer_id": [1], "score": [0.5]})
+
+    scored = _scored_frames(
+        function, description, _calls(description, description.predictions), values_of
+    )
+    # No other pointer's set is alive when the next one is read, nor once all are called.
+    assert seen == [("champion", 0), ("challenger", 0)]
+    assert len(live) == 0
+    assert [call.pointer for call, _ in scored] == ["champion", "challenger"]
+
+
+def test_yielded_scoring_holds_one_pointers_inputs_at_a_time(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A yielding asset's calls read their scoring sets one after another too (#1022).
+
+    The function yields its scoring set itself, so the batch shares the set's buffers: the
+    harness must let go of a call's last batch, once sent, before the next call's read.
+    """
+    description = parse_description(
+        world.description(**_shadow_world(world, _SCORE_BODY, yields=True))
+    )
+    assert description.predictions is not None
+    held_sets: list[weakref.ref[array.array[int]]] = []
+
+    def live() -> int:
+        return sum(ref() is not None for ref in held_sets)
+
+    seen: list[tuple[str | None, int]] = []
+    current: dict[str, object] = {}
+
+    def values_of(call: _Call) -> dict[str, object]:
+        assert current == {}  # what `_UserCode` reads holds no earlier call's arguments
+        seen.append((call.pointer, live()))
+        held = array.array("q", [1, 2])  # one pointer's scoring set's memory
+        held_sets.append(weakref.ref(held))
+        column = pa.Array.from_buffers(pa.int64(), 2, [None, pa.py_buffer(held)])
+        return {"rows": pa.table({"customer_id": column, "score": [0.5, 0.25]})}
+
+    def function(rows: pa.Table) -> Iterator[pa.Table]:
+        yield rows
+
+    class _Sent:
+        """An upload that keeps nothing of a batch once it is sent, as the server's does."""
+
+        rows = 0
+
+        def add(self, arrow: pa.Table) -> None:
+            self.rows += arrow.num_rows
+
+        def commit(self) -> SimpleNamespace:
+            return SimpleNamespace(snapshot_id=1, rows=self.rows)
+
+    monkeypatch.setattr(runner, "_begin_upload", lambda client, description: _Sent())
+    batches = _scored_batches(
+        function, description, _calls(description, description.predictions), values_of, current
+    )
+    client = cast("Client", world.client)
+    record = runner._upload_batches(client, description, batches, current, predicted=True)
+    assert record["status"] == "succeeded"
+    assert seen == [("champion", 0), ("challenger", 0)]
+    assert current == {}
+    assert live() == 0
+
+
+def test_a_pointers_failure_is_reported_before_a_later_pointers_read(world: _World) -> None:
+    """Each pointer is read, called and checked before the next is read (#1022).
+
+    The champion's result is refused before the challenger's failing read is reached.
+    """
+    overrides = _shadow_world(world, "return 1")
+    world.client.queries.results[_CHALLENGER_SQL] = RuntimeError("challenger read failed")
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert record["phase"] == "validate"
+    assert "challenger read failed" not in record["message"]
+
+
 def test_only_the_act_pointers_rows_are_acted_on(world: _World) -> None:
     overrides = _shadow_world(world, _SCORE_BODY)
     assert world.run(**overrides) == 0, world.record()
@@ -7097,6 +7199,28 @@ def test_batched_shadow_scoring_commits_once(world: _World) -> None:
         ["challenger"] * 2,
     ]
     assert upload.options["source_versions"] == {"gold.m": (3, 4)}
+
+
+@pytest.mark.parametrize("pointer", ["champion", "challenger"])
+def test_a_shadow_batch_read_failure_is_phase_inputs(world: _World, pointer: str) -> None:
+    """Whichever call's batched scoring set fails on its first part, the failure is the read's.
+
+    (#1022)
+    """
+    body = "for frame in rows:\n    yield frame.select('customer_id')"
+    overrides = _shadow_world(world, body, yields=True, batched=1000)
+    failed = QueryFailed("part failed", cause=None)
+    # The first part: it is fetched by the `next` that starts the call, which `_UserCode` must
+    # judge by the arguments filled inside it.
+    world.client.queries.results[_SCORE_SQL] = (
+        [failed] if pointer == "champion" else [_SCORE_ROWS, _SCORE_ROWS]
+    )
+    world.client.queries.results[_CHALLENGER_SQL] = (
+        [failed] if pointer == "challenger" else [_CHALLENGER_ROWS]
+    )
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert (record["phase"], "part failed" in record["message"]) == ("inputs", True)
 
 
 def test_a_shadow_batch_without_rows_is_left_out(world: _World) -> None:

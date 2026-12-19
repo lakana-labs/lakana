@@ -467,9 +467,9 @@ def test_a_scoring_read_is_pinned_at_the_attempts_own_read(
     }
     unread = dataclasses.replace(read, sql="SELECT 3")
     (row,) = mark_scoring_due(
-        session, task_run=task, reads=[unread], principal_id=principal.id, now=_NOW
+        session, task_run=task, reads=[unread], principal_id=principal.id, now=_NOW, asset=asset
     )
-    assert row.read is not None and (row.read["pins"], row.read["asset"]) == (None, None)
+    assert row.read is not None and (row.read["pins"], row.read["asset"]) == (None, str(asset))
 
 
 def test_drift_false_profiles_nothing(
@@ -486,7 +486,12 @@ def test_drift_false_profiles_nothing(
     assert model_version(session, "dev", "no-namespace", 1) is None
     assert (
         mark_scoring_due(
-            session, task_run=task, reads=[off, gone, unknown], principal_id=principal.id, now=_NOW
+            session,
+            task_run=task,
+            reads=[off, gone, unknown],
+            principal_id=principal.id,
+            now=_NOW,
+            asset=uuid.uuid4(),
         )
         == []
     )

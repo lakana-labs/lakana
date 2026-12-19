@@ -33,10 +33,17 @@ from lakana_core.jobs.tz import load_zone
 from lakana_core.languages import language_problem
 from lakana_core.projects.credential_scan import MAX_ALLOW_PATTERN_CHARS, MAX_ALLOW_PATTERNS
 from lakana_core.projects.health import normalize_health
-from lakana_core.projects.issues import ProjectIssue, ProjectValidationError
+from lakana_core.projects.issues import UNNAMED_TARGET, ProjectIssue, ProjectValidationError
 from lakana_core.projects.layers import LayersConfig, layer_config_issues
 from lakana_core.projects.limits import DeployLimits
-from lakana_core.projects.yaml_loader import KeyLines, YamlError, key_line, load_yaml, shown_key
+from lakana_core.projects.yaml_loader import (
+    KeyLines,
+    YamlError,
+    key_line,
+    load_yaml,
+    may_quote_a_name,
+    shown_key,
+)
 
 Materialize = Literal["table", "view", "incremental"]
 """How an asset is materialized; mapped onto M5a write modes in `manifest`."""
@@ -469,9 +476,10 @@ def _type_name(value: str) -> str:
         If it is longer than `MAX_TYPE_NAME_CHARS` or not of the form ``module.Name``.
     """
     if len(value) > MAX_TYPE_NAME_CHARS or _TYPE_NAME.match(value) is None:
-        shown_value = value if len(value) <= MAX_TYPE_NAME_CHARS else value[:40] + "…"
+        # Not quoted: the entry may be a model's name (one meant for `load_pickle`), and the
+        # refusal's place, `models.skops_trusted.<n>`, does not withhold it (#1049).
         raise ValueError(
-            f"lists {shown_value!r}, which is not a dotted Python type name such as "
+            "lists a name that is not a dotted Python type name such as "
             '"mypackage.transformers.Clip"'
         )
     return value
@@ -1606,15 +1614,57 @@ def pydantic_issues(
             where = key_line(text, parts)
         # A validator's refusal may carry a stable code (`lakana_core.projects.drift.DriftRefusal`).
         code = getattr(error.get("ctx", {}).get("error"), "code", None)
+        model = _model_of(parts)
         issues.append(
             ProjectIssue(
                 path=path,
                 line=where,
                 message=f"{'.'.join(_loc_part(part) for part in parts)}: {message}",
                 code=code if isinstance(code, str) else None,
+                targets=() if model is None else (model,),
+                withheld=None if model is None else "",
             )
         )
     return issues
+
+
+def _model_of(parts: Sequence[object]) -> str | None:
+    """Name the model a refusal under ``[environments.<env>.]models.<key>.<model>`` tells of.
+
+    Such a refusal names the model, so it is shown only to a reader of the failed deploy who
+    may read the model, as the deploy's own refusals of pointers and A/B tests are (#1049). The
+    model is looked up in the deploy's environment, the only one the run's readers are asked
+    about.
+
+    Parameters
+    ----------
+    parts
+        The refusal's location.
+
+    Returns
+    -------
+    str or None
+        The model's dotted name under ``pointers`` or ``ab_tests``, when nothing below it may
+        quote another name. Otherwise `UNNAMED_TARGET` when the refusal may quote a name
+        anywhere in the file (`may_quote_a_name`: a key that is not one word, such as
+        `gold.a: {gold.b: 1}` or a stray `models: {gold.x: …}`, a key that is a mapping, a list
+        or not text, or a value refused as it was built), and `None` elsewhere.
+    """
+    steps = tuple(parts)
+    if steps[:1] == ("environments",) and steps[2:3] == ("models",):
+        rest = steps[3:]
+    elif steps[:1] == ("models",):  # refused, but its keys are still read and named
+        rest = steps[1:]
+    else:
+        rest = ()
+    if (
+        len(rest) > 1
+        and rest[0] in ("pointers", "ab_tests")
+        and isinstance(rest[1], str)
+        and not may_quote_a_name(rest[2:])
+    ):
+        return rest[1]
+    return UNNAMED_TARGET if may_quote_a_name(steps) else None
 
 
 def translation_config_issues(config: ProjectConfig, *, text: str, path: str) -> list[ProjectIssue]:
@@ -1846,7 +1896,16 @@ def parse_project_config(
     try:
         raw = load_yaml(normalize_source(text), what=path, max_bytes=limits.yaml_bytes)
     except YamlError as exc:
-        raise ProjectValidationError([ProjectIssue(path, exc.line, str(exc))]) from exc
+        # A repeated key under a model's place is a model's name, or tells of one (#1049).
+        model = _model_of(exc.path)
+        issue = ProjectIssue(
+            path,
+            exc.line,
+            str(exc),
+            targets=() if model is None else (model,),
+            withheld=None if model is None else "",
+        )
+        raise ProjectValidationError([issue]) from exc
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):
