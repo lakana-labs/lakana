@@ -419,7 +419,8 @@ is `claimed`: it stays where it is, and from then on only the new repository mov
 
 A pointer is removed when the repository's `lakana.yaml` no longer names it, when its model leaves
 the project, and when the repository is undeployed from the environment. `lakana undeploy` names
-the pointers it removes (those you may read), in its question and after it, and is refused if a
+the pointers it removes, in its question and after it: by name those of models you may read, and
+the others only as a count ("the pointers of 2 models you may not read"). It is refused if a
 deploy or rollback changed the deployment while it asked. Once a pointer is removed, a scoring asset of
 another repository that reads it by name fails until a deploy sets it again.
 
