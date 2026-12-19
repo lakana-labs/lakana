@@ -32,7 +32,7 @@ from lakana_core.projects.project_config import (
     RESERVED_POINTERS,
     unsafe_identifier,
 )
-from lakana_core.projects.scoring_sets import PIN_MISSING, PIN_NOT_A_MODEL
+from lakana_core.projects.scoring_sets import PIN_MISSING, PIN_NOT_A_MODEL, Refusal
 
 MAX_SHADOWS = 15
 """The most pointers one model input shadows; `lakana.assets` has the same."""
@@ -623,12 +623,13 @@ def selector_issues(
     tuple
         One issue per refused selector or `predictions=` (`PIN_NOT_A_MODEL`, `PIN_MISSING`,
         `SELECTOR_NOT_A_MODEL`, `MODEL_INPUT_NOT_A_MODEL`, the `predictions` texts and
-        `prediction_rule_issues`), and one warning per pointer the environment does not set
-        (`POINTER_NOT_SET`, `SHADOW_NOT_SET`), per plain model input when the environment
-        names a champion (`LATEST_WITH_CHAMPION`) and per model input that acts on a pointer of
-        a model with a standing A/B test without ``split=`` (`AB_TEST_NOT_JOINED`), stored as
-        ``{"warning", "tables": [model]}`` so a reader who may not read the model never sees
-        it.
+        `prediction_rule_issues`; `PIN_MISSING` targets the model, and a reader of the failed
+        deploy who may not read it is shown `PIN_NOT_A_MODEL` instead), and one warning per
+        pointer the environment does not set (`POINTER_NOT_SET`, `SHADOW_NOT_SET`), per plain
+        model input when the environment names a champion (`LATEST_WITH_CHAMPION`) and per
+        model input that acts on a pointer of a model with a standing A/B test without
+        ``split=`` (`AB_TEST_NOT_JOINED`), stored as ``{"warning", "tables": [model]}`` so a
+        reader who may not read the model never sees it.
     """
     issues: list[ProjectIssue] = []
     warnings: list[dict[str, object]] = []
@@ -636,9 +637,10 @@ def selector_issues(
         if asset.kind != "python":
             continue
         line = asset.block_line or asset.body_line
-        problems = prediction_rule_issues(asset)
+        said_plainly = prediction_rule_issues(asset)
         if asset.predictions is not None:
-            problems += _predictions_issues(asset, models)
+            said_plainly += _predictions_issues(asset, models)
+        problems = [Refusal(message) for message in said_plainly]
         selectors = {selector.parameter: selector for selector in asset.model_selectors}
         for parameter, name in asset.inputs:
             selector = selectors.get(parameter)
@@ -647,20 +649,26 @@ def selector_issues(
                 if selector is None:
                     continue
                 if selector.version is not None:
-                    problems.append(PIN_NOT_A_MODEL.format(**said, version=selector.version))
+                    problems.append(
+                        Refusal(PIN_NOT_A_MODEL.format(**said, version=selector.version))
+                    )
                 elif selector.act is not None:
-                    problems.append(SELECTOR_NOT_A_MODEL.format(**said, pointer=selector.act))
+                    problems.append(
+                        Refusal(SELECTOR_NOT_A_MODEL.format(**said, pointer=selector.act))
+                    )
                 else:
-                    problems.append(MODEL_INPUT_NOT_A_MODEL.format(**said))
+                    problems.append(Refusal(MODEL_INPUT_NOT_A_MODEL.format(**said)))
                 continue
             standing = pointers_of(name)
             if selector is not None and selector.version is not None:
                 if not version_live(name, selector.version):
-                    problems.append(
-                        PIN_MISSING.format(
-                            **said, version=selector.version, environment=environment
-                        )
+                    # It tells that the input is a model: others read the refusal a pin on
+                    # what is not one gets (#1049).
+                    text = PIN_MISSING.format(
+                        **said, version=selector.version, environment=environment
                     )
+                    withheld = PIN_NOT_A_MODEL.format(**said, version=selector.version)
+                    problems.append(Refusal(text, (name,), withheld))
                 continue
             if selector is None or selector.act is None:
                 if "champion" in standing:
@@ -679,5 +687,10 @@ def selector_issues(
                     **said, pointer=selector.act, environment=environment, test=test
                 )
                 warnings.append({"warning": text, "tables": [name]})
-        issues.extend(ProjectIssue(asset.path, line, message) for message in problems)
+        issues.extend(
+            ProjectIssue(
+                asset.path, line, told.message, targets=told.targets, withheld=told.withheld
+            )
+            for told in problems
+        )
     return issues, warnings

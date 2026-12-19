@@ -39,6 +39,7 @@ from lakana_core.drift.model_drift import (
     NOT_READ,
     PREDICTION,
     TOO_MANY_SEGMENTS,
+    filed_under,
     judge_features,
     judge_predictions,
     unjudged,
@@ -58,7 +59,7 @@ from lakana_core.drift.queue import (
     model_version,
     tables_behind_each,
 )
-from lakana_core.identifiers import TableRef
+from lakana_core.identifiers import TableRef, shown
 from lakana_core.models import (
     Environment,
     MlDriftResult,
@@ -528,6 +529,42 @@ def handle_predictions(
         _record(session, results, environment_id=row.environment_id)
 
 
+def _asset_gone(session: Session, row: DriftProfile) -> bool:
+    """Say whether a scoring marker's asset was dropped since the marker was queued (#1057).
+
+    Its results would be filed under the dropped row, which their foreign key refuses, so the
+    marker could never finish; it is finished with no result instead, and the log says so. A
+    row still there is locked against deletion (``FOR KEY SHARE``) until the caller commits.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    row
+        The marker.
+
+    Returns
+    -------
+    bool
+        `True` for a scoring marker whose asset's catalog row no longer exists (logged).
+    """
+    if row.subject != SCORING:
+        return False
+    asset, _ = filed_under(row)
+    # A key-share lock (on Postgres) holds the row until the caller commits, so a drop cannot
+    # land between this check and the insert of the results that name it.
+    if (
+        asset is not None
+        and session.get(Table, asset, with_for_update={"key_share": True}, populate_existing=True)
+        is not None
+    ):
+        return False
+    logger.warning(
+        "The scoring asset of drift profile %s no longer exists; it is not judged.", row.id
+    )
+    return True
+
+
 def handle_model_marker(
     session: Session, engine: RunEngine, row: DriftProfile, attempt: int
 ) -> None:
@@ -549,7 +586,9 @@ def handle_model_marker(
     Exception
         Whatever the read raised; the caller tries again or fails the marker.
     """
-    if row.subject == TRAINING:
+    if _asset_gone(session, row):
+        finish_profile(session, row, None, failed=True, now=db_now(session), attempt=attempt)
+    elif row.subject == TRAINING:
         handle_training(session, engine, row, attempt)
     elif row.subject == PREDICTIONS:
         handle_predictions(session, engine, row, attempt)
@@ -564,7 +603,8 @@ def fail_model_marker(
 
     A failed training profile leaves the version usable: its scoring runs say
     ``no_training_profile``. A failed scoring profile says ``no_metrics`` with the reason for
-    each feature; a failed prediction profile for each named column of each version the run
+    each feature (none when its asset was dropped since); a failed prediction profile for each
+    named column of each version the run
     scored (with ``columns: all`` the columns are not known, and only the marker says it).
 
     Parameters
@@ -593,7 +633,7 @@ def fail_model_marker(
                 row, version, _columns(row), kind=PREDICTION, reason=reason, now=now
             )
         ]
-    elif row.subject == SCORING:
+    elif row.subject == SCORING and not _asset_gone(session, row):
         version = session.get(MlModelVersion, row.model_version_id)
         assert version is not None  # nosec B101 -- the marker goes with its version
         results = unjudged(row, version, _columns(row), kind=FEATURE, reason=reason, now=now)
@@ -648,7 +688,9 @@ class ModelMarks:
     environment
         The environment's name.
     asset
-        The scoring asset's dotted name: the table its results are filed under.
+        The scoring asset's dotted name: the table or artifact its results are filed under.
+        When neither exists any more as the attempt is recorded, its scoring sets are not
+        judged.
     scoring
         The reads of the scoring sets, one per scoring set and version scored.
     predictions
@@ -686,6 +728,13 @@ class ModelMarks:
         ref = TableRef.from_dotted(self.environment, marks.table)
         table_id = resolve_table_id(session, self.environment, ref.namespace.joined(), ref.name)
         table = None if table_id is None else session.get(Table, table_id)
+        if table is None:
+            logger.warning(
+                "The prediction table %s of task run %s no longer exists; its predictions' "
+                "drift is not judged.",
+                shown(marks.table),
+                self.task_run_id,
+            )
         row = (
             None
             if table is None
@@ -728,14 +777,25 @@ class ModelMarks:
                 asset = resolve_table_id(
                     session, self.environment, ref.namespace.joined(), ref.name
                 )
-                rows = mark_scoring_due(
-                    session,
-                    task_run=task_run,
-                    reads=self.scoring,
-                    principal_id=self.principal_id,
-                    now=now,
-                    asset=asset,
-                )
+                rows = []
+                if asset is not None:
+                    rows = mark_scoring_due(
+                        session,
+                        task_run=task_run,
+                        reads=self.scoring,
+                        principal_id=self.principal_id,
+                        now=now,
+                        asset=asset,
+                    )
+                elif self.scoring:
+                    # Results filed under no asset would share their key with those of any
+                    # other asset gone the same way (#1057).
+                    logger.warning(
+                        "The scoring asset %s of task run %s no longer exists; its scoring "
+                        "sets' drift is not judged.",
+                        shown(self.asset),
+                        self.task_run_id,
+                    )
                 if self.predictions is not None:
                     rows += self._predictions(session, task_run, self.predictions, now)
                 session.add_all(rows)

@@ -118,8 +118,8 @@ def filed_under(row: DriftProfile) -> tuple[uuid.UUID | None, str | None]:
     Returns
     -------
     tuple
-        The table (a prediction marker's own; the scoring marker's ``asset``, `None` when it
-        names none) and the scoring set (`None` for predictions).
+        The scoring asset's catalog row (a prediction marker's own table; the scoring marker's
+        ``asset``, its table or artifact) and the scoring set (`None` for predictions).
     """
     if row.subject == PREDICTIONS:
         return row.table_id, None
