@@ -167,10 +167,14 @@ test.describe("the Models area against the server", () => {
     await page.goto(`/models/${environment}/gold/churn/ab-tests/retention`);
     await expect(page.getByRole("heading", { level: 1, name: "A/B test retention" })).toBeVisible();
     const sizes = page.getByRole("region", { name: "Group sizes" });
-    await expect(sizes).toContainText("1,080");
-    await expect(sizes).toContainText("120");
+    // Counts are read from the table's cells: the region also links the run by its random id,
+    // which may hold any digits ("Run 637a5d42").
+    await expect(sizes.getByRole("row")).toHaveCount(3);
+    await expect(sizes.getByRole("cell", { name: "1,080", exact: true })).toHaveCount(2);
+    await expect(sizes.getByRole("cell", { name: "120", exact: true })).toHaveCount(2);
     await expect(sizes).not.toContainText("hidden_scores");
-    await expect(sizes).not.toContainText("63");
+    await expect(sizes.getByRole("cell", { name: "63", exact: true })).toHaveCount(0);
+    await expect(sizes.getByRole("cell", { name: "7", exact: true })).toHaveCount(0);
     await expect(sizes.getByText("1 prediction table you may not read is left out.")).toBeVisible();
     expect(await violations(page), "the test").toEqual([]);
     await page.context().close();
