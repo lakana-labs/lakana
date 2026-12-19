@@ -719,6 +719,23 @@ def test_drift_ties_of_one_moment_go_to_the_higher_version(
     assert (shown.state, shown.version, shown.run_id) == ("fired", 2, _RUN_2)
 
 
+@pytest.mark.parametrize("newest_first", [False, True])
+def test_a_models_drift_does_not_depend_on_the_order_of_its_versions(
+    session: Session, monkeypatch: pytest.MonkeyPatch, newest_first: bool
+) -> None:
+    """The database returns the versions' results in any order; a tie still goes to the higher."""
+    first, second = versions(session, 1, 2)
+    _stored(session, first, minutes=3, run_id=_RUN_1, state="fired")
+    _stored(session, second, minutes=3, run_id=_RUN_2, state="fired")
+    found = drift_summaries(session, [first.id, second.id])
+    order = [second.id, first.id] if newest_first else [first.id, second.id]
+    monkeypatch.setattr(
+        "lakana_core.drift.read.drift_summaries", lambda *_: {key: found[key] for key in order}
+    )
+    shown = model_drift_summaries(session, {first.artifact_id: [1, 2]})
+    assert shown[first.artifact_id].version == 2
+
+
 @pytest.mark.parametrize(
     ("other", "expected"),
     [("ok", "from_a_newer_worker"), ("no_history", "no_history"), ("fired", "fired")],

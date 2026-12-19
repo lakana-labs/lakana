@@ -7,6 +7,7 @@
  */
 import type { Page } from "@playwright/test";
 
+import { stubNow } from "./clock";
 import { ADMIN_SESSION } from "./session";
 
 /** The provider's sign-in page the stubbed starts answer. */
@@ -155,7 +156,7 @@ export async function stubProvider(
     if (world.refuse !== null) {
       return route.fulfill(refusal(world.refuse));
     }
-    world.stepUpUntil = new Date(Date.now() + 15 * 60_000).toISOString();
+    world.stepUpUntil = new Date(stubNow() + 15 * 60_000).toISOString();
     return route.fulfill({
       json: { return_to: world.returnTo, step_up_until: world.stepUpUntil },
     });
@@ -299,7 +300,7 @@ export async function stubLinkedKim(
       return route.fulfill({ status: 204 });
     },
   );
-  world.stepUpUntil = new Date(Date.now() + 15 * 60_000).toISOString();
+  world.stepUpUntil = new Date(stubNow() + 15 * 60_000).toISOString();
 }
 
 /**

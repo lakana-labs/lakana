@@ -100,8 +100,16 @@ from lakana_core.ml.pointers import (
     standing_by_artifact,
 )
 from lakana_core.ml.record import FeatureColumn, ModelRecord, TrainingRecord, TrainingTable
-from lakana_core.ml.tracking import is_tracked, tracked_state, write_tracking
+from lakana_core.ml.tracking import (
+    TRACKING_REFUSED,
+    TRACKING_REFUSED_CODE,
+    check_tracking,
+    is_tracked,
+    tracked_state,
+    write_tracking,
+)
 from lakana_core.models import (
+    ArtifactUpload,
     ArtifactVersion,
     AuditEventType,
     JobVersion,
@@ -878,8 +886,11 @@ class MlModelService:
         row, its due training profiles (`lakana_core.drift.queue.mark_training_due`) and
         `MODEL_VERSION_ADDED`. Then, after the artifact's lock is released, the
         version's params and metrics are appended to the model's two tables
-        (`lakana_core.ml.tracking.write_tracking`); when that fails, the version is stored all
-        the same and its record says it is not tracked yet.
+        (`lakana_core.ml.tracking.write_tracking`). What that write would refuse is checked
+        before the version is stored (`lakana_core.ml.tracking.check_tracking`); when the write
+        is refused all the same, the commit raises, the version stored; when it fails for
+        another reason, the version is stored all the same and its record says it is not
+        tracked yet.
 
         Parameters
         ----------
@@ -906,11 +917,16 @@ class MlModelService:
         ------
         PermissionDenied
             If the caller may not write the name; with `MODEL_COMMIT_TASK_ONLY` if it is not
-            the task that trains this model; if a source may not be read, or the guard refuses.
+            the task that trains this model; if a source may not be read, or the guard refuses;
+            with `TRACKING_NOT_GRANTED` (nothing stored) if it may not create or write a table
+            of the model's params and metrics; with `TRACKING_REFUSED` if that write is refused
+            after the version is stored (or, for a repeated commit, after it was).
         NotFoundError
             If the artifact or a source does not exist.
         ValidationError
-            If a source is malformed, a read is not this attempt's (`MODEL_READ_NOT_YOURS`,
+            With `TRACKING_NOT_OWN` (code ``model_tracking_not_own``, nothing stored) if a
+            table under the name of the model's params or metrics is not the model's; if a
+            source is malformed, a read is not this attempt's (`MODEL_READ_NOT_YOURS`,
             `MODEL_READ_NOT_AN_INPUT`), is filed under an input whose tables it did not read
             (`MODEL_READ_OUTSIDE_INPUT`), a training set differs from the deployed one
             (`MODEL_TRAINING_SET_CHANGED`), or a feature table's columns differ from those its
@@ -932,6 +948,10 @@ class MlModelService:
         self._check_training_sets(record, deployed)
         inputs, restricted, snapshots = self._inputs(entry, deployed, reads, attempt, sources)
         self._check_training_columns(p, ref.environment, record, deployed, snapshots)
+        if not self._committed(artifact.id, upload_id):
+            # A repeat of a stored version's commit skips it: "no version was stored" would
+            # not be true, and `_track` answers a refused write with `TRACKING_REFUSED`.
+            check_tracking(self._session, self._catalog, self._authz, p, ref, artifact.id)
 
         def add_record(version: ArtifactVersion, now: datetime) -> None:
             self._add_record(p, ref, bound, version, record, inputs, restricted, now)
@@ -957,13 +977,41 @@ class MlModelService:
             version=result.version, model=model, deleted_versions=result.deleted_versions
         )
 
+    def _committed(self, artifact_id: uuid.UUID, upload_id: uuid.UUID) -> bool:
+        """Say whether an upload of the artifact already stored its version.
+
+        Only to skip the check before storing: `_commit_version` finds and checks the upload
+        itself.
+
+        Parameters
+        ----------
+        artifact_id
+            The artifact.
+        upload_id
+            The upload.
+
+        Returns
+        -------
+        bool
+            `True` when the upload is the artifact's and committed.
+        """
+        upload = self._session.get(ArtifactUpload, upload_id)
+        return (
+            upload is not None
+            and upload.artifact_id == artifact_id
+            and upload.committed_version is not None
+        )
+
     def _track(
         self, p: PrincipalRef, ref: TableRef, model: MlModelVersion, version: VersionView
     ) -> MlModelVersion:
         """Write what is missing of a committed version's params and metrics, after its commit.
 
-        The version is stored whatever happens here: a refusal, a failure or any unexpected
-        error is logged (the last with its traceback), the session rolled back, and the version
+        The version is stored whatever happens here. A refusal (`PermissionDenied`: a lockdown,
+        or a grant revoked since `check_tracking`) repeats on every attempt, so it is raised as
+        `TRACKING_REFUSED` (code ``model_tracking_refused``) and the harness does not retry
+        it. A failure or any unexpected error
+        is logged (the last with its traceback), the session rolled back, and the version
         answers untracked, so the harness repeats the commit and then retries the attempt; the
         commit never answers 500 for it.
 
@@ -982,6 +1030,11 @@ class MlModelService:
         -------
         MlModelVersion
             The record as it is now.
+
+        Raises
+        ------
+        PermissionDenied
+            `TRACKING_REFUSED` (code ``model_tracking_refused``), when the write is refused.
         """
         model_id = model.id
         try:
@@ -994,6 +1047,23 @@ class MlModelService:
                 run_id=version.run_id,
                 commit_sha=version.commit_sha,
             )
+        except PermissionDenied as exc:
+            # A refusal (a grant revoked, a lockdown, an attempt superseded or cancelled) is
+            # answered as one, so the harness does not retry and store another version (#991).
+            self._session.rollback()
+            logger.warning(
+                "Version %d of the model %s is stored, but its params and metrics may not be "
+                "written to their tables: %s",
+                version.version,
+                shown(ref.dotted()),
+                exc,
+            )
+            raise PermissionDenied(
+                TRACKING_REFUSED.format(
+                    version=version.version, model=shown(ref.dotted()), cause=exc
+                ),
+                code=TRACKING_REFUSED_CODE,
+            ) from exc
         except Exception as exc:  # the version is stored: never a 500 here
             self._session.rollback()
             expected = isinstance(exc, (LakanaError, OSError))
