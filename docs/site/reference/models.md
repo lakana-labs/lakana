@@ -272,6 +272,15 @@ builds the join with exactly those columns.
 `model=` that is no input of the asset, and the spine and time rules of `training_set`, are
 refused by `lakana.scoring_set` and `@asset` themselves, with the same words at deploy.
 
+Each refusal of a scoring set but the one for an input that is no model tells that the input
+is a model, and those about the spine or the feature tables tell whether they exist, what they
+are or lack, and which columns a feature table taken whole has. A reader of the failed deploy
+who may not read the model, the spine or those feature tables (other than the project's own
+tables) is shown the line for an input that is no model in its place, in the same order, so a
+missing table reads as one they may not read. As the feature tables are checked before the
+spine, every refusal about the spine tells of them too; the one about a model trained on its own scores is
+left out for them.
+
 **At run time** the task fails for good (`code_changed`) when the loaded version does not fit
 what the deploy froze:
 
@@ -303,8 +312,10 @@ numbers belong to one environment.``
 Version numbers count per environment: version 7 in `dev` and version 7 in `prod` are two
 different models, so a pin copied from one environment to another either names a version that
 environment has or fails the deploy. Only a model input may be pinned (``Input `<parameter>` pins
-version <n> of `<name>`, which is not a model; only a model input may be pinned: remove
-"@<n>".``). A pinned version deleted after the deploy fails the task (see [Loading a
+version <n> of `<name>`, which is not a model, or you may not read it; only a model input may be
+pinned: remove "@<n>".``). A reader of the failed deploy who may not read the model is shown
+this line in place of the one for a missing version, so the deploy's error does not tell them
+the name is a model. A pinned version deleted after the deploy fails the task (see [Loading a
 model](#loading-a-model)). To read the version an environment names, rather than one number,
 read a [pointer](#scoring-by-pointer).
 
@@ -346,8 +357,22 @@ version, a plain artifact version, and a model you may not read are refused with
 model version; `lakana model version list gold.churn_model --env prod` shows which exist.``
 
 A dry run checks the same. The deploy checks the versions again while it records them, so a
-version deleted in between is caught there and nothing of the deploy is recorded. Two pointers
-on one version (`champion: 5, challenger: 5`, as just after a promotion) are both recorded, and
+version deleted in between is caught there and nothing of the deploy is recorded. A refusal that
+names a model, here and for A/B tests below (also one of `lakana.yaml` itself, such as a pointer
+name, too many pointers or a repeated key under `environments.<env>.models.pointers.<model>`,
+or under the top-level `models:`, which is refused),
+is shown in the failed deploy's error only to the one who deployed and to a reader who may read
+the model, as a line about a table you may not read is; to anyone else it is left out. A
+refusal that may quote another name is shown only to the one who deployed. In `lakana.yaml` that
+is a refusal at or below a key that is not one word, other than the model's own name under
+`pointers` or `ab_tests` (a word holds only letters, digits, `_` and
+`-`, never a dot, so `Champion` is one and `gold.other` is not), such as
+`split: {gold.other: 10%}` below a model or a stray `models: {gold.churn: …}`; at or below a key
+that is not text (`!!binary …`, a number) or is a mapping or a list; and of a value refused for
+its tag (`gold.churn_model: {champion: !!int gold.other}`). The same rule holds for the YAML
+refusals of an asset's `/* lakana */` header, a glossary file and a translation file. A refused
+merge key (`<<`) quotes no name and is not withheld. Two
+pointers on one version (`champion: 5, challenger: 5`, as just after a promotion) are both recorded, and
 the deploy warns.
 
 **What the deploy records.** Every move is kept: when each pointer was set, the version it named,
@@ -673,7 +698,8 @@ ran it, and when and by whom a later deploy, rollback or undeploy closed it. Eac
 `MODEL_AB_TEST_CHANGED` audit event ([Audit events](#audit-events)). A test belongs to the
 repository that started it: an undeploy of that repository ends its tests. A change of a model
 you may not read is left out of a deploy's answer, and so is, in a project version, the model's
-test (counted in `hidden_ab_test_models`).
+test (counted in `hidden_ab_test_models`). A refusal of a test, which names its model, is shown
+in a failed deploy's error only to the one who deployed and to the model's readers.
 
 **Rolling back.** `lakana rollback` restores the tests of the commit it rolls back to, as a deploy
 of that commit would, under the same checks. A test that cannot be restored, such as one that
