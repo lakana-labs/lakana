@@ -176,6 +176,12 @@ test.describe("the Models area against the server", () => {
     await expect(sizes.getByRole("cell", { name: "63", exact: true })).toHaveCount(0);
     await expect(sizes.getByRole("cell", { name: "7", exact: true })).toHaveCount(0);
     await expect(sizes.getByText("1 prediction table you may not read is left out.")).toBeVisible();
+    // The sizes of each run list the same tables run by run, and leave the same one out.
+    const runs = page.getByRole("region", { name: "Sizes of each scoring run" });
+    await expect(runs.getByRole("cell", { name: "1,080", exact: true }).first()).toBeVisible();
+    await expect(runs).not.toContainText("hidden_scores");
+    await expect(runs.getByRole("cell", { name: "63", exact: true })).toHaveCount(0);
+    await expect(runs.getByRole("cell", { name: "7", exact: true })).toHaveCount(0);
     expect(await violations(page), "the test").toEqual([]);
     await page.context().close();
   });
