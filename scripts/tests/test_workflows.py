@@ -1177,19 +1177,30 @@ def test_the_3_14_run_uploads_its_coverage_report_also_when_the_ratchet_fails() 
     assert names.index("Upload the coverage report") > names.index("Coverage ratchet")
 
 
-def test_the_unit_suite_runs_in_five_shards_per_version() -> None:
-    """Each shard runs a fifth of the test files, chosen by ``scripts/pytest_selection.py``."""
+UNIT_SHARDS = "${{ matrix.python-version == '3.14' && 6 || 5 }}"
+"""How many shards ``unit`` runs on a version, in the job's name."""
+
+
+def test_the_unit_suite_runs_in_six_shards_on_3_14_and_five_on_3_11() -> None:
+    """The shards a version runs are exactly the ones it splits the files into.
+
+    A shard missing from the matrix would leave its test files unrun without any failure.
+    """
     job = _jobs("ci.yml")["unit"]
-    assert job["strategy"]["matrix"]["shard"] == [1, 2, 3, 4, 5]
-    assert job["strategy"]["matrix"]["python-version"] == (
+    matrix = job["strategy"]["matrix"]
+    assert matrix["shard"] == [1, 2, 3, 4, 5]
+    assert matrix["include"] == [{"python-version": "3.14", "shard": 6}]
+    assert matrix["python-version"] == (
         '${{ fromJSON(needs.changes.outputs.python_versions || \'["3.11","3.14"]\') }}'
     )
     assert job["strategy"]["fail-fast"] is False
-    assert job["name"] == "unit (${{ matrix.python-version }}, ${{ matrix.shard }}/5)"
+    assert job["name"] == (
+        "unit (${{ matrix.python-version }}, ${{ matrix.shard }}/" + UNIT_SHARDS + ")"
+    )
     assert job["needs"] == "changes"
     steps = _test_steps("unit")
-    for name in ("Unit tests (with coverage)", "Unit tests"):
-        assert steps[name]["env"] == {"LAKANA_TEST_SHARD": "${{ matrix.shard }}/5"}
+    for name, count in (("Unit tests (with coverage)", 6), ("Unit tests", 5)):
+        assert steps[name]["env"] == {"LAKANA_TEST_SHARD": f"${{{{ matrix.shard }}}}/{count}"}
     # The oldest-Polars step lists its files itself and must not be sharded.
     assert "env" not in steps["Unit tests on the oldest supported Polars"]
     assert "LAKANA_TEST_SHARD" not in str(job.get("env", {}))
@@ -3068,10 +3079,13 @@ def _check_names() -> list[str]:
         matrix = job.get("strategy", {}).get("matrix", {})
         versions = ["3.11", "3.14"] if "python-version" in matrix else [None]
         for version in versions:
-            for shard in matrix.get("shard", [None]):
+            # An `include` entry here is one more shard of one version (`unit` on 3.14).
+            more = [e["shard"] for e in matrix.get("include", []) if e["python-version"] == version]
+            for shard in [*matrix.get("shard", [None]), *more]:
                 values = ", ".join(str(v) for v in (version, shard) if v is not None)
                 name = job.get("name", f"{key} ({values})" if values else key)
                 name = name.replace("${{ matrix.python-version }}", str(version))
+                name = name.replace(UNIT_SHARDS, "6" if version == "3.14" else "5")
                 names.append(name.replace("${{ matrix.shard }}", str(shard)))
     return names
 
@@ -3080,7 +3094,9 @@ def test_every_ci_job_has_a_time_budget() -> None:
     """``scripts/time_budgets.py jobs`` fails a job without one; this finds it before CI does."""
     budgets = read_budgets(ROOT / BUDGETS)
     names = [name for name in _check_names() if name != "time budgets"]
-    assert "unit (3.14, 5/5)" in names
+    assert "unit (3.11, 5/5)" in names
+    assert "unit (3.14, 6/6)" in names
+    assert not any("${{" in name for name in names)
     assert "unit (macos, 5/5)" in names
     assert "test (3.11)" in names
     assert "integration (services, 3/3)" in names
