@@ -587,12 +587,13 @@ class _UserCode(_Phase):
     Parameters
     ----------
     values
-        The function's arguments; each `_Batches` among them says what it raised.
+        The function's arguments; each `_Batches` among them says what it raised. Read when the
+        block ends, so a dict filled inside it (`_scored_batches`' current call) counts.
     """
 
     def __init__(self, values: dict[str, object]) -> None:
         super().__init__("function")
-        self._batches = [value for value in values.values() if isinstance(value, _Batches)]
+        self._values = values
 
     def __exit__(
         self,
@@ -617,7 +618,8 @@ class _UserCode(_Phase):
             Of phase ``inputs`` for the error a batched input raised while fetching a part, of
             phase ``function`` for anything else.
         """
-        if exc is not None and any(batches.failed is exc for batches in self._batches):
+        batches = [value for value in self._values.values() if isinstance(value, _Batches)]
+        if exc is not None and any(each.failed is exc for each in batches):
             raise Failure("inputs", exc) from exc
         super().__exit__(exc_type, exc, traceback_)
 
@@ -3589,8 +3591,21 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
         if description.predictions is not None:
             calls = _calls(description, description.predictions)
             loaded: dict[int, Model] = {}
-            each = [
-                _call_values(
+
+            def values_of(call: _Call) -> dict[str, object]:
+                """Read one call's arguments (`_call_values`).
+
+                Parameters
+                ----------
+                call
+                    The call.
+
+                Returns
+                -------
+                dict
+                    Its arguments.
+                """
+                return _call_values(
                     function,
                     client,
                     description,
@@ -3601,20 +3616,22 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
                     per_call,
                     loaded,
                 )
-                for call in calls
-            ]
+
             if description.yields:
+                # The current call's arguments, which `_scored_batches` keeps here so that a
+                # batched input's failure reads as phase `inputs` (`_UserCode`).
+                current: dict[str, object] = {}
                 # Inside the workspace: the generator may still read an artifact input's files.
                 written = _upload_batches(
                     client,
                     description,
-                    _scored_batches(function, description, calls, each),
-                    {f"{n}:{k}": v for n, called in enumerate(each) for k, v in called.items()},
+                    _scored_batches(function, description, calls, values_of, current),
+                    current,
                     predicted=True,
                     tally=tally,
                 )
                 return _sized(written, tally)
-            scored = _scored_frames(function, description, calls, each, tally)
+            scored = _scored_frames(function, description, calls, values_of, tally)
             result = None
         else:
             scored = None
@@ -4037,10 +4054,14 @@ def _scored_frames(
     function: Callable[..., object],
     description: TaskDescription,
     calls: list[_Call],
-    each: list[dict[str, object]],
+    values_of: Callable[[_Call], dict[str, object]],
     tally: _AbTally | None = None,
 ) -> list[tuple[_Call, pa.Table]]:
     """Call the function once per pointer and add Lakana's columns to each result.
+
+    Each call's arguments are read just before it and let go after it, and its result is
+    converted at once: at any time the task holds one pointer's scoring set, besides the rows
+    converted so far (#1022).
 
     Parameters
     ----------
@@ -4050,8 +4071,8 @@ def _scored_frames(
         The task description, with `predictions`.
     calls
         The calls (`_calls`).
-    each
-        Each call's arguments (`_call_values`).
+    values_of
+        Reads one call's arguments (`_call_values`).
     tally
         The run's A/B test, when it splits by one.
 
@@ -4068,18 +4089,60 @@ def _scored_frames(
         cannot be written.
     """
     predictions = cast("PredictionsRead", description.predictions)
-    results: list[tuple[_Call, object]] = []
-    for call, values in zip(calls, each, strict=True):
-        with _UserCode(values):
-            results.append((call, function(**values)))
-    # A call without rows adds none, whatever its columns; the first call's stand for all.
-    kept = [(call, result) for call, result in results if _row_count(result) != 0] or results[:1]
     scored: list[tuple[_Call, pa.Table]] = []
-    with _Phase("validate"):
-        for call, result in kept:
-            arrow = _to_arrow(result, columns_optional=description.write != "replace")
-            scored.append((call, _with_columns(arrow, call, predictions, tally)))
+    # A call without rows adds none, whatever its columns; the first call's stand for all when
+    # no call has any. Kept unconverted, as it is only converted then.
+    empty: tuple[_Call, object] | None = None
+    for call in calls:
+        values = values_of(call)
+        with _UserCode(values):
+            result = function(**values)
+        del values
+        if _row_count(result) == 0:
+            empty = empty or (call, result)
+            continue
+        scored.append(_scored_frame(description, predictions, call, result, tally))
+        del result
+    if not scored and empty is not None:
+        scored.append(_scored_frame(description, predictions, *empty, tally))
     return scored
+
+
+def _scored_frame(
+    description: TaskDescription,
+    predictions: PredictionsRead,
+    call: _Call,
+    result: object,
+    tally: _AbTally | None,
+) -> tuple[_Call, pa.Table]:
+    """Convert one call's result and add Lakana's columns to it.
+
+    Parameters
+    ----------
+    description
+        The task description.
+    predictions
+        Its `predictions`.
+    call
+        The call.
+    result
+        What the function returned.
+    tally
+        The run's A/B test, when it splits by one.
+
+    Returns
+    -------
+    tuple
+        The call with its rows.
+
+    Raises
+    ------
+    Failure
+        Of phase ``validate`` for a result that cannot be written.
+    """
+    with _Phase("validate"):
+        arrow = _to_arrow(result, columns_optional=description.write != "replace")
+        return call, _with_columns(arrow, call, predictions, tally)
 
 
 def _row_count(value: object) -> int | None:
@@ -4171,9 +4234,13 @@ def _scored_batches(
     function: Callable[..., object],
     description: TaskDescription,
     calls: list[_Call],
-    each: list[dict[str, object]],
+    values_of: Callable[[_Call], dict[str, object]],
+    current: dict[str, object],
 ) -> Generator[tuple[_Call, object]]:
     """Call the function once per pointer, as the upload asks for batches, and pass them on.
+
+    The calls run one after another, each generator closed before the next call's arguments
+    are read, so one pointer's scoring set is held at a time (#1022).
 
     Parameters
     ----------
@@ -4183,23 +4250,33 @@ def _scored_batches(
         The task description.
     calls
         The calls (`_calls`).
-    each
-        Each call's arguments (`_call_values`).
+    values_of
+        Reads one call's arguments (`_call_values`), just before the call.
+    current
+        Holds the current call's arguments while it runs, for `_UserCode`; emptied once it
+        ends. Left as it is when the call fails, so the failure is told by its own arguments.
 
     Yields
     ------
     tuple
         The call and one batch it yielded (or the one result it returned).
     """
-    for call, values in zip(calls, each, strict=True):
-        result = function(**values)
+    for call in calls:
+        current.clear()
+        current.update(values_of(call))
+        result = function(**current)
         produced = result if inspect.isgenerator(result) else iter((result,))
         try:
             for value in produced:
                 yield call, value
+                # Sent by now: a batch may share the scoring set's buffers, which must go
+                # before the next call's read.
+                del value
         finally:
             if inspect.isgenerator(produced):
                 produced.close()
+        del result, produced
+        current.clear()
 
 
 def _type_name(field: pa.Field) -> str:
@@ -4413,6 +4490,9 @@ def _upload_batches(
         first_call: _Call | None = None
         rows = number = 0
         while True:
+            # The batch sent last may share a call's scoring set's buffers: let go of it before
+            # `next` reads the next call's (`_scored_batches`).
+            value = converted = arrow = None
             with _UserCode(values):
                 value = next(batches, _NO_BATCH)
             if value is _NO_BATCH:

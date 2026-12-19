@@ -520,6 +520,8 @@ features, so a challenger trained on other features still gets the right columns
 every call go to the asset's one table in one commit: a customer has a row from the champion and
 a row from the challenger. The [prediction columns](#prediction-columns) tell them apart, and only
 the champion's rows have `act` true. A downstream asset that acts on the scores reads `WHERE act`.
+Each pointer's scoring set is read just before its call and let go after it, so a task holds one
+scoring set at a time, beside the rows scored so far.
 
 **Rules.**
 
