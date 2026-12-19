@@ -195,6 +195,7 @@ def test_duplicate_key_in_block_is_an_error_on_the_file_line() -> None:
         "depends_on: [!gold.m x]\n",
         "columns: {gold.m: 1, gold.m: 2}\n",
         "? {gold.m: 1, gold.m: 2}\n: 1\n",
+        "columns: {!!binary Z29sZC5t: 1, !!binary Z29sZC5t: 2}\n",
     ],
 )
 def test_a_yaml_refusal_that_may_quote_a_name_is_shown_to_no_reader(block: str) -> None:
@@ -214,9 +215,11 @@ def test_a_repeated_field_name_is_shown_to_every_reader() -> None:
 
 
 def test_merge_key_in_block_is_an_error() -> None:
-    """`<<` is refused in front-matter too."""
-    with pytest.raises(ProjectValidationError, match="merge keys"):
+    """`<<` is refused in front-matter too, and shown to every reader: it quotes no name."""
+    with pytest.raises(ProjectValidationError, match="merge keys") as info:
         parse_front_matter("/* lakana\n<<: {owner: x}\n*/\nSELECT 1", path=_PATH)
+    (issue,) = info.value.issues
+    assert (issue.targets, issue.withheld) == ((), None)
 
 
 def test_a_star_slash_inside_a_string_names_the_cause() -> None:

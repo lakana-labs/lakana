@@ -334,9 +334,17 @@ def test_bad_yaml_is_refused_at_its_line() -> None:
     ]
 
 
-def test_a_yaml_refusal_that_may_quote_a_table_is_shown_to_no_reader() -> None:
+@pytest.mark.parametrize(
+    "key",
+    [
+        "gold.secret",
+        # Written as base64, quoted as built: b'gold.secrets'.
+        "!!binary Z29sZC5zZWNyZXRz",
+    ],
+)
+def test_a_yaml_refusal_that_may_quote_a_table_is_shown_to_no_reader(key: str) -> None:
     """A table repeated in a translation file is quoted in the refusal (#1049)."""
-    text = "gold.secret: {label: A}\ngold.secret: {label: B}\n"
+    text = f"{key}: {{label: A}}\n{key}: {{label: B}}\n"
     found = [DiscoveredTranslation("translations/fr.yaml", "fr", text)]
     _, (issue,) = parse_translations(found, limits=_LIMITS)
     assert "gold.secret" in issue.message

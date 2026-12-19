@@ -510,7 +510,10 @@ Each of these fails the deploy with an issue at the block's line:
 | ``Column `date` in `not_over` of measure `stock_level` is not a column of `gold.fact_stock`'s SELECT; add it to the SELECT, or change `not_over:`.`` | A `not_over` column the `SELECT` does not return. |
 | ``` `checks: measures` sets how the measure checks fail, but the asset declares no `measures:`; declare `measures:`, or remove `checks: measures` ``` | A `checks: measures` for an asset without `measures`. |
 
-The deploy's error is shown to everyone who may read the environment, not only to you. The issues
+The deploy's error is shown to everyone who may read the environment, not only to you, except
+for the lines withheld from them. A YAML refusal of the `/* lakana */` header that may quote a
+table's or model's name (a repeated key, or a value refused for its tag, at or below a key that is
+not one word) is shown only to you; see [Pointers](models.md#pointers) for what "one word" means. The issues
 from ``Reference `…`: `gold.dim_store` declares no key`` down to the one about a reference too
 long to store say something about a target you may read: that it exists, its kind, its key or its
 columns, or what the run principal may read of it. Anyone else who reads the deploy

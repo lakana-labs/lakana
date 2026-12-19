@@ -34,11 +34,17 @@ class PathStep(Enum):
     """The last step to a value refused as it was built (``!!int gold.m``). The message may quote
     the value's text, so it may name anything, a model among them."""
 
+    BUILT_KEY = "a key that is not text"
+    """A scalar key whose tag is not ``!!str`` (``!!binary Z29sZC5i``, ``1``). A refusal quotes
+    the key as built, which its written text does not show: ``b'gold.b'``."""
+
 
 IN_A_KEY = PathStep.IN_A_KEY
 ITS_VALUE = PathStep.ITS_VALUE
+BUILT_KEY = PathStep.BUILT_KEY
 
 _WORD = re.compile(r"[A-Za-z0-9_-]*")
+_MERGE_KEY = "<<"
 
 
 def may_quote_a_name(path: Sequence[object]) -> bool:
@@ -52,12 +58,14 @@ def may_quote_a_name(path: Sequence[object]) -> bool:
     Returns
     -------
     bool
-        True when a step is `IN_A_KEY` or `ITS_VALUE` (their text may be anything), or a key
-        that is not one word of ASCII letters, digits, ``_`` and ``-``: a dotted name always
-        holds a dot, and a field or pointer name never does.
+        True when a step is a `PathStep` (its text may be anything), or a key that is not one
+        word of ASCII letters, digits, ``_`` and ``-``: a dotted name always holds a dot, and a
+        field or pointer name never does. The merge key ``<<``, whose refusal quotes no name, is
+        no such key.
     """
     return any(
-        isinstance(step, PathStep) or (isinstance(step, str) and not _WORD.fullmatch(step))
+        isinstance(step, PathStep)
+        or (isinstance(step, str) and step != _MERGE_KEY and not _WORD.fullmatch(step))
         for step in path
     )
 
@@ -450,8 +458,10 @@ def _path_to(root: Node | None, target: Node | None) -> tuple[object, ...]:
                     stack.append(((*path, IN_A_KEY), key_node))
                     stack.append(((*path, IN_A_KEY), value_node))
                 else:
-                    paths[id(key_node)] = (*path, key_node.value)
-                    stack.append(((*path, key_node.value), value_node))
+                    text = key_node.tag in (_STR_TAG, _MERGE_TAG)
+                    step = key_node.value if text else BUILT_KEY
+                    paths[id(key_node)] = (*path, step)
+                    stack.append(((*path, step), value_node))
         elif isinstance(node, SequenceNode):
             stack.extend(((*path, index), item) for index, item in enumerate(node.value))
     return paths.get(id(target), ())

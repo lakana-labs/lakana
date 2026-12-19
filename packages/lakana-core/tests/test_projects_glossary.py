@@ -259,9 +259,17 @@ def test_a_file_that_is_not_a_mapping_and_yaml_aliases_are_refused() -> None:
     assert len(aliased) == 1 and "alias" in aliased[0]
 
 
-def test_a_yaml_refusal_that_may_quote_a_table_is_shown_to_no_reader() -> None:
+@pytest.mark.parametrize(
+    "links",
+    [
+        "{gold.secret: [x], gold.secret: [y]}",
+        # Written as base64, quoted as built: b'gold.secrets'.
+        "{!!binary Z29sZC5zZWNyZXRz: [x], !!binary Z29sZC5zZWNyZXRz: [y]}",
+    ],
+)
+def test_a_yaml_refusal_that_may_quote_a_table_is_shown_to_no_reader(links: str) -> None:
     """A link to a table repeated in a term is quoted in the refusal (#1049)."""
-    text = "a:\n  name: A\n  links: {gold.secret: [x], gold.secret: [y]}\n"
+    text = f"a:\n  name: A\n  links: {links}\n"
     _, issues = parse_glossary((DiscoveredGlossaryFile("glossary/a.yaml", text),))
     (issue,) = issues
     assert "gold.secret" in issue.message

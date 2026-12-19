@@ -37,8 +37,6 @@ from lakana_core.projects.issues import UNNAMED_TARGET, ProjectIssue, ProjectVal
 from lakana_core.projects.layers import LayersConfig, layer_config_issues
 from lakana_core.projects.limits import DeployLimits
 from lakana_core.projects.yaml_loader import (
-    IN_A_KEY,
-    ITS_VALUE,
     KeyLines,
     YamlError,
     key_line,
@@ -1645,27 +1643,27 @@ def _model_of(parts: Sequence[object]) -> str | None:
     Returns
     -------
     str or None
-        The model's dotted name under ``pointers`` or ``ab_tests``. `UNNAMED_TARGET` when the
-        refusal may quote another name (`may_quote_a_name`): inside a key that is a mapping or a
-        list, wherever it is; for a value refused as it was built anywhere under ``models:``; and
-        below a model for a key that is not one word (`gold.a: {gold.b: 1}`). `None` elsewhere.
+        The model's dotted name under ``pointers`` or ``ab_tests``, when nothing below it may
+        quote another name. Otherwise `UNNAMED_TARGET` when the refusal may quote a name
+        anywhere in the file (`may_quote_a_name`: a key that is not one word, such as
+        `gold.a: {gold.b: 1}` or a stray `models: {gold.x: …}`, a key that is a mapping, a list
+        or not text, or a value refused as it was built), and `None` elsewhere.
     """
-    # Such a key may hold any name, a model's among them, and could hold a whole `models:`.
-    if IN_A_KEY in parts:
-        return UNNAMED_TARGET
     steps = tuple(parts)
     if steps[:1] == ("environments",) and steps[2:3] == ("models",):
         rest = steps[3:]
     elif steps[:1] == ("models",):  # refused, but its keys are still read and named
         rest = steps[1:]
     else:
-        return None
-    # The refusal may quote the value, which may be any name (`gold.a: !!int gold.b`).
-    if ITS_VALUE in rest:
-        return UNNAMED_TARGET
-    if len(rest) > 1 and rest[0] in ("pointers", "ab_tests"):
-        return UNNAMED_TARGET if may_quote_a_name(rest[2:]) else str(rest[1])
-    return None
+        rest = ()
+    if (
+        len(rest) > 1
+        and rest[0] in ("pointers", "ab_tests")
+        and isinstance(rest[1], str)
+        and not may_quote_a_name(rest[2:])
+    ):
+        return rest[1]
+    return UNNAMED_TARGET if may_quote_a_name(steps) else None
 
 
 def translation_config_issues(config: ProjectConfig, *, text: str, path: str) -> list[ProjectIssue]:

@@ -363,12 +363,15 @@ name, too many pointers or a repeated key under `environments.<env>.models.point
 or under the top-level `models:`, which is refused),
 is shown in the failed deploy's error only to the one who deployed and to a reader who may read
 the model, as a line about a table you may not read is; to anyone else it is left out. A
-refusal that may quote another name is shown only to the one who deployed: in `lakana.yaml`, a
-value under `models:` refused for its tag (`gold.churn_model: {champion: !!int gold.other}`), a
-key below a model that is not one word (`split: {gold.other: 10%}`) and a repeated key inside a
-key that is itself a mapping or a list; and, in an asset's `/* lakana */` header, a glossary or
-a translation file, a value refused for its tag or a repeated key at or below one that is not
-one word. Two
+refusal that may quote another name is shown only to the one who deployed. In `lakana.yaml` that
+is a refusal at or below a key that is not one word, other than the model's own name under
+`pointers` or `ab_tests` (a word holds only letters, digits, `_` and
+`-`, never a dot, so `Champion` is one and `gold.other` is not), such as
+`split: {gold.other: 10%}` below a model or a stray `models: {gold.churn: …}`; at or below a key
+that is not text (`!!binary …`, a number) or is a mapping or a list; and of a value refused for
+its tag (`gold.churn_model: {champion: !!int gold.other}`). The same rule holds for the YAML
+refusals of an asset's `/* lakana */` header, a glossary file and a translation file. A refused
+merge key (`<<`) quotes no name and is not withheld. Two
 pointers on one version (`champion: 5, challenger: 5`, as just after a promotion) are both recorded, and
 the deploy warns.
 

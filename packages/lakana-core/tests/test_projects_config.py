@@ -1439,10 +1439,38 @@ def test_a_key_below_a_model_that_may_name_another_is_shown_to_no_reader(text: s
     assert {(i.targets, i.withheld) for i in issues} == {((UNNAMED_TARGET,), "")}
 
 
-def test_a_value_refused_as_it_is_built_outside_models_names_no_model() -> None:
-    (issue,) = _issues("main_language: !!int en\n")
-    assert "invalid literal for int()" in issue.message
-    assert (issue.targets, issue.withheld) == ((), None)
+@pytest.mark.parametrize(
+    ("text", "quoted"),
+    [
+        ("main_language: !!int en\n", "invalid literal for int()"),
+        # A key whose tag is not `!!str` is quoted as built, not as written.
+        (
+            "models:\n  pointers:\n    gold.a: {!!binary Z29sZC5i: 1, !!binary Z29sZC5i: 2}\n",
+            "b'gold.b'",
+        ),
+        # A dotted key straight under `models:`, or anywhere else in the file.
+        (
+            "environments:\n  prod:\n    models:\n      gold.churn: {champion: 3}\n",
+            "gold.churn",
+        ),
+        ("models:\n  gold.x: 1\n  gold.x: 2\n", "gold.x"),
+        ("gold.x: 1\n", "gold.x"),
+    ],
+)
+def test_a_refusal_that_may_quote_a_name_anywhere_is_shown_to_no_reader(
+    text: str, quoted: str
+) -> None:
+    """One rule for the whole file: a refusal that may quote a name goes to the deployer (#1049)."""
+    issues = _issues(text)
+    assert any(quoted in i.message for i in issues)
+    assert {(i.targets, i.withheld) for i in issues} == {((UNNAMED_TARGET,), "")}
+
+
+def test_a_merge_key_below_a_model_is_shown_to_its_readers() -> None:
+    """`<<` is refused with words that quote no name, so it is no key that may hide one."""
+    (issue,) = _issues("models:\n  pointers:\n    gold.a: {<<: {champion: 1}}\n")
+    assert "merge keys (<<) are not allowed" in issue.message
+    assert (issue.targets, issue.withheld) == (("gold.a",), "")
 
 
 def test_a_refusal_of_all_models_names_none() -> None:
