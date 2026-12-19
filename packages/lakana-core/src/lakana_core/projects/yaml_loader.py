@@ -38,6 +38,29 @@ class PathStep(Enum):
 IN_A_KEY = PathStep.IN_A_KEY
 ITS_VALUE = PathStep.ITS_VALUE
 
+_WORD = re.compile(r"[A-Za-z0-9_-]*")
+
+
+def may_quote_a_name(path: Sequence[object]) -> bool:
+    """Say whether a refusal at `path` may quote a table's or model's dotted name.
+
+    Parameters
+    ----------
+    path
+        A `YamlError.path`, or the part of one below a place whose own name may be quoted.
+
+    Returns
+    -------
+    bool
+        True when a step is `IN_A_KEY` or `ITS_VALUE` (their text may be anything), or a key
+        that is not one word of ASCII letters, digits, ``_`` and ``-``: a dotted name always
+        holds a dot, and a field or pointer name never does.
+    """
+    return any(
+        isinstance(step, PathStep) or (isinstance(step, str) and not _WORD.fullmatch(step))
+        for step in path
+    )
+
 
 class YamlError(ValidationError):
     """A YAML document that is malformed, too large or uses anchors/aliases.

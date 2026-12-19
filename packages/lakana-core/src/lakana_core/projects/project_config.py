@@ -33,7 +33,7 @@ from lakana_core.jobs.tz import load_zone
 from lakana_core.languages import language_problem
 from lakana_core.projects.credential_scan import MAX_ALLOW_PATTERN_CHARS, MAX_ALLOW_PATTERNS
 from lakana_core.projects.health import normalize_health
-from lakana_core.projects.issues import ProjectIssue, ProjectValidationError
+from lakana_core.projects.issues import UNNAMED_TARGET, ProjectIssue, ProjectValidationError
 from lakana_core.projects.layers import LayersConfig, layer_config_issues
 from lakana_core.projects.limits import DeployLimits
 from lakana_core.projects.yaml_loader import (
@@ -43,6 +43,7 @@ from lakana_core.projects.yaml_loader import (
     YamlError,
     key_line,
     load_yaml,
+    may_quote_a_name,
     shown_key,
 )
 
@@ -1628,12 +1629,6 @@ def pydantic_issues(
     return issues
 
 
-UNNAMED_MODEL = "?"
-"""The target of a refusal that may name a model but not where one stands (`_model_of`): no
-table name, so only the deployer, who is shown every line, reads it
-(`lakana_core.projects.checks.may_read_every`)."""
-
-
 def _model_of(parts: Sequence[object]) -> str | None:
     """Name the model a refusal under ``[environments.<env>.]models.<key>.<model>`` tells of.
 
@@ -1650,31 +1645,26 @@ def _model_of(parts: Sequence[object]) -> str | None:
     Returns
     -------
     str or None
-        The model's dotted name under ``pointers`` or ``ab_tests``; `UNNAMED_MODEL` inside a
-        key that is a mapping or a list, wherever it is, and for a value refused as it was built
-        anywhere under a ``models:`` but a model's own place; `None` elsewhere.
+        The model's dotted name under ``pointers`` or ``ab_tests``. `UNNAMED_TARGET` when the
+        refusal may quote another name (`may_quote_a_name`): inside a key that is a mapping or a
+        list, wherever it is; for a value refused as it was built anywhere under ``models:``; and
+        below a model for a key that is not one word (`gold.a: {gold.b: 1}`). `None` elsewhere.
     """
     # Such a key may hold any name, a model's among them, and could hold a whole `models:`.
     if IN_A_KEY in parts:
-        return UNNAMED_MODEL
-    # The refusal may quote the value, which may be any name (`pointers: !!int gold.m`).
-    if parts and parts[-1] is ITS_VALUE:
-        inner = parts[:-1]
-        model = _model_of(inner)
-        under = inner[:1] == ("models",) or (
-            inner[:1] == ("environments",) and inner[2:3] == ("models",)
-        )
-        return UNNAMED_MODEL if model is None and under else model
-    if (
-        len(parts) > 4
-        and parts[0] == "environments"
-        and parts[2] == "models"
-        and parts[3] in ("pointers", "ab_tests")
-    ):
-        return str(parts[4])
-    # The top-level `models:` is refused, but its keys are still read and named.
-    if len(parts) > 2 and parts[0] == "models" and parts[1] in ("pointers", "ab_tests"):
-        return str(parts[2])
+        return UNNAMED_TARGET
+    steps = tuple(parts)
+    if steps[:1] == ("environments",) and steps[2:3] == ("models",):
+        rest = steps[3:]
+    elif steps[:1] == ("models",):  # refused, but its keys are still read and named
+        rest = steps[1:]
+    else:
+        return None
+    # The refusal may quote the value, which may be any name (`gold.a: !!int gold.b`).
+    if ITS_VALUE in rest:
+        return UNNAMED_TARGET
+    if len(rest) > 1 and rest[0] in ("pointers", "ab_tests"):
+        return UNNAMED_TARGET if may_quote_a_name(rest[2:]) else str(rest[1])
     return None
 
 

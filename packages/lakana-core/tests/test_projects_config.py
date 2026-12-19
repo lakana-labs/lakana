@@ -7,12 +7,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import pydantic
 import pytest
 
-from lakana_core.projects.issues import ProjectIssue, ProjectValidationError
+from lakana_core.projects.issues import UNNAMED_TARGET, ProjectIssue, ProjectValidationError
 from lakana_core.projects.limits import DeployLimits
 from lakana_core.projects.project_config import (
     NEEDS_MAIN_LANGUAGE,
     SUPPORTED_TASK_PYTHONS,
-    UNNAMED_MODEL,
     ChecksDefaults,
     EnvironmentOverride,
     JobOverride,
@@ -1402,29 +1401,42 @@ def test_a_duplicate_key_inside_a_mapping_used_as_a_key_is_shown_to_no_reader(
     (issue,) = _issues(text)
     assert "duplicate key '" in issue.message
     assert issue.line == line
-    assert (issue.targets, issue.withheld) == ((UNNAMED_MODEL,), "")
+    assert (issue.targets, issue.withheld) == ((UNNAMED_TARGET,), "")
 
 
 @pytest.mark.parametrize(
-    ("text", "targets"),
+    "text",
     [
-        ("models:\n  pointers:\n    gold.m: !!float x\n", ("gold.m",)),
-        (
-            "environments:\n  prod:\n    models:\n      ab_tests:\n        gold.m:\n"
-            "          name: !gold.c t\n",
-            ("gold.m",),
-        ),
-        ("models:\n  pointers: !!int gold.m\n", (UNNAMED_MODEL,)),
-        ("models: !gold.m 1\n", (UNNAMED_MODEL,)),
-        ("environments:\n  prod:\n    models: !!int gold.m\n", (UNNAMED_MODEL,)),
+        "models:\n  pointers:\n    gold.m: !!float x\n",
+        # At a model's place too: the value may name another model.
+        "models:\n  pointers:\n    gold.a: !gold.b 1\n",
+        "models:\n  pointers:\n    gold.a: {champion: !!int gold.b}\n",
+        "environments:\n  prod:\n    models:\n      ab_tests:\n        gold.m:\n"
+        "          name: !gold.c t\n",
+        "models:\n  pointers: !!int gold.m\n",
+        "models: !gold.m 1\n",
+        "environments:\n  prod:\n    models: !!int gold.m\n",
     ],
 )
-def test_a_value_refused_as_it_is_built_under_models_is_withheld(
-    text: str, targets: tuple[str, ...]
-) -> None:
-    """The refusal quotes the value, which may name a model (#1049)."""
+def test_a_value_refused_as_it_is_built_under_models_is_shown_to_no_reader(text: str) -> None:
+    """The refusal quotes the value or its tag, which may name any model (#1049)."""
     (issue,) = _issues(text)
-    assert (issue.targets, issue.withheld) == (targets, "")
+    assert (issue.targets, issue.withheld) == ((UNNAMED_TARGET,), "")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "models:\n  pointers:\n    gold.a: {gold.b: 1, gold.b: 2}\n",
+        "environments:\n  prod:\n    models:\n      pointers:\n        gold.a: {gold.b: 1}\n",
+        _AB.replace("gold.m", "gold.a") % "{name: t, split: {gold.b: 10%}}",
+    ],
+)
+def test_a_key_below_a_model_that_may_name_another_is_shown_to_no_reader(text: str) -> None:
+    """A key with a dot may be another model's name, so the model's readers are not shown it."""
+    issues = _issues(text)
+    assert any("gold.b" in i.message for i in issues)
+    assert {(i.targets, i.withheld) for i in issues} == {((UNNAMED_TARGET,), "")}
 
 
 def test_a_value_refused_as_it_is_built_outside_models_names_no_model() -> None:

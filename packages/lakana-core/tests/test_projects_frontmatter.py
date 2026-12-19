@@ -12,7 +12,7 @@ from lakana_core.projects.frontmatter import (
     parse_front_matter,
     split_front_matter,
 )
-from lakana_core.projects.issues import ProjectValidationError
+from lakana_core.projects.issues import UNNAMED_TARGET, ProjectValidationError
 from lakana_core.projects.limits import DeployLimits
 from lakana_core.projects.project_config import IDENTIFIER_MESSAGE, AssetDefaults
 
@@ -186,6 +186,31 @@ def test_duplicate_key_in_block_is_an_error_on_the_file_line() -> None:
     with pytest.raises(ProjectValidationError, match="duplicate key 'owner'") as info:
         parse_front_matter("\n/* lakana\nowner: a\nowner: b\n*/\nSELECT 1", path=_PATH)
     assert info.value.issues[0].line == 4
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "scoring: {model: !!int gold.m}\n",
+        "depends_on: [!gold.m x]\n",
+        "columns: {gold.m: 1, gold.m: 2}\n",
+        "? {gold.m: 1, gold.m: 2}\n: 1\n",
+    ],
+)
+def test_a_yaml_refusal_that_may_quote_a_name_is_shown_to_no_reader(block: str) -> None:
+    """A repeated dotted key or a value refused for its tag may name a table or model (#1049)."""
+    with pytest.raises(ProjectValidationError) as info:
+        parse_front_matter(f"/* lakana\n{block}*/\nSELECT 1", path=_PATH)
+    (issue,) = info.value.issues
+    assert "gold.m" in issue.message
+    assert (issue.targets, issue.withheld) == ((UNNAMED_TARGET,), "")
+
+
+def test_a_repeated_field_name_is_shown_to_every_reader() -> None:
+    with pytest.raises(ProjectValidationError, match="duplicate key 'owner'") as info:
+        parse_front_matter("/* lakana\nowner: a\nowner: b\n*/\nSELECT 1", path=_PATH)
+    (issue,) = info.value.issues
+    assert (issue.targets, issue.withheld) == ((), None)
 
 
 def test_merge_key_in_block_is_an_error() -> None:

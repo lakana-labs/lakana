@@ -20,7 +20,7 @@ from lakana_core.projects.glossary import (
     manifest_glossary,
     parse_glossary,
 )
-from lakana_core.projects.issues import ProjectIssue
+from lakana_core.projects.issues import UNNAMED_TARGET, ProjectIssue
 from lakana_core.projects.limits import DeployLimits
 from lakana_core.projects.translations import DiscoveredTranslation, parse_translations
 
@@ -257,6 +257,15 @@ def test_a_file_that_is_not_a_mapping_and_yaml_aliases_are_refused() -> None:
         "`net_revenue: {name: Net revenue, definition: …, owner: finance}`"
     ]
     assert len(aliased) == 1 and "alias" in aliased[0]
+
+
+def test_a_yaml_refusal_that_may_quote_a_table_is_shown_to_no_reader() -> None:
+    """A link to a table repeated in a term is quoted in the refusal (#1049)."""
+    text = "a:\n  name: A\n  links: {gold.secret: [x], gold.secret: [y]}\n"
+    _, issues = parse_glossary((DiscoveredGlossaryFile("glossary/a.yaml", text),))
+    (issue,) = issues
+    assert "gold.secret" in issue.message
+    assert (issue.targets, issue.withheld) == ((UNNAMED_TARGET,), "")
 
 
 def test_a_term_over_the_column_cap_is_refused_before_its_columns_are_walked(

@@ -363,9 +363,12 @@ name, too many pointers or a repeated key under `environments.<env>.models.point
 or under the top-level `models:`, which is refused),
 is shown in the failed deploy's error only to the one who deployed and to a reader who may read
 the model, as a line about a table you may not read is; to anyone else it is left out. A
-refusal of `lakana.yaml` that may name a model but not where one stands (a repeated key inside a
-key that is itself a mapping or a list, or a value under `models:` refused for its tag, such as
-`pointers: !!int gold.churn_model`) is shown only to the one who deployed. Two
+refusal that may quote another name is shown only to the one who deployed: in `lakana.yaml`, a
+value under `models:` refused for its tag (`gold.churn_model: {champion: !!int gold.other}`), a
+key below a model that is not one word (`split: {gold.other: 10%}`) and a repeated key inside a
+key that is itself a mapping or a list; and, in an asset's `/* lakana */` header, a glossary or
+a translation file, a value refused for its tag or a repeated key at or below one that is not
+one word. Two
 pointers on one version (`champion: 5, challenger: 5`, as just after a promotion) are both recorded, and
 the deploy warns.
 
