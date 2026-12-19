@@ -1068,16 +1068,23 @@ def test_models_config_is_read_and_checked() -> None:
     assert ModelsConfig().is_default()
 
 
+def test_a_wrong_skops_entry_is_not_quoted_to_every_reader() -> None:
+    """A model's name listed by mistake is not quoted: its place withholds nothing (#1049)."""
+    (issue,) = _issues("models:\n  skops_trusted: [gold.churn-model]\n")
+    assert "gold.churn-model" not in issue.message
+    assert (issue.targets, issue.withheld) == ((), None)
+
+
 @pytest.mark.parametrize(
     ("value", "words"),
     [
         (
             "models:\n  skops_trusted: [Clip]\n",
-            "models.skops_trusted.0: lists 'Clip', which is not a dotted Python type name such "
+            "models.skops_trusted.0: lists a name that is not a dotted Python type name such "
             'as "mypackage.transformers.Clip"',
         ),
-        ("models:\n  skops_trusted: ['a.b c']\n", "lists 'a.b c', which is not a dotted"),
-        (f"models:\n  skops_trusted: [a.{'b' * 300}]\n", "which is not a dotted"),
+        ("models:\n  skops_trusted: ['a.b c']\n", "lists a name that is not a dotted"),
+        (f"models:\n  skops_trusted: [a.{'b' * 300}]\n", "lists a name that is not a dotted"),
         (
             f"models:\n  skops_trusted: [{', '.join(['a.B'] * 201)}]\n",
             "at most 200 items",

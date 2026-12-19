@@ -47,6 +47,11 @@ Unknown keys are errors, and so is a key written twice: a file `lakana init` mad
 rather than a second `environments:`. An override for an environment that does not exist is
 allowed.
 
+A refusal of `lakana.yaml` is shown in the failed deploy's error to everyone who may read the
+environment, except one that may quote a table's or model's name: that one is shown only to you
+and, for a model's pointers or A/B test, to the model's readers ([Pointers](models.md#pointers)
+has the rule).
+
 ## The Python of your tasks
 
 `python:` chooses the Python your Python assets run on, when the worker runs tasks in containers.
@@ -358,7 +363,7 @@ What the project trusts when it stores or loads a trained [model](models.md):
 | `ab_tests` | `{}` | One A/B test per model this project trains, per environment only: `gold.churn_model: {name: retention_jan, split: {challenger: 10%}}`. `name` is 1 to 63 lowercase letters, digits and underscores, starting with a letter; `split` names one pointer and the share of entities it scores for, from `0.01%` to `50%` with up to two decimals. The deploy checks it and records every change ([A/B tests](models.md#ab-tests)). At most 200 models. |
 
 A name that is not a dotted type name is refused at deploy:
-``models.skops_trusted.0: lists 'Clip', which is not a dotted Python type name such as "mypackage.transformers.Clip"``.
+``models.skops_trusted.0: lists a name that is not a dotted Python type name such as "mypackage.transformers.Clip"``.
 An `environments:` override may set `models:` too; a list in it replaces the top level's. A
 project whose `models:` is not empty, or that has a model asset or reads a model, deploys manifest version 17:
 upgrade the server and every worker first.

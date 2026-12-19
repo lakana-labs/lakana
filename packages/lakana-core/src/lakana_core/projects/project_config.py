@@ -476,9 +476,10 @@ def _type_name(value: str) -> str:
         If it is longer than `MAX_TYPE_NAME_CHARS` or not of the form ``module.Name``.
     """
     if len(value) > MAX_TYPE_NAME_CHARS or _TYPE_NAME.match(value) is None:
-        shown_value = value if len(value) <= MAX_TYPE_NAME_CHARS else value[:40] + "…"
+        # Not quoted: the entry may be a model's name (one meant for `load_pickle`), and the
+        # refusal's place, `models.skops_trusted.<n>`, does not withhold it (#1049).
         raise ValueError(
-            f"lists {shown_value!r}, which is not a dotted Python type name such as "
+            "lists a name that is not a dotted Python type name such as "
             '"mypackage.transformers.Clip"'
         )
     return value
