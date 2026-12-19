@@ -129,7 +129,7 @@ names exactly those columns.
 | `the asset has <count> training sets; say which columns the model uses with lakana.Model(model, features=[...])` | `validate` | Name the features. |
 | `param '<name>' is given twice; log each param once per run` | `validate` (or `function`, from `log_params`) | Give each param once. |
 | `lakana.log_metrics() and lakana.log_params() are available only while an asset declared with output="model" runs as a task` | `function` | Log only inside a model asset. |
-| A refusal of the server ([Who may store a version](#who-may-store-a-version)) | `upload` | As the refusal says. A refusal that another attempt may not meet (the columns of a read not found, storage not reachable) is retried; the others fail the run. |
+| A refusal of the server ([Who may store a version](#who-may-store-a-version), [Params and metrics in SQL](#params-and-metrics-in-sql)) | `upload` | As the refusal says. A refusal that another attempt may not meet (the columns of a read not found, storage not reachable) is retried; the others fail the run. |
 
 The upload phase follows the rules of an artifact's upload (the commit is retried while its answer
 is lost, and a refused upload is withdrawn).
@@ -272,6 +272,15 @@ builds the join with exactly those columns.
 `model=` that is no input of the asset, and the spine and time rules of `training_set`, are
 refused by `lakana.scoring_set` and `@asset` themselves, with the same words at deploy.
 
+Each refusal of a scoring set but the one for an input that is no model tells that the input
+is a model, and those about the spine or the feature tables tell whether they exist, what they
+are or lack, and which columns a feature table taken whole has. A reader of the failed deploy
+who may not read the model, the spine or those feature tables (other than the project's own
+tables) is shown the line for an input that is no model in its place, in the same order, so a
+missing table reads as one they may not read. As the feature tables are checked before the
+spine, every refusal about the spine tells of them too; the one about a model trained on its own scores is
+left out for them.
+
 **At run time** the task fails for good (`code_changed`) when the loaded version does not fit
 what the deploy froze:
 
@@ -303,8 +312,10 @@ numbers belong to one environment.``
 Version numbers count per environment: version 7 in `dev` and version 7 in `prod` are two
 different models, so a pin copied from one environment to another either names a version that
 environment has or fails the deploy. Only a model input may be pinned (``Input `<parameter>` pins
-version <n> of `<name>`, which is not a model; only a model input may be pinned: remove
-"@<n>".``). A pinned version deleted after the deploy fails the task (see [Loading a
+version <n> of `<name>`, which is not a model, or you may not read it; only a model input may be
+pinned: remove "@<n>".``). A reader of the failed deploy who may not read the model is shown
+this line in place of the one for a missing version, so the deploy's error does not tell them
+the name is a model. A pinned version deleted after the deploy fails the task (see [Loading a
 model](#loading-a-model)). To read the version an environment names, rather than one number,
 read a [pointer](#scoring-by-pointer).
 
@@ -346,8 +357,22 @@ version, a plain artifact version, and a model you may not read are refused with
 model version; `lakana model version list gold.churn_model --env prod` shows which exist.``
 
 A dry run checks the same. The deploy checks the versions again while it records them, so a
-version deleted in between is caught there and nothing of the deploy is recorded. Two pointers
-on one version (`champion: 5, challenger: 5`, as just after a promotion) are both recorded, and
+version deleted in between is caught there and nothing of the deploy is recorded. A refusal that
+names a model, here and for A/B tests below (also one of `lakana.yaml` itself, such as a pointer
+name, too many pointers or a repeated key under `environments.<env>.models.pointers.<model>`,
+or under the top-level `models:`, which is refused),
+is shown in the failed deploy's error only to the one who deployed and to a reader who may read
+the model, as a line about a table you may not read is; to anyone else it is left out. A
+refusal that may quote another name is shown only to the one who deployed. In `lakana.yaml` that
+is a refusal at or below a key that is not one word, other than the model's own name under
+`pointers` or `ab_tests` (a word holds only letters, digits, `_` and
+`-`, never a dot, so `Champion` is one and `gold.other` is not), such as
+`split: {gold.other: 10%}` below a model or a stray `models: {gold.churn: …}`; at or below a key
+that is not text (`!!binary …`, a number) or is a mapping or a list; and of a value refused for
+its tag (`gold.churn_model: {champion: !!int gold.other}`). The same rule holds for the YAML
+refusals of an asset's `/* lakana */` header, a glossary file and a translation file. A refused
+merge key (`<<`) quotes no name and is not withheld. Two
+pointers on one version (`champion: 5, challenger: 5`, as just after a promotion) are both recorded, and
 the deploy warns.
 
 **What the deploy records.** Every move is kept: when each pointer was set, the version it named,
@@ -675,7 +700,8 @@ ran it, and when and by whom a later deploy, rollback or undeploy closed it. Eac
 `MODEL_AB_TEST_CHANGED` audit event ([Audit events](#audit-events)). A test belongs to the
 repository that started it: an undeploy of that repository ends its tests. A change of a model
 you may not read is left out of a deploy's answer, and so is, in a project version, the model's
-test (counted in `hidden_ab_test_models`).
+test (counted in `hidden_ab_test_models`). A refusal of a test, which names its model, is shown
+in a failed deploy's error only to the one who deployed and to the model's readers.
 
 **Rolling back.** `lakana rollback` restores the tests of the commit it rolls back to, as a deploy
 of that commit would, under the same checks. A test that cannot be restored, such as one that
@@ -744,8 +770,10 @@ an asset with `split=` that does not keep its prediction columns (``input 'model
 ['customer_id'], so its rows need the columns that say which version scored them and whether to
 act on them: add predictions=lakana.prediction_columns() and keep its version, pointer, act and
 scored_at columns``). An asset that acts on a pointer of a model with a standing test, without
-`split=`, is deployed with a warning: ``Input `model` acts on `champion` of `gold.churn_model`,
-where prod runs A/B test `retention_jan`; add split=[<key columns>] to take part.``
+`split=`, is deployed with a warning that names the asset, one line per such asset:
+``gold.churn_scores: input `model` acts on `champion` of `gold.churn_model`, where prod runs A/B
+test `retention_jan`; add split=[<key columns>] to take part.`` It is shown to the one who
+deployed, and to a reader of the run who may read both the model and the asset's table.
 
 **At run time** the rows of every pointer must carry each key column, of an integer, string,
 date or UUID type, without nulls; otherwise the run fails in phase `validate`, for example:
@@ -1031,8 +1059,11 @@ for the run's principal is profiled the same way.
 
 **Results.** Each judgement is one result per version, run, scoring asset, scoring set (for a
 feature), kind (`feature` or `prediction`), column and segment, which names the version, the
-pointer the run read it by, the run, the scoring asset's table, the scoring set, and the snapshots
-the data was read at. Its states are those of table drift:
+pointer the run read it by, the run, the scoring asset's table (or, for an asset that writes an
+artifact, its artifact), the scoring set, and the snapshots the data was read at. Each scoring
+asset's results are its own: two assets that score one version through scoring sets of the same
+name never share a firing. An asset whose table or artifact was dropped before its results are
+judged is not judged, and the worker's log says so. Its states are those of table drift:
 
 | State | When | `observed.reason` |
 |---|---|---|
@@ -1252,19 +1283,33 @@ role on the namespace or the environment gives.
 and `ModelVersion.tracked`): `true` once written and `false` while not. (`null` appears only for a
 version a development build stored before this was added; no release stores one.)
 
-The version is stored first; when the rows cannot be written (the run principal may not create
-or write a table, storage fails, any other error), the version is stored all the same and says
-`tracked: false`, and the server's log says why. The task harness then sends the same commit once
-more, which writes what is missing and nothing twice; if the version is still not tracked, the
-task fails at phase `upload`:
+Before the version is stored, the commit checks what the write will check: that the run principal
+may create each table (`CREATE_TABLE`, while it does not exist) or write it (`WRITE_TABLE`), and
+that a table under either name is the model's own. If not, nothing is stored and the task fails
+once at phase `upload`, not retried, with the refusal (403, code `model_tracking_not_granted`):
+``The run principal lacks CREATE_TABLE or WRITE_TABLE on `gold.churn_model__params`, where Lakana writes the params of the model `gold.churn_model`, so no version was stored. Give the run principal CREATE_TABLE and WRITE_TABLE on the model's namespace (a role on the namespace or the environment does), then run the asset again.``
+or, for a table under either name that the model did not create (422, code `model_tracking_not_own`):
+`<table> holds a table that the model <model> did not create; its params and metrics are not written there. Drop or rename that table, then run the asset again.`
+So give the run principal those rights (a role on the namespace or the environment) before the model's first
+run.
+
+The version is stored first, then the rows are written. When the write itself is refused (the
+environment was locked down, a grant revoked after the check, or the attempt superseded or
+cancelled), the version stays stored and untracked, and the commit answers 403 with code
+`model_tracking_refused`, so the task fails once, not retried:
+``Version <n> of the model `<model>` is stored, but its params and metrics were not written to their tables: <refusal> The version stays stored and untracked, and this attempt is not retried; delete the version by hand if you do not want it.``
+A repeated commit of an upload that already stored its version (the SDK resends it when an answer
+is lost) is not checked again before it: a write refused then answers the same way.
+When the write fails for another reason (storage fails, another writer won three times, any other
+error), the version is stored all the same and says `tracked: false`, and the server's log says
+why. The task harness then sends the same commit once more, which writes what is missing and
+nothing twice; if the version is still not tracked, the task fails at phase `upload`:
 `version <n> of <model> is stored, but the server could not write its params and metrics to the tables <model>__params and <model>__metrics, also when asked again; another attempt stores a new version. The server's log says why`.
-What stays: the failed attempt's version is live, and is the model's current version for a
-scoring asset until a later one is stored. The task is retried like any failure that another
-attempt may not meet again, and **each retry stores another version** (with its own record, and
-under `keep_versions` pushing older ones out). When the cause repeats, such as a run principal
-without `CREATE_TABLE` and `WRITE_TABLE` on the model's namespace, every attempt ends the same
-way: give the run principal those rights (a role on the namespace or the environment) before the
-model's first run, and delete the untracked versions by hand if you do not want them.
+What stays in either case: the failed attempt's version is live, and is the model's current
+version for a scoring asset until a later one is stored. The last kind of failure is retried like
+any failure that another attempt may not meet again, and each retry stores another version (with
+its own record, and under `keep_versions` pushing older ones out); delete the untracked versions
+by hand if you do not want them.
 
 ## What a reader sees
 
@@ -1318,6 +1363,9 @@ json` error shows it too, and the SDK's exceptions have it as `code`. The model'
 | Code | Status | When |
 |---|---|---|
 | `model_commit_task_only` | 403 | The model commit was sent by anyone but the run of the asset that trains the model. |
+| `model_tracking_not_granted` | 403 | The run principal may not create or write the model's [params and metrics tables](#params-and-metrics-in-sql); no version is stored. |
+| `model_tracking_not_own` | 422 | A table under the name of the model's params or metrics is not the model's; no version is stored. |
+| `model_tracking_refused` | 403 | The write of the version's params and metrics was refused after the version was stored: the version stays stored and untracked. |
 | `is_a_model` | 409 | An artifact upload or commit to a model's name, by someone who may read it. Someone who may not gets `conflict`, so the answer does not say that the name is a model. |
 | `model_needs_record` | 422 | A model task used the plain artifact commit. |
 | `not_a_model` | 404 | The name is an artifact that is not a model. |

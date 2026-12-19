@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from enum import Enum
 
 import yaml
 import yaml.constructor
@@ -20,6 +21,53 @@ from yaml.events import AliasEvent, CollectionStartEvent, ScalarEvent
 from yaml.nodes import MappingNode, Node, SequenceNode
 
 from lakana_core.errors import ValidationError
+
+
+class PathStep(Enum):
+    """A `YamlError.path` step that is no key's name."""
+
+    IN_A_KEY = "in a key"
+    """A step into a key that is itself a mapping or a list (``? {a: 1}``). Such a key has no
+    name to stand for, and the names inside it may be anything, a model's among them."""
+
+    ITS_VALUE = "its value"
+    """The last step to a value refused as it was built (``!!int gold.m``). The message may quote
+    the value's text, so it may name anything, a model among them."""
+
+    BUILT_KEY = "a key that is not text"
+    """A scalar key whose tag is not ``!!str`` (``!!binary Z29sZC5i``, ``1``). A refusal quotes
+    the key as built, which its written text does not show: ``b'gold.b'``."""
+
+
+IN_A_KEY = PathStep.IN_A_KEY
+ITS_VALUE = PathStep.ITS_VALUE
+BUILT_KEY = PathStep.BUILT_KEY
+
+_WORD = re.compile(r"[A-Za-z0-9_-]*")
+_MERGE_KEY = "<<"
+
+
+def may_quote_a_name(path: Sequence[object]) -> bool:
+    """Say whether a refusal at `path` may quote a table's or model's dotted name.
+
+    Parameters
+    ----------
+    path
+        A `YamlError.path`, or the part of one below a place whose own name may be quoted.
+
+    Returns
+    -------
+    bool
+        True when a step is a `PathStep` (its text may be anything), or a key that is not one
+        word of ASCII letters, digits, ``_`` and ``-``: a dotted name always holds a dot, and a
+        field or pointer name never does. The merge key ``<<``, whose refusal quotes no name, is
+        no such key.
+    """
+    return any(
+        isinstance(step, PathStep)
+        or (isinstance(step, str) and step != _MERGE_KEY and not _WORD.fullmatch(step))
+        for step in path
+    )
 
 
 class YamlError(ValidationError):
@@ -31,10 +79,19 @@ class YamlError(ValidationError):
         What is wrong.
     line
         1-based line within the document, if known.
+    path
+        The keys (and list positions) down to a repeated or merge key, the key last; empty for
+        any other problem. A caller whose message must not be shown to everyone can tell by it
+        what the key's name says of. A key that is itself a mapping or a list stands in it as
+        `IN_A_KEY`, the keys inside it following. A value refused as it was built (a tag that
+        is unknown or does not fit it) is reached the same way, `ITS_VALUE` last.
     """
 
-    def __init__(self, message: str, line: int | None = None) -> None:
+    def __init__(
+        self, message: str, line: int | None = None, path: tuple[object, ...] = ()
+    ) -> None:
         self.line = line
+        self.path = path
         super().__init__(message)
 
 
@@ -99,7 +156,9 @@ class _TooDeep(yaml.MarkedYAMLError):
 
 
 class _AmbiguousMapping(yaml.MarkedYAMLError):
-    """Raised by `_NoAliasLoader` at a duplicate key or a merge key."""
+    """Raised by `_NoAliasLoader` at a duplicate key or a merge key, `key` the refused key."""
+
+    key: Node | None = None
 
 
 class _TooMany(yaml.MarkedYAMLError):
@@ -119,6 +178,29 @@ class _NoAliasLoader(yaml.SafeLoader):
     _depth = 0
     _entries = 0
     max_entries: int | None = None
+    failed_at: Node | None = None
+    """The innermost node whose building failed, for the refusal's path."""
+
+    def construct_object(self, node: Node, deep: bool = False) -> object:
+        """Build one node's value, noting the node if it fails.
+
+        Parameters
+        ----------
+        node
+            The node.
+        deep
+            As PyYAML passes it.
+
+        Returns
+        -------
+        object
+            The value.
+        """
+        try:
+            return super().construct_object(node, deep=deep)
+        except Exception:
+            self.failed_at = self.failed_at or node
+            raise
 
     def construct_mapping(self, node: MappingNode, deep: bool = False) -> dict[object, object]:
         """Refuse a merge key or a repeated key, then build the mapping.
@@ -143,17 +225,21 @@ class _NoAliasLoader(yaml.SafeLoader):
         seen: set[object] = set()
         for key_node, _ in node.value:
             if key_node.tag == _MERGE_TAG:
-                raise _AmbiguousMapping(
+                refused = _AmbiguousMapping(
                     problem="merge keys (<<) are not allowed", problem_mark=key_node.start_mark
                 )
+                refused.key = key_node
+                raise refused
             try:
                 key = self.construct_object(key_node, deep=True)
                 if key in seen:
                     shown = f"'{shown_key(key)}'" if isinstance(key, str) else shown_key(repr(key))
-                    raise _AmbiguousMapping(
+                    refused = _AmbiguousMapping(
                         problem=f"duplicate key {shown}",
                         problem_mark=key_node.start_mark,
                     )
+                    refused.key = key_node
+                    raise refused
                 seen.add(key)
             except TypeError:  # unhashable key: PyYAML's own refusal below names it
                 break
@@ -294,6 +380,7 @@ def _load(
             _reader_line(text, exc),
         ) from exc
     loader.max_entries = max_entries
+    node: Node | None = None
     try:
         node = loader.get_single_node()
         return (None if node is None else loader.construct_document(node)), node
@@ -302,7 +389,7 @@ def _load(
         raise YamlError(f"{what}: anchors and aliases are not allowed.", line) from exc
     except _AmbiguousMapping as exc:
         line = exc.problem_mark.line + 1 if exc.problem_mark is not None else None
-        raise YamlError(f"{what}: {exc.problem}.", line) from exc
+        raise YamlError(f"{what}: {exc.problem}.", line, _path_to(node, exc.key)) from exc
     except _TooDeep as exc:
         line = exc.problem_mark.line + 1 if exc.problem_mark is not None else None
         raise YamlError(f"{what}: nesting is deeper than {_MAX_DEPTH} levels.", line) from exc
@@ -313,13 +400,71 @@ def _load(
         ) from exc
     except yaml.MarkedYAMLError as exc:
         line = exc.problem_mark.line + 1 if exc.problem_mark is not None else None
-        raise YamlError(f"{what} is not valid YAML: {exc.problem}", line) from exc
+        path = _value_path(node, loader.failed_at)
+        raise YamlError(f"{what} is not valid YAML: {exc.problem}", line, path) from exc
     except (ValueError, TypeError, OverflowError) as exc:
-        raise YamlError(f"{what} has an invalid value: {exc}") from exc
+        path = _value_path(node, loader.failed_at)
+        raise YamlError(f"{what} has an invalid value: {exc}", None, path) from exc
     except yaml.YAMLError as exc:  # pragma: no cover -- every PyYAML parse error is marked
         raise YamlError(f"{what} is not valid YAML.") from exc
     finally:
         loader.dispose()
+
+
+def _value_path(root: Node | None, failed: Node | None) -> tuple[object, ...]:
+    """Find the path of a value refused as it was built, `ITS_VALUE` last.
+
+    Parameters
+    ----------
+    root
+        The document's node; `None` when it was not composed.
+    failed
+        The node whose building failed (`_NoAliasLoader.failed_at`); `None` when the refusal
+        came before any was built.
+
+    Returns
+    -------
+    tuple
+        `_path_to` the node, then `ITS_VALUE`; empty when no node failed.
+    """
+    return () if failed is None else (*_path_to(root, failed), ITS_VALUE)
+
+
+def _path_to(root: Node | None, target: Node | None) -> tuple[object, ...]:
+    """Find the keys down to one node of a composed document.
+
+    Parameters
+    ----------
+    root
+        The document's node; `None` when it was not composed.
+    target
+        A node in it, a key or a value, compared by identity.
+
+    Returns
+    -------
+    tuple
+        The keys' values (and list positions) down to `target`, a key's own value last; a key
+        that is itself a mapping or a list stands as `IN_A_KEY`, and so does the way to its
+        value. Empty for the document's own node and for no target.
+    """
+    paths: dict[int, tuple[object, ...]] = {}
+    stack: list[tuple[tuple[object, ...], Node | None]] = [((), root)]
+    while stack:
+        path, node = stack.pop()
+        paths[id(node)] = path
+        if isinstance(node, MappingNode):
+            for key_node, value_node in node.value:
+                if isinstance(key_node, MappingNode | SequenceNode):
+                    stack.append(((*path, IN_A_KEY), key_node))
+                    stack.append(((*path, IN_A_KEY), value_node))
+                else:
+                    text = key_node.tag in (_STR_TAG, _MERGE_TAG)
+                    step = key_node.value if text else BUILT_KEY
+                    paths[id(key_node)] = (*path, step)
+                    stack.append(((*path, step), value_node))
+        elif isinstance(node, SequenceNode):
+            stack.extend(((*path, index), item) for index, item in enumerate(node.value))
+    return paths.get(id(target), ())
 
 
 @dataclass(frozen=True)
