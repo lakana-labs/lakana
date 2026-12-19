@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import array
 import contextlib
+import dataclasses
 import datetime
 import errno
 import io
@@ -16,6 +17,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 import weakref
@@ -24,7 +26,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 
 import polars as pl
 import pyarrow as pa
@@ -7907,14 +7909,14 @@ def test_split_is_for_version_7_only(world: _World) -> None:
 
 
 def test_a_full_arm_cache_is_forgotten_without_changing_the_sizes(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The cache of arms is bounded; the distinct entities are still counted once each."""
     monkeypatch.setattr(runner, "_ARM_CACHE", 2)
     split = runner.SplitRead(
         "retention_jan", "gold.churn_model", {"challenger": 5000}, ("customer_id",), "champion"
     )
-    tally = runner._AbTally(split)
+    tally = runner._AbTally(split, tmp_path)
     frame = pa.table({"customer_id": pa.array([1, 2, 3, 4, 5], pa.int64())})
     first = tally.arms(frame, "champion")
     assert tally.arms(frame, "champion") == first
@@ -7924,6 +7926,207 @@ def test_a_full_arm_cache_is_forgotten_without_changing_the_sizes(
         {"arm": "challenger", "entities": 0, "rows": 0},
         {"arm": "champion", "entities": champion, "rows": 2 * champion},
     ]
+
+
+_KEY_PARTS_SLACK = 64 * 2
+"""Each file may hold up to two keys more than twice its own before it is compacted."""
+
+_SPLIT = runner.SplitRead(
+    "retention_jan", "gold.churn_model", {"challenger": 5000}, ("customer_id",), "champion"
+)
+
+
+def test_distinct_entities_spill_to_disk_and_stay_exact(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Past the keys held in memory, the acted keys go to files; the count stays exact (#1060)."""
+    # Every key comes twice or more, in other batches.
+    frames = [
+        pa.table({"customer_id": pa.array(range(start, start + 10), pa.int64())})
+        for start in (0, 5, 0, 10, 5)
+    ]
+    exact = runner._AbTally(_SPLIT, tmp_path)
+    for frame in frames:
+        exact.arms(frame, "champion")
+        exact.arms(frame, "challenger")
+    assert list(tmp_path.iterdir()) == []  # few enough keys: all held in memory
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 3)
+    with runner._AbTally(_SPLIT, tmp_path) as tally:
+        for frame in frames:
+            tally.arms(frame, "champion")
+            tally.arms(frame, "challenger")
+            assert all(len(keys) <= 3 for keys in tally._held.values())
+        (spilled,) = tmp_path.iterdir()  # one private directory of the task's own
+        assert spilled.name.startswith("ab-keys-")
+        assert (spilled.stat().st_mode & 0o777) == 0o700
+        assert any(spilled.iterdir())
+        assert tally.record() == exact.record()
+        arms = cast("list[dict[str, int]]", tally.record()["arms"])
+        assert sum(arm["entities"] for arm in arms) == 20
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_keys_of_every_type_count_apart(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A key read back from disk is the key that went in: 1 and "1" are two entities."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 1)
+    split = dataclasses.replace(_SPLIT, key=("a", "b"), arms={"challenger": 1})
+    frame = pa.table(
+        {
+            "a": pa.array(["1", "1", "x\ny", "x\ny", "é"]),
+            "b": pa.array([1, 1, 2, 2, 3], pa.int64()),
+        }
+    )
+    other = pa.table({"a": pa.array(["1"]), "b": pa.array([2], pa.int64())})
+    with runner._AbTally(split, tmp_path) as tally:
+        tally.arms(frame, "champion")
+        tally.arms(other, "champion")
+        arms = cast("list[dict[str, object]]", tally.record()["arms"])
+        assert arms[1] == {"arm": "champion", "entities": 4, "rows": 6}
+
+
+@pytest.mark.parametrize("limit", [1_000_000, 1])
+def test_returned_split_sizes_count_the_spilled_keys(
+    world: _World, monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    """A function that returns its rows counts the keys on disk as well (#1060)."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", limit)
+    overrides = _split_world(world, "return rows.select('customer_id', score=pl.lit(0.5))")
+    assert world.run(**overrides) == 0, world.record()
+    assert world.record()["ab_sizes"] == _SIZES_HALF
+
+
+@pytest.mark.parametrize("yields", [False, True])
+@pytest.mark.parametrize("fails", ["writing", "counting"])
+def test_a_disk_error_of_the_key_files_is_retried_before_any_commit(
+    world: _World, monkeypatch: pytest.MonkeyPatch, yields: bool, fails: str
+) -> None:
+    """A full disk is no invalid result: phase `upload`, retried, nothing committed (#1060).
+
+    Counting reads the files before the commit, so its failure leaves no snapshot behind for a
+    retried attempt to write again.
+    """
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 0)
+
+    def full(*args: object, **kwargs: object) -> NoReturn:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    if fails == "writing":
+        monkeypatch.setattr(runner.tempfile, "mkdtemp", full)
+    else:
+        monkeypatch.setattr(runner._AbTally, "_entities", full)
+    body = (
+        "yield rows.select('customer_id', score=pl.lit(0.5))"
+        if yields
+        else "return rows.select('customer_id', score=pl.lit(0.5))"
+    )
+    overrides = _split_world(world, body, yields=yields)
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("upload", True)
+    assert "No space left on device" in record["message"]
+    assert all(upload.committed == 0 for upload in world.client.tables.uploads)
+    assert world.client.tables.calls == []
+
+
+@pytest.mark.parametrize(
+    ("number", "says", "suggests"),
+    [
+        (errno.ENOSPC, "No space left on device", True),
+        (errno.EDQUOT, "Disk quota exceeded", True),
+        (errno.EACCES, "Permission denied", False),
+    ],
+)
+def test_a_key_file_error_is_told_by_its_cause(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, number: int, says: str, suggests: bool
+) -> None:
+    """Only a full disk or quota suggests freeing space; any error names its reason (#1060)."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 0)
+
+    def fails(*args: object, **kwargs: object) -> NoReturn:
+        raise OSError(number, says)
+
+    monkeypatch.setattr(runner.tempfile, "mkdtemp", fails)
+    frame = pa.table({"customer_id": pa.array([1], pa.int64())})
+    with runner._AbTally(_SPLIT, tmp_path) as tally, pytest.raises(runner.Failure) as caught:
+        tally.arms(frame, "champion")
+    message = str(caught.value.cause)
+    assert says in message
+    assert ("free space on the worker" in message) is suggests
+
+
+def test_key_files_grow_with_distinct_keys_not_rows(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A key that comes again after its spill is not kept twice for long (#1060)."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 1)
+    frame = pa.table({"customer_id": pa.array(range(50), pa.int64())})
+    with runner._AbTally(_SPLIT, tmp_path) as tally:
+        for _ in range(40):
+            tally.arms(frame, "champion")
+        (spilled,) = tmp_path.iterdir()
+        lines = sum(len(path.read_bytes().splitlines()) for path in spilled.iterdir())
+        champion = cast("list[dict[str, int]]", tally.record()["arms"])[1]["entities"]
+        assert lines <= 2 * champion + _KEY_PARTS_SLACK
+    with pytest.raises(RuntimeError):
+        tally.record()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_split_run_leaves_no_key_files(
+    world: _World, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """Whether the run succeeds or fails, its key files are gone when it ends (#1060)."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 1)
+    body = "for frame in rows:\n    yield frame.select('customer_id')"
+    if fails:
+        body += "\nif model.pointer == 'challenger':\n    raise RuntimeError('late')"
+    overrides = _split_world(world, body, yields=True, batched=1000)
+    world.client.queries.results[_SCORE_SQL] = [_SCORE_ROWS, _SCORE_ROWS]
+    world.client.queries.results[_CHALLENGER_SQL] = [_CHALLENGER_ROWS]
+    made: list[Path] = []
+    real = tempfile.mkdtemp
+
+    def mkdtemp(prefix: str, dir: Path) -> str:
+        path = real(prefix=prefix, dir=dir)
+        made.append(Path(path))
+        return path
+
+    monkeypatch.setattr(runner.tempfile, "mkdtemp", mkdtemp)
+    assert world.run(**overrides) == (1 if fails else 0), world.record()
+    spilled = [path for path in made if path.name.startswith("ab-keys-")]
+    assert len(spilled) == 1
+    assert spilled[0].parent == world.result_path.parent
+    assert not spilled[0].exists()
+    if not fails:
+        assert world.record()["ab_sizes"]["arms"] == [
+            {"arm": "challenger", "entities": 1, "rows": 1},
+            {"arm": "champion", "entities": 1, "rows": 2},
+        ]
+
+
+@pytest.mark.parametrize("yields", [False, True])
+def test_a_later_pointers_failed_read_leaves_no_key_files(
+    world: _World, monkeypatch: pytest.MonkeyPatch, yields: bool
+) -> None:
+    """The champion's keys are on disk when the challenger's read fails; they go too (#1060)."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 0)
+    word = "yield" if yields else "return"
+    overrides = _split_world(world, f"{word} rows.select('customer_id')", yields=yields)
+    world.client.queries.results[_CHALLENGER_SQL] = RuntimeError("challenger read failed")
+    spilled: list[Path] = []
+    write = runner._AbTally._write
+
+    def writes(tally: runner._AbTally) -> Path:
+        spilled.append(write(tally))
+        return spilled[-1]
+
+    monkeypatch.setattr(runner._AbTally, "_write", writes)
+    assert world.run(**overrides) == 1
+    assert world.record()["phase"] == "inputs"
+    assert spilled
+    assert not any(path.exists() for path in spilled)
+    assert all(upload.committed == 0 for upload in world.client.tables.uploads)
+    assert world.client.tables.calls == []
 
 
 # --- Version 7: an outcome set ---------------------------------------------------------------
