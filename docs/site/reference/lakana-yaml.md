@@ -48,9 +48,9 @@ rather than a second `environments:`. An override for an environment that does n
 allowed.
 
 A refusal of `lakana.yaml` is shown in the failed deploy's error to everyone who may read the
-environment, except one that may quote a table's or model's name: that one is shown only to you
-and, for a model's pointers or A/B test, to the model's readers ([Pointers](models.md#pointers)
-has the rule).
+environment, with two exceptions ([Pointers](models.md#pointers) has the rule): one that names a
+model, at its pointers or A/B test, is shown only to you and to the model's readers; one that may
+quote another name is shown only to you.
 
 ## The Python of your tasks
 
