@@ -39,9 +39,10 @@ class MlDriftResult(Base):
     task_run_id : uuid.UUID
         The scoring asset's task run.
     table_id : uuid.UUID or None
-        The table the scoring asset writes: each scoring asset's results are its own, and a
-        prediction column is compared with the same asset's earlier runs. `None` for an asset
-        that writes no table.
+        The scoring asset's catalog row, the table it writes or its artifact: each scoring
+        asset's results are its own, and a prediction column is compared with the same asset's
+        earlier runs. Set on every result: an asset whose row is gone when its attempt is
+        recorded is not judged, since results filed under no asset would share one key.
     scoring_set : str or None
         The scoring set's parameter, for a ``feature`` result: an asset may read several.
         `None` for a ``prediction`` result.
