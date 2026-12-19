@@ -7909,14 +7909,14 @@ def test_split_is_for_version_7_only(world: _World) -> None:
 
 
 def test_a_full_arm_cache_is_forgotten_without_changing_the_sizes(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The cache of arms is bounded; the distinct entities are still counted once each."""
     monkeypatch.setattr(runner, "_ARM_CACHE", 2)
     split = runner.SplitRead(
         "retention_jan", "gold.churn_model", {"challenger": 5000}, ("customer_id",), "champion"
     )
-    tally = runner._AbTally(split)
+    tally = runner._AbTally(split, tmp_path)
     frame = pa.table({"customer_id": pa.array([1, 2, 3, 4, 5], pa.int64())})
     first = tally.arms(frame, "champion")
     assert tally.arms(frame, "champion") == first
@@ -7940,14 +7940,21 @@ def test_distinct_entities_spill_to_disk_and_stay_exact(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Past the keys held in memory, the acted keys go to files; the count stays exact (#1060)."""
+    # Every key comes twice or more, in other batches.
+    frames = [
+        pa.table({"customer_id": pa.array(range(start, start + 10), pa.int64())})
+        for start in (0, 5, 0, 10, 5)
+    ]
+    exact = runner._AbTally(_SPLIT, tmp_path)
+    for frame in frames:
+        exact.arms(frame, "champion")
+        exact.arms(frame, "challenger")
+    assert list(tmp_path.iterdir()) == []  # few enough keys: all held in memory
     monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 3)
-    exact = runner._AbTally(_SPLIT)  # every key in memory
     with runner._AbTally(_SPLIT, tmp_path) as tally:
-        for start in (0, 5, 0, 10, 5):  # every key comes twice or more, in other batches
-            frame = pa.table({"customer_id": pa.array(range(start, start + 10), pa.int64())})
-            for counted in (tally, exact):
-                counted.arms(frame, "champion")
-                counted.arms(frame, "challenger")
+        for frame in frames:
+            tally.arms(frame, "champion")
+            tally.arms(frame, "challenger")
             assert all(len(keys) <= 3 for keys in tally._held.values())
         (spilled,) = tmp_path.iterdir()  # one private directory of the task's own
         assert spilled.name.startswith("ab-keys-")

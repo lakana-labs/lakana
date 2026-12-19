@@ -3778,8 +3778,8 @@ class _AbTally:
     A key's arm is remembered while the cache holds fewer than `_ARM_CACHE` keys, so the calls
     and horizons of one batch hash it once. The distinct keys acted on in each arm are counted
     exactly, each entity once, whatever batch it comes in: up to `_KEYS_IN_MEMORY` of them are
-    held in memory, and past that, with a directory, they are written to files in a private
-    directory of its own under it, `_KEY_PARTS` per arm by the key's hash. A file that holds
+    held in memory, and past that they are written to files in a private directory of its own
+    under `directory`, `_KEY_PARTS` per arm by the key's hash. A file that holds
     more than twice the distinct keys it had when last compacted is compacted again, so the
     files grow with the distinct keys, not the rows; the count reads one file at a time, line
     by line. As a context manager it removes those files when it ends; the count is taken
@@ -3790,11 +3790,10 @@ class _AbTally:
     split
         The test.
     directory
-        Where to make the directory of key files: the task's own directory. `None` holds every
-        key in memory.
+        Where to make the directory of key files: the task's own directory.
     """
 
-    def __init__(self, split: SplitRead, directory: Path | None = None) -> None:
+    def __init__(self, split: SplitRead, directory: Path) -> None:
         self.split = split
         self._arm: dict[tuple[object, ...], str] = {}
         arms = sorted({*split.arms, split.default})
@@ -3883,11 +3882,7 @@ class _AbTally:
         ------
         Failure
             Of phase ``upload`` (`KeysUnwritable`), when a file cannot be made or written.
-        RuntimeError
-            For a tally without a directory, which never writes.
         """
-        if self._directory is None:
-            raise RuntimeError("a tally without a directory holds its keys in memory")
         try:
             files = self._files
             if files is None:
@@ -4009,7 +4004,7 @@ class _AbTally:
                 held.add(key)
                 self._holding += len(held) - before
                 self._rows[arm] += 1
-                if self._directory is not None and self._holding > _KEYS_IN_MEMORY:
+                if self._holding > _KEYS_IN_MEMORY:
                     self._write()
         return found
 
