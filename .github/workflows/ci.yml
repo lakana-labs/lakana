@@ -448,9 +448,8 @@ jobs:
           exit "$failed"
 
   # The unit suite in shards side by side: six on 3.14, whose coverage run is the slow one, and
-  # five on 3.11. `LAKANA_TEST_SHARD=I/N`
-  # (scripts/pytest_selection.py) keeps whole test files, spread by the seconds in
-  # scripts/test-durations.json. Only the 3.14 shards measure coverage; `test (3.14)` combines
+  # five on 3.11. `LAKANA_TEST_SHARD=I/N` (scripts/pytest_selection.py) keeps whole test files,
+  # spread by the seconds in scripts/test-durations.json. Only the 3.14 shards measure coverage; `test (3.14)` combines
   # their data and runs the ratchets. Within a shard the run is parallel, a test file never split
   # across processes. The 3.14 run stops at two processes: with coverage's C tracer
   # (`core = "ctrace"` in pyproject.toml) it peaks at 4.2 GB with two, 5.0 GB with three, and is
