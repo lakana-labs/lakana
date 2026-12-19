@@ -8104,6 +8104,31 @@ def test_a_split_run_leaves_no_key_files(
         ]
 
 
+@pytest.mark.parametrize("yields", [False, True])
+def test_a_later_pointers_failed_read_leaves_no_key_files(
+    world: _World, monkeypatch: pytest.MonkeyPatch, yields: bool
+) -> None:
+    """The champion's keys are on disk when the challenger's read fails; they go too (#1060)."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 0)
+    word = "yield" if yields else "return"
+    overrides = _split_world(world, f"{word} rows.select('customer_id')", yields=yields)
+    world.client.queries.results[_CHALLENGER_SQL] = RuntimeError("challenger read failed")
+    spilled: list[Path] = []
+    write = runner._AbTally._write
+
+    def writes(tally: runner._AbTally) -> Path:
+        spilled.append(write(tally))
+        return spilled[-1]
+
+    monkeypatch.setattr(runner._AbTally, "_write", writes)
+    assert world.run(**overrides) == 1
+    assert world.record()["phase"] == "inputs"
+    assert spilled
+    assert not any(path.exists() for path in spilled)
+    assert all(upload.committed == 0 for upload in world.client.tables.uploads)
+    assert world.client.tables.calls == []
+
+
 # --- Version 7: an outcome set ---------------------------------------------------------------
 
 _OUTCOME_SQL = (
