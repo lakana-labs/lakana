@@ -36,7 +36,15 @@ from lakana_core.projects.health import normalize_health
 from lakana_core.projects.issues import ProjectIssue, ProjectValidationError
 from lakana_core.projects.layers import LayersConfig, layer_config_issues
 from lakana_core.projects.limits import DeployLimits
-from lakana_core.projects.yaml_loader import KeyLines, YamlError, key_line, load_yaml, shown_key
+from lakana_core.projects.yaml_loader import (
+    IN_A_KEY,
+    ITS_VALUE,
+    KeyLines,
+    YamlError,
+    key_line,
+    load_yaml,
+    shown_key,
+)
 
 Materialize = Literal["table", "view", "incremental"]
 """How an asset is materialized; mapped onto M5a write modes in `manifest`."""
@@ -1620,6 +1628,12 @@ def pydantic_issues(
     return issues
 
 
+UNNAMED_MODEL = "?"
+"""The target of a refusal that may name a model but not where one stands (`_model_of`): no
+table name, so only the deployer, who is shown every line, reads it
+(`lakana_core.projects.checks.may_read_every`)."""
+
+
 def _model_of(parts: Sequence[object]) -> str | None:
     """Name the model a refusal under ``[environments.<env>.]models.<key>.<model>`` tells of.
 
@@ -1636,8 +1650,21 @@ def _model_of(parts: Sequence[object]) -> str | None:
     Returns
     -------
     str or None
-        The model's dotted name under ``pointers`` or ``ab_tests``; `None` elsewhere.
+        The model's dotted name under ``pointers`` or ``ab_tests``; `UNNAMED_MODEL` inside a
+        key that is a mapping or a list, wherever it is, and for a value refused as it was built
+        anywhere under a ``models:`` but a model's own place; `None` elsewhere.
     """
+    # Such a key may hold any name, a model's among them, and could hold a whole `models:`.
+    if IN_A_KEY in parts:
+        return UNNAMED_MODEL
+    # The refusal may quote the value, which may be any name (`pointers: !!int gold.m`).
+    if parts and parts[-1] is ITS_VALUE:
+        inner = parts[:-1]
+        model = _model_of(inner)
+        under = inner[:1] == ("models",) or (
+            inner[:1] == ("environments",) and inner[2:3] == ("models",)
+        )
+        return UNNAMED_MODEL if model is None and under else model
     if (
         len(parts) > 4
         and parts[0] == "environments"

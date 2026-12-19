@@ -12,6 +12,7 @@ from lakana_core.projects.limits import DeployLimits
 from lakana_core.projects.project_config import (
     NEEDS_MAIN_LANGUAGE,
     SUPPORTED_TASK_PYTHONS,
+    UNNAMED_MODEL,
     ChecksDefaults,
     EnvironmentOverride,
     JobOverride,
@@ -1381,13 +1382,55 @@ def test_a_duplicate_key_outside_a_models_key_names_no_model() -> None:
     assert (issue.targets, issue.withheld) == ((), None)
 
 
-def test_a_duplicate_key_inside_a_mapping_used_as_a_key_is_refused_at_its_line() -> None:
-    """A key that is itself a mapping lies on no key path; a key repeated in it is still refused."""
-    text = "environments:\n  prod:\n    models:\n      pointers:\n        ? {a: 1, a: 2}\n"
-    text += "        : 1\n"
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        (
+            "environments:\n  prod:\n    models:\n      pointers:\n"
+            "        ? {gold.m: 1, gold.m: 2}\n        : 1\n",
+            5,
+        ),
+        ("models:\n  pointers:\n    gold.m:\n      ? [{a: 1, a: 2}]\n      : 1\n", 4),
+        # A key that is a mapping can hold a whole `models:`.
+        ("? {models: {pointers: {gold.m: 1, gold.m: 2}}}\n: 1\n", 1),
+    ],
+)
+def test_a_duplicate_key_inside_a_mapping_used_as_a_key_is_shown_to_no_reader(
+    text: str, line: int
+) -> None:
+    """Such a key lies on no key path and may hold any name, so no reader is shown it (#1049)."""
     (issue,) = _issues(text)
-    assert "duplicate key 'a'" in issue.message
-    assert issue.line == 5
+    assert "duplicate key '" in issue.message
+    assert issue.line == line
+    assert (issue.targets, issue.withheld) == ((UNNAMED_MODEL,), "")
+
+
+@pytest.mark.parametrize(
+    ("text", "targets"),
+    [
+        ("models:\n  pointers:\n    gold.m: !!float x\n", ("gold.m",)),
+        (
+            "environments:\n  prod:\n    models:\n      ab_tests:\n        gold.m:\n"
+            "          name: !gold.c t\n",
+            ("gold.m",),
+        ),
+        ("models:\n  pointers: !!int gold.m\n", (UNNAMED_MODEL,)),
+        ("models: !gold.m 1\n", (UNNAMED_MODEL,)),
+        ("environments:\n  prod:\n    models: !!int gold.m\n", (UNNAMED_MODEL,)),
+    ],
+)
+def test_a_value_refused_as_it_is_built_under_models_is_withheld(
+    text: str, targets: tuple[str, ...]
+) -> None:
+    """The refusal quotes the value, which may name a model (#1049)."""
+    (issue,) = _issues(text)
+    assert (issue.targets, issue.withheld) == (targets, "")
+
+
+def test_a_value_refused_as_it_is_built_outside_models_names_no_model() -> None:
+    (issue,) = _issues("main_language: !!int en\n")
+    assert "invalid literal for int()" in issue.message
+    assert (issue.targets, issue.withheld) == ((), None)
 
 
 def test_a_refusal_of_all_models_names_none() -> None:

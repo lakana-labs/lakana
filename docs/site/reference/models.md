@@ -362,7 +362,10 @@ names a model, here and for A/B tests below (also one of `lakana.yaml` itself, s
 name, too many pointers or a repeated key under `environments.<env>.models.pointers.<model>`,
 or under the top-level `models:`, which is refused),
 is shown in the failed deploy's error only to the one who deployed and to a reader who may read
-the model, as a line about a table you may not read is; to anyone else it is left out. Two
+the model, as a line about a table you may not read is; to anyone else it is left out. A
+refusal of `lakana.yaml` that may name a model but not where one stands (a repeated key inside a
+key that is itself a mapping or a list, or a value under `models:` refused for its tag, such as
+`pointers: !!int gold.churn_model`) is shown only to the one who deployed. Two
 pointers on one version (`champion: 5, challenger: 5`, as just after a promotion) are both recorded, and
 the deploy warns.
 
