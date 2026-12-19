@@ -1029,8 +1029,11 @@ for the run's principal is profiled the same way.
 
 **Results.** Each judgement is one result per version, run, scoring asset, scoring set (for a
 feature), kind (`feature` or `prediction`), column and segment, which names the version, the
-pointer the run read it by, the run, the scoring asset's table, the scoring set, and the snapshots
-the data was read at. Its states are those of table drift:
+pointer the run read it by, the run, the scoring asset's table (or, for an asset that writes an
+artifact, its artifact), the scoring set, and the snapshots the data was read at. Each scoring
+asset's results are its own: two assets that score one version through scoring sets of the same
+name never share a firing. An asset whose table or artifact was dropped before its results are
+judged is not judged, and the worker's log says so. Its states are those of table drift:
 
 | State | When | `observed.reason` |
 |---|---|---|
