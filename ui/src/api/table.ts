@@ -602,6 +602,10 @@ interface HealthBandOut extends Readonly<Record<string, unknown>> {
   readonly share?: number;
   /** Drift: the profile kind of the column. The server may add values: compare, and keep a fallback. */
   readonly kind?: "number" | "date" | "timestamp" | "category" | "other";
+  /** Drift: `previous` or the reference time the profile was judged against. */
+  readonly reference?: string;
+  /** Drift: the snapshot whose profile it was judged against, as text with every digit. */
+  readonly reference_snapshot_id?: string | null;
 }
 
 /** One health signal of a table, as the caller may see it. */
@@ -616,8 +620,8 @@ export interface HealthSignalOut {
   readonly state: string;
   /** The effect that applied; `block` stops a publication. */
   readonly effect: string;
-  /** The snapshot observed. */
-  readonly snapshot_id: number | null;
+  /** The snapshot observed, as text with every digit (a 64-bit id a number would round). */
+  readonly snapshot_id: string | null;
   /** When it was recorded. */
   readonly observed_at: string;
   /** What was observed; null when hidden. */
@@ -679,6 +683,12 @@ export interface TableHealthOut {
 }
 
 /**
+ * What a read of health signals keeps whole: a signal's snapshot and its drift reference, 64-bit
+ * ids a JavaScript number would round, which a column's profile is read by.
+ */
+export const SIGNAL_IDS = { exactIntegers: ["snapshot_id", "reference_snapshot_id"] } as const;
+
+/**
  * Reads a table's health for the last seven days.
  *
  * @param ref - The table.
@@ -693,7 +703,12 @@ export function getTableHealth(
   options: { readonly readers: boolean },
 ): Promise<TableHealthOut> {
   const query = options.readers ? "?days=7" : "?days=7&readers=false";
-  return api.request<TableHealthOut>("GET", tableApiPath(ref, `/health${query}`));
+  return api.request<TableHealthOut>(
+    "GET",
+    tableApiPath(ref, `/health${query}`),
+    undefined,
+    SIGNAL_IDS,
+  );
 }
 
 /** A node of the metadata graph, with the attributes the caller may see. */

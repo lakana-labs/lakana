@@ -24,7 +24,8 @@ const API_TYPES = apiTypes();
  * `causes`, `via`, a check's `outcome`, a failure's `code`, a job's notification `events`, an
  * attempt's `outcome`, a delivery's `event`, a task history entry's `status` and its
  * `failure_code`, a project version's entry's `content_reason`, a check's `on_failure`, a
- * search hit's `status` and the `language` of its matching text, and where a table's or a
+ * search hit's `status` and the `language` of its matching text, a health signal's kind
+ * (`signal`, which the Health tab compares to offer a drift row's profile), and where a table's or a
  * column's label and description come from), by
  * type. An override in one sends the screen down a branch the server
  * never takes, which the named values of a step then miss. A code the interface compares is a
@@ -37,6 +38,7 @@ export const STRING_CODES: Readonly<Record<string, readonly string[]>> = {
   ColumnOut: ["description_source", "label_source"],
   DeliveryOut: ["event"],
   FailureOut: ["code"],
+  HealthSignalOut: ["signal"],
   HealthSummaryOut: ["item"],
   InstanceStatusOut: ["causes"],
   NotificationOut: ["event"],
@@ -214,7 +216,9 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["description","description_language","description_source","label","label_language","label_source","name","nullable","terms","type"]':
     "ColumnOut",
   '["detail","type"]': "ErrorBody",
-  '["detail"]': "ErrorBody",
+  // A refusal with its sentence only: InstanceStatusOut fits it with fewer fields than ErrorBody,
+  // and holds `detail` as free text alike, so the sentence is read the same.
+  '["detail"]': "InstanceStatusOut",
   '["display_name","kind","name","state"]': "LinkDescriptionOut",
   '["distance","id","kind","name","repository"]': "GraphNodeOut",
   '["distance","id","kind","name","table_type"]': "GraphNodeOut",
@@ -251,6 +255,12 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["jobs","repositories"]': "WorkOut",
   '["keys","notes","replaced","secret","skipped"]': "DeployKeyOut",
   '["kind","lower","upper"]': "HealthObservedOut",
+  '["kind","measure","median","null_rate","psi"]': "HealthObservedOut",
+  '["kind","median","null_rate","reference","reference_snapshot_id","threshold"]': "HealthBandOut",
+  '["columns","profiled_at","reference","rows","sampled","snapshot_id"]': "TableProfileOut",
+  '["counts_only","distinct","kind","mean","name","nulls","other","quantiles","rows","top","values_hidden"]':
+    "ColumnProfileOut",
+  '["count","value"]': "TopValueOut",
   '["kind","name"]': "OwnerOut",
   '["kind","source","target"]': "GraphEdgeOut",
   '["kind"]': "DeployTriggerOut",

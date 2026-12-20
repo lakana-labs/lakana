@@ -57,6 +57,11 @@ export default defineConfig({
     locale: "en-GB",
     timezoneId: "UTC",
     reducedMotion: "reduce",
+    // Text is drawn with grayscale antialiasing everywhere. With LCD (subpixel) text on, Chromium
+    // draws text grayscale only in a composited layer without an opaque background, and whether
+    // part of a page gets such a layer depends on timing: a shot then differed by a band of
+    // text (#1091).
+    launchOptions: { args: ["--disable-lcd-text"] },
   },
   projects: [
     {

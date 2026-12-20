@@ -349,7 +349,10 @@
         "median": "median {{median}}",
         "top": "most common {{value}} ({{share}} %)",
         "empty": "{{share}} % empty"
-      }
+      },
+      "profile": "Profile",
+      "showProfile": "Show profile",
+      "showProfileOf": "Show profile of {{column}}"
     },
     "signalHistory": {
       "heading": "Signal history",

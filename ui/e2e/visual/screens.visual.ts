@@ -97,6 +97,6 @@ for (const shot of SHOTS) {
       document.documentElement.style.opacity = "";
       await frames();
     });
-    await expect(page).toHaveScreenshot(`${shot.name}.png`, { fullPage: true });
+    await expect(page).toHaveScreenshot(`${shot.baseline ?? shot.name}.png`, { fullPage: true });
   });
 }
