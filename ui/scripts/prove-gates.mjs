@@ -99,7 +99,7 @@ function npmRun(script) {
 // runs the project's own coverage settings, with no override, to show that a file no test loads
 // is still counted. The whole suite
 // ran 180-270 s on CI's runners and, under load, past the 360 s these runs get (#822); the
-// `ui (gates)` job still runs it with coverage in `npm run check`.
+// `ui (unit, N/2)` jobs still run it with coverage, like `npm run check`.
 const BRANCHES = {
   "src/probe/branches.ts": `export function sign(value: number): string {
 ${Array.from({ length: 20 }, (_, i) => `  const step${String(i)} = value + ${String(i)};\n  void step${String(i)};`).join("\n")}
