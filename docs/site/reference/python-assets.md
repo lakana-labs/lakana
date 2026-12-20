@@ -451,7 +451,8 @@ run that fails, at any batch, writes nothing.
   without columns (`pl.DataFrame()`) counts as none on an append, and is refused on a replace.
 - **A stop** (a cancel, the task's timeout, or any other `SIGTERM`) withdraws the upload at once:
   the batches sent so far are deleted, and nothing is committed, unless the commit has already
-  begun. Then the stop waits for the commit, which decides the run's outcome. An asset that
+  begun. Then the stop waits for the commit, which decides the run's outcome: once it succeeded,
+  no stop turns the run into a failed one. The same holds for writing a returned DataFrame. An asset that
   catches the stop still writes nothing. A stop the worker did not ask for (an operator's, or a
   service manager's) fails the attempt with `the task was stopped (SIGTERM) before it finished`,
   and it is retried.

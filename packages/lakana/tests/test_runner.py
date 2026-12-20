@@ -8476,7 +8476,7 @@ def _stoppable() -> Generator[None]:
         yield
     finally:
         signal.signal(signal.SIGTERM, before)
-        runner._stop_asked = False
+        runner._stop_asked = runner._decided = False
 
 
 def test_a_stop_is_retried_in_any_phase_and_names_no_cause() -> None:
@@ -8538,6 +8538,123 @@ def test_a_stop_during_the_withdrawal_keeps_the_real_error(world: _World) -> Non
     (upload,) = world.client.tables.uploads
     assert (upload.committed, upload.aborted) == (0, 1)
     assert world.record()["message"] == "RuntimeError: model failed"
+
+
+def _stop_in_key_removal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spill every key to a file, and stop the run while the files are removed.
+
+    Parameters
+    ----------
+    monkeypatch
+        Restores both at the end of the test.
+    """
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 0)
+    real = shutil.rmtree
+
+    def rmtree(path: Path, ignore_errors: bool = False) -> None:
+        if path.name.startswith("ab-keys-"):
+            _stop()
+        real(path, ignore_errors=ignore_errors)
+
+    monkeypatch.setattr(shutil, "rmtree", rmtree)
+
+
+def test_a_stop_after_the_commit_leaves_the_run_succeeded(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retry of a committed append would add its rows again (#945)."""
+    overrides = _split_world(world, "yield rows.select('customer_id')", yields=True)
+    close = world.client.close
+
+    def closes() -> None:
+        _stop()
+        close()
+
+    monkeypatch.setattr(world.client, "close", closes)
+    with _stoppable():
+        assert world.run(**{**overrides, "write": "append", "table_exists": True}) == 0, (
+            world.record()
+        )
+    (upload,) = world.client.tables.uploads
+    assert (upload.committed, upload.aborted) == (1, 0)
+    assert world.record()["status"] == "succeeded"
+
+
+def test_a_stop_while_a_returned_append_is_written_waits_for_it(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server may have the rows already, so the answer decides the outcome (#945)."""
+    _write_asset(world, "return obs")
+    append = world.client.tables.append
+
+    def appends(environment: str, table: str, data: object, **options: object) -> object:
+        written = append(environment, table, data, **options)
+        _stop()
+        return written
+
+    monkeypatch.setattr(world.client.tables, "append", appends)
+    with _stoppable():
+        assert world.run(write="append", table_exists=True) == 0, world.record()
+    assert len(world.client.tables.calls) == 1
+    assert world.record()["status"] == "succeeded"
+
+
+def test_a_stop_in_the_key_files_removal_keeps_the_real_error(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bug in the asset is not retried as a stop (#945)."""
+    body = "yield rows.select('customer_id')\nraise TypeError('bug')"
+    overrides = _split_world(world, body, yields=True)
+    _stop_in_key_removal(monkeypatch)
+    with _stoppable():
+        assert world.run(**overrides) == 1
+    record = world.record()
+    assert record["message"].startswith("TypeError: bug")
+    assert record["retryable"] is False
+    assert list(world.result_path.parent.glob("ab-keys-*")) == []
+
+
+@pytest.mark.parametrize("yields", [False, True])
+def test_a_stop_while_the_keys_are_counted_writes_nothing(
+    world: _World, monkeypatch: pytest.MonkeyPatch, yields: bool
+) -> None:
+    """It is told as a stop before the upload ended, not while the asset was loaded (#945)."""
+    word = "yield" if yields else "return"
+    overrides = _split_world(world, f"{word} rows.select('customer_id')", yields=yields)
+    count = runner._AbTally.record
+
+    def counts(tally: runner._AbTally) -> dict[str, object]:
+        _stop()
+        return count(tally)
+
+    monkeypatch.setattr(runner._AbTally, "record", counts)
+    with _stoppable():
+        assert world.run(**overrides) == 1
+    record = world.record()
+    assert (record["phase"], record["message"]) == ("upload", runner.STOPPED)
+    assert all(upload.committed == 0 for upload in world.client.tables.uploads)
+    assert world.client.tables.calls == []
+
+
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize("word", ["yield", "return"])
+def test_a_scored_append_whose_first_pointer_has_no_columns_writes_the_others_rows(
+    world: _World, word: str, split: bool
+) -> None:
+    """A yielded `pl.DataFrame()` counts as nothing new, as a returned one does (#945)."""
+    body = (
+        f"if model.pointer == 'champion':\n    {word} pl.DataFrame()\n"
+        f"else:\n    {word} rows.select('customer_id')"
+    )
+    overrides = (_split_world if split else _shadow_world)(world, body, yields=word == "yield")
+    assert world.run(**{**overrides, "write": "append", "table_exists": True}) == 0, world.record()
+    tables = world.client.tables
+    if word == "yield":
+        (written,) = tables.uploads[0].parts
+    else:
+        written = cast("pa.Table", tables.calls[0]["data"])
+    assert written.column("model_pointer").to_pylist() == ["challenger"] * written.num_rows
+    assert written.num_rows == len(_CHALLENGER_ROWS)
 
 
 def test_nulls_where_batch_0_declares_none_say_what_to_do() -> None:

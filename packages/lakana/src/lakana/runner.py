@@ -3215,6 +3215,7 @@ def _store_artifact(
             raise InvalidResult(str(exc)) from exc
         except ValidationError as exc:
             raise UploadRefused(str(exc)) from exc
+        _decide()
     return {
         "status": "succeeded",
         "output": "artifact",
@@ -3513,6 +3514,7 @@ def _store_model(
             )
         except ValidationError as exc:
             raise UploadRefused(str(exc)) from exc
+        _decide()
         if stored.tracked is False:
             raise TrackingIncomplete(
                 NOT_TRACKED.format(version=stored.version, table=description.table)
@@ -3730,7 +3732,8 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
             scored = _scored_frames(function, description, calls, values_of, tally)
             # Final once every call is scored; taken while the key files are still there,
             # and before anything is committed (#1060).
-            sizes = None if tally is None else tally.record()
+            with _Phase("upload"):
+                sizes = None if tally is None else tally.record()
             result = None
         else:
             scored = sizes = None
@@ -3923,10 +3926,14 @@ class _AbTally:
         self.close()
 
     def close(self) -> None:
-        """Remove the directory of key files, if one was made; the count is over."""
+        """Remove the directory of key files, if one was made; the count is over.
+
+        A stop meanwhile is held back, so a failure that led here stays the run's.
+        """
         self._closed = True
         if self._files is not None:
-            shutil.rmtree(self._files, ignore_errors=True)
+            with _stop_held():
+                shutil.rmtree(self._files, ignore_errors=True)
             self._files = None
 
     def _part(self, files: Path, arm: str, part: int) -> Path:
@@ -4851,6 +4858,13 @@ def _upload_batches(
             if value is _NO_BATCH:
                 break
             with _Phase("validate"):
+                if description.write == "append" and _columnless(
+                    cast("tuple[_Call, object]", value)[1] if predicted else value
+                ):
+                    # It has no rows either: on an append it is nothing new, as a returned
+                    # DataFrame without columns is.
+                    columnless = True
+                    continue
                 if predicted:
                     call, value = cast("tuple[_Call, object]", value)
                     if first is not None and _row_count(value) == 0:
@@ -4883,12 +4897,7 @@ def _upload_batches(
                     first_call = call if first_call is None else first_call
                     value = converted
                 elif _columnless(value):
-                    # It has no rows either: on an append it is nothing new, as a returned
-                    # DataFrame without columns is.
-                    if description.write != "append":
-                        raise InvalidResult(BATCH_NO_COLUMNS.format(number=number))
-                    columnless = True
-                    continue
+                    raise InvalidResult(BATCH_NO_COLUMNS.format(number=number))
                 arrow = _batch_to_arrow(value, first, number)
                 if first is None and description.watermark_column is not None:
                     _check_watermark_column(arrow, description.watermark_column)
@@ -4906,10 +4915,12 @@ def _upload_batches(
                 refusal = NOTHING_YIELDED if columnless else NO_BATCHES
                 raise InvalidResult(refusal.format(table=description.table))
         # The count reads the key files: before the commit, so its failure writes nothing.
-        sizes = None if tally is None else tally.record()
-        _raise_if_stopped()
+        with _Phase("upload"):
+            sizes = None if tally is None else tally.record()
         with _Phase("upload"), _refused(description), _stop_held():
+            _raise_if_stopped()
             written = upload.commit()
+            _decide()
     except BaseException:
         if upload is not None:
             _abort(upload)
@@ -5049,9 +5060,11 @@ def _upload(client: Client, description: TaskDescription, arrow: pa.Table) -> di
     dict
         What `_write_result` returns.
     """
-    _raise_if_stopped()
-    with _sending_files_read(_files_read_record(description, arrow)):
-        return _write_result(client, description, arrow)
+    with _stop_held(), _sending_files_read(_files_read_record(description, arrow)):
+        _raise_if_stopped()
+        written = _write_result(client, description, arrow)
+        _decide()
+    return written
 
 
 def _write_result(
@@ -5385,8 +5398,8 @@ def main(stdin: TextIO | None = None, client_factory: Callable[..., Client] | No
         0 after a ``succeeded`` record, 1 after a failure (with a ``failed``
         record when it could be written), 2 when the description is unreadable.
     """
-    global _stop_asked
-    _stop_asked = False  # one run per process; a test runs several
+    global _stop_asked, _decided
+    _stop_asked = _decided = False  # one run per process; a test runs several
     try:
         description = parse_description((stdin or sys.stdin).read())
     except ValueError as exc:
@@ -5490,7 +5503,7 @@ class TaskStopped(BaseException):
 
 
 def _stopped(signum: int, frame: object) -> None:
-    """End the run at once, unless a commit or a withdrawal runs; ignore a second ``SIGTERM``.
+    """End the run at once, unless its write runs or is done; ignore a second ``SIGTERM``.
 
     The stop is remembered either way (`_stop_asked`), so code that caught it, or a stop held
     back during a commit, cannot carry the run on to another write. It takes no lock: it runs
@@ -5506,13 +5519,13 @@ def _stopped(signum: int, frame: object) -> None:
     Raises
     ------
     TaskStopped
-        Unless a commit or a withdrawal runs (`_stop_held`).
+        Unless a write or a cleanup runs (`_stop_held`), or the run's write is done (`_decide`).
     """
     global _stop_asked
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     _stop_asked = True
-    if _stop_holding:
-        return  # a commit or a withdrawal runs; it ends first (`_stop_held`)
+    if _stop_holding or _decided:
+        return  # a write or a cleanup runs and ends first, or the run has written already
     raise TaskStopped(STOPPED)
 
 
@@ -5535,13 +5548,27 @@ def _raise_if_stopped() -> None:
 
 
 _stop_holding = False
-"""True while a commit or a withdrawal runs: the handler then remembers a stop and returns. A
-plain flag, as `_stop_asked` is."""
+"""True while a write, a withdrawal or the key files' removal runs: the handler then remembers a
+stop and returns. A plain flag, as `_stop_asked` is."""
+
+_decided = False
+"""True once the run's write is done, until the process ends: a stop during the cleanup or while
+the record is written would report a failure for what is committed, and its retry would append the
+rows again. A plain flag, as `_stop_asked` is."""
+
+
+def _decide() -> None:
+    """Let the write that just succeeded decide the run's outcome, whatever stop follows.
+
+    Called before the stop is no longer held back (`_stop_held`), so none slips in between.
+    """
+    global _decided
+    _decided = True
 
 
 @contextlib.contextmanager
 def _stop_held() -> Generator[None]:
-    """Hold a ``SIGTERM`` back while a commit or a withdrawal runs, and drop it.
+    """Hold a ``SIGTERM`` back while a write, a withdrawal or a cleanup runs, and drop it.
 
     Once a commit began, its outcome is the run's: a stop meanwhile would withdraw an upload
     the server may be committing. A withdrawal runs to its end, and the failure that led to it
