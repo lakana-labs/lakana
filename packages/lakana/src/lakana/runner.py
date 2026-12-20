@@ -85,7 +85,8 @@ exception's text, prefixed with its class name when the repository's own code ra
 when the SDK's `Conflict` was raised by the upload call itself, so an exception
 the user's function raises (even one named `Conflict`) never reads as one;
 `permission_denied` is true only when the server refused the run's principal the harness's own
-read of an input (phase ``inputs``: a table, a training set or an artifact version);
+read of an input (phase ``inputs``: a table, a training set or an artifact version) or its
+write of the result (phase ``upload``);
 `error_type` is the exception's class name, for display only. A failed record also has
 ``"failure_connection": str`` when the exception is an error of `lakana.ingest` that names its
 connection (`IngestError.connection`); the worker keeps it only for a connection the asset
@@ -132,6 +133,7 @@ from lakana._arrow import (
     schema_to_columns,
 )
 from lakana._artifact_harness import (
+    INPUT_REFUSED_HINT,
     ArtifactInputError,
     InputError,
     InvalidResult,
@@ -267,12 +269,29 @@ _TRAINING_SET_REFUSED_HINT = (
     "table it may not read (lakana grant create), or remove that table from the training set."
 )
 """What to do when a training set's read was refused: the refusal does not say which table."""
-_INPUT_REFUSED_HINT = (
-    " The run's principal needs READ_TABLE on {table}: ask an administrator of the "
-    "environment to grant it (lakana grant create), or to bind another run principal "
-    "(lakana deployments set-run-as)."
-)
-"""What to do when the read of a table input was refused."""
+_RUN_REFUSED_HINTS = {
+    "The submitting principal no longer exists.": (
+        " The run's principal no longer exists: ask an administrator of the environment to "
+        "bind another run principal (lakana deployments set-run-as)."
+    ),
+    "Principal is no longer active.": (
+        " The run's principal is deactivated, which cannot be undone: ask an administrator of "
+        "the environment to bind another run principal (lakana deployments set-run-as)."
+    ),
+    "Task token no longer valid.": (
+        " The run's task token stopped being valid before the read ran (it was revoked or "
+        "expired, or the run's principal was deactivated): run the task again, and if it is "
+        "refused the same way, ask an administrator of the environment whether the run's "
+        "principal is still active; if it is not, ask them to bind another run principal "
+        "(lakana deployments set-run-as)."
+    ),
+}
+"""What to do when the worker refused the whole read for its principal or its token.
+
+These refusals carry the cause ``permission_denied`` too, but no grant on a table would help;
+the worker's messages (`lakana_worker.pipeline`) are told apart by their words, and a test keeps
+the two in step.
+"""
 _TRAINING_SET_HINT = (
     " Check that the spine's time column and each feature table's time are a date or a "
     "timestamp, and that the spine has every feature table's key columns."
@@ -2301,8 +2320,8 @@ def _raise_input_error(
     if training_set and isinstance(exc, QueryFailed) and cause not in _NO_TRAINING_SET_HINT:
         hint = _TRAINING_SET_HINT
     if cause == "permission_denied" or isinstance(exc, PermissionDenied):
-        hint = (
-            _TRAINING_SET_REFUSED_HINT if training_set else _INPUT_REFUSED_HINT.format(table=what)
+        hint = _RUN_REFUSED_HINTS.get(reason) or (
+            _TRAINING_SET_REFUSED_HINT if training_set else INPUT_REFUSED_HINT.format(table=what)
         )
     raise InputError(f"reading input {parameter!r} ({what}) failed: {reason}{hint}") from exc
 
@@ -5132,7 +5151,7 @@ def _safe(read: Callable[[], str], default: str) -> str:
 
 
 def _refused_read(phase: str, cause: BaseException) -> bool:
-    """Say whether the failure is the server refusing the run's principal the read of an input.
+    """Say whether the failure is the server refusing the run's principal the harness's own access.
 
     Parameters
     ----------
@@ -5146,9 +5165,12 @@ def _refused_read(phase: str, cause: BaseException) -> bool:
     bool
         `True` for a read of an input (a table, a training set or an artifact version) that the
         query or artifact API refused (`PermissionDenied`, or a query that failed with the cause
-        ``permission_denied``); `False` for anything else, also a refusal the function's own
-        code or the upload met.
+        ``permission_denied``), and for the write of the result that the API refused
+        (`PermissionDenied` in phase ``upload``); `False` for anything else, also a refusal the
+        function's own code met.
     """
+    if phase == "upload":
+        return isinstance(cause, PermissionDenied)
     if phase != "inputs" or not isinstance(cause, InputError):
         return False
     origin = cause.__cause__

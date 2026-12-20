@@ -396,6 +396,17 @@ project locks: a project locked with an earlier `lakana`, or run by an earlier w
 records `build_failed` until both are upgraded. See
 [Why did it fail?](../reference/why-did-it-fail.md).
 
+### A refused write of a Python asset is `permission_denied`
+
+When the server refuses the run's principal the write of a Python asset's result (its table, or
+its artifact or model version), the task now fails with the failure code `permission_denied`
+instead of `build_failed`, as a refused input read does since the note above. A refusal that the
+asset's own code meets (its own call to the API) stays `build_failed`. Failures recorded before
+keep `build_failed`. A script or alert that matched a refused write on `build_failed` should match
+`permission_denied`. The code comes from the `lakana` package a project locks: a project locked
+with an earlier `lakana` still records `build_failed` until it is locked again. See
+[Why did it fail?](../reference/why-did-it-fail.md).
+
 ### A Python task's read can be stored in parts
 
 Migration `0095` adds two nullable columns to the query runs: the rows of one part a task asked
