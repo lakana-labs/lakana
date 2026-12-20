@@ -419,7 +419,8 @@ is `claimed`: it stays where it is, and from then on only the new repository mov
 
 A pointer is removed when the repository's `lakana.yaml` no longer names it, when its model leaves
 the project, and when the repository is undeployed from the environment. `lakana undeploy` names
-the pointers it removes (those you may read), in its question and after it, and is refused if a
+the pointers it removes, in its question and after it: by name those of models you may read, and
+the others only as a count ("the pointers of 2 models you may not read"). It is refused if a
 deploy or rollback changed the deployment while it asked. Once a pointer is removed, a scoring asset of
 another repository that reads it by name fails until a deploy sets it again.
 
@@ -1084,7 +1085,9 @@ judged is not judged, and the worker's log says so. Its states are those of tabl
 | `no_metrics` | Nothing can be said. | `too_few_rows`, `retyped`, `not_finite` (as for a table); `no_training_profile`, `not_read`, `too_many_segments`; `error` (the profile failed 3 times) or `unreadable` (it ran out of its 2 minutes) |
 
 The worker that ran the task profiles right after it, and the workers' sweep takes what is left. A
-profile never fails the run. The run may end before its profiles are judged: its `drift_due`
+profile never fails the run. A profile that fails for good always finishes: if even its
+`no_metrics` results cannot be written, it ends failed with no results, and the worker logs the
+error once. The run may end before its profiles are judged: its `drift_due`
 counts the ones the worker is still on, and `lakana run` and `client.runs.wait` return once it is
 0, so a `lakana model drift list` after them lists the run's results. What a worker left to the
 sweep (a failed attempt, a stopped worker, more than 10 profiles of one task) is not waited for. Results, scoring profiles and prediction profiles are kept for

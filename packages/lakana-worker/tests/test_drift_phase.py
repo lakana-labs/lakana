@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import logging
 import math
 import time
 import uuid
@@ -647,6 +648,30 @@ def test_a_last_attempt_of_a_table_without_drift_records_nothing(
     assert _signals(world) == []
 
 
+def test_a_table_marker_whose_failure_cannot_be_recorded_still_finishes(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A table's failure rows that cannot be written end the marker failed, logged (#1086)."""
+    _held(world, monkeypatch)
+
+    def unwritable(*_args: object, **_kwargs: object) -> None:
+        raise OSError("the signals could not be written")
+
+    monkeypatch.setattr(drift_phase, "record_drift", unwritable)
+    caplog.set_level(logging.WARNING, logger=drift_phase.__name__)
+    with world.session() as session:
+        session.execute(update(DriftProfile).values(attempts=MAX_ATTEMPTS + 1))
+        session.commit()
+        (row,) = _profiles(session)
+        assert drift_phase.handle_marker(session, _engine(world), row) is True
+        (marker,) = _profiles(session)
+        assert marker.state == "failed"
+    assert _signals(world) == []
+    (logged,) = [r for r in caplog.records if "could not record its failure" in r.getMessage()]
+    assert "finished it as failed without results" in logged.getMessage()
+    assert logged.exc_info is not None
+
+
 def test_the_first_build_of_a_drift_table_profiles_its_first_snapshot(world: World) -> None:
     drift = entry_drift(DriftConfig(columns=("amount",)))
     world.set_manifest(
@@ -1088,6 +1113,65 @@ def test_a_failed_scoring_profile_says_so_per_feature(
         sweep_drift(session, _engine(world), should_stop=lambda: False)
         (result,) = session.scalars(select(MlDriftResult))
     assert (result.state, result.observed) == ("no_metrics", {"reason": "error"})
+
+
+@pytest.mark.parametrize("path", ["worker", "sweep"])
+def test_a_model_marker_whose_failure_cannot_be_recorded_still_finishes(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, path: str
+) -> None:
+    """A fallback that raises finishes the marker failed, without results, and logs it (#1086).
+
+    `worker` fails the last attempt in the scoring task's worker; `sweep` takes over a marker
+    whose last attempt's worker died, and goes on to the next one, which fails alike.
+    """
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+
+    def unwritable(*_args: object, **_kwargs: object) -> None:
+        raise OSError("the results could not be written")
+
+    monkeypatch.setattr(model_drift_phase, "execute_query", _raise)
+    monkeypatch.setattr(model_drift_phase, "_record", unwritable)
+    with world.session() as session:
+        pins = {"silver.clean": _clean_snapshot(session)}
+    caplog.set_level(logging.WARNING, logger=drift_phase.__name__)
+    assert _scoring(world, task, pins) == []  # its first attempt fails
+    caplog.clear()
+    with world.session() as session:
+        if path == "worker":
+            # The last attempt, in the task's worker, which claims only what is unclaimed.
+            session.execute(
+                update(DriftProfile)
+                .where(DriftProfile.subject == SCORING)
+                .values(attempts=MAX_ATTEMPTS - 1, claimed_at=None)
+            )
+            session.commit()
+            profile_own_markers(session, _engine(world), task)
+        if path == "sweep":
+            # Its worker died during the last attempt; another marker waits behind it.
+            session.execute(
+                update(DriftProfile)
+                .where(DriftProfile.subject == SCORING)
+                .values(
+                    state="due",
+                    attempts=MAX_ATTEMPTS + 1,
+                    claimed_at=datetime.now(UTC) - timedelta(seconds=CLAIM_SECONDS + 5),
+                )
+            )
+            first = session.scalars(
+                select(DriftProfile).where(DriftProfile.subject == SCORING)
+            ).one()
+            columns = {c.key: getattr(first, c.key) for c in DriftProfile.__table__.columns}
+            later = first.created_at + timedelta(seconds=1)
+            session.add(DriftProfile(**{**columns, "id": uuid.uuid4(), "created_at": later}))
+            session.commit()
+            assert sweep_drift(session, _engine(world), should_stop=lambda: False) == 2
+        markers = session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING))
+        assert [marker.state for marker in markers] == ["failed"] * (2 if path == "sweep" else 1)
+        assert session.scalars(select(MlDriftResult)).all() == []
+    fallback = [r for r in caplog.records if "could not record its failure" in r.getMessage()]
+    assert len(fallback) == (2 if path == "sweep" else 1)  # one per marker
+    assert all(record.exc_info is not None for record in fallback)
 
 
 def _scoring_marks(world: World, seen: list[TaskStatus]) -> Callable[..., object]:
