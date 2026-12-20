@@ -42,10 +42,38 @@ export interface RetentionDialogProps {
   readonly onClose: () => void;
 }
 
-/** Properties of the part that holds the form. */
-interface RetentionFormProps extends RetentionDialogProps {
+/** What the person chose so far; null for what they left as it was read. */
+interface Edits {
+  /** The rule. */
+  readonly choice: Choice | null;
+  /** The days without activity; NaN for an empty field. */
+  readonly days: number | null;
+  /** The day. */
+  readonly day: string | null;
+}
+
+/** What the form shows: the edits over the retention as read. */
+interface Shown {
+  /** The rule. */
+  readonly choice: Choice;
+  /** The days without activity; NaN for an empty field. */
+  readonly days: number;
+  /** The day, empty when none is set. */
+  readonly day: string;
+}
+
+/** Properties of {@link RetentionForm}. */
+interface RetentionFormProps {
+  /** The table's environment. */
+  readonly environment: string;
+  /** Whether that environment is protected, so only Never can be chosen. */
+  readonly protectedEnvironment: boolean;
   /** The retention as read when the dialog opened. */
   readonly current: TableRetentionOut;
+  /** What the fields show. */
+  readonly shown: Shown;
+  /** Called with what the person changed. */
+  readonly onEdit: (edit: Partial<Edits>) => void;
 }
 
 /**
@@ -72,63 +100,56 @@ function ExpiryLine({ retention }: { readonly retention: TableRetentionOut }): J
 }
 
 /**
- * The form on the retention read: the sentence that states it, the three rules and the field of
- * the chosen one. After saving, the new rule's sentence and Close. The server judges the rule.
+ * The rule to save.
  *
- * @param props - The table, the close handler and the retention as read.
- * @param props.place - The table.
- * @param props.onClose - Closes the dialog.
- * @param props.current - The retention as read when the dialog opened.
- * @returns The form or, once saved, the new rule.
+ * @param shown - What the form shows.
+ * @returns The rule, or null while the chosen rule's field is empty.
  */
-function RetentionForm({ place, onClose, current }: RetentionFormProps): JSX.Element {
-  const { t } = useTranslation();
-  const attempt = useAttempt();
-  const protectedEnvironment = useProtected(place.environment) === true;
-  const [picked, setChoice] = useState<Choice>(
-    current.on !== null && current.days === null ? "on" : current.never ? "never" : "days",
-  );
-  // The server refuses days and a day in a protected environment, so only Never remains.
-  const choice: Choice = protectedEnvironment ? "never" : picked;
-  const [days, setDays] = useState(current.days ?? Number.NaN);
-  const [day, setDay] = useState(current.on?.slice(0, 10) ?? "");
-  const [saved, setSaved] = useState<TableRetentionOut | null>(null);
-  const { target: doneLine, arm: armFocus } = useFocusAfter<HTMLParagraphElement>(saved);
-  let rule: RetentionRule | null = { never: true };
+function ruleOf(shown: Shown): RetentionRule | null {
+  const { choice, days, day } = shown;
   if (choice === "days") {
-    rule = Number.isNaN(days) ? null : { days };
-  } else if (choice === "on") {
-    rule = day === "" ? null : { on: day };
+    return Number.isNaN(days) ? null : { days };
   }
-  const save = (chosen: RetentionRule): void => {
-    attempt.run(async () => {
-      const answer = await setRetention(place, chosen);
-      armFocus();
-      setSaved(answer);
-    });
-  };
-  const confirm = useConfirm({
-    busy: attempt.busy,
-    disabled: rule === null,
-    onConfirm: () => {
-      save(rule as RetentionRule);
-    },
-  });
-  if (saved !== null) {
-    return (
-      <>
-        <p ref={doneLine} tabIndex={-1}>
-          {retentionWords(t, saved)}
-        </p>
-        <ExpiryLine retention={saved} />
-        <div className="step-actions">
-          <Button className="button button-primary" onPress={onClose}>
-            {t("table.actions.retention.close")}
-          </Button>
-        </div>
-      </>
-    );
+  if (choice === "on") {
+    return day === "" ? null : { on: day };
   }
+  return { never: true };
+}
+
+/**
+ * The rule a retention as read stands for.
+ *
+ * @param current - The retention.
+ * @returns The rule.
+ */
+function choiceOf(current: TableRetentionOut): Choice {
+  if (current.on !== null && current.days === null) {
+    return "on";
+  }
+  return current.never ? "never" : "days";
+}
+
+/**
+ * The form on the retention read: the sentence that states it, the three rules and the field of
+ * the chosen one.
+ *
+ * @param props - The retention as read, what the fields show and the edit handler.
+ * @param props.environment - The table's environment.
+ * @param props.protectedEnvironment - Whether only Never can be chosen.
+ * @param props.current - The retention as read when the dialog opened.
+ * @param props.shown - What the fields show.
+ * @param props.onEdit - Called with what the person changed.
+ * @returns The form.
+ */
+function RetentionForm({
+  environment,
+  protectedEnvironment,
+  current,
+  shown,
+  onEdit,
+}: RetentionFormProps): JSX.Element {
+  const { t } = useTranslation();
+  const { choice, days, day } = shown;
   return (
     <>
       <p>{retentionWords(t, current)}</p>
@@ -137,7 +158,7 @@ function RetentionForm({ place, onClose, current }: RetentionFormProps): JSX.Ele
         className="field"
         value={choice}
         onChange={(value) => {
-          setChoice(value as Choice);
+          onEdit({ choice: value as Choice });
         }}
       >
         <Label>{t("table.actions.retention.rule")}</Label>
@@ -154,7 +175,7 @@ function RetentionForm({ place, onClose, current }: RetentionFormProps): JSX.Ele
       {protectedEnvironment && (
         <p>
           {t("table.actions.retention.protectedOnly", {
-            environment: markedText(place.environment),
+            environment: markedText(environment),
           })}
         </p>
       )}
@@ -162,7 +183,9 @@ function RetentionForm({ place, onClose, current }: RetentionFormProps): JSX.Ele
         <NumberField
           className="field"
           value={days}
-          onChange={setDays}
+          onChange={(value) => {
+            onEdit({ days: value });
+          }}
           formatOptions={{ useGrouping: false }}
         >
           <Label>{t("table.actions.retention.days")}</Label>
@@ -170,24 +193,27 @@ function RetentionForm({ place, onClose, current }: RetentionFormProps): JSX.Ele
         </NumberField>
       )}
       {choice === "on" && (
-        <TextField className="field" type="date" value={day} onChange={setDay}>
+        <TextField
+          className="field"
+          type="date"
+          value={day}
+          onChange={(value) => {
+            onEdit({ day: value });
+          }}
+        >
           <Label>{t("table.actions.retention.day")}</Label>
           <Input />
         </TextField>
       )}
-      <ConfirmRow
-        attempt={attempt}
-        label={t("table.actions.retention.save")}
-        confirm={confirm}
-        onCancel={onClose}
-      />
     </>
   );
 }
 
 /**
- * Renders the dialog: it reads the retention, then offers the form. A table a deployed project
- * builds says so in its sentence: its retention has no effect while it is deployed.
+ * Renders the dialog: it reads the retention, then offers the form; after saving, the new rule's
+ * sentence and Close. The server judges the rule. A table a deployed project builds says so in
+ * its sentence: its retention has no effect while it is deployed. Cancel is one button from the
+ * first moment, so the form's arrival takes neither its focus nor a press on it.
  *
  * @param props - The table and the close handler.
  * @param props.place - The table.
@@ -202,22 +228,69 @@ export function RetentionDialog({ place, onClose }: RetentionDialogProps): JSX.E
     [environment, namespace, name],
   );
   const resource = useResource(load);
+  const attempt = useAttempt();
+  const protectedEnvironment = useProtected(environment) === true;
+  const [edits, setEdits] = useState<Edits>({ choice: null, days: null, day: null });
+  const [saved, setSaved] = useState<TableRetentionOut | null>(null);
+  const { target: doneLine, arm: armFocus } = useFocusAfter<HTMLParagraphElement>(saved);
+  const shownOf = (current: TableRetentionOut): Shown => ({
+    // The server refuses days and a day in a protected environment, so only Never remains.
+    choice: protectedEnvironment ? "never" : (edits.choice ?? choiceOf(current)),
+    days: edits.days ?? current.days ?? Number.NaN,
+    day: edits.day ?? current.on?.slice(0, 10) ?? "",
+  });
+  const rule = resource.data === undefined ? null : ruleOf(shownOf(resource.data));
+  const confirm = useConfirm({
+    busy: attempt.busy,
+    disabled: rule === null,
+    onConfirm: () => {
+      attempt.run(async () => {
+        const answer = await setRetention(place, rule as RetentionRule);
+        armFocus();
+        setSaved(answer);
+      });
+    },
+  });
   return (
     <ActionDialog onClose={onClose}>
       <Heading slot="title">
-        {t("table.actions.retention.title", {
-          table: markedText(`${place.namespace}.${place.name}`),
-        })}
+        {t("table.actions.retention.title", { table: markedText(`${namespace}.${name}`) })}
       </Heading>
-      <Loaded resource={resource}>
-        {(current) => <RetentionForm place={place} onClose={onClose} current={current} />}
-      </Loaded>
-      {resource.data === undefined && (
-        <div className="step-actions">
-          <Button className="button" onPress={onClose}>
-            {t("table.actions.retention.close")}
-          </Button>
-        </div>
+      {saved === null ? (
+        <>
+          <Loaded resource={resource}>
+            {(current) => (
+              <RetentionForm
+                environment={environment}
+                protectedEnvironment={protectedEnvironment}
+                current={current}
+                shown={shownOf(current)}
+                onEdit={(edit) => {
+                  setEdits((previous) => ({ ...previous, ...edit }));
+                }}
+              />
+            )}
+          </Loaded>
+          <ConfirmRow
+            attempt={attempt}
+            label={t("table.actions.retention.save")}
+            confirm={confirm}
+            onCancel={onClose}
+            ready={resource.data !== undefined}
+          />
+        </>
+      ) : (
+        <>
+          <p ref={doneLine} tabIndex={-1}>
+            {retentionWords(t, saved)}
+          </p>
+          <ExpiryLine retention={saved} />
+          <div className="step-actions">
+            <Button className="button button-primary" onPress={onClose}>
+              {t("table.actions.retention.close")}
+            </Button>
+          </div>
+        </>
       )}
     </ActionDialog>
   );

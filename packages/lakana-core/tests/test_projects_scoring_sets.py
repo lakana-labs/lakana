@@ -313,6 +313,14 @@ def test_a_spine_of_unknown_columns_is_left_to_the_run() -> None:
     )
 
 
+_CONSUMER_OWN_PREDICTIONS = (
+    "`gold.m` is trained on `gold.scores`, the table this asset writes (training set `train`); "
+    "a model's own predictions cannot be its features: stop reading `gold.m` here, or ask its "
+    "owners to remove `gold.scores` from its training set."
+)
+"""The consumer's side words its own fix: the training set is in the model's repository (#988)."""
+
+
 @pytest.mark.parametrize("scoring", [True, False])
 def test_reading_a_model_trained_on_these_predictions_is_refused(scoring: bool) -> None:
     """The consumer's side of the one hop: a plain model input, or a scoring set's model."""
@@ -323,11 +331,7 @@ def test_reading_a_model_trained_on_these_predictions_is_refused(scoring: bool) 
     (refused,) = own_prediction_issues(
         asset, lambda name: name == "gold.m", lambda name: (trained,)
     )
-    assert refused.message == (
-        "Training set `train` of `gold.m` reads `gold.scores`, which scores with this model; a "
-        "model's own predictions cannot be its features: remove `gold.scores` from the training "
-        "set."
-    )
+    assert refused.message == _CONSUMER_OWN_PREDICTIONS
     assert (refused.targets, refused.withheld) == (("gold.m",), "")
     assert own_prediction_issues(asset, lambda name: False, lambda name: (trained,)) == []
     assert own_prediction_issues(asset, lambda name: True, lambda name: None) == []
@@ -893,23 +897,29 @@ def test_a_pointer_selector_deploys_and_records_no_warning_when_set(
     assert _selector_issues(session, reader, asset, frozenset({"gold.m"})) == ([], [])
 
 
+_POINTER_NOT_SET = (
+    "gold.scores: input `model` acts on pointer `champion` of `gold.m`, which dev does not set; "
+    "its runs fail until the pointer is set under environments.dev.models.pointers in the "
+    "lakana.yaml of the repository that trains the model."
+)
+_SHADOW_NOT_SET = (
+    "gold.scores: input `model` shadows pointer `challenger` of `gold.m`, which dev does not set; "
+    "its runs score without it until it is set."
+)
+_LATEST = (
+    "gold.scores: input `model` reads the latest version of `gold.m`, but `dev` names a "
+    'champion; write "gold.m@champion" to score with it.'
+)
+
+
 def test_an_undeclared_pointer_warns(session: Session, env: None, principal: PrincipalRef) -> None:
     stored_model_version(session, "dev", "gold.m", 1)
     asset = dataclasses.replace(_scorer(selector=_CHAMPION), predictions=PredictionsDecl())
     issues, warnings = _selector_issues(session, principal, asset, frozenset({"gold.m"}))
     assert issues == []
     assert warnings == [
-        {
-            "warning": "Input `model` acts on pointer `champion` of `gold.m`, which dev does not "
-            "set; its runs fail until the pointer is set under environments.dev.models.pointers "
-            "in the lakana.yaml of the repository that trains the model.",
-            "tables": ["gold.m"],
-        },
-        {
-            "warning": "Input `model` shadows pointer `challenger` of `gold.m`, which dev does not "
-            "set; its runs score without it until it is set.",
-            "tables": ["gold.m"],
-        },
+        {"warning": _POINTER_NOT_SET, "tables": ["gold.m", "gold.scores"]},
+        {"warning": _SHADOW_NOT_SET, "tables": ["gold.m", "gold.scores"]},
     ]
     # This deploy's own lakana.yaml sets them: no warning.
     pointers = {"gold.m": {"champion": 1, "challenger": 1}}
@@ -926,13 +936,7 @@ def test_a_plain_input_warns_when_a_champion_exists(
     _point(session, "gold.m", "champion", 1)
     assert _selector_issues(session, reader, plain, frozenset({"gold.m"})) == (
         [],
-        [
-            {
-                "warning": "Input `model` reads the latest version of `gold.m`, but `dev` names a "
-                'champion; write "gold.m@champion" to score with it.',
-                "tables": ["gold.m"],
-            }
-        ],
+        [{"warning": _LATEST, "tables": ["gold.m", "gold.scores"]}],
     )
     # A pin says which version it means: no warning.
     assert _selector_issues(session, reader, _scorer(pin=1), frozenset({"gold.m"})) == ([], [])
@@ -1147,11 +1151,7 @@ def test_a_plain_model_input_trained_on_these_predictions_is_refused_one_hop_awa
         principal, "dev", _repo(session).id, [plain], training_sets={}, models=frozenset({"gold.m"})
     )
     assert resolved == {}
-    assert [i.message for i in issues] == [
-        "Training set `train` of `gold.m` reads `gold.scores`, which scores with this model; a "
-        "model's own predictions cannot be its features: remove `gold.scores` from the training "
-        "set."
-    ]
+    assert [i.message for i in issues] == [_CONSUMER_OWN_PREDICTIONS]
 
 
 def _stand(session: Session, model: str, name: str) -> None:
@@ -1233,6 +1233,44 @@ def test_a_standing_test_without_split_warns(
     assert _selector_issues(session, reader, splitting, frozenset({"gold.m"})) == ([], [])
     # A pin or the latest version acts on no pointer: no warning about the test.
     assert _selector_issues(session, reader, _scorer(pin=1), frozenset({"gold.m"})) == ([], [])
+
+
+@pytest.mark.parametrize("plain", [False, True])
+def test_a_selector_warning_is_shown_only_to_readers_of_the_model_and_the_asset(
+    session: Session, env: None, principal: PrincipalRef, plain: bool
+) -> None:
+    """It names the asset, so a reader of the model alone is shown no line (#1089, real grants).
+
+    `plain` is a plain input while dev names a champion; else undeclared pointers.
+    """
+    stored_model_version(session, "dev", "gold.m", 1)
+    if plain:
+        _point(session, "gold.m", "champion", 1)
+        asset = _scorer()
+        shown = [_LATEST]
+    else:
+        asset = dataclasses.replace(_scorer(selector=_CHAMPION), predictions=PredictionsDecl())
+        shown = [_POINTER_NOT_SET, _SHADOW_NOT_SET]
+    service = DeployService(session, GrantAuthorization(session))
+    _, warnings = service.selector_issues(
+        principal, "dev", uuid.uuid4(), [asset], frozenset({"gold.m"})
+    )
+    run = _run(session, principal, _repo(session), "a" * 40, DeployKind.DEPLOY)
+    run.warnings_json = warnings
+    session.commit()
+    ensure_table(session, "dev", "gold", "scores")
+    reader = _read_environment_only(session, principal, "gold.m")
+    assert service.get(reader, "dev", run.id).warnings == []
+    GrantService(session, AllowAllAuthorization()).grant(
+        principal,
+        principal="reader",
+        action=Action.READ_TABLE,
+        kind=SecurableKind.TABLE,
+        environment="dev",
+        namespace="gold",
+        table="scores",
+    )
+    assert service.get(reader, "dev", run.id).warnings == shown
 
 
 def test_the_not_joined_warning_is_shown_only_to_readers_of_the_model_and_the_asset(
