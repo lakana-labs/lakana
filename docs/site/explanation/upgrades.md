@@ -149,6 +149,21 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### A model whose run principal may not write its tables fails once
+
+A model asset whose run principal may not create or write the model's `<model>__params` and
+`<model>__metrics` tables used to store a version on every attempt, each untracked, and the
+retries could push older versions out under `keep_versions`. The commit now checks those rights
+before it stores the version and refuses with `model_tracking_not_granted` (403); the task fails
+once and is not retried
+([Params and metrics in SQL](../reference/models.md#params-and-metrics-in-sql)). Give the run
+principal `CREATE_TABLE` and `WRITE_TABLE` on the model's namespace. A table under either name that
+the model did not create is refused before a version is stored too, with 422 and code
+`model_tracking_not_own`. A tracking write refused after the version is stored (a lockdown, a
+grant revoked in between, an attempt superseded or cancelled) used to answer 201 with
+`tracked: false` and be retried; it now answers 403 with code `model_tracking_refused`, the version
+stays stored and untracked, and the task is not retried.
+
 ### A command line or SDK newer than the server is refused in words
 
 The SDK and the command line now send their version with every request
@@ -379,6 +394,17 @@ Failures recorded before keep `build_failed`. A script or alert that matched suc
 `build_failed` should match `permission_denied`. The code comes from the `lakana` package a
 project locks: a project locked with an earlier `lakana`, or run by an earlier worker, still
 records `build_failed` until both are upgraded. See
+[Why did it fail?](../reference/why-did-it-fail.md).
+
+### A refused write of a Python asset is `permission_denied`
+
+When the server refuses the run's principal the write of a Python asset's result (its table, or
+its artifact or model version), the task now fails with the failure code `permission_denied`
+instead of `build_failed`, as a refused input read does since the note above. A refusal that the
+asset's own code meets (its own call to the API) stays `build_failed`. Failures recorded before
+keep `build_failed`. A script or alert that matched a refused write on `build_failed` should match
+`permission_denied`. The code comes from the `lakana` package a project locks: a project locked
+with an earlier `lakana` still records `build_failed` until it is locked again. See
 [Why did it fail?](../reference/why-did-it-fail.md).
 
 ### A Python task's read can be stored in parts

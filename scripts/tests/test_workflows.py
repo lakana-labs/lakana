@@ -719,16 +719,22 @@ UI_GATES = (
     "run typecheck",
     "run depcruise",
     "run knip",
-    "run test:coverage",
-    "scripts.ui_coverage_ratchet",
     "run build",
     "pytest packages/lakana-server/tests/test_ui_real_build.py",
     "run size",
 )
-UI_WORK_JOBS = ("ui-gates", "ui-gate-proofs", "ui-e2e-smoke", "ui-e2e-server", "ui-visual")
-"""The five jobs that run the interface's gates side by side (#586, #506).
+UI_WORK_JOBS = (
+    "ui-gates",
+    "ui-unit",
+    "ui-coverage",
+    "ui-gate-proofs",
+    "ui-e2e-smoke",
+    "ui-e2e-server",
+    "ui-visual",
+)
+"""The jobs that run the interface's gates (#586, #506).
 
-``ui`` waits for all five; the two Playwright jobs run in two shards each.
+``ui`` waits for all of them; Vitest and the two Playwright suites run in two shards each.
 """
 UI_E2E = {
     "ui-e2e-smoke": ("run e2e:smoke -- --shard=${{ matrix.shard }}/2",),
@@ -775,10 +781,9 @@ def _first(commands: list[str], text: str) -> int:
 
 
 def test_the_ui_gates_job_runs_every_gate() -> None:
-    """Every gate of the interface, in the order ``npm --prefix ui run check`` runs them.
+    """Every gate of the interface but Vitest, in the order ``npm --prefix ui run check`` has.
 
-    The coverage ratchet reads the report the coverage run has just written, and the size
-    check measures the build.
+    The size check measures the build.
     """
     job = _jobs("ci.yml")["ui-gates"]
     assert job["name"] == "ui (gates)"
@@ -786,6 +791,55 @@ def test_the_ui_gates_job_runs_every_gate() -> None:
     found = [_first(commands, gate) for gate in UI_GATES]
     assert found == sorted(found)
     assert not any("playwright" in c or "run e2e" in c or "prove-gates" in c for c in commands)
+    assert not any("run test" in c for c in commands)
+
+
+def test_vitest_runs_in_two_shards_whose_coverage_one_job_judges() -> None:
+    """Each shard uploads its report; one job merges them and runs the thresholds and the ratchet.
+
+    The merge reads the folder the download fills, and the ratchet the summary the merge writes.
+    """
+    unit = _jobs("ci.yml")["ui-unit"]
+    assert unit["name"] == "ui (unit, ${{ matrix.shard }}/2)"
+    assert unit["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2]}}
+    (run,) = [c for c in _job_commands("ui-unit") if "run test" in c]
+    report = "coverage-shards/blob-${{ matrix.shard }}.json"
+    assert "run test:coverage:shard -- --shard=${{ matrix.shard }}/2 " in run
+    assert run.endswith(f"--outputFile.blob={report}")
+    upload = unit["steps"][_step_index(unit["steps"], _is("actions/upload-artifact"), "upload")]
+    assert upload["with"]["name"] == "ui-coverage-${{ matrix.shard }}"
+    assert upload["with"]["path"] == f"ui/{report}"
+    assert upload["with"]["if-no-files-found"] == "error"
+    assert upload["if"] == "${{ !cancelled() && steps.scope.outputs.run == 'true' }}"
+
+    whole = _jobs("ci.yml")["ui-coverage"]
+    assert whole["name"] == "ui (unit coverage)"
+    assert "ui-unit" in whole["needs"]
+    steps = whole["steps"]
+    download = _step_index(steps, _is("actions/download-artifact"), "the download")
+    assert steps[download]["with"] == {
+        "pattern": "ui-coverage-*",
+        "path": "ui/coverage-shards",
+        "merge-multiple": True,
+    }
+    merge = _step_index(
+        steps, _runs("npm --prefix ui run test:coverage:merge"), "the merged report"
+    )
+    ratchet = _step_index(
+        steps, _runs("python3 -m scripts.ui_coverage_ratchet"), "the coverage ratchet"
+    )
+    assert download < merge < ratchet
+
+
+def test_only_a_shard_lifts_the_coverage_thresholds() -> None:
+    """A shard covers a part of the code; the merged report must meet the project's thresholds."""
+    scripts = json.loads((ROOT / "ui" / "package.json").read_text())["scripts"]
+    assert "thresholds" in scripts["test:coverage:shard"]
+    merge = scripts["test:coverage:merge"]
+    assert "--coverage" in merge.split()
+    assert "--merge-reports=coverage-shards" in merge.split()
+    assert "thresholds" not in merge
+    assert "thresholds" not in scripts["test:coverage"]
 
 
 def test_the_gate_proofs_run_in_their_own_job_on_a_fresh_build() -> None:
@@ -805,7 +859,7 @@ def test_the_gate_proofs_run_in_their_own_job_on_a_fresh_build() -> None:
     assert jscpd <= probe
     step = next(s for s in job["steps"] if "run prove-gates" in str(s.get("run")))
     assert step["env"]["GATE_PROBE_DIR"] == "${{ runner.temp }}/gate-probe"
-    others = UI_GATES[1:8] + UI_GATES[9:]
+    others = UI_GATES[1:6] + UI_GATES[7:]
     assert not any(gate in c for c in commands for gate in others)
     assert not any("playwright" in c or "run e2e" in c for c in commands)
 
@@ -820,7 +874,7 @@ def test_each_playwright_suite_runs_in_its_own_job_on_a_fresh_build(name: str) -
     suite = [_first(commands, command) for command in UI_E2E[name]]
     assert install < build < browser < min(suite)
     assert suite == sorted(suite)
-    assert not any(gate in c for c in commands for gate in UI_GATES[1:8] + UI_GATES[9:])
+    assert not any(gate in c for c in commands for gate in UI_GATES[1:6] + UI_GATES[7:])
     assert not any("prove-gates" in c for c in commands)
 
 
@@ -885,16 +939,19 @@ def test_the_visual_image_is_the_version_of_playwright_the_interface_pins() -> N
 
 @pytest.mark.parametrize("name", UI_WORK_JOBS)
 def test_each_ui_job_waits_only_for_changes_and_has_a_timeout(name: str) -> None:
-    """The five jobs start together, right after ``changes``, under ``ui``'s condition."""
+    """The jobs start together, right after ``changes``, under ``ui``'s condition.
+
+    Only the job that merges the coverage of Vitest's shards waits for another: those shards.
+    """
     job = _jobs("ci.yml")[name]
-    assert job["needs"] == "changes"
+    assert job["needs"] == (["changes", "ui-unit"] if name == "ui-coverage" else "changes")
     assert job["timeout-minutes"] == 15
     assert job["if"] == _jobs("ci.yml")["ui"]["if"]
     assert job["name"].startswith("ui (")
 
 
-def test_the_required_check_ui_is_green_only_when_all_five_ui_jobs_were() -> None:
-    """``ui`` stays the required check: it waits for the five jobs and names a failed one."""
+def test_the_required_check_ui_is_green_only_when_every_ui_job_was() -> None:
+    """``ui`` stays the required check: it waits for every one of them and names a failed one."""
     job = _jobs("ci.yml")["ui"]
     assert set(job["needs"]) == {"changes", *UI_WORK_JOBS}
     assert job["timeout-minutes"] == 5
@@ -907,32 +964,43 @@ def test_the_required_check_ui_is_green_only_when_all_five_ui_jobs_were() -> Non
     assert '!= "success"' in step["run"]
 
 
-@pytest.mark.parametrize(
-    ("results", "status"),
-    [
-        (("success", "success", "success", "success", "success"), 0),
-        (("success", "failure", "success", "success", "success"), 1),
-        (("success", "success", "failure", "success", "success"), 1),
-        (("success", "success", "success", "cancelled", "success"), 1),
-        (("success", "success", "success", "success", "failure"), 1),
-        (("skipped", "success", "success", "success", "success"), 1),
-        (("", "success", "success", "success", "success"), 1),
-    ],
-)
-def test_the_ui_check_fails_unless_every_ui_job_succeeded(
-    results: tuple[str, str, str, str, str], status: int
-) -> None:
-    """Run the step of ``ui`` with the results its five jobs could have."""
+def _run_the_ui_check(results: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """Run the step of ``ui`` with the results its jobs could have.
+
+    Parameters
+    ----------
+    results
+        The result of each job that did not end with ``success``, by its key.
+
+    Returns
+    -------
+    subprocess.CompletedProcess[str]
+        The finished step.
+    """
     (step,) = _jobs("ci.yml")["ui"]["steps"]
     env = {**os.environ}
-    for name, result in zip(UI_WORK_JOBS, results, strict=True):
-        env[name.removeprefix("ui-").upper().replace("-", "_")] = result
-    done = subprocess.run(
+    for name in UI_WORK_JOBS:
+        env[name.removeprefix("ui-").upper().replace("-", "_")] = results.get(name, "success")
+    return subprocess.run(
         ["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True
     )
-    assert done.returncode == status
-    if status:
-        assert "::error::" in done.stdout
+
+
+def test_the_ui_check_passes_when_every_ui_job_succeeded() -> None:
+    """Nothing to name, so the required check is green."""
+    assert _run_the_ui_check({}).returncode == 0
+
+
+@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped", ""])
+@pytest.mark.parametrize("name", UI_WORK_JOBS)
+def test_the_ui_check_fails_and_names_a_job_that_did_not_succeed(name: str, result: str) -> None:
+    """One job that ended any other way than ``success`` fails the required check."""
+    done = _run_the_ui_check({name: result})
+    assert done.returncode == 1
+    (error,) = [line for line in done.stdout.splitlines() if line.startswith("::error::")]
+    assert f"'ui ({name.removeprefix('ui-').replace('-', ' ')})'" in error.replace(
+        "ui (unit coverage)", "ui (coverage)"
+    )
 
 
 @pytest.mark.parametrize("name", UI_WORK_JOBS)
@@ -1026,13 +1094,17 @@ def test_the_ui_job_skips_a_change_outside_ui(path: str, tmp_path: Path) -> None
 def test_every_ui_step_after_the_scope_waits_for_it(name: str) -> None:
     """A skipped scope skips everything but the checkout and the scope step itself.
 
-    The one step that runs only after a failure (``ui (visual)`` uploading its differences)
-    asks the scope too.
+    The two uploads that run after a failure (the differences of ``ui (visual)``, the report of
+    a Vitest shard, whose failed tests the merged report then names) ask the scope too.
     """
     steps = _jobs("ci.yml")[name]["steps"]
     scope = next(i for i, s in enumerate(steps) if s.get("id") == "scope")
     ran = "steps.scope.outputs.run == 'true'"
-    assert all(s["if"] in {ran, f"failure() && {ran}"} for s in steps[scope + 1 :])
+    after_a_failure = {f"failure() && {ran}", f"${{{{ !cancelled() && {ran} }}}}"}
+    assert all(
+        s["if"] == ran or (s["if"] in after_a_failure and "upload-artifact" in s["uses"])
+        for s in steps[scope + 1 :]
+    )
 
 
 def test_lint_measures_duplication_in_ui_too() -> None:
@@ -1177,19 +1249,30 @@ def test_the_3_14_run_uploads_its_coverage_report_also_when_the_ratchet_fails() 
     assert names.index("Upload the coverage report") > names.index("Coverage ratchet")
 
 
-def test_the_unit_suite_runs_in_five_shards_per_version() -> None:
-    """Each shard runs a fifth of the test files, chosen by ``scripts/pytest_selection.py``."""
+UNIT_SHARDS = "${{ matrix.python-version == '3.14' && 6 || 5 }}"
+"""How many shards ``unit`` runs on a version, in the job's name."""
+
+
+def test_the_unit_suite_runs_in_six_shards_on_3_14_and_five_on_3_11() -> None:
+    """The shards a version runs are exactly the ones it splits the files into.
+
+    A shard missing from the matrix would leave its test files unrun without any failure.
+    """
     job = _jobs("ci.yml")["unit"]
-    assert job["strategy"]["matrix"]["shard"] == [1, 2, 3, 4, 5]
-    assert job["strategy"]["matrix"]["python-version"] == (
+    matrix = job["strategy"]["matrix"]
+    assert matrix["shard"] == [1, 2, 3, 4, 5]
+    assert matrix["include"] == [{"python-version": "3.14", "shard": 6}]
+    assert matrix["python-version"] == (
         '${{ fromJSON(needs.changes.outputs.python_versions || \'["3.11","3.14"]\') }}'
     )
     assert job["strategy"]["fail-fast"] is False
-    assert job["name"] == "unit (${{ matrix.python-version }}, ${{ matrix.shard }}/5)"
+    assert job["name"] == (
+        "unit (${{ matrix.python-version }}, ${{ matrix.shard }}/" + UNIT_SHARDS + ")"
+    )
     assert job["needs"] == "changes"
     steps = _test_steps("unit")
-    for name in ("Unit tests (with coverage)", "Unit tests"):
-        assert steps[name]["env"] == {"LAKANA_TEST_SHARD": "${{ matrix.shard }}/5"}
+    for name, count in (("Unit tests (with coverage)", 6), ("Unit tests", 5)):
+        assert steps[name]["env"] == {"LAKANA_TEST_SHARD": f"${{{{ matrix.shard }}}}/{count}"}
     # The oldest-Polars step lists its files itself and must not be sharded.
     assert "env" not in steps["Unit tests on the oldest supported Polars"]
     assert "LAKANA_TEST_SHARD" not in str(job.get("env", {}))
@@ -1440,6 +1523,8 @@ DRAFT_RUNS = (
     "lint",
     "ui",
     "ui-gates",
+    "ui-unit",
+    "ui-coverage",
     "ui-gate-proofs",
     "ui-e2e-smoke",
     "ui-e2e-server",
@@ -1498,6 +1583,8 @@ SKIPPED_WHEN_TESTED = (
     "unit",
     "ui",
     "ui-gates",
+    "ui-unit",
+    "ui-coverage",
     "ui-gate-proofs",
     "ui-e2e-smoke",
     "ui-e2e-server",
@@ -1647,6 +1734,8 @@ _FULL_RUN = {
     "lint",
     "ui",
     "ui-gates",
+    "ui-unit",
+    "ui-coverage",
     "ui-gate-proofs",
     "ui-e2e-smoke",
     "ui-e2e-server",
@@ -1672,6 +1761,8 @@ WHAT_RUNS = {
         "lint",
         "ui",
         "ui-gates",
+        "ui-unit",
+        "ui-coverage",
         "ui-gate-proofs",
         "ui-e2e-smoke",
         "ui-e2e-server",
@@ -3068,10 +3159,13 @@ def _check_names() -> list[str]:
         matrix = job.get("strategy", {}).get("matrix", {})
         versions = ["3.11", "3.14"] if "python-version" in matrix else [None]
         for version in versions:
-            for shard in matrix.get("shard", [None]):
+            # An `include` entry here is one more shard of one version (`unit` on 3.14).
+            more = [e["shard"] for e in matrix.get("include", []) if e["python-version"] == version]
+            for shard in [*matrix.get("shard", [None]), *more]:
                 values = ", ".join(str(v) for v in (version, shard) if v is not None)
                 name = job.get("name", f"{key} ({values})" if values else key)
                 name = name.replace("${{ matrix.python-version }}", str(version))
+                name = name.replace(UNIT_SHARDS, "6" if version == "3.14" else "5")
                 names.append(name.replace("${{ matrix.shard }}", str(shard)))
     return names
 
@@ -3080,7 +3174,9 @@ def test_every_ci_job_has_a_time_budget() -> None:
     """``scripts/time_budgets.py jobs`` fails a job without one; this finds it before CI does."""
     budgets = read_budgets(ROOT / BUDGETS)
     names = [name for name in _check_names() if name != "time budgets"]
-    assert "unit (3.14, 5/5)" in names
+    assert "unit (3.11, 5/5)" in names
+    assert "unit (3.14, 6/6)" in names
+    assert not any("${{" in name for name in names)
     assert "unit (macos, 5/5)" in names
     assert "test (3.11)" in names
     assert "integration (services, 3/3)" in names
@@ -3090,6 +3186,9 @@ def test_every_ci_job_has_a_time_budget() -> None:
     assert {
         "ui",
         "ui (gates)",
+        "ui (unit, 1/2)",
+        "ui (unit, 2/2)",
+        "ui (unit coverage)",
         "ui (gate proofs)",
         "ui (e2e smoke, 1/2)",
         "ui (e2e smoke, 2/2)",

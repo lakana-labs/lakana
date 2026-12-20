@@ -1180,7 +1180,8 @@ def _failed_record_code(record: dict[str, object]) -> FailureCode:
     -------
     FailureCode
         `CONFLICT` when ``conflict`` is ``true``; `PERMISSION_DENIED` when ``permission_denied``
-        is ``true`` (the server refused the run's principal the read of an input); else
+        is ``true`` (the server refused the run's principal the read of an input or the write of
+        the result); else
         `BUILD_FAILED`. A record of an older harness has no ``permission_denied``.
     """
     if record.get("conflict") is True:

@@ -3385,8 +3385,10 @@ repository's deploy never widens a consumer's token. A pointed table's key must 
 columns (`POINTED_SPINE_NO_KEY`, naming the table and the column only to a reader of the table,
 `POINTED_SPINE_NO_KEY_HIDDEN` otherwise), checked at run time because the deploy cannot know the
 version a pointer will name. The deploy's selector warnings (`selector_issues`) are given only for
-models the deployer may read and stored as `{"warning", "tables": [model]}`, so whether an
-environment sets a pointer is shown only to a reader of the model. The harness adds the prediction
+models the deployer may read; each names the asset it is about and is stored as
+`{"warning", "tables": [model, asset]}`, so whether an environment sets a pointer, and which asset
+reads it, is shown only to the deployer and to a reader of both
+(`test_a_selector_warning_is_shown_only_to_readers_of_the_model_and_the_asset`). The harness adds the prediction
 columns from the description after the function returns, and refuses a returned column of the same
 name in any case (DuckDB folds names), so an asset cannot mark its own rows as acted on. A table
 write may name several versions of one source (`source_versions` takes a list; a repeated pair is

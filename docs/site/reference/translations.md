@@ -179,6 +179,9 @@ The file is read with the rules of every project file. Each message starts with 
 | `translations/fr.yaml: duplicate key 'gold.fact_sales'.` | Keep one entry per key. |
 | `translations/fr.yaml: nesting is deeper than 64 levels.` | Keep to the format above. |
 
+A YAML refusal that may quote a table's name, such as the repeated `gold.fact_sales` above, is shown
+in the deploy's error only to the one who deployed ([Pointers](models.md#pointers) has the rule).
+
 ## Workers and manifest version
 
 A project version that declares `main_language`, a label or a translation has manifest version

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import array
 import contextlib
+import dataclasses
 import datetime
 import errno
 import io
@@ -15,14 +17,16 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
-from collections.abc import Callable, Mapping
+import weakref
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 
 import polars as pl
 import pyarrow as pa
@@ -48,6 +52,7 @@ from lakana._models import (
     ModelVersion,
     WriteResult,
 )
+from lakana.client import Client
 from lakana.errors import (
     ArtifactCorrupt,
     AuthenticationError,
@@ -73,7 +78,11 @@ from lakana.runner import (
     SplitRead,
     TaskDescription,
     TrainingSetRead,
+    _Call,
+    _calls,
     _import_dependencies,
+    _scored_batches,
+    _scored_frames,
     main,
     parse_description,
 )
@@ -1368,12 +1377,82 @@ def test_a_refused_input_read_says_so_and_who_grants_the_read(
     assert record["retryable"] is False
     assert record["message"] == (
         "reading input 'obs' (silver.weather) failed: may not read silver.weather"
-        + runner._INPUT_REFUSED_HINT.format(table="silver.weather")
+        + runner.INPUT_REFUSED_HINT.format(table="silver.weather")
     )
-    assert runner._INPUT_REFUSED_HINT == (
+    assert runner.INPUT_REFUSED_HINT == (
         " The run's principal needs READ_TABLE on {table}: ask an administrator of the "
         "environment to grant it (lakana grant create), or to bind another run principal "
         "(lakana deployments set-run-as)."
+    )
+
+
+@pytest.mark.parametrize(
+    ("refusal", "hint"),
+    [
+        (
+            "The submitting principal no longer exists.",
+            " The run's principal no longer exists: ask an administrator of the environment to "
+            "bind another run principal (lakana deployments set-run-as).",
+        ),
+        (
+            "Principal is no longer active.",
+            " The run's principal is deactivated, which cannot be undone: ask an administrator "
+            "of the environment to bind another run principal (lakana deployments set-run-as).",
+        ),
+        (
+            "Task token no longer valid.",
+            " The run's task token stopped being valid before the read ran (it was revoked or "
+            "expired, or the run's principal was deactivated): run the task again, and if it is "
+            "refused the same way, ask an administrator of the environment whether the run's "
+            "principal is still active; if it is not, ask them to bind another run principal "
+            "(lakana deployments set-run-as).",
+        ),
+    ],
+)
+@pytest.mark.parametrize("training_set", [False, True])
+def test_a_read_refused_for_the_principal_or_token_says_why_not_which_grant(
+    world: _World, refusal: str, hint: str, training_set: bool
+) -> None:
+    """#956: the worker refuses the whole run, not a table; no READ_TABLE grant would help."""
+    error = QueryFailed(refusal, cause="permission_denied")
+    if training_set:
+        overrides = _training_world(world, "return train")
+        world.client.queries.results[_TS_SQL] = error
+        record = _failing(world, "return train", **overrides)
+        what = "'train' (training set of gold.segments, gold.spine)"
+    else:
+        world.client.queries.results[_SELECT] = error
+        record = _failing(world, "return obs")
+        what = "'obs' (silver.weather)"
+    assert record["message"] == f"reading input {what} failed: {refusal}{hint}"
+    assert (record["phase"], record["permission_denied"]) == ("inputs", True)
+    assert record["retryable"] is False
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        QueryFailed("may not read silver.weather", cause="permission_denied"),
+        [
+            pa.table({"id": pa.array([1], pa.int64())}),
+            PermissionDenied("may not read silver.weather", status=403),
+        ],
+    ],
+    ids=["at the wait", "at a part"],
+)
+def test_a_refused_batched_read_says_so_and_who_grants_the_read(
+    world: _World, parts: Exception | list[pa.Table | Exception]
+) -> None:
+    """#956: a batched read is refused at its wait or while the function takes its parts."""
+    _batched_world(world, "return pl.concat(list(obs))", [])
+    world.client.queries.results[_SELECT] = parts
+    assert world.run(**_v6(yields=False)) == 1
+    record = world.record()
+    assert (record["phase"], record["permission_denied"]) == ("inputs", True)
+    assert record["retryable"] is False
+    assert record["message"] == (
+        "reading input 'obs' (silver.weather) failed: may not read silver.weather"
+        + runner.INPUT_REFUSED_HINT.format(table="silver.weather")
     )
 
 
@@ -1396,18 +1475,35 @@ def test_an_input_read_that_was_not_refused_is_no_permission_failure(
     assert "READ_TABLE" not in str(record["message"])
 
 
-def test_a_refusal_the_function_or_the_upload_meets_is_no_refused_read(world: _World) -> None:
-    """Only the harness's own read of an input counts; a write or the user's own call does not."""
+def test_a_refusal_the_functions_own_call_meets_is_no_permission_failure(world: _World) -> None:
+    """Only the harness's own read or write counts; the user's own call does not."""
     record = _failing(
         world,
         "from lakana.errors import PermissionDenied\n"
         "raise PermissionDenied('own call', status=403)",
     )
     assert (record["phase"], record["permission_denied"]) == ("function", False)
+
+
+def test_a_refused_upload_is_a_permission_failure(world: _World) -> None:
+    """#956: the run's principal may not write the table; another upload failure is not one."""
     world.client.queries.results[_SELECT] = _WEATHER
     world.client.tables.outcome = PermissionDenied("may not write gold.scores", status=403)
     record = _failing(world, "return obs")
+    assert (record["phase"], record["permission_denied"]) == ("upload", True)
+    assert record["retryable"] is False
+    world.client.tables.outcome = NotFound("no environment dev", status=404)
+    record = _failing(world, "return obs")
     assert (record["phase"], record["permission_denied"]) == ("upload", False)
+
+
+def test_a_refused_artifact_upload_is_a_permission_failure(world: _World) -> None:
+    """#956: an artifact's write is the harness's own too."""
+    world.client.queries.results[_SELECT] = _WEATHER
+    refused = PermissionDenied("may not write models.churn", status=403)
+    assert world.run(**_artifact_world(world, _PRODUCER, refused)) == 1
+    record = world.record()
+    assert (record["phase"], record["permission_denied"]) == ("upload", True)
 
 
 def test_a_query_lost_with_its_worker_is_retried_by_a_python_task(world: _World) -> None:
@@ -3321,6 +3417,24 @@ def test_a_failed_download_names_the_input_and_is_retried_only_when_it_may_clear
     assert record["permission_denied"] is isinstance(error, PermissionDenied)
     assert record["message"].startswith("reading input 'model' (models.churn, version 4) failed: ")
     assert world.client.tables.calls == []
+
+
+def test_a_refused_download_says_who_grants_the_read(world: _World) -> None:
+    """#956: as for a table, the hint names the grant the run's principal needs."""
+    (world.root / "assets" / "gold" / "scores.py").write_text(_CONSUMER)
+    world.client.artifacts = _Artifacts(PermissionDenied("may not read models.churn", status=403))
+    assert (
+        world.run(
+            inputs={"model": "models.churn", "obs": "silver.weather"},
+            input_kinds={"model": "artifact", "obs": "table"},
+            input_versions={"model": 4},
+        )
+        == 1
+    )
+    assert world.record()["message"] == (
+        "reading input 'model' (models.churn, version 4) failed: may not read models.churn"
+        + runner.INPUT_REFUSED_HINT.format(table="models.churn")
+    )
 
 
 def test_a_404_on_a_table_read_stays_permanent_beside_an_artifact_input(world: _World) -> None:
@@ -7032,6 +7146,101 @@ def test_one_call_per_pointer_with_its_model(world: _World) -> None:
     assert (_CHALLENGER_SQL, "dev") in world.client.queries.submitted
 
 
+def test_whole_frame_scoring_holds_one_pointers_inputs_at_a_time(world: _World) -> None:
+    """Each pointer's scoring set is read just before its call and let go after it (#1022)."""
+    description = parse_description(world.description(**_shadow_world(world, _SCORE_BODY)))
+    assert description.predictions is not None
+    live: weakref.WeakSet[object] = weakref.WeakSet()
+    seen: list[tuple[str | None, int]] = []
+
+    class _Set:
+        """Stands for one pointer's scoring set."""
+
+    def values_of(call: _Call) -> dict[str, object]:
+        seen.append((call.pointer, len(live)))
+        held = _Set()
+        live.add(held)
+        return {"rows": held}
+
+    def function(rows: object) -> pa.Table:
+        return pa.table({"customer_id": [1], "score": [0.5]})
+
+    scored = _scored_frames(
+        function, description, _calls(description, description.predictions), values_of
+    )
+    # No other pointer's set is alive when the next one is read, nor once all are called.
+    assert seen == [("champion", 0), ("challenger", 0)]
+    assert len(live) == 0
+    assert [call.pointer for call, _ in scored] == ["champion", "challenger"]
+
+
+def test_yielded_scoring_holds_one_pointers_inputs_at_a_time(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A yielding asset's calls read their scoring sets one after another too (#1022).
+
+    The function yields its scoring set itself, so the batch shares the set's buffers: the
+    harness must let go of a call's last batch, once sent, before the next call's read.
+    """
+    description = parse_description(
+        world.description(**_shadow_world(world, _SCORE_BODY, yields=True))
+    )
+    assert description.predictions is not None
+    held_sets: list[weakref.ref[array.array[int]]] = []
+
+    def live() -> int:
+        return sum(ref() is not None for ref in held_sets)
+
+    seen: list[tuple[str | None, int]] = []
+    current: dict[str, object] = {}
+
+    def values_of(call: _Call) -> dict[str, object]:
+        assert current == {}  # what `_UserCode` reads holds no earlier call's arguments
+        seen.append((call.pointer, live()))
+        held = array.array("q", [1, 2])  # one pointer's scoring set's memory
+        held_sets.append(weakref.ref(held))
+        column = pa.Array.from_buffers(pa.int64(), 2, [None, pa.py_buffer(held)])
+        return {"rows": pa.table({"customer_id": column, "score": [0.5, 0.25]})}
+
+    def function(rows: pa.Table) -> Iterator[pa.Table]:
+        yield rows
+
+    class _Sent:
+        """An upload that keeps nothing of a batch once it is sent, as the server's does."""
+
+        rows = 0
+
+        def add(self, arrow: pa.Table) -> None:
+            self.rows += arrow.num_rows
+
+        def commit(self) -> SimpleNamespace:
+            return SimpleNamespace(snapshot_id=1, rows=self.rows)
+
+    monkeypatch.setattr(runner, "_begin_upload", lambda client, description: _Sent())
+    batches = _scored_batches(
+        function, description, _calls(description, description.predictions), values_of, current
+    )
+    client = cast("Client", world.client)
+    record = runner._upload_batches(client, description, batches, current, predicted=True)
+    assert record["status"] == "succeeded"
+    assert seen == [("champion", 0), ("challenger", 0)]
+    assert current == {}
+    assert live() == 0
+
+
+def test_a_pointers_failure_is_reported_before_a_later_pointers_read(world: _World) -> None:
+    """Each pointer is read, called and checked before the next is read (#1022).
+
+    The champion's result is refused before the challenger's failing read is reached.
+    """
+    overrides = _shadow_world(world, "return 1")
+    world.client.queries.results[_CHALLENGER_SQL] = RuntimeError("challenger read failed")
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert record["phase"] == "validate"
+    assert "challenger read failed" not in record["message"]
+
+
 def test_only_the_act_pointers_rows_are_acted_on(world: _World) -> None:
     overrides = _shadow_world(world, _SCORE_BODY)
     assert world.run(**overrides) == 0, world.record()
@@ -7095,6 +7304,28 @@ def test_batched_shadow_scoring_commits_once(world: _World) -> None:
         ["challenger"] * 2,
     ]
     assert upload.options["source_versions"] == {"gold.m": (3, 4)}
+
+
+@pytest.mark.parametrize("pointer", ["champion", "challenger"])
+def test_a_shadow_batch_read_failure_is_phase_inputs(world: _World, pointer: str) -> None:
+    """Whichever call's batched scoring set fails on its first part, the failure is the read's.
+
+    (#1022)
+    """
+    body = "for frame in rows:\n    yield frame.select('customer_id')"
+    overrides = _shadow_world(world, body, yields=True, batched=1000)
+    failed = QueryFailed("part failed", cause=None)
+    # The first part: it is fetched by the `next` that starts the call, which `_UserCode` must
+    # judge by the arguments filled inside it.
+    world.client.queries.results[_SCORE_SQL] = (
+        [failed] if pointer == "champion" else [_SCORE_ROWS, _SCORE_ROWS]
+    )
+    world.client.queries.results[_CHALLENGER_SQL] = (
+        [failed] if pointer == "challenger" else [_CHALLENGER_ROWS]
+    )
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert (record["phase"], "part failed" in record["message"]) == ("inputs", True)
 
 
 def test_a_shadow_batch_without_rows_is_left_out(world: _World) -> None:
@@ -7783,14 +8014,14 @@ def test_split_is_for_version_7_only(world: _World) -> None:
 
 
 def test_a_full_arm_cache_is_forgotten_without_changing_the_sizes(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The cache of arms is bounded; the distinct entities are still counted once each."""
     monkeypatch.setattr(runner, "_ARM_CACHE", 2)
     split = runner.SplitRead(
         "retention_jan", "gold.churn_model", {"challenger": 5000}, ("customer_id",), "champion"
     )
-    tally = runner._AbTally(split)
+    tally = runner._AbTally(split, tmp_path)
     frame = pa.table({"customer_id": pa.array([1, 2, 3, 4, 5], pa.int64())})
     first = tally.arms(frame, "champion")
     assert tally.arms(frame, "champion") == first
@@ -7800,6 +8031,207 @@ def test_a_full_arm_cache_is_forgotten_without_changing_the_sizes(
         {"arm": "challenger", "entities": 0, "rows": 0},
         {"arm": "champion", "entities": champion, "rows": 2 * champion},
     ]
+
+
+_KEY_PARTS_SLACK = 64 * 2
+"""Each file may hold up to two keys more than twice its own before it is compacted."""
+
+_SPLIT = runner.SplitRead(
+    "retention_jan", "gold.churn_model", {"challenger": 5000}, ("customer_id",), "champion"
+)
+
+
+def test_distinct_entities_spill_to_disk_and_stay_exact(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Past the keys held in memory, the acted keys go to files; the count stays exact (#1060)."""
+    # Every key comes twice or more, in other batches.
+    frames = [
+        pa.table({"customer_id": pa.array(range(start, start + 10), pa.int64())})
+        for start in (0, 5, 0, 10, 5)
+    ]
+    exact = runner._AbTally(_SPLIT, tmp_path)
+    for frame in frames:
+        exact.arms(frame, "champion")
+        exact.arms(frame, "challenger")
+    assert list(tmp_path.iterdir()) == []  # few enough keys: all held in memory
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 3)
+    with runner._AbTally(_SPLIT, tmp_path) as tally:
+        for frame in frames:
+            tally.arms(frame, "champion")
+            tally.arms(frame, "challenger")
+            assert all(len(keys) <= 3 for keys in tally._held.values())
+        (spilled,) = tmp_path.iterdir()  # one private directory of the task's own
+        assert spilled.name.startswith("ab-keys-")
+        assert (spilled.stat().st_mode & 0o777) == 0o700
+        assert any(spilled.iterdir())
+        assert tally.record() == exact.record()
+        arms = cast("list[dict[str, int]]", tally.record()["arms"])
+        assert sum(arm["entities"] for arm in arms) == 20
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_keys_of_every_type_count_apart(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A key read back from disk is the key that went in: 1 and "1" are two entities."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 1)
+    split = dataclasses.replace(_SPLIT, key=("a", "b"), arms={"challenger": 1})
+    frame = pa.table(
+        {
+            "a": pa.array(["1", "1", "x\ny", "x\ny", "é"]),
+            "b": pa.array([1, 1, 2, 2, 3], pa.int64()),
+        }
+    )
+    other = pa.table({"a": pa.array(["1"]), "b": pa.array([2], pa.int64())})
+    with runner._AbTally(split, tmp_path) as tally:
+        tally.arms(frame, "champion")
+        tally.arms(other, "champion")
+        arms = cast("list[dict[str, object]]", tally.record()["arms"])
+        assert arms[1] == {"arm": "champion", "entities": 4, "rows": 6}
+
+
+@pytest.mark.parametrize("limit", [1_000_000, 1])
+def test_returned_split_sizes_count_the_spilled_keys(
+    world: _World, monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    """A function that returns its rows counts the keys on disk as well (#1060)."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", limit)
+    overrides = _split_world(world, "return rows.select('customer_id', score=pl.lit(0.5))")
+    assert world.run(**overrides) == 0, world.record()
+    assert world.record()["ab_sizes"] == _SIZES_HALF
+
+
+@pytest.mark.parametrize("yields", [False, True])
+@pytest.mark.parametrize("fails", ["writing", "counting"])
+def test_a_disk_error_of_the_key_files_is_retried_before_any_commit(
+    world: _World, monkeypatch: pytest.MonkeyPatch, yields: bool, fails: str
+) -> None:
+    """A full disk is no invalid result: phase `upload`, retried, nothing committed (#1060).
+
+    Counting reads the files before the commit, so its failure leaves no snapshot behind for a
+    retried attempt to write again.
+    """
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 0)
+
+    def full(*args: object, **kwargs: object) -> NoReturn:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    if fails == "writing":
+        monkeypatch.setattr(runner.tempfile, "mkdtemp", full)
+    else:
+        monkeypatch.setattr(runner._AbTally, "_entities", full)
+    body = (
+        "yield rows.select('customer_id', score=pl.lit(0.5))"
+        if yields
+        else "return rows.select('customer_id', score=pl.lit(0.5))"
+    )
+    overrides = _split_world(world, body, yields=yields)
+    assert world.run(**overrides) == 1
+    record = world.record()
+    assert (record["phase"], record["retryable"]) == ("upload", True)
+    assert "No space left on device" in record["message"]
+    assert all(upload.committed == 0 for upload in world.client.tables.uploads)
+    assert world.client.tables.calls == []
+
+
+@pytest.mark.parametrize(
+    ("number", "says", "suggests"),
+    [
+        (errno.ENOSPC, "No space left on device", True),
+        (errno.EDQUOT, "Disk quota exceeded", True),
+        (errno.EACCES, "Permission denied", False),
+    ],
+)
+def test_a_key_file_error_is_told_by_its_cause(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, number: int, says: str, suggests: bool
+) -> None:
+    """Only a full disk or quota suggests freeing space; any error names its reason (#1060)."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 0)
+
+    def fails(*args: object, **kwargs: object) -> NoReturn:
+        raise OSError(number, says)
+
+    monkeypatch.setattr(runner.tempfile, "mkdtemp", fails)
+    frame = pa.table({"customer_id": pa.array([1], pa.int64())})
+    with runner._AbTally(_SPLIT, tmp_path) as tally, pytest.raises(runner.Failure) as caught:
+        tally.arms(frame, "champion")
+    message = str(caught.value.cause)
+    assert says in message
+    assert ("free space on the worker" in message) is suggests
+
+
+def test_key_files_grow_with_distinct_keys_not_rows(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A key that comes again after its spill is not kept twice for long (#1060)."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 1)
+    frame = pa.table({"customer_id": pa.array(range(50), pa.int64())})
+    with runner._AbTally(_SPLIT, tmp_path) as tally:
+        for _ in range(40):
+            tally.arms(frame, "champion")
+        (spilled,) = tmp_path.iterdir()
+        lines = sum(len(path.read_bytes().splitlines()) for path in spilled.iterdir())
+        champion = cast("list[dict[str, int]]", tally.record()["arms"])[1]["entities"]
+        assert lines <= 2 * champion + _KEY_PARTS_SLACK
+    with pytest.raises(RuntimeError):
+        tally.record()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_split_run_leaves_no_key_files(
+    world: _World, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """Whether the run succeeds or fails, its key files are gone when it ends (#1060)."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 1)
+    body = "for frame in rows:\n    yield frame.select('customer_id')"
+    if fails:
+        body += "\nif model.pointer == 'challenger':\n    raise RuntimeError('late')"
+    overrides = _split_world(world, body, yields=True, batched=1000)
+    world.client.queries.results[_SCORE_SQL] = [_SCORE_ROWS, _SCORE_ROWS]
+    world.client.queries.results[_CHALLENGER_SQL] = [_CHALLENGER_ROWS]
+    made: list[Path] = []
+    real = tempfile.mkdtemp
+
+    def mkdtemp(prefix: str, dir: Path) -> str:
+        path = real(prefix=prefix, dir=dir)
+        made.append(Path(path))
+        return path
+
+    monkeypatch.setattr(runner.tempfile, "mkdtemp", mkdtemp)
+    assert world.run(**overrides) == (1 if fails else 0), world.record()
+    spilled = [path for path in made if path.name.startswith("ab-keys-")]
+    assert len(spilled) == 1
+    assert spilled[0].parent == world.result_path.parent
+    assert not spilled[0].exists()
+    if not fails:
+        assert world.record()["ab_sizes"]["arms"] == [
+            {"arm": "challenger", "entities": 1, "rows": 1},
+            {"arm": "champion", "entities": 1, "rows": 2},
+        ]
+
+
+@pytest.mark.parametrize("yields", [False, True])
+def test_a_later_pointers_failed_read_leaves_no_key_files(
+    world: _World, monkeypatch: pytest.MonkeyPatch, yields: bool
+) -> None:
+    """The champion's keys are on disk when the challenger's read fails; they go too (#1060)."""
+    monkeypatch.setattr(runner, "_KEYS_IN_MEMORY", 0)
+    word = "yield" if yields else "return"
+    overrides = _split_world(world, f"{word} rows.select('customer_id')", yields=yields)
+    world.client.queries.results[_CHALLENGER_SQL] = RuntimeError("challenger read failed")
+    spilled: list[Path] = []
+    write = runner._AbTally._write
+
+    def writes(tally: runner._AbTally) -> Path:
+        spilled.append(write(tally))
+        return spilled[-1]
+
+    monkeypatch.setattr(runner._AbTally, "_write", writes)
+    assert world.run(**overrides) == 1
+    assert world.record()["phase"] == "inputs"
+    assert spilled
+    assert not any(path.exists() for path in spilled)
+    assert all(upload.committed == 0 for upload in world.client.tables.uploads)
+    assert world.client.tables.calls == []
 
 
 # --- Version 7: an outcome set ---------------------------------------------------------------
@@ -7986,3 +8418,34 @@ def test_a_clash_in_a_batched_outcome_set_is_refused_for_good(world: _World) -> 
         "(names are compared ignoring case); choose another `name=`, or rename the spine's column"
     )
     assert world.client.tables.calls == []
+
+
+@pytest.mark.parametrize("step", ["begin", "add", "commit"])
+def test_a_refused_batched_upload_is_a_permission_failure(world: _World, step: str) -> None:
+    """#956: each call of a batched upload is the harness's own write."""
+    refused = PermissionDenied("may not write gold.scores", status=403)
+    tables = world.client.tables
+    if step == "begin":
+        tables.begin_error = refused
+    elif step == "add":
+        tables.add_error = refused
+    else:
+        tables.commit_outcome = refused
+    world.client.queries.results[_SELECT] = _WEATHER
+    _write_asset(world, "yield obs")
+    assert world.run(**_v6(batched={})) == 1
+    record = world.record()
+    assert (record["phase"], record["permission_denied"]) == ("upload", True)
+    assert record["retryable"] is False
+
+
+def test_a_refused_model_version_upload_is_a_permission_failure(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#956: storing a model's version is the harness's own write too."""
+    _model_world(world, monkeypatch, "return lakana.Model(Pipeline())")
+    world.client.models.refusal = PermissionDenied("may not write models.churn", status=403)
+    assert world.run(**_v7()) == 1
+    record = world.record()
+    assert (record["phase"], record["permission_denied"]) == ("upload", True)
+    assert record["retryable"] is False

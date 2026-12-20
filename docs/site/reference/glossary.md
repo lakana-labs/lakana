@@ -55,7 +55,9 @@ net_revenue:
 - Synonyms are compared after Unicode normalisation (NFC) and ignoring case, so `café` typed in
   two ways counts as the same word.
 - The files are read with the YAML rules of every project file: no anchors, aliases, merge keys or
-  duplicate keys. A term id defined in two files is refused.
+  duplicate keys. A term id defined in two files is refused. A YAML refusal that may quote a
+  table's name, such as a link repeated in `links:`, is shown in the deploy's error only to the
+  one who deployed ([Pointers](models.md#pointers) has the rule).
 
 ## Translations
 
