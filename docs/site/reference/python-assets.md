@@ -452,10 +452,11 @@ run that fails, at any batch, writes nothing.
 - **A stop** (a cancel, the task's timeout, or any other `SIGTERM`) withdraws the upload at once:
   the batches sent so far are deleted, and nothing is committed, unless the commit has already
   begun. Then the stop waits for the commit, which decides the run's outcome: once it succeeded,
-  no stop turns the run into a failed one. The same holds for writing a returned DataFrame. An asset that
-  catches the stop still writes nothing. A stop the worker did not ask for (an operator's, or a
-  service manager's) fails the attempt with `the task was stopped (SIGTERM) before it finished`,
-  and it is retried.
+  no stop turns the run into a failed one. The same holds for writing a returned DataFrame. After
+  a cancel or the timeout, the worker waits `LAKANA_RUN__KILL_GRACE` (10 s by default) for that,
+  then ends the process. An asset that catches the stop still writes nothing. A stop the worker
+  did not ask for (an operator's, or a service manager's) fails the attempt with `the task was
+  stopped (SIGTERM) before it finished`, and it is retried.
 - **The total** is bounded by `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS` rows, and each batch by
   `LAKANA_APPEND__MAX_BYTES` (a larger batch is sent in several parts).
 - `evolve_schema=True` works as for a returned DataFrame.

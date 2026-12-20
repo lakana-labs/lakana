@@ -8594,8 +8594,10 @@ def test_a_stop_while_a_returned_append_is_written_waits_for_it(
 
     monkeypatch.setattr(world.client.tables, "append", appends)
     with _stoppable():
-        assert world.run(write="append", table_exists=True) == 0, world.record()
-    assert len(world.client.tables.calls) == 1
+        overrides = {**_v6("append", batched={}), "yields": False, "table_exists": True}
+        assert world.run(**overrides) == 0, world.record()
+        assert runner._stop_asked
+    assert [call["method"] for call in world.client.tables.calls] == ["append"]
     assert world.record()["status"] == "succeeded"
 
 
@@ -8655,6 +8657,15 @@ def test_a_scored_append_whose_first_pointer_has_no_columns_writes_the_others_ro
         written = cast("pa.Table", tables.calls[0]["data"])
     assert written.column("model_pointer").to_pylist() == ["challenger"] * written.num_rows
     assert written.num_rows == len(_CHALLENGER_ROWS)
+
+
+def test_a_scored_batch_without_columns_is_refused_on_a_replace(world: _World) -> None:
+    """Else the table would be replaced by one with only Lakana's columns (#945)."""
+    overrides = _shadow_world(world, "yield pl.DataFrame()", yields=True)
+    assert world.run(**{**overrides, "write": "replace"}) == 1
+    assert world.record()["message"].startswith(runner.BATCH_NO_COLUMNS.format(number=0))
+    (upload,) = world.client.tables.uploads
+    assert (upload.committed, upload.aborted) == (0, 1)
 
 
 def test_nulls_where_batch_0_declares_none_say_what_to_do() -> None:

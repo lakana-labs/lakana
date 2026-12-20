@@ -4858,17 +4858,19 @@ def _upload_batches(
             if value is _NO_BATCH:
                 break
             with _Phase("validate"):
-                if description.write == "append" and _columnless(
-                    cast("tuple[_Call, object]", value)[1] if predicted else value
-                ):
-                    # It has no rows either: on an append it is nothing new, as a returned
-                    # DataFrame without columns is.
-                    columnless = True
-                    continue
+                call: _Call | None = None
                 if predicted:
                     call, value = cast("tuple[_Call, object]", value)
                     if first is not None and _row_count(value) == 0:
                         continue
+                if _columnless(value):
+                    # It has no rows either: on an append it is nothing new, as a returned
+                    # DataFrame without columns is.
+                    if description.write != "append":
+                        raise InvalidResult(BATCH_NO_COLUMNS.format(number=number))
+                    columnless = True
+                    continue
+                if call is not None:
                     converted = _with_columns(
                         _to_arrow(
                             value, columns_optional=True, where=f"batch {number}", first=first
@@ -4896,8 +4898,6 @@ def _upload_batches(
                             )
                     first_call = call if first_call is None else first_call
                     value = converted
-                elif _columnless(value):
-                    raise InvalidResult(BATCH_NO_COLUMNS.format(number=number))
                 arrow = _batch_to_arrow(value, first, number)
                 if first is None and description.watermark_column is not None:
                     _check_watermark_column(arrow, description.watermark_column)
