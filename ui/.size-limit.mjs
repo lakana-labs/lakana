@@ -540,6 +540,11 @@ const NAMED_LIMITS = [
   // (CheckHistoryDialog-, 1.56 kB, within the shared on-demand limit); the import's list of
   // chunks to preload is about 0.3 kB of this.
   { name: "the Health tab", prefix: "HealthTab-", limit: "4.48 kB" },
+  // Measured 3.61 kB (2026-12-12) + 10 %: a column's full drift profile (#1052), a dialog the
+  // Health tab opens from a drift row (`?profile=`), with the profile view a model version's
+  // training data shares (ColumnProfileView), its own strings, the judged snapshot's profile
+  // beside its reference, and the profiled snapshots page by page. It loads when one is opened.
+  { name: "a column's profile", prefix: "ProfileDialog-", limit: "3.97 kB" },
   // Measured 2.24 kB (2026-11-13) + 10 %: the Access tab, what the person may do and why, and for
   // an administrator the grants level by level, the row filters and the column masks. It loads
   // only when the Access tab is opened.

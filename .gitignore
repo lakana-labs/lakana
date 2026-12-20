@@ -34,6 +34,7 @@ jscpd-report/
 # The web interface: its build lands in the server package; its reports stay local.
 packages/lakana-server/src/lakana_server/ui_dist/
 ui/coverage/
+ui/coverage-shards/
 ui/test-results/
 ui/.e2e-server/
 ui/playwright-report/

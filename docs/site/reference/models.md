@@ -267,7 +267,8 @@ builds the join with exactly those columns.
 | ``Scoring set `<parameter>`: `<spine>` has no column `<column>`, the key of the feature table `<table>` that `<name>` was trained on; give the spine the column.`` | The spine lacks a key column. |
 | ``Scoring set `<parameter>`: you may not read every feature table `<name>` was trained on; ask for READ_TABLE on the tables of its training set.`` | A feature table the deployer may not read; it is not named, nor is its key. Checked before any message that names a feature table. |
 | ``Scoring set `<parameter>`: `<spine>` has a column `<column>`, and so do the features of `<name>`; the scoring set would hold it twice: rename the column in the spine's asset, or score from a spine without it.`` | A spine column named like a feature column, ignoring case, when the deploy knows both tables' columns. |
-| ``Training set `<parameter>` of `<model>` reads `<table>`, which scores with this model; a model's own predictions cannot be its features: remove `<table>` from the training set.`` | A model trained on its own scores: in this project, or one hop into another repository, from either side (the model's deploy, or the deploy of an asset that reads the model, plainly or through a scoring set). |
+| ``Training set `<parameter>` of `<model>` reads `<table>`, which scores with this model; a model's own predictions cannot be its features: remove `<table>` from the training set.`` | A model trained on its own scores, at the model's deploy: in this project, or one hop into another repository. |
+| ``` `<model>` is trained on `<table>`, the table this asset writes (training set `<parameter>`); a model's own predictions cannot be its features: stop reading `<model>` here, or ask its owners to remove `<table>` from its training set.``` | The same loop at the deploy of an asset that reads a model of another repository, plainly or through a scoring set; the training set is that repository's to change. |
 
 `model=` that is no input of the asset, and the spine and time rules of `training_set`, are
 refused by `lakana.scoring_set` and `@asset` themselves, with the same words at deploy.
@@ -478,15 +479,18 @@ read it; only a model has pointers: name a model, or ask for READ_TABLE on it.``
 environment does not set is not refused, since the repository that trains the model may set it
 later, and the deploy warns:
 
-``Input `model` acts on pointer `champion` of `gold.churn_model`, which prod does not set; its
-runs fail until the pointer is set under environments.prod.models.pointers in the lakana.yaml of
-the repository that trains the model.``
+``gold.churn_scores: input `model` acts on pointer `champion` of `gold.churn_model`, which prod
+does not set; its runs fail until the pointer is set under environments.prod.models.pointers in
+the lakana.yaml of the repository that trains the model.``
 
 A plain model input, which reads the latest version, deploys as before; when the environment
 names a `champion` of that model, the deploy warns:
 
-``Input `model` reads the latest version of `gold.churn_model`, but `prod` names a champion;
-write "gold.churn_model@champion" to score with it.``
+``gold.churn_scores: input `model` reads the latest version of `gold.churn_model`, but `prod`
+names a champion; write "gold.churn_model@champion" to score with it.``
+
+Each of these warnings names the asset it is about, and is shown only to the one who deployed and
+to a reader who may read both the model and the asset.
 
 **What fails at run time.** A pointer the environment did not set when the run was created fails the
 task before it starts, with `upstream_missing`, and a pointer whose version was deleted since with
@@ -539,10 +543,11 @@ scoring set at a time, beside the rows scored so far.
 - Every call must return the same columns: ``the rows scored with pointer `challenger` do not
   have the columns of those scored with pointer `champion`: <difference>; return the same columns
   for every pointer`` (phase `validate`).
-- A shadow pointer the environment does not set is warned about at the deploy (``Input `model`
-  shadows pointer `challenger` of `gold.churn_model`, which prod does not set; its runs score
-  without it until it is set.``). At run time it is left out: the task scores with the other
-  pointers, and the worker's log says so.
+- A shadow pointer the environment does not set is warned about at the deploy
+  (``gold.churn_scores: input `model` shadows pointer `challenger` of `gold.churn_model`, which
+  prod does not set; its runs score without it until it is set.``), shown only to the one who
+  deployed and to a reader who may read both the model and the asset. At run time it is left
+  out: the task scores with the other pointers, and the worker's log says so.
 - Two pointers on one version (as just after a promotion) load the version once and score it
   once per pointer.
 - With [`lakana.batched`](python-assets.md#batches), the acted-on pointer's call goes through

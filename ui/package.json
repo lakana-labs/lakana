@@ -23,6 +23,8 @@
     "knip": "knip",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "test:coverage:shard": "vitest run --coverage --coverage.reporter=text-summary --coverage.thresholds.lines=0 --coverage.thresholds.branches=0 --coverage.thresholds.functions=0 --coverage.thresholds.statements=0 --reporter=default --reporter=blob",
+    "test:coverage:merge": "vitest run --coverage --merge-reports=coverage-shards",
     "build": "vite build",
     "preview": "vite preview",
     "size": "size-limit",

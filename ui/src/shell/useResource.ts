@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 
 import { ApiError } from "../api";
 import { problemText } from "../sign-in/messages";
-import { useTextLanguageSaves } from "./textLanguage";
+import { useFollowedTextLanguage } from "./textLanguage";
 
 /** What a screen read, or why it could not. */
 export interface Resource<T> {
@@ -49,8 +49,7 @@ export function useResource<T>(load: () => Promise<T>, options: ResourceOptions 
   const { t } = useTranslation();
   const [round, setRound] = useState(0);
   // A saved language of table and column texts reads again, as Try again does, where asked.
-  const saves = useTextLanguageSaves();
-  const language = options.followsTextLanguage === true ? saves : 0;
+  const language = useFollowedTextLanguage(options.followsTextLanguage === true);
   // Which read the answer belongs to: a newer round or `load` means one is on its way.
   const [state, setState] = useState<{
     data: T | undefined;

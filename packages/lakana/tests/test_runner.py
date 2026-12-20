@@ -1383,12 +1383,82 @@ def test_a_refused_input_read_says_so_and_who_grants_the_read(
     assert record["retryable"] is False
     assert record["message"] == (
         "reading input 'obs' (silver.weather) failed: may not read silver.weather"
-        + runner._INPUT_REFUSED_HINT.format(table="silver.weather")
+        + runner.INPUT_REFUSED_HINT.format(table="silver.weather")
     )
-    assert runner._INPUT_REFUSED_HINT == (
+    assert runner.INPUT_REFUSED_HINT == (
         " The run's principal needs READ_TABLE on {table}: ask an administrator of the "
         "environment to grant it (lakana grant create), or to bind another run principal "
         "(lakana deployments set-run-as)."
+    )
+
+
+@pytest.mark.parametrize(
+    ("refusal", "hint"),
+    [
+        (
+            "The submitting principal no longer exists.",
+            " The run's principal no longer exists: ask an administrator of the environment to "
+            "bind another run principal (lakana deployments set-run-as).",
+        ),
+        (
+            "Principal is no longer active.",
+            " The run's principal is deactivated, which cannot be undone: ask an administrator "
+            "of the environment to bind another run principal (lakana deployments set-run-as).",
+        ),
+        (
+            "Task token no longer valid.",
+            " The run's task token stopped being valid before the read ran (it was revoked or "
+            "expired, or the run's principal was deactivated): run the task again, and if it is "
+            "refused the same way, ask an administrator of the environment whether the run's "
+            "principal is still active; if it is not, ask them to bind another run principal "
+            "(lakana deployments set-run-as).",
+        ),
+    ],
+)
+@pytest.mark.parametrize("training_set", [False, True])
+def test_a_read_refused_for_the_principal_or_token_says_why_not_which_grant(
+    world: _World, refusal: str, hint: str, training_set: bool
+) -> None:
+    """#956: the worker refuses the whole run, not a table; no READ_TABLE grant would help."""
+    error = QueryFailed(refusal, cause="permission_denied")
+    if training_set:
+        overrides = _training_world(world, "return train")
+        world.client.queries.results[_TS_SQL] = error
+        record = _failing(world, "return train", **overrides)
+        what = "'train' (training set of gold.segments, gold.spine)"
+    else:
+        world.client.queries.results[_SELECT] = error
+        record = _failing(world, "return obs")
+        what = "'obs' (silver.weather)"
+    assert record["message"] == f"reading input {what} failed: {refusal}{hint}"
+    assert (record["phase"], record["permission_denied"]) == ("inputs", True)
+    assert record["retryable"] is False
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        QueryFailed("may not read silver.weather", cause="permission_denied"),
+        [
+            pa.table({"id": pa.array([1], pa.int64())}),
+            PermissionDenied("may not read silver.weather", status=403),
+        ],
+    ],
+    ids=["at the wait", "at a part"],
+)
+def test_a_refused_batched_read_says_so_and_who_grants_the_read(
+    world: _World, parts: Exception | list[pa.Table | Exception]
+) -> None:
+    """#956: a batched read is refused at its wait or while the function takes its parts."""
+    _batched_world(world, "return pl.concat(list(obs))", [])
+    world.client.queries.results[_SELECT] = parts
+    assert world.run(**_v6(yields=False)) == 1
+    record = world.record()
+    assert (record["phase"], record["permission_denied"]) == ("inputs", True)
+    assert record["retryable"] is False
+    assert record["message"] == (
+        "reading input 'obs' (silver.weather) failed: may not read silver.weather"
+        + runner.INPUT_REFUSED_HINT.format(table="silver.weather")
     )
 
 
@@ -1411,18 +1481,35 @@ def test_an_input_read_that_was_not_refused_is_no_permission_failure(
     assert "READ_TABLE" not in str(record["message"])
 
 
-def test_a_refusal_the_function_or_the_upload_meets_is_no_refused_read(world: _World) -> None:
-    """Only the harness's own read of an input counts; a write or the user's own call does not."""
+def test_a_refusal_the_functions_own_call_meets_is_no_permission_failure(world: _World) -> None:
+    """Only the harness's own read or write counts; the user's own call does not."""
     record = _failing(
         world,
         "from lakana.errors import PermissionDenied\n"
         "raise PermissionDenied('own call', status=403)",
     )
     assert (record["phase"], record["permission_denied"]) == ("function", False)
+
+
+def test_a_refused_upload_is_a_permission_failure(world: _World) -> None:
+    """#956: the run's principal may not write the table; another upload failure is not one."""
     world.client.queries.results[_SELECT] = _WEATHER
     world.client.tables.outcome = PermissionDenied("may not write gold.scores", status=403)
     record = _failing(world, "return obs")
+    assert (record["phase"], record["permission_denied"]) == ("upload", True)
+    assert record["retryable"] is False
+    world.client.tables.outcome = NotFound("no environment dev", status=404)
+    record = _failing(world, "return obs")
     assert (record["phase"], record["permission_denied"]) == ("upload", False)
+
+
+def test_a_refused_artifact_upload_is_a_permission_failure(world: _World) -> None:
+    """#956: an artifact's write is the harness's own too."""
+    world.client.queries.results[_SELECT] = _WEATHER
+    refused = PermissionDenied("may not write models.churn", status=403)
+    assert world.run(**_artifact_world(world, _PRODUCER, refused)) == 1
+    record = world.record()
+    assert (record["phase"], record["permission_denied"]) == ("upload", True)
 
 
 def test_a_query_lost_with_its_worker_is_retried_by_a_python_task(world: _World) -> None:
@@ -3336,6 +3423,24 @@ def test_a_failed_download_names_the_input_and_is_retried_only_when_it_may_clear
     assert record["permission_denied"] is isinstance(error, PermissionDenied)
     assert record["message"].startswith("reading input 'model' (models.churn, version 4) failed: ")
     assert world.client.tables.calls == []
+
+
+def test_a_refused_download_says_who_grants_the_read(world: _World) -> None:
+    """#956: as for a table, the hint names the grant the run's principal needs."""
+    (world.root / "assets" / "gold" / "scores.py").write_text(_CONSUMER)
+    world.client.artifacts = _Artifacts(PermissionDenied("may not read models.churn", status=403))
+    assert (
+        world.run(
+            inputs={"model": "models.churn", "obs": "silver.weather"},
+            input_kinds={"model": "artifact", "obs": "table"},
+            input_versions={"model": 4},
+        )
+        == 1
+    )
+    assert world.record()["message"] == (
+        "reading input 'model' (models.churn, version 4) failed: may not read models.churn"
+        + runner.INPUT_REFUSED_HINT.format(table="models.churn")
+    )
 
 
 def test_a_404_on_a_table_read_stays_permanent_beside_an_artifact_input(world: _World) -> None:
@@ -8814,3 +8919,34 @@ def test_a_caught_stop_stores_no_model_version(
         assert world.run(**_v7()) == 1
     assert world.client.models.records == []
     assert world.record()["message"] == runner.STOPPED
+
+
+@pytest.mark.parametrize("step", ["begin", "add", "commit"])
+def test_a_refused_batched_upload_is_a_permission_failure(world: _World, step: str) -> None:
+    """#956: each call of a batched upload is the harness's own write."""
+    refused = PermissionDenied("may not write gold.scores", status=403)
+    tables = world.client.tables
+    if step == "begin":
+        tables.begin_error = refused
+    elif step == "add":
+        tables.add_error = refused
+    else:
+        tables.commit_outcome = refused
+    world.client.queries.results[_SELECT] = _WEATHER
+    _write_asset(world, "yield obs")
+    assert world.run(**_v6(batched={})) == 1
+    record = world.record()
+    assert (record["phase"], record["permission_denied"]) == ("upload", True)
+    assert record["retryable"] is False
+
+
+def test_a_refused_model_version_upload_is_a_permission_failure(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#956: storing a model's version is the harness's own write too."""
+    _model_world(world, monkeypatch, "return lakana.Model(Pipeline())")
+    world.client.models.refusal = PermissionDenied("may not write models.churn", status=403)
+    assert world.run(**_v7()) == 1
+    record = world.record()
+    assert (record["phase"], record["permission_denied"]) == ("upload", True)
+    assert record["retryable"] is False
