@@ -809,6 +809,8 @@ def test_vitest_runs_in_two_shards_whose_coverage_one_job_judges() -> None:
     upload = unit["steps"][_step_index(unit["steps"], _is("actions/upload-artifact"), "upload")]
     assert upload["with"]["name"] == "ui-coverage-${{ matrix.shard }}"
     assert upload["with"]["path"] == f"ui/{report}"
+    assert upload["with"]["if-no-files-found"] == "error"
+    assert upload["if"] == "${{ !cancelled() && steps.scope.outputs.run == 'true' }}"
 
     whole = _jobs("ci.yml")["ui-coverage"]
     assert whole["name"] == "ui (unit coverage)"

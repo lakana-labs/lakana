@@ -1331,8 +1331,10 @@ uv run python scripts/duplication_ratchet.py --report jscpd-report-ui/jscpd-repo
 The web interface (`ui/`, see "The `ui/` project" in `docs/agent/conventions.md`) has its own
 gates. Locally, `npm --prefix ui run check` runs the first eight in this order and stops at the
 first failure; CI's `ui (gates)` job runs them one step each, except Vitest, which `ui (unit, N/2)` runs in two
-shards (`npm --prefix ui run test:coverage:shard -- --shard=N/2`, without the thresholds) and
-`ui (unit coverage)` judges as one (`test:coverage:merge`), `ui (gate proofs)` runs
+shards (`npm --prefix ui run test:coverage:shard -- --shard=N/2
+--outputFile.blob=coverage-shards/blob-N.json`, without the thresholds) and `ui (unit coverage)`
+judges as one (`test:coverage:merge`, which reads `ui/coverage-shards/`; the shards' reports are
+kept for one day, so later than that re-run all jobs, not only the failed ones), `ui (gate proofs)` runs
 `prove-gates` beside it, the two Playwright suites run in `ui (e2e smoke, N/2)` and
 `ui (e2e server, N/2)`, and the screenshots in `ui (visual)` (the required check `ui` waits for
 all of them).
