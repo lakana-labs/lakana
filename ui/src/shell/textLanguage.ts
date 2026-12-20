@@ -12,7 +12,7 @@
  * records nothing in the audit log.
  * @packageDocumentation
  */
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 let saves = 0;
 const listeners = new Set<() => void>();
@@ -57,4 +57,21 @@ function current(): number {
  */
 export function useTextLanguageSaves(): number {
   return useSyncExternalStore(subscribe, current, current);
+}
+
+/**
+ * The count of saves a read depends on: it moves on only while the read follows the language, and
+ * stays where it is otherwise. A read that stops following it (a table page that turns out to
+ * show a view's SQL) so keeps the count it was made with, and is not made again.
+ *
+ * @param follows - Whether the read shows catalog texts and is made again after a save.
+ * @returns The count to list among the read's dependencies.
+ */
+export function useFollowedTextLanguage(follows: boolean): number {
+  const saves = useTextLanguageSaves();
+  const [followed, setFollowed] = useState(saves);
+  if (follows && followed !== saves) {
+    setFollowed(saves);
+  }
+  return followed;
 }

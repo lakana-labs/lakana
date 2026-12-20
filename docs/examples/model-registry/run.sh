@@ -286,6 +286,7 @@ lakana deploy --env dev
 capture_end
 grep -Fq "gold.churn_model champion: 2 → 3" "$captured"
 test "$(grep -c "warning:" "$captured")" -eq 1
+grep -Fxq 'warning: gold.churn_holdout_scores: input `model` shadows pointer `challenger` of `gold.churn_model`, which dev does not set; its runs score without it until it is set.' "$captured"
 promoted=$(git rev-parse HEAD)
 
 capture_start
