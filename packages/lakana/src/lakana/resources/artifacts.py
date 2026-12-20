@@ -161,6 +161,10 @@ may follow a request the server processed, and asking again could open a second 
 is different: its route is addressed by hash, a second copy is answered "already had it" and
 thrown away, so every 503 on a file is sent again."""
 
+_STORED_REFUSALS = frozenset({"model_tracking_refused"})
+"""Codes of a commit's refusal that come after the version was stored: the upload is committed,
+so nothing is withdrawn."""
+
 _UPLOAD_GONE = "This upload has expired or does not exist; start the upload again."
 _NOT_STORED = "files are not stored yet"
 
@@ -1136,7 +1140,8 @@ class Artifacts:
             the first one may have stored the version. A 4xx other than "gone" on a first
             attempt that was answered withdraws the upload (best effort) before it is raised,
             since it proves that no version was stored; after a lost answer nothing is
-            withdrawn.
+            withdrawn, nor for a refusal whose code says the version is stored
+            (``model_tracking_refused``).
         """
         route, body = commit
 
@@ -1167,9 +1172,10 @@ class Artifacts:
                     raise self._unconfirmed(
                         identity, upload_id, attempt + 1, lost, reached=reached
                     ) from exc
-                if lost is None and not gone and 400 <= (exc.status or 0) < 500:
-                    # A definite refusal proves no version exists, and nothing else will close
-                    # this upload before it expires.
+                stored = exc.code in _STORED_REFUSALS
+                if lost is None and not gone and not stored and 400 <= (exc.status or 0) < 500:
+                    # A definite refusal proves no version exists (but for the codes that say
+                    # one is stored), and nothing else will close this upload before it expires.
                     self._withdraw(upload_params)
                 raise
         assert lost is not None  # nosec B101 -- the loop ends only after a lost attempt

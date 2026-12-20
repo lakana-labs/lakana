@@ -253,6 +253,7 @@ from lakana_core.projects.outcome_sets import (
 from lakana_core.projects.parse import ParsedAsset, file_references, sql_file_references
 from lakana_core.projects.project_config import AbTestConfig
 from lakana_core.projects.scoring_sets import (
+    Refusal,
     ResolvedScoringSet,
     own_prediction_issues,
     resolve_scoring_sets,
@@ -5370,7 +5371,7 @@ class DeployService:
         standing: dict[str, dict[str, int]] | None = None
         for asset in sorted(assets, key=lambda a: a.path):
             found, problems = resolve_scoring_sets(
-                asset, lookup, producer, readable_model, environment
+                asset, lookup, producer, readable_model, environment, own=own
             )
             selectors = {selector.parameter: selector for selector in asset.model_selectors}
             widened: list[ResolvedScoringSet] = []
@@ -5389,15 +5390,24 @@ class DeployService:
                     functools.partial(self._version_feature_tables, environment, scoring.model),
                     lambda table: lookup(table) is not None,
                 )
-                if isinstance(done, str):
+                if isinstance(done, Refusal):
                     problems.append(done)
                 else:
                     widened.append(done)
             found = tuple(widened)
+            # In their parameters' order: a pointed version's refusal last would tell a reader
+            # shown `NOT_A_MODEL` in its place that the input is a model (#1049).
+            order = {parameter: i for i, (parameter, _) in enumerate(asset.scoring_sets)}
+            problems.sort(key=lambda told: order.get(told.parameter or "", len(order)))
             # In this project the producer's side refuses the loop (`resolve_training_sets`).
             problems += own_prediction_issues(asset, readable_model, elsewhere_producer)
             line = asset.block_line or asset.body_line
-            issues.extend(ProjectIssue(asset.path, line, message) for message in problems)
+            issues.extend(
+                ProjectIssue(
+                    asset.path, line, told.message, targets=told.targets, withheld=told.withheld
+                )
+                for told in problems
+            )
             if found and not problems:
                 resolved[asset.table] = found
         return resolved, issues
