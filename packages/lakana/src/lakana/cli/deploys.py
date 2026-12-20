@@ -860,11 +860,24 @@ def undeploy(ctx: typer.Context, repo: _REPO = None, env: _ENV = None, yes: _YES
     state = state_of(ctx)
     repository = resolve_repository(repo)
     environment = resolve_environment(state, env)
-    seen, pointers = _pointer_lines(state, environment, repository)
+    seen, pointers, hidden = _pointer_lines(state, environment, repository)
+    # The server removes the pointers of models you may not read as well: counted, not named.
+    unread = (
+        f"the pointers of {hidden} model{'' if hidden == 1 else 's'} you may not read"
+        if hidden
+        else ""
+    )
+    if pointers:
+        listed = f"its model pointers ({', '.join(pointers)})"
+        removed = f"model pointers: {', '.join(pointers)}"
+        if unread:
+            listed, removed = f"{listed} and {unread}", f"{removed}, and {unread}"
+    else:
+        listed = removed = unread
     removes = (
-        f" This removes its model pointers ({', '.join(pointers)}); a scoring asset that reads one "
-        "of them by name fails until a deploy sets it again."
-        if pointers
+        f" This removes {listed}; a scoring asset that reads one of them by name fails until a "
+        "deploy sets it again."
+        if listed
         else ""
     )
     confirm(state, f"Undeploy {repository} from {environment}?{removes}", yes)
@@ -874,18 +887,19 @@ def undeploy(ctx: typer.Context, repo: _REPO = None, env: _ENV = None, yes: _YES
     _output.done(
         state, f"Undeployed {_output.inline(repository)} from {_output.inline(environment)}"
     )
-    if pointers and state.output != "json":
-        typer.echo(f"Removed model pointers: {', '.join(pointers)}", err=True)
+    if removed and state.output != "json":
+        typer.echo(f"Removed {removed}", err=True)
 
 
 def _pointer_lines(
     state: CliState, environment: str, repository: str
-) -> tuple[str | None, list[str]]:
+) -> tuple[str | None, list[str], int]:
     """Name the model pointers an undeploy removes: those of the current project version.
 
     The undeploy answers 204 without a body, so the pointers are read before it, from the
-    `models.pointers` its project version recorded, as far as you may read the models. Anything
-    that cannot be read names none.
+    `models.pointers` its project version recorded, as far as you may read the models; the
+    models you may not read are only counted (`hidden_pointer_models`). Anything that cannot
+    be read names none.
 
     Parameters
     ----------
@@ -899,8 +913,9 @@ def _pointer_lines(
     Returns
     -------
     tuple
-        The current project version's id (`None` when it could not be read), and
-        ``gold.churn_model champion (3)`` per pointer, sorted; empty when there are none.
+        The current project version's id (`None` when it could not be read),
+        ``gold.churn_model champion (3)`` per pointer, sorted (empty when there are none), and
+        how many models with pointers you may not read.
     """
     client = state.client()
     try:
@@ -908,23 +923,29 @@ def _pointer_lines(
             (d for d in client.deployments.list(environment) if d.repository == repository), None
         )
     except LakanaError:
-        return None, []
+        return None, [], 0
     if current is None:
-        return None, []
+        return None, [], 0
     seen = current.project_version_id
     try:
         manifest = client.project_versions.get(environment, seen).manifest
     except LakanaError:
-        return seen, []
+        return seen, [], 0
+    count = manifest.get("hidden_pointer_models")
+    hidden = count if type(count) is int and count > 0 else 0
     models = manifest.get("models")
     pointers = models.get("pointers") if isinstance(models, dict) else None
     if not isinstance(pointers, dict):
-        return seen, []
-    return seen, sorted(
-        f"{_output.inline(str(model))} {_output.inline(str(name))} ({version})"
-        for model, named in pointers.items()
-        if isinstance(named, dict)
-        for name, version in named.items()
+        return seen, [], hidden
+    return (
+        seen,
+        sorted(
+            f"{_output.inline(str(model))} {_output.inline(str(name))} ({version})"
+            for model, named in pointers.items()
+            if isinstance(named, dict)
+            for name, version in named.items()
+        ),
+        hidden,
     )
 
 
