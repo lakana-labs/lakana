@@ -32,6 +32,7 @@ from lakana_core.ml.pointers import (
     PointerChange,
     PointerMove,
     model_artifact_id,
+    model_issue,
     normalized,
     stored_name,
 )
@@ -81,8 +82,6 @@ AB_TEST_SAME_VERSION = (
     "names too in {environment}; the test compares that version with itself until it ends."
 )
 """The warning for an arm whose pointer names the version another pointer of the model names."""
-
-_CONFIG = "lakana.yaml"
 
 
 class AbTestChangeKind(enum.StrEnum):
@@ -440,28 +439,27 @@ def ab_test_issues(
     Returns
     -------
     list of ProjectIssue
-        One per refused test or arm, in model order.
+        One per refused test or arm, in model order, each with the model as its target
+        (`lakana_core.ml.pointers.model_issue`).
     """
     issues: list[ProjectIssue] = []
     for model in sorted(configured):
         test = configured[model]
         said = {"test": test.name, "model": model, "environment": environment}
         if model not in trained:
-            issues.append(ProjectIssue(_CONFIG, None, AB_TEST_NOT_TRAINED_HERE.format(**said)))
+            issues.append(model_issue(model, AB_TEST_NOT_TRAINED_HERE.format(**said)))
             continue
         for pointer in sorted(test.split):
             if pointer not in pointers.get(model, {}):
                 issues.append(
-                    ProjectIssue(
-                        _CONFIG, None, AB_TEST_POINTER_NOT_SET.format(**said, pointer=pointer)
-                    )
+                    model_issue(model, AB_TEST_POINTER_NOT_SET.format(**said, pointer=pointer))
                 )
         before = set(standing_arms.get(model, ()))
         if standing.get(model) == test.name and before != set(test.split):
             text = AB_TEST_ARMS_CHANGED.format(
                 **said, before=_arm_names(before), after=_arm_names(test.split)
             )
-            issues.append(ProjectIssue(_CONFIG, None, text))
+            issues.append(model_issue(model, text))
     issues.extend(pointer_moved_issues(environment, configured, standing, moves))
     return issues
 
@@ -504,7 +502,7 @@ def pointer_moved_issues(
     Returns
     -------
     list of ProjectIssue
-        One per moved pointer, in model and pointer order.
+        One per moved pointer, in model and pointer order, each with the model as its target.
     """
     issues: list[ProjectIssue] = []
     for move in moves:
@@ -517,9 +515,8 @@ def pointer_moved_issues(
             continue
         text = AB_TEST_POINTER_MOVED if move.pointer in test.split else AB_TEST_OTHER_POINTER_MOVED
         issues.append(
-            ProjectIssue(
-                _CONFIG,
-                None,
+            model_issue(
+                move.model,
                 text.format(
                     pointer=move.pointer, model=move.model, test=test.name, environment=environment
                 ),

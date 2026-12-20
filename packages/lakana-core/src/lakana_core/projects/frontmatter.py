@@ -28,7 +28,7 @@ from lakana_core.projects.asset_model import (
 )
 from lakana_core.projects.drift import DriftConfig, normalize_drift
 from lakana_core.projects.health import normalize_health
-from lakana_core.projects.issues import ProjectIssue, ProjectValidationError
+from lakana_core.projects.issues import ProjectIssue, ProjectValidationError, yaml_issue
 from lakana_core.projects.limits import DeployLimits
 from lakana_core.projects.measures import (
     MAX_MEASURE_COLUMN_BYTES,
@@ -1039,7 +1039,7 @@ def split_front_matter(
     except YamlError as exc:
         line = block_line + exc.line if exc.line is not None else block_line
         message = str(exc) + (f" ({cut_hint})" if cut_hint is not None else "")
-        raise ProjectValidationError([ProjectIssue(path, line, message)]) from exc
+        raise ProjectValidationError([yaml_issue(path, line, exc, message)]) from exc
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):

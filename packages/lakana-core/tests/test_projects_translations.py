@@ -17,7 +17,7 @@ from lakana_core.projects.asset_model import ParsedAsset
 from lakana_core.projects.discovery import _read
 from lakana_core.projects.frontmatter import AssetMetadata
 from lakana_core.projects.glossary import DiscoveredGlossaryFile, Glossary, parse_glossary
-from lakana_core.projects.issues import ProjectIssue
+from lakana_core.projects.issues import UNNAMED_TARGET, ProjectIssue
 from lakana_core.projects.limits import DeployLimits
 from lakana_core.projects.project_config import (
     FREE_TEXT_MESSAGE,
@@ -332,6 +332,23 @@ def test_bad_yaml_is_refused_at_its_line() -> None:
     assert _issues_of({"fr.yaml": "gold.fact_sales: &a\n  label: x\n"}) == [
         "translations/fr.yaml:1: translations/fr.yaml: anchors and aliases are not allowed."
     ]
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "gold.secret",
+        # Written as base64, quoted as built: b'gold.secrets'.
+        "!!binary Z29sZC5zZWNyZXRz",
+    ],
+)
+def test_a_yaml_refusal_that_may_quote_a_table_is_shown_to_no_reader(key: str) -> None:
+    """A table repeated in a translation file is quoted in the refusal (#1049)."""
+    text = f"{key}: {{label: A}}\n{key}: {{label: B}}\n"
+    found = [DiscoveredTranslation("translations/fr.yaml", "fr", text)]
+    _, (issue,) = parse_translations(found, limits=_LIMITS)
+    assert "gold.secret" in issue.message
+    assert (issue.targets, issue.withheld) == ((UNNAMED_TARGET,), "")
 
 
 def test_a_file_that_is_not_a_mapping_of_tables_is_refused() -> None:

@@ -77,8 +77,8 @@ in a unit test without root; `scripts/compose_smoke_test.sh` pins it end to end.
 
 ## Running the unit suite in parallel
 
-CI runs the unit suite in **five shards per Python version**, side by side: the jobs
-`unit (3.11, 1/5)` to `unit (3.14, 5/5)`. `LAKANA_TEST_SHARD=I/N` (read by
+CI runs the unit suite in shards, side by side, **five on Python 3.11 and six on 3.14**: the jobs
+`unit (3.11, 1/5)` to `(3.11, 5/5)` and `unit (3.14, 1/6)` to `(3.14, 6/6)`. `LAKANA_TEST_SHARD=I/N` (read by
 `scripts/pytest_selection.py`, which both `conftest.py` files load) keeps shard I of N: whole test
 files, spread over the shards by the seconds in `scripts/test-durations.json`, the longest first,
 each to the shard with the least time so far; a file without an entry counts one second and is
@@ -87,7 +87,7 @@ shard (#1008: three new files once sent the heaviest files into one shard). Ever
 shard and every xdist worker computes the same split from the same collection, so the shards
 together run every test once. When the shards drift apart (a budget failure shows it), refresh the
 file from the junit artifacts of a green run (`junit-unit-*`, `junit-integration-*`, which
-include `junit-integration-assets-*`); a test checks that at most a tenth of the test files lack an entry, because a file without one counts one second and a stale file skews the shards (in November 2026 a quarter had none, and the three shards summed to 1082, 1429 and 1396 s of measured test time; with a fresh file they sum to 1302 s each). The Linux run went to four shards in November 2026: three shards of balanced files still took 13 to 14 minutes each (on Linux 3.14, 9 to 16 minutes in the ten runs before November 13, 2026, with up to 6 minutes between runs of the same shard), too close to the 15-minute budget. On 5 December 2026 the four 3.14 shards, balanced with fresh durations, needed about 1,700 s of measured test time each (850 s at two processes plus setup, over 15 minutes; `unit (3.14, 2/4)` took 16.8 and 16.9 minutes on PRs #941 and #944), so the Linux run uses five. The macOS run uses five: with four, `unit (macos, 1/4)` took 15.2 and 15.4 minutes on main's runs for 0.23.0 (November 28, 2026), and the other shards 14.3 to 14.8. Each coverage shard uploads `.coverage.shard-N`; `test (3.14)` downloads them all by the `coverage-data-*` pattern, so a further shard needs no change there.
+include `junit-integration-assets-*`); a test checks that at most a tenth of the test files lack an entry, because a file without one counts one second and a stale file skews the shards (in November 2026 a quarter had none, and the three shards summed to 1082, 1429 and 1396 s of measured test time; with a fresh file they sum to 1302 s each). The Linux run went to four shards in November 2026: three shards of balanced files still took 13 to 14 minutes each (on Linux 3.14, 9 to 16 minutes in the ten runs before November 13, 2026, with up to 6 minutes between runs of the same shard), too close to the 15-minute budget. On 5 December 2026 the four 3.14 shards, balanced with fresh durations, needed about 1,700 s of measured test time each (850 s at two processes plus setup, over 15 minutes; `unit (3.14, 2/4)` took 16.8 and 16.9 minutes on PRs #941 and #944), so the Linux run went to five. On 19 December 2026 one of the five 3.14 shards took 15.2 to 15.6 minutes in four of six runs, while most took 9 to 11: the shards were balanced, but the same shard's tests took up to 1.7 times as long on one runner as on another. So 3.14 uses six, which leaves room for a slow runner; 3.11, without coverage, stays at five. The macOS run uses five: with four, `unit (macos, 1/4)` took 15.2 and 15.4 minutes on main's runs for 0.23.0 (November 28, 2026), and the other shards 14.3 to 14.8. Each coverage shard uploads `.coverage.shard-N`; `test (3.14)` downloads them all by the `coverage-data-*` pattern, so a further shard needs no change there.
 
 ```bash
 gh run download RUN_ID -p 'junit-*' -D ~/.cache/lakana-junit
@@ -1503,7 +1503,16 @@ all of them).
   `connection-tests.spec.ts`, whose connection tests must end: each starts a
   `lakana-worker` on the server's database in `beforeAll` (`startWorker` in the helpers, with the
   server's settings from `playwright.server.config.ts`) and stops it in `afterAll`; stopped with
-  SIGTERM, the worker drains and removes its heartbeat, so the server counts no worker again. Locally, `npx --prefix ui playwright install firefox
+  SIGTERM, the worker drains and removes its heartbeat, so the server counts no worker again.
+  `startWorker` adds its wait (up to 90 s for the worker to count as alive) and the stop it
+  returns adds its own (30 s before the kill, and 5 s for the exit; once, however often it is
+  called) to the timeout of the test or hook that calls them, so a caller budgets only for its
+  own steps (`jobs.spec.ts` and `audit.spec.ts` set 90 s for theirs, a wait of up to 60 s for
+  the worker's work included), and a slow start fails in
+  the helper with the worker's log instead of as the test's timeout (#1077). In a test body they
+  are added to the test's timeout. A hook passes `{ hook: true }`: Playwright starts a
+  `beforeAll` or `afterAll` at the project's timeout while `testInfo.timeout` there reads a
+  test's, so each hook gets the project's 30 s plus its part (120 s to start, 65 s to stop). Locally, `npx --prefix ui playwright install firefox
   webkit` works without `--with-deps`, but WebKit does not start until the system libraries
   (`sudo npx playwright install-deps`) are installed; CI covers it.
 - **When it runs.** The `ui (…)` jobs run on drafts too, and each skips its steps when a
@@ -1602,9 +1611,15 @@ regression.
   delete them by hand. The project `baselines` (`baselines.visual.ts`, in every run) fails on
   any picture under `screenshots/` that no shot of a project takes, naming it.
 - **Stable pictures.** Every screen is shown at one fixed moment (`NOW`: `page.clock.setFixedTime`
-  in the browser, and a fixed `Date` in the test process, whose connection stubs write their
-  times relative to now), in UTC, with reduced motion (the theme fade and the running pulse
-  stop), animations disabled and the caret hidden. A shot waits for its data (`ready`), runs
+  in the browser, and `fixStubNow` of `e2e/clock.ts` for the stubs, which write their times
+  relative to `stubNow()`; never replace the test process's own `Date`, which Playwright's clock
+  reads too: a fixed moment more than 2^31 ms (about 24.86 days) back then stopped every timer and
+  animation frame in the page), in UTC, with reduced motion (the theme fade and the running pulse
+  stop), animations disabled, the caret hidden and text antialiased in grayscale
+  (`--disable-lcd-text`: with LCD text on, Chromium draws text grayscale only inside a composited
+  layer without an opaque background, which a part of a page got on some runs only, and
+  `catalog-glossary` differed by a band of text, #1091; `catalog-glossary-layered` takes the
+  same picture with that part in a layer of its own, through `baseline`). A shot waits for its data (`ready`), runs
   its `act` (a dialog, a menu, a typed query, each waiting for what it opens), then waits until
   no request of the page has been open for 500 ms, counting every request since the page
   opened, those of `act` and of navigations inside the page included (so a place's Actions,
