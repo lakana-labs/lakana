@@ -67,6 +67,19 @@ describe("RetentionDialog", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("keeps a cleared Days field empty and Save held, instead of the days it read", async () => {
+    fakeServer(manageRoutes());
+    const { user } = renderRetention();
+    const days = await screen.findByRole("textbox", { name: "Days" });
+    expect(days).toHaveValue("30");
+
+    await user.clear(days);
+    await user.tab();
+
+    expect(days).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
   it("says when there is no retention and offers the three rules", async () => {
     fakeServer({
       ...manageRoutes(),
