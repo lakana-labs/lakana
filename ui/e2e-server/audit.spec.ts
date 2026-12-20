@@ -86,7 +86,9 @@ test("an administrator sees another person's query text as the server hides it",
   request,
 }) => {
   test.skip(browserName !== "chromium", "signs in with a virtual authenticator");
-  test.setTimeout(180_000);
+  // Its own steps, the wait of up to 60 s for the worker's work among them; `startWorker` and
+  // its stop add the time they take.
+  test.setTimeout(90_000);
   const environment = uniqueName("audit-hidden");
   await createEnvironment(request, environment);
   const author = await invitedPerson(browser, request, (person) =>
