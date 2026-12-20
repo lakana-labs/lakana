@@ -69,6 +69,20 @@ function renderDialog(
 }
 
 describe("UndeployDialog", () => {
+  it("keeps Cancel, its focus and a press on it while the jobs arrive", async () => {
+    const jobs = held();
+    const { onCancel, user } = renderDialog({ [JOBS]: jobs.route });
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    await user.pointer({ keys: "[MouseLeft>]", target: cancel });
+
+    jobs.release({ status: 200, body: [aJob({ name: "nightly_sales" })] });
+    await screen.findByRole("button", { name: "Undeploy" });
+    expect(cancel).toHaveFocus();
+
+    await user.pointer({ keys: "[/MouseLeft]", target: cancel });
+    expect(onCancel).toHaveBeenCalledOnce();
+  });
+
   it("names every job that goes, with its schedule and a waiting start, and what else goes and stays", async () => {
     renderDialog({ [JOBS]: THE_JOBS });
 

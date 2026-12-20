@@ -104,6 +104,11 @@ export interface ConfirmRowProps {
    * so only the pressed button shows it.
    */
   readonly pending?: boolean;
+  /**
+   * Whether the dialog has what it needs to offer the action; yes by default. Until then the row
+   * holds Cancel alone, and it stays the same button, with its focus, when the action joins it.
+   */
+  readonly ready?: boolean;
 }
 
 /**
@@ -117,6 +122,7 @@ export interface ConfirmRowProps {
  * @param props.onCancel - Closes the dialog without acting.
  * @param props.more - A second way to act.
  * @param props.pending - Whether the confirm button shows that it waits.
+ * @param props.ready - Whether the action is offered yet.
  * @returns The row.
  */
 export function ConfirmRow({
@@ -126,28 +132,33 @@ export function ConfirmRow({
   onCancel,
   more,
   pending,
+  ready = true,
 }: ConfirmRowProps): JSX.Element {
   const { t } = useTranslation();
   return (
     <>
       <div className="step-actions">
-        <PendingButton
-          className="button button-primary"
-          pending={pending ?? (attempt.busy || confirm.queued)}
-          isDisabled={confirm.disabled}
-          onPress={confirm.press}
-        >
-          {label}
-        </PendingButton>
+        {ready && (
+          <PendingButton
+            className="button button-primary"
+            pending={pending ?? (attempt.busy || confirm.queued)}
+            isDisabled={confirm.disabled}
+            onPress={confirm.press}
+          >
+            {label}
+          </PendingButton>
+        )}
         {more}
         <Button className="button" onPress={onCancel}>
           {t("dialog.cancel")}
         </Button>
       </div>
-      <AttemptStatus
-        attempt={confirm.queued ? { ...attempt, busy: true } : attempt}
-        waiting={confirm.queued ? t("dialog.checkingProtection") : t("common.working")}
-      />
+      {ready && (
+        <AttemptStatus
+          attempt={confirm.queued ? { ...attempt, busy: true } : attempt}
+          waiting={confirm.queued ? t("dialog.checkingProtection") : t("common.working")}
+        />
+      )}
     </>
   );
 }
