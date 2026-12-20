@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -69,17 +69,20 @@ function renderDialog(
 }
 
 describe("UndeployDialog", () => {
-  it("keeps Cancel, its focus and a press on it while the jobs arrive", async () => {
+  it("keeps Cancel, its focus and a key press on it while the jobs arrive", async () => {
     const jobs = held();
     const { onCancel, user } = renderDialog({ [JOBS]: jobs.route });
     const cancel = screen.getByRole("button", { name: "Cancel" });
-    await user.pointer({ keys: "[MouseLeft>]", target: cancel });
+    act(() => {
+      cancel.focus();
+    });
+    await user.keyboard("[Space>]");
 
     jobs.release({ status: 200, body: [aJob({ name: "nightly_sales" })] });
     await screen.findByRole("button", { name: "Undeploy" });
     expect(cancel).toHaveFocus();
 
-    await user.pointer({ keys: "[/MouseLeft]", target: cancel });
+    await user.keyboard("[/Space]");
     expect(onCancel).toHaveBeenCalledOnce();
   });
 

@@ -148,7 +148,7 @@ export function ConfirmRow({
             {label}
           </PendingButton>
         )}
-        {more}
+        {ready && more}
         <Button className="button" onPress={onCancel}>
           {t("dialog.cancel")}
         </Button>

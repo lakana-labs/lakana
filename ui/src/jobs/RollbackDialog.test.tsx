@@ -101,17 +101,20 @@ describe("RollbackDialog", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("by an account since deleted, the");
   });
 
-  it("keeps Cancel, its focus and a press on it while the jobs arrive", async () => {
+  it("keeps Cancel, its focus and a key press on it while the jobs arrive", async () => {
     const jobs = held();
     const { onCancel, user } = renderDialog({ [JOBS]: jobs.route, [DEPLOY]: TARGET });
     const cancel = screen.getByRole("button", { name: "Cancel" });
-    await user.pointer({ keys: "[MouseLeft>]", target: cancel });
+    act(() => {
+      cancel.focus();
+    });
+    await user.keyboard("[Space>]");
 
     jobs.release({ status: 200, body: [aJob({ name: "nightly_sales" })] });
     await screen.findByRole("button", { name: "Roll back" });
     expect(cancel).toHaveFocus();
 
-    await user.pointer({ keys: "[/MouseLeft]", target: cancel });
+    await user.keyboard("[/Space]");
     expect(onCancel).toHaveBeenCalledOnce();
   });
 

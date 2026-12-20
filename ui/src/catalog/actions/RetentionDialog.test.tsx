@@ -1,9 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import type { TableRef } from "../../api";
 import { manageRoutes, retention } from "../../test/manage";
+import { held } from "../../test/pending";
 import { fakeServer } from "../../test/server";
 import { RetentionDialog } from "./RetentionDialog";
 
@@ -46,6 +47,24 @@ describe("RetentionDialog", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent(/Expires .*2026/);
     expect(screen.getByRole("radio", { name: "After days without activity" })).toBeChecked();
     expect(screen.getByRole("textbox", { name: "Days" })).toHaveValue("30");
+  });
+
+  it("keeps Cancel, its focus and a key press on it while the retention arrives", async () => {
+    const read = held();
+    fakeServer({ ...manageRoutes(), [GET]: read.route });
+    const { onClose, user } = renderRetention();
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    act(() => {
+      cancel.focus();
+    });
+    await user.keyboard("[Space>]");
+
+    read.release({ status: 200, body: retention() });
+    await screen.findByRole("button", { name: "Save" });
+    expect(cancel).toHaveFocus();
+
+    await user.keyboard("[/Space]");
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("says when there is no retention and offers the three rules", async () => {
@@ -174,7 +193,7 @@ describe("RetentionDialog", () => {
 
     expect((await screen.findByRole("alert")).textContent).toBe(sentence);
     expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
