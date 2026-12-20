@@ -6,7 +6,7 @@
  */
 import { useCallback, useRef } from "react";
 
-import { useTextLanguageSaves } from "./textLanguage";
+import { useFollowedTextLanguage } from "./textLanguage";
 import { type Resource, useResource } from "./useResource";
 
 /** Options of {@link useRecordedRead}. */
@@ -34,8 +34,7 @@ export function useRecordedRead<T>(
   read: () => Promise<T>,
   options: RecordedReadOptions = {},
 ): Resource<T> {
-  const saves = useTextLanguageSaves();
-  const language = options.followsTextLanguage === true ? saves : 0;
+  const language = useFollowedTextLanguage(options.followsTextLanguage === true);
   const kept = useRef<{
     read: () => Promise<T>;
     language: number;
