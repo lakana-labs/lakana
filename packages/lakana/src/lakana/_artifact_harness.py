@@ -21,12 +21,20 @@ from typing import TYPE_CHECKING, NoReturn, cast, overload
 
 from lakana import assets
 from lakana._artifact_manifest import BY_DESCRIPTOR, DIR_FLAGS, shown
-from lakana.errors import LakanaError
+from lakana.errors import LakanaError, PermissionDenied
 
 if TYPE_CHECKING:
     from lakana._models import ArtifactVersion, ModelVersion
     from lakana.client import Client
     from lakana.runner import TaskDescription
+
+
+INPUT_REFUSED_HINT = (
+    " The run's principal needs READ_TABLE on {table}: ask an administrator of the "
+    "environment to grant it (lakana grant create), or to bind another run principal "
+    "(lakana deployments set-run-as)."
+)
+"""What to do when the read of an input (a table, or an artifact's versions) was refused."""
 
 
 class InvalidResult(Exception):
@@ -315,8 +323,9 @@ def fetch_artifact(
         )
     except (LakanaError, OSError) as exc:
         reason = str(exc) or type(exc).__name__
+        hint = INPUT_REFUSED_HINT.format(table=name) if isinstance(exc, PermissionDenied) else ""
         raise ArtifactInputError(
-            f"reading input {parameter!r} ({name}, version {version}) failed: {reason}"
+            f"reading input {parameter!r} ({name}, version {version}) failed: {reason}{hint}"
         ) from exc
     finally:
         os.close(directory)
