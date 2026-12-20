@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from lakana_core.projects.asset_model import ParsedAsset
 from lakana_core.projects.model import TargetInfo
 from lakana_core.projects.point_in_time import FeatureJoin, whole_table_columns
-from lakana_core.projects.training_sets import OWN_PREDICTIONS, ResolvedTrainingSet
+from lakana_core.projects.training_sets import ResolvedTrainingSet
 
 NOT_A_MODEL = (
     "Scoring set `{parameter}`: input `{model_parameter}` reads `{model}`, which is not a model, "
@@ -67,6 +67,14 @@ SPINE_CLASH = (
     "score from a spine without it."
 )
 """Refuses a spine that has a column named like one of the model's features, ignoring case."""
+READS_OWN_PREDICTIONS = (
+    "`{model}` is trained on `{table}`, the table this asset writes (training set `{parameter}`); "
+    "a model's own predictions cannot be its features: stop reading `{model}` here, or ask its "
+    "owners to remove `{table}` from its training set."
+)
+"""The consumer's side of `training_sets.OWN_PREDICTIONS`: the training set is in another
+repository, which this deploy cannot change, so the fix is to stop reading the model, or to ask
+its owners to drop the table."""
 PIN_NOT_A_MODEL = (
     "Input `{parameter}` pins version {version} of `{name}`, which is not a model, or you may not "
     'read it; only a model input may be pinned: remove "@{version}".'
@@ -291,7 +299,7 @@ def own_prediction_issues(
             continue
         for training in producer_training_sets(model) or ():
             if asset.table in training.tables():
-                text = OWN_PREDICTIONS.format(
+                text = READS_OWN_PREDICTIONS.format(
                     parameter=training.parameter, model=model, table=asset.table
                 )
                 problems.append(_of_model(text, model, ""))

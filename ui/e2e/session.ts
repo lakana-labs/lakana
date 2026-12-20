@@ -550,6 +550,26 @@ const HEALTH = {
       alert: null,
       values_hidden: false,
     },
+    {
+      id: "0c7d7f0e-5c10-4b64-a3f0-5a0b9f6b1005",
+      signal: "drift",
+      column: "amount",
+      state: "ok",
+      effect: "warn",
+      snapshot_id: 4821,
+      observed_at: "2026-11-10T06:06:00Z",
+      observed: { measure: "psi", psi: 0.04, null_rate: 0, kind: "number", median: 42.5 },
+      band: {
+        threshold: 0.2,
+        null_rate: 0,
+        kind: "number",
+        median: 41.75,
+        reference: "previous",
+        reference_snapshot_id: 4820,
+      },
+      alert: null,
+      values_hidden: false,
+    },
   ],
 };
 
@@ -971,6 +991,65 @@ const SIGNAL_HISTORY = {
   next_cursor: null,
 };
 
+/** The path of the table's drift profiles, which a drift row's Show profile reads. */
+const PROFILES_PATH = `${TABLE_PATH}/profiles`;
+
+/** The table's profiled snapshots, newest first. */
+const PROFILES = [
+  { snapshot: 4821, at: "2026-11-10T06:06:00Z", rows: 1240, median: 42.5 },
+  { snapshot: 4820, at: "2026-11-09T06:06:00Z", rows: 1185, median: 41.75 },
+  { snapshot: 4819, at: "2026-11-08T06:06:00Z", rows: 1302, median: 40.25 },
+];
+
+/**
+ * A profile as the list holds it (without its columns), or with them: `amount`, a number, and
+ * `store_id`, a category.
+ *
+ * @param profile - The snapshot.
+ * @param columns - Whether to add the columns.
+ * @returns The profile.
+ */
+function profileAnswer(profile: (typeof PROFILES)[number], columns: boolean): unknown {
+  const counts = { rows: profile.rows, nulls: 0, counts_only: false, values_hidden: false };
+  return {
+    snapshot_id: profile.snapshot,
+    profiled_at: profile.at,
+    rows: profile.rows,
+    sampled: null,
+    reference: false,
+    columns: columns
+      ? [
+          {
+            name: "amount",
+            kind: "number",
+            ...counts,
+            quantiles: Array.from(
+              { length: 101 },
+              (_, index) => Math.round((profile.median + (index - 50) * 0.75) * 100) / 100,
+            ),
+            mean: profile.median + 0.5,
+            top: null,
+            other: null,
+            distinct: Math.round(profile.rows * 0.6),
+          },
+          {
+            name: "store_id",
+            kind: "category",
+            ...counts,
+            quantiles: null,
+            mean: null,
+            top: [
+              { value: "st-0042", count: Math.round(profile.rows * 0.4) },
+              { value: "st-0017", count: Math.round(profile.rows * 0.35) },
+            ],
+            other: profile.rows - Math.round(profile.rows * 0.4) - Math.round(profile.rows * 0.35),
+            distinct: 3,
+          },
+        ]
+      : null,
+  };
+}
+
 /**
  * What a lineage question answers.
  *
@@ -1199,6 +1278,8 @@ export const STUBBED = [
   JOIN_PATH_PATH,
   CHECKS_PATH,
   SIGNALS_PATH,
+  PROFILES_PATH,
+  ...PROFILES.map((profile) => `${PROFILES_PATH}/${String(profile.snapshot)}`),
   PERMISSIONS_PATH,
   "/api/v1/grants",
   "/api/v1/row-filters",
@@ -1325,6 +1406,22 @@ export async function signInAsAdmin(page: Page): Promise<void> {
     (url) => url.pathname === SIGNALS_PATH,
     (route) => route.fulfill({ json: SIGNAL_HISTORY }),
   );
+  await page.route(
+    (url) => url.pathname === PROFILES_PATH,
+    (route) =>
+      route.fulfill({
+        json: {
+          items: PROFILES.map((profile) => profileAnswer(profile, false)),
+          next_cursor: null,
+        },
+      }),
+  );
+  for (const profile of PROFILES) {
+    await page.route(
+      (url) => url.pathname === `${PROFILES_PATH}/${String(profile.snapshot)}`,
+      (route) => route.fulfill({ json: profileAnswer(profile, true) }),
+    );
+  }
   await page.route(
     (url) => url.pathname === PERMISSIONS_PATH,
     (route) => route.fulfill({ json: PERMISSIONS }),
