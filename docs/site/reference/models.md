@@ -1084,7 +1084,9 @@ judged is not judged, and the worker's log says so. Its states are those of tabl
 | `no_metrics` | Nothing can be said. | `too_few_rows`, `retyped`, `not_finite` (as for a table); `no_training_profile`, `not_read`, `too_many_segments`; `error` (the profile failed 3 times) or `unreadable` (it ran out of its 2 minutes) |
 
 The worker that ran the task profiles right after it, and the workers' sweep takes what is left. A
-profile never fails the run. The run may end before its profiles are judged: its `drift_due`
+profile never fails the run. A profile that fails for good always finishes: if even its
+`no_metrics` results cannot be written, it ends failed with no results, and the worker logs the
+error once. The run may end before its profiles are judged: its `drift_due`
 counts the ones the worker is still on, and `lakana run` and `client.runs.wait` return once it is
 0, so a `lakana model drift list` after them lists the run's results. What a worker left to the
 sweep (a failed attempt, a stopped worker, more than 10 profiles of one task) is not waited for. Results, scoring profiles and prediction profiles are kept for
