@@ -9,7 +9,7 @@ import pytest
 from core_test_helpers import stored_model_version
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from test_ml_pointers import _grant_model, _rollback, _run, _trains
+from test_ml_pointers import _grant_model, _rollback, _run, _shown, _trains
 from test_projects_deploys import _claimed, _read_environment_only, _repo, env
 
 from lakana_core.ab import tests as ab
@@ -32,7 +32,7 @@ from lakana_core.projects.credential_scan import ScanRecord
 from lakana_core.projects.dag import build_graph
 from lakana_core.projects.deploys import DeployService
 from lakana_core.projects.diff import DeployDiff
-from lakana_core.projects.issues import ProjectValidationError
+from lakana_core.projects.issues import WITHHELD_DEPLOY_MESSAGE, ProjectValidationError
 from lakana_core.projects.manifest import build_manifest
 from lakana_core.projects.project_config import AbTestConfig, ModelsConfig, ResolvedProjectConfig
 
@@ -708,3 +708,32 @@ def test_a_test_of_a_model_with_no_artifact_yet_starts(session: Session, env: No
     """No period of a model that has no artifact can have stood, so its test starts."""
     changes = ab.plan_test_changes(session, "dev", {"gold.none": _test()}, standing={}, ours=[])
     assert [c.change for c in changes] == [AbTestChangeKind.STARTED]
+
+
+def test_ab_test_refusals_name_the_model_only_to_its_readers(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """Every refusal of an A/B test carries its model as the target (#1049)."""
+    _versions(session, 3, 5, 6)
+    repo = _repo(session)
+    _deploy(session, principal, repo, "a" * 40, {_MODEL: _test()})
+    service = DeployService(session, AllowAllAuthorization())
+    two_arms = {_MODEL: _test(arm="spare")}
+    moved = {_MODEL: {"champion": 6, "challenger": 6}}
+    found = [
+        *service.ab_test_issues(
+            principal, "dev", repo.id, [_trains()], _POINTERS, {"gold.x": _test()}
+        ),
+        *service.ab_test_issues(principal, "dev", repo.id, [_trains()], _POINTERS, two_arms),
+        *service.ab_test_issues(principal, "dev", repo.id, [_trains()], moved, {_MODEL: _test()}),
+    ]
+    # Not trained here; an arm not set and the arms changed; an arm moved and the control moved.
+    assert len(found) == 5
+    assert {(i.targets, i.withheld) for i in found} == {
+        (("gold.x",), ""),
+        ((_MODEL,), ""),
+    }
+    on_model = [i for i in found if i.targets == (_MODEL,)]
+    hidden, whole = _shown(session, principal, repo, on_model)
+    assert hidden == WITHHELD_DEPLOY_MESSAGE
+    assert whole == "\n".join(i.render() for i in on_model)
