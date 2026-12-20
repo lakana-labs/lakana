@@ -177,6 +177,7 @@ describe("send", () => {
           detail: "A package index named 'team' already exists.",
           type: "AlreadyExistsError",
           field: "name",
+          code: "package_index_exists",
         },
       },
       "GET /api/v1/sign-in/session": {
@@ -201,10 +202,16 @@ describe("send", () => {
       state: "expired",
       reason: undefined,
       field: undefined,
+      code: undefined,
       message: "This sign-in link has expired.",
     });
     expect(ended).toMatchObject({ status: 401, type: "SessionEndedError", reason: "idle" });
-    expect(taken).toMatchObject({ status: 409, type: "AlreadyExistsError", field: "name" });
+    expect(taken).toMatchObject({
+      status: 409,
+      type: "AlreadyExistsError",
+      field: "name",
+      code: "package_index_exists",
+    });
   });
 
   it("joins a validation error's problems into one detail", async () => {
@@ -249,6 +256,28 @@ describe("send", () => {
       status: 200,
       type: "HttpError",
       detail: "The server answered 200 with something that is not JSON.",
+    });
+  });
+
+  it("keeps every digit of the integers it is asked to keep exact, as text", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(
+            '{"snapshot_id":4589123456789012345,"rows":12,"items":[{"snapshot_id": -7,"note":"\\"snapshot_id\\":1"},{"snapshot_id":null}]}',
+            { status: 200 },
+          ),
+        ),
+      ),
+    );
+
+    await expect(
+      send("GET", "/api/v1/things", undefined, { exactIntegers: ["snapshot_id"] }),
+    ).resolves.toEqual({
+      snapshot_id: "4589123456789012345",
+      rows: 12,
+      items: [{ snapshot_id: "-7", note: '"snapshot_id":1' }, { snapshot_id: null }],
     });
   });
 

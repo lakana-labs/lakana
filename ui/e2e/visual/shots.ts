@@ -644,6 +644,13 @@ export const SHOTS: readonly Shot[] = [
     path: `${TABLE}/health?check=${encodeURIComponent("gold.sales.fact_sales/unique_sale_id")}`,
     ready: (page) => page.getByRole("dialog").getByText("The table could not be read."),
   },
+  {
+    name: "table-health-profile",
+    stub: signInAsAdmin,
+    path: `${TABLE}/health?profile=amount`,
+    ready: (page) =>
+      page.getByRole("dialog").getByRole("heading", { name: "Reference: snapshot 4820" }),
+  },
   { name: "table-access", stub: signInAsAdmin, path: `${TABLE}/access`, ready: text("kim.schulz") },
   {
     name: "table-loading",

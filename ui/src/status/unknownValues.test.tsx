@@ -17,6 +17,7 @@ import { aJobRun, aNotification } from "../test/jobs";
 import { actionWords, roleName, roleSummary, whereText } from "../access/words";
 import { secretUseText } from "../access/secretUse";
 import { kindOrder } from "../catalog/table/layout";
+import { ColumnProfileView } from "../catalog/profile/ColumnProfileView";
 import { allowedBecause } from "../catalog/table/reasons";
 import { observedWords, reasonWord } from "../catalog/table/health";
 import { SIGNAL_NAMES, wordOr, wordText } from "../catalog/table/healthWords";
@@ -53,6 +54,34 @@ describe("values the interface does not know", () => {
     expect(pill).toHaveClass("pill-neutral");
     expect(pill?.querySelector(".status-glyph-other")).not.toBeNull();
     expect(screen.queryByText(/^status\./)).toBeNull();
+  });
+
+  it("shows a profile kind it does not know by its counts and its code", () => {
+    const { container } = render(
+      <ColumnProfileView
+        column={{
+          name: "shape",
+          kind: "geometry\u202e" as never,
+          rows: 1200,
+          nulls: 4,
+          counts_only: false,
+          quantiles: [1, 2, 3],
+          mean: 2,
+          top: [{ value: "POINT (0 0)", count: 3 }],
+          other: 1,
+          distinct: 2,
+          values_hidden: false,
+        }}
+        sampled={1000}
+      />,
+    );
+
+    expect(container).toHaveTextContent("geometryU+202E");
+    expect(container).toHaveTextContent("1,200");
+    expect(container).toHaveTextContent("4 (0.3 %)");
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(container).not.toHaveTextContent("POINT");
+    expect(screen.queryByText(/columnProfile\./)).toBeNull();
   });
 
   it("shows an unknown notification state by its code", () => {
