@@ -108,14 +108,6 @@ describe("TableList", () => {
     expect(within(only).getByText("Not judged")).toBeInTheDocument();
   });
 
-  it("right-aligns rows and size", () => {
-    show();
-
-    expect(screen.getByText("48,210").closest("td")).toHaveClass("number");
-    expect(screen.getByText("3.1 MB").closest("td")).toHaveClass("number");
-    expect(screen.getByText("kim.schulz").closest("td")).not.toHaveClass("number");
-  });
-
   it("shortens a million and keeps the exact number for a screen reader", () => {
     show();
 

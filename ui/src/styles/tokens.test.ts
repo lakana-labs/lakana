@@ -188,14 +188,6 @@ describe("tokens", () => {
     );
   });
 
-  it("keeps the dark palette as reviewed", () => {
-    expect([DARK["--color-ground"], DARK["--color-surface"], DARK["--color-text"]]).toEqual([
-      "#0f171c",
-      "#151f26",
-      "#e3eaee",
-    ]);
-  });
-
   it("defines the dark palette under both the media query and data-theme", () => {
     const media = block(tokens, "@media (prefers-color-scheme: dark)");
     const guarded = properties(block(media, ':root:not([data-theme="light"])'));

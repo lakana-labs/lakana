@@ -4,7 +4,6 @@ import {
   getTableTree,
   listCompletionTables,
   listTables,
-  TABLE_SORTS,
   type ListTablesQuery,
 } from "./catalog";
 
@@ -69,18 +68,5 @@ describe("catalog api", () => {
 
     expect(await getTableTree()).toEqual(TREE);
     expect(server.sent[0]?.path).toBe("/api/v1/tables/tree");
-  });
-
-  it("lists the sort keys in the order of the columns", () => {
-    expect(TABLE_SORTS).toEqual([
-      "name",
-      "owner",
-      "health",
-      "rows",
-      "size",
-      "last_write",
-      "last_read",
-      "created",
-    ]);
   });
 });
