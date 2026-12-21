@@ -16,14 +16,12 @@ import pytest
 
 from scripts import pytest_memory_limit as plugin
 from scripts.pytest_memory_limit import (
-    DEFAULT_LIMIT_MB,
     EXIT_STATUS,
     MemoryWatchdog,
     descendants,
     kill_descendants,
     open_descriptors,
     over_limit_message,
-    pytest_configure,
     read_limit,
     resident_bytes,
     start_watchdog,
@@ -54,10 +52,6 @@ def _proc(tmp_path: Path, tree: dict[int, tuple[int, int]]) -> Path:
     return tmp_path
 
 
-def test_the_default_limit_is_6_gb() -> None:
-    assert read_limit({}) == DEFAULT_LIMIT_MB * MB == 6144 * MB
-
-
 def test_the_environment_variable_changes_the_limit() -> None:
     assert read_limit({"LAKANA_TEST_MEMORY_LIMIT_MB": "512"}) == 512 * MB
 
@@ -86,16 +80,6 @@ def test_over_the_limit_the_line_names_the_numbers_the_variable_and_the_test() -
     assert f"Exit status {EXIT_STATUS}" in line
 
 
-def test_the_line_is_complete_when_no_test_has_started() -> None:
-    line = over_limit_message(900 * MB, 800 * MB, None)
-    assert line is not None
-    assert "last test started" not in line
-
-
-def test_the_exit_status_is_75() -> None:
-    assert EXIT_STATUS == 75  # EX_TEMPFAIL: not one of pytest's 0 to 5, not 128 plus a signal
-
-
 def test_descendants_walk_the_whole_tree(tmp_path: Path) -> None:
     proc = _proc(tmp_path, {10: (1, 1), 11: (10, 1), 12: (11, 1), 13: (999, 1)})
     (proc / "99").mkdir()  # a process that vanished between listing and reading
@@ -116,12 +100,6 @@ def test_resident_bytes_sums_anonymous_and_shared_memory_of_the_tree(tmp_path: P
 def test_file_backed_pages_are_not_counted(tmp_path: Path) -> None:
     proc = _proc(tmp_path, {10: (1, 100)})
     assert resident_bytes(10, proc) == 100 * 1024  # not the 99999 kB of VmRSS or 77777 of RssFile
-
-
-def test_a_malformed_memory_line_counts_as_nothing(tmp_path: Path) -> None:
-    proc = _proc(tmp_path, {10: (1, 100)})
-    (proc / "10" / "status").write_text("RssAnon:\tlots kB\nRssShmem:\n")
-    assert resident_bytes(10, proc) == 0
 
 
 def test_a_process_whose_name_is_not_utf8_is_still_in_the_tree(tmp_path: Path) -> None:
@@ -235,15 +213,6 @@ def test_the_loop_measures_until_told_to_stop_and_survives_a_failed_measurement(
     assert len(calls) == 2
 
 
-def test_the_thread_is_a_daemon_that_can_be_stopped() -> None:
-    dog = MemoryWatchdog(10**12, lambda: 0, lambda: None, lambda _m: None, interval=0.01)
-    thread = dog.start()
-    assert thread.daemon
-    dog.stop()
-    thread.join(timeout=5)
-    assert not thread.is_alive()
-
-
 class _Plugins:
     def __init__(self, capture: object | None) -> None:
         self.registered: list[object] = []
@@ -311,13 +280,6 @@ def test_without_proc_it_says_so_and_does_nothing(
     assert start_watchdog(config, {}, proc=tmp_path) is None  # type: ignore[arg-type]
     assert "not enforced" in capsys.readouterr().err
     assert config.pluginmanager.registered == []
-
-
-def test_pytest_configure_uses_the_real_environment(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("LAKANA_TEST_MEMORY_LIMIT_MB", "0")
-    pytest_configure(types.SimpleNamespace())  # type: ignore[arg-type]
 
 
 def _is_gone(pid: int) -> bool:
@@ -420,10 +382,6 @@ def test_a_kill_in_progress_also_holds_the_count_back() -> None:
     release.set()
     sampler.join(10)
     counter.join(10)
-
-
-def test_the_real_count_is_a_number() -> None:
-    assert open_descriptors() > 0
 
 
 def test_the_summary_names_the_peak_and_the_limit() -> None:

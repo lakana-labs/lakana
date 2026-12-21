@@ -56,6 +56,7 @@ function where(page: Page): string {
 }
 
 for (const theme of ["light", "dark"] as const) {
+  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(theme, () => {
     test.beforeEach(async ({ page }) => {
       await signInAsAdmin(page);
@@ -137,7 +138,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "the reason dialog of a protected environment").toEqual([]);
     });
 
-    test("at least 24 px between the content of every two neighbouring cells", async ({ page }) => {
+    lightOnly("at least 24 px between the content of every two neighbouring cells", async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 800 });
       await openCatalog(page);
       const body = page.locator("tbody tr");

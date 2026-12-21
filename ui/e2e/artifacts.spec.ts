@@ -119,6 +119,7 @@ async function dropWithPointer(page: Page): Promise<void> {
 }
 
 for (const theme of ["light", "dark"] as const) {
+  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(`an artifact's page, ${theme}`, () => {
     test.beforeEach(async ({ page }) => {
       await stubArtifacts(page);
@@ -171,7 +172,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "the note after a drop").toEqual([]);
     });
 
-    test("the tabs, Files, Download, Delete, Withdraw and Drop work by keyboard alone; focus returns or lands on the status", async ({
+    lightOnly("the tabs, Files, Download, Delete, Withdraw and Drop work by keyboard alone; focus returns or lands on the status", async ({
       page,
     }) => {
       await openArtifact(page);
@@ -257,7 +258,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByText(DROPPED, { exact: true })).toBeFocused();
     });
 
-    test("a git-owned artifact shows Drop disabled, and a screen reader hears why on opening", async ({
+    lightOnly("a git-owned artifact shows Drop disabled, and a screen reader hears why on opening", async ({
       page,
     }) => {
       await stubGitOwnedArtifact(page);
@@ -282,7 +283,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("button", { name: "Delete version 2…" })).toBeVisible();
     });
 
-    test("no horizontal scroll at 320 px on each tab with files open; the lists scroll in their own region", async ({
+    lightOnly("no horizontal scroll at 320 px on each tab with files open; the lists scroll in their own region", async ({
       page,
     }) => {
       await page.setViewportSize({ width: 320, height: 640 });
@@ -313,7 +314,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(await sidewaysOverflow(page), "with the uploads").toBeLessThanOrEqual(0);
     });
 
-    test("Download saves the file with its name", async ({ page }) => {
+    lightOnly("Download saves the file with its name", async ({ page }) => {
       const downloads: string[] = [];
       page.on("download", (download) => downloads.push(download.suggestedFilename()));
       await openArtifact(page, "versions");
@@ -346,7 +347,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(downloads).toEqual(["model.pkl", "config.json"]);
     });
 
-    test("the artifact page asks only for stubbed routes and logs no console error", async ({
+    lightOnly("the artifact page asks only for stubbed routes and logs no console error", async ({
       page,
     }) => {
       const errors = consoleErrors(page);

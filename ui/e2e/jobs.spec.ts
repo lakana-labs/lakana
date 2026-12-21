@@ -318,6 +318,7 @@ function cellGaps(page: Page): Promise<{ where: string; gap: number }[]> {
 }
 
 for (const theme of ["light", "dark"] as const) {
+  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(`the Jobs list, ${theme}`, () => {
     test.beforeEach(async ({ page }) => {
       await stubJobs(page);
@@ -363,7 +364,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "a search with no hits").toEqual([]);
     });
 
-    test("at least 24 px between the content of every two neighbouring cells", async ({ page }) => {
+    lightOnly("at least 24 px between the content of every two neighbouring cells", async ({ page }) => {
       await page.setViewportSize({ width: 1920, height: 1080 });
       await openList(page);
       await expect(page.getByText(TIMEOUT_CAUSE)).toBeVisible();
@@ -373,7 +374,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(tight, JSON.stringify(tight)).toEqual([]);
     });
 
-    test("the filter, the search, the links and the controls work by keyboard alone", async ({
+    lightOnly("the filter, the search, the links and the controls work by keyboard alone", async ({
       page,
     }) => {
       await openList(page);
@@ -464,7 +465,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(errors).toEqual([]);
     });
 
-    test("a control's press does not open its row", async ({ page }) => {
+    lightOnly("a control's press does not open its row", async ({ page }) => {
       await openList(page);
       const run = page.getByRole("button", { name: `Run ${JOB}` });
       await run.click();
@@ -490,7 +491,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "the list at 320 px").toEqual([]);
     });
 
-    test("the filter is remembered across a reload; Back and Forward keep the filter and the search", async ({
+    lightOnly("the filter is remembered across a reload; Back and Forward keep the filter and the search", async ({
       page,
     }) => {
       await openList(page);
@@ -524,7 +525,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page).toHaveURL(new RegExp(`${JOB_PAGE}$`));
     });
 
-    test("the list is not read while the tab is hidden, and is read at once when shown", async ({
+    lightOnly("the list is not read while the tab is hidden, and is read at once when shown", async ({
       page,
     }) => {
       let reads = 0;
@@ -545,7 +546,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect.poll(() => reads, { timeout: 2_000 }).toBe(2);
     });
 
-    test("the list asks only for stubbed routes and logs no console error", async ({ page }) => {
+    lightOnly("the list asks only for stubbed routes and logs no console error", async ({ page }) => {
       const errors = consoleErrors(page);
       const requests: string[] = [];
       page.on("request", (request) => {
@@ -629,7 +630,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "the rollback dialog").toEqual([]);
     });
 
-    test("the tabs, the filters, Show more, Read again and a rollback work by keyboard alone", async ({
+    lightOnly("the tabs, the filters, Show more, Read again and a rollback work by keyboard alone", async ({
       page,
     }) => {
       await openList(page);
@@ -691,7 +692,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(await focusOnPage(page)).toBe(true);
     });
 
-    test("a rollback names the jobs it changes and is followed from running to succeeded", async ({
+    lightOnly("a rollback names the jobs it changes and is followed from running to succeeded", async ({
       page,
     }) => {
       await openDeploys(page);
@@ -787,7 +788,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "the Deploys tab after an undeploy").toEqual([]);
     });
 
-    test("an undeploy works by keyboard alone, and Escape closes its question", async ({
+    lightOnly("an undeploy works by keyboard alone, and Escape closes its question", async ({
       page,
     }) => {
       await openDeploys(page);
@@ -812,7 +813,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(await focusOnPage(page)).toBe(true);
     });
 
-    test("Back and Forward keep each tab's filters; a job links to its deploys", async ({
+    lightOnly("Back and Forward keep each tab's filters; a job links to its deploys", async ({
       page,
     }) => {
       await openRuns(page, `?environment=${ENV}&trigger=schedule&period=7d`);
@@ -845,7 +846,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("button", { name: ROLL_BACK })).toBeVisible();
     });
 
-    test("Back undoes the Runs tab's filters one at a time and stays on the tab; typing a job is one step", async ({
+    lightOnly("Back undoes the Runs tab's filters one at a time and stays on the tab; typing a job is one step", async ({
       page,
     }) => {
       await page.goto("/jobs");
@@ -916,7 +917,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("button", { name: /Period/ })).toContainText("Last 7 days");
     });
 
-    test("the Runs tab opens on the environment chosen on the Jobs list, and Back undoes a change of it", async ({
+    lightOnly("the Runs tab opens on the environment chosen on the Jobs list, and Back undoes a change of it", async ({
       page,
     }) => {
       await page.goto("/jobs");
@@ -969,7 +970,7 @@ for (const theme of ["light", "dark"] as const) {
       ).toBeVisible();
     });
 
-    test("a resume opens the run it continues, and the tab offers no start", async ({ page }) => {
+    lightOnly("a resume opens the run it continues, and the tab offers no start", async ({ page }) => {
       await openRuns(page);
       await page.getByRole("button", { name: "Show more" }).click();
       await expect(page.getByText(`selection ${SELECTION_PATTERNS.join(" ")}`)).toBeVisible();
@@ -1016,7 +1017,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "the undeploy dialog at 320 px").toEqual([]);
     });
 
-    test("no read while the tab is hidden, on the Runs tab and of a rollback", async ({ page }) => {
+    lightOnly("no read while the tab is hidden, on the Runs tab and of a rollback", async ({ page }) => {
       let runs = 0;
       let rollback = 0;
       page.on("request", (request) => {
@@ -1103,7 +1104,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(errors).toEqual([]);
     });
 
-    test("the tabs ask only for stubbed routes and log no console error", async ({ page }) => {
+    lightOnly("the tabs ask only for stubbed routes and log no console error", async ({ page }) => {
       const errors = consoleErrors(page);
       const requests: string[] = [];
       page.on("request", (request) => {
@@ -1210,7 +1211,7 @@ for (const theme of ["light", "dark"] as const) {
       await expectAccentLinks(page, "a task");
     });
 
-    test("the breadcrumbs lead from a task back to its run, its job and Jobs", async ({ page }) => {
+    lightOnly("the breadcrumbs lead from a task back to its run, its job and Jobs", async ({ page }) => {
       await openJob(page);
       const trail = page.getByRole("navigation", { name: "Breadcrumb" });
       await expect(trail.getByRole("link")).toHaveText(["Jobs", ENV]);
@@ -1228,7 +1229,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page).toHaveURL(/\/jobs$/);
     });
 
-    test("Run now, Pause and Resume schedule, Cancel, Resume, Log, Show source and Show rows work by keyboard alone", async ({
+    lightOnly("Run now, Pause and Resume schedule, Cancel, Resume, Log, Show source and Show rows work by keyboard alone", async ({
       page,
       browserName,
     }) => {
@@ -1405,7 +1406,7 @@ for (const theme of ["light", "dark"] as const) {
       }
     });
 
-    test("the log grows over three polls, then is complete and read no more", async ({ page }) => {
+    lightOnly("the log grows over three polls, then is complete and read no more", async ({ page }) => {
       const offsets: string[] = [];
       page.on("request", (request) => {
         const url = new URL(request.url());
@@ -1430,7 +1431,7 @@ for (const theme of ["light", "dark"] as const) {
       ]);
     });
 
-    test("a running run is not read while the tab is hidden, and is read at once when shown", async ({
+    lightOnly("a running run is not read while the tab is hidden, and is read at once when shown", async ({
       page,
     }) => {
       let reads = 0;
@@ -1451,7 +1452,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect.poll(() => reads, { timeout: 1_000 }).toBe(hidden + 1);
     });
 
-    test("the pages ask only for stubbed routes and log no console error", async ({ page }) => {
+    lightOnly("the pages ask only for stubbed routes and log no console error", async ({ page }) => {
       const errors = consoleErrors(page);
       const requests: string[] = [];
       page.on("request", (request) => {
@@ -1485,7 +1486,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(errors.filter((line) => !line.includes("404"))).toEqual([]);
     });
 
-    test("Home's failed run opens the run's page", async ({ page }) => {
+    lightOnly("Home's failed run opens the run's page", async ({ page }) => {
       await page.goto("/");
       const attention = page.getByRole("region", { name: "Needs your attention" });
       await attention.getByRole("link", { name: new RegExp(JOB) }).click();

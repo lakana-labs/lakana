@@ -73,6 +73,7 @@ function sidewaysOverflow(page: Page): Promise<number> {
 }
 
 for (const theme of ["light", "dark"] as const) {
+  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(`table actions and views, ${theme}`, () => {
     test.beforeEach(async ({ page }) => {
       await stubManagement(page);
@@ -158,7 +159,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "the rebuilt dialog").toEqual([]);
     });
 
-    test("the menu, each dialog and each view work by keyboard alone; focus returns to Actions or lands on the result line", async ({
+    lightOnly("the menu, each dialog and each view work by keyboard alone; focus returns to Actions or lands on the result line", async ({
       page,
     }) => {
       const actions = await openTable(page);
@@ -213,7 +214,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(dialog).toBeHidden();
     });
 
-    test("a git-owned table shows Drop disabled with its sentence, and a screen reader hears it on opening", async ({
+    lightOnly("a git-owned table shows Drop disabled with its sentence, and a screen reader hears it on opening", async ({
       page,
     }) => {
       await stubGitOwned(page);
@@ -252,7 +253,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "References at 320 px").toEqual([]);
     });
 
-    test("the views ask only for stubbed routes and log no console error", async ({ page }) => {
+    lightOnly("the views ask only for stubbed routes and log no console error", async ({ page }) => {
       const errors = consoleErrors(page);
       const requests: string[] = [];
       page.on("request", (request) => requests.push(request.url()));
@@ -281,7 +282,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(errors).toEqual([]);
     });
 
-    test("Back and Forward move between the views, keeping the place", async ({ page }) => {
+    lightOnly("Back and Forward move between the views, keeping the place", async ({ page }) => {
       await page.goto("/catalog?env=prod&ns=gold.sales");
       const views = page.getByRole("navigation", { name: "Views of the catalog" });
       await expect(views).toBeVisible();

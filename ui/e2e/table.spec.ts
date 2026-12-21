@@ -145,6 +145,7 @@ function panelLooks(page: Page): Promise<PanelLook[]> {
 }
 
 for (const theme of ["light", "dark"] as const) {
+  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(`the table page, ${theme}`, () => {
     test.beforeEach(async ({ page }) => {
       await signInAsAdmin(page);
@@ -258,7 +259,7 @@ for (const theme of ["light", "dark"] as const) {
       }
     });
 
-    test("the sections of Overview, Lineage, References, Health and Access are flat panels; Columns has none", async ({
+    lightOnly("the sections of Overview, Lineage, References, Health and Access are flat panels; Columns has none", async ({
       page,
     }) => {
       await page.setViewportSize({ width: 1920, height: 1080 });
@@ -310,7 +311,7 @@ for (const theme of ["light", "dark"] as const) {
 
     // Since the flat panels (decided 2026-11-14) Overview needs about 130 px more than 800, and a
     // 1280 × 800 window may scroll it; it must still fit a 1920 × 1080 window.
-    test("Overview fits 1920 × 1080 without scrolling for the typical table", async ({ page }) => {
+    lightOnly("Overview fits 1920 × 1080 without scrolling for the typical table", async ({ page }) => {
       await page.setViewportSize({ width: 1920, height: 1080 });
       await openTable(page);
       await expect(

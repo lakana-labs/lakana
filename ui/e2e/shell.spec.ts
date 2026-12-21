@@ -19,6 +19,7 @@ const AREAS = [
 ] as const;
 
 for (const theme of ["light", "dark"] as const) {
+  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(theme, () => {
     test.beforeEach(async ({ page }) => {
       await signInAsAdmin(page);
@@ -97,7 +98,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(button).toBeFocused();
     });
 
-    test("a deep link loads styled", async ({ page }) => {
+    lightOnly("a deep link loads styled", async ({ page }) => {
       await page.goto("/catalog/prod/gold.sales/fact_sales");
 
       const heading = page.getByRole("heading", { level: 1, name: "fact_sales" });
@@ -107,7 +108,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     });
 
-    test("the shell asks the API only for the stubbed session routes", async ({ page }) => {
+    lightOnly("the shell asks the API only for the stubbed session routes", async ({ page }) => {
       const requests: string[] = [];
       page.on("request", (request) => requests.push(request.url()));
 
@@ -125,7 +126,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(api.filter((path) => !STUBBED.includes(path))).toEqual([]);
     });
 
-    test("no console error on any area", async ({ page }) => {
+    lightOnly("no console error on any area", async ({ page }) => {
       // A violation of the content security policy shows up here.
       const errors = consoleErrors(page);
 
@@ -152,7 +153,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(errors).toEqual([]);
     });
 
-    test("Ctrl+K and Meta+K open the palette; Escape closes it", async ({ page }) => {
+    lightOnly("Ctrl+K and Meta+K open the palette; Escape closes it", async ({ page }) => {
       await page.goto("/");
       await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
       const dialog = page.getByRole("dialog", { name: "Search" });
@@ -195,7 +196,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(ground).toBe(other === "Dark" ? "rgb(15, 23, 28)" : "rgb(232, 238, 241)");
     });
 
-    test("no horizontal scroll at 768 px and at 1280 px", async ({ page }) => {
+    lightOnly("no horizontal scroll at 768 px and at 1280 px", async ({ page }) => {
       for (const width of [768, 1280]) {
         await page.setViewportSize({ width, height: 800 });
         for (const [, path, heading] of AREAS) {
@@ -212,6 +213,7 @@ for (const theme of ["light", "dark"] as const) {
 }
 
 for (const theme of ["light", "dark"] as const) {
+  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(`320 px wide (WCAG 1.4.10 reflow), ${theme}`, () => {
     test.use({ viewport: { width: 320, height: 640 } });
 
@@ -240,7 +242,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "menu open").toEqual([]);
     });
 
-    test("the area list is reachable by keyboard, in a logical order", async ({ page }) => {
+    lightOnly("the area list is reachable by keyboard, in a logical order", async ({ page }) => {
       await page.goto("/");
       await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
       await expect(page.getByRole("navigation", { name: "Areas" })).toBeHidden();

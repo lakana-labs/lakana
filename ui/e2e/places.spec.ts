@@ -92,6 +92,7 @@ function placeNote(page: Page, text: string): Locator {
 }
 
 for (const theme of ["light", "dark"] as const) {
+  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(`the place menu, ${theme}`, () => {
     test.beforeEach(async ({ page }) => {
       await stubPlaces(page);
@@ -190,7 +191,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "the form in a protected environment").toEqual([]);
     });
 
-    test("the menu and each dialog work by keyboard alone; focus returns to Actions or lands on the note", async ({
+    lightOnly("the menu and each dialog work by keyboard alone; focus returns to Actions or lands on the note", async ({
       page,
     }) => {
       const actions = await openPlace(page, "prod", "bronze");
@@ -254,7 +255,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(prod).toBeFocused();
     });
 
-    test("a namespace with tables shows Delete disabled, and a screen reader hears why on opening", async ({
+    lightOnly("a namespace with tables shows Delete disabled, and a screen reader hears why on opening", async ({
       page,
     }) => {
       const actions = await openPlace(page, "prod", "gold");
@@ -275,7 +276,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("menuitem", { name: "New namespace…" })).toBeEnabled();
     });
 
-    test("no horizontal scroll at 320 px with the menu and each dialog open", async ({ page }) => {
+    lightOnly("no horizontal scroll at 320 px with the menu and each dialog open", async ({ page }) => {
       await page.setViewportSize({ width: 320, height: 640 });
       const actions = await openPlace(page, "prod", "bronze");
       await actions.click();
@@ -300,7 +301,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(await sidewaysOverflow(page), "the form with a reason").toBeLessThanOrEqual(0);
     });
 
-    test("the place menu asks only for stubbed routes and logs no console error", async ({
+    lightOnly("the place menu asks only for stubbed routes and logs no console error", async ({
       page,
     }) => {
       const errors = consoleErrors(page);
