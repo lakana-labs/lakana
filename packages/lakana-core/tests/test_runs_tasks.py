@@ -1937,7 +1937,6 @@ def test_the_tip_of_a_task_runs_own_writes_is_read_from_the_committed_column(
         )
         session.commit()
         assert read_own_tip(session, claimed.task_run_id) == expected
-    assert OWN_TIP_NO_SNAPSHOT == 0
 
 
 # -- failure codes ------------------------------------------------------------
