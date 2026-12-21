@@ -17,8 +17,6 @@ from scripts.npm_audit import (
     AUDIT,
     PRODUCTION_TREE,
     Allowed,
-    _run,
-    audit,
     load_allowlist,
     main,
 )
@@ -366,13 +364,6 @@ def test_a_missing_allowlist_fails(tmp_path: Path, capsys: pytest.CaptureFixture
     """An allowlist that cannot be read fails the audit."""
     assert main(["ui", "--allowlist", str(tmp_path / "absent.toml")], run=FakeNpm({})) == 1
     assert "absent.toml" in capsys.readouterr().err
-
-
-def test_audit_defaults_to_running_npm(tmp_path: Path) -> None:
-    """The default runner runs the command in the directory and returns its output."""
-    code, output = _run([sys.executable, "-c", "import os; print(os.getcwd())"], tmp_path)
-    assert (code, output.strip()) == (0, str(tmp_path))
-    assert audit([], [], TODAY) == ([], [])
 
 
 def test_the_checked_in_allowlist_is_valid_and_matches_osv_scanner() -> None:

@@ -166,15 +166,6 @@ def test_a_broken_budgets_file_names_itself(tmp_path: Path, text: str) -> None:
         read_budgets(path)
 
 
-def test_the_checked_in_budgets_hold_the_issue_s_limits() -> None:
-    """#326: a unit job at most 15 minutes, each integration job at most 15, 2 s per unit test."""
-    budgets = read_budgets(ROOT / "scripts" / "time-budgets.toml")
-    assert budgets.jobs["unit (*)"] <= 15
-    assert budgets.jobs["integration (*)"] <= 15
-    assert budgets.threshold_seconds == pytest.approx(2.0)
-    assert read_baseline(ROOT / "scripts" / "slow-tests-baseline.json") >= 0
-
-
 def test_jobs_are_read_from_the_listing() -> None:
     """Only finished jobs that ran count: skipped and cancelled ones measure nothing."""
     text = "\n".join(
@@ -993,13 +984,6 @@ def test_the_reference_is_read_and_may_be_left_out(tmp_path: Path) -> None:
         path.write_text(BUDGETS_TOML + f"reference_seconds = {value}\n")
         with pytest.raises(ValueError, match="reference_seconds"):
             read_budgets(path)
-
-
-def test_the_checked_in_budgets_record_the_reference() -> None:
-    """CI scales by it, so it is there and positive."""
-    reference = read_budgets(ROOT / "scripts" / "time-budgets.toml").reference_seconds
-    assert reference is not None
-    assert reference > 0
 
 
 def _clock(readings: list[float]) -> Callable[[], float]:

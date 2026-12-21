@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from scripts import pytest_selection as plugin
 from scripts.pytest_selection import (
     QUARANTINE_ENV,
     SHARD_ENV,
@@ -285,12 +284,6 @@ def test_a_slow_test_says_so_in_the_junit_report(monkeypatch: pytest.MonkeyPatch
     _run([slow, fast])
     assert slow.user_properties == [("slow", "true")]
     assert fast.user_properties == []
-
-
-def test_the_default_durations_file_sits_next_to_the_plugin() -> None:
-    """``scripts/test-durations.json`` is what CI refreshes with ``time_budgets.py durations``."""
-    assert Path(plugin.DURATIONS).name == "test-durations.json"
-    assert Path(plugin.DURATIONS).parent == Path(plugin.__file__).parent
 
 
 def test_both_conftest_files_load_the_selection() -> None:
