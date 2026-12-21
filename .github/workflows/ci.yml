@@ -145,7 +145,7 @@ jobs:
   # The web interface (ui/) in jobs side by side, so neither the Playwright suites nor the
   # gates' proofs add to the gates' time (#586): `ui (gates)` runs every gate of
   # `npm --prefix ui run check` but Vitest; `ui (unit, N/2)` runs Vitest with coverage and
-  # `ui (unit coverage)` its thresholds and ratchet; `ui (gate proofs)` builds the interface
+  # `ui (unit coverage)` its thresholds and coverage gate; `ui (gate proofs)` builds the interface
   # again (about a second) and runs `prove-gates`, which shows each gate still fails on a
   # violation (split off because the two together ran over the "ui (*)" budget);
   # `ui (e2e smoke, N/2)` and `ui (e2e server, N/2)` (two shards each) build the interface again
@@ -172,7 +172,7 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(ui_coverage_ratchet|coverage_ratchet|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
@@ -218,7 +218,7 @@ jobs:
 
   # The Vitest suite with coverage in two shards side by side (Vitest's --shard splits it by file):
   # with its 4,787 tests it alone took 8 of the 10 minutes of `ui (gates)` (December 2026). A
-  # shard measures only its own tests, so the 90 % thresholds wait for `ui (unit coverage)`.
+  # shard measures only its own tests, so the 80 % thresholds wait for `ui (unit coverage)`.
   ui-unit:
     name: ui (unit, ${{ matrix.shard }}/2)
     needs: changes
@@ -241,7 +241,7 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(ui_coverage_ratchet|coverage_ratchet|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
@@ -266,8 +266,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # One report from the shards' blobs, which carry their coverage: the thresholds and the ratchet
-  # judge the whole suite, as `npm --prefix ui run test:coverage` does locally.
+  # One report from the shards' blobs, which carry their coverage: the thresholds and the coverage
+  # gate (the 80 % floor, and 90 % of the changed lines) judge the whole suite, as
+  # `npm --prefix ui run test:coverage` does locally.
   ui-coverage:
     name: ui (unit coverage)
     needs: [changes, ui-unit]
@@ -286,7 +287,7 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(ui_coverage_ratchet|coverage_ratchet|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
@@ -310,8 +311,15 @@ jobs:
         name: one coverage report from the shards
         run: npm --prefix ui run test:coverage:merge
       - if: steps.scope.outputs.run == 'true'
-        name: coverage ratchet
-        run: python3 -m scripts.ui_coverage_ratchet
+        name: Coverage gate
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # A pull request is also held to 90 % of the lines it changes; a push, to the floor.
+          base=()
+          if [ "$EVENT" = "pull_request" ]; then base=(--base "$BASE_SHA"); fi
+          python3 -m scripts.coverage_gate --kind ui "${base[@]}"
 
   # `prove-gates` on a build of its own: each gate of `ui (gates)` still fails on a violation. It
   # runs ESLint, tsc and the rest once more in a scratch copy, the coverage gate on one small
@@ -334,7 +342,7 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(ui_coverage_ratchet|coverage_ratchet|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
@@ -384,7 +392,7 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(ui_coverage_ratchet|coverage_ratchet|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
@@ -435,7 +443,7 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(ui_coverage_ratchet|coverage_ratchet|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
@@ -486,7 +494,7 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(ui_coverage_ratchet|coverage_ratchet|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
@@ -544,7 +552,7 @@ jobs:
   # The unit suite in shards side by side: six on 3.14, whose coverage run is the slow one, and
   # five on 3.11. `LAKANA_TEST_SHARD=I/N` (scripts/pytest_selection.py) keeps whole test files,
   # spread by the seconds in scripts/test-durations.json. Only the 3.14 shards measure coverage; `test (3.14)` combines
-  # their data and runs the ratchets. Within a shard the run is parallel, a test file never split
+  # their data and runs the coverage gate and the slow-test ratchet. Within a shard the run is parallel, a test file never split
   # across processes. The 3.14 run stops at two processes: with coverage's C tracer
   # (`core = "ctrace"` in pyproject.toml) it peaks at 4.2 GB with two, 5.0 GB with three, and is
   # killed under 6 GB with four (measured 2026-10-11 over the whole suite). The other run stops at
@@ -636,7 +644,7 @@ jobs:
   # `test (3.11)` and `test (3.14)` are required checks, so this job always runs and reports:
   # it passes only when every `unit` shard did, and for a docs-only change it runs the tests that
   # read the documentation instead. `test (3.14)` combines the shards' coverage and runs the
-  # coverage ratchet and the slow-test ratchet. On a draft the matrix holds 3.14 alone (see
+  # coverage gate and the slow-test ratchet. On a draft the matrix holds 3.14 alone (see
   # `python_versions` above). `needs.unit.result` covers every shard of both versions, so a
   # failing shard fails both checks; its own job names it.
   test:
@@ -680,16 +688,24 @@ jobs:
           pattern: coverage-data-*
           path: coverage-data
           merge-multiple: true
-      # One report from all the shards; it lists every file below 100 % with the missed lines.
+      # One report from all the shards. The gate names the files and lines it fails on, and
+      # `coverage.json` is uploaded below, so no per-file table is printed.
       - name: Combine the coverage of the shards
         if: matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'
         run: |
           uv run coverage combine coverage-data
           uv run coverage json
-          uv run coverage report --skip-covered --show-missing
-      - name: Coverage ratchet
+      # The floor of 80 % over everything; a pull request is also held to 90 % of the lines it
+      # changes. `fetch-depth: 0` above brings the base commit.
+      - name: Coverage gate
         if: matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'
-        run: uv run python scripts/coverage_ratchet.py
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base=()
+          if [ "$EVENT" = "pull_request" ]; then base=(--base "$BASE_SHA"); fi
+          uv run python scripts/coverage_gate.py --kind python "${base[@]}"
       - name: Download the shards' junit reports
         if: matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
@@ -702,8 +718,8 @@ jobs:
       - name: Slow-test ratchet
         if: matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'
         run: uv run python scripts/time_budgets.py slow-tests --confirm junit/*.xml
-      # The report the ratchet read, kept for a week so a missed line can be looked up without
-      # running the suite again (the step log also lists every file below 100 %).
+      # The report the gate read, kept for a week so a missed line can be looked up without
+      # running the suite again.
       - name: Upload the coverage report
         if: always() && matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
