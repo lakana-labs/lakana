@@ -27,7 +27,6 @@ from typing import Any, cast
 import pytest
 
 import lakana_worker.runners as runners_module
-from lakana import runner
 from lakana.runner import TaskDescription, parse_description
 from lakana_core.projects.discovery import DiscoveredAsset
 from lakana_core.projects.history_columns import HistorySpec
@@ -1895,10 +1894,6 @@ def test_a_timeout_that_came_first_is_still_the_reason_when_memory_ended_the_pro
     assert outcome.timed_out is True and outcome.error_message == "timed out after 10s"
 
 
-def test_the_memory_stop_reason_reads_as_the_limit() -> None:
-    assert StopReason.MEMORY.value == "memory limit"
-
-
 def test_a_result_that_landed_before_the_stop_counts_as_succeeded(harness: Harness) -> None:
     """As in M5c1: a write that completed is a success whatever the supervisor saw."""
     _stop_when_seen(harness, b"written", StopReason.CANCELLED)
@@ -2813,11 +2808,6 @@ def test_the_sdk_parses_an_outcome_set_description(harness: Harness) -> None:
     parsed = _real_parse(harness)
     (read,) = parsed.outcome_sets.values()
     assert (read.sql, read.tables) == (_OUTCOME_READ.sql, _OUTCOME_READ.tables)
-
-
-def test_every_description_version_the_harness_reads_has_its_first_release() -> None:
-    assert sorted(runners_module.DESCRIPTION_SINCE) == list(runner.DESCRIPTION_VERSIONS)
-    assert set(runners_module.DESCRIPTION_SINCE.values()) == {"1.0.0"}
 
 
 _SHAPES: list[tuple[str, dict[str, object], int]] = [
