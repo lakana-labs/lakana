@@ -51,8 +51,6 @@ def test_a_row_filter_needs_exactly_one_subject(session: Session) -> None:
         session.commit()
 
 
-
-
 def test_a_column_mask_needs_exactly_one_subject(session: Session) -> None:
     """Setting both principal_id and group_id violates the check constraint."""
     admin = _add_principal(session, "admin")
@@ -72,5 +70,3 @@ def test_a_column_mask_needs_exactly_one_subject(session: Session) -> None:
     )
     with pytest.raises(IntegrityError):
         session.commit()
-
-

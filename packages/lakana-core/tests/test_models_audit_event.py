@@ -30,8 +30,6 @@ def _add_principal(session: Session, name: str) -> Principal:
     return principal
 
 
-
-
 def test_principal_id_is_nullable_for_a_failed_authentication(session: Session) -> None:
     """An event with no verified principal (a failed authentication) still persists."""
     event = AuditEvent(
