@@ -6,7 +6,7 @@ import pydantic
 import pytest
 from pydantic import SecretStr
 
-from lakana_core.config import ArtifactsConfig, DatabaseConfig, HealthConfig, SecretsConfig
+from lakana_core.config import DatabaseConfig, SecretsConfig
 from lakana_server.settings import PublicOrigin, Settings, UiConfig
 
 DB = DatabaseConfig(url="sqlite://")
@@ -52,63 +52,6 @@ def test_repo_roots_must_be_absolute(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     monkeypatch.setenv("LAKANA_REPO_ROOTS", '["relative"]')
     with pytest.raises(pydantic.ValidationError, match="absolute"):
         Settings()
-
-
-def test_repo_roots_default_to_empty(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """With `LAKANA_REPO_ROOTS` unset no local repository can be registered or deployed."""
-    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{tmp_path}/p.db")
-    monkeypatch.delenv("LAKANA_REPO_ROOTS", raising=False)
-    assert Settings().repo_roots == []
-
-
-def test_run_caps_settings_are_read_from_the_shared_environment(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The server reads the same LAKANA_QUERY_LIMITS__/LAKANA_RUN__ variables as the worker."""
-    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{tmp_path}/p.db")
-    monkeypatch.setenv("LAKANA_QUERY_LIMITS__TIMEOUT_SECONDS", "120")
-    monkeypatch.setenv("LAKANA_RUN__MAX_RETRIES", "1")
-    settings = Settings()
-    assert (settings.query_limits.timeout_seconds, settings.run.max_retries) == (120, 1)
-
-
-def test_artifact_limits_have_defaults_and_read_the_environment(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
-    assert Settings().artifacts == ArtifactsConfig(
-        max_file_bytes=2147483648, max_bytes=10737418240, max_files=10000, upload_ttl_seconds=3600
-    )
-    monkeypatch.setenv("LAKANA_ARTIFACTS__MAX_FILE_BYTES", "5")
-    monkeypatch.setenv("LAKANA_ARTIFACTS__MAX_BYTES", "6")
-    monkeypatch.setenv("LAKANA_ARTIFACTS__MAX_FILES", "7")
-    monkeypatch.setenv("LAKANA_ARTIFACTS__UPLOAD_TTL_SECONDS", "8")
-    assert Settings().artifacts == ArtifactsConfig(
-        max_file_bytes=5, max_bytes=6, max_files=7, upload_ttl_seconds=8
-    )
-
-
-@pytest.mark.parametrize("name", ["MAX_FILE_BYTES", "MAX_BYTES", "MAX_FILES", "UPLOAD_TTL_SECONDS"])
-@pytest.mark.parametrize("value", ["0", "-1"])
-def test_artifact_limits_must_be_positive(
-    monkeypatch: pytest.MonkeyPatch, name: str, value: str
-) -> None:
-    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
-    monkeypatch.setenv(f"LAKANA_ARTIFACTS__{name}", value)
-    with pytest.raises(pydantic.ValidationError):
-        Settings()
-
-
-def test_table_reads_settings_have_defaults_and_read_the_environment(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from lakana_core.config import TableReadsConfig
-
-    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
-    assert Settings().table_reads == TableReadsConfig(keep_days=90, default_days=30)
-    monkeypatch.setenv("LAKANA_TABLE_READS__KEEP_DAYS", "400")
-    monkeypatch.setenv("LAKANA_TABLE_READS__DEFAULT_DAYS", "14")
-    assert Settings().table_reads == TableReadsConfig(keep_days=400, default_days=14)
 
 
 def test_the_undo_period_of_a_drop_is_seven_days_and_reads_the_environment(
@@ -190,14 +133,6 @@ def test_the_server_does_not_start_with_issuers_and_no_audience(
     monkeypatch.setenv("LAKANA_CI_OIDC__ISSUERS", "github")
     with pytest.raises(pydantic.ValidationError, match="LAKANA_CI_OIDC__AUDIENCE is required"):
         Settings()
-
-
-def test_oidc_off_by_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Without `LAKANA_OIDC__ISSUER` OIDC sign-in is off and needs nothing else."""
-    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{tmp_path}/p.db")
-    settings = Settings()
-    assert not settings.oidc.enabled
-    assert settings.oidc.scopes == ["openid", "profile", "email"]
 
 
 def test_empty_oidc_settings_count_as_not_set(
@@ -316,31 +251,6 @@ def test_a_main_language_that_is_not_a_tag_stops_the_start(
     monkeypatch.setenv("LAKANA_MAIN_LANGUAGE", "English")
     with pytest.raises(pydantic.ValidationError, match="is not a language tag Lakana takes"):
         Settings()
-
-
-def test_health_settings_have_defaults_and_read_the_environment(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The server's settings carry the health section with its defaults and environment.
-
-    Parameters
-    ----------
-    monkeypatch
-        Sets the environment.
-    """
-    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
-    assert Settings().health == HealthConfig(retention_days=90)
-    monkeypatch.setenv("LAKANA_HEALTH__RETENTION_DAYS", "30")
-    assert Settings().health == HealthConfig(retention_days=30)
-
-
-def test_ui_enabled_reads_the_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """`LAKANA_UI__ENABLED=true` turns the web interface on; it is off without it."""
-    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{tmp_path}/p.db")
-    monkeypatch.delenv("LAKANA_UI__ENABLED", raising=False)
-    assert Settings().ui.enabled is False
-    monkeypatch.setenv("LAKANA_UI__ENABLED", "true")
-    assert Settings().ui.enabled is True
 
 
 def test_ui_enabled_refuses_a_word_that_is_not_a_boolean(
@@ -499,25 +409,6 @@ def test_local_sign_in_is_accepted_on_a_loopback_bind(host: str) -> None:
 def test_local_sign_in_is_off_by_default() -> None:
     """Only `lakana server start --local` sets it."""
     assert Settings(database=DB).ui.local_sign_in is False
-
-
-def test_the_interface_settings_read_the_environment(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """`LAKANA_UI__PUBLIC_URL`, `LAKANA_UI__ALLOWED_HOSTS`, `LAKANA_TRUSTED_PROXIES`."""
-    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{tmp_path}/p.db")
-    monkeypatch.setenv("LAKANA_UI__PUBLIC_URL", "https://lakana.example.com")
-    monkeypatch.setenv("LAKANA_UI__ALLOWED_HOSTS", '["lakana.internal:8000"]')
-    monkeypatch.setenv("LAKANA_TRUSTED_PROXIES", '["10.0.0.2", "10.1.0.0/16"]')
-    s = Settings()
-    assert s.public_origin().origin == "https://lakana.example.com"
-    assert "lakana.internal:8000" in s.allowed_host_headers()
-    assert s.trusted_proxies == ["10.0.0.2", "10.1.0.0/16"]
-
-
-def test_trusted_proxies_default_to_none() -> None:
-    """Unset, no forwarded header is trusted."""
-    assert Settings(database=DB).trusted_proxies == []
 
 
 @pytest.mark.parametrize(

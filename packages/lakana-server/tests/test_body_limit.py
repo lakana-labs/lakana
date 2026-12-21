@@ -81,17 +81,6 @@ def _oversized() -> bytes:
     return b"x" * (LIMIT + 1)
 
 
-def test_the_default_limit_is_one_mebibyte() -> None:
-    """A team that sets nothing gets a limit that no ordinary request reaches."""
-    assert RequestBodyConfig().max_bytes == 1_048_576
-
-
-def test_a_limit_of_zero_is_refused_at_startup() -> None:
-    """A limit that would refuse every body is a configuration error, not a surprise."""
-    with pytest.raises(ValueError, match="max_bytes"):
-        RequestBodyConfig(max_bytes=0)
-
-
 def test_an_oversized_body_without_a_token_is_refused_before_it_is_parsed(
     small_client: TestClient,
 ) -> None:

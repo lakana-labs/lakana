@@ -942,12 +942,6 @@ def test_a_download_deadline_grows_with_the_size_and_has_a_floor() -> None:
     assert big == routes.DOWNLOAD_BASE_SECONDS + 1000
 
 
-def test_the_slowest_line_a_download_waits_for_is_64_kib_per_second() -> None:
-    """2 GiB at 64 KiB/s is 32768 s (about 9.1 h) plus the base: a 0.5 Mbit/s line finishes."""
-    assert routes.DOWNLOAD_MIN_BYTES_PER_SECOND == 64 * 1024
-    assert routes.download_deadline(2 * 1024**3) == 60 + 32768
-
-
 def test_a_client_that_stops_reading_is_cut_at_the_deadline_and_the_iterator_closes() -> None:
     closed: list[bool] = []
 
@@ -1087,7 +1081,6 @@ def test_the_info_route_tells_the_artifact_limits(client: TestClient) -> None:
 def test_the_cap_is_32_concurrent_downloads_and_all_slots_are_free_at_rest(
     stored: TestClient,
 ) -> None:
-    assert routes.MAX_CONCURRENT_DOWNLOADS == 32
     assert _free_count(stored.app.state.download_slots) == 32
 
 

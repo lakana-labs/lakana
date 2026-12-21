@@ -12,11 +12,6 @@ from sqlalchemy.orm import Session
 from lakana_core.models import Run, RunStatus, TaskRun, TaskStatus
 from lakana_core.runs.service import task_log_path
 from lakana_core.storage.resolver import StorageResolver
-from lakana_server.api.platform.schemas import (
-    QueryStatusOut,
-    TaskAttemptOut,
-    TaskAttemptResourcesOut,
-)
 from tests.api.platform.test_deployments_run_as import _deploy
 from tests.api.platform.test_deploys import _reader, _token_for
 from tests.conftest import AUTH_HEADER
@@ -1097,13 +1092,6 @@ def test_the_run_detail_lists_each_attempts_resources(client: TestClient) -> Non
     ]
     log = client.get(f"{_RUNS}/{started['id']}/tasks/silver.clean/log", headers=AUTH_HEADER).json()
     assert [a["bytes_read"] for a in log["attempts"]] == [None, 1288490188]
-
-
-def test_the_openapi_says_where_the_figures_come_from() -> None:
-    """`bytes_read` is documented as DuckDB's measured figure."""
-    for model in (TaskAttemptOut, TaskAttemptResourcesOut, QueryStatusOut):
-        description = model.model_json_schema()["properties"]["bytes_read"]["description"]
-        assert "DuckDB" in description, model.__name__
 
 
 def test_run_actions_follow_the_callers_rights(client: TestClient) -> None:

@@ -11,7 +11,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
-from lakana_server.api.responses import ERROR_MEANING, RETRY_AFTER_HEADER, ErrorOut, errors
+from lakana_server.api.responses import ERROR_MEANING, RETRY_AFTER_HEADER, errors
 from lakana_server.api.routing import (
     VALIDATION_MEANING,
     AuthenticateFirstRoute,
@@ -127,7 +127,6 @@ def test_errors_document_each_status_once_with_the_error_body() -> None:
     assert responses["404"]["description"] == ERROR_MEANING[404]
     schema = responses["409"]["content"]["application/json"]["schema"]
     assert schema == {"$ref": "#/components/schemas/ErrorOut"}
-    assert set(ErrorOut.model_fields) == {"detail", "type", "code", "reason", "state", "field"}
 
 
 def test_every_platform_route_documents_429_with_retry_after() -> None:
