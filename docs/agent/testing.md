@@ -1252,10 +1252,12 @@ The gate refuses a report older than any source file it describes (Python files 
 coverage source roots, `ui/src` for the interface): `pytest` without `--cov` leaves the previous
 `coverage.json` in place, and a percentage from a stale report is not a measurement. A missing or
 malformed report, or a `--base` that is not a commit of the clone, fails with a message naming
-the next step; the check never passes silently for lack of input.
+the next step; the check never passes silently for lack of input. A changed file the report does
+not describe (a test, a document, a file outside the coverage source) does not count toward the
+90 %.
 
 CI measures Python coverage on 3.14 only (the 3.11 run executes the same tests without `--cov`,
-which saves about a third of its time). The three 3.14 shards each keep their coverage data
+which saves about a third of its time). The six 3.14 shards each keep their coverage data
 (`.coverage.shard-N`, artifact `coverage-data-N`); `test (3.14)` combines them with `coverage
 combine` and `coverage json` into one report and runs the gate, with `--base` set to the pull
 request's base commit. The gate prints the files with the most unrun lines on a floor failure

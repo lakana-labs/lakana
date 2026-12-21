@@ -318,6 +318,10 @@ def changed_lines(*, base: str, root: Path) -> dict[str, set[int]]:
             "diff",
             "--unified=0",
             "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
             "--find-renames",
             f"{base}...HEAD",
         ],
@@ -330,18 +334,77 @@ def changed_lines(*, base: str, root: Path) -> dict[str, set[int]]:
         raise RuntimeError(result.stderr.strip() or f"git diff {base}...HEAD failed")
     changed: dict[str, set[int]] = {}
     current: set[int] | None = None
+    # Lines left in the hunk being read: a line of it that starts with "+++ " is content, not the
+    # next file's header.
+    left = 0
     for line in result.stdout.splitlines():
+        if left > 0:
+            if line[:1] in "+-":
+                left -= 1
+            continue
         if line.startswith("+++ "):
-            name = line[4:].split("\t")[0]
+            name = _unquoted(line[4:].split("\t")[0])
             if name == "/dev/null":
                 current = None
             else:
                 current = changed.setdefault(name.removeprefix("b/"), set())
-        elif line.startswith("@@") and current is not None:
-            new_side = next(part for part in line.split() if part.startswith("+"))
-            start, _, count = new_side[1:].partition(",")
-            current.update(range(int(start), int(start) + int(count or 1)))
+        elif line.startswith("@@"):
+            old_side, new_side = (part for part in line.split()[1:3])
+            left = _count(old_side) + _count(new_side)
+            if current is not None:
+                start = int(new_side[1:].partition(",")[0])
+                current.update(range(start, start + _count(new_side)))
     return {path: lines for path, lines in changed.items() if lines}
+
+
+def _count(side: str) -> int:
+    """Read the line count of one side of a hunk header, such as ``+12,3`` or ``-7``.
+
+    Parameters
+    ----------
+    side
+        The side, with its sign.
+
+    Returns
+    -------
+    int
+        The count; 1 when the header leaves it out.
+    """
+    _, _, count = side[1:].partition(",")
+    return int(count) if count else 1
+
+
+def _unquoted(name: str) -> str:
+    """Undo git's quoting of a path that holds a quote, a backslash or a control character.
+
+    Parameters
+    ----------
+    name
+        The path as ``git diff`` prints it.
+
+    Returns
+    -------
+    str
+        The path itself.
+    """
+    if not (name.startswith('"') and name.endswith('"')):
+        return name
+    simple = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+    out = bytearray()
+    text = name[1:-1]
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char != "\\":
+            out += char.encode()
+            index += 1
+        elif text[index + 1 : index + 4].isdigit():
+            out.append(int(text[index + 1 : index + 4], 8))  # a byte, as three octal digits
+            index += 4
+        else:
+            out.append(simple.get(text[index + 1], ord(text[index + 1])))
+            index += 2
+    return out.decode("utf-8", "replace")
 
 
 def python_lines(report: Mapping[str, object]) -> dict[str, tuple[set[int], set[int]]]:

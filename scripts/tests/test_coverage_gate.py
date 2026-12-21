@@ -236,6 +236,27 @@ def test_a_renamed_file_is_judged_by_its_new_name_and_only_by_what_changed(repo:
     assert _run(repo, "--report", ran, "--base", base) == 0
 
 
+def test_an_added_line_that_looks_like_a_file_header_does_not_end_the_file(repo: Path) -> None:
+    """A line ``++ x`` shows as ``+++ x`` in the diff; the lines after it still count."""
+    path = repo / "src" / "mod.py"
+    lines = path.read_text().splitlines(keepends=True)
+    lines[1] = "++ looks_like_a_header\n"
+    lines[7] = "edited = 8\n"
+    path.write_text("".join(lines))
+    base = _commit(repo)
+    missed_line_8 = _python_report(repo, 90.0, {"src/mod.py": ([2], [8])})
+    assert _run(repo, "--report", missed_line_8, "--base", base) == 1
+
+
+def test_a_path_git_quotes_is_still_checked(repo: Path) -> None:
+    """A name with a quote or a backslash is printed quoted; it must still match the report."""
+    name = 'src/we"ird\\name.py'
+    (repo / name).write_text("a = 1\nb = 2\n")
+    base = _commit(repo)
+    missed = _python_report(repo, 90.0, {name: ([1], [2])})
+    assert _run(repo, "--report", missed, "--base", base) == 1
+
+
 def test_without_a_base_only_the_floor_is_checked(repo: Path) -> None:
     """On a push to main there is no change to measure."""
     report = _python_report(repo, 85.0, {"src/mod.py": ([], list(range(1, 11)))})
