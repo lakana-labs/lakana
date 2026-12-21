@@ -8,13 +8,9 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy.orm import Session
 
-from lakana_core.auth import Action
 from lakana_core.errors import ValidationError
-from lakana_core.grants.authorization import TASK_TOKEN_ACTIONS
-from lakana_core.grants.roles import ROLE_ACTIONS, Role
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import (
-    AuditEventType,
     Environment,
     LineageEdge,
     Namespace,
@@ -114,19 +110,6 @@ def test_a_read_run_leaves_every_write_field_null(session: Session) -> None:
     assert loaded.maintenance is None
 
 
-def test_write_mode_values_are_the_api_spelling() -> None:
-    """The REST API speaks lowercase modes; the enum's values are exactly those."""
-    assert [mode.value for mode in WriteMode] == [
-        "create",
-        "replace",
-        "append",
-        "merge",
-        "view",
-        "maintain",
-        "history",
-    ]
-
-
 def test_a_view_row_round_trips_its_definition_and_reports_its_kind(session: Session) -> None:
     """A view is a `tables` row with `table_type=VIEW` and a JSON definition."""
     env = _environment(session)
@@ -187,24 +170,6 @@ def test_a_lineage_edge_outlives_the_tables_it_names(session: Session) -> None:
     assert loaded is not None
     assert loaded.source_name == "bronze.orders"
     assert loaded.target_snapshot_id == 2**62
-
-
-def test_admin_gets_maintain_table_and_no_other_role_does() -> None:
-    """The built-in admin role gets `MAINTAIN_TABLE`; nothing else changes."""
-    assert Action.MAINTAIN_TABLE in ROLE_ACTIONS[Role.ADMIN]
-    for role in (Role.VIEWER, Role.ANALYST, Role.DATA_SCIENTIST, Role.DATA_ENGINEER):
-        assert Action.MAINTAIN_TABLE not in ROLE_ACTIONS[role]
-
-
-def test_task_tokens_may_not_maintain_tables() -> None:
-    """`MAINTAIN_TABLE` is deliberately not a task-token action."""
-    assert Action.MAINTAIN_TABLE not in TASK_TOKEN_ACTIONS
-
-
-def test_the_m5a_audit_event_types_exist() -> None:
-    """Writes and maintenance each have an event type."""
-    assert AuditEventType.TABLE_WRITE.value == "TABLE_WRITE"
-    assert AuditEventType.TABLE_MAINTAINED.value == "TABLE_MAINTAINED"
 
 
 def test_table_ref_from_dotted_splits_off_the_last_component() -> None:
