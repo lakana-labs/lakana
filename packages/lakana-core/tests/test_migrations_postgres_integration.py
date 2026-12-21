@@ -24,88 +24,21 @@ from __future__ import annotations
 import json
 import secrets
 import uuid
-from collections.abc import Generator, Iterator
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy
 from core_test_helpers import assert_loads_as_pre_m5a, seed_m5a_rows
+from postgres_database import fresh_database as _fresh_database
+from postgres_database import postgres_server as _postgres_server  # ruff: ignore[unused-import]
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core import migrate
 from lakana_core.db import db_now
 from lakana_core.runs.store import end_lost_runs
 
 pytestmark = pytest.mark.integration
-
-_SERVER: list[PostgresContainer] = []
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _postgres_server() -> Iterator[None]:
-    """Start one Postgres for the module; each test works in a database of its own.
-
-    A container per test cost about two seconds of start-up each; a database per test keeps
-    them apart just as well (each starts from an empty schema and the revision it seeds).
-
-    Yields
-    ------
-    None
-        While the server runs.
-    """
-    with PostgresContainer("postgres:16", driver="pg8000") as server:
-        _SERVER.append(server)
-        yield
-    _SERVER.clear()
-
-
-class _Database:
-    """The one thing the tests ask of a database: its URL.
-
-    Parameters
-    ----------
-    url
-        The SQLAlchemy URL of the database.
-    """
-
-    def __init__(self, url: str) -> None:
-        self._url = url
-
-    def get_connection_url(self) -> str:
-        """Give the URL.
-
-        Returns
-        -------
-        str
-            The SQLAlchemy URL.
-        """
-        return self._url
-
-
-@contextmanager
-def _fresh_database() -> Generator[_Database]:
-    """Create an empty database on the module's server and drop it afterwards.
-
-    Yields
-    ------
-    _Database
-        The new database.
-    """
-    admin_url = _SERVER[0].get_connection_url()
-    name = f"t{uuid.uuid4().hex}"
-    admin = sqlalchemy.create_engine(admin_url, isolation_level="AUTOCOMMIT")
-    try:
-        with admin.connect() as connection:
-            connection.execute(sqlalchemy.text(f'CREATE DATABASE "{name}"'))
-        yield _Database(admin_url.rsplit("/", 1)[0] + "/" + name)
-    finally:
-        with admin.connect() as connection:
-            connection.execute(sqlalchemy.text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
-        admin.dispose()
-
 
 _REVISION_0010 = "a3f7c2e9b4d1"
 _REVISION_0011 = "75c7a7bb948a"
