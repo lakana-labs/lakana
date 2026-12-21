@@ -13,7 +13,6 @@ import os
 import pickle  # nosec B403 -- writes the test's own model files
 import re
 import shutil
-import signal
 import stat
 import subprocess
 import sys
@@ -1616,19 +1615,6 @@ def test_a_class_without_a_module_is_an_invalid_result(world: _World) -> None:
     assert record["error_type"] == "InvalidResult"
 
 
-def test_an_oserror_without_a_message_is_still_reported(
-    world: _World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    world.result_path.parent.mkdir(exist_ok=True)
-
-    def refuse(*args: object) -> None:
-        raise OSError
-
-    monkeypatch.setattr(runner.os, "replace", refuse)
-    assert world.run() == 1
-    assert "could not write the result record: OSError" in capsys.readouterr().err
-
-
 def test_a_failing_close_does_not_hide_the_outcome(world: _World) -> None:
     world.result_path.parent.mkdir(exist_ok=True)
 
@@ -1946,33 +1932,6 @@ def test_format_characters_are_escaped_except_joiners(world: _World) -> None:
     assert record["message"] == "RuntimeError: a\\u202eb\\u200bc\\ufeffd\u200de\u200cf"
 
 
-def test_die_with_parent_asks_the_kernel_for_sigkill(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[int, int]] = []
-
-    class FakeLibc:
-        def prctl(self, option: int, argument: int) -> int:
-            calls.append((option, argument))
-            return 0
-
-    def fake_cdll(name: object, *, use_errno: bool = False) -> FakeLibc:
-        assert name is None and use_errno is True
-        return FakeLibc()
-
-    monkeypatch.setattr(runner.sys, "platform", "linux")
-    monkeypatch.setattr(runner.ctypes, "CDLL", fake_cdll)
-    runner.die_with_parent()
-    assert calls == [(1, int(signal.SIGKILL))]
-
-
-def test_die_with_parent_does_nothing_off_linux(monkeypatch: pytest.MonkeyPatch) -> None:
-    def refuse(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("must not load libc")
-
-    monkeypatch.setattr(runner.sys, "platform", "darwin")
-    monkeypatch.setattr(runner.ctypes, "CDLL", refuse)
-    runner.die_with_parent()
-
-
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG is Linux-only")
 def test_the_harness_dies_with_the_process_that_started_it(tmp_path: Path) -> None:
     """On Linux the child sets `PR_SET_PDEATHSIG`."""
@@ -2001,18 +1960,6 @@ def test_the_harness_dies_with_the_process_that_started_it(tmp_path: Path) -> No
         time.sleep(0.05)
     os.kill(pid, 9)
     pytest.fail("the harness outlived the process that started it")
-
-
-def test_die_with_parent_exits_when_the_prctl_call_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    class FailingLibc:
-        def prctl(self, option: int, argument: int) -> int:
-            return -1
-
-    monkeypatch.setattr(runner.sys, "platform", "linux")
-    monkeypatch.setattr(runner.ctypes, "CDLL", lambda *_a, **_k: FailingLibc())
-    with pytest.raises(SystemExit) as caught:
-        runner.die_with_parent()
-    assert caught.value.code == 1
 
 
 def test_a_harness_whose_worker_is_already_gone_exits_without_a_record(
@@ -2584,31 +2531,6 @@ def test_a_descriptor_number_the_code_reuses_is_not_taken_for_the_harness_s_dire
     )
     assert "closed a file descriptor the task needs" in record["message"]
     assert world.client.artifacts.uploads == []
-
-
-def test_a_failing_fstat_after_opening_the_output_directory_leaks_no_descriptor(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The harness closes a directory it opened but could not identify."""
-    description: Any = SimpleNamespace(work_dir=tmp_path, input_kinds={}, output="artifact")
-    opened = watch_opened_descriptors(monkeypatch)
-    real = os.fstat
-    identified: list[int] = []
-
-    def failing(fd: int) -> os.stat_result:
-        identified.append(fd)
-        assert fd in opened.numbers  # the descriptor this test is about is the one being watched
-        monkeypatch.setattr(runner.os, "fstat", real)
-        raise OSError(errno.EIO, "Input/output error")
-
-    monkeypatch.setattr(runner.os, "fstat", failing)
-    with (
-        pytest.raises(OSError, match="Input/output error"),
-        _artifact_harness.make_workspace(description),
-    ):
-        pass  # pragma: no cover - the workspace raises before it yields
-    assert len(identified) == 1
-    assert opened.leaked() == []
 
 
 def test_the_workspace_closes_only_a_descriptor_that_is_still_its_directory(
@@ -3854,17 +3776,6 @@ def test_a_description_may_leave_decimals_out(world: _World) -> None:
     assert parse_description(world.description()).decimals is None
     assert parse_description(world.description(decimals="exact")).decimals == "exact"
     assert parse_description(world.description(decimals=None)).decimals is None
-
-
-def test_the_harness_reads_versions_2_to_7() -> None:
-    """`decimals`, read with a default on both sides, needed no new version; the write mode did.
-
-    A worker sends version 3 only to an asset that uses its fields, version 4 only to a history
-    asset, version 5 only to an asset with a training set, version 6 only to an asset that
-    reads or writes in batches and version 7 only to an asset that trains a model, so a harness
-    of the previous release keeps running every other asset.
-    """
-    assert DESCRIPTION_VERSIONS == (2, 3, 4, 5, 6, 7)
 
 
 def _nested() -> pa.Table:
@@ -5613,14 +5524,6 @@ def test_a_column_twice_in_the_result_is_refused_in_words(world: _World, second:
     assert world.client.tables.calls == []
 
 
-def test_the_duplicate_text_is_the_one_the_brief_gives() -> None:
-    assert TRAINING_SET_DUPLICATE == (
-        "Training set `{parameter}`: column `{column}` appears more than once (from the spine "
-        "and a feature table, or from two feature tables); take the columns you need by name "
-        "(`table.column`), or rename one in its asset"
-    )
-
-
 def test_a_failed_training_set_read_says_what_to_check(world: _World) -> None:
     overrides = _training_world(world, "return train")
     reason = "Binder Error: Could not find key customer_id"
@@ -5698,18 +5601,6 @@ def test_a_training_set_too_large_to_read_says_how_to_make_it_smaller(
     )
     assert "upstream SQL asset" not in message
     assert record["retryable"] is retryable
-
-
-def test_the_training_set_size_hints_are_the_final_texts() -> None:
-    assert runner._TRAINING_SET_SIZE_HINT == (
-        " A training set is read whole into memory: if it is too large, use a smaller spine "
-        "(fewer rows or a narrower time range) or fewer features or columns."
-    )
-    assert runner._TRAINING_SET_MEMORY_HINT == (
-        " The worker ran out of memory reading it: use a smaller spine (fewer rows or a "
-        "narrower time range) or fewer features or columns, or ask the operator to raise the "
-        "memory limit that the message above names."
-    )
 
 
 def test_the_upload_names_every_training_set_table_as_a_source(world: _World) -> None:

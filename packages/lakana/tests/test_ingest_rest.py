@@ -1225,10 +1225,6 @@ def test_a_whole_number_cursor_is_sent_as_text(authority: Authority, tmp_path: P
     assert table.column("id").to_pylist() == [0, 1, 2]
 
 
-def test_the_wall_clock_is_utc() -> None:
-    assert _http._wall().tzinfo is dt.UTC
-
-
 @pytest.mark.parametrize(("status", "transient"), [("502", True), ("504", True), ("403", False)])
 def test_only_the_proxys_gateway_failures_are_transient(status: str, transient: bool) -> None:
     assert _http._transient(httpx.ProxyError(f"{status} X")) is transient

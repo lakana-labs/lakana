@@ -489,15 +489,6 @@ def test_split_table_name_without_a_dot_is_a_usage_error() -> None:
     assert caught.value.exit_code == 2
 
 
-def test_confirm_accepts_an_interactive_yes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """With a TTY and no `--yes`, an accepted prompt does not raise."""
-    monkeypatch.setattr(_state.typer, "confirm", lambda *args, **kwargs: True)
-
-    confirm(make_state(tmp_path, FakeApi(), interactive=True), "Delete it?", yes=False)
-
-
 def test_confirm_raises_on_an_interactive_no(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

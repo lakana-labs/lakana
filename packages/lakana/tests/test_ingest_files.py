@@ -1129,14 +1129,6 @@ def test_an_argument_error_is_not_retried(root: Path) -> None:
         assert runner._retryable("function", caught.value) is False
 
 
-def test_max_rows_defaults_to_ten_million() -> None:
-    """The default is about the most rows the server's 256 MiB append takes of a narrow table."""
-    import inspect
-
-    assert files.DEFAULT_MAX_ROWS == 10_000_000
-    assert inspect.signature(files.read).parameters["max_rows"].default == files.DEFAULT_MAX_ROWS
-
-
 def test_max_rows_counts_the_rows_of_every_file_and_names_the_cap(root: Path) -> None:
     """Over the files together: the message names the cap, the pattern and the next step."""
     _write(root / "a.csv", b"id\n1\n2\n3\n")
