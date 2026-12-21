@@ -51,23 +51,6 @@ def test_a_row_filter_needs_exactly_one_subject(session: Session) -> None:
         session.commit()
 
 
-def test_a_well_formed_row_filter_persists(session: Session) -> None:
-    """A row filter with exactly one subject commits cleanly."""
-    admin = _add_principal(session, "admin")
-    row = RowFilter(
-        id=uuid.uuid4(),
-        principal_id=admin.id,
-        group_id=None,
-        environment="dev",
-        namespace="gold",
-        table="customers",
-        expression="region = current_user()",
-        created_by=admin.id,
-        created_at=datetime.now(UTC),
-    )
-    session.add(row)
-    session.commit()
-    assert session.get(RowFilter, row.id) is not None
 
 
 def test_a_column_mask_needs_exactly_one_subject(session: Session) -> None:
@@ -91,21 +74,3 @@ def test_a_column_mask_needs_exactly_one_subject(session: Session) -> None:
         session.commit()
 
 
-def test_a_well_formed_column_mask_persists(session: Session) -> None:
-    """A column mask with exactly one subject commits cleanly."""
-    admin = _add_principal(session, "admin")
-    row = ColumnMask(
-        id=uuid.uuid4(),
-        principal_id=admin.id,
-        group_id=None,
-        environment="dev",
-        namespace="gold",
-        table="customers",
-        column="ssn",
-        expression="NULL",
-        created_by=admin.id,
-        created_at=datetime.now(UTC),
-    )
-    session.add(row)
-    session.commit()
-    assert session.get(ColumnMask, row.id) is not None

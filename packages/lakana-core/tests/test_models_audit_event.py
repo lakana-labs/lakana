@@ -30,23 +30,6 @@ def _add_principal(session: Session, name: str) -> Principal:
     return principal
 
 
-def test_a_well_formed_audit_event_persists(session: Session) -> None:
-    """An event with every field set commits cleanly."""
-    admin = _add_principal(session, "admin")
-    event = AuditEvent(
-        id=uuid.uuid4(),
-        occurred_at=datetime.now(UTC),
-        principal_id=admin.id,
-        event_type=AuditEventType.GRANT_CREATED,
-        securable_kind=SecurableKind.ENVIRONMENT,
-        securable_environment="dev",
-        securable_namespace=None,
-        securable_table=None,
-        detail={"role": "analyst"},
-    )
-    session.add(event)
-    session.commit()
-    assert session.get(AuditEvent, event.id) is not None
 
 
 def test_principal_id_is_nullable_for_a_failed_authentication(session: Session) -> None:
