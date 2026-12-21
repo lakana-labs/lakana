@@ -1550,6 +1550,8 @@ all of them).
   npm --prefix ui run e2e:smoke
   ```
 
+**Smoke specs run dark only where colour matters.** The `for (const theme of ["light", "dark"])` loops of `ui/e2e/*.spec.ts` run a test in both themes only when its body runs axe or checks a colour (`violations(`, a colour, greyscale, accent); every other test is declared with `lightOnly`, which skips it in dark. Behaviour (keyboard, focus, routes, layout) does not change with the theme, and each theme doubles the page loads. A new test that only checks behaviour uses `lightOnly` too.
+
 ### Visual regression
 
 `ui/e2e/visual/screens.visual.ts` (#506) takes a screenshot of every screen of the interface
