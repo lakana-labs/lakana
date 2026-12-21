@@ -9,11 +9,12 @@ import httpx
 import pyarrow as pa
 import pytest
 from core_test_helpers import SeaweedFsContainer
+from postgres_database import fresh_database as _fresh_database
+from postgres_database import postgres_server as _postgres_server  # ruff: ignore[unused-import]
 from pyiceberg.schema import Schema
 from pyiceberg.types import DoubleType, LongType, NestedField
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.auth import AllowAllAuthorization
 from lakana_core.bootstrap import ensure_bootstrap_principal
@@ -34,7 +35,7 @@ def test_schema_and_uniqueness_hold_on_postgres() -> None:
     The engine comes from `lakana_core.db.create_engine`, which also proves
     its SQLite pragma listener is inert against a real Postgres connection.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with _fresh_database() as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)
         with Session(engine) as session:
@@ -78,7 +79,7 @@ def test_list_namespaces_orders_hierarchically_under_a_real_glibc_collation(
     them, which is the collation-ignorable behaviour this test depends on
     to demonstrate the bug it exists to catch.
     """
-    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+    with _fresh_database() as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)
         with Session(engine) as session:
@@ -139,7 +140,7 @@ def test_list_tables_orders_by_name_on_postgres(tmp_path: Path) -> None:
     with name order (``charlie``, ``alpha``, ``bravo``) so a plan that merely
     preserves insertion order also fails the assertion.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with _fresh_database() as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)
         with Session(engine) as session:
@@ -178,7 +179,7 @@ def test_a_table_with_extreme_bounds_keeps_taking_appends_on_postgres(tmp_path: 
     tmp_path
         The storage root.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with _fresh_database() as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)
         with Session(engine) as session:
@@ -294,7 +295,7 @@ def test_a_cancel_behind_a_locked_run_row_is_a_conflict_within_the_timeout(
     from lakana_core.models import QueryRun, QueryRunStatus, Worker
 
     monkeypatch.setattr(query_service, "CANCEL_LOCK_TIMEOUT_SECONDS", 0.3)
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with _fresh_database() as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)
         with Session(engine) as session:
@@ -354,7 +355,7 @@ def test_a_pooled_connection_the_server_ended_is_replaced_without_an_error() -> 
     A terminated backend closes the socket cleanly, so pg8000 reports a driver error here;
     the raw `ConnectionResetError` of a cut connection is covered by the unit tests.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with _fresh_database() as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         try:
             victim = engine.connect()
@@ -420,7 +421,7 @@ def test_a_pooled_connection_that_the_driver_reports_reset_is_replaced_without_a
 
     Without the engine's classification the next checkout raises it from the pre-ping.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with _fresh_database() as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         try:
             with engine.connect() as connection:
