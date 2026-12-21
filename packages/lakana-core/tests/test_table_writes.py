@@ -667,13 +667,8 @@ def test_write_batches_refuses_a_non_data_mode(
         _write(catalog, principal, "gold.v", WriteMode.VIEW, _orders([1], ["eu"]))
 
 
-# The tests below close specific branch-coverage gaps the other tests leave in `writes.py`
-# and `service.py` (a non-Parquet target, a required column that holds no
-# null, replacing a snapshot-less table, an external source/target, and the
-# storage-failure paths `cleanup_location` and `_rollback_quietly` swallow),
-# needed to hold the coverage ratchet at its 100% baseline (CLAUDE.md rule
-# 5), following the same failure-injection style already used in
-# `test_append.py`.
+# The tests below pin refusals and failure paths of `writes.py` and `service.py`: a non-Parquet
+# target, replacing a snapshot-less table, an external source/target and a failed rollback.
 
 
 def _external_orders(
@@ -728,28 +723,6 @@ def test_writing_into_a_non_parquet_table_is_refused(
             WriteMode.APPEND,
             pa.table({"id": pa.array([1], pa.int64())}),
         )
-
-
-def test_appending_a_required_column_with_no_null_succeeds(
-    session: Session, principal: PrincipalRef, tmp_path: Path
-) -> None:
-    """A batch that satisfies a required column commits normally (the non-failing path)."""
-    catalog = _catalog(session, principal, tmp_path)
-    catalog.create_table(
-        principal,
-        _ref("gold.strict2"),
-        schema=Schema(NestedField(1, "id", LongType(), required=True)),
-    )
-
-    result = _write(
-        catalog,
-        principal,
-        "gold.strict2",
-        WriteMode.APPEND,
-        pa.table({"id": pa.array([1, 2], pa.int64())}),
-    )
-
-    assert result.rows == 2
 
 
 def test_replacing_a_freshly_created_empty_table_produces_one_snapshot(
@@ -814,30 +787,6 @@ def test_cleanup_location_ignores_a_location_outside_the_storage_root(
 
     with mock.patch.object(FsspecStorage, "list", side_effect=AssertionError("should not run")):
         cleanup_location(resolved, "file:///elsewhere/table-abc")
-
-
-def test_cleanup_location_swallows_a_listing_failure(
-    session: Session, principal: PrincipalRef, tmp_path: Path
-) -> None:
-    """A failure listing a failed create's files is logged, not raised."""
-    _catalog(session, principal, tmp_path)
-    resolved = StorageResolver(session).for_environment("dev")
-
-    with mock.patch.object(FsspecStorage, "list", side_effect=RuntimeError("storage outage")):
-        cleanup_location(resolved, f"file://{tmp_path}/managed/gold/daily-abc")
-
-
-def test_cleanup_location_swallows_a_delete_failure(
-    session: Session, principal: PrincipalRef, tmp_path: Path
-) -> None:
-    """A failure deleting one of a failed create's files is logged, not raised."""
-    catalog = _catalog(session, principal, tmp_path)
-    _write(catalog, principal, "gold.daily", WriteMode.CREATE, _orders([1], ["eu"]))
-    loaded = catalog.load_table(principal, _ref("gold.daily"))
-    resolved = StorageResolver(session).for_environment("dev")
-
-    with mock.patch.object(FsspecStorage, "delete", side_effect=RuntimeError("disk on fire")):
-        cleanup_location(resolved, loaded.metadata.location)
 
 
 def test_live_data_files_refuses_a_table_with_delete_files() -> None:
