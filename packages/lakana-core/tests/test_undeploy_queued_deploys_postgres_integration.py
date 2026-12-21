@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from test_undeploy_queued_deploys import (
@@ -23,7 +24,6 @@ from test_undeploy_queued_deploys import (
     a_submit_first_refuses_the_undeploy,
     an_undeploy_first_lets_the_submit_deploy_again,
 )
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
@@ -40,7 +40,7 @@ def engine() -> Iterator[Engine]:
     Engine
         An engine on it.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres() as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         yield engine
         engine.dispose()

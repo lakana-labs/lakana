@@ -17,10 +17,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import pytest
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import event, text, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core import migrate
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef, SecurableKind
@@ -64,7 +64,7 @@ def engine() -> Iterator[Engine]:
     Engine
         An engine on it.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url)
         engine = create_engine(DatabaseConfig(url=url))

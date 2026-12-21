@@ -29,8 +29,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy
 from core_test_helpers import assert_loads_as_pre_m5a, seed_m5a_rows
-from postgres_database import fresh_database as _fresh_database
-from postgres_database import postgres_server as _postgres_server  # ruff: ignore[unused-import]
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
@@ -57,7 +56,7 @@ def test_0011_backfill_round_trips_on_postgres() -> None:
     error; upgrading again must recompute the same values from the source rows, which
     the downgrade leaves untouched.
     """
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, _REVISION_0010)
         engine = sqlalchemy.create_engine(url)
@@ -210,7 +209,7 @@ def test_0012_downgrade_leaves_nothing_the_previous_release_cannot_load_on_postg
     seeded at head; afterwards the principal's grants and the tables load
     through older enums, and every remaining action is a older one.
     """
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, _REVISION_0012)
         engine = sqlalchemy.create_engine(url)
@@ -230,7 +229,7 @@ def test_0012_downgrade_leaves_nothing_the_previous_release_cannot_load_on_postg
 
 def test_0013_round_trips_on_postgres() -> None:
     """0013 upgrades, downgrades to 0012 and upgrades again on Postgres."""
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, _REVISION_0013)
         migrate.downgrade(url, _REVISION_0012)
@@ -245,7 +244,7 @@ def test_0013_round_trips_on_postgres() -> None:
 def test_0014_round_trips_on_postgres() -> None:
     """0014 round-trips with a seeded RUN grant; its one-active-run index is partial."""
     revision_0014 = "e7f2a9c4b1d3"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0014)
         engine = sqlalchemy.create_engine(url)
@@ -285,7 +284,7 @@ def test_0015_round_trips_on_postgres() -> None:
     """0015 adds `task_runs.claim_count` seeded from `attempt`, downgrades and upgrades again."""
     revision_0015 = "f4b8d2a6c9e1"
     revision_0014 = "e7f2a9c4b1d3"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0014)
         engine = sqlalchemy.create_engine(url)
@@ -325,7 +324,7 @@ def test_0016_round_trips_on_postgres() -> None:
     """0016 adds the bound-token columns; the downgrade deletes bound tokens; it upgrades again."""
     revision_0016 = "a6c3e9d1f7b2"
     revision_0015 = "f4b8d2a6c9e1"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0015)
         engine = sqlalchemy.create_engine(url)
@@ -383,7 +382,7 @@ def test_0018_round_trips_on_postgres() -> None:
     revision_0018 = "e2a7c4f1b6d8"
     revision_0017 = "c8e1a5d7f3b9"
     new = {"artifact_versions", "artifact_uploads", "artifact_blobs"}
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0017)
         engine = sqlalchemy.create_engine(url)
@@ -445,7 +444,7 @@ def test_0019_round_trips_on_postgres() -> None:
             "now": datetime.now(UTC),
         }
 
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0018)
         engine = sqlalchemy.create_engine(url)
@@ -488,7 +487,7 @@ def test_0020_downgrade_drops_the_long_action_and_keeps_the_audit_rows_on_postgr
         "INSERT INTO audit_events (id, occurred_at, event_type, detail)"
         " VALUES (:id, :now, 'PACKAGE_INDEX_CREATED', '{}')"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0020)
         engine = sqlalchemy.create_engine(url)
@@ -529,7 +528,7 @@ def test_0021_round_trips_on_postgres() -> None:
     def params(run_id: uuid.UUID, status: str) -> dict[str, object]:
         return {"id": run_id, "env": uuid.uuid4(), "status": status, "now": datetime.now(UTC)}
 
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0020)
         engine = sqlalchemy.create_engine(url)
@@ -572,7 +571,7 @@ def test_0022_round_trips_on_postgres() -> None:
     """0022 adds the table, the columns and both indexes, and the downgrade removes them."""
     revision_0022 = "f6c1a8d3b5e2"
     revision_0021 = "e4b7d2a9c6f1"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0021)
         engine = sqlalchemy.create_engine(url)
@@ -627,7 +626,7 @@ def test_a_run_found_running_by_the_upgrade_is_ended_later_on_postgres() -> None
     )
     now = datetime.now(UTC)
     old = now - timedelta(seconds=120)
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0021)
         engine = sqlalchemy.create_engine(url)
@@ -688,7 +687,7 @@ def test_0024_on_postgres() -> None:
             "own_snapshot_id",
         },
     }
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0023)
         engine = sqlalchemy.create_engine(url)
@@ -871,7 +870,7 @@ def test_0025_on_postgres() -> None:
     revision_0025 = "c9f3d6a8b2e5"
     table_id = uuid.uuid4()
     now = datetime.now(UTC)
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0024)
         engine = sqlalchemy.create_engine(url)
@@ -939,7 +938,7 @@ def test_0026_on_postgres() -> None:
     revision_0026 = "d1a4e7b9c3f6"
     query_id = uuid.uuid4()
     now = datetime.now(UTC)
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0025)
         engine = sqlalchemy.create_engine(url)
@@ -1000,7 +999,7 @@ def test_0027_on_postgres() -> None:
     revision_0026 = "d1a4e7b9c3f6"
     revision_0027 = "e2b5f8c1d4a7"
     task_id = uuid.uuid4()
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0026)
         engine = sqlalchemy.create_engine(url)
@@ -1051,7 +1050,7 @@ def test_0028_on_postgres() -> None:
     revision_0027 = "e2b5f8c1d4a7"
     revision_0028 = "f3c6a9d2e5b8"
     run_id = uuid.uuid4()
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0027)
         engine = sqlalchemy.create_engine(url)
@@ -1167,7 +1166,7 @@ def test_0029_on_postgres() -> None:
     """
     revision_0028 = "f3c6a9d2e5b8"
     revision_0029 = "a4d7b0e3f6c9"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0028)
         engine = sqlalchemy.create_engine(url)
@@ -1274,7 +1273,7 @@ def test_0030_on_postgres() -> None:
     table_id = uuid.uuid4()
     kept_run = uuid.uuid4()
     now = datetime.now(UTC)
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0029)
         engine = sqlalchemy.create_engine(url)
@@ -1348,7 +1347,7 @@ def test_0031_on_postgres() -> None:
         "updated_at, kept_run_id, kept_check) VALUES "
         "(:id, :ns, :name, 'ICEBERG', :now, :now, :run, 'x/old')"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0030)
         engine = sqlalchemy.create_engine(url)
@@ -1446,7 +1445,7 @@ def test_0032_on_postgres() -> None:
     table_id = uuid.uuid4()
     kept_run = uuid.uuid4()
     now = datetime.now(UTC)
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0031)
         engine = sqlalchemy.create_engine(url)
@@ -1501,7 +1500,7 @@ def test_0033_on_postgres() -> None:
     revision_0033 = "e8b1f4c7d0a3"
     filter_id = uuid.uuid4()
     now = datetime.now(UTC)
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0032)
         engine = sqlalchemy.create_engine(url)
@@ -1554,7 +1553,7 @@ def test_0034_on_postgres() -> None:
     revision_0034 = "f1c4a8e2b6d9"
     index_id, bound_id, free_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     now = datetime.now(UTC)
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0033)
         engine = sqlalchemy.create_engine(url)
@@ -1622,7 +1621,7 @@ def test_0034_ambiguous_and_environment_used_secrets_on_postgres() -> None:
         "oh": "old-hook",
         "case": "Token",
     }
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0033)
         engine = sqlalchemy.create_engine(url)
@@ -1809,7 +1808,7 @@ def test_0035_secret_use_check_on_postgres() -> None:
         )
         return row_id
 
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0034)
         engine = sqlalchemy.create_engine(url)
@@ -1858,7 +1857,7 @@ def test_0036_on_postgres() -> None:
     revision_0036 = "b5e2d8f1a7c3"
     mask_id = uuid.uuid4()
     now = datetime.now(UTC)
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0035)
         engine = sqlalchemy.create_engine(url)
@@ -1908,7 +1907,7 @@ def test_0037_on_postgres() -> None:
     """0037 adds the two description texts and `column_descriptions`; the downgrade drops them."""
     revision_0036 = "b5e2d8f1a7c3"
     revision_0037 = "c6f3a9d2b8e4"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0036)
         engine = sqlalchemy.create_engine(url)
@@ -1941,7 +1940,7 @@ def test_0038_on_postgres() -> None:
     """0038 creates `table_reads` with its unique key; the downgrade drops it."""
     revision_0037 = "c6f3a9d2b8e4"
     revision_0038 = "d7a4b0e3c9f5"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0037)
         engine = sqlalchemy.create_engine(url)
@@ -1969,7 +1968,7 @@ def test_0039_on_postgres() -> None:
     """0039 creates `table_columns` with its unique key; the downgrade drops it."""
     revision_0038 = "d7a4b0e3c9f5"
     revision_0039 = "e8b5c1f4d0a6"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0038)
         engine = sqlalchemy.create_engine(url)
@@ -1996,7 +1995,7 @@ def test_0040_on_postgres() -> None:
     """0040 adds a nullable `failure_code` to task runs and attempts; the downgrade drops them."""
     revision_0039 = "e8b5c1f4d0a6"
     revision_0040 = "f9c6d2a5e1b7"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0039)
         engine = sqlalchemy.create_engine(url)
@@ -2025,7 +2024,7 @@ def test_0041_on_postgres() -> None:
     """0041 adds a nullable `query_passed_by_until` to principals; the downgrade drops it."""
     revision_0040 = "f9c6d2a5e1b7"
     revision_0041 = "a0d7e3b6f2c8"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0040)
         engine = sqlalchemy.create_engine(url)
@@ -2055,7 +2054,7 @@ def test_0042_on_postgres() -> None:
     """
     revision_0041 = "a0d7e3b6f2c8"
     revision_0042 = "b1e8f4c7a3d9"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0041)
         engine = sqlalchemy.create_engine(url)
@@ -2138,7 +2137,7 @@ def test_0043_on_postgres() -> None:
     """0043 adds the two nullable tombstone columns, keeps the records, and drops them down."""
     revision_0042 = "b1e8f4c7a3d9"
     revision_0043 = "c2f9a5d8b4e0"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0042)
         engine = sqlalchemy.create_engine(url)
@@ -2200,7 +2199,7 @@ def test_0044_on_postgres() -> None:
     """0044 adds the retention columns, empty on every row, and drops them down."""
     revision_0043 = "c2f9a5d8b4e0"
     revision_0044 = "d3a0b6e9c5f1"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0043)
         engine = sqlalchemy.create_engine(url)
@@ -2264,7 +2263,7 @@ def test_0045_on_postgres() -> None:
         "dropped_location_ids",
         "revoked_policy_ids",
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0044)
         engine = sqlalchemy.create_engine(url)
@@ -2308,7 +2307,7 @@ def test_0046_on_postgres() -> None:
     revision_0045 = "ca4f68b6e89a"
     revision_0046 = "00591a77722d"
     name = "ix_audit_events_event_type_principal_id_occurred_at"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0045)
         engine = sqlalchemy.create_engine(url)
@@ -2333,7 +2332,7 @@ def test_0047_on_postgres() -> None:
     revision_0046 = "00591a77722d"
     revision_0047 = "e0d9e6185736"
     tables = {"ci_trust_rules", "ci_tokens", "ci_oidc_jtis"}
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0046)
         engine = sqlalchemy.create_engine(url)
@@ -2372,7 +2371,7 @@ def test_0048_on_postgres() -> None:
             "cache_measured_at",
         },
     }
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0047)
         engine = sqlalchemy.create_engine(url)
@@ -2438,7 +2437,7 @@ def test_0049_on_postgres() -> None:
         )
         return row_id
 
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0048)
         engine = sqlalchemy.create_engine(url)
@@ -2517,7 +2516,7 @@ def test_0050_on_postgres() -> None:
     revision_0050 = "b8d4f0a2c3e5"
     now = datetime.now(UTC)
 
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0049)
         migrate.upgrade(url, revision_0050)
@@ -2560,7 +2559,7 @@ def test_0051_on_postgres() -> None:
     revision_0051 = "c9e5a1b3d4f6"
     now = datetime.now(UTC)
 
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0050)
         migrate.upgrade(url, revision_0051)
@@ -2623,7 +2622,7 @@ def test_0052_on_postgres() -> None:
     now = datetime.now(UTC)
     result_id = uuid.uuid4()
 
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0051)
         engine = sqlalchemy.create_engine(url)
@@ -2682,7 +2681,7 @@ def test_0053_on_postgres() -> None:
         "'store_id')"
     )
 
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0052)
         engine = sqlalchemy.create_engine(url)
@@ -2762,7 +2761,7 @@ def test_0054_on_postgres() -> None:
     revision_0054 = "f4b8d6e0a2c3"
     tables = ("task_runs", "task_attempts")
 
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0054)
         engine = sqlalchemy.create_engine(url)
@@ -2788,7 +2787,7 @@ def test_0055_on_postgres() -> None:
     revision_0054 = "f4b8d6e0a2c3"
     revision_0055 = "a5c9e7f1b3d4"
 
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0055)
         engine = sqlalchemy.create_engine(url)
@@ -2811,7 +2810,7 @@ def test_0056_on_postgres() -> None:
     revision_0055 = "a5c9e7f1b3d4"
     revision_0056 = "b6d0f8a2c4e5"
 
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0056)
         engine = sqlalchemy.create_engine(url)
@@ -2834,7 +2833,7 @@ def test_0057_on_postgres() -> None:
     revision_0056 = "b6d0f8a2c4e5"
     revision_0057 = "c8e2f4a6b0d1"
 
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0057)
         engine = sqlalchemy.create_engine(url)
@@ -2855,7 +2854,7 @@ def test_0058_on_postgres() -> None:
     revision_0057 = "c8e2f4a6b0d1"
     revision_0058 = "d0f4a6c8e2b3"
 
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0058)
         engine = sqlalchemy.create_engine(url)
@@ -2879,7 +2878,7 @@ def test_0060_on_postgres() -> None:
     revision_0060 = "f2b6c8d0e4a5"
     now = datetime.now(UTC)
 
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0059)
         migrate.upgrade(url, revision_0060)
@@ -2927,7 +2926,7 @@ def test_0062_on_postgres() -> None:
     """0062 creates the glossary tables with their unique key; a downgrade drops them."""
     revision_0061 = "a3c7d9e1f5b6"
     revision_0062 = "b4d8e0f2a6c7"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0061)
         migrate.upgrade(url, revision_0062)
@@ -2993,7 +2992,7 @@ def test_0063_on_postgres() -> None:
     """0063 creates the health signals table; a table's delete cascades; a downgrade drops it."""
     revision_0062 = "b4d8e0f2a6c7"
     revision_0063 = "c5e9f1a3b7d8"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0062)
         migrate.upgrade(url, revision_0063)
@@ -3030,7 +3029,7 @@ def test_0064_on_postgres() -> None:
     """
     revision_0063 = "c5e9f1a3b7d8"
     revision_0064 = "d6f0a2b4c8e9"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0063)
         migrate.upgrade(url, revision_0064)
@@ -3111,7 +3110,7 @@ def test_0065_on_postgres() -> None:
     """0065 creates `incremental_files_read`, whose rows go with their table; downgrade drops it."""
     revision_0064 = "d6f0a2b4c8e9"
     revision_0065 = "e7a1b3c5d9f0"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0065)
         engine = sqlalchemy.create_engine(url)
@@ -3131,7 +3130,7 @@ def test_0066_on_postgres() -> None:
     """0066 adds the binding columns, `pending` on existing policies; downgrade drops them."""
     revision_0065 = "e7a1b3c5d9f0"
     revision_0066 = "f8b2c4d6e0a1"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0065)
         engine = sqlalchemy.create_engine(url)
@@ -3178,7 +3177,7 @@ def test_0067_on_postgres() -> None:
     """0067 creates the managed-scope tables, `applied_by` nulling; downgrade drops them."""
     revision_0066 = "f8b2c4d6e0a1"
     revision_0067 = "a9c3e5f7b1d2"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0067)
         engine = sqlalchemy.create_engine(url)
@@ -3203,7 +3202,7 @@ def test_0068_on_postgres() -> None:
     revision_0067 = "a9c3e5f7b1d2"
     revision_0068 = "c4e6a8b0d2f1"
     figures = {"peak_memory_bytes", "cpu_seconds", "bytes_read"}
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0068)
         engine = sqlalchemy.create_engine(url)
@@ -3235,7 +3234,7 @@ def test_0069_on_postgres() -> None:
     """0069 adds the sign-in tables and two columns; downgrade drops them; upgrade again."""
     revision_0068 = "c4e6a8b0d2f1"
     revision_0069 = "d7f1b3c5e9a2"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0069)
         engine = sqlalchemy.create_engine(url)
@@ -3275,7 +3274,7 @@ def test_0069_marks_the_bootstrap_pat(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("LAKANA_BOOTSTRAP_ADMIN", raising=False)
     revision_0068 = "c4e6a8b0d2f1"
     revision_0069 = "d7f1b3c5e9a2"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0068)
         engine = sqlalchemy.create_engine(url)
@@ -3328,7 +3327,7 @@ def test_0070_backfills_held_admin_on_postgres() -> None:
     """0070 marks a revoked direct admin and a name from a JSON audit row; downgrade drops it."""
     revision_0069 = "d7f1b3c5e9a2"
     revision_0070 = "e8a2c4f6b0d3"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0069)
         engine = sqlalchemy.create_engine(url)
@@ -3384,7 +3383,7 @@ def test_0071_on_postgres() -> None:
     revision_0070 = "e8a2c4f6b0d3"
     revision_0071 = "f3c7a9e1d5b2"
     wanted = {"memory_used_bytes", "memory_limit_bytes", "memory_measured_at"}
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0070)
         engine = sqlalchemy.create_engine(url)
@@ -3407,7 +3406,7 @@ def test_0072_on_postgres() -> None:
     revision_0071 = "f3c7a9e1d5b2"
     revision_0072 = "c109929efd3f"
     wanted = {"interface_states", "recent_opens"}
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0071)
         engine = sqlalchemy.create_engine(url)
@@ -3426,7 +3425,7 @@ def test_0073_on_postgres() -> None:
     """0073 creates the profile pictures table, and the downgrade drops it."""
     revision_0072 = "c109929efd3f"
     revision_0073 = "d4a7e2b9c613"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0072)
         engine = sqlalchemy.create_engine(url)
@@ -3445,7 +3444,7 @@ def test_0074_on_postgres() -> None:
     """0074 creates the probe table and the deploy-key columns, and the downgrade drops them."""
     revision_0073 = "d4a7e2b9c613"
     revision_0074 = "e5b8c1f4a297"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0073)
         engine = sqlalchemy.create_engine(url)
@@ -3469,7 +3468,7 @@ def test_0075_on_postgres() -> None:
     """0075 adds the sort keys, backfills the last read, resets the size's file; downgrade drops."""
     revision_0074 = "e5b8c1f4a297"
     revision_0075 = "f6c9d2a5b318"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0074)
         engine = sqlalchemy.create_engine(url)
@@ -3553,7 +3552,7 @@ def test_0076_on_postgres() -> None:
     revision_0076 = "a7d3e9c1b406"
     added = {"preview_table_id", "masked_columns"}
     query_id = uuid.uuid4()
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0075)
         engine = sqlalchemy.create_engine(url)
@@ -3613,7 +3612,7 @@ def test_0077_on_postgres() -> None:
         "sha256, line, bytes, gate_tables, gate_raw, gate_version) VALUES (:v, :ps, :p, :ts, :t, "
         "'a', 1, 1, CAST('[]' AS JSON), false, 1)"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0077)
         engine = sqlalchemy.create_engine(url)
@@ -3686,7 +3685,7 @@ def test_0078_on_postgres() -> None:
         "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'tables' "
         "AND indexname LIKE '%\\_id\\_desc'"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0078)
         engine = sqlalchemy.create_engine(url)
@@ -3718,7 +3717,7 @@ def test_0079_on_postgres() -> None:
         "'ix_artifact_versions_created_by', 'ix_artifact_versions_deleted_by', "
         "'ix_artifact_uploads_task_run_id', 'ix_artifact_uploads_principal_id_expires_at')"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0079)
         engine = sqlalchemy.create_engine(url)
@@ -3749,7 +3748,7 @@ def test_0080_on_postgres() -> None:
         "SELECT indexname FROM pg_indexes WHERE tablename = 'grants' "
         "AND indexname LIKE 'ux\\_grants\\_live\\_%'"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0079)
         engine = sqlalchemy.create_engine(url)
@@ -3859,7 +3858,7 @@ def test_0081_on_postgres() -> None:
         "written": (set(), "written"),
     }
     ids = {name: uuid.uuid4() for name in rows}
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0080)
         engine = sqlalchemy.create_engine(url)
@@ -3937,7 +3936,7 @@ def test_0082_on_postgres() -> None:
         "private_owner_id, created_at, updated_at) VALUES (:id, :env, :name, 'SELECT 1', "
         ":visibility, :owner, :private_owner, :now, :now)"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0081)
         engine = sqlalchemy.create_engine(url)
@@ -4032,7 +4031,7 @@ def test_0083_on_postgres() -> None:
     definitions = sqlalchemy.text(
         "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'connection_tests'"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0082)
         engine = sqlalchemy.create_engine(url)
@@ -4075,7 +4074,7 @@ def test_0084_on_postgres() -> None:
     revision_0083 = "b6d2f8a4c913"
     revision_0084 = "f6b1d4e8a273"
     indexes = {"ix_runs_created_at_id", "ix_runs_finished_at", "ix_deploy_runs_created_at_id"}
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0083)
         engine = sqlalchemy.create_engine(url)
@@ -4105,7 +4104,7 @@ def test_0085_on_postgres() -> None:
     revision_0084 = "f6b1d4e8a273"
     revision_0085 = "532b5154629b"
     now = datetime.now(UTC)
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0084)
         migrate.upgrade(url, revision_0085)
@@ -4186,7 +4185,7 @@ def test_0086_on_postgres() -> None:
     """0086 adds the nullable `secrets.rotated_at`; the downgrade drops it."""
     revision_0085 = "532b5154629b"
     revision_0086 = "4d96fb277743"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0085)
         engine = sqlalchemy.create_engine(url)
@@ -4211,7 +4210,7 @@ def test_0087_on_postgres() -> None:
     """0087 adds the provider identity to principals, unique per pair, and `oidc_flows`."""
     revision_0086 = "4d96fb277743"
     revision_0087 = "431d39830234"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0086)
         engine = sqlalchemy.create_engine(url)
@@ -4245,7 +4244,7 @@ def test_0088_on_postgres() -> None:
     """0088 adds the nullable columns of what a failure concerns and two indexes; undone down."""
     revision_0087 = "431d39830234"
     revision_0088 = "95737c487bf3"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0087)
         engine = sqlalchemy.create_engine(url)
@@ -4315,7 +4314,7 @@ def test_0089_on_postgres() -> None:
     definitions = sqlalchemy.text(
         "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'saved_queries'"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0088)
         engine = sqlalchemy.create_engine(url)
@@ -4362,7 +4361,7 @@ def test_0090_on_postgres() -> None:
     """0090 adds `cli_sign_in_grants` with unique code hashes, and drops it again."""
     revision_0089 = "7c1e5a9d3f20"
     revision_0090 = "7c3e91a0b5d2"
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0089)
         engine = sqlalchemy.create_engine(url)
@@ -4401,7 +4400,7 @@ def test_0091_on_postgres() -> None:
         "SELECT is_nullable, character_maximum_length FROM information_schema.columns"
         " WHERE table_name = 'deploy_runs' AND column_name = 'commit_subject'"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0090)
         engine = sqlalchemy.create_engine(url)
@@ -4449,7 +4448,7 @@ def test_0092_on_postgres() -> None:
         "SELECT data_type FROM information_schema.columns"
         " WHERE table_name = 'history_waiting_fills' AND column_name = 'surrogate_keys'"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0091)
         engine = sqlalchemy.create_engine(url)
@@ -4477,7 +4476,7 @@ def test_0093_on_postgres() -> None:
         "SELECT table_name, is_nullable, data_type FROM information_schema.columns"
         " WHERE column_name = 'credential_scan_json' ORDER BY table_name"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0092)
         engine = sqlalchemy.create_engine(url)
@@ -4530,7 +4529,7 @@ def test_0094_on_postgres() -> None:
         "SELECT is_nullable, data_type FROM information_schema.columns"
         " WHERE table_name = 'workers' AND column_name = 'cache_packages_limit_bytes'"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0093)
         engine = sqlalchemy.create_engine(url)
@@ -4569,7 +4568,7 @@ def test_0095_on_postgres() -> None:
         " WHERE table_name = 'query_runs' AND column_name IN ('batch_rows', 'result_parts')"
         " ORDER BY column_name"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0094)
         engine = sqlalchemy.create_engine(url)
@@ -4602,7 +4601,7 @@ def test_0097_on_postgres() -> None:
         " AND column_name IN ('read_snapshots', 'restricted_tables')"
         " ORDER BY column_name"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0096)
         engine = sqlalchemy.create_engine(url)
@@ -4631,7 +4630,7 @@ def test_0098_on_postgres() -> None:
         " WHERE table_name = 'ml_model_versions' AND constraint_type <> 'CHECK'"
         " ORDER BY constraint_name"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0097)
         engine = sqlalchemy.create_engine(url)
@@ -4671,7 +4670,7 @@ def test_0099_on_postgres() -> None:
         " 'metrics_table_id', 'tracking_due')"
         " ORDER BY column_name"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0098)
         engine = sqlalchemy.create_engine(url)
@@ -4711,7 +4710,7 @@ def test_0100_on_postgres() -> None:
         "SELECT data_type, is_nullable FROM information_schema.columns"
         " WHERE table_name = 'deploy_runs' AND column_name = 'pointer_moves_json'"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0099)
         engine = sqlalchemy.create_engine(url)
@@ -4758,7 +4757,7 @@ def test_0101_on_postgres() -> None:
         " WHERE table_name = 'ml_model_pointers'"
         " AND column_name IN ('seq', 'replaced_by_principal') ORDER BY column_name"
     )
-    with _fresh_database() as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0100)
         engine = sqlalchemy.create_engine(url)

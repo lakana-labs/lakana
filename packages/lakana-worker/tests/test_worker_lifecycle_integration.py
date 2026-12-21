@@ -40,9 +40,9 @@ import pytest
 from pyiceberg.schema import Schema
 from pyiceberg.table import StaticTable
 from pyiceberg.types import LongType, NestedField, StringType
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import shared_seaweedfs
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
-from worker_test_helpers import SeaweedFsContainer
 
 from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef, Securable
 from lakana_core.bootstrap import ensure_bootstrap_principal
@@ -126,8 +126,8 @@ def _sample_parquet_bytes() -> bytes:
 def test_a_multi_hop_query_runs_and_produces_lineage() -> None:
     """Two real Iceberg tables, joined by a submitted query, with lineage computed."""
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres() as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)
@@ -217,8 +217,8 @@ def test_a_multi_hop_query_runs_and_produces_lineage() -> None:
 def test_an_unauthorized_table_reference_fails_the_run() -> None:
     """A principal with no READ_TABLE grant on a referenced table gets a failed run, not a leak."""
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres() as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)
@@ -315,8 +315,8 @@ def test_an_unauthorized_table_reference_fails_the_run() -> None:
 def test_a_raw_zone_query_reads_a_registered_external_table() -> None:
     """A table registered via create_external_table is queryable through the same pipeline."""
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres() as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)

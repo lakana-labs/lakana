@@ -8,9 +8,9 @@ import pytest
 from pyiceberg.schema import Schema
 from pyiceberg.table.update import AddSchemaUpdate, SetCurrentSchemaUpdate
 from pyiceberg.types import LongType, NestedField, StringType
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import shared_seaweedfs
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
-from worker_test_helpers import SeaweedFsContainer
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef, SecurableKind
 from lakana_core.bootstrap import ensure_bootstrap_admin_grant, ensure_bootstrap_principal
@@ -66,8 +66,8 @@ def _customers(
 def test_a_rename_and_an_added_column_then_a_filtered_and_masked_read() -> None:
     """Old and new files through presigned URLs, a filter, a mask and real grants."""
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres() as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)

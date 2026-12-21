@@ -11,10 +11,10 @@ import pytest
 from core_test_helpers import _prepared_catalog
 from pyiceberg.schema import Schema
 from pyiceberg.types import LongType, NestedField
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
 from lakana_core.catalog.service import CatalogService
@@ -41,7 +41,7 @@ def engine() -> Iterator[Engine]:
     Engine
         An engine on it.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres() as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)
         yield engine

@@ -7,11 +7,11 @@ from collections.abc import Iterator
 import pytest
 import sqlalchemy
 from access_test_helpers import access_world
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core import migrate
 from lakana_core.access.managed import ManagedScopeError, lock_access
@@ -44,7 +44,7 @@ def url() -> Iterator[str]:
     str
         Its URL.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url)
         yield url

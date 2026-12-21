@@ -19,8 +19,9 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import shared_seaweedfs
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
@@ -30,7 +31,6 @@ from lakana_server.app import create_app
 from lakana_server.settings import Settings
 from lakana_worker.poller import poll_once
 from tests.cli.conftest import ADMIN_TOKEN, make_cli_state, run_cli
-from tests.server_test_helpers import SeaweedFsContainer
 
 pytestmark = pytest.mark.integration
 
@@ -51,8 +51,8 @@ def test_cli_round_trip_against_postgres_and_seaweedfs(tmp_path: Path) -> None:
         CSV fixture appended to the table.
     """
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres() as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         bucket_client = seaweedfs.get_client()
         bucket_client.make_bucket("lakana")

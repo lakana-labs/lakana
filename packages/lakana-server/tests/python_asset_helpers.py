@@ -23,9 +23,10 @@ import pyarrow as pa
 import pytest
 import uvicorn
 from fastapi import FastAPI
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import shared_seaweedfs
 from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
-from testcontainers.community.postgres import PostgresContainer
 
 import lakana
 from lakana_core.config import DatabaseConfig, SecretsConfig
@@ -52,7 +53,6 @@ from lakana_core.models import (
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.settings import Settings
 from tests.integration_helpers import unique_name
-from tests.server_test_helpers import SeaweedFsContainer
 
 TOKEN = "lakana_pat_m5c2aintegration_m5c2aintegrationsecret"
 """The bootstrap admin's token in both modules."""
@@ -130,8 +130,8 @@ def running_services(tmp_path_factory: pytest.TempPathFactory) -> Generator[Serv
     """
     roots = tmp_path_factory.mktemp("repos")
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres() as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         seaweedfs.get_client().make_bucket("lakana")
         settings = Settings(

@@ -20,9 +20,9 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
 from lakana_core.bootstrap import ensure_bootstrap_principal
@@ -47,7 +47,7 @@ def engine() -> Iterator[sqlalchemy.Engine]:
     sqlalchemy.Engine
         An engine on the container.
     """
-    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+    with shared_postgres() as pg:
         built = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(built)
         yield built
@@ -89,7 +89,10 @@ def _wait_until_blocked(engine: sqlalchemy.Engine, timeout: float = 30.0) -> Non
     with engine.connect() as connection:
         while time.monotonic() < deadline:
             waiting = connection.execute(
-                text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'")
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE wait_event_type = 'Lock' AND datname = current_database()"
+                )
             ).scalar_one()
             if waiting:
                 return

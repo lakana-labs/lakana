@@ -7,13 +7,11 @@ from datetime import date
 
 import pytest
 
-from lakana_core import deprecation
 from lakana_core.deprecation import (
     DeprecatedKey,
     RenamedSetting,
     SettingConflictError,
     deprecated_key_warnings,
-    deprecated_settings_in,
     log_renamed_settings,
     read_renamed_settings,
 )
@@ -68,8 +66,6 @@ def _checkout(
         translations=translations,
         glossary=glossary,
     )
-
-
 
 
 def _warning(where: str, key: str, instead: str) -> str:

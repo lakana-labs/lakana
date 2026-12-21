@@ -22,9 +22,10 @@ import pytest
 from fastapi.testclient import TestClient
 from pyiceberg.catalog.rest import RestCatalog
 from pyiceberg.exceptions import NoSuchTableError
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import shared_seaweedfs
 from sqlalchemy import Connection, Engine, bindparam, func, select, text, update
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 import lakana
 from lakana._models import Run as SdkRun
@@ -106,7 +107,6 @@ from tests.integration_helpers import unique_name as _name
 from tests.integration_helpers import wait_for_lock_waiter as _wait_for_lock_waiter
 from tests.integration_helpers import write_check as _write_check
 from tests.python_asset_helpers import long_sql, serving
-from tests.server_test_helpers import SeaweedFsContainer
 
 pytestmark = pytest.mark.integration
 
@@ -150,8 +150,8 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Stack]:
     """
     roots = tmp_path_factory.mktemp("repos")
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres() as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         seaweedfs.get_client().make_bucket("lakana")
         settings = Settings(
