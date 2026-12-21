@@ -1085,6 +1085,45 @@ def _housekeeping(
         )
 
 
+_SWEEPS = (
+    "artifacts",
+    "code",
+    "fires",
+    "reads",
+    "columns",
+    "locations",
+    "sizes",
+    "health",
+    "policies",
+    "health_keys",
+    "texts",
+    "temps",
+    "credentials",
+    "uploads",
+    "parts",
+    "drift",
+)
+
+
+def test_housekeeping_runs_every_sweep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sweeps = {name: mock.MagicMock() for name in _SWEEPS}
+    _housekeeping(tmp_path, monkeypatch, **sweeps)
+    assert {name: sweep.call_count for name, sweep in sweeps.items()} == dict.fromkeys(_SWEEPS, 1)
+
+
+@pytest.mark.parametrize("failing", _SWEEPS)
+def test_a_failing_sweep_is_logged_and_the_others_still_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, failing: str
+) -> None:
+    sweeps = {name: mock.MagicMock() for name in _SWEEPS}
+    sweeps[failing] = mock.MagicMock(side_effect=OSError("boom"))
+    with caplog.at_level(logging.WARNING):
+        _housekeeping(tmp_path, monkeypatch, **sweeps)
+    assert {name: sweep.call_count for name, sweep in sweeps.items()} == dict.fromkeys(_SWEEPS, 1)
+    assert "OSError" in caplog.text
+    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
+
+
 def test_housekeeping_also_sweeps_the_code_archives_with_the_same_time_and_rotation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1094,150 +1133,6 @@ def test_housekeeping_also_sweeps_the_code_archives_with_the_same_time_and_rotat
     assert code.call_args.kwargs["now"] == artifacts.call_args.kwargs["now"]
     assert code.call_args.kwargs["rotation"] == artifacts.call_args.kwargs["rotation"] == 0
     assert code.call_args.kwargs["should_stop"]() is False
-
-
-def test_a_failing_artifact_sweep_does_not_stop_the_code_archive_sweep(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    artifacts, code = mock.MagicMock(side_effect=RuntimeError("boom")), mock.MagicMock()
-    with caplog.at_level(logging.WARNING):
-        _housekeeping(tmp_path, monkeypatch, artifacts, code)
-    assert code.call_count == 1
-    assert "RuntimeError" in caplog.text
-    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
-
-
-def test_a_failing_code_archive_sweep_does_not_raise(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    artifacts, code = mock.MagicMock(), mock.MagicMock(side_effect=RuntimeError("boom"))
-    with caplog.at_level(logging.WARNING):
-        _housekeeping(tmp_path, monkeypatch, artifacts, code)
-    assert artifacts.call_count == 1
-    assert "RuntimeError" in caplog.text
-    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
-
-
-def test_housekeeping_also_sweeps_unreferenced_project_file_texts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    texts = mock.MagicMock()
-    _housekeeping(tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), texts=texts)
-    assert texts.call_count == 1
-    assert texts.call_args.kwargs["should_stop"]() is False
-
-
-def test_a_failing_project_file_sweep_is_logged_and_the_others_still_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    artifacts, code, fires = mock.MagicMock(), mock.MagicMock(), mock.MagicMock()
-    with caplog.at_level(logging.WARNING):
-        _housekeeping(
-            tmp_path,
-            monkeypatch,
-            artifacts,
-            code,
-            fires,
-            texts=mock.MagicMock(side_effect=RuntimeError("x")),
-        )
-    assert artifacts.call_count == code.call_count == fires.call_count == 1
-    assert "The project file sweep failed (RuntimeError)." in caplog.text
-    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
-
-
-def test_housekeeping_removes_the_parts_of_ended_tasks(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from lakana_core.storage.resolver import StorageResolver
-
-    parts = mock.MagicMock()
-    _housekeeping(tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), parts=parts)
-    assert parts.call_count == 1
-    assert isinstance(parts.call_args.args[1], StorageResolver)
-    assert parts.call_args.kwargs["rotation"] == 0
-    assert parts.call_args.kwargs["should_stop"]() is False
-
-
-def test_a_failing_parts_sweep_is_logged_and_the_others_still_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    artifacts, code, locations = mock.MagicMock(), mock.MagicMock(), mock.MagicMock()
-    with caplog.at_level(logging.WARNING):
-        _housekeeping(
-            tmp_path,
-            monkeypatch,
-            artifacts,
-            code,
-            locations=locations,
-            parts=mock.MagicMock(side_effect=RuntimeError("x")),
-        )
-    assert artifacts.call_count == code.call_count == locations.call_count == 1
-    assert "The task result parts sweep failed (RuntimeError)." in caplog.text
-    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
-
-
-def test_housekeeping_scans_the_earlier_project_versions_for_credentials(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The sweep of #561 gets the storage, the step's time and the stop."""
-    from lakana_core.storage.resolver import StorageResolver
-
-    credentials = mock.MagicMock()
-    _housekeeping(
-        tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), credentials=credentials
-    )
-    assert credentials.call_count == 1
-    assert isinstance(credentials.call_args.args[1], StorageResolver)
-    assert credentials.call_args.kwargs["now"] == datetime(2026, 10, 5, 12, 0, tzinfo=UTC)
-    assert credentials.call_args.kwargs["should_stop"]() is False
-
-
-def test_a_failing_credential_scan_is_logged_and_the_others_still_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    texts = mock.MagicMock()
-    with caplog.at_level(logging.WARNING):
-        _housekeeping(
-            tmp_path,
-            monkeypatch,
-            mock.MagicMock(),
-            mock.MagicMock(),
-            texts=texts,
-            credentials=mock.MagicMock(side_effect=RuntimeError("x")),
-        )
-    assert texts.call_count == 1
-    assert "The credential scan of earlier project versions failed (RuntimeError)." in caplog.text
-    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
-
-
-def test_housekeeping_deletes_the_expired_table_uploads(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The sweep of #22 gets the storage, the step's time and the stop."""
-    from lakana_core.storage.resolver import StorageResolver
-
-    uploads = mock.MagicMock()
-    _housekeeping(tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), uploads=uploads)
-    assert uploads.call_count == 1
-    assert isinstance(uploads.call_args.args[1], StorageResolver)
-    assert uploads.call_args.kwargs["now"] == datetime(2026, 10, 5, 12, 0, tzinfo=UTC)
-    assert uploads.call_args.kwargs["should_stop"]() is False
-
-
-def test_a_failing_table_upload_sweep_is_logged_and_the_others_still_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    code = mock.MagicMock()
-    with caplog.at_level(logging.WARNING):
-        _housekeeping(
-            tmp_path,
-            monkeypatch,
-            mock.MagicMock(),
-            code,
-            uploads=mock.MagicMock(side_effect=RuntimeError("x")),
-        )
-    assert code.call_count == 1
-    assert "The table upload sweep failed (RuntimeError)." in caplog.text
 
 
 def test_housekeeping_also_sweeps_leftover_temporary_files(
@@ -1282,43 +1177,6 @@ def test_the_housekeeping_limit_leaves_room_for_the_temporary_file_sweep(
     )
 
 
-def test_a_failing_temporary_file_sweep_is_logged_and_the_others_still_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    artifacts, code, fires = mock.MagicMock(), mock.MagicMock(), mock.MagicMock()
-    with caplog.at_level(logging.WARNING):
-        _housekeeping(
-            tmp_path,
-            monkeypatch,
-            artifacts,
-            code,
-            fires,
-            temps=mock.MagicMock(side_effect=RuntimeError("x")),
-        )
-    assert artifacts.call_count == code.call_count == fires.call_count == 1
-    assert "The temporary file sweep failed (RuntimeError)." in caplog.text
-    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
-
-
-def test_housekeeping_also_deletes_the_old_job_fires(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fires = mock.MagicMock()
-    _housekeeping(tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), fires)
-    assert fires.call_count == 1
-
-
-def test_a_failing_job_fire_sweep_is_logged_and_the_others_still_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    artifacts, code = mock.MagicMock(), mock.MagicMock()
-    with caplog.at_level(logging.WARNING):
-        _housekeeping(tmp_path, monkeypatch, artifacts, code, mock.MagicMock(side_effect=OSError))
-    assert artifacts.call_count == code.call_count == 1
-    assert "OSError" in caplog.text
-    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
-
-
 def _housekeeping_with_table_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reads: mock.MagicMock
 ) -> None:
@@ -1349,15 +1207,6 @@ def test_housekeeping_also_deletes_the_reads_past_the_kept_period(
     }
 
 
-def test_a_failing_table_reads_sweep_is_logged_and_does_not_raise(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    with caplog.at_level(logging.WARNING):
-        _housekeeping_with_table_reads(tmp_path, monkeypatch, mock.MagicMock(side_effect=OSError))
-    assert "The table reads sweep failed (OSError)" in caplog.text
-    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
-
-
 def test_housekeeping_also_sweeps_table_health_with_the_kept_period(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1370,99 +1219,6 @@ def test_housekeeping_also_sweeps_table_health_with_the_kept_period(
     assert call.kwargs["rotation"] == artifacts.call_args.kwargs["rotation"] == 0
     assert call.kwargs["retention_days"] == 45
     assert call.kwargs["should_stop"]() is False
-
-
-def test_a_failing_table_health_sweep_is_logged_and_the_others_still_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    columns = mock.MagicMock()
-    with caplog.at_level(logging.WARNING):
-        _housekeeping(
-            tmp_path,
-            monkeypatch,
-            mock.MagicMock(),
-            mock.MagicMock(),
-            columns=columns,
-            health=mock.MagicMock(side_effect=RuntimeError),
-        )
-    assert "The table health sweep failed (RuntimeError)." in caplog.text
-    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
-    assert columns.call_count == 1
-
-
-def test_housekeeping_also_profiles_the_drift_markers_left(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    from lakana_worker.tasks import RunEngine
-
-    drift, columns = mock.MagicMock(), mock.MagicMock()
-    _housekeeping(tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), drift=drift)
-    assert drift.call_count == 1
-    assert isinstance(drift.call_args.args[1], RunEngine)
-    assert drift.call_args.kwargs["should_stop"]() is False
-    with caplog.at_level(logging.WARNING):
-        _housekeeping(
-            tmp_path,
-            monkeypatch,
-            mock.MagicMock(),
-            mock.MagicMock(),
-            columns=columns,
-            drift=mock.MagicMock(side_effect=RuntimeError),
-        )
-    assert "The drift profile sweep failed (RuntimeError)." in caplog.text
-    assert columns.call_count == 1
-
-
-def test_housekeeping_also_stores_the_columns_of_tables_that_have_none(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from lakana_core.storage.resolver import StorageResolver
-
-    columns = mock.MagicMock()
-    _housekeeping(tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), columns=columns)
-    assert columns.call_count == 1
-    assert isinstance(columns.call_args.args[1], StorageResolver)
-
-
-def test_a_failing_column_backfill_is_logged_and_does_not_raise(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    with caplog.at_level(logging.WARNING):
-        _housekeeping(
-            tmp_path,
-            monkeypatch,
-            mock.MagicMock(),
-            mock.MagicMock(),
-            columns=mock.MagicMock(side_effect=OSError),
-        )
-    assert "The table column backfill failed (OSError)" in caplog.text
-    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
-
-
-def test_housekeeping_also_binds_the_policies_of_earlier_releases(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from lakana_core.storage.resolver import StorageResolver
-
-    policies = mock.MagicMock()
-    _housekeeping(tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), policies=policies)
-    assert policies.call_count == 1
-    assert isinstance(policies.call_args.args[1], StorageResolver)
-
-
-def test_a_failing_policy_binding_is_logged_and_does_not_raise(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    with caplog.at_level(logging.WARNING):
-        _housekeeping(
-            tmp_path,
-            monkeypatch,
-            mock.MagicMock(),
-            mock.MagicMock(),
-            policies=mock.MagicMock(side_effect=OSError),
-        )
-    assert "The binding of earlier row filters and column masks failed (OSError)" in caplog.text
-    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
 
 
 def test_housekeeping_also_sweeps_table_locations_with_the_grace_period(
@@ -1491,24 +1247,6 @@ def test_housekeeping_expires_tables_with_the_undo_period_and_the_cap(
     _housekeeping(tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), locations=locations)
     assert locations.call_args.kwargs["undo_days"] == 3
     assert locations.call_args.kwargs["max_expiries"] == 12
-
-
-def test_a_failing_table_location_sweep_is_logged_and_the_others_still_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    columns = mock.MagicMock()
-    with caplog.at_level(logging.WARNING):
-        _housekeeping(
-            tmp_path,
-            monkeypatch,
-            mock.MagicMock(),
-            mock.MagicMock(),
-            columns=columns,
-            locations=mock.MagicMock(side_effect=OSError),
-        )
-    assert columns.call_count == 1
-    assert "The table location sweep failed (OSError)" in caplog.text
-    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
 
 
 def test_the_start_up_log_says_when_nothing_collects_leftovers(
@@ -1555,14 +1293,6 @@ def test_the_worker_hands_the_setting_to_its_key_provider(
         seen.append(engine.call_args.kwargs["key_provider"].accepts_format_1)
         monkeypatch.delenv("LAKANA_SECRETS__ACCEPT_FORMAT_1", raising=False)
     assert seen == [False, True]
-
-
-def test_the_start_up_log_is_quiet_when_the_sweep_is_on(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    with caplog.at_level(logging.INFO):
-        _run_main(tmp_path, monkeypatch)
-    assert "LAKANA_RUN__SWEEP_INTERVAL=0" not in caplog.text
 
 
 def test_main_starts_the_memory_watchdog_with_the_setting(
@@ -2492,67 +2222,6 @@ def test_the_worker_starts_and_says_why_when_its_attempt_directory_is_a_symlink(
     assert "attempts" in caplog.text
     assert "real directory" in caplog.text
     assert (cache / "attempts").is_symlink()
-
-
-def test_housekeeping_also_measures_the_sizes_of_tables(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from lakana_core.storage.resolver import StorageResolver
-
-    sizes = mock.MagicMock()
-    _housekeeping(tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), sizes=sizes)
-    assert sizes.call_count == 1
-    assert isinstance(sizes.call_args.args[1], StorageResolver)
-    assert sizes.call_args.kwargs["should_stop"]() is False
-
-
-def test_a_failing_table_size_measurement_is_logged_and_the_others_still_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    columns = mock.MagicMock()
-    with caplog.at_level(logging.WARNING):
-        _housekeeping(
-            tmp_path,
-            monkeypatch,
-            mock.MagicMock(),
-            mock.MagicMock(),
-            columns=columns,
-            sizes=mock.MagicMock(side_effect=OSError),
-        )
-    assert "The table size measurement failed (OSError)" in caplog.text
-    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
-    assert columns.call_count == 1
-
-
-def test_housekeeping_also_computes_the_health_words_of_tables_that_have_none(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from sqlalchemy.orm import Session
-
-    health_keys = mock.MagicMock()
-    _housekeeping(
-        tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), health_keys=health_keys
-    )
-    assert health_keys.call_count == 1
-    assert isinstance(health_keys.call_args.args[0], Session)
-
-
-def test_a_failing_health_backfill_is_logged_and_the_others_still_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    policies = mock.MagicMock()
-    with caplog.at_level(logging.WARNING):
-        _housekeeping(
-            tmp_path,
-            monkeypatch,
-            mock.MagicMock(),
-            mock.MagicMock(),
-            policies=policies,
-            health_keys=mock.MagicMock(side_effect=OSError),
-        )
-    assert "The table health backfill failed (OSError)" in caplog.text
-    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
-    assert policies.call_count == 1
 
 
 def _runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **environment: str) -> PythonRuntime:

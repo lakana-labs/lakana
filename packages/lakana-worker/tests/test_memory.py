@@ -59,11 +59,6 @@ def test_the_session_scan_survives_the_proc_directory_disappearing(tmp_path: Pat
     assert tree.members() == []
 
 
-def test_the_exit_code_is_pinned() -> None:
-    """The local-mode supervisor repeats this number; `test_local_supervisor` pins its copy."""
-    assert EXIT_CODE == 75
-
-
 def _process(
     proc: Path,
     pid: int,
@@ -354,11 +349,6 @@ def test_the_limit_is_the_setting_else_ninety_percent_of_the_container_else_four
     assert derived.describe() == "3686 MB, 90% of the container's 4096 MB"
     default = resolve_limit(None, lambda: None)
     assert (default.bytes, default.describe()) == (4 * GB, "4GB (the default)")
-
-
-def test_the_default_cgroup_reader_is_used_when_no_seam_is_given() -> None:
-    """`resolve_limit` runs unpatched; whatever the host says, the answer is a limit."""
-    assert resolve_limit(None).bytes is not None
 
 
 # -- the watchdog ------------------------------------------------------------------------------

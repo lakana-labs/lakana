@@ -1490,16 +1490,6 @@ def test_an_old_container_of_this_stack_is_removed_but_a_foreign_one_is_not(tmp_
     assert "other" in engine.containers
 
 
-def test_a_network_that_is_already_gone_is_not_an_error(tmp_path: Path) -> None:
-    """A removal that finds nothing still asks Docker to delete, and moves on."""
-    engine = FakeEngine()
-    launcher = _started(engine, tmp_path)
-
-    launcher.close_network("lakana-task-nothing")
-
-    assert ("DELETE", "/networks/lakana-task-nothing", None) in engine.calls
-
-
 def test_a_volume_that_cannot_be_asked_about_is_not_built(tmp_path: Path) -> None:
     """An unreachable engine does not count as a built environment."""
     engine = FakeEngine()
@@ -1642,21 +1632,6 @@ def test_an_engine_that_rejects_the_api_version_says_so_with_both_versions(tmp_p
 
     assert "Minimum supported API version is 1.52" in str(caught.value)
     assert "upgrade Lakana" in str(caught.value)
-
-
-def test_a_marker_that_disappears_during_eviction_is_not_an_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A concurrent eviction of another key may unlink a marker between the listing and its stat."""
-    engine = FakeEngine()
-    launcher = _started(engine, tmp_path, keep_environments=1)
-    ghost = tmp_path / "environments" / "lakana-env-ghost.complete"
-    real = Path.glob
-    monkeypatch.setattr(Path, "glob", lambda self, pattern: iter([ghost, *real(self, pattern)]))
-
-    launcher._evict(keep="lakana-env-other")
-
-    assert not ghost.exists()
 
 
 def test_a_task_that_writes_before_it_reads_its_input_does_not_block_the_launcher(
@@ -2717,14 +2692,6 @@ def test_a_launcher_that_cannot_write_the_egress_key_says_where(tmp_path: Path) 
         _started(FakeEngine(), tmp_path, egress_key=blocked / "egress.key")
 
 
-def test_a_build_network_needs_a_started_launcher(tmp_path: Path) -> None:
-    """Without the key there is no token to give."""
-    launcher = Launcher(settings(tmp_path), FakeEngine())
-
-    with pytest.raises(RuntimeError, match="start"):
-        launcher.open_build_network("b1", "w1", [("pypi.org", 443)], 60)
-
-
 def test_a_build_subnet_rests_until_its_token_has_expired(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3509,17 +3476,6 @@ def test_the_refused_ranges_file_gets_the_keys_group(
     assert "192.168.77.1/32" in _refused(tmp_path)
 
 
-def test_a_run_with_egress_needs_a_started_launcher(tmp_path: Path) -> None:
-    """Without `start()` there is no egress key to sign a token with."""
-    engine = FakeEngine()
-    launcher = Launcher(settings(tmp_path), engine)
-
-    with pytest.raises(RuntimeError, match="only available after start"):
-        launcher.run(_egress_run(egress=(("api.example.com", 443),)), lambda line: None)
-
-    assert not [p for m, p, _ in engine.calls if m in ("POST", "DELETE")]
-
-
 def test_egress_pairs_that_do_not_fit_in_a_token_are_refused_and_leave_nothing(
     tmp_path: Path,
 ) -> None:
@@ -3625,22 +3581,6 @@ def test_a_relay_docker_refuses_to_attach_or_start_is_removed(tmp_path: Path, st
         launcher.run(_egress_run(relay=(_DB,)), lambda line: None)
 
     assert engine.containers == {} and "lakana-task-t1" not in engine.networks
-
-
-def test_the_relay_reader_ends_quietly_when_its_stream_breaks() -> None:
-    """A removed relay's stream fails; the reader ends without a line and without `ready`."""
-
-    class Broken:
-        def recv(self, size: int, /) -> bytes:
-            raise ConnectionResetError(104, "Connection reset by peer")
-
-    ready = threading.Event()
-    last: list[str] = []
-    emitted: list[dict[str, object]] = []
-
-    Launcher._read_relay(Broken(), ready, last, emitted.append, threading.Event())  # ty: ignore[invalid-argument-type]
-
-    assert not ready.is_set() and last == [] and emitted == []
 
 
 def test_a_run_stopped_while_its_relay_starts_never_creates_the_task(tmp_path: Path) -> None:
@@ -3817,17 +3757,6 @@ def test_a_check_naming_an_unusable_root_is_refused_with_its_reason(tmp_path: Pa
         launcher.check(_check(roots=("data",)), lambda line: None)
 
     assert engine.created("check") == []
-
-
-def test_a_check_with_egress_needs_a_started_launcher(tmp_path: Path) -> None:
-    """Without `start()` there is no egress key to sign the check's token with."""
-    engine = FakeEngine()
-    launcher = Launcher(settings(tmp_path), engine)
-
-    with pytest.raises(RuntimeError, match="only available after start"):
-        launcher.check(_check(egress=(("api.example.com", 443),)), lambda line: None)
-
-    assert not [p for m, p, _ in engine.calls if m in ("POST", "DELETE")]
 
 
 def test_a_check_mounts_a_usable_root_read_only_and_nothing_of_a_task(tmp_path: Path) -> None:

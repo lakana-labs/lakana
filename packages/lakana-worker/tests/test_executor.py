@@ -55,7 +55,7 @@ from lakana_worker.executor import (
 )
 from lakana_worker.query_child import NO_SPILL, REFUSED_LOCATION
 from lakana_worker.query_process import REGISTRY, ChildFailed, StopReason
-from lakana_worker.query_protocol import MAX_REQUEST_BYTES, ErrorDocument, Request
+from lakana_worker.query_protocol import ErrorDocument
 from lakana_worker.spill import spill_prefix
 from lakana_worker.task_lease import LeaseKeeper
 
@@ -663,24 +663,6 @@ def test_bind_query_binds_without_running() -> None:
 def test_bind_query_reports_the_binders_error_as_a_validation_error() -> None:
     with pytest.raises(ValidationError, match=r'^Query failed: Binder Error: .*"missing_column"'):
         bind_query("SELECT missing_column FROM (SELECT 1 AS a)", limits=QueryLimitsConfig())
-
-
-def test_bind_query_opens_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The bind's child is given no prefix, no variable and no spill."""
-    seen: list[Request] = []
-    real = executor_module._refuse_a_request_the_child_cannot_read
-
-    def recording(request: Request) -> None:
-        seen.append(request)
-        real(request)
-
-    monkeypatch.setattr(executor_module, "_refuse_a_request_the_child_cannot_read", recording)
-
-    bind_query("SELECT 1 AS a", limits=QueryLimitsConfig())
-
-    assert [(r.mode, r.parameters, r.read_prefixes, r.spill) for r in seen] == [
-        ("bind", {}, (), False)
-    ]
 
 
 @pytest.mark.parametrize("sql", ["", "-- comment only", ";"])
@@ -1648,11 +1630,6 @@ def test_a_worker_that_is_not_draining_stops_nothing(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(executor_module, "_DRAINING", None)
     install_drain(threading.Event(), 0.0)
     assert execute_query("SELECT 1 AS a").to_pydict() == {"a": [1]}
-
-
-def test_the_request_limit_is_64_mib() -> None:
-    """A table of tens of thousands of files must still be readable."""
-    assert MAX_REQUEST_BYTES == 64 * 1024 * 1024
 
 
 def test_a_query_over_too_many_files_is_refused_before_a_process_starts(

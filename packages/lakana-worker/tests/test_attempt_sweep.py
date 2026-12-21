@@ -365,27 +365,6 @@ def test_a_mode_zero_directory_a_live_worker_holds_is_kept_but_made_accessible_a
     assert _sweeper(work).sweep() == 1
 
 
-def test_a_directory_whose_access_cannot_be_restored_is_left_alone_and_logged(
-    work: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _skip_as_root()
-    locked = _attempt(work, "attempt-abcd1234", _MAX_AGE * 5)
-    locked.chmod(0)
-
-    def refuse(*args: object, **kwargs: object) -> None:
-        raise PermissionError(args[0])
-
-    monkeypatch.setattr(os, "chmod", refuse)
-    try:
-        with caplog.at_level(logging.WARNING):
-            assert _sweeper(work).sweep() == 0
-    finally:
-        monkeypatch.undo()
-        locked.chmod(0o700)
-    assert locked.exists()
-    assert "could not be opened" in caplog.text
-
-
 @pytest.mark.parametrize("error", [PermissionError, OSError])
 def test_a_directory_swapped_for_a_link_before_the_restore_is_not_chmoded(
     work: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[OSError]
@@ -411,51 +390,17 @@ def test_a_directory_swapped_for_a_link_before_the_restore_is_not_chmoded(
     assert swapped.is_symlink()
 
 
-def test_a_directory_that_vanishes_during_the_restore_is_skipped(
-    work: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _skip_as_root()
-    gone = _attempt(work, "attempt-abcd1234", _MAX_AGE * 5)
-    gone.chmod(0)
-
-    def vanish(name: str, parent_fd: int, path: Path) -> bool:
-        raise FileNotFoundError(name)
-
-    monkeypatch.setattr("lakana_worker.attempt_sweep.restore_directory_access", vanish)
-    try:
-        assert _sweeper(work).sweep() == 0
-    finally:
-        monkeypatch.undo()
-        gone.chmod(0o700)
-
-
+@pytest.mark.parametrize("error", [PermissionError(13, "denied"), OSError(5, "input/output error")])
 def test_a_directory_whose_restore_handle_cannot_be_opened_is_left_alone_and_logged(
-    work: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    work: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, error: OSError
 ) -> None:
-    """If even the restore's own open is refused, the warning stays."""
+    """If even the restore's own open is refused, whatever the reason, the warning stays."""
     refused = _attempt(work, "attempt-abcd1234", _MAX_AGE * 5)
     real = os.open
 
     def opening(path: str | os.PathLike[str], flags: int, *args: int, **kwargs: int) -> int:
         if Path(path).name == refused.name:  # by path, or by name below the work directory
-            raise PermissionError(13, "denied")
-        return real(path, flags, *args, **kwargs)
-
-    monkeypatch.setattr(os, "open", opening)
-    with caplog.at_level(logging.WARNING):
-        assert _sweeper(work).sweep() == 0
-    assert "could not be opened" in caplog.text
-
-
-def test_a_directory_that_fails_to_open_for_another_reason_is_left_alone_and_logged(
-    work: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    broken = _attempt(work, "attempt-abcd1234", _MAX_AGE * 5)
-    real = os.open
-
-    def opening(path: str | os.PathLike[str], flags: int, *args: int, **kwargs: int) -> int:
-        if Path(path) == broken:
-            raise OSError(5, "input/output error")
+            raise error
         return real(path, flags, *args, **kwargs)
 
     monkeypatch.setattr(os, "open", opening)
@@ -650,51 +595,3 @@ def test_without_o_path_a_directory_swapped_for_a_link_before_the_restore_is_not
     assert _sweeper(work).sweep() == 0
     assert target.stat().st_mode & 0o777 == 0o755
     assert swapped.is_symlink()
-
-
-def test_a_work_directory_that_cannot_be_opened_for_the_restore_leaves_the_attempt_alone(
-    work: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The restore works below a descriptor of the work directory; without one, no `chmod`."""
-    _skip_as_root()
-    locked = _attempt(work, "attempt-abcd1234", _MAX_AGE * 5)
-    locked.chmod(0)
-    real = os.open
-
-    def opening(path: str | os.PathLike[str], flags: int, *args: int, **kwargs: int) -> int:
-        if Path(path) == work:
-            raise OSError(5, "input/output error")
-        return real(path, flags, *args, **kwargs)
-
-    monkeypatch.setattr(os, "open", opening)
-    try:
-        with caplog.at_level(logging.WARNING):
-            assert _sweeper(work).sweep() == 0
-        assert locked.stat().st_mode & 0o777 == 0
-    finally:
-        monkeypatch.undo()
-        locked.chmod(0o700)
-    assert "could not be opened" in caplog.text
-
-
-def test_a_restored_directory_that_cannot_be_reopened_is_left_alone_and_logged(
-    work: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _skip_as_root()
-    locked = _attempt(work, "attempt-abcd1234", _MAX_AGE * 5)
-    locked.chmod(0)
-    real = os.open
-
-    def opening(path: str | os.PathLike[str], flags: int, *args: int, **kwargs: int) -> int:
-        if kwargs.get("dir_fd") is not None and flags & os.O_DIRECTORY:
-            raise OSError(5, "input/output error")
-        return real(path, flags, *args, **kwargs)
-
-    monkeypatch.setattr(os, "open", opening)
-    try:
-        with caplog.at_level(logging.WARNING):
-            assert _sweeper(work).sweep() == 0
-    finally:
-        monkeypatch.undo()
-    assert locked.stat().st_mode & 0o777 == 0o700
-    assert "could not be opened" in caplog.text

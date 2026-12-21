@@ -1202,9 +1202,10 @@ def test_local_upload_pack_hooks_in_the_source_config_never_run(
     assert not canary.exists()
 
 
-def test_describe_limit_uses_mebibytes_when_whole() -> None:
-    """The default 200 MiB limit reads as such; odd limits read in bytes."""
+def test_describe_limit_uses_the_whole_unit() -> None:
+    """The default 200 MiB and 1 GiB limits read as such; odd limits read in bytes."""
     assert _describe_limit(200 * 1024 * 1024) == "200 MiB"
+    assert _describe_limit(3 * 1024**3) == "3 GiB"
     assert _describe_limit(10_000) == "10000 bytes"
 
 
@@ -2006,12 +2007,6 @@ def test_tree_size_counts_files_and_tolerates_vanishing_ones(
 
     monkeypatch.setattr(module.os, "lstat", vanishing)
     assert module._tree_size(tmp_path) == 10 + len(str(tmp_path / "b"))
-
-
-def test_describe_limit_uses_gibibytes_when_whole() -> None:
-    """The default 1 GiB fetch limit reads as such."""
-    assert _describe_limit(1024**3) == "1 GiB"
-    assert _describe_limit(3 * 1024**3) == "3 GiB"
 
 
 def test_stdout_is_measured_in_bytes_not_characters(tmp_path: Path) -> None:

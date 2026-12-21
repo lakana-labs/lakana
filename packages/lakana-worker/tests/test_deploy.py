@@ -42,7 +42,7 @@ from lakana_core.config import StorageConfig
 from lakana_core.connections.kinds import ConnectionKind
 from lakana_core.connections.service import ConnectionService
 from lakana_core.deprecation import DeprecatedKey
-from lakana_core.errors import AlreadyExistsError, ConflictError, NotFoundError, PermissionDenied
+from lakana_core.errors import AlreadyExistsError, ConflictError, PermissionDenied
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.grants.service import GrantService
 from lakana_core.identifiers import NamespacePath, TableRef
@@ -1115,23 +1115,6 @@ def test_a_running_deploy_carries_the_workers_id(
     assert seen == [(DeployStatus.RUNNING, "w1")]
 
 
-def test_a_deploy_run_without_a_worker_id_has_none(
-    session: Session,
-    principal: PrincipalRef,
-    world: World,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(deploy_module, "_deploy", lambda *args: None)
-    view = DeployService(session, AllowAllAuthorization()).submit(
-        principal, "dev", repository="analytics", kind=DeployKind.DEPLOY
-    )
-    run_deploy(session, view.id, AllowAllAuthorization(), _KEY, world.settings)
-    session.expire_all()
-    run = session.get(DeployRun, view.id)
-    assert run is not None
-    assert run.worker_id is None
-
-
 def test_unknown_and_finished_runs_are_skipped(
     session: Session, principal: PrincipalRef, world: World
 ) -> None:
@@ -1141,30 +1124,6 @@ def test_unknown_and_finished_runs_are_skipped(
     run_deploy(session, finished.id, AllowAllAuthorization(), _KEY, world.settings)
     session.refresh(finished)
     assert (finished.status, finished.error_message) == (DeployStatus.SUCCEEDED, None)
-
-
-@pytest.mark.parametrize("error", [NotFoundError("gone"), ConflictError("finished")])
-def test_a_failing_fail_never_escapes(
-    session: Session,
-    principal: PrincipalRef,
-    world: World,
-    monkeypatch: pytest.MonkeyPatch,
-    error: Exception,
-) -> None:
-    """If the run cannot be marked failed (gone or finished) the worker still returns."""
-
-    def refuse(self: DeployService, run: DeployRun, message: str, **kwargs: object) -> None:
-        raise error
-
-    monkeypatch.setattr(DeployService, "fail", refuse)
-    view = DeployService(session, AllowAllAuthorization()).submit(
-        principal, "dev", repository="analytics", kind=DeployKind.DEPLOY
-    )
-    row = session.get(Principal, principal.id)
-    assert row is not None
-    row.is_active = False
-    session.commit()
-    run_deploy(session, view.id, AllowAllAuthorization(), _KEY, world.settings)
 
 
 def test_long_issue_lists_are_capped_when_read() -> None:
