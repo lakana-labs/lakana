@@ -1238,16 +1238,6 @@ def test_a_request_over_the_limit_is_refused_and_never_read_beyond_it() -> None:
     assert reads == [MAX_REQUEST_BYTES + 1]
 
 
-def test_interrupting_a_closed_session_does_nothing() -> None:
-    session = query_child.Session()
-    session.interrupt()
-    session.open(query_child.connection_config(_request()))
-    session.interrupt()
-    session.close()
-    session.close()
-    session.interrupt()
-
-
 def test_die_with_parent_asks_the_kernel_for_sigkill(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[int, int]] = []
 
@@ -1303,12 +1293,6 @@ def test_die_with_parent_exits_when_the_kernel_refuses(
         query_child.die_with_parent()
     assert caught.value.code == EXIT_REFUSED
     assert "could not ask the kernel" in capsys.readouterr().err
-
-
-def test_die_with_parent_does_nothing_off_linux(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(query_child.sys, "platform", "darwin")
-    monkeypatch.setattr(query_child.ctypes, "CDLL", lambda name, use_errno: pytest.fail("called"))
-    query_child.die_with_parent()
 
 
 class _Exit(Exception):

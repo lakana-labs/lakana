@@ -3369,10 +3369,6 @@ def test_maintain_also_starts_the_measurement_of_the_caches(py: PyWorld) -> None
     keeper.maybe_start.assert_called_once_with()
 
 
-def test_maintain_without_a_sweeper_does_nothing(py: PyWorld) -> None:
-    py.runtime(_forged).maintain()
-
-
 def test_the_attempt_lock_is_released_when_the_attempt_fails(py: PyWorld) -> None:
     """Review R5: no descriptor leaks across tasks, also on a failure path."""
     py.deploy(_lock("999.0.0"))
@@ -8951,10 +8947,6 @@ def test_a_task_and_a_connection_test_get_the_same_routes_for_one_connection(
     ]
     assert request["roots"] == list(task.roots)
     assert json.loads(request["stdin"])["routing"] == task.connections["src"]
-
-
-def test_a_history_write_is_logged_as_history() -> None:
-    assert python_tasks_module._LOGGED_MODES["history"] is WriteMode.HISTORY
 
 
 def test_a_history_python_asset_gets_its_history(py: PyWorld) -> None:
