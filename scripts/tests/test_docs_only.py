@@ -199,7 +199,7 @@ def test_the_test_job_always_reports_and_runs_the_docs_tests() -> None:
     assert steps["Documentation tests"]["if"] == docs_only
     assert steps["Documentation tests"]["run"] == "uv run pytest scripts/tests"
     assert steps["Unit test shards"]["if"] == "needs.changes.outputs.docs_only != 'true'"
-    assert steps["Coverage ratchet"]["if"] == (
+    assert steps["Coverage gate"]["if"] == (
         "matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'"
     )
 
