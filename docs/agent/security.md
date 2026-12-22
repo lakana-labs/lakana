@@ -6720,7 +6720,7 @@ already allows.
   never content in any event: names, ids, counts, times, fixed reasons) are the one list. A field in
   neither is withheld (fail closed: a new field never leaks, not even as a digest), and
   `AuditService.record` warns `UnclassifiedAuditFieldWarning`, which `pyproject.toml` makes an error
-  for the whole test suite, so the 100 % coverage of every `record` call turns an unclassified field
+  for the whole test suite, so any test that reaches a `record` call turns an unclassified field
   into a failing test. Decided as shown: a break-glass `reason` (written for the reviewer of the log),
   `problem` of `CODE_INTEGRITY_FAILED` (fixed sentences), table and column names, and `schema_diff`
   (column names and types, no defaults or values). No other event carries a column value: a
