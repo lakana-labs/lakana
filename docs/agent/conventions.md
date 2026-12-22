@@ -378,6 +378,10 @@ build the same as strong copyleft. `scripts/check_licenses.py` runs in `security
 every PR, over an environment with every dependency group **and every extra of every
 workspace package** (`uv run --all-groups --all-extras --all-packages pip-licenses`): a
 dependency only `lakana[assets]` pulls in is judged like any other.
+Each package is judged by one source: its licence expression, else its classifiers, else the free
+`License` text (`--from=all` and `reported_licence`). pip-licenses 6 joins the classifiers and the
+free text by default, and the gate reads a joined list as a choice, so a GPL classifier beside
+`License: MIT` would pass.
 A Python package whose metadata names no licence (`pip-licenses` reports `UNKNOWN`, or the text is empty, `none` or `n/a`; the same on the npm
 side) fails too, unless it has an entry in `UNKNOWN_PYTHON_LICENCES`, keyed by name and version, that records the licence read from its own
 files and where it was checked (`atheris` 3.1.0: Apache-2.0, the bundled `LICENSE` file). Another version fails until checked

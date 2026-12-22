@@ -22,6 +22,7 @@ from scripts.check_licenses import (
     find_stale_unknown_entries,
     find_violations,
     main,
+    reported_licence,
 )
 
 
@@ -198,7 +199,39 @@ def test_find_lockfiles_skips_vendored_dirs_and_flags_unsupported(tmp_path: Path
     assert unsupported == [tmp_path / "pnpm-lock.yaml", tmp_path / "ui" / "yarn.lock"]
 
 
-_CLEAN_LISTING = [{"Name": "atheris", "License": "UNKNOWN", "Version": "3.1.0", "URL": ""}]
+def _sources(
+    expression: str, classifier: str, metadata: str, name: str = "oddpkg", version: str = "1"
+) -> dict[str, str]:
+    """Build what ``pip-licenses --from=all`` reports for one distribution.
+
+    Parameters
+    ----------
+    expression
+        The ``License-Expression`` field.
+    classifier
+        The licence classifiers, joined.
+    metadata
+        The free-text ``License`` field.
+    name
+        The distribution name.
+    version
+        Its version.
+
+    Returns
+    -------
+    dict of str to str
+        The entry.
+    """
+    return {
+        "Name": name,
+        "Version": version,
+        "License-Expression": expression,
+        "License-Classifier": classifier,
+        "License-Metadata": metadata,
+    }
+
+
+_CLEAN_LISTING = [_sources("UNKNOWN", "UNKNOWN", "UNKNOWN", "atheris", "3.1.0")]
 """A clean environment: the one listed unknown package, so no entry is stale."""
 
 
@@ -215,12 +248,14 @@ def _stub_python_side(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_main_fails_on_python_violation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A copyleft Python distribution fails the build and is named with its family."""
-    listing = [{"Name": "badpkg", "License": "GNU General Public License v3", "URL": ""}]
-    monkeypatch.setattr(
-        "scripts.check_licenses.subprocess.run",
-        lambda *a, **k: type("R", (), {"stdout": json.dumps(listing)})(),
-    )
+    """A copyleft distribution fails and is named, also when its free text says MIT."""
+    listing = [_sources("UNKNOWN", "GNU General Public License v3", "MIT", "badpkg")]
+
+    def fake_run(command: list[str], **_kwargs: object) -> object:
+        assert "--from=all" in command
+        return type("R", (), {"stdout": json.dumps(listing)})()
+
+    monkeypatch.setattr("scripts.check_licenses.subprocess.run", fake_run)
     monkeypatch.setattr("sys.argv", ["check_licenses"])
     monkeypatch.setattr("scripts.check_licenses.REPO_ROOT", tmp_path)
 
@@ -397,6 +432,20 @@ def test_main_inspects_every_dependency_group(monkeypatch: pytest.MonkeyPatch) -
     assert commands
     assert commands[0][:5] == ["uv", "run", "--all-groups", "--all-extras", "--all-packages"]
     assert "pip-licenses" in commands[0]
+
+
+@pytest.mark.parametrize(
+    ("entry", "licence"),
+    [
+        (_sources("MIT", "BSD License", "GPL"), "MIT"),
+        (_sources("UNKNOWN", "BSD License; Public Domain", "GPL"), "BSD License; Public Domain"),
+        (_sources("UNKNOWN", "UNKNOWN", "Apache-2.0"), "Apache-2.0"),
+        (_sources("UNKNOWN", "UNKNOWN", "UNKNOWN"), "UNKNOWN"),
+    ],
+)
+def test_one_source_names_a_distributions_licence(entry: dict[str, str], licence: str) -> None:
+    """The expression counts before the classifiers, and those before the free text."""
+    assert reported_licence(entry) == licence
 
 
 def _wheel(directory: Path, name: str, licence: str) -> Path:
