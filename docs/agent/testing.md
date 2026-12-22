@@ -374,21 +374,51 @@ it proves the content was tested (below).
 Markdown file that is not inside a package's `src` tree. **`docs/examples/` counts as code**,
 Markdown files included, so that editing an example runs it. Anything else, including a workflow
 file, `LICENSE`, `NOTICE` and an `mkdocs.yml` anywhere but the root, runs the whole pipeline. So does every doubt: an empty or very
-long file list, or a failure of the detection itself.
+long file list, or a failure of the detection itself. The list is that of the event's own commits,
+`compare/BASE...HEAD` with the old name of every renamed file, not the live pull request's: a
+re-run keeps its event, and the pull request may have been retargeted since. The comparison lists
+at most 300 files, so 300 or more give no verdict.
 
 Two things keep this from weakening the required checks:
 
 - The `changes` job takes `scripts/docs_only.py` from the base branch, so a pull request
   cannot change the rule it is judged by. A change to the rule takes effect for the pull
   requests after it.
+- Only a pull request into the default branch gets a verdict (docs-only or UI-only, in `ci.yml`
+  and `security.yml`); an empty base or default branch is a doubt. The checks belong to the head
+  commit, so a reduced run made against another base would still count once the pull request
+  is retargeted to `main`, which starts no new run. Two pull requests into `main` with the same
+  head commit compare the same commits, so they get the same verdict.
 - `test (3.14)` is a required check, and a skipped matrix job would never report under that
   name. The `test` job therefore always runs and switches its steps: the documentation tests for
-  a docs-only change, otherwise the check of the `unit` shards (its matrix is the tier's version:
+  a docs-only change (`scripts/tests` and the package tests that read documentation, the list
+  `docs_readers` of its step "Tests that read the change"), otherwise the check of the `unit` shards (its matrix is the tier's version:
   3.14, or 3.11 in the full run; see "CI tiers").
 
-A test that reads a documentation file belongs in `scripts/tests`. Placed anywhere else, it
-does not run for a docs-only pull request and would fail on `main` after the merge.
-`scripts/tests/test_docs_only.py` pins the rule and the workflow conditions.
+A test that reads a documentation file belongs in `scripts/tests`. A package test that reads a
+page (a how-to quoted by its test, `packages/lakana/README.md`) must be on `docs_readers`:
+`scripts/tests/test_docs_only.py` finds every package test that names a tracked documentation
+file and fails for one that is neither listed nor explained in its `DOCS_NOT_READERS`. The list
+was checked on 22 December 2026 by running the package suite under a file-access audit hook,
+which found the same 13 files. `scripts/tests/test_docs_only.py` also pins the rule and the
+workflow conditions.
+
+**UI-only pull requests.** The same script answers, with `--ui-only`, whether every changed path
+is under `ui/` or documentation, with at least one under `ui/` (maintainer decision, 22 December
+2026). Then the `unit` shards and `quarantined tests` skip; `test (3.14)` still reports and runs,
+without coverage, the Python tests that read files under `ui/` (the list `ui_readers` of its step
+"Tests that read the change"), and the documentation tests too when documentation changed; a
+file on both lists runs once. A UI-only run takes about 30 s of tests, one with documentation
+about 4 minutes (most of it `scripts/tests`). `ui (gates)` runs `test_ui_real_build.py` against
+the real build, and `lint` runs as before (it measures the duplication in `ui/src`). A test that
+reads a file under `ui/` must be on that list: `scripts/tests/test_docs_only.py` finds every
+Python file that names a tracked file under `ui/` (a bare file name counts only in a module that
+names `ui` or a path under it) and fails for one that is neither listed nor explained in its
+`UI_NOT_READERS`. That test is on the list itself, so a UI change that trips it fails in its own
+run. A test that scans every tracked file (`test_no_legacy_name.py`) names no file, so it is on
+the list by hand. After the merge, `main` counts a UI-only pull request as tested (`test (3.14)`
+and `ui` succeeded), so a Python test that reads `ui/` and is missing from the list fails only in
+the night's run.
 
 ## What CI runs, and when
 
@@ -403,8 +433,9 @@ every missing output of it means "the lean tier".
 | Event | Runs |
 |---|---|
 | Pull request (draft or not, Dependabot's too) | the lean tier: `lint`, `ui`, `docs`, the 3.14 `unit` shards (six) and `test (3.14)` (the coverage gate and the ratchets), `quarantined tests`, `release gate`, `time budgets` |
-| Pull request with the label `ci:integration` | the lean tier plus `integration / ...` (`integration (services)`, `(python assets)`, `(docker)` and `docs-examples`); adding the label starts only the latter, as `integration-label / ...` |
-| Documentation-only pull request | see the section above: `test (3.14)` (the documentation tests), `docs`, `release gate`, `time budgets` |
+| Pull request with the label `ci:integration` | the lean tier plus `integration / ...` (`integration (services)`, `(python assets)`, `(docker)` and `docs-examples`) on a push or a reopening; adding the label, at opening too, starts only the latter, as `integration-label / ...` |
+| Documentation-only pull request into `main` | see the section above: `test (3.14)` (the documentation tests), `docs`, `release gate`, `time budgets` |
+| UI-only pull request into `main` (`ui/`, and documentation, only) | the lean tier without the `unit` shards and `quarantined tests`: `test (3.14)` runs only the Python tests that read files under `ui/`, without the Python coverage gate, and the documentation tests when documentation changed too (see the section above) |
 | Release pull request (branch `release-please--*`) | the lean tier; `release gate` fails until a full run succeeded on its head commit (below) |
 | Push to `main`: the squash merge of an up-to-date pull request whose last run was green | `lint`, `docs`, `time budgets` (the rest was just tested on the same tree) |
 | Push to `main`: anything else (a direct push, a re-run that failed, any doubt) | the lean tier |
@@ -607,11 +638,19 @@ breaks: another Python version, another OS, the services, the examples. So (22 D
      The jobs live in the reusable workflow `integration.yml`. `ci.yml` calls it as the job
      `integration` (full tier, or a pull request that carries the label, on each push), and
      `ci-label.yml`, which reacts only to `labeled` and only to this label, calls it as
-     `integration-label`. `ci.yml` has no `labeled` trigger on purpose: a label must not
+     `integration-label`. Each event runs them once: a push to or a reopening of a labelled pull
+     request through `ci.yml`, adding the label through `ci-label.yml`. A pull request opened
+     with the label gets both an `opened` and a `labeled` event, and whether the `opened`
+     payload already lists the label is a race (it did on #1123, which ran them twice, and not on
+     #1121), so `ci.yml` ignores the label on `opened` and leaves the run to the `labeled` one.
+     `ci.yml` has no `labeled` trigger on purpose: a label must not
      replace the pull request's run, and a run in which the lean jobs were skipped would
      report skipped checks named `test (3.14)`, `ui` and so on, which count as passing for branch
      protection. A called job is reported as `CALLER / JOB`, so no check of a label run has a
-     required name (a test pins it), and the label workflow has its own concurrency group.
+     required name (a test pins it), and the label workflow has its own concurrency group, per
+     pull request and label: the `labeled` events of a pull request opened with several labels
+     fire within a second, and in one group per pull request the last would cancel the
+     integration run (runs 6 and 9 of `ci-label.yml` were cancelled so).
 3. **No shards in the full tier.** Its jobs are one job each (3.11, macOS, the three integration
    jobs, the examples): wall time matters little there, set-up per job does. A job has a
    timeout of 90 minutes and a budget of 60 (`scripts/time-budgets.toml`); each takes about
