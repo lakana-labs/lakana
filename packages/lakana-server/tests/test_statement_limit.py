@@ -68,6 +68,12 @@ def _assert_refused(response: Response) -> None:
     assert "aaaa" not in detail
 
 
+def test_a_limit_of_zero_is_refused_at_startup() -> None:
+    """A limit that would refuse every statement is a configuration error."""
+    with pytest.raises(ValueError, match="max_statement_chars"):
+        QueryLimitsConfig(max_statement_chars=0)
+
+
 def test_a_statement_over_the_limit_is_refused_at_submit(small_client: TestClient) -> None:
     """A query longer than the limit is a 422 before it is queued."""
     create_environment(small_client)

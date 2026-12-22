@@ -54,6 +54,18 @@ def test_repo_roots_must_be_absolute(monkeypatch: pytest.MonkeyPatch, tmp_path: 
         Settings()
 
 
+@pytest.mark.parametrize("name", ["MAX_FILE_BYTES", "MAX_BYTES", "MAX_FILES", "UPLOAD_TTL_SECONDS"])
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_artifact_limits_must_be_positive(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    """A zero or negative artifact limit stops the start (the core copy of this test is gone)."""
+    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
+    monkeypatch.setenv(f"LAKANA_ARTIFACTS__{name}", value)
+    with pytest.raises(pydantic.ValidationError):
+        Settings()
+
+
 def test_the_undo_period_of_a_drop_is_seven_days_and_reads_the_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -22,6 +22,7 @@ from lakana_server.api.platform.schemas import BrowserSessionOut, SessionOut
 from lakana_server.app import create_app
 from lakana_server.browser_session import (
     BACKGROUND_HEADER,
+    CSRF_HEADER,
     clear_session_cookie,
     cookie_name,
     set_session_cookie,
@@ -503,6 +504,14 @@ def test_no_session_output_carries_a_secret() -> None:
     """No REST schema of a session has a field for its secret or its hash."""
     for model in (SessionOut, BrowserSessionOut):
         assert not [f for f in model.model_fields if "hash" in f or "secret" in f]
+
+
+def test_the_csrf_header_has_the_name_the_interface_sends() -> None:
+    """The header is the one the interface sends its token in (`ui/src/api/client.ts`).
+
+    A header renamed on this side alone would refuse every browser write.
+    """
+    assert CSRF_HEADER == "X-Lakana-CSRF"
 
 
 def _failed_rows(client: TestClient) -> list[dict[str, object]]:

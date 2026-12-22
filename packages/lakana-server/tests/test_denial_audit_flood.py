@@ -101,6 +101,12 @@ def test_one_principals_flood_does_not_hide_anothers_denial(limited_client: Test
     assert len(names) == 2
 
 
+def test_a_rate_of_zero_is_refused_at_startup() -> None:
+    """A rate that would record nothing is a configuration error."""
+    with pytest.raises(ValueError, match="per_principal_per_minute"):
+        DenialAuditConfig(per_principal_per_minute=0)
+
+
 def test_the_pending_count_is_written_as_a_summary_row_when_the_server_stops(
     settings: Settings,
 ) -> None:

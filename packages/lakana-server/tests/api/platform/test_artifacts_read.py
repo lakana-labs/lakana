@@ -939,6 +939,9 @@ def test_a_download_deadline_grows_with_the_size_and_has_a_floor() -> None:
     assert floor == routes.DOWNLOAD_BASE_SECONDS
     big = routes.download_deadline(routes.DOWNLOAD_MIN_BYTES_PER_SECOND * 1000)
     assert big == routes.DOWNLOAD_BASE_SECONDS + 1000
+    # The documented floor (docs/site/reference/artifacts.md, "Slowest download"): 2 GiB at
+    # 64 KiB/s is 32768 s plus the 60 s base, so a 0.5 Mbit/s line finishes.
+    assert routes.download_deadline(2 * 1024**3) == 60 + 32768
 
 
 def test_a_client_that_stops_reading_is_cut_at_the_deadline_and_the_iterator_closes() -> None:
