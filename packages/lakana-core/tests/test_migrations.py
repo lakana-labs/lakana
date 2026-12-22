@@ -15,7 +15,7 @@ import logging
 import shutil
 import sqlite3
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -39,6 +39,31 @@ ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 _REVISION_0010 = "a3f7c2e9b4d1"
 
 MigratedDb = Callable[[str], Path]
+
+_UP = "up"
+"""What a step test's rows and checks yield where its revision is to be applied."""
+_DOWN = "down"
+"""What they yield where it is to be undone."""
+
+
+def _step(steps: Iterator[str], before: str, revision: str) -> None:
+    """Run one revision's rows and checks across that revision alone.
+
+    Parameters
+    ----------
+    steps
+        The rows and checks; `LAKANA_DATABASE__URL` already points at their file.
+    before
+        The revision they start from, and the one `_DOWN` goes back to.
+    revision
+        The revision `_UP` applies.
+    """
+    config = Config(str(ALEMBIC_INI))
+    for move in steps:
+        if move == _UP:
+            command.upgrade(config, revision)
+        else:
+            command.downgrade(config, before)
 
 
 # Alembic cannot compare SQLite's expression indexes; the 0080 test compares their SQL instead.
@@ -103,35 +128,19 @@ def test_env_py_fallback_survives_a_percent_sign_in_the_database_url(
         engine.dispose()
 
 
-def test_0011_binds_grants_and_policies_to_ids_and_revokes_stale_rows(
-    tmp_path: Path, migrated_db: MigratedDb
-) -> None:
-    """Revision `0011` backfills id bindings and revokes unresolvable rows.
-
-    Reproduces the fixture directly against
-    SQLite: upgrading to `0010` (`a3f7c2e9b4d1`), inserting rows with raw
-    SQL that predate the id columns, upgrading to `0011`, and asserting the
-    backfill's effect — then downgrading back to `0010` and asserting the
-    added columns are gone.
-
-    Beyond the brief's fixture, also covers: a `NAMESPACE`-kind grant on
-    an existing namespace is kept, one on a missing namespace is revoked;
-    a multi-level namespace path resolves; the same table name in two
-    different environments binds to each environment's own table id; a
-    stale row filter and a stale column mask are revoked; and a grant
-    already revoked before the migration keeps its original `revoked_at`
-    untouched.
+def _steps_0011(db_path: Path) -> Iterator[str]:
+    """Write the rows of the 0011 step test, check its upgrade, then its downgrade.
 
     Parameters
     ----------
-    tmp_path
-        Holds the throwaway SQLite file.
-    migrated_db
-        Copies the file migrated to the revision the test starts from.
-    """
-    db_path = migrated_db(_REVISION_0010)
-    config = Config(str(ALEMBIC_INI))
+    db_path
+        The SQLite file, at the revision before.
 
+    Yields
+    ------
+    str
+        `_UP` where the revision is to be applied, `_DOWN` where it is to be undone.
+    """
     engine = create_engine(f"sqlite:///{db_path}")
     now = datetime.now(UTC)
 
@@ -488,7 +497,7 @@ def test_0011_binds_grants_and_policies_to_ids_and_revokes_stale_rows(
         )
     engine.dispose()
 
-    command.upgrade(config, _REVISION_0011)
+    yield _UP
 
     engine = create_engine(f"sqlite:///{db_path}")
     grants_after = sa.table(
@@ -662,7 +671,7 @@ def test_0011_binds_grants_and_policies_to_ids_and_revokes_stale_rows(
         assert stored_event_type == long_event_type
     engine.dispose()
 
-    command.downgrade(config, _REVISION_0010)
+    yield _DOWN
 
     engine = create_engine(f"sqlite:///{db_path}")
     try:
@@ -694,6 +703,33 @@ def test_0011_binds_grants_and_policies_to_ids_and_revokes_stale_rows(
         assert event_type.length == 64
     finally:
         engine.dispose()
+
+
+def test_0011_binds_grants_and_policies_to_ids_and_revokes_stale_rows(
+    migrated_db: MigratedDb,
+) -> None:
+    """Revision `0011` backfills id bindings and revokes unresolvable rows.
+
+    Reproduces the fixture directly against
+    SQLite: upgrading to `0010` (`a3f7c2e9b4d1`), inserting rows with raw
+    SQL that predate the id columns, upgrading to `0011`, and asserting the
+    backfill's effect — then downgrading back to `0010` and asserting the
+    added columns are gone.
+
+    Beyond the brief's fixture, also covers: a `NAMESPACE`-kind grant on
+    an existing namespace is kept, one on a missing namespace is revoked;
+    a multi-level namespace path resolves; the same table name in two
+    different environments binds to each environment's own table id; a
+    stale row filter and a stale column mask are revoked; and a grant
+    already revoked before the migration keeps its original `revoked_at`
+    untouched.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    _step(_steps_0011(migrated_db(_REVISION_0010)), _REVISION_0010, _REVISION_0011)
 
 
 def test_0011_backfills_external_claim_for_parseable_legacy_rows(
@@ -855,20 +891,20 @@ _REVISION_0012 = "c8d4e2f1a6b3"
 _REVISION_0013 = "d1e5f3a7b9c2"
 
 
-def test_0012_adds_the_m5a_schema_and_downgrades_cleanly(
-    tmp_path: Path, migrated_db: MigratedDb
-) -> None:
-    """Revision `0012` adds `lineage_edges`, the write-run columns and `view_definition`.
+def _steps_0012(db_path: Path) -> Iterator[str]:
+    """Write the rows of the 0012 step test, check its upgrade, then its downgrade.
 
     Parameters
     ----------
-    tmp_path
-        Pytest-provided temporary directory, holding the throwaway SQLite file.
-    migrated_db
-        Copies the file migrated to the revision the test starts from.
+    db_path
+        The SQLite file, at the revision before.
+
+    Yields
+    ------
+    str
+        `_UP` where the revision is to be applied, `_DOWN` where it is to be undone.
     """
-    db_path = migrated_db(_REVISION_0012)
-    config = Config(str(ALEMBIC_INI))
+    yield _UP
 
     engine = create_engine(f"sqlite:///{db_path}")
     try:
@@ -896,7 +932,7 @@ def test_0012_adds_the_m5a_schema_and_downgrades_cleanly(
     finally:
         engine.dispose()
 
-    command.downgrade(config, _REVISION_0011)
+    yield _DOWN
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         inspector = inspect(engine)
@@ -905,6 +941,17 @@ def test_0012_adds_the_m5a_schema_and_downgrades_cleanly(
         assert "view_definition" not in {c["name"] for c in inspector.get_columns("tables")}
     finally:
         engine.dispose()
+
+
+def test_0012_adds_the_m5a_schema_and_downgrades_cleanly(migrated_db: MigratedDb) -> None:
+    """Revision `0012` adds `lineage_edges`, the write-run columns and `view_definition`.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    _step(_steps_0012(migrated_db(_REVISION_0011)), _REVISION_0011, _REVISION_0012)
 
 
 def test_0012_downgrade_leaves_nothing_the_previous_release_cannot_load(
@@ -1059,20 +1106,19 @@ def test_0014_adds_the_m5c1_schema_and_downgrades_cleanly(
 _REVISION_0014 = "e7f2a9c4b1d3"
 
 
-def test_0015_adds_the_claim_counter_seeded_from_attempt_and_downgrades_cleanly(
-    tmp_path: Path, migrated_db: MigratedDb
-) -> None:
-    """Revision `0015` adds `task_runs.claim_count` (= `attempt` for existing rows).
+def _steps_0015(db_path: Path) -> Iterator[str]:
+    """Write the rows of the 0015 step test, check its upgrade, then its downgrade.
 
     Parameters
     ----------
-    tmp_path
-        Holds the throwaway SQLite file.
-    migrated_db
-        Copies the file migrated to the revision the test starts from.
+    db_path
+        The SQLite file, at the revision before.
+
+    Yields
+    ------
+    str
+        `_UP` where the revision is to be applied, `_DOWN` where it is to be undone.
     """
-    db_path = migrated_db(_REVISION_0014)
-    config = Config(str(ALEMBIC_INI))
     engine = create_engine(f"sqlite:///{db_path}")
     task_id = uuid.uuid4().hex
     try:
@@ -1090,23 +1136,44 @@ def test_0015_adds_the_claim_counter_seeded_from_attempt_and_downgrades_cleanly(
     finally:
         engine.dispose()
 
-    command.upgrade(config, _REVISION_0015)
+    yield _UP
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         with engine.connect() as connection:
-            rows = connection.execute(sa.text("SELECT attempt, claim_count FROM task_runs")).all()
+            rows = connection.execute(
+                sa.text("SELECT attempt, claim_count FROM task_runs WHERE id = :id"),
+                {"id": task_id},
+            ).all()
         assert [tuple(row) for row in rows] == [(3, 3)]
     finally:
         engine.dispose()
 
-    command.downgrade(config, _REVISION_0014)
+    yield _DOWN
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         assert "claim_count" not in {c["name"] for c in inspect(engine).get_columns("task_runs")}
         with engine.connect() as connection:
-            assert connection.execute(sa.text("SELECT attempt FROM task_runs")).scalar_one() == 3
+            assert (
+                connection.execute(
+                    sa.text("SELECT attempt FROM task_runs WHERE id = :id"), {"id": task_id}
+                ).scalar_one()
+                == 3
+            )
     finally:
         engine.dispose()
+
+
+def test_0015_adds_the_claim_counter_seeded_from_attempt_and_downgrades_cleanly(
+    migrated_db: MigratedDb,
+) -> None:
+    """Revision `0015` adds `task_runs.claim_count` (= `attempt` for existing rows).
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    _step(_steps_0015(migrated_db(_REVISION_0014)), _REVISION_0014, _REVISION_0015)
 
 
 def test_running_migrations_leaves_existing_loggers_enabled(migrated_db: MigratedDb) -> None:
@@ -1131,20 +1198,19 @@ def test_running_migrations_leaves_existing_loggers_enabled(migrated_db: Migrate
 _REVISION_0015 = "f4b8d2a6c9e1"
 
 
-def test_0016_adds_the_bound_token_columns_and_its_downgrade_deletes_bound_tokens(
-    tmp_path: Path, migrated_db: MigratedDb
-) -> None:
-    """Revision `0016`: two nullable columns, a CHECK, and a downgrade that drops bound tokens.
+def _steps_0016(db_path: Path) -> Iterator[str]:
+    """Write the rows of the 0016 step test, check its upgrade, then its downgrade.
 
     Parameters
     ----------
-    tmp_path
-        Holds the throwaway SQLite file.
-    migrated_db
-        Copies the file migrated to the revision the test starts from.
+    db_path
+        The SQLite file, at the revision before.
+
+    Yields
+    ------
+    str
+        `_UP` where the revision is to be applied, `_DOWN` where it is to be undone.
     """
-    db_path = migrated_db(_REVISION_0015)
-    config = Config(str(ALEMBIC_INI))
     engine = create_engine(f"sqlite:///{db_path}")
 
     def columns() -> set[str]:
@@ -1174,7 +1240,7 @@ def test_0016_adds_the_bound_token_columns_and_its_downgrade_deletes_bound_token
     finally:
         engine.dispose()
 
-    command.upgrade(config, _REVISION_0016)
+    yield _UP
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         assert {"task_run_id", "claim"} <= columns()
@@ -1195,7 +1261,7 @@ def test_0016_adds_the_bound_token_columns_and_its_downgrade_deletes_bound_token
     finally:
         engine.dispose()
 
-    command.downgrade(config, _REVISION_0015)
+    yield _DOWN
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         assert not {"task_run_id", "claim"} & columns()
@@ -1206,23 +1272,35 @@ def test_0016_adds_the_bound_token_columns_and_its_downgrade_deletes_bound_token
         engine.dispose()
 
 
-_REVISION_0016 = "a6c3e9d1f7b2"
-
-
-def test_0017_adds_the_nullable_error_cause_and_downgrades_cleanly(
-    tmp_path: Path, migrated_db: MigratedDb
+def test_0016_adds_the_bound_token_columns_and_its_downgrade_deletes_bound_tokens(
+    migrated_db: MigratedDb,
 ) -> None:
-    """Revision `0017`: `query_runs.error_cause` is nullable; existing rows keep `NULL`.
+    """Revision `0016`: two nullable columns, a CHECK, and a downgrade that drops bound tokens.
 
     Parameters
     ----------
-    tmp_path
-        Holds the throwaway SQLite file.
     migrated_db
         Copies the file migrated to the revision the test starts from.
     """
-    db_path = migrated_db(_REVISION_0016)
-    config = Config(str(ALEMBIC_INI))
+    _step(_steps_0016(migrated_db(_REVISION_0015)), _REVISION_0015, _REVISION_0016)
+
+
+_REVISION_0016 = "a6c3e9d1f7b2"
+
+
+def _steps_0017(db_path: Path) -> Iterator[str]:
+    """Write the rows of the 0017 step test, check its upgrade, then its downgrade.
+
+    Parameters
+    ----------
+    db_path
+        The SQLite file, at the revision before.
+
+    Yields
+    ------
+    str
+        `_UP` where the revision is to be applied, `_DOWN` where it is to be undone.
+    """
     engine = create_engine(f"sqlite:///{db_path}")
     run_id = uuid.uuid4().hex
 
@@ -1244,7 +1322,7 @@ def test_0017_adds_the_nullable_error_cause_and_downgrades_cleanly(
     finally:
         engine.dispose()
 
-    command.upgrade(config, _REVISION_0017)
+    yield _UP
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         assert "error_cause" in columns()
@@ -1254,43 +1332,55 @@ def test_0017_adds_the_nullable_error_cause_and_downgrades_cleanly(
         assert nullable is True
         with engine.connect() as connection:
             row = connection.execute(
-                sa.text("SELECT error_message, error_cause FROM query_runs")
+                sa.text("SELECT error_message, error_cause FROM query_runs WHERE id = :id"),
+                {"id": run_id},
             ).one()
         assert tuple(row) == ("old", None)
     finally:
         engine.dispose()
 
-    command.downgrade(config, _REVISION_0016)
+    yield _DOWN
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         assert "error_cause" not in columns()
         with engine.connect() as connection:
             stored = connection.execute(
-                sa.text("SELECT error_message FROM query_runs")
+                sa.text("SELECT error_message FROM query_runs WHERE id = :id"), {"id": run_id}
             ).scalar_one()
         assert stored == "old"
     finally:
         engine.dispose()
 
 
-_REVISION_0017 = "c8e1a5d7f3b9"
-
-
-def test_0018_adds_the_artifact_tables_and_its_downgrade_removes_artifact_rows(
-    tmp_path: Path, migrated_db: MigratedDb
-) -> None:
-    """Revision `0018`: three tables; the downgrade deletes `ARTIFACT` rows of `tables`.
+def test_0017_adds_the_nullable_error_cause_and_downgrades_cleanly(migrated_db: MigratedDb) -> None:
+    """Revision `0017`: `query_runs.error_cause` is nullable; existing rows keep `NULL`.
 
     Parameters
     ----------
-    tmp_path
-        Holds the throwaway SQLite file.
     migrated_db
         Copies the file migrated to the revision the test starts from.
     """
-    db_path = migrated_db(_REVISION_0017)
-    config = Config(str(ALEMBIC_INI))
+    _step(_steps_0017(migrated_db(_REVISION_0016)), _REVISION_0016, _REVISION_0017)
+
+
+_REVISION_0017 = "c8e1a5d7f3b9"
+
+
+def _steps_0018(db_path: Path) -> Iterator[str]:
+    """Write the rows of the 0018 step test, check its upgrade, then its downgrade.
+
+    Parameters
+    ----------
+    db_path
+        The SQLite file, at the revision before.
+
+    Yields
+    ------
+    str
+        `_UP` where the revision is to be applied, `_DOWN` where it is to be undone.
+    """
     new = {"artifact_versions", "artifact_uploads", "artifact_blobs"}
+    ids = {"model": uuid.uuid4().hex, "events": uuid.uuid4().hex}
 
     def tables() -> set[str]:
         engine = create_engine(f"sqlite:///{db_path}")
@@ -1300,7 +1390,7 @@ def test_0018_adds_the_artifact_tables_and_its_downgrade_removes_artifact_rows(
             engine.dispose()
 
     assert not new & tables()
-    command.upgrade(config, _REVISION_0018)
+    yield _UP
     assert new <= tables()
     engine = create_engine(f"sqlite:///{db_path}")
     try:
@@ -1313,7 +1403,7 @@ def test_0018_adds_the_artifact_tables_and_its_downgrade_removes_artifact_rows(
                         " updated_at) VALUES (:id, :ns, :name, :kind, :now, :now)"
                     ),
                     {
-                        "id": uuid.uuid4().hex,
+                        "id": ids[name],
                         "ns": uuid.uuid4().hex,
                         "name": name,
                         "kind": kind,
@@ -1322,37 +1412,52 @@ def test_0018_adds_the_artifact_tables_and_its_downgrade_removes_artifact_rows(
                 )
     finally:
         engine.dispose()
-    command.downgrade(config, _REVISION_0017)
+    yield _DOWN
     assert not new & tables()
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         with engine.connect() as connection:
-            left = connection.execute(sa.text("SELECT name FROM tables")).scalars().all()
+            left = (
+                connection.execute(
+                    sa.text("SELECT name FROM tables WHERE id IN (:model, :events)"), ids
+                )
+                .scalars()
+                .all()
+            )
         assert left == ["events"]
     finally:
         engine.dispose()
 
 
-_REVISION_0018 = "e2a7c4f1b6d8"
-
-
-def test_0019_adds_the_format_version_and_key_id_and_downgrade_drops_new_format_rows(
-    tmp_path: Path, migrated_db: MigratedDb
+def test_0018_adds_the_artifact_tables_and_its_downgrade_removes_artifact_rows(
+    migrated_db: MigratedDb,
 ) -> None:
-    """Revision `0019`: old rows become format 1 under the bare `env` key id.
-
-    The downgrade deletes every row of a newer format first (the previous release cannot
-    read one) and leaves the format-1 rows byte for byte.
+    """Revision `0018`: three tables; the downgrade deletes `ARTIFACT` rows of `tables`.
 
     Parameters
     ----------
-    tmp_path
-        Holds the throwaway SQLite file.
     migrated_db
         Copies the file migrated to the revision the test starts from.
     """
-    db_path = migrated_db(_REVISION_0018)
-    config = Config(str(ALEMBIC_INI))
+    _step(_steps_0018(migrated_db(_REVISION_0017)), _REVISION_0017, _REVISION_0018)
+
+
+_REVISION_0018 = "e2a7c4f1b6d8"
+
+
+def _steps_0019(db_path: Path) -> Iterator[str]:
+    """Write the rows of the 0019 step test, check its upgrade, then its downgrade.
+
+    Parameters
+    ----------
+    db_path
+        The SQLite file, at the revision before.
+
+    Yields
+    ------
+    str
+        `_UP` where the revision is to be applied, `_DOWN` where it is to be undone.
+    """
     old_id, new_id = uuid.uuid4().hex, uuid.uuid4().hex
 
     def row(row_id: str) -> dict[str, object]:
@@ -1387,7 +1492,7 @@ def test_0019_adds_the_format_version_and_key_id_and_downgrade_drops_new_format_
                 ),
                 row(old_id),
             )
-        command.upgrade(config, _REVISION_0019)
+        yield _UP
         assert {"format_version", "key_id"} <= columns()
         with engine.begin() as connection:
             connection.execute(sa.text("PRAGMA foreign_keys=OFF"))
@@ -1406,17 +1511,33 @@ def test_0019_adds_the_format_version_and_key_id_and_downgrade_drops_new_format_
             (old_id, 1, "env"),
             (new_id, 2, "env:0123456789abcdef"),
         ]
-        command.downgrade(config, _REVISION_0018)
+        yield _DOWN
         assert not {"format_version", "key_id"} & columns()
         with engine.connect() as connection:
             left = connection.execute(sa.text("SELECT id, ciphertext FROM secrets")).all()
         assert [(r[0], bytes(r[1])) for r in left] == [(old_id, b"ct")]
-        command.upgrade(config, _REVISION_0019)
+        yield _UP
         with engine.connect() as connection:
             version = connection.execute(sa.text("SELECT format_version FROM secrets")).scalar()
         assert version == 1
     finally:
         engine.dispose()
+
+
+def test_0019_adds_the_format_version_and_key_id_and_downgrade_drops_new_format_rows(
+    migrated_db: MigratedDb,
+) -> None:
+    """Revision `0019`: old rows become format 1 under the bare `env` key id.
+
+    The downgrade deletes every row of a newer format first (the previous release cannot
+    read one) and leaves the format-1 rows byte for byte.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    _step(_steps_0019(migrated_db(_REVISION_0018)), _REVISION_0018, _REVISION_0019)
 
 
 _REVISION_0019 = "b5d9f2a8c4e7"
@@ -1433,12 +1554,19 @@ def _utc_text() -> str:
     return datetime.now(UTC).replace(tzinfo=None).isoformat(sep=" ")
 
 
-def test_0020_adds_package_indexes_and_widens_the_action_column(
-    tmp_path: Path, migrated_db: MigratedDb
-) -> None:
-    """Revision `0020`: the registry of indexes, and room for `MANAGE_PACKAGE_INDEX`."""
-    db_path = migrated_db(_REVISION_0019)
-    config = Config(str(ALEMBIC_INI))
+def _steps_0020(db_path: Path) -> Iterator[str]:
+    """Write the rows of the 0020 step test, check its upgrade, then its downgrade.
+
+    Parameters
+    ----------
+    db_path
+        The SQLite file, at the revision before.
+
+    Yields
+    ------
+    str
+        `_UP` where the revision is to be applied, `_DOWN` where it is to be undone.
+    """
     engine = create_engine(f"sqlite:///{db_path}")
     principal = uuid.uuid4().hex
     grant = (
@@ -1467,7 +1595,7 @@ def test_0020_adds_package_indexes_and_widens_the_action_column(
     finally:
         engine.dispose()
 
-    command.upgrade(config, _REVISION_0020)
+    yield _UP
     engine = create_engine(f"sqlite:///{db_path}")
     insert = (
         "INSERT INTO package_indexes (id, name, url, credential_secret, created_by, "
@@ -1518,39 +1646,52 @@ def test_0020_adds_package_indexes_and_widens_the_action_column(
     finally:
         engine.dispose()
 
-    command.downgrade(config, _REVISION_0019)
+    yield _DOWN
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         assert "package_indexes" not in inspect(engine).get_table_names()
         action = next(c for c in inspect(engine).get_columns("grants") if c["name"] == "action")
         assert cast(sa.String, action["type"]).length == 18
         with engine.connect() as connection:
-            actions = connection.execute(sa.text("SELECT action FROM grants")).scalars().all()
+            actions = (
+                connection.execute(
+                    sa.text("SELECT action FROM grants WHERE principal_id = :p"), {"p": principal}
+                )
+                .scalars()
+                .all()
+            )
         assert actions == ["READ_AUDIT_LOG"]
     finally:
         engine.dispose()
 
 
-_REVISION_0020 = "c3f8a6d1e9b4"
-
-
-def test_0021_adds_cancel_requested_and_its_downgrade_turns_cancelled_runs_into_failed_ones(
-    tmp_path: Path, migrated_db: MigratedDb
-) -> None:
-    """Revision `0021`: `cancel_requested` is false for old rows; the downgrade maps `CANCELLED`.
-
-    A release before this one cannot load the status `CANCELLED`, so the downgrade records such
-    a run as `FAILED` with the cause `cancelled`, which is how that release recorded a cancel.
+def test_0020_adds_package_indexes_and_widens_the_action_column(migrated_db: MigratedDb) -> None:
+    """Revision `0020`: the registry of indexes, and room for `MANAGE_PACKAGE_INDEX`.
 
     Parameters
     ----------
-    tmp_path
-        Holds the throwaway SQLite file.
     migrated_db
         Copies the file migrated to the revision the test starts from.
     """
-    db_path = migrated_db(_REVISION_0020)
-    config = Config(str(ALEMBIC_INI))
+    _step(_steps_0020(migrated_db(_REVISION_0019)), _REVISION_0019, _REVISION_0020)
+
+
+_REVISION_0020 = "c3f8a6d1e9b4"
+
+
+def _steps_0021(db_path: Path) -> Iterator[str]:
+    """Write the rows of the 0021 step test, check its upgrade, then its downgrade.
+
+    Parameters
+    ----------
+    db_path
+        The SQLite file, at the revision before.
+
+    Yields
+    ------
+    str
+        `_UP` where the revision is to be applied, `_DOWN` where it is to be undone.
+    """
     engine = create_engine(f"sqlite:///{db_path}")
     first, second = uuid.uuid4().hex, uuid.uuid4().hex
 
@@ -1577,7 +1718,7 @@ def test_0021_adds_cancel_requested_and_its_downgrade_turns_cancelled_runs_into_
     finally:
         engine.dispose()
 
-    command.upgrade(config, _REVISION_0021)
+    yield _UP
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         assert columns()["cancel_requested"]["nullable"] is False
@@ -1596,7 +1737,7 @@ def test_0021_adds_cancel_requested_and_its_downgrade_turns_cancelled_runs_into_
     finally:
         engine.dispose()
 
-    command.downgrade(config, _REVISION_0020)
+    yield _DOWN
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         assert "cancel_requested" not in columns()
@@ -1613,25 +1754,40 @@ def test_0021_adds_cancel_requested_and_its_downgrade_turns_cancelled_runs_into_
         engine.dispose()
 
 
-_REVISION_0021 = "e4b7d2a9c6f1"
-
-
-def test_0022_adds_workers_the_worker_ids_and_the_status_index_and_downgrades_cleanly(
-    tmp_path: Path, migrated_db: MigratedDb
+def test_0021_adds_cancel_requested_and_its_downgrade_turns_cancelled_runs_into_failed_ones(
+    migrated_db: MigratedDb,
 ) -> None:
-    """Revision `0022`: the `workers` table, nullable `worker_id` columns and the status index.
+    """Revision `0021`: `cancel_requested` is false for old rows; the downgrade maps `CANCELLED`.
 
-    Old rows get `NULL`; the downgrade removes all of it and keeps the rows.
+    A release before this one cannot load the status `CANCELLED`, so the downgrade records such
+    a run as `FAILED` with the cause `cancelled`, which is how that release recorded a cancel.
 
     Parameters
     ----------
-    tmp_path
-        Holds the throwaway SQLite file.
     migrated_db
         Copies the file migrated to the revision the test starts from.
     """
-    db_path = migrated_db(_REVISION_0021)
-    config = Config(str(ALEMBIC_INI))
+    _step(_steps_0021(migrated_db(_REVISION_0020)), _REVISION_0020, _REVISION_0021)
+
+
+_REVISION_0021 = "e4b7d2a9c6f1"
+
+
+def _steps_0022(db_path: Path, *, at_head: bool = False) -> Iterator[str]:
+    """Write the rows of the 0022 step test, check its upgrade, then its downgrade.
+
+    Parameters
+    ----------
+    db_path
+        The SQLite file, at the revision before.
+    at_head
+        `_UP` goes to head, so `workers` has the columns later revisions add as well.
+
+    Yields
+    ------
+    str
+        `_UP` where the revision is to be applied, `_DOWN` where it is to be undone.
+    """
     engine = create_engine(f"sqlite:///{db_path}")
     query_id, deploy_id = uuid.uuid4().hex, uuid.uuid4().hex
 
@@ -1665,11 +1821,23 @@ def test_0022_adds_workers_the_worker_ids_and_the_status_index_and_downgrades_cl
     finally:
         engine.dispose()
 
-    command.upgrade(config, _REVISION_0022)
+    yield _UP
     engine = create_engine(f"sqlite:///{db_path}")
     try:
-        # The columns 0022 creates; later revisions add more (their own tests check them).
-        assert column_names("workers") == {"id", "host", "started_at", "version", "heartbeat_at"}
+        created = {"id", "host", "started_at", "version", "heartbeat_at"}
+        later = {
+            "takes",
+            "cache_environments_bytes",
+            "cache_packages_bytes",
+            "cache_tasks_bytes",
+            "cache_packages_limit_bytes",
+            "cache_complete",
+            "cache_measured_at",
+            "memory_used_bytes",
+            "memory_limit_bytes",
+            "memory_measured_at",
+        }
+        assert column_names("workers") == (created | later if at_head else created)
         for table in ("query_runs", "deploy_runs"):
             column = {c["name"]: c for c in inspect(engine).get_columns(table)}["worker_id"]
             assert column["nullable"] is True
@@ -1691,7 +1859,7 @@ def test_0022_adds_workers_the_worker_ids_and_the_status_index_and_downgrades_cl
     finally:
         engine.dispose()
 
-    command.downgrade(config, _REVISION_0021)
+    yield _DOWN
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         assert not inspect(engine).has_table("workers")
@@ -1713,26 +1881,37 @@ def test_0022_adds_workers_the_worker_ids_and_the_status_index_and_downgrades_cl
         engine.dispose()
 
 
-_REVISION_0022 = "f6c1a8d3b5e2"
-
-
-def test_0023_adds_takes_and_a_worker_registered_before_it_reads_all(
-    tmp_path: Path, migrated_db: MigratedDb
+def test_0022_adds_workers_the_worker_ids_and_the_status_index_and_downgrades_cleanly(
+    migrated_db: MigratedDb,
 ) -> None:
-    """Revision `0023`: `workers.takes`, string 16, not null, server default `all`.
+    """Revision `0022`: the `workers` table, nullable `worker_id` columns and the status index.
 
-    A row written before it, and a row written without the column afterwards (a worker of the
-    previous release), both read `all`; the downgrade drops the column and keeps the row.
+    Old rows get `NULL`; the downgrade removes all of it and keeps the rows.
 
     Parameters
     ----------
-    tmp_path
-        Holds the throwaway SQLite file.
     migrated_db
         Copies the file migrated to the revision the test starts from.
     """
-    db_path = migrated_db(_REVISION_0022)
-    config = Config(str(ALEMBIC_INI))
+    _step(_steps_0022(migrated_db(_REVISION_0021)), _REVISION_0021, _REVISION_0022)
+
+
+_REVISION_0022 = "f6c1a8d3b5e2"
+
+
+def _steps_0023(db_path: Path) -> Iterator[str]:
+    """Write the rows of the 0023 step test, check its upgrade, then its downgrade.
+
+    Parameters
+    ----------
+    db_path
+        The SQLite file, at the revision before.
+
+    Yields
+    ------
+    str
+        `_UP` where the revision is to be applied, `_DOWN` where it is to be undone.
+    """
     engine = create_engine(f"sqlite:///{db_path}")
     insert = sa.text(
         "INSERT INTO workers (id, host, started_at, version, heartbeat_at)"
@@ -1749,7 +1928,7 @@ def test_0023_adds_takes_and_a_worker_registered_before_it_reads_all(
     finally:
         engine.dispose()
 
-    command.upgrade(config, _REVISION_0023)
+    yield _UP
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         column = {c["name"]: c for c in inspect(engine).get_columns("workers")}["takes"]
@@ -1762,7 +1941,7 @@ def test_0023_adds_takes_and_a_worker_registered_before_it_reads_all(
     finally:
         engine.dispose()
 
-    command.downgrade(config, _REVISION_0022)
+    yield _DOWN
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         assert "takes" not in column_names()
@@ -1770,6 +1949,22 @@ def test_0023_adds_takes_and_a_worker_registered_before_it_reads_all(
             assert connection.execute(sa.text("SELECT count(*) FROM workers")).scalar_one() == 2
     finally:
         engine.dispose()
+
+
+def test_0023_adds_takes_and_a_worker_registered_before_it_reads_all(
+    migrated_db: MigratedDb,
+) -> None:
+    """Revision `0023`: `workers.takes`, string 16, not null, server default `all`.
+
+    A row written before it, and a row written without the column afterwards (a worker of the
+    previous release), both read `all`; the downgrade drops the column and keeps the row.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    _step(_steps_0023(migrated_db(_REVISION_0022)), _REVISION_0022, _REVISION_0023)
 
 
 _REVISION_0023 = "a7d3c9e1f4b6"
@@ -1787,23 +1982,46 @@ _COLUMNS_0024_ADDS: dict[str, dict[str, tuple[str, bool]]] = {
 }
 
 
-def test_0024_adds_what_checks_need_and_older_rows_read_as_no_checks(
-    tmp_path: Path, migrated_db: MigratedDb
-) -> None:
-    """Revision `0024`: the checks of a deploy, the kind of a task, and `check_results`.
-
-    A `deploy_runs` row written before it has no checks; a `task_runs` row written before it
-    reads kind `asset`. The downgrade drops the new columns and the table and keeps the rows.
+def _steps_0024(db_path: Path) -> Iterator[str]:
+    """Write the rows of the 0024 step test, check its upgrade, then its downgrade.
 
     Parameters
     ----------
-    tmp_path
-        Holds the throwaway SQLite file.
-    migrated_db
-        Copies the file migrated to the revision the test starts from.
+    db_path
+        The SQLite file, at the revision before.
+
+    Yields
+    ------
+    str
+        `_UP` where the revision is to be applied, `_DOWN` where it is to be undone.
     """
-    db_path = migrated_db(_REVISION_0023)
-    config = Config(str(ALEMBIC_INI))
+    ids = {
+        table: uuid.uuid4().hex for table in ("tables", "query_runs", "deploy_runs", "task_runs")
+    }
+
+    def one(connection: sa.Connection, columns: str, table: str) -> tuple[object, ...]:
+        """Read columns of this test's own row of a table.
+
+        Parameters
+        ----------
+        connection
+            The connection.
+        columns
+            What to select.
+        table
+            The table.
+
+        Returns
+        -------
+        tuple
+            The row.
+        """
+        return tuple(
+            connection.execute(
+                sa.text(f"SELECT {columns} FROM {table} WHERE id = :id"), {"id": ids[table]}
+            ).one()
+        )
+
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         assert "checks_json" not in {c["name"] for c in inspect(engine).get_columns("deploy_runs")}
@@ -1818,14 +2036,14 @@ def test_0024_adds_what_checks_need_and_older_rows_read_as_no_checks(
                     "INSERT INTO tables (id, namespace_id, name, table_type, created_at,"
                     " updated_at) VALUES (:id, :ns, 'orders', 'ICEBERG', :now, :now)"
                 ),
-                {"id": uuid.uuid4().hex, "ns": uuid.uuid4().hex, "now": _utc_text()},
+                {"id": ids["tables"], "ns": uuid.uuid4().hex, "now": _utc_text()},
             )
             connection.execute(
                 sa.text(
                     "INSERT INTO query_runs (id, environment_id, sql_text, status, created_at,"
                     " updated_at) VALUES (:id, :env, 'SELECT 1', 'RUNNING', :now, :now)"
                 ),
-                {"id": uuid.uuid4().hex, "env": uuid.uuid4().hex, "now": _utc_text()},
+                {"id": ids["query_runs"], "env": uuid.uuid4().hex, "now": _utc_text()},
             )
             connection.execute(
                 sa.text(
@@ -1833,7 +2051,7 @@ def test_0024_adds_what_checks_need_and_older_rows_read_as_no_checks(
                     " created_at) VALUES (:id, :env, :repo, 'deploy', 'RUNNING', :now)"
                 ),
                 {
-                    "id": uuid.uuid4().hex,
+                    "id": ids["deploy_runs"],
                     "env": uuid.uuid4().hex,
                     "repo": uuid.uuid4().hex,
                     "now": _utc_text(),
@@ -1846,12 +2064,12 @@ def test_0024_adds_what_checks_need_and_older_rows_read_as_no_checks(
                     " conflict_retried) VALUES (:id, :run, 'silver.a', 'PENDING', 0, 0, 1, 60, 0,"
                     " '[]', 0)"
                 ),
-                {"id": uuid.uuid4().hex, "run": uuid.uuid4().hex},
+                {"id": ids["task_runs"], "run": uuid.uuid4().hex},
             )
     finally:
         engine.dispose()
 
-    command.upgrade(config, _REVISION_0024)
+    yield _UP
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         column = {c["name"]: c for c in inspect(engine).get_columns("deploy_runs")}["checks_json"]
@@ -1875,24 +2093,17 @@ def test_0024_adds_what_checks_need_and_older_rows_read_as_no_checks(
             for name, (type_text, nullable) in names.items():
                 assert (str(found[name]["type"]), found[name]["nullable"]) == (type_text, nullable)
         with engine.connect() as connection:
-            row = connection.execute(sa.text("SELECT checks_json FROM deploy_runs")).scalar_one()
-            assert row is None
-            assert connection.execute(sa.text("SELECT kind FROM task_runs")).scalar_one() == "asset"
-            stamp = connection.execute(
-                sa.text(
-                    "SELECT has_checks, written_table_id, written_snapshot_before,"
-                    " written_snapshot_after, written_publishes FROM task_runs"
-                )
-            ).one()
-            assert tuple(stamp) == (False, None, None, None, None)
-            assert (
-                connection.execute(sa.text("SELECT unpublished_run_id FROM tables")).scalar_one()
-                is None
+            assert one(connection, "checks_json", "deploy_runs") == (None,)
+            assert one(connection, "kind", "task_runs") == ("asset",)
+            stamp = one(
+                connection,
+                "has_checks, written_table_id, written_snapshot_before, written_snapshot_after,"
+                " written_publishes",
+                "task_runs",
             )
-            assert (
-                connection.execute(sa.text("SELECT snapshot_before FROM query_runs")).scalar_one()
-                is None
-            )
+            assert stamp == (False, None, None, None, None)
+            assert one(connection, "unpublished_run_id", "tables") == (None,)
+            assert one(connection, "snapshot_before", "query_runs") == (None,)
             default = connection.execute(
                 sa.text(
                     "SELECT dflt_value FROM pragma_table_info('task_runs')"
@@ -1909,7 +2120,7 @@ def test_0024_adds_what_checks_need_and_older_rows_read_as_no_checks(
     finally:
         engine.dispose()
 
-    command.downgrade(config, _REVISION_0023)
+    yield _DOWN
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         assert "checks_json" not in {c["name"] for c in inspect(engine).get_columns("deploy_runs")}
@@ -1918,15 +2129,84 @@ def test_0024_adds_what_checks_need_and_older_rows_read_as_no_checks(
         for table, names in _COLUMNS_0024_ADDS.items():
             assert not names.keys() & {c["name"] for c in inspect(engine).get_columns(table)}
         with engine.connect() as connection:
-            assert connection.execute(sa.text("SELECT count(*) FROM deploy_runs")).scalar_one() == 1
-            assert connection.execute(sa.text("SELECT count(*) FROM task_runs")).scalar_one() == 1
-            assert connection.execute(sa.text("SELECT count(*) FROM tables")).scalar_one() == 1
-            assert connection.execute(sa.text("SELECT count(*) FROM query_runs")).scalar_one() == 1
+            for table in ids:
+                assert one(connection, "count(*)", table) == (1,)
     finally:
         engine.dispose()
 
 
+def test_0024_adds_what_checks_need_and_older_rows_read_as_no_checks(
+    migrated_db: MigratedDb,
+) -> None:
+    """Revision `0024`: the checks of a deploy, the kind of a task, and `check_results`.
+
+    A `deploy_runs` row written before it has no checks; a `task_runs` row written before it
+    reads kind `asset`. The downgrade drops the new columns and the table and keeps the rows.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    _step(_steps_0024(migrated_db(_REVISION_0023)), _REVISION_0023, _REVISION_0024)
+
+
 _REVISION_0024 = "b8e2c5f7a1d4"
+
+
+@pytest.mark.slow
+def test_the_rows_of_0011_to_0024_survive_every_later_revision_up_to_head_and_back(
+    migrated_db: MigratedDb,
+) -> None:
+    """The step tests of 0011 to 0024, in one database that goes up to head and back to 0010.
+
+    Each step test runs its own revision alone. Here their rows, each written at the revision
+    its test starts from, pass through every later revision up to head, where each test's
+    checks of its upgrade run, and back down through every downgrade, each test's checks
+    running where its own revision was undone. At the end the database goes up to head once
+    more, as 0019's test does after its downgrade. About 3 s: every revision once up, once down
+    and once up again, which is the point.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to 0010.
+    """
+    db_path = migrated_db(_REVISION_0010)
+    config = Config(str(ALEMBIC_INI))
+    path: list[tuple[str, Callable[[Path], Iterator[str]]]] = [
+        (_REVISION_0010, _steps_0011),
+        (_REVISION_0011, _steps_0012),
+        (_REVISION_0014, _steps_0015),
+        (_REVISION_0015, _steps_0016),
+        (_REVISION_0016, _steps_0017),
+        (_REVISION_0017, _steps_0018),
+        (_REVISION_0018, _steps_0019),
+        (_REVISION_0019, _steps_0020),
+        (_REVISION_0020, _steps_0021),
+        (_REVISION_0021, lambda db: _steps_0022(db, at_head=True)),
+        (_REVISION_0022, _steps_0023),
+        (_REVISION_0023, _steps_0024),
+    ]
+    running: list[tuple[str, Iterator[str]]] = []
+    for before, steps_of in path:
+        command.upgrade(config, before)
+        steps = steps_of(db_path)
+        assert next(steps) == _UP
+        running.append((before, steps))
+    command.upgrade(config, "head")
+    for _, steps in running:
+        assert next(steps) == _DOWN
+    again: list[Iterator[str]] = []
+    for before, steps in reversed(running):
+        command.downgrade(config, before)
+        if next(steps, None) == _UP:
+            again.append(steps)
+    command.upgrade(config, "head")
+    for steps in again:
+        assert next(steps, None) is None
+
+
 _COLUMNS_0025_ADDS = {
     "kept_run_id": "CHAR(32)",
     "kept_task_run_id": "CHAR(32)",
