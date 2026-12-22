@@ -18,7 +18,7 @@ from lakana_core.db import create_engine
 from lakana_core.models import Base
 from lakana_core.storage.fsspec_storage import FsspecStorage
 from lakana_server.api.platform.whoami import router as whoami_router
-from lakana_server.app import create_app
+from lakana_server.app import ROUTERS, create_app
 from lakana_server.deps import get_principal
 from lakana_server.settings import Settings
 from tests.conftest import AUTH_HEADER, _fsync_without_flush
@@ -184,3 +184,24 @@ def test_a_route_changed_after_a_build_gets_a_context_of_its_own(
     monkeypatch.setattr(route, "endpoint", refuse)
     with TestClient(create_app(settings)) as client:
         assert client.get("/api/v1/whoami", headers=AUTH_HEADER).status_code == 418
+
+
+def test_a_second_app_reuses_the_kept_route_contexts(settings: Settings) -> None:
+    """Two apps' contexts of an included route share the dependency tree built for the first.
+
+    If a FastAPI upgrade stopped building contexts through the patched function, every app
+    would build its own again (0.35 s each) and every other check here would still pass.
+    """
+    included = {id(route) for router in ROUTERS for route in router.routes}
+    first, second = (
+        {
+            (context.path, tuple(sorted(context.methods or ()))): context
+            for context in fastapi_routing.iter_route_contexts(create_app(settings).router.routes)
+            if id(context.original_route) in included
+        }
+        for _ in range(2)
+    )
+    assert first.keys() == second.keys()
+    assert len(first) > 100
+    for key, context in first.items():
+        assert second[key].dependant is context.dependant, key
