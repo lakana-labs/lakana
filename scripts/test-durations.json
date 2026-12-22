@@ -486,7 +486,6 @@
  "packages/lakana-server/tests/test_index_registration.py": 0.01,
  "packages/lakana-server/tests/test_interface_state_routes.py": 13.29,
  "packages/lakana-server/tests/test_jobs_integration.py": 20.85,
- "packages/lakana-server/tests/test_jobs_schema.py": 0.01,
  "packages/lakana-server/tests/test_lifecycle_integration.py": 9.01,
  "packages/lakana-server/tests/test_lineage_visibility_integration.py": 13.07,
  "packages/lakana-server/tests/test_log_config.py": 0.03,

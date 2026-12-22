@@ -285,9 +285,11 @@ Every server test still builds its own app and runs its lifespan; three costs we
   and hands each app a shallow copy carrying its own app as `dependency_overrides_provider`. A
   route whose attributes or include differ from the kept build's (a swapped `endpoint`, as in
   `test_session_parity.py`) is built afresh. `tests/test_test_hygiene.py` checks that a copy
-  equals a fresh build, that each app reads only its own dependency overrides, and that a
-  swapped endpoint is honoured. The fixture uses FastAPI's private `_EffectiveRouteContext`; at
-  the next FastAPI upgrade, run those three tests first.
+  equals a fresh build, that each app reads only its own dependency overrides, that a swapped
+  endpoint is honoured, and that a second app really reuses the kept build (an upgrade that
+  stops going through the patched function would otherwise only make the suite slow again). The
+  fixture uses two private FastAPI classes, `_EffectiveRouteContext` and
+  `_RouterIncludeContext`; at the next FastAPI upgrade, run those tests first.
 - **The OpenAPI text, when the document is built.** `describe_openapi` reads the docstrings
   (about 10 ms) on the first build of the document, not in `create_app`.
 - **No fsync.** `_files_written_without_fsync` replaces `os.fsync` for the session with a
@@ -296,9 +298,19 @@ Every server test still builds its own app and runs its lifespan; three costs we
   directory, and no unit test can observe durability across a power cut. Like #327, this pays
   off where the temporary files are on a real disk, little on a `tmpfs`.
 
+Both patches, like the SQLite listener, stay in force for the rest of the pytest process: when
+one run covers several packages (CI's unit tier), the core, worker and SDK tests a process runs
+after the server's also get the stand-in `os.fsync` and the kept contexts for any app they build.
+Every fsync test there wraps or replaces whatever `os.fsync` is at the time, so none loses its
+check. The kept contexts also keep alive every route they were built for, including routers a
+test builds for itself; that is a few hundred small objects.
+
 Measured 2026-12-22, `packages/lakana-server -m "not integration" -n 2 --dist loadfile`, Python
 3.14, no coverage, `heavy.sh` (8 GB scope, temporary files on disk): 528 s wall before, 187 s
-after; 46 test cases lost their `slow` marker.
+after; 34 test cases lost their `slow` marker against `main`. The baseline in
+`scripts/slow-tests-baseline.json` is the number of marked unit tests after that, counted as the
+ratchet counts them (every collected unit test with the marker, `scripts/` included):
+`pytest -m "slow and not integration" --collect-only -q`, 155 on 2026-12-22.
 
 ## Pull requests that change documentation only
 
