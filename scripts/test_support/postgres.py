@@ -32,7 +32,7 @@ from __future__ import annotations
 import threading
 import uuid
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 import sqlalchemy
 from testcontainers.postgres import PostgresContainer
@@ -148,7 +148,8 @@ def _template(server: PostgresContainer, image: str, schema: str) -> str:
                 else:
                     migrate.upgrade(url, key)
             except BaseException:
-                with admin.connect() as connection:
+                # A failing drop (the server gone, say) must not replace the build's own error.
+                with suppress(Exception), admin.connect() as connection:
                     connection.execute(dropped)
                 raise
         finally:
