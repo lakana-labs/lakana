@@ -390,6 +390,19 @@ A test that reads a documentation file belongs in `scripts/tests`. Placed anywhe
 does not run for a docs-only pull request and would fail on `main` after the merge.
 `scripts/tests/test_docs_only.py` pins the rule and the workflow conditions.
 
+**UI-only pull requests.** The same script answers, with `--ui-only`, whether every changed path
+is under `ui/` or documentation, with at least one under `ui/` (maintainer decision, 22 December
+2026). Then the `unit` shards and `quarantined tests` skip; `test (3.14)` still reports and runs,
+without coverage, the Python tests that read files under `ui/` (the list in its step "Tests that
+read the interface"), and the documentation tests when documentation changed too. `ui (gates)`
+runs `test_ui_real_build.py` against the real build, and `lint` runs as before (it measures the
+duplication in `ui/src`). A test that reads a file under `ui/` must be on that list:
+`scripts/tests/test_docs_only.py` finds every Python file that names a tracked file under `ui/`
+and fails for one that is neither listed nor explained in its `NOT_READERS`. A test that scans
+every tracked file (`test_no_legacy_name.py`) names no file, so it is on the list by hand. After
+the merge, `main` counts a UI-only pull request as tested (`test (3.14)` and `ui` succeeded), so
+a Python test that reads `ui/` and is missing from the list fails only in the night's run.
+
 ## What CI runs, and when
 
 GitHub Actions time is a cost, so CI has three tiers. A pull request runs the **lean** tier, which
@@ -405,6 +418,7 @@ every missing output of it means "the lean tier".
 | Pull request (draft or not, Dependabot's too) | the lean tier: `lint`, `ui`, `docs`, the 3.14 `unit` shards (six) and `test (3.14)` (the coverage gate and the ratchets), `quarantined tests`, `release gate`, `time budgets` |
 | Pull request with the label `ci:integration` | the lean tier plus `integration / ...` (`integration (services)`, `(python assets)`, `(docker)` and `docs-examples`) on a push or a reopening; adding the label, at opening too, starts only the latter, as `integration-label / ...` |
 | Documentation-only pull request | see the section above: `test (3.14)` (the documentation tests), `docs`, `release gate`, `time budgets` |
+| UI-only pull request (`ui/`, and documentation, only) | the lean tier without the `unit` shards and `quarantined tests`: `test (3.14)` runs only the Python tests that read files under `ui/`, without the Python coverage gate, and the documentation tests when documentation changed too (see the section above) |
 | Release pull request (branch `release-please--*`) | the lean tier; `release gate` fails until a full run succeeded on its head commit (below) |
 | Push to `main`: the squash merge of an up-to-date pull request whose last run was green | `lint`, `docs`, `time budgets` (the rest was just tested on the same tree) |
 | Push to `main`: anything else (a direct push, a re-run that failed, any doubt) | the lean tier |
