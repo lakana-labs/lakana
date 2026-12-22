@@ -98,7 +98,7 @@ function npmRun(script) {
 // untested function alone. A third probe runs the project's own coverage settings, with no
 // override, to show that a file no test loads is still counted. The whole suite
 // ran 180-270 s on CI's runners and, under load, past the 360 s these runs get (#822); the
-// `ui (unit, N/2)` jobs still run it with coverage, like `npm run check`.
+// `ui (unit)` job still runs it with coverage, like `npm run check`.
 /**
  * Source of a function with twenty statements.
  *
