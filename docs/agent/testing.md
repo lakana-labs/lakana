@@ -242,7 +242,7 @@ every core busy), and `packages/lakana-server/tests/cli` without the integration
 `scripts/test_support/cli_env.py`, which clears the CLI's own variables and GitHub Actions' OIDC
 request variables and asks for plain output.
 
-### The server and worker tests copy one catalog and skip fsync (#327)
+### The server, worker and core tests copy one catalog and skip fsync (#327)
 
 Every server test still gets its own SQLite file and its own app; two costs are shared instead.
 
@@ -265,6 +265,15 @@ Every server test still gets its own SQLite file and its own app; two costs are 
   `tests/test_test_databases.py` pins it as `test_test_hygiene.py` does for the server. Two
   set-back tests of `test_python_tasks.py` that the slow-test ratchet flagged went from 2.0–3.0 s
   to 0.7–1.0 s on their own (2026-10-30, Python 3.14, `--cov`, `--basetemp` on disk).
+- **So do the core tests.** `packages/lakana-core/tests/conftest.py` has the same
+  `_sqlite_commits_without_fsync` and `catalog_template`. A module that needs a database file
+  (two connections, a lock, a commit another session must see) builds its engine on
+  `copied_catalog(catalog_template, path)` from `core_test_helpers.py`; the in-memory `session`
+  loads the template's bytes into each new connection (`sqlite3.Connection.deserialize`, 1 ms
+  against 25 ms for `create_all`). `test_migrations.py` copies a file per revision
+  (`migrated_db`) instead of upgrading from an empty database. Only a test of schema creation
+  itself (`test_db.py`'s engine tests, `test_migrate.py`, the drift check of
+  `test_migrations.py`) still builds the schema. `tests/test_test_databases.py` pins it.
 
 Measured 2026-10-24, `packages/lakana-server` alone, Python 3.14, `-n 2 --dist loadfile`, no
 coverage, 6 GB scope, `--basetemp` on disk: 1,099 s before, 116 s after; the 902 tests under
@@ -276,6 +285,15 @@ and 14 ms without. Where `fsync` is cheap (a `tmpfs` such as `/tmp` on this mach
 runners) the gain is small: CI's unit steps took as long after the change as before (3.14 with
 coverage 19.3 against 18.4 min, 3.11 15.2 against 13.9 min, within run-to-run noise). The
 change pays off for a `--basetemp` on a real disk, as the agents' capped runs use.
+
+### Write each test for speed
+
+A new test runs on every pull request, so write it for speed. Share costly setup: copy
+`catalog_template` or `migrated_db` instead of creating a schema, and use the shared apps and
+servers the conftests provide. Never wait for real time: inject a clock or a `monotonic` and move
+it, instead of a `sleep` or a real timeout. Use the smallest data that shows the behaviour: patch
+a budget or batch size down (the artifact release tests set `RELEASE_BUDGET_FILES` to 3) rather
+than build hundreds of rows. A unit test that takes 1 s or more says why in its docstring.
 
 ## Pull requests that change documentation only
 
