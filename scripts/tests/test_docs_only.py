@@ -538,7 +538,7 @@ def _named_paths(source: str) -> set[str]:
 
 
 @functools.cache
-def _module(path: str) -> tuple[str, frozenset[str]]:
+def _source(path: str) -> str:
     """Read a tracked Python file once for both scans.
 
     Parameters
@@ -548,11 +548,65 @@ def _module(path: str) -> tuple[str, frozenset[str]]:
 
     Returns
     -------
-    tuple of (str, frozenset of str)
-        Its source and the paths it names (`_named_paths`).
+    str
+        Its source.
     """
-    source = (ROOT / path).read_text(encoding="utf-8")
-    return source, frozenset(_named_paths(source))
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+@functools.cache
+def _module_names(path: str) -> frozenset[str]:
+    """Parse a tracked Python file once for both scans.
+
+    Parameters
+    ----------
+    path
+        Its repository-relative path.
+
+    Returns
+    -------
+    frozenset of str
+        The paths it names (`_named_paths`).
+    """
+    return frozenset(_named_paths(_source(path)))
+
+
+def _may_name(targets: set[str], bases: tuple[str, ...]) -> re.Pattern[str]:
+    """Build the text search that spares `_readers` from parsing every module.
+
+    Parameters
+    ----------
+    targets
+        The tracked files that count.
+    bases
+        What a name may be relative to, as for `_readers`.
+
+    Returns
+    -------
+    re.Pattern of str
+        Matches any source with a string that starts like the path of a target relative to a
+        base: only such a module can name one.
+    """
+    files: set[str] = set()
+    folders: dict[str, set[str]] = {}
+    for target in targets:
+        for base in bases:
+            prefix = base.replace("{package}", "/".join(target.split("/")[:2]) + "/")
+            if target.startswith(prefix):
+                start, *rest = map(re.escape, target.removeprefix(prefix).split("/"))
+                if rest:
+                    folders.setdefault(start, set()).add(rest[0])
+                else:
+                    files.add(start)
+    # A folder counts only with more of the path behind it: in the string, or joined to it.
+    # Between the two: space, brackets, a line continuation, a comment, a string prefix.
+    joined = r"""/*["'](?:[\s)\\]|#[^\n]*\n)*[rRfFuU]{0,2}["'/]"""
+    ways = [rf"""(?:{"|".join(sorted(files))})/*["'{{]"""] if files else []
+    ways += [
+        rf"""{folder}(?:{joined}|/(?:{"|".join(sorted(inside))})["'{{/])"""
+        for folder, inside in sorted(folders.items())
+    ]
+    return re.compile(rf"""["'}}]/*(?:{"|".join(ways)})""")
 
 
 def _tracked(*patterns: str) -> list[str]:
@@ -607,13 +661,16 @@ def _readers(
     """
     folders = {"/".join(f.split("/")[:i]) for f in targets for i in range(1, f.count("/") + 1)}
     folders -= roots
+    may_name = _may_name(targets, bases)
     readers: dict[str, set[str]] = {}
     for module in modules:
-        source, names = _module(module)
+        source = _source(module)
+        if not may_name.search(source):
+            continue
         package = "/".join(module.split("/")[:2]) + "/"
         bare = bare_names is None or bare_names.search(source) is not None
         found = set()
-        for name in names:
+        for name in _module_names(module):
             if "/" not in name and not bare:
                 continue
             for base in bases:
@@ -751,6 +808,31 @@ def test_the_reader_scan_finds_the_ways_tests_name_a_file() -> None:
     )
     assert {"ui/src/api", "package.json", "ui/src/i18n/en.json"} <= _named_paths(source)
     assert "not a path" not in _named_paths(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'ROOT / "ui" / "src" / "api"',
+        '(ROOT / "ui") / "package.json"',
+        'ROOT / "ui/src/api/client.ts"',
+        'ROOT / "/ui/src/api/"',
+        'f"{ROOT}/ui/src/api/client.ts"',  # ruff: ignore[missing-f-string-syntax]
+        '(\n    ROOT\n    / "ui"\n    / "package.json"\n)',
+        '"ui/" "src/api/client.ts"',
+        '"ui/" f"src/api/client.ts"',
+        'ROOT / "ui"  # why\n/ "package.json"',
+        'ROOT / "ui" \\\n/ "package.json"',
+        'UI / "package.json"',
+        'UI / "src/api"',
+    ],
+)
+def test_the_text_search_lets_every_way_of_naming_a_file_through(source: str) -> None:
+    """The scan parses only what the text search finds, so that must not miss a reader."""
+    targets = {"ui/package.json", "ui/src/api/client.ts"}
+    may_name = _may_name(targets, ("", "ui/", "ui/src/"))
+    assert may_name.search(source)
+    assert not may_name.search('get("/api/v1/tables"); x = "build/ui"')
 
 
 FAKE_UV = """#!/bin/sh
