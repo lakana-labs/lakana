@@ -58,8 +58,11 @@ jobs:
       - run: uv sync --all-packages --all-groups --all-extras --locked
       - name: bandit
         run: uv run --with 'bandit[toml]' bandit -r packages -c pyproject.toml
+      # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9) in Pillow 13.0.0 has no published fix yet; Lakana
+      # opens only JPEG, PNG and WebP pictures and never uses ImageMath, so it is not affected.
+      # Remove the ignore with the bump to Pillow 13.1.0 (#1117).
       - name: pip-audit
-        run: uv run --locked --all-groups --with pip-audit pip-audit
+        run: uv run --locked --all-groups --with pip-audit pip-audit --ignore-vuln GHSA-rr9w-vmjp-9cg9
       - name: Dependency licences
         run: uv run python scripts/check_licenses.py
 
