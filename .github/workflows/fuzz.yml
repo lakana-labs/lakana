@@ -17,7 +17,7 @@ name: Fuzzing
 # either, but a fork's run should not hold the token at all. A fork's change is fuzzed by the
 # nightly run once it is merged (docs/agent/security.md, "Fuzzing").
 #
-# On GitHub's runner, never `CI_RUNNER`: the actions build and run Docker images, and a pull
+# On GitHub's runner: the actions build and run Docker images, and a pull
 # request's harnesses are its own code. The actions clone the repository themselves (a public
 # one, so without a token) and build .clusterfuzzlite/Dockerfile; their own images
 # (gcr.io/oss-fuzz-base/clusterfuzzlite-*:v1) are named by the actions, not by this file.
