@@ -62,7 +62,11 @@ jobs:
       # The tier of this run (docs/agent/testing.md, "CI tiers"). A pull request and a push run the
       # lean tier; `workflow_dispatch` and `schedule` run the full one, a scheduled run only when
       # `main` has a commit the last successful scheduled run did not test (`idle` otherwise: the
-      # jobs skip). The label `ci:integration` adds the integration jobs to a pull request.
+      # jobs skip). The label `ci:integration` adds the integration jobs to a pull request on a
+      # push to it and when it is reopened, but not when it is opened: a label set at opening
+      # also fires a `labeled` event, whose run of ci-label.yml runs them (whether the `opened`
+      # payload already lists the label is a race; it did on #1123, not on #1121). An unreadable
+      # action counts as a push, so a doubt may run them twice but never not at all.
       # Anything unreadable means the lean tier and no full run: the jobs of the lean tier are
       # the required checks, and a failed lookup of the last night runs the full tier.
       - id: tier
@@ -70,6 +74,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
           nightly=false full=false idle=false integration=false
@@ -90,7 +95,11 @@ jobs:
               ;;
             pull_request)
               if printf '%s' "$LABELS" | grep -qF '"ci:integration"'; then
-                integration=true
+                if [ "$ACTION" = "opened" ]; then
+                  echo "Opened with the label ci:integration: its labeled event runs the integration jobs (ci-label.yml), not this run."
+                else
+                  integration=true
+                fi
               fi
               ;;
           esac

@@ -403,7 +403,7 @@ every missing output of it means "the lean tier".
 | Event | Runs |
 |---|---|
 | Pull request (draft or not, Dependabot's too) | the lean tier: `lint`, `ui`, `docs`, the 3.14 `unit` shards (six) and `test (3.14)` (the coverage gate and the ratchets), `quarantined tests`, `release gate`, `time budgets` |
-| Pull request with the label `ci:integration` | the lean tier plus `integration / ...` (`integration (services)`, `(python assets)`, `(docker)` and `docs-examples`); adding the label starts only the latter, as `integration-label / ...` |
+| Pull request with the label `ci:integration` | the lean tier plus `integration / ...` (`integration (services)`, `(python assets)`, `(docker)` and `docs-examples`) on a push or a reopening; adding the label, at opening too, starts only the latter, as `integration-label / ...` |
 | Documentation-only pull request | see the section above: `test (3.14)` (the documentation tests), `docs`, `release gate`, `time budgets` |
 | Release pull request (branch `release-please--*`) | the lean tier; `release gate` fails until a full run succeeded on its head commit (below) |
 | Push to `main`: the squash merge of an up-to-date pull request whose last run was green | `lint`, `docs`, `time budgets` (the rest was just tested on the same tree) |
@@ -607,7 +607,12 @@ breaks: another Python version, another OS, the services, the examples. So (22 D
      The jobs live in the reusable workflow `integration.yml`. `ci.yml` calls it as the job
      `integration` (full tier, or a pull request that carries the label, on each push), and
      `ci-label.yml`, which reacts only to `labeled` and only to this label, calls it as
-     `integration-label`. `ci.yml` has no `labeled` trigger on purpose: a label must not
+     `integration-label`. Each event runs them once: a push to or a reopening of a labelled pull
+     request through `ci.yml`, adding the label through `ci-label.yml`. A pull request opened
+     with the label gets both an `opened` and a `labeled` event, and whether the `opened`
+     payload already lists the label is a race (it did on #1123, which ran them twice, and not on
+     #1121), so `ci.yml` ignores the label on `opened` and leaves the run to the `labeled` one.
+     `ci.yml` has no `labeled` trigger on purpose: a label must not
      replace the pull request's run, and a run in which the lean jobs were skipped would
      report skipped checks named `test (3.14)`, `ui` and so on, which count as passing for branch
      protection. A called job is reported as `CALLER / JOB`, so no check of a label run has a

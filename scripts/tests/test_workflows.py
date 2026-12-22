@@ -1555,6 +1555,7 @@ def _tier(
     tmp_path: Path,
     event: str,
     *,
+    action: str = "synchronize",
     labels: str = "[]",
     last_sha: str = "",
     sha: str = "a" * 40,
@@ -1568,6 +1569,8 @@ def _tier(
         Scratch directory for the fake ``gh`` and the output file.
     event
         ``GITHUB_EVENT_NAME``.
+    action
+        ``github.event.action``: for a pull request ``opened``, ``synchronize`` or ``reopened``.
     labels
         The pull request's label names as JSON (``toJSON`` of the list).
     last_sha
@@ -1597,11 +1600,13 @@ def _tier(
         "GITHUB_SHA": sha,
         "GH_TOKEN": "t",
         "EVENT": event,
+        "ACTION": action,
         "LABELS": labels,
         "FAKE_LAST_SHA": last_sha,
         "FAKE_GH_FAIL": "1" if gh_fails else "0",
     }
-    assert set(step["env"]) == {"GH_TOKEN", "EVENT", "LABELS"}
+    assert set(step["env"]) == {"GH_TOKEN", "EVENT", "ACTION", "LABELS"}
+    assert step["env"]["ACTION"] == "${{ github.event.action }}"
     shell = step["shell"].replace("{0}", "").split()
     script = tmp_path / "tier.sh"
     script.write_text(step["run"])
@@ -4065,6 +4070,105 @@ def test_the_label_is_read_from_the_pull_request_on_a_push_to_a_labelled_pull_re
     outputs = _tier(tmp_path, "pull_request", labels='["ci:integration"]')
     assert outputs["integration"] == "true"
     assert _workflow()[True]["pull_request"]["types"] == ["opened", "synchronize", "reopened"]
+
+
+LABEL = '["type:test", "ci:integration"]'
+"""The labels of a pull request that carries ``ci:integration``, as ``toJSON`` prints them."""
+
+
+def _integration_runs(tmp_path: Path, events: list[tuple[str, str, str | None]]) -> int:
+    """Count the runs of the integration jobs that a sequence of pull-request events starts.
+
+    Parameters
+    ----------
+    tmp_path
+        Scratch directory for the ``tier`` step.
+    events
+        Each event's action, the labels its payload lists (JSON) and, for ``labeled``, the
+        label that was added.
+
+    Returns
+    -------
+    int
+        How many of the events run ``integration.yml``: ci.yml's runs through its ``tier``
+        step, ci-label.yml's through its job condition.
+    """
+    label_job = yaml.safe_load((WORKFLOWS / "ci-label.yml").read_text())["jobs"]
+    (condition,) = [job["if"] for job in label_job.values()]
+    match = re.fullmatch(r"\$\{\{ github\.event\.label\.name == '([\w:-]+)' \}\}", condition)
+    assert match, condition
+    ci_types = _workflow()[True]["pull_request"]["types"]
+    count = 0
+    for number, (action, labels, added) in enumerate(events):
+        if action == "labeled":
+            count += added == match.group(1)
+        elif action in ci_types:
+            run = tmp_path / str(number)
+            run.mkdir()
+            count += (
+                _tier(run, "pull_request", action=action, labels=labels)["integration"] == "true"
+            )
+    return count
+
+
+@pytest.mark.parametrize(
+    ("events", "expected"),
+    [
+        pytest.param(
+            [("opened", LABEL, None), ("labeled", LABEL, "ci:integration")],
+            1,
+            id="opened with the label, which the opened payload lists (#1123)",
+        ),
+        pytest.param(
+            [("opened", "[]", None), ("labeled", LABEL, "ci:integration")],
+            1,
+            id="opened with the label, which the opened payload does not list yet (#1121)",
+        ),
+        pytest.param(
+            [("labeled", LABEL, "ci:integration"), ("opened", LABEL, None)],
+            1,
+            id="opened with the label, the labeled event delivered first",
+        ),
+        pytest.param(
+            [
+                ("opened", "[]", None),
+                ("synchronize", "[]", None),
+                ("labeled", LABEL, "ci:integration"),
+            ],
+            1,
+            id="the label added after the opening",
+        ),
+        pytest.param(
+            [
+                ("opened", "[]", None),
+                ("labeled", LABEL, "ci:integration"),
+                ("synchronize", LABEL, None),
+            ],
+            2,
+            id="the label added, then a push: one run for each commit",
+        ),
+        pytest.param([("synchronize", LABEL, None)], 1, id="a push to a labelled pull request"),
+        pytest.param([("reopened", LABEL, None)], 1, id="a labelled pull request reopened"),
+        pytest.param(
+            [("opened", "[]", None), ("labeled", '["type:test"]', "type:test")],
+            0,
+            id="another label",
+        ),
+        pytest.param([("synchronize", '["type:test"]', None)], 0, id="a push without the label"),
+    ],
+)
+def test_each_event_runs_the_integration_jobs_once(
+    tmp_path: Path, events: list[tuple[str, str, str | None]], expected: int
+) -> None:
+    """Opened with the label, labelled later, pushed to: one run each, never none, never two."""
+    assert _integration_runs(tmp_path, events) == expected
+
+
+def test_an_unreadable_action_runs_the_integration_jobs_rather_than_lose_them(
+    tmp_path: Path,
+) -> None:
+    """Only a plain ``opened`` leaves the run to ci-label.yml; any doubt runs them here."""
+    assert _tier(tmp_path, "pull_request", action="", labels=LABEL)["integration"] == "true"
 
 
 def test_a_failed_nightly_is_labelled_for_ci_not_for_security(tmp_path: Path) -> None:
