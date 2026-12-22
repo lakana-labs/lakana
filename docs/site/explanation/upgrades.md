@@ -218,18 +218,18 @@ warning in its log at start, with what to do:
 
 ### Building a project's environment is stricter about broken packages
 
-The images now carry uv 0.14, which refuses packages that uv 0.13 still installed. A project that
-locks one fails when its environment is next built; an environment that is already built keeps
-working. Packages from PyPI are rarely affected, a private package index more likely. The task's
-log shows which case it is:
+The images now carry uv 0.14, which refuses packages that uv 0.13 still installed. With the
+Compose bundle, the upgrade builds every project's environment anew at its next Python task, and a
+project that locks such a package fails then. Packages from PyPI are rarely affected, a private
+package index more likely. The task's log shows which case it is:
 
-- **`Size mismatch`:** the index reports a wrong file size, and `uv.lock` has it as `size`. Correct
-  the size on the index and lock the project again, or delete the wrong `size` from the file's
-  entry in `uv.lock`; then deploy. uv's setting `ignore-file-sizes` has no effect here, because
-  the worker does not read a project's uv settings.
-- **An invalid or repeated entry in a wheel:** the wheel holds the same path twice, or a script
-  with an invalid name (`Invalid entry point name`). Build and publish the package again under a
-  new version, lock the project again and deploy.
+- **`Size mismatch`:** the index reports a file size that is too small, and `uv.lock` has it as
+  `size`. Correct the size on the index and run `uv lock --refresh`, or delete the wrong `size`
+  from the file's entry in `uv.lock`; then commit and deploy. uv's setting `ignore-file-sizes` has
+  no effect here, because the worker does not read a project's uv settings.
+- **`multiple entries for the same output path`** or **`Invalid entry point name`:** the wheel
+  holds the same path twice, or a script with an invalid name. Publish a corrected version, or
+  choose another one, run `uv lock --upgrade-package NAME`, commit and deploy.
 
 ### Clients keep values they do not know
 
