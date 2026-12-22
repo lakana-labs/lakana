@@ -600,7 +600,8 @@ def _may_name(targets: set[str], bases: tuple[str, ...]) -> re.Pattern[str]:
                 else:
                     files.add(start)
     # A folder counts only with more of the path behind it: in the string, or joined to it.
-    joined = r"""/*["'][\s)]*["'/]"""
+    # Between the two: space, brackets, a line continuation, a comment, a string prefix.
+    joined = r"""/*["'](?:[\s)\\]|#[^\n]*\n)*[rRfFuU]{0,2}["'/]"""
     ways = [rf"""(?:{"|".join(sorted(files))})/*["'{{]"""] if files else []
     ways += [
         rf"""{folder}(?:{joined}|/(?:{"|".join(sorted(inside))})["'{{/])"""
@@ -820,6 +821,9 @@ def test_the_reader_scan_finds_the_ways_tests_name_a_file() -> None:
         'f"{ROOT}/ui/src/api/client.ts"',  # ruff: ignore[missing-f-string-syntax]
         '(\n    ROOT\n    / "ui"\n    / "package.json"\n)',
         '"ui/" "src/api/client.ts"',
+        '"ui/" f"src/api/client.ts"',
+        'ROOT / "ui"  # why\n/ "package.json"',
+        'ROOT / "ui" \\\n/ "package.json"',
         'UI / "package.json"',
         'UI / "src/api"',
     ],
