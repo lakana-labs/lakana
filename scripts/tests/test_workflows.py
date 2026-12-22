@@ -964,7 +964,7 @@ def test_the_ui_jobs_share_one_scope_step() -> None:
     assert all(scope == scopes[0] for scope in scopes)
 
 
-def _run_ui_scope_step(tmp_path: Path, changed: str) -> str:
+def _run_ui_scope_step(tmp_path: Path, changed: str, *, moved_from: str = "README.md") -> str:
     """Run the ``scope`` step of the ``ui`` jobs over a pull request that changes one file.
 
     Parameters
@@ -973,6 +973,8 @@ def _run_ui_scope_step(tmp_path: Path, changed: str) -> str:
         Directory for the scratch repository and the output file.
     changed
         The file the pull request's one commit adds.
+    moved_from
+        The base's one file; any but the default is gone in the pull request.
 
     Returns
     -------
@@ -1000,8 +1002,10 @@ def _run_ui_scope_step(tmp_path: Path, changed: str) -> str:
         git("-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", name)
 
     git("init", "-q")
-    commit("README.md")
+    commit(moved_from)
     base = git("rev-parse", "HEAD")
+    if moved_from != "README.md":
+        git("rm", "-q", moved_from)
     commit(changed)
     env |= {"EVENT": "pull_request", "BASE_SHA": base}
     assert set(step["env"]) == {"EVENT", "BASE_SHA"}
@@ -1018,7 +1022,11 @@ def _run_ui_scope_step(tmp_path: Path, changed: str) -> str:
         ".github/workflows/ci.yml",
         "scripts/coverage_gate.py",
         "packages/lakana-server/src/lakana_server/ui.py",
+        "packages/lakana-server/tests/conftest.py",
+        "packages/lakana-server/tests/server_test_helpers.py",
         "packages/lakana-server/tests/test_ui_real_build.py",
+        "packages/lakana-server/pyproject.toml",
+        "packages/lakana-core/src/lakana_core/catalog/service.py",
     ],
 )
 def test_the_ui_job_runs_for_a_ui_change(path: str, tmp_path: Path) -> None:
@@ -1026,10 +1034,25 @@ def test_the_ui_job_runs_for_a_ui_change(path: str, tmp_path: Path) -> None:
     assert "run=true" in _run_ui_scope_step(tmp_path, path)
 
 
-@pytest.mark.parametrize("path", ["packages/lakana/src/lakana/cli.py", "docs/site/index.md"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "packages/lakana/src/lakana/cli.py",
+        "packages/lakana-core/tests/test_models.py",
+        "packages/lakana-server/tests/api/test_schemas_warnings.py",
+        "docs/site/index.md",
+    ],
+)
 def test_the_ui_job_skips_a_change_outside_ui(path: str, tmp_path: Path) -> None:
     """A pull request that provably touches nothing of the interface skips its gates."""
     assert _run_ui_scope_step(tmp_path, path) == ""
+
+
+def test_the_ui_job_runs_when_a_file_leaves_the_server(tmp_path: Path) -> None:
+    """Git shows a moved file under its new name only, unless it is told not to pair them."""
+    moved = "packages/lakana-server/src/lakana_server/api/errors.py"
+    changed = "packages/lakana-server/tests/errors.py"
+    assert "run=true" in _run_ui_scope_step(tmp_path, changed, moved_from=moved)
 
 
 @pytest.mark.parametrize("name", UI_WORK_JOBS)
