@@ -2579,6 +2579,31 @@ def test_a_descriptor_number_the_code_reuses_is_not_taken_for_the_harness_s_dire
     assert world.client.artifacts.uploads == []
 
 
+def test_a_failing_fstat_after_opening_the_output_directory_leaks_no_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The harness closes a directory it opened but could not identify."""
+    description: Any = SimpleNamespace(work_dir=tmp_path, input_kinds={}, output="artifact")
+    opened = watch_opened_descriptors(monkeypatch)
+    real = os.fstat
+    identified: list[int] = []
+
+    def failing(fd: int) -> os.stat_result:
+        identified.append(fd)
+        assert fd in opened.numbers  # the descriptor this test is about is the one being watched
+        monkeypatch.setattr(runner.os, "fstat", real)
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(runner.os, "fstat", failing)
+    with (
+        pytest.raises(OSError, match="Input/output error"),
+        _artifact_harness.make_workspace(description),
+    ):
+        pass  # pragma: no cover - the workspace raises before it yields
+    assert len(identified) == 1
+    assert opened.leaked() == []
+
+
 def test_the_workspace_closes_only_a_descriptor_that_is_still_its_directory(
     tmp_path: Path,
 ) -> None:
