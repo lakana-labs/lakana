@@ -299,7 +299,7 @@ Every server test still gets its own SQLite file and its own app; two costs are 
   against 25 ms for `create_all`). `test_migrations.py` copies a file per revision
   (`migrated_db`) instead of upgrading from an empty database. Only a test of schema creation
   itself (`test_db.py`'s engine tests, `test_migrate.py`, the drift check of
-  `test_migrations.py`) still builds the schema. `tests/test_test_databases.py` pins it.
+  `test_migrations.py`) still builds the schema. `tests/test_core_test_databases.py` pins it.
 
 Measured 2026-10-24, `packages/lakana-server` alone, Python 3.14, `-n 2 --dist loadfile`, no
 coverage, 6 GB scope, `--basetemp` on disk: 1,099 s before, 116 s after; the 902 tests under
