@@ -33,7 +33,7 @@ SKIPPED_JOBS = {
     "security.yml": ("static", "npm-audit"),
 }
 ALWAYS_RUN = {
-    "ci.yml": ("changes", "test", "docs", "budgets", "release-gate", "release-gate-rerun"),
+    "ci.yml": ("changes", "test", "docs", "budgets", "release-gate"),
     "security.yml": ("changes", "secrets"),
 }
 HEAVY_ONLY = "!cancelled() && needs.changes.outputs.docs_only != 'true'"
@@ -217,10 +217,6 @@ def test_jobs_that_guard_every_change_have_no_condition(workflow: str, name: str
     elif name == "release-gate":
         assert _jobs(workflow)[name]["if"] == (
             "${{ !cancelled() && github.event_name == 'pull_request' }}"
-        )
-    elif name == "release-gate-rerun":
-        assert _jobs(workflow)[name]["if"] == (
-            "${{ github.event_name == 'workflow_dispatch' && success() }}"
         )
     elif name not in ("test",):
         assert "if" not in _jobs(workflow)[name]

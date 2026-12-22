@@ -20,7 +20,6 @@
 "* / docs-examples" = 5
 "test (*)" = 10
 "release gate" = 5
-"release gate (rerun)" = 15
 "compose-smoke" = 60
 "five-minute" = 60
 "lint" = 10

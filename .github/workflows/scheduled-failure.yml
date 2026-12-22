@@ -8,6 +8,10 @@ name: Scheduled failure report
 # scheduled run passes again. scripts/tests/test_workflows.py pins the list below to every
 # scheduled workflow (mutation.yml is left out on purpose).
 
+# The trigger lists "CI", which also runs for pull requests and pushes: each of those starts this
+# workflow too, and its one job is skipped at once by the `if` below (a trigger cannot filter
+# on the other run's event). The skipped runs in the Actions list are expected, and cost nothing.
+
 on:
   workflow_run:
     workflows: ["CI", "Dependency canary", "CodeQL", "Fuzzing", "Scorecard", "Security (deep)"]

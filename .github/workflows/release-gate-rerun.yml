@@ -1,0 +1,70 @@
+name: Release gate re-run
+
+# `release gate` in ci.yml fails on a release PR until a successful manual run (`workflow_dispatch`)
+# of ci.yml exists for the PR's head commit. A run counts as successful only when it has ended, so
+# this cannot be a job of that run: it is a workflow that starts when the run completed, and re-runs
+# the `release gate` job of the pull request's own run. It runs from the default branch, checks out
+# nothing and runs no code of any pull request; it only calls the API, with the run's branch and
+# commit passed as environment variables. A run that did not succeed, or was not a manual one,
+# ends the workflow at its first condition. If the PR's own run is still going (a job of a running
+# workflow cannot be re-run), it waits up to five minutes, then says to re-run the job by hand.
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: release gate (rerun)
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write          # re-run the gate job of the pull request's run
+      pull-requests: read     # find the open pull request of the branch
+    steps:
+      - name: Re-run the release gate of the pull request
+        shell: bash --noprofile --norc -eo pipefail {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          export SHA BRANCH
+          case "$BRANCH" in
+            release-please--*) ;;
+            *)
+              echo "::notice::$BRANCH is not a release branch: nothing to re-run."
+              exit 0
+              ;;
+          esac
+          pr="$(gh pr list --head "$BRANCH" --state open --json number,headRefOid \
+            --jq '[.[] | select(.headRefOid == env.SHA)][0].number // empty')"
+          if [ -z "$pr" ]; then
+            echo "::notice::No open pull request has $SHA as its head: nothing to re-run."
+            exit 0
+          fi
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            run="$(gh api "repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=pull_request&head_sha=${SHA}&per_page=20" \
+              --jq '[.workflow_runs[] | select(.head_branch == env.BRANCH)] | sort_by(.run_number) | if length == 0 then "" else last | "\(.id) \(.status)" end')"
+            if [ "${run#* }" = "completed" ]; then break; fi
+            echo "The run of pull request #$pr has not finished yet (attempt $attempt of 10)."
+            sleep 30
+          done
+          id="${run%% *}"
+          if [ -z "$id" ] || [ "${run#* }" != "completed" ]; then
+            echo "::warning::The run of pull request #$pr has not finished: re-run its job 'release gate' by hand once it has."
+            exit 0
+          fi
+          job="$(gh api "repos/${GH_REPO}/actions/runs/${id}/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name == "release gate")][0].id // empty')"
+          if [ -z "$job" ]; then
+            echo "::warning::The run $id of pull request #$pr has no job 'release gate': re-run it by hand."
+            exit 0
+          fi
+          gh api --method POST "repos/${GH_REPO}/actions/jobs/${job}/rerun" > /dev/null
+          echo "Re-ran 'release gate' (job $job) in run $id of pull request #$pr."

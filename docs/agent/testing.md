@@ -96,8 +96,9 @@ in a unit test without root; `scripts/compose_smoke_test.sh` pins it end to end.
 
 ## Running the unit suite in parallel
 
-CI runs the unit suite in shards, side by side, **five on Python 3.11 and six on 3.14**: the jobs
-`unit (3.11, 1/5)` to `(3.11, 5/5)` and `unit (3.14, 1/6)` to `(3.14, 6/6)`. `LAKANA_TEST_SHARD=I/N` (read by
+CI runs the unit suite in shards, side by side, **six on Python 3.14** (the lean tier of every pull
+request): the jobs `unit (3.14, 1/6)` to `(3.14, 6/6)`. Python 3.11 is the full tier's: one job,
+`unit (3.11)`, without shards (see "CI tiers"). `LAKANA_TEST_SHARD=I/N` (read by
 `scripts/pytest_selection.py`, which both `conftest.py` files load) keeps shard I of N: whole test
 files, spread over the shards by the seconds in `scripts/test-durations.json`, the longest first,
 each to the shard with the least time so far; a file without an entry counts one second and is
@@ -117,11 +118,12 @@ One run's times carry its runners' speed: the same files ran 1.3 times as long i
 another in the same run. The refresh of 9 December 2026 (#1008) therefore took the mean of two
 runs, each written by the command above to a file of its own.
 
-Within a shard the run is parallel too: the 3.11 shards use `-n auto --maxprocesses 3 --dist
+Within a shard the run is parallel too: the 3.11 job uses `-n auto --maxprocesses 3 --dist
 loadfile` (pytest-xdist). **The 3.14 shards, which measure coverage, use `--maxprocesses 2`**:
-they need more memory per process (below). The required checks `test (3.11)` and `test (3.14)`
-wait for the shards and pass only when every shard did (`needs.unit.result` covers both versions,
-so a failing shard fails both checks; the shard's own job names the test). `test (3.14)` also
+they need more memory per process (below). The required check `test (3.14)` waits for the shards
+and passes only when every shard did (`needs.unit.result` covers the version, so a failing shard
+fails it; the shard's own job names the test). `test (3.11)` is the same for the full tier's
+one job and is not a required check. `test (3.14)` also
 downloads each shard's coverage data, runs `coverage combine`, `coverage json` and `coverage report
 --skip-covered --show-missing`, then the coverage gate and the slow-test ratchet (see "Time
 budgets").
@@ -275,7 +277,7 @@ change pays off for a `--basetemp` on a real disk, as the agents' capped runs us
 A pull request that changes nothing but documentation skips the heavy jobs: `lint`, the `unit`
 shards, `integration` and its jobs, `five-minute`, `compose-smoke`, `docs-examples` and its shards, the macOS
 jobs, `quarantined tests` and `static`. The `test` job still
-runs on both Python versions, but only `scripts/tests`, which holds every test that reads the
+runs (as `test (3.14)`), but only `scripts/tests`, which holds every test that reads the
 documentation (the legacy-name check among them). `docs` (the block check, the strict build and the
 check of the built site), `changes`, `conventional`, `secrets`, `cla` and `time budgets` run as always. For a
 documentation-only change the `docs` job and the `test` job's `scripts/tests` together are the
@@ -299,10 +301,10 @@ Two things keep this from weakening the required checks:
 - The `changes` job takes `scripts/docs_only.py` from the base branch, so a pull request
   cannot change the rule it is judged by. A change to the rule takes effect for the pull
   requests after it.
-- `test (3.11)` and `test (3.14)` are required checks, and a skipped matrix job would never
-  report under those names. The `test` job therefore always runs and switches its steps: the
-  documentation tests for a docs-only change, otherwise the check of the `unit` shards (the
-  one thing that does change its matrix is a draft, below).
+- `test (3.14)` is a required check, and a skipped matrix job would never report under that
+  name. The `test` job therefore always runs and switches its steps: the documentation tests for
+  a docs-only change, otherwise the check of the `unit` shards (its matrix is the tier's version:
+  3.14, or 3.11 in the full run; see "CI tiers").
 
 A test that reads a documentation file belongs in `scripts/tests`. Placed anywhere else, it
 does not run for a docs-only pull request and would fail on `main` after the merge.
@@ -460,7 +462,8 @@ every missing output of it means "the lean tier".
   `fuzz.yml`, `scorecard.yml` or `security-deep.yml`: GitHub tells only the last editor of a cron about a red
   scheduled run, and the weekly image scan once failed unseen for three weeks. It opens one issue
   per workflow (`Scheduled run failed: <name>`, labelled `type:security`, assigned to the
-  maintainer) or comments on the one still open; close it once a scheduled run passes. Its one
+  maintainer; the nightly `CI` run's issue is labelled `area:ci` and `type:bug` instead, since it
+  fails on a test, not on a security control) or comments on the one still open; close it once a scheduled run passes. Its one
   job has `issues: write` and nothing else, checks nothing out and gets the run's fields as
   environment variables. A new scheduled workflow joins its list, or `_NOT_REPORTED` in
   `scripts/tests/test_workflows.py` says why not (`mutation.yml` today).
@@ -542,10 +545,14 @@ PR (the head branch `release-please--*`, which `release.yml` opens) it passes at
 release PR it passes only when a successful `workflow_dispatch` run of `ci.yml` exists for the PR's
 head commit; otherwise it fails and says how to start one. That run is started by hand, once per
 head commit (a push to the release branch makes a new head, which needs a new run). When the run
-succeeds, its last job `release gate (rerun)` finds the open pull request of the branch and
+has ended successfully, the workflow `release-gate-rerun.yml` (trigger `workflow_run` on `CI`,
+only for a successful `workflow_dispatch` run) finds the open pull request of the branch and
 re-runs the `release gate` job of the pull request's latest run through the API
-(`actions: write`), so the check turns green without a new push. If the pull request's run is
-still going, it waits up to five minutes, then says to re-run the job by hand. The gate reads
+(`actions: write` and `pull-requests: read` on its one job, no checkout, no pull request
+code), so the check turns green without a new push. It has to be a workflow of its own: a run is
+successful only once it has ended, so a job inside the run would re-run the gate too early.
+If the pull request's run is still going, it waits up to five minutes, then says to re-run the
+job by hand. The gate reads
 the branch name in its own job, not from `changes`, so a failed `changes` job cannot open it. See
 `docs/agent/release.md`, "The full run before a release".
 
@@ -553,6 +560,11 @@ the branch name in its own job, not from `changes`, so a failed `changes` job ca
 worker's isolation or the compose files) carry the label `ci:integration`; `compose-smoke`,
 `five-minute` and the 3.11 and macOS runs wait for the night, and `main` is fixed the next day
 if one fails. A red night is the next thing to fix.
+
+**A red `ci:integration` run does not block the merge.** `integration / ...` and
+`integration-label / ...` are not required checks, so GitHub lets a pull request merge on red
+ones. The author (and the reviewer) must look at them: a pull request that carries the label
+is not merged while one of its checks is red. Nothing enforces this; the rule does.
 
 ## The documentation site
 
@@ -1591,7 +1603,7 @@ all of them).
   test's, so each hook gets the project's 30 s plus its part (120 s to start, 65 s to stop). Locally, `npx --prefix ui playwright install firefox
   webkit` works without `--with-deps`, but WebKit does not start until the system libraries
   (`sudo npx playwright install-deps`) are installed; CI covers it.
-- **When it runs.** The `ui (…)` jobs run on drafts too, and each skips its steps when a
+- **When it runs.** The `ui (…)` jobs run on every pull request, drafts included, and each skips its steps when a
   pull request provably changes nothing under `ui/`, `tools/jscpd/`, the duplication and coverage scripts,
   the UI duplication baseline, lakana-server's `ui.py` and `test_ui_real_build.py`,
   `packages/lakana-server` or `packages/lakana-core` (for `e2e:server`), or `ci.yml`; they all
@@ -1929,7 +1941,7 @@ failure on `main`.
 Local runs before a push are lean and **selected by the package graph**: the static checks always,
 and the tests that import a package the change touches, read from the test files themselves. Nothing
 local replaces a CI gate: **the coverage gate, Python 3.11 and 3.13, the oldest Polars and
-macOS run only in CI** (`test (3.14)`, `test (3.11)`, the 3.11 shard's Polars step,
+macOS run only in CI** (`test (3.14)`, `test (3.11)`, the 3.11 job's Polars step,
 `test (macos)`). A local run of them is for reproducing a failure CI showed, and a coverage number
 from a local run of some packages is not a gate result: never report it as one.
 
@@ -2011,7 +2023,7 @@ it, the kill-or-record-equivalent policy, and the current exit-run results.
 
 `lakana[assets]` accepts `polars>=1.30` with no upper bound, and `uv.lock` holds Polars 2.x, so
 the whole suite runs on what new projects get. The oldest supported version runs as one extra
-step of the `unit (3.11, 3/5)` shard in `ci.yml` (about 3 min, not sharded itself): a first command asserts that `polars.__version__`
+step of the `unit (3.11)` job in `ci.yml` (about 3 min): a first command asserts that `polars.__version__`
 starts with `1.30.` (the `--with` overlay shadows the locked 2.x; a change in uv's layering
 must fail the step, not pass it on Polars 2), then `uv run --with 'polars==1.30.*' pytest` runs the
 test files that touch Polars (the harness, the SDK data plane, the worker's Python tasks and

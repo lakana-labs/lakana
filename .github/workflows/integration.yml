@@ -13,7 +13,10 @@ on:
 permissions:
   contents: read
 
-# Runner: the repository variable CI_RUNNER, as in ci.yml (docs/agent/testing.md, "CI runners").
+# Runner: the repository variable CI_RUNNER, as in ci.yml (docs/agent/testing.md, "CI runners"),
+# with one difference: for a pull request the author is `pull_request.user.login`, not the actor.
+# A label is added by a maintainer, so on a `labeled` event the actor is not Dependabot even for
+# Dependabot's pull request, whose code must still only run on GitHub's runners.
 jobs:
   # Runs the example projects the site shows, each against a fresh local instance (the full tier,
   # or a pull request with the label `ci:integration`), in one job: every job costs set-up, and
@@ -22,7 +25,7 @@ jobs:
   # job's output and compares the pages with it.
   docs-examples-shard:
     name: docs-examples (examples)
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.user.login || github.actor) != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -56,7 +59,7 @@ jobs:
   # output blocks match what the examples printed, which needs the captures of all shards.
   docs-examples:
     needs: docs-examples-shard
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.user.login || github.actor) != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Example job
@@ -108,7 +111,7 @@ jobs:
   # per project, exceeded it.
   integration-services:
     name: integration (services)
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.user.login || github.actor) != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -141,7 +144,7 @@ jobs:
   # a failure.
   integration-docker:
     name: integration (docker)
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.user.login || github.actor) != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -178,7 +181,7 @@ jobs:
   # tier has time, and every job costs set-up.
   integration-assets:
     name: integration (python assets)
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.user.login || github.actor) != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7

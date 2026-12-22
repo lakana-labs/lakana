@@ -218,6 +218,19 @@ RUNNER = (
     " || github.event.pull_request.head.repo.full_name == github.repository)"
     " && vars.CI_RUNNER) || 'ubuntu-latest' }}"
 )
+RUNNER_OF_A_CALLED_WORKFLOW = (
+    "${{ ((github.event_name == 'pull_request' && github.event.pull_request.user.login"
+    " || github.actor) != 'dependabot[bot]'"
+    " && (github.event_name != 'pull_request'"
+    " || github.event.pull_request.head.repo.full_name == github.repository)"
+    " && vars.CI_RUNNER) || 'ubuntu-latest' }}"
+)
+"""The runner of integration.yml: a pull request's author, not the actor, decides about Dependabot.
+
+A label is added by a maintainer, so on a `labeled` event `github.actor` is that maintainer even
+for Dependabot's pull request.
+"""
+RUNNER_OF = {"integration.yml": RUNNER_OF_A_CALLED_WORKFLOW}
 MACOS_JOB = "unit-macos"
 SWITCHABLE = (
     "ci.yml",
@@ -239,7 +252,8 @@ def test_every_ci_job_can_run_on_the_configured_runner(workflow: str) -> None:
     for name, job in _jobs(workflow).items():
         if (workflow, name) == ("ci.yml", MACOS_JOB) or "uses" in job:
             continue  # macOS only on GitHub's runners (see below); a call has no runner
-        assert job["runs-on"] == RUNNER, f"{workflow}: job `{name}` must use `runs-on: {RUNNER}`"
+        expected = RUNNER_OF.get(workflow, RUNNER)
+        assert job["runs-on"] == expected, f"{workflow}: job `{name}` must use `{expected}`"
 
 
 def test_a_release_is_built_and_published_on_github_s_runners() -> None:
@@ -1761,14 +1775,14 @@ def test_a_failed_changes_job_runs_the_lean_tier() -> None:
     The full tier's jobs (``full`` or ``integration`` empty) do not start: nothing requires them.
     """
     for name, job in _jobs("ci.yml").items():
-        if name in ("changes", *FULL_ONLY, *INTEGRATION, "release-gate-rerun"):
+        if name in ("changes", *FULL_ONLY, *INTEGRATION):
             continue
         assert runs(job, {"event": "pull_request"}), name
     for name in (*FULL_ONLY, *INTEGRATION):
         assert not runs(_jobs("ci.yml")[name], {}), name
 
 
-WITH_PERMISSIONS = ("changes", "budgets", "release-gate", "release-gate-rerun")
+WITH_PERMISSIONS = ("changes", "budgets", "release-gate")
 """The jobs with more than the workflow's read-only ``contents``; each has its own pin."""
 
 ALREADY_TESTED_OUTPUT = (
@@ -1976,11 +1990,7 @@ WHAT_RUNS = {
 def test_which_jobs_run_for_each_event(event: str) -> None:
     """The table in ``docs/agent/testing.md``, as the conditions evaluate it."""
     jobs = _jobs("ci.yml")
-    ran = {
-        name
-        for name, job in jobs.items()
-        if name not in ("changes", "release-gate-rerun") and runs(job, EVENTS[event])
-    }
+    ran = {name for name, job in jobs.items() if name != "changes" and runs(job, EVENTS[event])}
     assert ran == WHAT_RUNS[event]
 
 
@@ -2024,6 +2034,7 @@ esac
 
 def _run_gate_step(
     tmp_path: Path,
+    workflow: str,
     job: str,
     step_name: str,
     env: dict[str, str],
@@ -2034,8 +2045,10 @@ def _run_gate_step(
     ----------
     tmp_path
         Scratch directory for the fakes and the call log.
+    workflow
+        ``ci.yml`` (the gate) or ``release-gate-rerun.yml``.
     job
-        ``release-gate`` or ``release-gate-rerun``.
+        ``release-gate`` or ``rerun``.
     step_name
         The step's name.
     env
@@ -2046,7 +2059,7 @@ def _run_gate_step(
     tuple
         The finished process (its output as text) and the calls made to ``gh``, one per line.
     """
-    step = next(s for s in _jobs("ci.yml")[job]["steps"] if s["name"] == step_name)
+    step = next(s for s in _jobs(workflow)[job]["steps"] if s["name"] == step_name)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     for name, body in (("gh", FAKE_GATE_GH), ("sleep", "#!/bin/sh\nexit 0\n")):
@@ -2087,7 +2100,7 @@ def _gate(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess[str],
     tuple
         The finished process and the calls made to ``gh``.
     """
-    return _run_gate_step(tmp_path, "release-gate", "A full run on this commit", env)
+    return _run_gate_step(tmp_path, "ci.yml", "release-gate", "A full run on this commit", env)
 
 
 def test_the_release_gate_is_a_job_of_every_pull_request_run_and_reads_only_the_runs() -> None:
@@ -2153,7 +2166,7 @@ def test_the_gate_fails_closed_when_the_api_does(tmp_path: Path) -> None:
 
 
 def _rerun(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """Run the step of ``release gate (rerun)`` for a branch whose head is ``SHA``.
+    """Run the step of ``release-gate-rerun.yml`` for a branch whose head is ``SHA``.
 
     Parameters
     ----------
@@ -2169,31 +2182,65 @@ def _rerun(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess[str]
     """
     return _run_gate_step(
         tmp_path,
-        "release-gate-rerun",
+        "release-gate-rerun.yml",
+        "rerun",
         "Re-run the release gate of the pull request",
         {"BRANCH": "release-please--branches--main", "SHA": "c" * 40, **env},
     )
 
 
-def test_the_full_run_re_runs_the_gate_of_the_pull_request_when_it_succeeds() -> None:
-    """The last job of a manual run: it needs the whole full tier and writes only what it must."""
-    job = _jobs("ci.yml")["release-gate-rerun"]
+def _rerun_workflow() -> dict:
+    """Load ``release-gate-rerun.yml`` whole.
+
+    Returns
+    -------
+    dict
+        The parsed workflow; PyYAML reads the key ``on`` as ``True``.
+    """
+    return yaml.safe_load((WORKFLOWS / "release-gate-rerun.yml").read_text())
+
+
+def test_the_gate_is_re_run_after_the_full_run_has_ended_not_inside_it() -> None:
+    """A run counts as successful only once it has ended, so the re-run is a workflow of its own.
+
+    ``release gate`` looks for a *successful* manual run; a job of that run would start the
+    re-run while the run is still in progress, and the gate would find nothing and fail again.
+    The workflow starts when ``CI`` completed, and only for a successful manual run.
+    """
+    workflow = _rerun_workflow()
+    assert workflow[True] == {"workflow_run": {"workflows": ["CI"], "types": ["completed"]}}
+    assert yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["name"] == "CI"
+    assert "release-gate-rerun" not in _jobs("ci.yml")
+    assert "release-gate-rerun" not in _jobs("ci.yml")["budgets"]["needs"]
+    (job,) = workflow["jobs"].values()
     assert job["name"] == "release gate (rerun)"
-    assert job["if"] == "${{ github.event_name == 'workflow_dispatch' && success() }}"
-    assert set(job["needs"]) == {
-        "changes",
-        "test",
-        "test-macos",
-        "integration",
-        "five-minute",
-        "compose-smoke",
+    assert job["if"] == (
+        "${{ github.event.workflow_run.conclusion == 'success'"
+        " && github.event.workflow_run.event == 'workflow_dispatch' }}"
+    )
+
+
+def test_the_re_run_workflow_writes_only_actions_and_runs_no_code_of_a_pull_request() -> None:
+    """Job-level ``actions: write`` and ``pull-requests: read``; no checkout, no action, no `${{`.
+
+    It runs from the default branch with a token that can re-run jobs, so nothing from the
+    run it reacts to may reach a shell as text: the branch and commit come as environment.
+    """
+    workflow = _rerun_workflow()
+    assert workflow["permissions"] == {}
+    (job,) = workflow["jobs"].values()
+    assert job["permissions"] == {"actions": "write", "pull-requests": "read"}
+    assert job["runs-on"] == "ubuntu-latest"
+    assert isinstance(job["timeout-minutes"], int)
+    (step,) = job["steps"]
+    assert "uses" not in step
+    assert "${{" not in step["run"]
+    assert step["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "GH_REPO": "${{ github.repository }}",
+        "BRANCH": "${{ github.event.workflow_run.head_branch }}",
+        "SHA": "${{ github.event.workflow_run.head_sha }}",
     }
-    assert job["permissions"] == {
-        "contents": "read",
-        "actions": "write",
-        "pull-requests": "read",
-    }
-    assert all("uses" not in s for s in job["steps"])
 
 
 def test_the_rerun_finds_the_gate_job_of_the_pull_request_and_re_runs_only_it(
@@ -2207,6 +2254,15 @@ def test_the_rerun_finds_the_gate_job_of_the_pull_request_and_re_runs_only_it(
     assert any("actions/runs/555/jobs" in c for c in calls)
     assert calls[-1] == "api --method POST repos/o/r/actions/jobs/999/rerun"
     assert sum("POST" in c for c in calls) == 1
+
+
+def test_the_rerun_leaves_a_branch_that_is_not_a_release_branch_alone(tmp_path: Path) -> None:
+    """A manual run on any other branch (a feature branch with a pull request) re-runs nothing."""
+    done, calls = _rerun(
+        tmp_path, BRANCH="feature/x", FAKE_PR="7", FAKE_RUN="555 completed", FAKE_JOB="999"
+    )
+    assert done.returncode == 0, done.stderr
+    assert calls == []
 
 
 def test_the_rerun_does_nothing_when_no_open_pull_request_has_this_head(tmp_path: Path) -> None:
@@ -2624,7 +2680,7 @@ def test_a_fork_pull_request_never_reaches_the_configured_runner() -> None:
             runs_on = str(job["runs-on"])
             assert "self-hosted" not in runs_on, f"{path.name}: job `{name}`"
             if "CI_RUNNER" in runs_on:
-                assert runs_on == RUNNER, f"{path.name}: job `{name}`"
+                assert runs_on == RUNNER_OF.get(path.name, RUNNER), f"{path.name}: job `{name}`"
 
 
 _USES = re.compile(r"^\s*(?:-\s+)?uses:\s+(?P<ref>\S+)(?P<rest>.*)$")
@@ -3676,7 +3732,6 @@ def test_every_ci_job_has_a_time_budget() -> None:
     assert not any("${{" in name for name in names)
     assert "unit (macos)" in names
     assert "release gate" in names
-    assert "release gate (rerun)" in names
     assert "test (3.11)" in names
     assert "integration / integration (services)" in names
     assert "integration / integration (python assets)" in names
@@ -4087,3 +4142,81 @@ def test_a_failed_nightly_is_labelled_for_ci_not_for_security(tmp_path: Path) ->
     args = create.split("|")
     assert args[args.index("--label") + 1] == "area:ci,type:bug"
     assert "type:security" not in create
+
+
+def _runner(expression: str, **context: str) -> str:
+    """Evaluate a ``runs-on`` expression the way Actions does, for the terms it uses.
+
+    ``a && b || c`` returns a value, as in JavaScript, and Python's ``and``/``or`` agree with it
+    for these strings.
+
+    Parameters
+    ----------
+    expression
+        The ``${{ }}`` expression.
+    **context
+        Values by dotted name with dots as double underscores, such as ``github__actor``; a name
+        not given is the empty string, as in Actions.
+
+    Returns
+    -------
+    str
+        The runner label.
+    """
+    text = expression.removeprefix("${{").removesuffix("}}").strip()
+    text = text.replace("&&", " and ").replace("||", " or ")
+    text = re.sub(
+        r"\b(?:github|vars)(?:\.\w+)+",
+        lambda m: f"ctx.get({m.group(0).replace('.', '__')!r}, '')",
+        text,
+    )
+    return str(eval(text, {"ctx": context}))
+
+
+@pytest.mark.parametrize(
+    ("context", "expected"),
+    [
+        # a label added by the maintainer to Dependabot's pull request
+        (
+            {
+                "github__event_name": "pull_request",
+                "github__actor": "chrschy",
+                "github__event__pull_request__user__login": "dependabot[bot]",
+                "github__event__pull_request__head__repo__full_name": "o/r",
+            },
+            "ubuntu-latest",
+        ),
+        # a maintainer's own pull request, labelled by anyone
+        (
+            {
+                "github__event_name": "pull_request",
+                "github__actor": "someone",
+                "github__event__pull_request__user__login": "chrschy",
+                "github__event__pull_request__head__repo__full_name": "o/r",
+            },
+            "self-hosted",
+        ),
+        # a fork's pull request
+        (
+            {
+                "github__event_name": "pull_request",
+                "github__actor": "chrschy",
+                "github__event__pull_request__user__login": "stranger",
+                "github__event__pull_request__head__repo__full_name": "stranger/r",
+            },
+            "ubuntu-latest",
+        ),
+        # the night and a manual run: maintainers only
+        ({"github__event_name": "schedule", "github__actor": "chrschy"}, "self-hosted"),
+        (
+            {"github__event_name": "workflow_dispatch", "github__actor": "dependabot[bot]"},
+            "ubuntu-latest",
+        ),
+    ],
+)
+def test_a_called_workflow_keeps_dependabot_and_forks_off_the_configured_runner(
+    context: dict[str, str], expected: str
+) -> None:
+    """The runner expression of integration.yml, for a labelled Dependabot PR and the others."""
+    values = {"github__repository": "o/r", "vars__CI_RUNNER": "self-hosted", **context}
+    assert _runner(RUNNER_OF_A_CALLED_WORKFLOW, **values) == expected

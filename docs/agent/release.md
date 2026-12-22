@@ -266,7 +266,7 @@ a full run succeeded on the PR's head commit. To start it:
 1. Open the release PR and read the failing `release gate`; it names the commit and the branch.
 2. Actions, CI, Run workflow, the branch `release-please--branches--main`. (Or
    `gh workflow run ci.yml --ref release-please--branches--main`.) It takes about 40 minutes.
-3. When it succeeds, its last job re-runs `release gate` in the PR's run and the check turns green.
+3. When it has ended successfully, the workflow `Release gate re-run` re-runs `release gate` in the PR's run and the check turns green (a minute or two later).
    If the PR's run was still going, re-run the `release gate` job by hand.
 4. A new commit on the branch (release-please updating the PR after another merge) changes the head:
    run the full tier again, once, when the release is ready.

@@ -1009,8 +1009,9 @@ jobs:
   # branch release-please opens). A release PR can merge only when the full run
   # (`workflow_dispatch` of this workflow, started by hand on the release branch) succeeded on its
   # head commit; a push to the branch changes the head, so the next full run must be started
-  # again. The full run's last job, `release gate (rerun)`, re-runs this job when it succeeds, so
-  # the check turns green without a push. See docs/agent/release.md, "The full run before a release".
+  # again. When the full run has ended successfully, release-gate-rerun.yml (a `workflow_run`
+  # workflow, since only then does the run count as successful) re-runs this job, so the check
+  # turns green without a push. See docs/agent/release.md, "The full run before a release".
   release-gate:
     name: release gate
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -1051,7 +1052,7 @@ jobs:
   # "Time budgets".
   budgets:
     name: time budgets
-    needs: [lint, ui, test, test-macos, docs, integration, five-minute, compose-smoke, quarantine, release-gate, release-gate-rerun]
+    needs: [lint, ui, test, test-macos, docs, integration, five-minute, compose-smoke, quarantine, release-gate]
     if: ${{ !cancelled() }}
     runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
@@ -1068,55 +1069,3 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100" \
             --paginate --jq '.jobs[] | tojson' > "$RUNNER_TEMP/jobs.jsonl"
           python3 scripts/time_budgets.py jobs "$RUNNER_TEMP/jobs.jsonl"
-
-  # The last job of a full run on a release branch: when every job of the full tier succeeded, it
-  # re-runs `release gate` in the pull request's own run, so the required check turns green. It
-  # needs `actions: write` for that, and `pull-requests: read` to find the pull request; nothing
-  # is checked out. A run that ends before the pull request's run did waits a few minutes for it
-  # (a job of a running workflow cannot be re-run); then it says what to do by hand.
-  release-gate-rerun:
-    name: release gate (rerun)
-    needs: [changes, test, test-macos, integration, five-minute, compose-smoke]
-    if: ${{ github.event_name == 'workflow_dispatch' && success() }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: write          # re-run the gate job of the pull request's run
-      pull-requests: read     # find the open pull request of this branch
-    steps:
-      - name: Re-run the release gate of the pull request
-        shell: bash --noprofile --norc -eo pipefail {0}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          BRANCH: ${{ github.ref_name }}
-          SHA: ${{ github.sha }}
-        run: |
-          export SHA BRANCH
-          pr="$(gh pr list --head "$BRANCH" --state open --json number,headRefOid \
-            --jq '[.[] | select(.headRefOid == env.SHA)][0].number // empty')"
-          if [ -z "$pr" ]; then
-            echo "::notice::No open pull request has $SHA as its head: nothing to re-run."
-            exit 0
-          fi
-          for attempt in 1 2 3 4 5 6 7 8 9 10; do
-            run="$(gh api "repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=pull_request&head_sha=${SHA}&per_page=20" \
-              --jq '[.workflow_runs[] | select(.head_branch == env.BRANCH)] | sort_by(.run_number) | if length == 0 then "" else last | "\(.id) \(.status)" end')"
-            if [ "${run#* }" = "completed" ]; then break; fi
-            echo "The run of pull request #$pr has not finished yet (attempt $attempt of 10)."
-            sleep 30
-          done
-          id="${run%% *}"
-          if [ -z "$id" ] || [ "${run#* }" != "completed" ]; then
-            echo "::warning::The run of pull request #$pr has not finished: re-run its job 'release gate' by hand once it has."
-            exit 0
-          fi
-          job="$(gh api "repos/${GH_REPO}/actions/runs/${id}/jobs?per_page=100" \
-            --jq '[.jobs[] | select(.name == "release gate")][0].id // empty')"
-          if [ -z "$job" ]; then
-            echo "::warning::The run $id of pull request #$pr has no job 'release gate': re-run it by hand."
-            exit 0
-          fi
-          gh api --method POST "repos/${GH_REPO}/actions/jobs/${job}/rerun" > /dev/null
-          echo "Re-ran 'release gate' (job $job) in run $id of pull request #$pr."
