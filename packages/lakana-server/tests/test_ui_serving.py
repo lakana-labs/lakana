@@ -165,7 +165,10 @@ def ui_client(
         A client for the running app, checked to serve the fixture and not a real build.
     """
     dist = _write_dist(tmp_path_factory.mktemp("ui-shared-build"))
-    with pytest.MonkeyPatch.context() as patch, _ui_client(_shared_settings, patch, dist) as c:
+    # `create_app` reads `UI_DIST` once; the patch ends with the build, not with the module.
+    with pytest.MonkeyPatch.context() as patch:
+        shared = _ui_client(_shared_settings, patch, dist)
+    with shared as c:
         assert MARKER in c.get("/").text
         yield c
 
@@ -204,10 +207,10 @@ def _assert_ui_headers(response: httpx.Response) -> None:
         assert response.headers.get(name) == value, name
 
 
-def test_the_interface_is_off_by_default(settings: Settings, client: TestClient) -> None:
+def test_the_interface_is_off_by_default(client: TestClient) -> None:
     """Without `LAKANA_UI__ENABLED` the server serves no page at `/`."""
     assert UiConfig().enabled is False
-    assert settings.ui.enabled is False
+    assert client.app.state.settings.ui.enabled is False  # the settings this app runs with
     assert client.get("/").status_code == 404
 
 
