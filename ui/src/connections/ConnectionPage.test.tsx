@@ -546,7 +546,10 @@ describe("ConnectionPage", () => {
       { level: 1, name: "This page does not exist" },
       { timeout: 4000 },
     );
-    expect(heading).toHaveFocus();
+    // The page moves the focus in an effect, which may run after the heading appears.
+    await waitFor(() => {
+      expect(heading).toHaveFocus();
+    });
   }, 8000);
 
   it("long past a test's start, the day is in the full date", async () => {
