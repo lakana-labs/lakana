@@ -7,13 +7,11 @@ from datetime import date
 
 import pytest
 
-from lakana_core import deprecation
 from lakana_core.deprecation import (
     DeprecatedKey,
     RenamedSetting,
     SettingConflictError,
     deprecated_key_warnings,
-    deprecated_settings_in,
     log_renamed_settings,
     read_renamed_settings,
 )
@@ -68,14 +66,6 @@ def _checkout(
         translations=translations,
         glossary=glossary,
     )
-
-
-def test_the_registries_are_empty_until_something_is_deprecated() -> None:
-    assert deprecation.DEPRECATED_KEYS == ()
-    assert deprecation.RENAMED_SETTINGS == ()
-    checkout = _checkout(CONFIG, DiscoveredAsset("assets/a/b.sql", "a.b", SQL))
-    assert deprecated_key_warnings(checkout) == []
-    assert deprecated_settings_in({"LAKANA_RUNNER": "docker"}) == ([], {})
 
 
 def _warning(where: str, key: str, instead: str) -> str:

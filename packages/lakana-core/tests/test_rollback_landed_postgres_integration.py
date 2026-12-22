@@ -6,9 +6,9 @@ import uuid
 from collections.abc import Iterator
 
 import pytest
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.audit.service import AuditService
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef, Securable
@@ -16,22 +16,22 @@ from lakana_core.catalog.service import CatalogService
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
 from lakana_core.identifiers import NamespacePath, TableRef
-from lakana_core.models import AuditEventType, Base, RollbackOutcome
+from lakana_core.models import AuditEventType, RollbackOutcome
 from lakana_core.storage.resolver import StorageResolver
 
 pytestmark = pytest.mark.integration
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def engine() -> Iterator[Engine]:
-    """Start one Postgres.
+    """Give each test an engine on a new database that holds every table.
 
     Yields
     ------
     Engine
         An engine on it.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres(schema="orm") as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         yield engine
         engine.dispose()
@@ -51,8 +51,6 @@ def session(engine: Engine) -> Iterator[Session]:
     Session
         A session on the fresh schema.
     """
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
     with Session(engine) as s:
         yield s
 

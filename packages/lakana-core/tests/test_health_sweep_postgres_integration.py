@@ -16,31 +16,31 @@ from health_test_helpers import (
     _table_id,
     health_catalog,
 )
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog import health_sweep
 from lakana_core.catalog.health_sweep import sweep_health
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
-from lakana_core.models import Base, NotificationDelivery, TableHealthSignal
+from lakana_core.models import NotificationDelivery, TableHealthSignal
 
 pytestmark = pytest.mark.integration
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def engine() -> Iterator[Engine]:
-    """Start one Postgres.
+    """Give each test an engine on a new database that holds every table.
 
     Yields
     ------
     Engine
         An engine on it.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres(schema="orm") as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         yield engine
         engine.dispose()
@@ -60,8 +60,6 @@ def session(engine: Engine) -> Iterator[Session]:
     Session
         A session on the fresh schema.
     """
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
     with Session(engine) as s:
         yield s
 

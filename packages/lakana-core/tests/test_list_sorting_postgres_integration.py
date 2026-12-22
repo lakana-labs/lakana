@@ -16,10 +16,10 @@ from pathlib import Path
 import pytest
 from home_test_helpers import deployed_job, environment, finished_run, grant, person
 from saved_query_test_helpers import LISTS, build_world, new_pages
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_saved_query_lists import _sorted_walk
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.audit.service import AuditCursor, AuditService
 from lakana_core.auth import AllowAllAuthorization
@@ -33,7 +33,6 @@ from lakana_core.grants.service import GrantService
 from lakana_core.identity.principals import PrincipalService
 from lakana_core.models import (
     AuditEventType,
-    Base,
     Connection,
     ConnectionTest,
     ConnectionTestOutcome,
@@ -275,15 +274,14 @@ def _grants(session: Session) -> None:
 
 
 def test_the_sorted_lists_page_every_row_once_on_postgres(tmp_path: Path) -> None:
-    with PostgresContainer("postgres:16", driver="pg8000") as pg:
-        engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        for check in (_principals, _runs, _connections, _audit, _grants):
-            Base.metadata.drop_all(engine)
-            Base.metadata.create_all(engine)
+    for check in (_principals, _runs, _connections, _audit, _grants):
+        with shared_postgres(glibc=True, schema="orm") as pg:
+            engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
             with Session(engine) as session:
                 check(session)
-        Base.metadata.drop_all(engine)
-        Base.metadata.create_all(engine)
+            engine.dispose()
+    with shared_postgres(glibc=True, schema="orm") as pg:
+        engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         with Session(engine) as session:
             callers = build_world(session, tmp_path)
             for caller in callers:
