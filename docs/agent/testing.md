@@ -616,8 +616,9 @@ breaks: another Python version, another OS, the services, the examples. So (22 D
 
 1. **The lean tier**, on every pull request and (when nothing proves the commit tested) every push
    to `main`: `changes`, `lint`, the four 3.14 `unit` shards and `test (3.14)` (the coverage gate
-   and the slow-test ratchet), `docs`, the `ui (*)` jobs (they skip themselves when `ui/` is
-   untouched), `quarantined tests`, `release gate` and `time budgets`, and the other workflows'
+   and the slow-test ratchet), `docs`, the `ui (*)` jobs (they skip themselves unless
+   `ui/`, the source of `lakana-core` or `lakana-server`, or their own tools changed; the Python
+   tests of those packages do not count), `quarantined tests`, `release gate` and `time budgets`, and the other workflows'
    checks. The required checks are `lint`, `test (3.14)`, `ui`, `docs`, `release gate`, `conventional`,
    `static` and `secrets`.
 2. **The full tier**: `unit (3.11)`, `unit (macos)` with `test (3.11)` and `test (macos)`,
