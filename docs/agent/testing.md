@@ -126,8 +126,8 @@ in a unit test without root; `scripts/compose_smoke_test.sh` pins it end to end.
 
 ## Running the unit suite in parallel
 
-CI runs the unit suite in shards, side by side, **three on Python 3.14** (the lean tier of every pull
-request): the jobs `unit (3.14, 1/3)` to `(3.14, 3/3)`. Python 3.11 is the full tier's: one job,
+CI runs the unit suite in shards, side by side, **four on Python 3.14** (the lean tier of every pull
+request): the jobs `unit (3.14, 1/4)` to `(3.14, 4/4)`. Python 3.11 is the full tier's: one job,
 `unit (3.11)`, without shards (see "CI tiers"). `LAKANA_TEST_SHARD=I/N` (read by
 `scripts/pytest_selection.py`, which both `conftest.py` files load) keeps shard I of N: whole test
 files, spread over the shards by the seconds in `scripts/test-durations.json`, the longest first,
@@ -145,12 +145,12 @@ uv run python scripts/time_budgets.py durations --output scripts/test-durations.
 ```
 
 One run's times carry its runners' speed: the same files ran 1.3 times as long in one shard as in
-another in the same run. The refresh of 9 December 2026 (#1008) therefore took the mean of two
-runs, each written by the command above to a file of its own.
+another in the same run. The refresh of 22 December 2026 therefore took the mean of two
+runs (#1127 and #1128), each written by the command above to a file of its own.
 
-Within a shard the run is parallel too: the 3.11 job and the 3.14 shards use `-n auto
---maxprocesses 3 --dist loadfile` (pytest-xdist). **Not four**: with coverage, four processes
-reach the 6 GB memory limit. The required check `test (3.14)` waits for the shards
+Within a shard the run is parallel too: a 3.14 shard uses `-n auto --maxprocesses 2
+--dist loadfile` (pytest-xdist), the 3.11 job three processes. **Not more**: with coverage, three
+processes came within 300 MB of the 6 GB memory limit. The required check `test (3.14)` waits for the shards
 and passes only when every shard did (`needs.unit.result` covers the version, so a failing shard
 fails it; the shard's own job names the test). `test (3.11)` is the same for the full tier's
 one job and is not a required check. `test (3.14)` also
@@ -208,7 +208,7 @@ busy machine, `lakana-server` and `lakana-worker` 7 each, `scripts` 3, `lakana` 
   limit"); it counts the workers. At `-n 4` CI's peak reached 5,956-6,100 MB in October 2026,
   within 200 MB of the 6 GB limit, and a pull request crossed it; so keep `MemoryMax=6G` and no
   more than three workers.
-- **Memory, Python 3.14: at most three workers, and `core = "ctrace"` stays.** On 3.14
+- **Memory, Python 3.14: at most two workers, and `core = "ctrace"` stays.** On 3.14
   coverage.py's default core is `sysmon`, which keeps every code object the suite compiles
   alive. The CLI tests compiled about 1.7 million throwaway snippets (Typer resolves type hints
   of a freshly built app on every `invoke`; since #101 `tests/cli/conftest.py` builds one app per
@@ -218,8 +218,9 @@ busy machine, `lakana-server` and `lakana-worker` 7 each, `scripts` 3, `lakana` 
   3.13 use anyway. With it, measured 2026-10-11 under a 6 GB cap, the report was complete each time:
   serial 797 s / 1.9 GB; `-n 2` 397 s / 4.2 GB; `-n 3` 274 s / 5.0 GB; `-n 4` killed at 96 %.
   Measured 2026-12-22 on a third of the suite with coverage, as one CI shard runs it, on four
-  cores: `-n 2` 513 s / 3.9 GB; `-n 3` 443 s / 5.0 GB; `-n 4` 373 s / 5.9 GB. So a CI shard uses
-  three, never four. A local run of the whole suite uses two unless nothing else needs the memory.
+  cores: `-n 2` 513 s / 3.9 GB; `-n 3` 443 s / 5.0 GB; `-n 4` 373 s / 5.9 GB. In CI the
+  heaviest of three shards then peaked at 5,856 MB with `-n 3`, too close to the limit, so CI runs
+  four shards with two processes each. A local run uses two as well.
   If a parallel 3.14 run is killed again, check first that the setting is still there.
 - **The cap can end a run before the watchdog does.** The watchdog counts resident anonymous
   and shared pages; a cgroup cap also counts page cache and the files in `/tmp` (a RAM disk,
@@ -433,7 +434,7 @@ every missing output of it means "the lean tier".
 
 | Event | Runs |
 |---|---|
-| Pull request (draft or not, Dependabot's too) | the lean tier: `lint`, `ui`, `docs`, the 3.14 `unit` shards (three) and `test (3.14)` (the coverage gate and the ratchets), `quarantined tests`, `release gate`, `time budgets` |
+| Pull request (draft or not, Dependabot's too) | the lean tier: `lint`, `ui`, `docs`, the 3.14 `unit` shards (four) and `test (3.14)` (the coverage gate and the ratchets), `quarantined tests`, `release gate`, `time budgets` |
 | Pull request with the label `ci:integration` | the lean tier plus `integration / ...` (`integration (services)`, `(python assets)`, `(docker)` and `docs-examples`) on a push or a reopening; adding the label, at opening too, starts only the latter, as `integration-label / ...` |
 | Documentation-only pull request into `main` | see the section above: `test (3.14)` (the documentation tests), `docs`, `release gate`, `time budgets` |
 | UI-only pull request into `main` (`ui/`, and documentation, only) | the lean tier without the `unit` shards and `quarantined tests`: `test (3.14)` runs only the Python tests that read files under `ui/`, without the Python coverage gate, and the documentation tests when documentation changed too (see the section above) |
@@ -490,7 +491,7 @@ every missing output of it means "the lean tier".
   `docker run --network none` with `LAKANA_WORKER__EXTENSION_SOURCE=none` and checks that local mode
   starts and answers `lakana sql` (#493, the proof for the offline install how-to); the script is in
   the filter too. A 3.14 `unit` shard has a 25-minute timeout, `test` 15 minutes.
-- **Coverage** is measured on 3.14 only, by the three 3.14 shards, and combined in exactly one
+- **Coverage** is measured on 3.14 only, by the four 3.14 shards, and combined in exactly one
   job, `test (3.14)` (see "Coverage" below). That job uploads the combined report,
   `coverage.json`, as the artifact `coverage-report` (kept 7 days), also when the gate fails,
   and the log names the files and lines it failed on.

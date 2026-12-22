@@ -63,8 +63,8 @@ jobs:
       integration: ${{ steps.tier.outputs.integration }}
       # The version `test` runs on: 3.11 in the full run, 3.14 (with the coverage) otherwise.
       python_versions: ${{ steps.tier.outputs.full == 'true' && '["3.11"]' || '["3.14"]' }}
-      # Its shards: one job for 3.11 in the full run, three for 3.14.
-      shards: ${{ steps.tier.outputs.full == 'true' && '[1]' || '[1,2,3]' }}
+      # Its shards: one job for 3.11 in the full run, four for 3.14.
+      shards: ${{ steps.tier.outputs.full == 'true' && '[1]' || '[1,2,3,4]' }}
     steps:
       # The tier of this run (docs/agent/testing.md, "CI tiers"). A pull request and a push run the
       # lean tier; `workflow_dispatch` and `schedule` run the full one, a scheduled run only when
@@ -580,17 +580,17 @@ jobs:
           done
           exit "$failed"
 
-  # The unit suite in shards side by side: three on 3.14, whose coverage run is the slow one (the lean
+  # The unit suite in shards side by side: four on 3.14, whose coverage run is the slow one (the lean
   # tier), and one job on 3.11 (the full tier: the night has time, and every job costs set-up). `LAKANA_TEST_SHARD=I/N` (scripts/pytest_selection.py) keeps whole test files,
   # spread by the seconds in scripts/test-durations.json. Only the 3.14 shards measure coverage; `test (3.14)` combines
   # their data and runs the coverage gate and the slow-test ratchet. Within a shard the run is parallel, a test file never split
-  # across processes. Both runs stop at three processes: with coverage's C tracer
-  # (`core = "ctrace"` in pyproject.toml) the 3.14 one peaks at 4.2 GB with two, 5.0 GB with three,
-  # and is killed under 6 GB with four (measured 2026-10-11 over the whole suite). The 3.11 one
-  # stops there because at four it peaked at 5,956-6,100 MB in October 2026, within 200 MB of the 6 GB limit of
+  # across processes. A 3.14 shard uses two processes: with three, one of three shards peaked at
+  # 5,856 MB in CI on 2026-12-22, within 300 MB of the 6 GB limit (coverage's C tracer, `core = "ctrace"` in
+  # pyproject.toml, is already on). The 3.11 run
+  # stops at three because at four it peaked at 5,956-6,100 MB in October 2026, within 200 MB of the 6 GB limit of
   # scripts/pytest_memory_limit.py. Measuring costs about a third of a run, so 3.11 does not.
   unit:
-    name: unit (${{ matrix.python-version == '3.14' && format('3.14, {0}/3', matrix.shard) || '3.11' }})
+    name: unit (${{ matrix.python-version == '3.14' && format('3.14, {0}/4', matrix.shard) || '3.11' }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.ui_only != 'true' }}
     timeout-minutes: ${{ matrix.python-version == '3.14' && 25 || 90 }}
@@ -599,7 +599,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ${{ fromJSON(needs.changes.outputs.python_versions || '["3.14"]') }}
-        shard: ${{ fromJSON(needs.changes.outputs.shards || '[1,2,3]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.shards || '[1,2,3,4]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -614,9 +614,9 @@ jobs:
       - name: Unit tests (with coverage)
         if: matrix.python-version == '3.14'
         env:
-          LAKANA_TEST_SHARD: ${{ matrix.shard }}/3
+          LAKANA_TEST_SHARD: ${{ matrix.shard }}/4
         run: >-
-          uv run pytest -n auto --maxprocesses 3 --dist loadfile --cov --cov-report=
+          uv run pytest -n auto --maxprocesses 2 --dist loadfile --cov --cov-report=
           --junitxml=junit-${{ matrix.shard }}.xml -o junit_family=xunit1
       - name: Unit tests
         if: matrix.python-version != '3.14'
