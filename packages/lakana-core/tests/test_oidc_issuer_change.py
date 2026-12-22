@@ -274,7 +274,9 @@ def test_a_stale_linked_persons_token_stops_at_the_window(world: World) -> None:
     ).scalar_one()
     assert not within_token_window(world.session, pat, world.clock.now)
     with pytest.raises(AuthenticationError) as refused:
-        PatService(world.session, AllowAllAuthorization()).verify(key_id, secret)
+        PatService(world.session, AllowAllAuthorization()).verify(
+            key_id, secret, now=world.clock.now
+        )
     # OIDC on: the way back is linking to the current provider.
     assert "no longer uses" in str(refused.value)
     assert "link your account to the current provider" in str(refused.value)
@@ -287,7 +289,12 @@ def test_linking_again_gives_the_current_window(world: World) -> None:
     alice, key_id, secret = _stale_token(world)
     world.links.link(alice.id, _new("alice-new"), via="profile")
     world.session.commit()
-    assert PatService(world.session, AllowAllAuthorization()).verify(key_id, secret).name == "alice"
+    assert (
+        PatService(world.session, AllowAllAuthorization())
+        .verify(key_id, secret, now=world.clock.now)
+        .name
+        == "alice"
+    )
     assert token_window_ends_at(world.session, alice) == world.clock.now + timedelta(days=30)
 
 
@@ -295,7 +302,9 @@ def test_with_oidc_off_a_linked_persons_token_stops_at_the_window(world: World) 
     _, key_id, secret = _stale_token(world)
     record_oidc_issuer(world.session, None)
     with pytest.raises(AuthenticationError) as refused:
-        PatService(world.session, AllowAllAuthorization()).verify(key_id, secret)
+        PatService(world.session, AllowAllAuthorization()).verify(
+            key_id, secret, now=world.clock.now
+        )
     # OIDC off: there is no provider to link to, only an administrator's unlink.
     assert "ask an administrator to unlink you" in str(refused.value)
     assert "recovery link" in str(refused.value) and "current provider" not in str(refused.value)
