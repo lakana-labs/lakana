@@ -543,7 +543,6 @@ for (const [name, stub, path, counted] of TOOLBARS) {
   });
 }
 
-
 test("Row filters & masks at 1280 and 1440 px: who, the column and the time stay on one line", async ({
   page,
 }) => {

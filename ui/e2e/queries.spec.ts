@@ -164,7 +164,6 @@ function sidewaysOverflow(page: Page): Promise<number> {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(`the Queries screen, ${theme}`, () => {
     let sent: string[] = [];
 
@@ -249,9 +248,10 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "the fold open at 320 px").toEqual([]);
     });
 
-    lightOnly("the whole screen works by keyboard alone: picker, editor, Run with Ctrl Enter, Cancel with Escape, the grid, downloads and the library", async ({
+    test("the whole screen works by keyboard alone: picker, editor, Run with Ctrl Enter, Cancel with Escape, the grid, downloads and the library", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await openQueries(page);
 
       // The picker: open with Enter, move to dev, choose it.
@@ -333,9 +333,10 @@ for (const theme of ["light", "dark"] as const) {
       ).toBe(true);
     });
 
-    lightOnly("New query by its keys: asked from the editor, Cancel returns there, Discard changes clears it; a clean query goes at once and Back opens it again", async ({
+    test("New query by its keys: asked from the editor, Cancel returns there, Discard changes clears it; a clean query goes at once and Back opens it again", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const editor = await openQueries(page, `/queries/prod/saved/${WEEKLY.id}`);
       await expect(page.locator(".cm-content")).toContainText("GROUP BY store");
 
@@ -378,9 +379,10 @@ for (const theme of ["light", "dark"] as const) {
       expect(sent).toEqual([]);
     });
 
-    lightOnly("Escape closes the completion list first and cancels only on the next press", async ({
+    test("Escape closes the completion list first and cancels only on the next press", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const editor = await openQueries(page);
       await writeSql(page, editor, LONG_SQL);
       await page.keyboard.press("ControlOrMeta+Enter");
@@ -431,9 +433,10 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("listbox").screenshot({ path: `${shot}-options.png` });
     });
 
-    lightOnly("the screen takes the whole width of a wide window, with a tall editor beside a 22rem library", async ({
+    test("the screen takes the whole width of a wide window, with a tall editor beside a 22rem library", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await page.setViewportSize({ width: 1920, height: 1080 });
       await openQueries(page);
       const rem = await page.evaluate(() =>
@@ -460,7 +463,8 @@ for (const theme of ["light", "dark"] as const) {
       expect(await sidewaysOverflow(page)).toBeLessThanOrEqual(0);
     });
 
-    lightOnly("no horizontal scroll at 320 px, with the library folded", async ({ page }) => {
+    test("no horizontal scroll at 320 px, with the library folded", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await page.setViewportSize({ width: 320, height: 640 });
       const editor = await openQueries(page);
       await expect(page.getByRole("complementary")).toHaveCount(0);
@@ -494,9 +498,10 @@ for (const theme of ["light", "dark"] as const) {
       expect(await sidewaysOverflow(page), "the Save dialog").toBeLessThanOrEqual(0);
     });
 
-    lightOnly("opening /queries loads the editor chunk, and the first load does not", async ({
+    test("opening /queries loads the editor chunk, and the first load does not", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const scripts: string[] = [];
       page.on("request", (request) => {
         if (request.resourceType() === "script") {

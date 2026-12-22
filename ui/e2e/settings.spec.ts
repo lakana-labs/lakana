@@ -23,7 +23,6 @@ function apiPaths(page: Page): string[] {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(theme, () => {
     test.beforeEach(async ({ page }) => {
       await signInAsAdmin(page);
@@ -129,7 +128,8 @@ for (const theme of ["light", "dark"] as const) {
       expect(errors).toEqual([]);
     });
 
-    lightOnly("old addresses redirect and Back skips them", async ({ page }) => {
+    test("old addresses redirect and Back skips them", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const errors = consoleErrors(page);
       const paths = apiPaths(page);
       await page.setViewportSize({ width: 1280, height: 800 });

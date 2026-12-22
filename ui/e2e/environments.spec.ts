@@ -69,7 +69,6 @@ function overflow(page: Page): Promise<number> {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(`Environments, ${theme}`, () => {
     test.beforeEach(async ({ page }) => {
       await signInAsAdmin(page);
@@ -164,11 +163,12 @@ for (const theme of ["light", "dark"] as const) {
       expect(errors).toEqual([]);
     });
 
-    lightOnly("Delete the old ones asks for the passkey touch first", async ({
+    test("Delete the old ones asks for the passkey touch first", async ({
       browserName,
       context,
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       test.skip(browserName !== "chromium", "the passkey touch uses a virtual authenticator");
       const errors = consoleErrors(page);
       await addAdminPasskey(context, page);
@@ -239,7 +239,8 @@ for (const theme of ["light", "dark"] as const) {
       expect(errors).toEqual([]);
     });
 
-    lightOnly("an option goes nowhere", async ({ browserName, context, page }) => {
+    test("an option goes nowhere", async ({ browserName, context, page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       test.skip(browserName !== "chromium", "the passkey touch uses a virtual authenticator");
       await addAdminPasskey(context, page);
       await stubStepUpCeremony(page);

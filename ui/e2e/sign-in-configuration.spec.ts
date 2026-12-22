@@ -102,7 +102,6 @@ function foundIn(page: Page, text: string): Promise<string[]> {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(`Sign-in and Configuration, ${theme}`, () => {
     test.beforeEach(async ({ page }) => {
       await signInAsAdmin(page);
@@ -199,7 +198,8 @@ for (const theme of ["light", "dark"] as const) {
       expect(errors).toEqual([]);
     });
 
-    lightOnly("old addresses still lead to Sign-in", async ({ page }) => {
+    test("old addresses still lead to Sign-in", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const errors = consoleErrors(page);
       const paths = apiPaths(page);
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -334,7 +334,8 @@ for (const theme of ["light", "dark"] as const) {
       expect(errors).toEqual([]);
     });
 
-    lightOnly("hidden characters come out marked", async ({ page }) => {
+    test("hidden characters come out marked", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const errors = consoleErrors(page);
       const paths = apiPaths(page);
       await stubConfiguration(page, [

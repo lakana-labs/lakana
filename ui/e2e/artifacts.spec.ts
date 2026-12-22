@@ -119,7 +119,6 @@ async function dropWithPointer(page: Page): Promise<void> {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(`an artifact's page, ${theme}`, () => {
     test.beforeEach(async ({ page }) => {
       await stubArtifacts(page);
@@ -172,9 +171,10 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "the note after a drop").toEqual([]);
     });
 
-    lightOnly("the tabs, Files, Download, Delete, Withdraw and Drop work by keyboard alone; focus returns or lands on the status", async ({
+    test("the tabs, Files, Download, Delete, Withdraw and Drop work by keyboard alone; focus returns or lands on the status", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await openArtifact(page);
       // The tabs: each is a link reached with Tab and followed with Enter.
       for (const tab of [...TABS.slice(1), TABS[0], TABS[1]]) {
@@ -258,9 +258,10 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByText(DROPPED, { exact: true })).toBeFocused();
     });
 
-    lightOnly("a git-owned artifact shows Drop disabled, and a screen reader hears why on opening", async ({
+    test("a git-owned artifact shows Drop disabled, and a screen reader hears why on opening", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await stubGitOwnedArtifact(page);
       await openArtifact(page, "versions");
       const actions = page.getByRole("button", { name: "Actions" });
@@ -283,9 +284,10 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("button", { name: "Delete version 2…" })).toBeVisible();
     });
 
-    lightOnly("no horizontal scroll at 320 px on each tab with files open; the lists scroll in their own region", async ({
+    test("no horizontal scroll at 320 px on each tab with files open; the lists scroll in their own region", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await page.setViewportSize({ width: 320, height: 640 });
       for (const tab of ["", "lineage", "access"]) {
         await openArtifact(page, tab);
@@ -314,7 +316,8 @@ for (const theme of ["light", "dark"] as const) {
       expect(await sidewaysOverflow(page), "with the uploads").toBeLessThanOrEqual(0);
     });
 
-    lightOnly("Download saves the file with its name", async ({ page }) => {
+    test("Download saves the file with its name", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const downloads: string[] = [];
       page.on("download", (download) => downloads.push(download.suggestedFilename()));
       await openArtifact(page, "versions");
@@ -347,9 +350,10 @@ for (const theme of ["light", "dark"] as const) {
       expect(downloads).toEqual(["model.pkl", "config.json"]);
     });
 
-    lightOnly("the artifact page asks only for stubbed routes and logs no console error", async ({
+    test("the artifact page asks only for stubbed routes and logs no console error", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const errors = consoleErrors(page);
       const requests: string[] = [];
       page.on("request", (request) => requests.push(request.url()));

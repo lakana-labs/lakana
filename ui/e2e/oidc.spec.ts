@@ -79,7 +79,6 @@ async function scrollsSideways(page: Page): Promise<boolean> {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(theme, () => {
     test.beforeEach(async ({ page }) => {
       await page.addInitScript(
@@ -120,9 +119,10 @@ for (const theme of ["light", "dark"] as const) {
       expect(unexpected(errors)).toEqual([]);
     });
 
-    lightOnly("a first sign-in through the provider opens the welcome, and no step speaks of passkeys", async ({
+    test("a first sign-in through the provider opens the welcome, and no step speaks of passkeys", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const errors = consoleErrors(page);
       // A person who signs in through the provider: the session says so once they are back.
       const world = await stubProvider(page, { signedIn: false, linked: true });
@@ -395,7 +395,8 @@ for (const theme of ["light", "dark"] as const) {
       expect(unexpected(errors)).toEqual([]);
     });
 
-    lightOnly("nothing mentions a provider when it is off", async ({ page }) => {
+    test("nothing mentions a provider when it is off", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const errors = consoleErrors(page);
       const world = await stubProvider(page, { name: null, signedIn: false });
       await page.goto("/sign-in");

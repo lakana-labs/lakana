@@ -128,7 +128,6 @@ function sidewaysOverflow(page: Page): Promise<number> {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(`the Connections screen, ${theme}`, () => {
     test.beforeEach(async ({ page }) => {
       await page.addInitScript(
@@ -379,9 +378,10 @@ for (const theme of ["light", "dark"] as const) {
       );
     });
 
-    lightOnly("no horizontal scroll at 320 px, with where and used by under the name", async ({
+    test("no horizontal scroll at 320 px, with where and used by under the name", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await stubConnections(page);
       await page.setViewportSize({ width: 320, height: 640 });
       await openList(page);
@@ -413,9 +413,10 @@ for (const theme of ["light", "dark"] as const) {
       expect((box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= 320).toBe(true);
     });
 
-    lightOnly("with the room of a desktop, where and used by have their own columns", async ({
+    test("with the room of a desktop, where and used by have their own columns", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await stubConnections(page);
       await openList(page);
       await expect(page.getByRole("columnheader", { name: "Where" })).toBeVisible();

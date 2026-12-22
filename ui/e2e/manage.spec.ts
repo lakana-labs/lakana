@@ -73,7 +73,6 @@ function sidewaysOverflow(page: Page): Promise<number> {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  const lightOnly = theme === "light" ? test : test.skip;
   test.describe(`table actions and views, ${theme}`, () => {
     test.beforeEach(async ({ page }) => {
       await stubManagement(page);
@@ -159,9 +158,10 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "the rebuilt dialog").toEqual([]);
     });
 
-    lightOnly("the menu, each dialog and each view work by keyboard alone; focus returns to Actions or lands on the result line", async ({
+    test("the menu, each dialog and each view work by keyboard alone; focus returns to Actions or lands on the result line", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const actions = await openTable(page);
       for (const [item, title] of [
         ["Maintain now…", "Maintain gold.sales.fact_sales now"],
@@ -214,9 +214,10 @@ for (const theme of ["light", "dark"] as const) {
       await expect(dialog).toBeHidden();
     });
 
-    lightOnly("a git-owned table shows Drop disabled with its sentence, and a screen reader hears it on opening", async ({
+    test("a git-owned table shows Drop disabled with its sentence, and a screen reader hears it on opening", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await stubGitOwned(page);
       const actions = await openTable(page);
       await actions.click();
@@ -253,7 +254,8 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "References at 320 px").toEqual([]);
     });
 
-    lightOnly("the views ask only for stubbed routes and log no console error", async ({ page }) => {
+    test("the views ask only for stubbed routes and log no console error", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const errors = consoleErrors(page);
       const requests: string[] = [];
       page.on("request", (request) => requests.push(request.url()));
@@ -282,7 +284,8 @@ for (const theme of ["light", "dark"] as const) {
       expect(errors).toEqual([]);
     });
 
-    lightOnly("Back and Forward move between the views, keeping the place", async ({ page }) => {
+    test("Back and Forward move between the views, keeping the place", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await page.goto("/catalog?env=prod&ns=gold.sales");
       const views = page.getByRole("navigation", { name: "Views of the catalog" });
       await expect(views).toBeVisible();
