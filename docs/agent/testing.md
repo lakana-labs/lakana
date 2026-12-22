@@ -73,7 +73,7 @@ code asks `scripts/test_support/postgres.py` and `scripts/test_support/seaweedfs
 `username`, `password`, `get_exposed_port`) on the one `postgres:16-alpine` server of the process,
 dropped afterwards. `with shared_seaweedfs() as seaweedfs:` gives the process's one SeaweedFS emptied of every
 bucket (create `lakana` as before). `shared_postgres(glibc=True)` is the Debian `postgres:16`, for the
-three tests about glibc's collation (Alpine's musl collates like C); it is a second server. A test that needs tables
+four tests about glibc's collation (Alpine's musl collates like C); it is a second server. A test that needs tables
 asks for them instead of building them: `shared_postgres(schema="orm")` gives a database that already
 holds every table of `Base.metadata`, `schema="migrated"` one at the Alembic head, and
 `schema=<revision id>` one upgraded to that revision (a migration test starts where its step starts: the revision before its
