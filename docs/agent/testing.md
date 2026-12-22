@@ -414,7 +414,7 @@ every missing output of it means "the lean tier".
   the limit's 6 GB default (below the runner's 7 GB) is not enforced; two workers fit. The example
   runner needs GNU `timeout` and `setsid` and bash 4, so the job installs Homebrew's `bash` and
   `coreutils` and puts a small Python `setsid` in front of the path. The job always runs on
-  GitHub's runner, never the `CI_RUNNER` switch (see "CI runners"). It is part of the full tier
+  GitHub's runner. It is part of the full tier
   only (the night and the manual run before a release; no pull request starts it), and a
   documentation-only change skips it. A failure fails the run (the
   first runs' 50 failures were fixed in #153). It is **not a required check yet**; the maintainer
@@ -442,7 +442,7 @@ every missing output of it means "the lean tier".
   pull-request jobs cannot. A failure is a failed scheduled run, which `scheduled-failure.yml`
   turns into an issue (the canary job itself has `contents: read` only); the step summary lists the resolved
   versions (`pip freeze`) so the run names the release that broke it. It is outside `ci.yml` and
-  its `changes` gating, and on GitHub's runner whatever `CI_RUNNER` says. Its second job,
+  its `changes` gating, and on GitHub's runner. Its second job,
   `ui-browsers`, runs the interface's end-to-end tests in Firefox and WebKit, one browser per
   matrix leg (`fail-fast: false`; 45 minutes for Firefox, 60 for WebKit): first `e2e:server`
   against a real `lakana-server`, then the
@@ -479,7 +479,7 @@ every missing output of it means "the lean tier".
   minutes on a pull request from a branch of this repository (never a fork's) that changes what
   they load, an hour every night on `main` with corpus pruning after it (`.clusterfuzzlite/nightly.sh`).
   The corpus is kept with `actions/cache`: only the nightly job saves it, a pull request restores
-  it read-only. On GitHub's runner whatever `CI_RUNNER` says (the actions run Docker, and a pull
+  it read-only. On GitHub's runner (the actions run Docker, and a pull
   request's harnesses are its own code); every job has `contents: read`, the nightly job also
   `actions: read` for one `gh cache list` (whether a corpus was kept before), and no
   ClusterFuzzLite action gets a token. What it fuzzes and where a crash goes: "Fuzzing" in
@@ -990,48 +990,10 @@ need neither uv nor the network.
 
 ## CI runners
 
-CI jobs run on the runner named by the repository variable `CI_RUNNER`; when the variable is not
-set, which is the normal state, they run on GitHub's `ubuntu-latest`. The switch exists for a
-maintainer who wants to run CI on a runner of their own.
-
-- **What moves:** every job of `ci.yml`, `security.yml`, `conventional.yml`, `mutation.yml` and
-  `security-deep.yml`, and the `release-please` job of `release.yml`, which only opens and merges
-  the release pull request.
-- **What never moves:** the macOS job `unit (macos)` (macOS runs only on GitHub's own runners) and every job
-  that builds or publishes a release. What users install is
-  built on GitHub's runners, not on someone's machine.
-- **A pull request from a fork always uses GitHub's runner.** The `runs-on` expression honours
-  `CI_RUNNER` only for a push, a schedule, a manual run, or a pull request whose head branch is in
-  this repository. On a public repository a fork's code would otherwise run on the runner's owner's
-  machine.
-- **Dependabot's pull requests always use GitHub's runner.** They execute dependency versions
-  nobody has looked at yet, and a self-hosted runner runs a job with its owner's rights.
-- `scripts/tests/test_workflows.py` pins all four rules; a new job must use the same
-  `runs-on` expression.
-- **A self-hosted runner needs Playwright's system libraries installed beforehand.** The jobs
-  `ui (e2e smoke, N/2)` and `ui (e2e server, N/2)` run `playwright install --with-deps chromium`, which installs them with `sudo apt`; on
-  GitHub's runners that works, on a runner of your own install them once (`sudo npx playwright
-  install-deps chromium`) or give the runner's user that `sudo` right.
-
-`scorecard.yml` is the exception to the switch: OpenSSF Scorecard publishes its results (for the
-README badge) only from a GitHub-hosted job, so its one job is on `ubuntu-latest`.
-
-A self-hosted runner runs whatever a pull request contains, as the user who started it,
-including Docker. The fork guard keeps outside code off it, but a branch in this repository still runs on it, so
-set the variable only while every collaborator is trusted, and delete it and remove the runner when
-you no longer need them.
-
-A self-hosted runner should run under a memory cap, and its job workspace and temporary
-directory persist between jobs, unlike on GitHub's runners, so empty the temporary directory
-before every job. The variable switches CI to the runner and back:
-
-```bash
-gh variable set CI_RUNNER --body self-hosted
-gh variable delete CI_RUNNER
-```
-
-One runner runs one job at a time, so a pull request's jobs run one after another. The runner
-must be running for a pull request's checks to finish; jobs wait in the queue while it is off.
+Every CI job runs on a GitHub-hosted runner: `ubuntu-latest`, and the pinned `macos-latest` for
+`unit (macos)`. There is no switch to a runner of your own (there was one, a repository variable
+`CI_RUNNER`, until 22 December 2026; nothing used it). `scripts/tests/test_workflows.py` pins that
+every job of every workflow names one of the two.
 
 ## Memory limit
 
@@ -2437,8 +2399,7 @@ The test's Docker client and the launcher use one socket: `DOCKER_HOST` when it 
 `LAKANA_TEST_DOCKER=1`), since the launcher speaks to Docker only over a Unix socket.
 They need Docker Engine 28 or later and skip without Docker, unless `LAKANA_TEST_DOCKER=1`
 (CI's "Docker isolation tests" step) makes that a failure; the build test also needs `uv` on
-the `PATH`. GitHub's `ubuntu-latest` has Docker 28 or later; a self-hosted `CI_RUNNER` needs it
-too. They pass on Docker installed as a snap, where `no-new-privileges` is detected as off, if
+the `PATH`. GitHub's `ubuntu-latest` has Docker 28 or later. They pass on Docker installed as a snap, where `no-new-privileges` is detected as off, if
 the base temp directory is under the home directory: a snap's Docker cannot see the host's
 `/tmp`, so the ingestion-root probe would find no directory there. Run them with
 `--basetemp ~/.cache/<name>-tmp`, never in the background, and check what is left afterwards

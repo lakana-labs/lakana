@@ -26,9 +26,7 @@ concurrency:
 permissions:
   contents: read
 
-# Runner: the repository variable CI_RUNNER (for example `self-hosted`) moves these jobs off
-# GitHub's runners; unset, they run on `ubuntu-latest`. Dependabot's pull requests and pull requests
-# from forks always run on GitHub's runners. See docs/agent/testing.md, "CI runners".
+# Every job runs on a GitHub-hosted runner (`ubuntu-latest`, or the pinned macOS image).
 jobs:
   # Decides whether this pull request changes documentation only (`scripts/docs_only.py`) and
   # which tier this run is (`tier` step). The jobs below skip their heavy work when it says so.
@@ -36,7 +34,7 @@ jobs:
   # lean tier unless scripts/ci_already_tested.py proves its pull request was just tested on the
   # same tree.
   changes:
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
@@ -104,8 +102,7 @@ jobs:
             echo "integration=${integration}"
           } >> "$GITHUB_OUTPUT"
       # The classifier is fetched from the base commit, so a pull request cannot change the
-      # rule it is judged by. It is fetched, not checked out: a sparse checkout would stay
-      # configured in the workspace a self-hosted runner reuses for the next job.
+      # rule it is judged by. It is fetched, not checked out.
       - id: scope
         shell: bash --noprofile --norc {0}
         env:
@@ -153,7 +150,7 @@ jobs:
   lint:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.nightly != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -207,7 +204,7 @@ jobs:
     name: ui (gates)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -272,7 +269,7 @@ jobs:
     name: ui (unit, ${{ matrix.shard }}/2)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -322,7 +319,7 @@ jobs:
     name: ui (unit coverage)
     needs: [changes, ui-unit]
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -377,7 +374,7 @@ jobs:
     name: ui (gate proofs)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -423,7 +420,7 @@ jobs:
     name: ui (e2e smoke, ${{ matrix.shard }}/2)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -474,7 +471,7 @@ jobs:
     name: ui (e2e server, ${{ matrix.shard }}/2)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -529,7 +526,7 @@ jobs:
     name: ui (visual)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -576,7 +573,7 @@ jobs:
   ui:
     needs: [changes, ui-gates, ui-unit, ui-coverage, ui-gate-proofs, ui-e2e-smoke, ui-e2e-server, ui-visual]
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Interface jobs
@@ -612,7 +609,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
     timeout-minutes: ${{ matrix.python-version == '3.14' && 25 || 90 }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -696,7 +693,7 @@ jobs:
     # Not skipped for a pull request, whose `test (3.14)` is a required check.
     if: ${{ !cancelled() && needs.changes.outputs.already_tested != 'true' }}
     timeout-minutes: 15
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -776,8 +773,7 @@ jobs:
   # Lakana's local mode runs on macOS (Python 3.13 and later), so these jobs run what a macOS user
   # runs: the unit suite and the "Getting started" example, in one job (the full tier has time, and
   # every job costs set-up: five shards took 37 job-minutes), which ends with `lakana server reset --local`. Docker-based tests and coverage stay on Linux. They
-  # are pinned to GitHub's macOS runner, never the `CI_RUNNER` switch (GitHub hosts no macOS on a
-  # self-hosted machine, and a fork's code must not reach one). The runner has 3 cores and 7 GB:
+  # are pinned to GitHub's macOS runner. The runner has 3 cores and 7 GB:
   # two test workers fit (the memory limit of scripts/pytest_memory_limit.py, 6 GB by default,
   # only enforces on Linux). They run in the full tier only (the night, a manual run before a
   # release), and then only if packages/ (or a file the jobs use) changed for a pull request, which
@@ -847,7 +843,7 @@ jobs:
     name: test (macos)
     needs: [changes, unit-macos]
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.full == 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: macOS job
@@ -865,7 +861,7 @@ jobs:
   docs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.nightly != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -913,7 +909,7 @@ jobs:
     name: quarantined tests
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -940,7 +936,7 @@ jobs:
   five-minute:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -970,7 +966,7 @@ jobs:
   compose-smoke:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -1015,7 +1011,7 @@ jobs:
   release-gate:
     name: release gate
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
@@ -1054,7 +1050,7 @@ jobs:
     name: time budgets
     needs: [lint, ui, test, test-macos, docs, integration, five-minute, compose-smoke, quarantine, release-gate]
     if: ${{ !cancelled() }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read

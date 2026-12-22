@@ -212,61 +212,31 @@ def test_the_uv_image_is_a_from_line_so_dependabot_can_read_it() -> None:
     )
 
 
-RUNNER = (
-    "${{ (github.actor != 'dependabot[bot]'"
-    " && (github.event_name != 'pull_request'"
-    " || github.event.pull_request.head.repo.full_name == github.repository)"
-    " && vars.CI_RUNNER) || 'ubuntu-latest' }}"
-)
-RUNNER_OF_A_CALLED_WORKFLOW = (
-    "${{ ((github.event_name == 'pull_request' && github.event.pull_request.user.login"
-    " || github.actor) != 'dependabot[bot]'"
-    " && (github.event_name != 'pull_request'"
-    " || github.event.pull_request.head.repo.full_name == github.repository)"
-    " && vars.CI_RUNNER) || 'ubuntu-latest' }}"
-)
-"""The runner of integration.yml: a pull request's author, not the actor, decides about Dependabot.
-
-A label is added by a maintainer, so on a `labeled` event `github.actor` is that maintainer even
-for Dependabot's pull request.
-"""
-RUNNER_OF = {"integration.yml": RUNNER_OF_A_CALLED_WORKFLOW}
 MACOS_JOB = "unit-macos"
-SWITCHABLE = (
-    "ci.yml",
-    "integration.yml",
-    "security.yml",
-    "conventional.yml",
-    "mutation.yml",
-    "security-deep.yml",
-)
+GITHUB_HOSTED = {"ubuntu-latest", "macos-latest"}
 
 
-@pytest.mark.parametrize("workflow", SWITCHABLE)
-def test_every_ci_job_can_run_on_the_configured_runner(workflow: str) -> None:
-    """The repository variable `CI_RUNNER` moves CI to a self-hosted runner; unset, it is GitHub's.
+def test_every_job_of_every_workflow_runs_on_a_github_hosted_runner() -> None:
+    """`ubuntu-latest`, or the pinned macOS image: there is no switch to a runner of our own.
 
-    A pull request from Dependabot always runs on GitHub's runner: it executes
-    dependency versions nobody has looked at yet.
+    A called workflow's jobs are checked in its own file; a call (`uses`) names no runner.
     """
-    for name, job in _jobs(workflow).items():
-        if (workflow, name) == ("ci.yml", MACOS_JOB) or "uses" in job:
-            continue  # macOS only on GitHub's runners (see below); a call has no runner
-        expected = RUNNER_OF.get(workflow, RUNNER)
-        assert job["runs-on"] == expected, f"{workflow}: job `{name}` must use `{expected}`"
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for name, job in yaml.safe_load(path.read_text())["jobs"].items():
+            if "uses" in job:
+                continue
+            assert job["runs-on"] in GITHUB_HOSTED, f"{path.name}: job `{name}`"
+    assert _jobs("ci.yml")[MACOS_JOB]["runs-on"] == "macos-latest"
+    assert "CI_RUNNER" not in "".join(p.read_text() for p in WORKFLOWS.glob("*.yml"))
 
 
 def test_a_release_is_built_and_published_on_github_s_runners() -> None:
     """What is published must not be built on a contributor's machine.
 
-    Only the job that opens and merges the release pull request may move; it
-    builds nothing.
+    Every job runs on GitHub's runner (`ubuntu-latest`).
     """
-    jobs = _jobs("release.yml")
-    assert jobs["release-please"]["runs-on"] == RUNNER
-    for name, job in jobs.items():
-        if name != "release-please":
-            assert job["runs-on"] == "ubuntu-latest", f"release.yml: job `{name}`"
+    for name, job in _jobs("release.yml").items():
+        assert job["runs-on"] == "ubuntu-latest", f"release.yml: job `{name}`"
 
 
 def test_release_please_opens_its_pull_requests_with_the_dedicated_token() -> None:
@@ -2663,26 +2633,6 @@ def test_the_oldest_polars_step_asserts_the_version_it_runs_on() -> None:
     assert commands[1].startswith("uv run --with 'polars==1.30.*' pytest")
 
 
-def test_a_fork_pull_request_never_reaches_the_configured_runner() -> None:
-    """The `CI_RUNNER` expression falls back to GitHub's runner for a pull request from a fork.
-
-    On a public repository a fork's code runs in a ``pull_request`` job; on a self-hosted runner
-    it would run as the runner's owner. Only a pull request whose head is in this repository
-    (and a push, a schedule or a manual run, which only maintainers can start) may use it.
-    """
-    assert "github.event_name != 'pull_request'" in RUNNER
-    assert "github.event.pull_request.head.repo.full_name == github.repository" in RUNNER
-    assert RUNNER.index("head.repo.full_name") < RUNNER.index("vars.CI_RUNNER")
-    for path in sorted(WORKFLOWS.glob("*.yml")):
-        for name, job in yaml.safe_load(path.read_text())["jobs"].items():
-            if "uses" in job:  # a call of a reusable workflow: its jobs are checked in their file
-                continue
-            runs_on = str(job["runs-on"])
-            assert "self-hosted" not in runs_on, f"{path.name}: job `{name}`"
-            if "CI_RUNNER" in runs_on:
-                assert runs_on == RUNNER_OF.get(path.name, RUNNER), f"{path.name}: job `{name}`"
-
-
 _USES = re.compile(r"^\s*(?:-\s+)?uses:\s+(?P<ref>\S+)(?P<rest>.*)$")
 _PINNED = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}$")
 
@@ -3163,7 +3113,7 @@ def test_the_macos_job_runs_the_unit_suite_and_the_getting_started_example() -> 
 
     macOS users run local mode, so the job runs what they use: the unit suite, and the tutorial's
     example (which ends with ``lakana server reset --local``). It is pinned to GitHub's runner,
-    never the ``CI_RUNNER`` switch, and it is not a required check yet. Since the suite passes on
+    not a runner of ours, and it is not a required check yet. Since the suite passes on
     macOS (#153) a failure fails the run like any other job's. One job, no shards: it is the
     full tier's job (the night, a manual run before a release), which has time, and every job
     costs set-up (five shards took 37 job-minutes).
@@ -3173,7 +3123,6 @@ def test_the_macos_job_runs_the_unit_suite_and_the_getting_started_example() -> 
     assert "strategy" not in job
     assert "continue-on-error" not in job
     assert job["runs-on"] == "macos-latest"
-    assert "CI_RUNNER" not in str(job)
     assert job["timeout-minutes"] == 90  # one job: the full tier has time
     commands = [c for step in job["steps"] for c in _commands(step)]
     pytest_command = next(c for c in commands if c.startswith("uv run pytest"))
@@ -3300,7 +3249,7 @@ def test_the_canary_has_the_least_privilege() -> None:
 
 
 def test_the_canary_runs_on_github_s_runner() -> None:
-    """A scheduled job has no pull request to judge it, so the `CI_RUNNER` switch does not apply."""
+    """A scheduled job runs on GitHub's runner like every other job."""
     job = _canary_job()
     assert job["runs-on"] == "ubuntu-latest"
 
@@ -4142,81 +4091,3 @@ def test_a_failed_nightly_is_labelled_for_ci_not_for_security(tmp_path: Path) ->
     args = create.split("|")
     assert args[args.index("--label") + 1] == "area:ci,type:bug"
     assert "type:security" not in create
-
-
-def _runner(expression: str, **context: str) -> str:
-    """Evaluate a ``runs-on`` expression the way Actions does, for the terms it uses.
-
-    ``a && b || c`` returns a value, as in JavaScript, and Python's ``and``/``or`` agree with it
-    for these strings.
-
-    Parameters
-    ----------
-    expression
-        The ``${{ }}`` expression.
-    **context
-        Values by dotted name with dots as double underscores, such as ``github__actor``; a name
-        not given is the empty string, as in Actions.
-
-    Returns
-    -------
-    str
-        The runner label.
-    """
-    text = expression.removeprefix("${{").removesuffix("}}").strip()
-    text = text.replace("&&", " and ").replace("||", " or ")
-    text = re.sub(
-        r"\b(?:github|vars)(?:\.\w+)+",
-        lambda m: f"ctx.get({m.group(0).replace('.', '__')!r}, '')",
-        text,
-    )
-    return str(eval(text, {"ctx": context}))
-
-
-@pytest.mark.parametrize(
-    ("context", "expected"),
-    [
-        # a label added by the maintainer to Dependabot's pull request
-        (
-            {
-                "github__event_name": "pull_request",
-                "github__actor": "chrschy",
-                "github__event__pull_request__user__login": "dependabot[bot]",
-                "github__event__pull_request__head__repo__full_name": "o/r",
-            },
-            "ubuntu-latest",
-        ),
-        # a maintainer's own pull request, labelled by anyone
-        (
-            {
-                "github__event_name": "pull_request",
-                "github__actor": "someone",
-                "github__event__pull_request__user__login": "chrschy",
-                "github__event__pull_request__head__repo__full_name": "o/r",
-            },
-            "self-hosted",
-        ),
-        # a fork's pull request
-        (
-            {
-                "github__event_name": "pull_request",
-                "github__actor": "chrschy",
-                "github__event__pull_request__user__login": "stranger",
-                "github__event__pull_request__head__repo__full_name": "stranger/r",
-            },
-            "ubuntu-latest",
-        ),
-        # the night and a manual run: maintainers only
-        ({"github__event_name": "schedule", "github__actor": "chrschy"}, "self-hosted"),
-        (
-            {"github__event_name": "workflow_dispatch", "github__actor": "dependabot[bot]"},
-            "ubuntu-latest",
-        ),
-    ],
-)
-def test_a_called_workflow_keeps_dependabot_and_forks_off_the_configured_runner(
-    context: dict[str, str], expected: str
-) -> None:
-    """The runner expression of integration.yml, for a labelled Dependabot PR and the others."""
-    values = {"github__repository": "o/r", "vars__CI_RUNNER": "self-hosted", **context}
-    assert _runner(RUNNER_OF_A_CALLED_WORKFLOW, **values) == expected

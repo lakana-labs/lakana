@@ -15,8 +15,6 @@ permissions:
 
 jobs:
   analyze:
-    # A GitHub-hosted runner: what CodeQL downloads and runs is not code to hand to a
-    # self-hosted machine, and a fork's pull request must never reach one.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

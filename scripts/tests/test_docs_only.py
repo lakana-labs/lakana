@@ -155,8 +155,7 @@ def test_the_changes_job_cannot_skip_the_pipeline_by_failing(workflow: str) -> N
     assert step["env"]["BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
     assert "contents/scripts/docs_only.py?ref=${BASE_SHA}" in script
     assert 'python3 "$RUNNER_TEMP/docs_only.py"' in script
-    # No checkout: a sparse checkout would stay configured in the workspace a
-    # self-hosted runner reuses, and the next job would find one file there.
+    # No checkout: the script is fetched from the base commit, nothing else is needed.
     assert all("uses" not in s for s in job["steps"])
 
 
