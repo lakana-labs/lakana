@@ -818,7 +818,7 @@ def test_the_reader_scan_finds_the_ways_tests_name_a_file() -> None:
         '(ROOT / "ui") / "package.json"',
         'ROOT / "ui/src/api/client.ts"',
         'ROOT / "/ui/src/api/"',
-        'f"{ROOT}/ui/src/api/client.ts"',  # ruff: ignore[missing-f-string-syntax]
+        'f"{ROOT}/ui/src/api/client.ts"',  # ruff: ignore[possibly-missing-f-string-prefix]
         '(\n    ROOT\n    / "ui"\n    / "package.json"\n)',
         '"ui/" "src/api/client.ts"',
         '"ui/" f"src/api/client.ts"',
