@@ -13,6 +13,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from core_test_helpers import copied_catalog
 from sqlalchemy import select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -30,26 +31,28 @@ from lakana_core.auth import AllowAllAuthorization, PrincipalRef
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine, db_now
 from lakana_core.errors import ConflictError
-from lakana_core.models import Base, DeployRun, DeployStatus, Worker
+from lakana_core.models import DeployRun, DeployStatus, Worker
 from lakana_core.projects.deploys import DeployService
 from lakana_core.runs.store import DEPLOY_LOST_MESSAGE, end_lost_runs
 
 
 @pytest.fixture
-def engine_url(tmp_path: Path) -> str:
-    """Return the URL of a SQLite file that only this test uses.
+def engine_url(tmp_path: Path, catalog_template: Path) -> str:
+    """Return the URL of a SQLite file that only this test uses, with the schema created.
 
     Parameters
     ----------
     tmp_path
         Holds the database file.
+    catalog_template
+        The session's database with the schema created, copied for this one.
 
     Returns
     -------
     str
         The URL.
     """
-    return f"sqlite:///{tmp_path / 'hold.db'}"
+    return copied_catalog(catalog_template, tmp_path / "hold.db")
 
 
 @pytest.fixture
@@ -67,7 +70,6 @@ def session(engine_url: str) -> Iterator[Session]:
         A session whose schema has been created from the models.
     """
     engine = create_engine(DatabaseConfig(url=engine_url))
-    Base.metadata.create_all(engine)
     with Session(engine) as s:
         yield s
     engine.dispose()

@@ -17,18 +17,16 @@ from datetime import UTC, datetime
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import shared_seaweedfs
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 import lakana
 from lakana_core.config import DatabaseConfig
-from lakana_core.db import create_engine
 from lakana_core.grants.authorization import GrantAuthorization
-from lakana_core.models import Base
 from lakana_server.app import create_app
 from lakana_server.settings import Settings
 from lakana_worker.pipeline import run_one
-from tests.server_test_helpers import SeaweedFsContainer
 
 pytestmark = pytest.mark.integration
 
@@ -43,8 +41,8 @@ def test_sdk_round_trip_against_postgres_and_seaweedfs() -> None:
     run_one`, matching every other SDK end-to-end test's pattern.
     """
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres(schema="orm") as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         bucket_client = seaweedfs.get_client()
         bucket_client.make_bucket("lakana")
@@ -59,9 +57,6 @@ def test_sdk_round_trip_against_postgres_and_seaweedfs() -> None:
         # The app's lifespan bootstraps the admin principal but does not run
         # migrations (a separate deploy step in production); create the
         # schema directly, matching `test_lifecycle_integration.py`.
-        schema_engine = create_engine(settings.database)
-        Base.metadata.create_all(schema_engine)
-        schema_engine.dispose()
 
         with (
             TestClient(create_app(settings)) as client,

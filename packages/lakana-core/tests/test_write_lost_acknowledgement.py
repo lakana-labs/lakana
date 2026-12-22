@@ -18,6 +18,7 @@ from unittest import mock
 
 import pyarrow as pa
 import pytest
+from core_test_helpers import copied_catalog
 from pyiceberg.table import StaticTable
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
@@ -32,27 +33,30 @@ from lakana_core.catalog.writes import WriteResult
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
 from lakana_core.errors import ConflictError, WriteOutcomeUnknownError
-from lakana_core.models import Base, Table, TableLocation, WriteMode
+from lakana_core.models import Table, TableLocation, WriteMode
 from lakana_core.runs.lockdown import ProtectedWriteGuard
 from lakana_core.storage.resolver import StorageResolver
 
 
 @pytest.fixture
-def session(tmp_path: Path) -> Iterator[Session]:
+def session(tmp_path: Path, catalog_template: Path) -> Iterator[Session]:
     """Provide the writer's session on a SQLite file (overrides the in-memory one).
 
     Parameters
     ----------
     tmp_path
         Holds the database file and, under `store/`, the environment's storage.
+    catalog_template
+        The session's database with the schema created, copied for this one.
 
     Yields
     ------
     Session
         A session whose schema has been created from the models.
     """
-    engine = create_engine(DatabaseConfig(url=f"sqlite:///{tmp_path / 'catalog.db'}"))
-    Base.metadata.create_all(engine)
+    engine = create_engine(
+        DatabaseConfig(url=copied_catalog(catalog_template, tmp_path / "catalog.db"))
+    )
     with Session(engine) as s:
         yield s
     engine.dispose()

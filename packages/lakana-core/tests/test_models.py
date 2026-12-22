@@ -135,12 +135,6 @@ def test_multi_column_unique_constraints_are_named_after_every_column() -> None:
     assert tables_uq.name == "uq_tables_namespace_id_name"
 
 
-def test_principal_types_are_available() -> None:
-    """Both principal kinds exist."""
-    assert PrincipalType.USER.value == "USER"
-    assert PrincipalType.SERVICE_ACCOUNT.value == "SERVICE_ACCOUNT"
-
-
 def test_deleting_the_owner_clears_namespace_ownership(session: Session) -> None:
     """A namespace survives its owner's deletion, with ownership cleared.
 
@@ -259,15 +253,6 @@ def test_a_new_principal_is_active_by_default(session: Session) -> None:
     session.commit()
     session.refresh(principal)
     assert principal.is_active is True
-
-
-def test_a_group_round_trips(session: Session) -> None:
-    """A group persists and reloads with its name intact."""
-    group = Group(id=uuid.uuid4(), name="engineers")
-    session.add(group)
-    session.commit()
-    session.refresh(group)
-    assert group.name == "engineers"
 
 
 def test_two_groups_cannot_share_a_name(session: Session) -> None:

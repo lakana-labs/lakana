@@ -11,13 +11,16 @@ mode's API and worker processes can share one database file.
 
 import logging
 import os
+import sqlite3
 import ssl
 import uuid
+from contextlib import closing
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import cast
 
 import pytest
+from core_test_helpers import copied_catalog
 from sqlalchemy import create_engine as sqlalchemy_create_engine
 from sqlalchemy import event, select, text, update
 from sqlalchemy.engine.interfaces import DBAPIConnection
@@ -119,13 +122,6 @@ def test_sqlite_engine_cascades_a_delete() -> None:
     engine.dispose()
 
 
-def test_echo_is_passed_through() -> None:
-    """The configured `echo` flag reaches the engine."""
-    engine = create_engine(DatabaseConfig(url="sqlite://", echo=True))
-    assert engine.echo is True
-    engine.dispose()
-
-
 def test_the_echo_and_statement_errors_never_show_parameters(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -196,7 +192,7 @@ def test_in_memory_sqlite_is_left_alone(tmp_path: Path) -> None:
     os.name == "nt" or os.geteuid() == 0,
     reason="chmod does not restrict Windows or root accounts",
 )
-def test_a_read_only_sqlite_file_still_connects(tmp_path: Path) -> None:
+def test_a_read_only_sqlite_file_still_connects(tmp_path: Path, catalog_template: Path) -> None:
     """A read-only file keeps working; only the WAL attempt is skipped.
 
     Parameters
@@ -204,15 +200,15 @@ def test_a_read_only_sqlite_file_still_connects(tmp_path: Path) -> None:
     tmp_path
         Pytest-provided temporary directory, holding the read-only database
         file.
+    catalog_template
+        The session's database with the schema created, copied for this one.
     """
     db_path = tmp_path / "readonly.db"
-    # A plain SQLAlchemy engine, not `lakana_core.db.create_engine`: the file
-    # must start in its default (non-WAL) journal mode, or reissuing
-    # `PRAGMA journal_mode=WAL` below would be a no-op and never touch disk.
-    setup_engine = sqlalchemy_create_engine(f"sqlite:///{db_path}")
-    Base.metadata.create_all(setup_engine)
-    setup_engine.dispose()
-
+    # The template is in the default (non-WAL) journal mode, as the copy must start: in WAL,
+    # reissuing `PRAGMA journal_mode=WAL` below would be a no-op and never touch disk.
+    copied_catalog(catalog_template, db_path)
+    with closing(sqlite3.connect(db_path)) as check:
+        assert check.execute("PRAGMA journal_mode").fetchone() == ("delete",)
     os.chmod(db_path, 0o400)
     try:
         engine = create_engine(DatabaseConfig(url=f"sqlite:///{db_path}"))

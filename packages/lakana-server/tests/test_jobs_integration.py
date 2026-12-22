@@ -502,7 +502,8 @@ def _wait_for_pointer_waiters(stack: QueryStack, count: int, timeout: float = 20
     """
     sql = text(
         "SELECT count(*) FROM pg_stat_activity "
-        "WHERE wait_event_type = 'Lock' AND query LIKE '%environment_deployments%'"
+        "WHERE wait_event_type = 'Lock' AND datname = current_database() "
+        "AND query LIKE '%environment_deployments%'"
     )
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

@@ -5,6 +5,7 @@ Plain helper functions and classes live in `core_test_helpers.py`, not here
 """
 
 import datetime
+import sqlite3
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -16,6 +17,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+from sqlalchemy import Engine, event
 from sqlalchemy.orm import Session
 from test_projects_dag import make_asset
 from test_projects_deploys import _deployed, _repo
@@ -63,13 +65,105 @@ def _retype_impact_without_a_wall_clock() -> Iterator[None]:
         yield
 
 
+def _skip_fsync(dbapi_connection: object, connection_record: object) -> None:
+    """Turn off SQLite's flush to disk on commit for a connection a test opened.
+
+    Parameters
+    ----------
+    dbapi_connection
+        The new DB-API connection; anything but a `sqlite3.Connection` is left alone.
+    connection_record
+        SQLAlchemy's record of the connection (unused).
+    """
+    if isinstance(dbapi_connection, sqlite3.Connection):
+        dbapi_connection.execute("PRAGMA synchronous=OFF")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _sqlite_commits_without_fsync() -> Iterator[None]:
+    """Let every SQLite engine in this test process commit without flushing to disk.
+
+    Each commit on a file database otherwise waits for an `fsync`. No unit test can
+    observe durability across a power cut; the pragmas a test can observe (WAL, foreign
+    keys, busy timeout) still come from `lakana_core.db`, whose listener runs on the same
+    connections.
+
+    Yields
+    ------
+    None
+        The listener stays registered for the session and is removed afterwards.
+    """
+    event.listen(Engine, "connect", _skip_fsync)
+    yield
+    event.remove(Engine, "connect", _skip_fsync)
+
+
+@pytest.fixture(scope="session")
+def catalog_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Create the catalog schema once per test process, in a read-only SQLite file.
+
+    Creating the schema costs about a second on a file (each of the hundreds of `CREATE`
+    statements is a commit) and 25 ms in memory; copying the finished file costs under a
+    millisecond. A module that needs a file database copies it with `copied_catalog`, so
+    no test sees another's rows. The file is left in SQLite's default journal mode, so it
+    is complete on its own (no `-wal` file to copy), and is made read-only, so a test that
+    opened it by mistake fails instead of leaking. A test of schema creation itself still
+    calls `Base.metadata.create_all`.
+
+    Parameters
+    ----------
+    tmp_path_factory
+        Pytest's session-wide temporary directory factory.
+
+    Returns
+    -------
+    Path
+        The template database file.
+    """
+    template = tmp_path_factory.mktemp("catalog-template") / "lakana.db"
+    engine = create_engine(DatabaseConfig(url=f"sqlite:///{template}"))
+    try:
+        Base.metadata.create_all(engine)
+        with engine.connect() as connection:
+            connection.exec_driver_sql("PRAGMA journal_mode=DELETE")
+    finally:
+        engine.dispose()
+    template.chmod(0o444)
+    return template
+
+
+@pytest.fixture(scope="session")
+def _catalog_image(catalog_template: Path) -> bytes:
+    """Read `catalog_template` once, for the in-memory databases to start from.
+
+    Parameters
+    ----------
+    catalog_template
+        The session's read-only database with the schema created.
+
+    Returns
+    -------
+    bytes
+        The file's bytes, what `sqlite3.Connection.deserialize` takes.
+    """
+    return catalog_template.read_bytes()
+
+
 @pytest.fixture
-def session() -> Iterator[Session]:
+def session(_catalog_image: bytes) -> Iterator[Session]:
     """Provide a session against a fresh in-memory SQLite database.
 
     The engine comes from `lakana_core.db.create_engine`, the same factory the
     server uses, so foreign key enforcement here is the enforcement that
-    ships rather than a fixture-only approximation of it.
+    ships rather than a fixture-only approximation of it. Each connection the
+    engine opens loads the session's schema image (`catalog_template`) after
+    that factory's own listener has set its pragmas, instead of creating the
+    schema again (1 ms instead of 25 ms).
+
+    Parameters
+    ----------
+    _catalog_image
+        The bytes of a database with the schema created.
 
     Yields
     ------
@@ -77,7 +171,7 @@ def session() -> Iterator[Session]:
         A session whose schema has been created from the models.
     """
     engine = create_engine(DatabaseConfig(url="sqlite://"))
-    Base.metadata.create_all(engine)
+    event.listen(engine, "connect", lambda connection, _: connection.deserialize(_catalog_image))
     with Session(engine) as s:
         yield s
     engine.dispose()
