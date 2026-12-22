@@ -2,9 +2,32 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from lakana_core import heap as heap_module
+
+
+@pytest.fixture(autouse=True)
+def collections(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count `trim_heap`'s cyclic collections instead of running them.
+
+    A real `gc.collect()` walks the whole test process's heap, up to 3 s late in a run.
+
+    Parameters
+    ----------
+    monkeypatch
+        Pytest's monkeypatch.
+
+    Returns
+    -------
+    list of int
+        One entry per collection.
+    """
+    calls: list[int] = []
+    monkeypatch.setattr(heap_module, "gc", SimpleNamespace(collect=lambda: calls.append(1)))
+    return calls
 
 
 class _Libc:
@@ -31,15 +54,20 @@ class _Libc:
         return 1
 
 
-def test_trim_heap_asks_glibc_to_return_freed_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_trim_heap_asks_glibc_to_return_freed_memory(
+    monkeypatch: pytest.MonkeyPatch, collections: list[int]
+) -> None:
     libc = _Libc()
     monkeypatch.setattr(heap_module, "_libc", lambda: libc)
     heap_module.trim_heap("linux")
     assert libc.calls == [0]
+    assert collections == [1]
 
 
 @pytest.mark.parametrize("platform", ["darwin", "win32"])
-def test_trim_heap_does_nothing_off_linux(monkeypatch: pytest.MonkeyPatch, platform: str) -> None:
+def test_trim_heap_only_collects_off_linux(
+    monkeypatch: pytest.MonkeyPatch, collections: list[int], platform: str
+) -> None:
     def refuse() -> object:
         """Fail: off Linux the C library is never loaded.
 
@@ -52,6 +80,7 @@ def test_trim_heap_does_nothing_off_linux(monkeypatch: pytest.MonkeyPatch, platf
 
     monkeypatch.setattr(heap_module, "_libc", refuse)
     heap_module.trim_heap(platform)
+    assert collections == [1]
 
 
 @pytest.mark.parametrize("missing", ["library", "symbol"])
