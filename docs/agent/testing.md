@@ -45,11 +45,10 @@ addopts = "-m 'not integration'"
 Plain `uv run pytest` therefore runs only unit tests by default — `addopts` excludes
 anything marked `integration`. CI's `unit` jobs run that same selection in shards (see the next
 section), and the integration tier runs in jobs of its own, side by side:
-`integration (services, 1/3)` to `(services, 3/3)` run `pytest -m "integration and not docker"`,
+`integration (services)` runs `pytest -m "integration and not docker"`,
 `integration (docker)` the `docker` tests (see "Docker isolation tests (M7b)") and
-`integration (python assets, 1/2)` and `(python assets, 2/2)` the Python-asset tests with their
-wheel index. The required check
-`integration` passes only when all of them did. They are separate rather than folded into the
+`integration (python assets)` the Python-asset tests with their wheel index. They run in the
+full tier and for a pull request labelled `ci:integration`. They are separate rather than folded into the
 unit jobs so a Docker or testcontainers hiccup shows up as its own failure instead of masking
 unit results. Run them locally with `uv run pytest -m integration` (that includes the `docker`
 tests, which skip without Docker). `slow` and `quarantine` are described in "Time budgets" and
@@ -209,7 +208,7 @@ busy machine, `lakana-server` and `lakana-worker` 7 each, `scripts` 3, `lakana` 
   limit"); it counts the workers. At `-n 4` CI's peak reached 5,956-6,100 MB in October 2026,
   within 200 MB of the 6 GB limit, and a pull request crossed it; so keep `MemoryMax=6G` and no
   more than three workers.
-- **Memory, Python 3.14: at most two workers, and `core = "ctrace"` stays.** On 3.14
+- **Memory, Python 3.14: at most three workers, and `core = "ctrace"` stays.** On 3.14
   coverage.py's default core is `sysmon`, which keeps every code object the suite compiles
   alive. The CLI tests compiled about 1.7 million throwaway snippets (Typer resolves type hints
   of a freshly built app on every `invoke`; since #101 `tests/cli/conftest.py` builds one app per
@@ -218,7 +217,9 @@ busy machine, `lakana-server` and `lakana-worker` 7 each, `scripts` 3, `lakana` 
   `[tool.coverage.run] core = "ctrace"` in `pyproject.toml` selects the C tracer that 3.11 to
   3.13 use anyway. With it, measured 2026-10-11 under a 6 GB cap, the report was complete each time:
   serial 797 s / 1.9 GB; `-n 2` 397 s / 4.2 GB; `-n 3` 274 s / 5.0 GB; `-n 4` killed at 96 %.
-  The 3.14 processes are still heavier than those of 3.11 and 3.13, so CI uses two, and so does a local run.
+  Measured 2026-12-22 on a third of the suite with coverage, as one CI shard runs it, on four
+  cores: `-n 2` 513 s / 3.9 GB; `-n 3` 443 s / 5.0 GB; `-n 4` 373 s / 5.9 GB. So a CI shard uses
+  three, never four. A local run of the whole suite uses two unless nothing else needs the memory.
   If a parallel 3.14 run is killed again, check first that the setting is still there.
 - **The cap can end a run before the watchdog does.** The watchdog counts resident anonymous
   and shared pages; a cgroup cap also counts page cache and the files in `/tmp` (a RAM disk,
@@ -1137,8 +1138,8 @@ win. Run one test job at a time; the limit is sized for one.
 
 Every run ends with a line such as `test memory: peak 2985 MB resident (pytest and child
 processes), limit 6144 MB`. Measured peaks (2026-10-10): the whole suite run serially, 1.6 GB on
-Python 3.13 and 3.11 (4.8 GB at `-n 4`) and 1.9 GB on 3.14 (4.2 GB at `-n 2`, the most that
-fits comfortably; see "Running the unit suite in parallel"). Measured 2026-10-17 on
+Python 3.13 and 3.11 (4.8 GB at `-n 4`) and 1.9 GB on 3.14 (4.2 GB at `-n 2`, 5.0 GB at
+`-n 3`, the most that fits; see "Running the unit suite in parallel"). Measured 2026-10-17 on
 `packages/lakana-core/tests` alone, serial, no coverage, Linux x86_64: 797 MB on 3.14 against
 592 MB on 3.13; the 3 GB against 1 GB of issue #72 does not show without coverage (with it, see
 the `sysmon` bullet above). Measured 2026-10-22 on DuckDB 2.0.0, Python 3.14, `-n 3 --dist loadfile`,
@@ -2323,13 +2324,12 @@ server (uvicorn on a loopback port, `python_asset_helpers.serving`) on Postgres 
   `scripts/build_wheelhouse.sh DIR` builds the `lakana` wheel of the working tree and downloads
   the locked wheels of `lakana[assets]`, checked against the hashes in `uv.lock`
   (`--require-hashes`). That is the only step that needs the network, and only for wheels the
-  directory does not hold yet. CI runs these modules in a job of their own in two shards,
-  `integration (python assets, 1/2)` and `(python assets, 2/2)`, beside the tests that install no
-  packages: each restores the directory from a cache keyed on `uv.lock` and `.python-version`,
-  runs the script as its own step, and runs its module with `LAKANA_TEST_WHEELHOUSE` set
-  (`LAKANA_TEST_SHARD` picks the file); the job has `timeout-minutes: 30` and a budget of 15
-  minutes. A third such file goes into the job's command and the services shards' `--ignore`s
-  (`scripts/tests/test_workflows.py` checks both).
+  directory does not hold yet. CI runs these modules in a job of their own,
+  `integration (python assets)`, beside the tests that install no packages: it restores the
+  directory from a cache keyed on `uv.lock` and `.python-version`, runs the script as its own
+  step, and runs both modules with `LAKANA_TEST_WHEELHOUSE` set; the job has
+  `timeout-minutes: 90` and a budget of 60 minutes. A third such file goes into the job's command
+  and the `--ignore`s of `integration (services)` (`scripts/tests/test_workflows.py` checks both).
   `integration (docker)` repeats the same cache and build steps and sets the variable too, for the
   Docker module's end-to-end ingestion asset
   (`test_an_ingestion_asset_reaches_its_declared_connections_and_nothing_else`). Each test project commits
