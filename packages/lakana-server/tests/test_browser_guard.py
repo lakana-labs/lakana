@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
@@ -11,11 +12,12 @@ from fastapi.testclient import TestClient
 from starlette.types import Message, Receive, Scope, Send
 
 import lakana_server.ui
+from lakana_core.config import DatabaseConfig, SecretsConfig
 from lakana_server.app import create_app
 from lakana_server.browser_guard import LOOPBACK_NAMES, BrowserGuard
 from lakana_server.settings import Settings, UiConfig
 from lakana_server.ui import CSP_FILE
-from tests.conftest import AUTH_HEADER
+from tests.conftest import _TEST_MASTER_KEY, AUTH_HEADER
 
 MARKER = "<!-- guard-index -->"
 """In the stand-in page only, so a test can tell the page from any other answer."""
@@ -30,50 +32,46 @@ DESCRIBE = "/api/v1/sign-in/links/describe"
 """A sign-in route: browser traffic whatever its credential."""
 
 
-@pytest.fixture
-def ui_dist(tmp_path: Path) -> Path:
-    """Write the smallest build the server accepts.
-
-    Parameters
-    ----------
-    tmp_path
-        Pytest's per-test temporary directory.
-
-    Returns
-    -------
-    Path
-        The stand-in build directory.
-    """
-    dist = tmp_path / "ui_dist"
-    (dist / "assets").mkdir(parents=True)
-    (dist / "index.html").write_text(f"<!doctype html><html><body>{MARKER}</body></html>")
-    (dist / CSP_FILE).write_text("default-src 'self'")
-    (dist / "assets" / "app-1a2b.js").write_text("console.log('app');")
-    return dist
-
-
-@pytest.fixture
+@pytest.fixture(scope="module")
 def client(
-    ui_dist: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
+    tmp_path_factory: pytest.TempPathFactory, catalog_template: Path
 ) -> Iterator[TestClient]:
-    """Provide a client for an app with the interface on, reached at the public address.
+    """Provide one started app with the interface on, reached at the public address.
+
+    Building an app costs about a second, so the module builds one. No test here changes the
+    app, its database or the client: each sends requests with its own headers and reads the
+    answer (a session cookie in a request is a header; the app sets none).
 
     Parameters
     ----------
-    ui_dist
-        The stand-in build directory.
-    settings
-        The test settings.
-    monkeypatch
-        Points `lakana_server.ui.UI_DIST` at the stand-in.
+    tmp_path_factory
+        Pytest's session-wide temporary directory factory.
+    catalog_template
+        The session's read-only database with the schema already created.
 
     Yields
     ------
     TestClient
         A started client whose requests carry `Host: localhost:8000` unless a test sets one.
     """
-    monkeypatch.setattr(lakana_server.ui, "UI_DIST", ui_dist)
-    app = create_app(settings.model_copy(update={"ui": UiConfig(enabled=True)}))
+    root = tmp_path_factory.mktemp("guard-shared")
+    dist = root / "ui_dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text(f"<!doctype html><html><body>{MARKER}</body></html>")
+    (dist / CSP_FILE).write_text("default-src 'self'")
+    (dist / "assets" / "app-1a2b.js").write_text("console.log('app');")
+    database = root / "lakana.db"
+    shutil.copyfile(catalog_template, database)
+    settings = Settings(
+        database=DatabaseConfig(url=f"sqlite:///{database}"),
+        bootstrap_pat_key_id="testkey",
+        bootstrap_pat_secret="testsecret",
+        secrets=SecretsConfig(master_key=_TEST_MASTER_KEY),
+        ui=UiConfig(enabled=True),
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(lakana_server.ui, "UI_DIST", dist)
+        app = create_app(settings)
     with TestClient(app, base_url=PUBLIC) as c:
         yield c
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 import tomllib
 from collections.abc import Iterator
 from pathlib import Path
@@ -17,10 +18,11 @@ from fastapi.testclient import TestClient
 from starlette.types import ASGIApp, Message
 
 import lakana_server.ui
+from lakana_core.config import DatabaseConfig, SecretsConfig
 from lakana_server.app import create_app
 from lakana_server.settings import Settings, UiConfig
 from lakana_server.ui import CSP_FILE, UiNotBuiltError, reserved_segments
-from tests.conftest import AUTH_HEADER
+from tests.conftest import _TEST_MASTER_KEY, AUTH_HEADER
 
 MARKER = "<!-- fixture-index -->"
 """In the fixture's `index.html` only, so a real local build can never stand in for it."""
@@ -49,9 +51,38 @@ UI_HEADERS = {
 }
 
 
+def _write_dist(root: Path) -> Path:
+    """Write a small stand-in for the built interface, with a secret file beside it.
+
+    Parameters
+    ----------
+    root
+        The directory to write the build and the files beside it under.
+
+    Returns
+    -------
+    Path
+        The stand-in build directory.
+    """
+    dist = root / "ui_dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "licenses").mkdir()
+    (dist / "index.html").write_text(INDEX)
+    (dist / CSP_FILE).write_text(POLICY)
+    (dist / "assets" / "app-1a2b.js").write_text("console.log('app');")
+    (dist / "assets" / "plex-9z8y.woff2").write_bytes(b"wOF2font")
+    (dist / "theme-boot.js").write_text("document.documentElement.dataset.theme='light';")
+    (dist / "licenses" / "IBM-Plex-OFL-1.1.txt").write_text("SIL Open Font License 1.1")
+    (dist / "licenses" / "THIRD-PARTY-NOTICES.md").write_text("# Licenses\n\n## react - 19 (MIT)\n")
+    (root / "secret.txt").write_text(SECRET)
+    (root / "ui.py").write_text(SECRET)
+    (root / "settings.py").write_text(SECRET)
+    return dist
+
+
 @pytest.fixture
 def ui_dist(tmp_path: Path) -> Path:
-    """Write a small stand-in for the built interface, with a secret file beside it.
+    """Write a stand-in build of the interface of the test's own, for a test that changes it.
 
     Parameters
     ----------
@@ -63,20 +94,80 @@ def ui_dist(tmp_path: Path) -> Path:
     Path
         The stand-in build directory.
     """
-    dist = tmp_path / "ui_dist"
-    (dist / "assets").mkdir(parents=True)
-    (dist / "licenses").mkdir()
-    (dist / "index.html").write_text(INDEX)
-    (dist / CSP_FILE).write_text(POLICY)
-    (dist / "assets" / "app-1a2b.js").write_text("console.log('app');")
-    (dist / "assets" / "plex-9z8y.woff2").write_bytes(b"wOF2font")
-    (dist / "theme-boot.js").write_text("document.documentElement.dataset.theme='light';")
-    (dist / "licenses" / "IBM-Plex-OFL-1.1.txt").write_text("SIL Open Font License 1.1")
-    (dist / "licenses" / "THIRD-PARTY-NOTICES.md").write_text("# Licenses\n\n## react - 19 (MIT)\n")
-    (tmp_path / "secret.txt").write_text(SECRET)
-    (tmp_path / "ui.py").write_text(SECRET)
-    (tmp_path / "settings.py").write_text(SECRET)
-    return dist
+    return _write_dist(tmp_path)
+
+
+@pytest.fixture(scope="module")
+def _shared_settings(tmp_path_factory: pytest.TempPathFactory, catalog_template: Path) -> Settings:
+    """Provide settings on a database copy of the module's own, for the apps shared below.
+
+    Parameters
+    ----------
+    tmp_path_factory
+        Pytest's session-wide temporary directory factory.
+    catalog_template
+        The session's read-only database with the schema already created.
+
+    Returns
+    -------
+    Settings
+        Configuration pointed at the module's database.
+    """
+    database = tmp_path_factory.mktemp("ui-shared-db") / "lakana.db"
+    shutil.copyfile(catalog_template, database)
+    return Settings(
+        database=DatabaseConfig(url=f"sqlite:///{database}"),
+        bootstrap_pat_key_id="testkey",
+        bootstrap_pat_secret="testsecret",
+        secrets=SecretsConfig(master_key=_TEST_MASTER_KEY),
+    )
+
+
+@pytest.fixture(scope="module")
+def client(_shared_settings: Settings) -> Iterator[TestClient]:
+    """Provide one started app without the interface, shared by the tests that only read it.
+
+    Building an app costs about a second; the tests that use this one send requests and
+    compare answers, and none changes the app, its database or the client.
+
+    Parameters
+    ----------
+    _shared_settings
+        The module's settings.
+
+    Yields
+    ------
+    TestClient
+        A client for the running app.
+    """
+    with TestClient(create_app(_shared_settings)) as c:
+        yield c
+
+
+@pytest.fixture(scope="module")
+def ui_client(
+    tmp_path_factory: pytest.TempPathFactory, _shared_settings: Settings
+) -> Iterator[TestClient]:
+    """Provide one started app that serves the fixture's interface, for tests that only read it.
+
+    A test that changes the build, the settings or the app builds its own with `ui_dist`.
+
+    Parameters
+    ----------
+    tmp_path_factory
+        Pytest's session-wide temporary directory factory.
+    _shared_settings
+        The module's settings.
+
+    Yields
+    ------
+    TestClient
+        A client for the running app, checked to serve the fixture and not a real build.
+    """
+    dist = _write_dist(tmp_path_factory.mktemp("ui-shared-build"))
+    with pytest.MonkeyPatch.context() as patch, _ui_client(_shared_settings, patch, dist) as c:
+        assert MARKER in c.get("/").text
+        yield c
 
 
 def _ui_client(settings: Settings, monkeypatch: pytest.MonkeyPatch, dist: Path) -> TestClient:
@@ -99,31 +190,6 @@ def _ui_client(settings: Settings, monkeypatch: pytest.MonkeyPatch, dist: Path) 
     monkeypatch.setattr(lakana_server.ui, "UI_DIST", dist)
     app = create_app(settings.model_copy(update={"ui": UiConfig(enabled=True)}))
     return TestClient(app, base_url=PUBLIC)
-
-
-@pytest.fixture
-def ui_client(
-    ui_dist: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[TestClient]:
-    """Provide a client for an app that serves the fixture's interface.
-
-    Parameters
-    ----------
-    ui_dist
-        The stand-in build directory.
-    settings
-        The test settings.
-    monkeypatch
-        Points `lakana_server.ui.UI_DIST` at the stand-in.
-
-    Yields
-    ------
-    TestClient
-        A client for the running app, checked to serve the fixture and not a real build.
-    """
-    with _ui_client(settings, monkeypatch, ui_dist) as c:
-        assert MARKER in c.get("/").text
-        yield c
 
 
 def _assert_ui_headers(response: httpx.Response) -> None:
