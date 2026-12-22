@@ -97,14 +97,14 @@ select = [
 ignore = [
     "undocumented-magic-method",   # D105: magic methods need no docstring
     "undocumented-public-init",   # D107: __init__ documented on the class instead
-    "incorrect-blank-line-before-class",   # D203: conflicts with D211 (no blank line before class docstring)
-    "multi-line-summary-first-line",   # D212: numpydoc puts the summary on the line after """
-    "multi-line-summary-second-line",   # D213: counterpart of D212
+    "incorrect-blank-line-before-class-docstring",   # D203: conflicts with D211 (no blank line before class docstring)
+    "multiline-docstring-summary-on-separate-line",   # D212: numpydoc puts the summary on the line after """
+    "multiline-docstring-summary-on-first-line",   # D213: counterpart of D212
     "signature-in-docstring",   # D402: numpydoc summaries may repeat the signature
-    "missing-blank-line-after-last-section",   # D413: numpydoc does not require a blank line after the last section
-    "missing-terminal-punctuation",   # D415: numpydoc summaries need not end in a period
-    "missing-section-name-colon",   # D416: numpydoc section names are not followed by a colon
-    "docstring-extraneous-exception",   # DOC502: a delegating wrapper should document the
+    "missing-blank-line-after-last-docstring-section",   # D413: numpydoc does not require a blank line after the last section
+    "docstring-summary-without-terminal-punctuation",   # D415: numpydoc summaries need not end in a period
+    "docstring-section-name-without-colon",   # D416: numpydoc section names are not followed by a colon
+    "extraneous-docstring-exception",   # DOC502: a delegating wrapper should document the
                                          # exception its callee raises; DOC501 still catches
                                          # raises that are undocumented
 ]

@@ -8,13 +8,13 @@ Every module, class, function, and method needs a numpydoc-style docstring. Ther
 `[tool.ruff.lint.pydocstyle]` table in `pyproject.toml` — it was deleted along with
 `convention = "numpy"` when the project was set up. Setting a `convention` would make ruff *restrict*
 the pydocstyle rule set to that convention's defaults, which would have left `D417`
-(`undocumented-param`) off, since the numpy convention preset doesn't enable it. Instead,
+(`undocumented-parameter`) off, since the numpy convention preset doesn't enable it. Instead,
 `pyproject.toml`'s `[tool.ruff.lint]` selects the whole `"D"` group (plus preview `"DOC"`),
 which turns on every pydocstyle rule including `D417`, and then carves out only the rules
 that would fight numpydoc's format via an explicit `ignore` list — by rule *name*, not
 code, per `RUF201` (see "Two ruff quirks worth knowing" below): things like
-`incorrect-blank-line-before-class` (D203) and `multi-line-summary-first-line`/
-`multi-line-summary-second-line` (D212/D213), which conflict with where numpydoc puts the
+`incorrect-blank-line-before-class-docstring` (D203) and `multiline-docstring-summary-on-separate-line`/
+`multiline-docstring-summary-on-first-line` (D212/D213), which conflict with where numpydoc puts the
 summary and the class docstring's blank line. It is not optional decoration: ruff checks
 that a docstring exists, and the preview `DOC` rules cross-check it against the real
 signature — a missing `Returns` section (`DOC201`) or an undocumented `Raises` (`DOC501`)
@@ -30,7 +30,7 @@ name a raised error as `lakana.errors.X` for an `X` that `lakana` exports (or a 
 parameter. A helper of such a module stays out of its `__all__`, which is what it promises.
 
 **`D417`'s real precondition — read this before assuming a missing `Parameters` section is
-caught.** `D417` (`undocumented-param`) only compares an *existing* `Parameters` section
+caught.** `D417` (`undocumented-parameter`) only compares an *existing* `Parameters` section
 against the function's signature: write a `Parameters` section that lists some but not all
 parameters, and it flags the ones you left out. Omit the `Parameters` section entirely,
 and `D417` has nothing to compare against, so it stays silent — a function can be
@@ -41,11 +41,11 @@ on the author, not the gate — the docstring-exists check (`D103` etc.) only re
 docstring to be present, not that it document parameters.
 
 The opposite drift — a docstring that still documents a parameter a refactor removed from
-the signature — is caught independently by `DOC102` (`docstring-extraneous-parameter`),
+the signature — is caught independently by `DOC102` (`extraneous-docstring-parameter`),
 which does not depend on `D417` or on whether the `Parameters` section is complete:
 
 ```
-docstring-extraneous-parameter: Documented parameter `b` is not in the function's signature
+extraneous-docstring-parameter: Documented parameter `b` is not in the function's signature
 ```
 
 **Good:**
@@ -73,8 +73,8 @@ def read_baseline(path: Path) -> float:
 `uv run ruff check --no-cache` against the repo's real config:
 
 ```
-undocumented-param: Missing argument description in the docstring for `read_baseline`: `verbose`
-docstring-missing-returns: `return` is not documented in docstring
+undocumented-parameter: Missing argument description in the docstring for `read_baseline`: `verbose`
+missing-docstring-returns-section: `return` is not documented in docstring
 ```
 
 ```python
@@ -94,7 +94,7 @@ def read_baseline(path: Path, verbose: bool) -> float:
 `D417` fires here only because the docstring *has* a `Parameters` section and `verbose` is
 missing from it — deleting the whole `Parameters` section (as this example used to do)
 would silence `D417` even though `path` and `verbose` would then both be undocumented; see
-"`D417`'s real precondition" above. `DOC201` (`docstring-missing-returns`) fires
+"`D417`'s real precondition" above. `DOC201` (`missing-docstring-returns-section`) fires
 independently, for the missing `Returns` section.
 
 Two exceptions, both in `pyproject.toml`: magic methods (`D105`) and `__init__` (`D107`,
@@ -102,7 +102,7 @@ documented on the class instead) don't need their own docstring. Test modules an
 functions are also exempt (`D100`/`D103` ignored under `**/tests/**`) — a test reads as its
 own documentation.
 
-`DOC502` (`docstring-extraneous-exception`) is deliberately ignored too. It would otherwise
+`DOC502` (`extraneous-docstring-exception`) is deliberately ignored too. It would otherwise
 flag a delegating wrapper — a function with no `raise` of its own that documents an
 exception raised by something it calls — for documenting an exception "it doesn't raise."
 `NamespacePath.parse` and `.child` (`packages/lakana-core/src/lakana_core/identifiers.py`) hit
