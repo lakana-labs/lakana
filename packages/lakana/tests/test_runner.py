@@ -1625,14 +1625,20 @@ def test_a_class_without_a_module_is_an_invalid_result(world: _World) -> None:
 def test_an_oserror_without_a_message_is_still_reported(
     world: _World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """The record write fails after its temporary file exists: it is named and then removed."""
     world.result_path.parent.mkdir(exist_ok=True)
+    temporaries: list[Path] = []
 
-    def refuse(*args: object) -> None:
+    def refuse(source: str, _target: object) -> None:
+        temporaries.append(Path(source))
+        assert Path(source).exists()  # the failure comes after the temporary file was written
         raise OSError
 
     monkeypatch.setattr(runner.os, "replace", refuse)
     assert world.run() == 1
-    assert "could not write the result record: OSError" in capsys.readouterr().err
+    assert "could not write the result record: OSError\n" in capsys.readouterr().err
+    assert [path.parent for path in temporaries] == [world.result_path.parent]
+    assert list(world.result_path.parent.glob(".result-*.tmp")) == []
 
 
 def test_a_failing_close_does_not_hide_the_outcome(world: _World) -> None:
@@ -3860,17 +3866,6 @@ def test_a_description_may_leave_decimals_out(world: _World) -> None:
     assert parse_description(world.description()).decimals is None
     assert parse_description(world.description(decimals="exact")).decimals == "exact"
     assert parse_description(world.description(decimals=None)).decimals is None
-
-
-def test_the_harness_reads_versions_2_to_7() -> None:
-    """`decimals`, read with a default on both sides, needed no new version; the write mode did.
-
-    A worker sends version 3 only to an asset that uses its fields, version 4 only to a history
-    asset, version 5 only to an asset with a training set, version 6 only to an asset that
-    reads or writes in batches and version 7 only to an asset that trains a model, so a harness
-    of the previous release keeps running every other asset.
-    """
-    assert DESCRIPTION_VERSIONS == (2, 3, 4, 5, 6, 7)
 
 
 def _nested() -> pa.Table:

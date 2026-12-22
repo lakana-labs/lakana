@@ -26,10 +26,10 @@ import { useTableData } from "./TableContext";
 import "./tableStrings";
 
 /** The most characters a description may have. */
-export const DESCRIPTION_MAX = 4000;
+const DESCRIPTION_MAX = 4000;
 
 /** The most characters a label may have. */
-export const LABEL_MAX = 100;
+const LABEL_MAX = 100;
 
 /** The share of a limit after which the person is shown how much is used. */
 const NEAR = 0.9;

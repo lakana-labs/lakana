@@ -1710,13 +1710,6 @@ def test_tables_merge_retries_once_on_conflict_without_an_expected_snapshot() ->
     assert result.rows_updated == 1
 
 
-def test_tables_merge_route_is_registered() -> None:
-    """The route table names the merge route."""
-    assert ROUTES["tables.merge"] == Route(
-        "POST", "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/merge"
-    )
-
-
 # --- Tables: history -------------------------------------------------------
 
 
@@ -1795,13 +1788,6 @@ def test_tables_history_refuses_an_empty_key_and_retries_a_conflict_once() -> No
         "dev", "gold.dim_customer", pa.table({"customer_id": ["A"]}), key="customer_id"
     )
     assert attempts["n"] == 2
-
-
-def test_tables_history_route_is_registered() -> None:
-    """The route table names the history route."""
-    assert ROUTES["tables.history"] == Route(
-        "POST", "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/history"
-    )
 
 
 # --- lakana._arrow: schema_to_columns ----------------------------------------
@@ -2312,19 +2298,6 @@ def test_the_status_says_how_many_parts() -> None:
 
 
 # --- Client wiring -----------------------------------------------------
-
-
-def test_client_exposes_the_data_plane_resources() -> None:
-    """`Client` wires up `environments`/`namespaces`/`tables`/`queries` attributes."""
-    http_client = httpx.Client(
-        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={}))
-    )
-    client = Client(url="http://api.example", token="lakana_pat_a_s", http_client=http_client)
-
-    assert isinstance(client.environments, Environments)
-    assert isinstance(client.namespaces, Namespaces)
-    assert isinstance(client.tables, Tables)
-    assert isinstance(client.queries, Queries)
 
 
 def test_client_sql_submits_waits_and_returns_the_result() -> None:

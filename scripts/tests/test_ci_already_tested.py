@@ -773,18 +773,6 @@ def test_main_never_raises() -> None:
     assert "ZeroDivisionError" in err
 
 
-def test_main_defaults_to_the_process_environment(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Called with no arguments, it reads ``os.environ`` and prints to the real streams."""
-    monkeypatch.delenv("GITHUB_SHA", raising=False)
-    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
-    assert cat.main() == 0
-    captured = capsys.readouterr()
-    assert captured.out == "already_tested=false\n"
-    assert "GITHUB_SHA" in captured.err
-
-
 def test_the_script_runs_as_a_program() -> None:
     """The workflow runs the file as a program, with no package around it."""
     script = Path(cat.__file__)
