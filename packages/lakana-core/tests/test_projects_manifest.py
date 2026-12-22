@@ -1176,6 +1176,15 @@ def test_texts_raise_the_version_only_when_used() -> None:
         translations={"gold.a": {"fr": {"label": "A"}}},
     )
     assert translated["assets"][0]["metadata"]["translations"] == {"fr": {"label": "A"}}
+    # Stored in every deploy manifest: a renumbered version would misread the manifests that
+    # earlier releases wrote.
+    assert MANIFEST_VERSION == ML_MODELS_VERSION == 17
+    assert BATCHES_VERSION == 16
+    assert FEATURES_VERSION == 15
+    assert HEALTH_VERSION == 14
+    assert GLOSSARY_VERSION == 13
+    assert HISTORY_VERSION == 12
+    assert TEXTS_VERSION == 11
 
 
 def test_entry_translations_flattens_and_fails_safe() -> None:

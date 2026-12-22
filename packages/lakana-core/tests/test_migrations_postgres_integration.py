@@ -4294,8 +4294,9 @@ def test_0089_on_postgres() -> None:
     """0089 keys saved queries by their folded name, collated by code point, and indexes it.
 
     An existing row gets its name's `str.casefold`; the column is required and collated ``"C"``,
-    so `ORDER BY name_key` is code-point order under the image's glibc collation. The downgrade
-    drops the index and the column and keeps the rows.
+    so `ORDER BY name_key` is code-point order under the Debian image's glibc collation (Alpine's
+    musl collates like C and could not tell). The downgrade drops the index and the column and
+    keeps the rows.
     """
     revision_0088 = "95737c487bf3"
     revision_0089 = "7c1e5a9d3f20"
@@ -4314,7 +4315,7 @@ def test_0089_on_postgres() -> None:
     definitions = sqlalchemy.text(
         "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'saved_queries'"
     )
-    with shared_postgres(schema=revision_0088) as pg:
+    with shared_postgres(glibc=True, schema=revision_0088) as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url, revision_0088)
         engine = sqlalchemy.create_engine(url)

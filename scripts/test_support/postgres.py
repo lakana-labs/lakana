@@ -21,8 +21,7 @@ Use the context manager where a module used to write `with PostgresContainer(...
     with shared_postgres() as pg:
         url = pg.get_connection_url()
 
-or the `postgres_database` fixture (`packages/conftest.py`) in a test that takes it. Either way
-the database is new (empty unless a schema was asked for), and dropped afterwards
+The database is new (empty unless a schema was asked for), and dropped afterwards
 (`WITH (FORCE)`, so a connection a test left open does not block the drop). The image is
 `postgres:16-alpine`, the one most modules used;
 `glibc=True` gives the Debian `postgres:16` for the tests whose subject is glibc's collation.
@@ -33,7 +32,7 @@ from __future__ import annotations
 import threading
 import uuid
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 import sqlalchemy
 from testcontainers.postgres import PostgresContainer
@@ -96,6 +95,12 @@ def _template(server: PostgresContainer, image: str, schema: str) -> str:
     -------
     str
         The template database's name.
+
+    Raises
+    ------
+    BaseException
+        Whatever building the schema raised; the half-built template is dropped first, so the
+        next ask builds it again and fails with the same error, not with "already exists".
     """
     from alembic.script import ScriptDirectory
 
@@ -124,17 +129,29 @@ def _template(server: PostgresContainer, image: str, schema: str) -> str:
                     None,
                 )
             created = f'CREATE DATABASE "{name}"' + (f' TEMPLATE "{base}"' if base else "")
+            # A template left by an attempt that failed half-way would hide that attempt's error
+            # behind "already exists" on every later ask.
+            dropped = sqlalchemy.text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
             with admin.connect() as connection:
+                connection.execute(dropped)
                 connection.execute(sqlalchemy.text(created))
             url = server.get_connection_url().rsplit("/", 1)[0] + "/" + name
-            if key == "orm":
-                from lakana_core.models import Base
+            try:
+                if key == "orm":
+                    from lakana_core.models import Base
 
-                built = sqlalchemy.create_engine(url)
-                Base.metadata.create_all(built)
-                built.dispose()
-            else:
-                migrate.upgrade(url, key)
+                    built = sqlalchemy.create_engine(url)
+                    try:
+                        Base.metadata.create_all(built)
+                    finally:
+                        built.dispose()
+                else:
+                    migrate.upgrade(url, key)
+            except BaseException:
+                # A failing drop (the server gone, say) must not replace the build's own error.
+                with suppress(Exception), admin.connect() as connection:
+                    connection.execute(dropped)
+                raise
         finally:
             admin.dispose()
         _TEMPLATES.add((image, key))

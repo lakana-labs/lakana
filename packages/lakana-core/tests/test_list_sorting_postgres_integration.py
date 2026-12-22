@@ -275,12 +275,12 @@ def _grants(session: Session) -> None:
 
 def test_the_sorted_lists_page_every_row_once_on_postgres(tmp_path: Path) -> None:
     for check in (_principals, _runs, _connections, _audit, _grants):
-        with shared_postgres(schema="orm") as pg:
+        with shared_postgres(glibc=True, schema="orm") as pg:
             engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
             with Session(engine) as session:
                 check(session)
             engine.dispose()
-    with shared_postgres(schema="orm") as pg:
+    with shared_postgres(glibc=True, schema="orm") as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         with Session(engine) as session:
             callers = build_world(session, tmp_path)
