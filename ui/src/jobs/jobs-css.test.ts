@@ -35,8 +35,9 @@ it.each([
   ".jobs-run-origin",
   ".jobs-version-link",
   ".jobs-source-dialog a",
-])("darkens %s to the accent's hover colour under the pointer", (selector) => {
+])("darkens %s under the pointer and keeps the browser's underline (WCAG 1.4.1)", (selector) => {
   expect(declarations(`${selector}:hover`)).toMatch(/color:\s*var\(--color-accent-hover\)/);
+  expect(declarations(selector)).not.toMatch(/text-decoration/);
 });
 
 it("keeps a failure's code above the row's link in a Jobs list", () => {
