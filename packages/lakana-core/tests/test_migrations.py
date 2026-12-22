@@ -1106,13 +1106,16 @@ def test_0014_adds_the_m5c1_schema_and_downgrades_cleanly(
 _REVISION_0014 = "e7f2a9c4b1d3"
 
 
-def _steps_0015(db_path: Path) -> Iterator[str]:
+def _steps_0015(db_path: Path, *, shared: bool = False) -> Iterator[str]:
     """Write the rows of the 0015 step test, check its upgrade, then its downgrade.
 
     Parameters
     ----------
     db_path
         The SQLite file, at the revision before.
+    shared
+        Other step tests' rows share the database (the head-and-back test), so read only this
+        test's own; alone, every check reads the whole table.
 
     Yields
     ------
@@ -1121,6 +1124,7 @@ def _steps_0015(db_path: Path) -> Iterator[str]:
     """
     engine = create_engine(f"sqlite:///{db_path}")
     task_id = uuid.uuid4().hex
+    own = " WHERE id = :id" if shared else ""
     try:
         assert "claim_count" not in {c["name"] for c in inspect(engine).get_columns("task_runs")}
         with engine.begin() as connection:
@@ -1141,7 +1145,7 @@ def _steps_0015(db_path: Path) -> Iterator[str]:
     try:
         with engine.connect() as connection:
             rows = connection.execute(
-                sa.text("SELECT attempt, claim_count FROM task_runs WHERE id = :id"),
+                sa.text("SELECT attempt, claim_count FROM task_runs" + own),
                 {"id": task_id},
             ).all()
         assert [tuple(row) for row in rows] == [(3, 3)]
@@ -1155,7 +1159,7 @@ def _steps_0015(db_path: Path) -> Iterator[str]:
         with engine.connect() as connection:
             assert (
                 connection.execute(
-                    sa.text("SELECT attempt FROM task_runs WHERE id = :id"), {"id": task_id}
+                    sa.text("SELECT attempt FROM task_runs" + own), {"id": task_id}
                 ).scalar_one()
                 == 3
             )
@@ -1288,13 +1292,16 @@ def test_0016_adds_the_bound_token_columns_and_its_downgrade_deletes_bound_token
 _REVISION_0016 = "a6c3e9d1f7b2"
 
 
-def _steps_0017(db_path: Path) -> Iterator[str]:
+def _steps_0017(db_path: Path, *, shared: bool = False) -> Iterator[str]:
     """Write the rows of the 0017 step test, check its upgrade, then its downgrade.
 
     Parameters
     ----------
     db_path
         The SQLite file, at the revision before.
+    shared
+        Other step tests' rows share the database (the head-and-back test), so read only this
+        test's own; alone, every check reads the whole table.
 
     Yields
     ------
@@ -1303,6 +1310,7 @@ def _steps_0017(db_path: Path) -> Iterator[str]:
     """
     engine = create_engine(f"sqlite:///{db_path}")
     run_id = uuid.uuid4().hex
+    own = " WHERE id = :id" if shared else ""
 
     def columns() -> set[str]:
         return {c["name"] for c in inspect(engine).get_columns("query_runs")}
@@ -1332,7 +1340,7 @@ def _steps_0017(db_path: Path) -> Iterator[str]:
         assert nullable is True
         with engine.connect() as connection:
             row = connection.execute(
-                sa.text("SELECT error_message, error_cause FROM query_runs WHERE id = :id"),
+                sa.text("SELECT error_message, error_cause FROM query_runs" + own),
                 {"id": run_id},
             ).one()
         assert tuple(row) == ("old", None)
@@ -1345,7 +1353,7 @@ def _steps_0017(db_path: Path) -> Iterator[str]:
         assert "error_cause" not in columns()
         with engine.connect() as connection:
             stored = connection.execute(
-                sa.text("SELECT error_message FROM query_runs WHERE id = :id"), {"id": run_id}
+                sa.text("SELECT error_message FROM query_runs" + own), {"id": run_id}
             ).scalar_one()
         assert stored == "old"
     finally:
@@ -1366,13 +1374,16 @@ def test_0017_adds_the_nullable_error_cause_and_downgrades_cleanly(migrated_db: 
 _REVISION_0017 = "c8e1a5d7f3b9"
 
 
-def _steps_0018(db_path: Path) -> Iterator[str]:
+def _steps_0018(db_path: Path, *, shared: bool = False) -> Iterator[str]:
     """Write the rows of the 0018 step test, check its upgrade, then its downgrade.
 
     Parameters
     ----------
     db_path
         The SQLite file, at the revision before.
+    shared
+        Other step tests' rows share the database (the head-and-back test), so read only this
+        test's own; alone, every check reads the whole table.
 
     Yields
     ------
@@ -1419,7 +1430,11 @@ def _steps_0018(db_path: Path) -> Iterator[str]:
         with engine.connect() as connection:
             left = (
                 connection.execute(
-                    sa.text("SELECT name FROM tables WHERE id IN (:model, :events)"), ids
+                    sa.text(
+                        "SELECT name FROM tables"
+                        + (" WHERE id IN (:model, :events)" if shared else "")
+                    ),
+                    ids,
                 )
                 .scalars()
                 .all()
@@ -1554,13 +1569,16 @@ def _utc_text() -> str:
     return datetime.now(UTC).replace(tzinfo=None).isoformat(sep=" ")
 
 
-def _steps_0020(db_path: Path) -> Iterator[str]:
+def _steps_0020(db_path: Path, *, shared: bool = False) -> Iterator[str]:
     """Write the rows of the 0020 step test, check its upgrade, then its downgrade.
 
     Parameters
     ----------
     db_path
         The SQLite file, at the revision before.
+    shared
+        Other step tests' rows share the database (the head-and-back test), so read only this
+        test's own; alone, every check reads the whole table.
 
     Yields
     ------
@@ -1655,7 +1673,10 @@ def _steps_0020(db_path: Path) -> Iterator[str]:
         with engine.connect() as connection:
             actions = (
                 connection.execute(
-                    sa.text("SELECT action FROM grants WHERE principal_id = :p"), {"p": principal}
+                    sa.text(
+                        "SELECT action FROM grants" + (" WHERE principal_id = :p" if shared else "")
+                    ),
+                    {"p": principal},
                 )
                 .scalars()
                 .all()
@@ -1982,13 +2003,16 @@ _COLUMNS_0024_ADDS: dict[str, dict[str, tuple[str, bool]]] = {
 }
 
 
-def _steps_0024(db_path: Path) -> Iterator[str]:
+def _steps_0024(db_path: Path, *, shared: bool = False) -> Iterator[str]:
     """Write the rows of the 0024 step test, check its upgrade, then its downgrade.
 
     Parameters
     ----------
     db_path
         The SQLite file, at the revision before.
+    shared
+        Other step tests' rows share the database (the head-and-back test), so read only this
+        test's own; alone, every check reads the whole table.
 
     Yields
     ------
@@ -2000,7 +2024,7 @@ def _steps_0024(db_path: Path) -> Iterator[str]:
     }
 
     def one(connection: sa.Connection, columns: str, table: str) -> tuple[object, ...]:
-        """Read columns of this test's own row of a table.
+        """Read the one row of a table, or this test's own when the database is shared.
 
         Parameters
         ----------
@@ -2018,7 +2042,8 @@ def _steps_0024(db_path: Path) -> Iterator[str]:
         """
         return tuple(
             connection.execute(
-                sa.text(f"SELECT {columns} FROM {table} WHERE id = :id"), {"id": ids[table]}
+                sa.text(f"SELECT {columns} FROM {table}" + (" WHERE id = :id" if shared else "")),
+                {"id": ids[table]},
             ).one()
         )
 
@@ -2177,16 +2202,16 @@ def test_the_rows_of_0011_to_0024_survive_every_later_revision_up_to_head_and_ba
     path: list[tuple[str, Callable[[Path], Iterator[str]]]] = [
         (_REVISION_0010, _steps_0011),
         (_REVISION_0011, _steps_0012),
-        (_REVISION_0014, _steps_0015),
+        (_REVISION_0014, lambda db: _steps_0015(db, shared=True)),
         (_REVISION_0015, _steps_0016),
-        (_REVISION_0016, _steps_0017),
-        (_REVISION_0017, _steps_0018),
+        (_REVISION_0016, lambda db: _steps_0017(db, shared=True)),
+        (_REVISION_0017, lambda db: _steps_0018(db, shared=True)),
         (_REVISION_0018, _steps_0019),
-        (_REVISION_0019, _steps_0020),
+        (_REVISION_0019, lambda db: _steps_0020(db, shared=True)),
         (_REVISION_0020, _steps_0021),
         (_REVISION_0021, lambda db: _steps_0022(db, at_head=True)),
         (_REVISION_0022, _steps_0023),
-        (_REVISION_0023, _steps_0024),
+        (_REVISION_0023, lambda db: _steps_0024(db, shared=True)),
     ]
     running: list[tuple[str, Iterator[str]]] = []
     for before, steps_of in path:
