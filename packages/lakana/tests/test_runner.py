@@ -5570,6 +5570,14 @@ def test_a_column_twice_in_the_result_is_refused_in_words(world: _World, second:
     assert world.client.tables.calls == []
 
 
+def test_the_duplicate_text_is_the_one_the_brief_gives() -> None:
+    assert TRAINING_SET_DUPLICATE == (
+        "Training set `{parameter}`: column `{column}` appears more than once (from the spine "
+        "and a feature table, or from two feature tables); take the columns you need by name "
+        "(`table.column`), or rename one in its asset"
+    )
+
+
 def test_a_failed_training_set_read_says_what_to_check(world: _World) -> None:
     overrides = _training_world(world, "return train")
     reason = "Binder Error: Could not find key customer_id"
@@ -5647,6 +5655,18 @@ def test_a_training_set_too_large_to_read_says_how_to_make_it_smaller(
     )
     assert "upstream SQL asset" not in message
     assert record["retryable"] is retryable
+
+
+def test_the_training_set_size_hints_are_the_final_texts() -> None:
+    assert runner._TRAINING_SET_SIZE_HINT == (
+        " A training set is read whole into memory: if it is too large, use a smaller spine "
+        "(fewer rows or a narrower time range) or fewer features or columns."
+    )
+    assert runner._TRAINING_SET_MEMORY_HINT == (
+        " The worker ran out of memory reading it: use a smaller spine (fewer rows or a "
+        "narrower time range) or fewer features or columns, or ask the operator to raise the "
+        "memory limit that the message above names."
+    )
 
 
 def test_the_upload_names_every_training_set_table_as_a_source(world: _World) -> None:
