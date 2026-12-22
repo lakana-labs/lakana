@@ -501,6 +501,7 @@ def test_a_key_that_also_changed_keeps_null_on_its_closed_version(world: World) 
     )
 
 
+@pytest.mark.slow
 def test_a_key_the_batch_lacks_is_filled_in_place_when_a_value_first_comes(
     world: World,
 ) -> None:

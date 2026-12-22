@@ -163,7 +163,9 @@ class World:
             PrincipalRef(id=row.id, name=row.name, type=row.type), row.name, name=name
         )
         key_id, secret = issued.token.removeprefix("lakana_pat_").split("_", 1)
-        return PatService(self.session, AllowAllAuthorization()).verify(key_id, secret)
+        return PatService(self.session, AllowAllAuthorization()).verify(
+            key_id, secret, now=self.clock.now
+        )
 
     def signed_in(self, row: Principal, *, touched: bool = True) -> PrincipalRef:
         """Start a browser session for a person and authenticate with it.
