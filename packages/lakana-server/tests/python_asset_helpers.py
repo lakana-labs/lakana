@@ -195,7 +195,7 @@ def serving(app: FastAPI) -> Generator[str, None, None]:
 
 
 def cut_idle_connections(db: Engine, application: str = WORKER_APPLICATION) -> int:
-    """End every idle database connection of one application, as an idle timeout would.
+    """End every idle connection of one application to this database, as an idle timeout would.
 
     Parameters
     ----------
@@ -215,7 +215,7 @@ def cut_idle_connections(db: Engine, application: str = WORKER_APPLICATION) -> i
                 text(
                     "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
                     "WHERE application_name = :name AND state = 'idle' "
-                    "AND pid <> pg_backend_pid()"
+                    "AND datname = current_database() AND pid <> pg_backend_pid()"
                 ),
                 {"name": application},
             ).all()
