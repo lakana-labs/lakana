@@ -15,7 +15,7 @@ import logging
 import shutil
 import sqlite3
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -28,7 +28,7 @@ from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from core_test_helpers import assert_loads_as_pre_m5a, seed_m5a_rows
-from sqlalchemy import create_engine, event, inspect
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
@@ -103,15 +103,14 @@ def test_env_py_fallback_survives_a_percent_sign_in_the_database_url(
         engine.dispose()
 
 
-@pytest.mark.slow
 def test_0011_binds_grants_and_policies_to_ids_and_revokes_stale_rows(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
     """Revision `0011` backfills id bindings and revokes unresolvable rows.
 
     Reproduces the fixture directly against
     SQLite: upgrading to `0010` (`a3f7c2e9b4d1`), inserting rows with raw
-    SQL that predate the id columns, upgrading to head, and asserting the
+    SQL that predate the id columns, upgrading to `0011`, and asserting the
     backfill's effect — then downgrading back to `0010` and asserting the
     added columns are gone.
 
@@ -126,17 +125,12 @@ def test_0011_binds_grants_and_policies_to_ids_and_revokes_stale_rows(
     Parameters
     ----------
     tmp_path
-        Pytest-provided temporary directory, holding the throwaway SQLite
-        file the migration is applied to.
-    monkeypatch
-        Used to point `lakana_core.config.Settings` (read by
-        `migrations/env.py`) at that file for the duration of the test.
+        Holds the throwaway SQLite file.
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
     """
-    db_path = tmp_path / "migrated.db"
-    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{db_path}")
+    db_path = migrated_db(_REVISION_0010)
     config = Config(str(ALEMBIC_INI))
-
-    command.upgrade(config, _REVISION_0010)
 
     engine = create_engine(f"sqlite:///{db_path}")
     now = datetime.now(UTC)
@@ -494,7 +488,7 @@ def test_0011_binds_grants_and_policies_to_ids_and_revokes_stale_rows(
         )
     engine.dispose()
 
-    command.upgrade(config, "head")
+    command.upgrade(config, _REVISION_0011)
 
     engine = create_engine(f"sqlite:///{db_path}")
     grants_after = sa.table(
@@ -703,7 +697,7 @@ def test_0011_binds_grants_and_policies_to_ids_and_revokes_stale_rows(
 
 
 def test_0011_backfills_external_claim_for_parseable_legacy_rows(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
     """Revision `0011` backfills `tables.external_claim` for pre-existing `EXTERNAL` rows.
 
@@ -721,17 +715,12 @@ def test_0011_backfills_external_claim_for_parseable_legacy_rows(
     Parameters
     ----------
     tmp_path
-        Pytest-provided temporary directory, holding the throwaway SQLite
-        file the migration is applied to.
-    monkeypatch
-        Used to point `lakana_core.config.Settings` (read by
-        `migrations/env.py`) at that file for the duration of the test.
+        Holds the throwaway SQLite file.
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
     """
-    db_path = tmp_path / "migrated.db"
-    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{db_path}")
+    db_path = migrated_db(_REVISION_0010)
     config = Config(str(ALEMBIC_INI))
-
-    command.upgrade(config, _REVISION_0010)
 
     engine = create_engine(f"sqlite:///{db_path}")
     now = datetime.now(UTC)
@@ -866,9 +855,8 @@ _REVISION_0012 = "c8d4e2f1a6b3"
 _REVISION_0013 = "d1e5f3a7b9c2"
 
 
-@pytest.mark.slow
 def test_0012_adds_the_m5a_schema_and_downgrades_cleanly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
     """Revision `0012` adds `lineage_edges`, the write-run columns and `view_definition`.
 
@@ -876,13 +864,11 @@ def test_0012_adds_the_m5a_schema_and_downgrades_cleanly(
     ----------
     tmp_path
         Pytest-provided temporary directory, holding the throwaway SQLite file.
-    monkeypatch
-        Used to point `lakana_core.config.Settings` at that file.
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
     """
-    db_path = tmp_path / "migrated.db"
-    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{db_path}")
+    db_path = migrated_db(_REVISION_0012)
     config = Config(str(ALEMBIC_INI))
-    command.upgrade(config, "head")
 
     engine = create_engine(f"sqlite:///{db_path}")
     try:
@@ -921,7 +907,6 @@ def test_0012_adds_the_m5a_schema_and_downgrades_cleanly(
         engine.dispose()
 
 
-@pytest.mark.slow
 def test_0012_downgrade_leaves_nothing_the_previous_release_cannot_load(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -1074,7 +1059,6 @@ def test_0014_adds_the_m5c1_schema_and_downgrades_cleanly(
 _REVISION_0014 = "e7f2a9c4b1d3"
 
 
-@pytest.mark.slow
 def test_0015_adds_the_claim_counter_seeded_from_attempt_and_downgrades_cleanly(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -1106,7 +1090,7 @@ def test_0015_adds_the_claim_counter_seeded_from_attempt_and_downgrades_cleanly(
     finally:
         engine.dispose()
 
-    command.upgrade(config, "head")
+    command.upgrade(config, _REVISION_0015)
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         with engine.connect() as connection:
@@ -1125,24 +1109,21 @@ def test_0015_adds_the_claim_counter_seeded_from_attempt_and_downgrades_cleanly(
         engine.dispose()
 
 
-def test_running_migrations_leaves_existing_loggers_enabled(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_running_migrations_leaves_existing_loggers_enabled(migrated_db: MigratedDb) -> None:
     """`env.py` configures logging without disabling loggers that already exist.
 
     A worker or server that migrates in-process would otherwise lose every
-    module logger created before the migration ran.
+    module logger created before the migration ran. `env.py` configures logging
+    on every run, also one with no revision left to apply.
 
     Parameters
     ----------
-    tmp_path
-        Holds the throwaway SQLite file.
-    monkeypatch
-        Points `lakana_core.config.Settings` at that file.
+    migrated_db
+        Copies a file at the head revision and points `lakana_core.config.Settings` at it.
     """
+    migrated_db("head")
     existing = logging.getLogger("lakana_test.created_before_the_migration")
     existing.disabled = False
-    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{tmp_path / 'migrated.db'}")
     command.upgrade(Config(str(ALEMBIC_INI)), "head")
     assert existing.disabled is False
 
@@ -1150,7 +1131,6 @@ def test_running_migrations_leaves_existing_loggers_enabled(
 _REVISION_0015 = "f4b8d2a6c9e1"
 
 
-@pytest.mark.slow
 def test_0016_adds_the_bound_token_columns_and_its_downgrade_deletes_bound_tokens(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -1194,7 +1174,7 @@ def test_0016_adds_the_bound_token_columns_and_its_downgrade_deletes_bound_token
     finally:
         engine.dispose()
 
-    command.upgrade(config, "head")
+    command.upgrade(config, _REVISION_0016)
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         assert {"task_run_id", "claim"} <= columns()
@@ -1229,7 +1209,6 @@ def test_0016_adds_the_bound_token_columns_and_its_downgrade_deletes_bound_token
 _REVISION_0016 = "a6c3e9d1f7b2"
 
 
-@pytest.mark.slow
 def test_0017_adds_the_nullable_error_cause_and_downgrades_cleanly(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -1265,7 +1244,7 @@ def test_0017_adds_the_nullable_error_cause_and_downgrades_cleanly(
     finally:
         engine.dispose()
 
-    command.upgrade(config, "head")
+    command.upgrade(config, _REVISION_0017)
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         assert "error_cause" in columns()
@@ -1297,9 +1276,8 @@ def test_0017_adds_the_nullable_error_cause_and_downgrades_cleanly(
 _REVISION_0017 = "c8e1a5d7f3b9"
 
 
-@pytest.mark.slow
 def test_0018_adds_the_artifact_tables_and_its_downgrade_removes_artifact_rows(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
     """Revision `0018`: three tables; the downgrade deletes `ARTIFACT` rows of `tables`.
 
@@ -1307,11 +1285,10 @@ def test_0018_adds_the_artifact_tables_and_its_downgrade_removes_artifact_rows(
     ----------
     tmp_path
         Holds the throwaway SQLite file.
-    monkeypatch
-        Points `lakana_core.config.Settings` at that file.
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
     """
-    db_path = tmp_path / "migrated.db"
-    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{db_path}")
+    db_path = migrated_db(_REVISION_0017)
     config = Config(str(ALEMBIC_INI))
     new = {"artifact_versions", "artifact_uploads", "artifact_blobs"}
 
@@ -1322,9 +1299,8 @@ def test_0018_adds_the_artifact_tables_and_its_downgrade_removes_artifact_rows(
         finally:
             engine.dispose()
 
-    command.upgrade(config, _REVISION_0017)
     assert not new & tables()
-    command.upgrade(config, "head")
+    command.upgrade(config, _REVISION_0018)
     assert new <= tables()
     engine = create_engine(f"sqlite:///{db_path}")
     try:
@@ -1360,9 +1336,8 @@ def test_0018_adds_the_artifact_tables_and_its_downgrade_removes_artifact_rows(
 _REVISION_0018 = "e2a7c4f1b6d8"
 
 
-@pytest.mark.slow
 def test_0019_adds_the_format_version_and_key_id_and_downgrade_drops_new_format_rows(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
     """Revision `0019`: old rows become format 1 under the bare `env` key id.
 
@@ -1373,11 +1348,10 @@ def test_0019_adds_the_format_version_and_key_id_and_downgrade_drops_new_format_
     ----------
     tmp_path
         Holds the throwaway SQLite file.
-    monkeypatch
-        Points `lakana_core.config.Settings` at that file.
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
     """
-    db_path = tmp_path / "migrated.db"
-    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{db_path}")
+    db_path = migrated_db(_REVISION_0018)
     config = Config(str(ALEMBIC_INI))
     old_id, new_id = uuid.uuid4().hex, uuid.uuid4().hex
 
@@ -1400,7 +1374,6 @@ def test_0019_adds_the_format_version_and_key_id_and_downgrade_drops_new_format_
         finally:
             engine.dispose()
 
-    command.upgrade(config, _REVISION_0018)
     assert not {"format_version", "key_id"} & columns()
     engine = create_engine(f"sqlite:///{db_path}")
     try:
@@ -1414,7 +1387,7 @@ def test_0019_adds_the_format_version_and_key_id_and_downgrade_drops_new_format_
                 ),
                 row(old_id),
             )
-        command.upgrade(config, "head")
+        command.upgrade(config, _REVISION_0019)
         assert {"format_version", "key_id"} <= columns()
         with engine.begin() as connection:
             connection.execute(sa.text("PRAGMA foreign_keys=OFF"))
@@ -1438,7 +1411,7 @@ def test_0019_adds_the_format_version_and_key_id_and_downgrade_drops_new_format_
         with engine.connect() as connection:
             left = connection.execute(sa.text("SELECT id, ciphertext FROM secrets")).all()
         assert [(r[0], bytes(r[1])) for r in left] == [(old_id, b"ct")]
-        command.upgrade(config, "head")
+        command.upgrade(config, _REVISION_0019)
         with engine.connect() as connection:
             version = connection.execute(sa.text("SELECT format_version FROM secrets")).scalar()
         assert version == 1
@@ -1460,7 +1433,6 @@ def _utc_text() -> str:
     return datetime.now(UTC).replace(tzinfo=None).isoformat(sep=" ")
 
 
-@pytest.mark.slow
 def test_0020_adds_package_indexes_and_widens_the_action_column(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -1495,7 +1467,7 @@ def test_0020_adds_package_indexes_and_widens_the_action_column(
     finally:
         engine.dispose()
 
-    command.upgrade(config, "head")
+    command.upgrade(config, _REVISION_0020)
     engine = create_engine(f"sqlite:///{db_path}")
     insert = (
         "INSERT INTO package_indexes (id, name, url, credential_secret, created_by, "
@@ -1562,7 +1534,6 @@ def test_0020_adds_package_indexes_and_widens_the_action_column(
 _REVISION_0020 = "c3f8a6d1e9b4"
 
 
-@pytest.mark.slow
 def test_0021_adds_cancel_requested_and_its_downgrade_turns_cancelled_runs_into_failed_ones(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -1606,7 +1577,7 @@ def test_0021_adds_cancel_requested_and_its_downgrade_turns_cancelled_runs_into_
     finally:
         engine.dispose()
 
-    command.upgrade(config, "head")
+    command.upgrade(config, _REVISION_0021)
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         assert columns()["cancel_requested"]["nullable"] is False
@@ -1645,7 +1616,6 @@ def test_0021_adds_cancel_requested_and_its_downgrade_turns_cancelled_runs_into_
 _REVISION_0021 = "e4b7d2a9c6f1"
 
 
-@pytest.mark.slow
 def test_0022_adds_workers_the_worker_ids_and_the_status_index_and_downgrades_cleanly(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -1695,26 +1665,11 @@ def test_0022_adds_workers_the_worker_ids_and_the_status_index_and_downgrades_cl
     finally:
         engine.dispose()
 
-    command.upgrade(config, "head")
+    command.upgrade(config, _REVISION_0022)
     engine = create_engine(f"sqlite:///{db_path}")
     try:
-        assert column_names("workers") == {
-            "id",
-            "host",
-            "started_at",
-            "version",
-            "heartbeat_at",
-            "takes",
-            "cache_environments_bytes",
-            "cache_packages_bytes",
-            "cache_tasks_bytes",
-            "cache_packages_limit_bytes",
-            "cache_complete",
-            "cache_measured_at",
-            "memory_used_bytes",
-            "memory_limit_bytes",
-            "memory_measured_at",
-        }
+        # The columns 0022 creates; later revisions add more (their own tests check them).
+        assert column_names("workers") == {"id", "host", "started_at", "version", "heartbeat_at"}
         for table in ("query_runs", "deploy_runs"):
             column = {c["name"]: c for c in inspect(engine).get_columns(table)}["worker_id"]
             assert column["nullable"] is True
@@ -1761,7 +1716,6 @@ def test_0022_adds_workers_the_worker_ids_and_the_status_index_and_downgrades_cl
 _REVISION_0022 = "f6c1a8d3b5e2"
 
 
-@pytest.mark.slow
 def test_0023_adds_takes_and_a_worker_registered_before_it_reads_all(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -1795,7 +1749,7 @@ def test_0023_adds_takes_and_a_worker_registered_before_it_reads_all(
     finally:
         engine.dispose()
 
-    command.upgrade(config, "head")
+    command.upgrade(config, _REVISION_0023)
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         column = {c["name"]: c for c in inspect(engine).get_columns("workers")}["takes"]
@@ -1833,7 +1787,6 @@ _COLUMNS_0024_ADDS: dict[str, dict[str, tuple[str, bool]]] = {
 }
 
 
-@pytest.mark.slow
 def test_0024_adds_what_checks_need_and_older_rows_read_as_no_checks(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -1898,7 +1851,7 @@ def test_0024_adds_what_checks_need_and_older_rows_read_as_no_checks(
     finally:
         engine.dispose()
 
-    command.upgrade(config, "head")
+    command.upgrade(config, _REVISION_0024)
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         column = {c["name"]: c for c in inspect(engine).get_columns("deploy_runs")}["checks_json"]
@@ -2047,7 +2000,6 @@ def test_0025_adds_the_note_of_a_kept_table(tmp_path: Path, migrated_db: Migrate
 _REVISION_0025 = "c9f3d6a8b2e5"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0026_adds_the_binding_of_a_query_run(tmp_path: Path, migrated_db: MigratedDb) -> None:
     """Revision `0026`: `query_runs.check_result_id`, nullable and without a foreign key.
 
@@ -2293,7 +2245,6 @@ _DELIVERY_COLUMNS = {
 }
 
 
-@pytest.mark.slow
 def test_0029_adds_the_notification_deliveries_and_downgrades_cleanly(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -3098,21 +3049,15 @@ def test_0035_names_the_secrets_that_break_the_rule_and_changes_nothing(
     assert kinds == {"fine": None, "broken": "PACKAGE_INDEX"}
 
 
-def test_secret_model_and_migrations_agree_on_the_use_check(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_secret_model_and_migrations_agree_on_the_use_check(migrated_db: MigratedDb) -> None:
     """The model declares the same check, so the migrated schema has no drift from it.
 
     Parameters
     ----------
-    tmp_path
-        Holds the throwaway SQLite file.
-    monkeypatch
-        Points `lakana_core.config.Settings` at that file.
+    migrated_db
+        Copies the file migrated to the head revision.
     """
-    db_path = tmp_path / "migrated.db"
-    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{db_path}")
-    command.upgrade(Config(str(ALEMBIC_INI)), "head")
+    db_path = migrated_db("head")
     engine = create_engine(f"sqlite:///{db_path}")
     try:
         checks = {c["name"] for c in inspect(engine).get_check_constraints("secrets")}
@@ -4161,37 +4106,6 @@ def test_0050_adds_the_merge_key_and_maps_merge_runs_down_to_append(
 _REVISION_0051 = "c9e5a1b3d4f6"
 
 
-def _skip_fsync(dbapi_connection: object, connection_record: object) -> None:
-    """Turn off SQLite's flush to disk on commit, as the server tests do (#327).
-
-    Parameters
-    ----------
-    dbapi_connection
-        The new DB-API connection; anything but a `sqlite3.Connection` is left alone.
-    connection_record
-        SQLAlchemy's record of the connection (unused).
-    """
-    if isinstance(dbapi_connection, sqlite3.Connection):
-        dbapi_connection.execute("PRAGMA synchronous=OFF")
-
-
-@pytest.fixture
-def _without_fsync() -> Iterator[None]:
-    """Let the engines of one test commit without waiting for the disk.
-
-    Fifty migrations each commit; on a real disk the waits are most of the test's time. Nothing
-    a migration test checks depends on durability across a power cut.
-
-    Yields
-    ------
-    None
-        The listener is registered for the test and removed afterwards.
-    """
-    event.listen(Engine, "connect", _skip_fsync)
-    yield
-    event.remove(Engine, "connect", _skip_fsync)
-
-
 @pytest.fixture(scope="session")
 def _migrated_files() -> dict[str, Path]:
     """Hold the SQLite file of each revision, built the first time a test asks for it.
@@ -4258,15 +4172,8 @@ def migrated_db(
                 shutil.copyfile(_migrated_files[start], source)
             with pytest.MonkeyPatch.context() as env:
                 env.setenv("LAKANA_DATABASE__URL", f"sqlite:///{source}")
-                # The test may have turned it off already: leave its listener to it.
-                added = not event.contains(Engine, "connect", _skip_fsync)
-                if added:
-                    event.listen(Engine, "connect", _skip_fsync)
-                try:
-                    command.upgrade(Config(str(ALEMBIC_INI)), revision)
-                finally:
-                    if added:
-                        event.remove(Engine, "connect", _skip_fsync)
+                command.upgrade(Config(str(ALEMBIC_INI)), revision)
+            source.chmod(0o444)  # a template: a test that opened it by mistake fails
             _migrated_files[revision] = source
         copy = tmp_path / "migrated.db"
         shutil.copyfile(_migrated_files[revision], copy)
@@ -4276,7 +4183,6 @@ def migrated_db(
     return make
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0051_adds_the_job_starts_and_maps_deploy_runs_down_by_their_starter(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -4388,7 +4294,6 @@ def test_0051_adds_the_job_starts_and_maps_deploy_runs_down_by_their_starter(
 _REVISION_0052 = "d1f6b2c4e5a7"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0052_adds_check_results_generated_false_on_old_rows(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -4457,7 +4362,6 @@ _REVISION_0053 = "e3a7c5d9f1b2"
 _MODEL_COLUMNS = {"model_kind", "model_grain", "model_key"}
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0053_adds_the_table_model_and_the_references_table(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -4551,7 +4455,6 @@ def test_0053_adds_the_table_model_and_the_references_table(
 _REVISION_0054 = "f4b8d6e0a2c3"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0054_adds_the_check_message_state_null_on_old_rows(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -4598,7 +4501,6 @@ def test_0054_adds_the_check_message_state_null_on_old_rows(
 _REVISION_0055 = "a5c9e7f1b3d4"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0055_adds_the_withheld_lines_of_a_deploy_error_null_on_old_rows(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -4632,7 +4534,6 @@ def test_0055_adds_the_withheld_lines_of_a_deploy_error_null_on_old_rows(
 _REVISION_0056 = "b6d0f8a2c4e5"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0056_adds_the_schema_change_of_a_task_null_on_old_rows(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -4666,7 +4567,6 @@ def test_0056_adds_the_schema_change_of_a_task_null_on_old_rows(
 _REVISION_0057 = "c8e2f4a6b0d1"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0057_adds_the_table_measures_and_downgrades_cleanly(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -4720,7 +4620,6 @@ def test_0057_adds_the_table_measures_and_downgrades_cleanly(
 _REVISION_0058 = "d0f4a6c8e2b3"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0058_adds_the_texts_and_downgrades_cleanly(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -4774,7 +4673,6 @@ def test_0058_adds_the_texts_and_downgrades_cleanly(
 _REVISION_0059 = "e1a5b7c9d3f4"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0059_adds_the_check_claims_of_a_task_run(tmp_path: Path, migrated_db: MigratedDb) -> None:
     """Revision `0059`: `task_runs.check_claims`, not null, zero on a row written before it.
 
@@ -4828,7 +4726,6 @@ def test_0059_adds_the_check_claims_of_a_task_run(tmp_path: Path, migrated_db: M
 _REVISION_0060 = "f2b6c8d0e4a5"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0060_adds_how_a_history_run_writes_and_downgrades_it_to_a_merge(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -4883,7 +4780,6 @@ def test_0060_adds_how_a_history_run_writes_and_downgrades_it_to_a_merge(
 _REVISION_0061 = "a3c7d9e1f5b6"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0061_adds_the_time_column_of_a_reference(tmp_path: Path, migrated_db: MigratedDb) -> None:
     """Revision `0061`: `table_references.at_column`, nullable, gone again after a downgrade.
 
@@ -4915,7 +4811,6 @@ def test_0061_adds_the_time_column_of_a_reference(tmp_path: Path, migrated_db: M
 _REVISION_0062 = "b4d8e0f2a6c7"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0062_adds_the_glossary_tables_and_downgrades_cleanly(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -4965,7 +4860,6 @@ def test_0062_adds_the_glossary_tables_and_downgrades_cleanly(
 _REVISION_0063 = "c5e9f1a3b7d8"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0063_adds_the_health_signals_table_and_downgrades_cleanly(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -5018,7 +4912,6 @@ def test_0063_adds_the_health_signals_table_and_downgrades_cleanly(
 _REVISION_0064 = "d6f0a2b4c8e9"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0064_adds_the_health_effects_and_the_signal_of_a_delivery(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -5086,7 +4979,6 @@ def test_0064_adds_the_health_effects_and_the_signal_of_a_delivery(
 _REVISION_0065 = "e7a1b3c5d9f0"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0065_adds_the_files_read_table_and_downgrades_cleanly(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -5134,7 +5026,6 @@ def test_0065_adds_the_files_read_table_and_downgrades_cleanly(
 _REVISION_0066 = "f8b2c4d6e0a1"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0066_adds_the_field_id_binding_and_marks_existing_policies_pending(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -5196,7 +5087,6 @@ def test_0066_adds_the_field_id_binding_and_marks_existing_policies_pending(
 _REVISION_0067 = "a9c3e5f7b1d2"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0067_adds_the_managed_scope_tables_and_downgrades_cleanly(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -5251,7 +5141,6 @@ def test_0067_adds_the_managed_scope_tables_and_downgrades_cleanly(
 _REVISION_0068 = "c4e6a8b0d2f1"
 
 
-@pytest.mark.usefixtures("_without_fsync")
 def test_0068_adds_the_attempt_resource_columns_and_downgrades_cleanly(
     tmp_path: Path, migrated_db: MigratedDb
 ) -> None:
@@ -5295,7 +5184,6 @@ _SIGN_IN_TABLES = {
 }
 
 
-@pytest.mark.usefixtures("_without_fsync")
 @pytest.mark.parametrize("operator", [None, "ops"])
 def test_0069_adds_the_sign_in_tables_and_marks_only_the_operators_bootstrap_pat(
     tmp_path: Path, migrated_db: MigratedDb, monkeypatch: pytest.MonkeyPatch, operator: str | None
