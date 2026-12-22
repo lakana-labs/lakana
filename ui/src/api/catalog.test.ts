@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  getTableTree,
-  listCompletionTables,
-  listTables,
-  type ListTablesQuery,
-} from "./catalog";
+import { getTableTree, listCompletionTables, listTables, type ListTablesQuery } from "./catalog";
 
 import { catalogRoutes, PAGE, TREE } from "../test/catalog";
 import { fakeServer } from "../test/server";
