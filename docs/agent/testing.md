@@ -20,6 +20,12 @@ A test is code to read, run and keep green. It stays only if it earns that.
 - Security and access tests (denials, scoping, secrets, the guards) are never weakened,
   merged away or dropped to slim the suite.
 - Do not test constants, wiring a type checker already proves, or a library's own behaviour.
+- A new test runs on every pull request, so it is written for speed. Share costly setup: copy
+  `catalog_template` or `migrated_db` instead of creating a schema, and use the shared apps and
+  servers the conftests provide. Never wait for real time: inject a clock or a `monotonic` and move
+  it, instead of a `sleep` or a real timeout. Use the smallest data that shows the behaviour: patch
+  a budget or batch size down (the artifact release tests set `RELEASE_BUDGET_FILES` to 3) rather
+  than build hundreds of rows. A unit test that takes 1 s or more says why in its docstring.
 
 ## `unit` vs `integration`
 
@@ -304,15 +310,6 @@ and 14 ms without. Where `fsync` is cheap (a `tmpfs` such as `/tmp` on this mach
 runners) the gain is small: CI's unit steps took as long after the change as before (3.14 with
 coverage 19.3 against 18.4 min, 3.11 15.2 against 13.9 min, within run-to-run noise). The
 change pays off for a `--basetemp` on a real disk, as the agents' capped runs use.
-
-### Write each test for speed
-
-A new test runs on every pull request, so write it for speed. Share costly setup: copy
-`catalog_template` or `migrated_db` instead of creating a schema, and use the shared apps and
-servers the conftests provide. Never wait for real time: inject a clock or a `monotonic` and move
-it, instead of a `sleep` or a real timeout. Use the smallest data that shows the behaviour: patch
-a budget or batch size down (the artifact release tests set `RELEASE_BUDGET_FILES` to 3) rather
-than build hundreds of rows. A unit test that takes 1 s or more says why in its docstring.
 
 ## Pull requests that change documentation only
 
