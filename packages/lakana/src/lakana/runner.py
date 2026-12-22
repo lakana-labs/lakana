@@ -356,6 +356,37 @@ NO_BATCHES = (
     "DataFrame (it may have no rows)"
 )
 """Why a generator that yields nothing cannot create or replace its table."""
+NOTHING_YIELDED = (
+    "the asset yielded no columns, so there is nothing to create {table} from; its source had "
+    "no data yet (check the pattern or the query); the first run must find data"
+)
+"""Why a first append whose batches have no columns fails: a table needs its columns."""
+BATCH_NO_COLUMNS = (
+    "batch {number} has no columns; yield a DataFrame with the table's columns (it may have no "
+    "rows)"
+)
+"""Why a batch without columns is refused when the write replaces the table."""
+NULL_COLUMN = (
+    "column `{column}` of {where} holds only nulls, so its type is not known; give it a type, "
+    "for example pl.lit(None, dtype=pl.String) or pl.Series(values, dtype=pl.Int64)"
+)
+"""Why a column of type ``null`` is refused where nothing gives it a type: a whole result or
+batch 0 (a later batch takes batch 0's type)."""
+NULL_COLUMN_ADDED = (
+    "column `{column}` of {where} holds only nulls and is not a column of batch 0; yield the "
+    "same columns from every batch: leave it out, or give batch 0 the column too"
+)
+"""Why a later batch's column of type ``null`` that batch 0 lacks is refused: no type would
+help, the batch's columns differ."""
+STOPPED = "the task was stopped (SIGTERM) before it finished"
+"""The message of a run stopped with ``SIGTERM``: by the worker (a cancel or the timeout), whose
+own stop then decides the outcome, or by anyone else (an operator, a service manager), when this
+record does and another attempt may run."""
+BATCH_NULLS = (
+    "batch {number} has null values in column `{column}`, which batch 0 declares not null; "
+    "fill them (for example with fill_null), or declare the column nullable in batch 0"
+)
+"""Why a later batch is refused that has nulls in a column batch 0's schema declares not null."""
 _TASK_MEMORY_HINT = (
     " The task ran out of memory: use less data (narrow the inputs with an upstream SQL asset, "
     "or work in smaller pieces), or run it on a machine or in a container with more memory."
@@ -453,6 +484,10 @@ def _retryable(phase: str, cause: BaseException) -> bool:
         bounded, and the worker fails an input with no live version for good).
     """
     origin = cause.__cause__ if isinstance(cause, InputError) else cause
+    if isinstance(cause, TaskStopped):
+        # A stop the worker did not ask for (an operator, a service manager) leaves the record
+        # to decide; the worker's own stop decides by itself.
+        return True
     if phase == "function" and isinstance(cause, IngestError) and cause.retryable is not None:
         return cause.retryable
     if isinstance(origin, MemoryError) or (phase == "function" and isinstance(cause, TypeError)):
@@ -2846,7 +2881,13 @@ def _one_each(description: TaskDescription) -> dict[str, int | None]:
     return cast("dict[str, int | None]", _sources(description))
 
 
-def _to_arrow(result: object, *, columns_optional: bool = False) -> pa.Table:
+def _to_arrow(
+    result: object,
+    *,
+    columns_optional: bool = False,
+    where: str = "what the asset returned",
+    first: pa.Schema | None = None,
+) -> pa.Table:
     """Validate what the function returned and convert it for the upload.
 
     Parameters
@@ -2856,6 +2897,11 @@ def _to_arrow(result: object, *, columns_optional: bool = False) -> pa.Table:
     columns_optional
         Accept a result without columns (an append or a merge: its source may have had
         nothing new); the caller decides what such a result means.
+    where
+        What the result is, for the refusal of a column without a type (`NULL_COLUMN`).
+    first
+        Batch 0's converted schema, for a later batch: a column of type ``null`` that batch 0
+        has takes batch 0's type of it.
 
     Returns
     -------
@@ -2866,15 +2912,56 @@ def _to_arrow(result: object, *, columns_optional: bool = False) -> pa.Table:
     ------
     InvalidResult
         Unless `result` is a `polars.DataFrame` or a `pyarrow.Table` with at least one column
-        (unless `columns_optional`) and only column types a table can store.
+        (unless `columns_optional`) and only column types a table can store; a column of type
+        ``null`` is refused unless `first` gives its type.
     """
     if isinstance(result, pa.RecordBatchReader):
         raise InvalidResult(_READER)
     if isinstance(result, pa.Table):
         if result.num_columns == 0 and not columns_optional:
             raise InvalidResult("the asset returned a table without columns")
-        return _storable(result)
-    return _storable(_polars_to_arrow(result, columns_optional=columns_optional))
+        return _storable(_typed(result, where, first))
+    raw = _polars_to_arrow(result, columns_optional=columns_optional)
+    return _storable(_typed(raw, where, first))
+
+
+def _typed(table: pa.Table, where: str, first: pa.Schema | None) -> pa.Table:
+    """Give each column of type ``null`` (every value missing) batch 0's type, or refuse it.
+
+    Parameters
+    ----------
+    table
+        The rows, before `_storable`.
+    where
+        What the rows are, for the refusal.
+    first
+        Batch 0's schema; `None` for a whole result or batch 0 itself.
+
+    Returns
+    -------
+    pa.Table
+        The rows; a column that batch 0 has takes its type (nullable: the comparison with
+        batch 0 checks the nulls).
+
+    Raises
+    ------
+    InvalidResult
+        For a column of type ``null`` where nothing gives its type: in a whole result or batch
+        0 (`NULL_COLUMN`), or in a later batch when batch 0 lacks the column
+        (`NULL_COLUMN_ADDED`; the plain path names a different set of columns before it gets
+        here).
+    """
+    for index, column in enumerate(table.schema):
+        if not pa.types.is_null(column.type):
+            continue
+        if first is None:
+            raise InvalidResult(NULL_COLUMN.format(column=shown(column.name), where=where))
+        if column.name not in first.names:
+            # Batch 0 sets the columns; a type would not make this one fit.
+            raise InvalidResult(NULL_COLUMN_ADDED.format(column=shown(column.name), where=where))
+        typed = first.field(column.name).with_nullable(True)
+        table = table.set_column(index, typed, table.column(index).cast(typed.type))
+    return table
 
 
 def _polars_to_arrow(result: object, *, columns_optional: bool) -> pa.Table:
@@ -3140,12 +3227,14 @@ def _store_artifact(
     with _Phase("validate"):
         directory, entry = pin(result, output)
     with _Phase("upload"):
+        _raise_if_stopped()
         try:
             stored = upload_pinned(client, description, _one_each(description), directory, entry)
         except ManifestError as exc:
             raise InvalidResult(str(exc)) from exc
         except ValidationError as exc:
             raise UploadRefused(str(exc)) from exc
+        _decide()
     return {
         "status": "succeeded",
         "output": "artifact",
@@ -3437,12 +3526,14 @@ def _store_model(
         record = _model_record(description, saved, features, log, params, dict(logged.metrics))
         pinned, entry = pin(directory / saved.file, output)
     with _Phase("upload"):
+        _raise_if_stopped()
         try:
             stored = upload_pinned(
                 client, description, _one_each(description), pinned, entry, record=record
             )
         except ValidationError as exc:
             raise UploadRefused(str(exc)) from exc
+        _decide()
         if stored.tracked is False:
             raise TrackingIncomplete(
                 NOT_TRACKED.format(version=stored.version, table=description.table)
@@ -3660,7 +3751,8 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
             scored = _scored_frames(function, description, calls, values_of, tally)
             # Final once every call is scored; taken while the key files are still there,
             # and before anything is committed (#1060).
-            sizes = None if tally is None else tally.record()
+            with _Phase("upload"):
+                sizes = None if tally is None else tally.record()
             result = None
         else:
             scored = sizes = None
@@ -3723,6 +3815,12 @@ POINTER_SCHEMAS = (
     "pointer `{first}`: {difference}; return the same columns for every pointer"
 )
 """Frames of two pointers that cannot be stacked into one table (phase ``validate``)."""
+POINTER_NULLS = (
+    "the rows scored with pointer `{other}` have null values in column `{column}`, which those "
+    "scored with pointer `{first}` declare not null; fill them (for example with fill_null), or "
+    "declare the column nullable for every pointer"
+)
+"""Rows of a later pointer with nulls in a column the first pointer's rows declare not null."""
 AB_KEY_MISSING = (
     "The rows of pointer `{pointer}` have no column `{column}`, which split= names; return the "
     "key columns with the predictions."
@@ -3847,10 +3945,14 @@ class _AbTally:
         self.close()
 
     def close(self) -> None:
-        """Remove the directory of key files, if one was made; the count is over."""
+        """Remove the directory of key files, if one was made; the count is over.
+
+        A stop meanwhile is held back, so a failure that led here stays the run's.
+        """
         self._closed = True
         if self._files is not None:
-            shutil.rmtree(self._files, ignore_errors=True)
+            with _stop_held():
+                shutil.rmtree(self._files, ignore_errors=True)
             self._files = None
 
     def _part(self, files: Path, arm: str, part: int) -> Path:
@@ -4443,6 +4545,31 @@ def _schema_difference(arrow: pa.Table, first: pa.Schema) -> str | None:
     return None
 
 
+def _null_column(arrow: pa.Table, first: pa.Schema) -> str | None:
+    """Name a column with nulls that a schema of the same columns declares not null.
+
+    Parameters
+    ----------
+    arrow
+        The table, with the schema's columns in its order.
+    first
+        The schema.
+
+    Returns
+    -------
+    str or None
+        The first such column, as shown in messages; `None` when there is none.
+    """
+    return next(
+        (
+            shown(expected.name)
+            for values, expected in zip(arrow.columns, first, strict=True)
+            if not expected.nullable and values.null_count
+        ),
+        None,
+    )
+
+
 def _stacked(scored: list[tuple[_Call, pa.Table]], description: TaskDescription) -> pa.Table:
     """Stack the rows of every call into one table.
 
@@ -4468,6 +4595,11 @@ def _stacked(scored: list[tuple[_Call, pa.Table]], description: TaskDescription)
     stacked = [first]
     for call, arrow in others:
         difference = _schema_difference(arrow, first.schema)
+        column = None if difference is not None else _null_column(arrow, first.schema)
+        if column is not None:
+            raise InvalidResult(
+                POINTER_NULLS.format(other=call.pointer, first=first_call.pointer, column=column)
+            )
         if difference is None and not arrow.schema.equals(first.schema):
             try:
                 arrow = arrow.cast(first.schema)
@@ -4586,31 +4718,23 @@ def _batch_to_arrow(value: object, first: pa.Schema | None, number: int) -> pa.T
     Raises
     ------
     InvalidResult
-        For what `_to_arrow` refuses, and for a later batch with other column names, another
-        column order, or a column of another type than batch 0 (`BATCH_SCHEMA_CHANGED`).
+        For what `_to_arrow` refuses (batch 0's column without a type included), and for a
+        later batch with other column names, another column order, a column of another type
+        than batch 0, or nulls in a column batch 0 declared not null (`BATCH_SCHEMA_CHANGED`).
     """
     if first is None:
-        return _to_arrow(value)
+        return _to_arrow(value, where="batch 0")
     if isinstance(value, pa.RecordBatchReader):
         raise InvalidResult(_READER)
     raw = value if isinstance(value, pa.Table) else _polars_to_arrow(value, columns_optional=True)
-    for index, column in enumerate(raw.schema):
-        if pa.types.is_null(column.type) and column.name in first.names:
-            typed = first.field(column.name)
-            raw = raw.set_column(index, typed, raw.column(index).cast(typed.type))
-    arrow = _storable(raw)
-
-    difference = None
-    if arrow.schema.names != first.names:
-        difference = f"its columns are {_listed(arrow.schema.names)}, not {_listed(first.names)}"
-    else:
-        for column, expected in zip(arrow.schema, first, strict=True):
-            if column.type != expected.type and _type_name(column) != _type_name(expected):
-                difference = (
-                    f"column `{shown(column.name)}` is {_type_name(column)}, not "
-                    f"{_type_name(expected)}"
-                )
-                break
+    if raw.schema.names != first.names:
+        difference = _schema_difference(raw, first)
+        raise InvalidResult(BATCH_SCHEMA_CHANGED.format(number=number, difference=difference))
+    arrow = _storable(_typed(raw, f"batch {number}", first))
+    difference = _schema_difference(arrow, first)
+    column = None if difference is not None else _null_column(arrow, first)
+    if column is not None:
+        raise InvalidResult(BATCH_NULLS.format(number=number, column=column))
     if difference is None and not arrow.schema.equals(first):
         try:
             # The same types in the table's terms (`string` and `large_string`), or only another
@@ -4743,6 +4867,7 @@ def _upload_batches(
         first: pa.Schema | None = None
         first_call: _Call | None = None
         rows = number = 0
+        columnless = False
         while True:
             # The batch sent last may share a call's scoring set's buffers: let go of it before
             # `next` reads the next call's (`_scored_batches`).
@@ -4752,12 +4877,23 @@ def _upload_batches(
             if value is _NO_BATCH:
                 break
             with _Phase("validate"):
+                call: _Call | None = None
                 if predicted:
                     call, value = cast("tuple[_Call, object]", value)
                     if first is not None and _row_count(value) == 0:
                         continue
+                if _columnless(value):
+                    # It has no rows either: on an append it is nothing new, as a returned
+                    # DataFrame without columns is.
+                    if description.write != "append":
+                        raise InvalidResult(BATCH_NO_COLUMNS.format(number=number))
+                    columnless = True
+                    continue
+                if call is not None:
                     converted = _with_columns(
-                        _to_arrow(value, columns_optional=True),
+                        _to_arrow(
+                            value, columns_optional=True, where=f"batch {number}", first=first
+                        ),
                         call,
                         cast("PredictionsRead", description.predictions),
                         tally,
@@ -4770,6 +4906,13 @@ def _upload_batches(
                                     first=first_call.pointer,
                                     other=call.pointer,
                                     difference=difference,
+                                )
+                            )
+                        column = _null_column(converted, first)
+                        if column is not None:
+                            raise InvalidResult(
+                                POINTER_NULLS.format(
+                                    other=call.pointer, first=first_call.pointer, column=column
                                 )
                             )
                     first_call = call if first_call is None else first_call
@@ -4788,11 +4931,15 @@ def _upload_batches(
             return {"status": "succeeded", "snapshot_id": None, "rows": 0}
         if number == 0:
             with _Phase("validate"):
-                raise InvalidResult(NO_BATCHES.format(table=description.table))
+                refusal = NOTHING_YIELDED if columnless else NO_BATCHES
+                raise InvalidResult(refusal.format(table=description.table))
         # The count reads the key files: before the commit, so its failure writes nothing.
-        sizes = None if tally is None else tally.record()
-        with _Phase("upload"), _refused(description):
+        with _Phase("upload"):
+            sizes = None if tally is None else tally.record()
+        with _Phase("upload"), _refused(description), _stop_held():
+            _raise_if_stopped()
             written = upload.commit()
+            _decide()
     except BaseException:
         if upload is not None:
             _abort(upload)
@@ -4809,15 +4956,38 @@ _NO_BATCH = object()
 """What `next` gives once the generator is done."""
 
 
+def _columnless(value: object) -> bool:
+    """Say whether a yielded batch is a DataFrame or a table without columns.
+
+    Parameters
+    ----------
+    value
+        What the function yielded.
+
+    Returns
+    -------
+    bool
+        True for a `pyarrow.Table` or a `polars.DataFrame` with no column.
+    """
+    if isinstance(value, pa.Table):
+        return value.num_columns == 0
+    import polars as pl  # lazy: the SDK works without the assets extra
+
+    return isinstance(value, pl.DataFrame) and value.width == 0
+
+
 def _abort(upload: TableUpload) -> None:
     """Withdraw an upload, as best it can be: one that cannot be withdrawn expires.
+
+    A stop that arrives meanwhile waits until the withdrawal is done, and the failure that
+    led here stays the run's.
 
     Parameters
     ----------
     upload
         The upload.
     """
-    with contextlib.suppress(LakanaError):
+    with _stop_held(), contextlib.suppress(LakanaError):
         upload.abort()
 
 
@@ -4909,8 +5079,11 @@ def _upload(client: Client, description: TaskDescription, arrow: pa.Table) -> di
     dict
         What `_write_result` returns.
     """
-    with _sending_files_read(_files_read_record(description, arrow)):
-        return _write_result(client, description, arrow)
+    with _stop_held(), _sending_files_read(_files_read_record(description, arrow)):
+        _raise_if_stopped()
+        written = _write_result(client, description, arrow)
+        _decide()
+    return written
 
 
 def _write_result(
@@ -5200,7 +5373,7 @@ def _failure_record(exc: BaseException, token: str) -> dict[str, object]:
     phase, cause = (exc.phase, exc.cause) if isinstance(exc, Failure) else ("load", exc)
     name = _safe(lambda: type(cause).__name__, "Exception")
     text = _safe(lambda: str(cause), "")
-    if text and phase in _USER_CODE_PHASES and not isinstance(cause, AssetLoadError):
+    if text and phase in _USER_CODE_PHASES and not isinstance(cause, (AssetLoadError, TaskStopped)):
         # `KeyError('score')` reads "'score'": an exception of the user's code needs its type.
         text = f"{name}: {text}"
     if isinstance(cause, MemoryError):
@@ -5247,6 +5420,8 @@ def main(stdin: TextIO | None = None, client_factory: Callable[..., Client] | No
         0 after a ``succeeded`` record, 1 after a failure (with a ``failed``
         record when it could be written), 2 when the description is unreadable.
     """
+    global _stop_asked, _decided
+    _stop_asked = _decided = False  # one run per process; a test runs several
     try:
         description = parse_description((stdin or sys.stdin).read())
     except ValueError as exc:
@@ -5341,6 +5516,113 @@ def die_with_parent() -> None:
         raise SystemExit(1)
 
 
+class TaskStopped(BaseException):
+    """The worker stopped the task with ``SIGTERM``: a cancel, or the task's timeout.
+
+    A `BaseException`, so that the asset's own ``except Exception`` does not swallow it; the
+    upload in progress is withdrawn on the way out.
+    """
+
+
+def _stopped(signum: int, frame: object) -> None:
+    """End the run at once, unless its write runs or is done; ignore a second ``SIGTERM``.
+
+    The stop is remembered either way (`_stop_asked`), so code that caught it, or a stop held
+    back during a commit, cannot carry the run on to another write. It takes no lock: it runs
+    on the main thread between any two bytecodes, also where the main thread holds one.
+
+    Parameters
+    ----------
+    signum
+        The signal.
+    frame
+        The frame it interrupted.
+
+    Raises
+    ------
+    TaskStopped
+        Unless a write or a cleanup runs (`_stop_held`), or the run's write is done (`_decide`).
+    """
+    global _stop_asked
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    _stop_asked = True
+    if _stop_holding or _decided:
+        return  # a write or a cleanup runs and ends first, or the run has written already
+    raise TaskStopped(STOPPED)
+
+
+_stop_asked = False
+"""True once a ``SIGTERM`` arrived: code that caught `TaskStopped` cannot carry the run on to a
+write (`_raise_if_stopped`). A plain flag, not a `threading.Event`: the handler must take no
+lock, and only the main thread, where Python runs it, reads or writes this."""
+
+
+def _raise_if_stopped() -> None:
+    """Refuse to write once the run was stopped, even if the asset's code caught the stop.
+
+    Raises
+    ------
+    TaskStopped
+        When a ``SIGTERM`` arrived.
+    """
+    if _stop_asked:
+        raise TaskStopped(STOPPED)
+
+
+_stop_holding = False
+"""True while a write, a withdrawal or the key files' removal runs: the handler then remembers a
+stop and returns. A plain flag, as `_stop_asked` is."""
+
+_decided = False
+"""True once the run's write is done, until the process ends: a stop during the cleanup or while
+the record is written would report a failure for what is committed, and its retry would append the
+rows again. A plain flag, as `_stop_asked` is."""
+
+
+def _decide() -> None:
+    """Let the write that just succeeded decide the run's outcome, whatever stop follows.
+
+    Called before the stop is no longer held back (`_stop_held`), so none slips in between.
+    """
+    global _decided
+    _decided = True
+
+
+@contextlib.contextmanager
+def _stop_held() -> Generator[None]:
+    """Hold a ``SIGTERM`` back while a write, a withdrawal or a cleanup runs, and drop it.
+
+    Once a commit began, its outcome is the run's: a stop meanwhile would withdraw an upload
+    the server may be committing. A withdrawal runs to its end, and the failure that led to it
+    stays the run's. A stop held back is remembered (`_stop_asked`), so nothing later writes.
+    Python runs a signal's handler on the main thread whichever thread the signal reached, so
+    the handler itself holds it back (`_stopped`).
+
+    Yields
+    ------
+    None
+        Nothing.
+    """
+    global _stop_holding
+    held = _stop_holding
+    _stop_holding = True
+    try:
+        yield
+    finally:
+        if not held:
+            _stop_holding = False
+
+
+def stop_on_sigterm() -> None:
+    """End the run with `TaskStopped` when the worker sends ``SIGTERM``.
+
+    Without it the process would die at once, leaving a batched upload's staged parts until a
+    new claim or the hourly sweep removes them, and counting toward the principal's open
+    uploads meanwhile. The worker sends ``SIGKILL`` after its kill grace anyway.
+    """
+    signal.signal(signal.SIGTERM, _stopped)
+
+
 def run_cli() -> NoReturn:
     """Run `main` and end the process at once.
 
@@ -5351,6 +5633,7 @@ def run_cli() -> NoReturn:
     """
     code = 1
     try:
+        stop_on_sigterm()
         code = main()
     finally:
         for stream in (sys.stdout, sys.stderr):

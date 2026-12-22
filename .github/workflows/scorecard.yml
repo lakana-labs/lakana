@@ -1,8 +1,8 @@
 name: Scorecard
 
 # OpenSSF Scorecard: scores the repository's supply-chain practices and publishes the result
-# for the README badge. It runs on GitHub's runner, not on `CI_RUNNER`: published results
-# are only accepted from a GitHub-hosted job.
+# for the README badge. It runs on GitHub's runner: published results are only accepted
+# from a GitHub-hosted job.
 on:
   push:
     branches: [main]

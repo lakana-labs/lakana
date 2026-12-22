@@ -166,6 +166,19 @@ def test_a_broken_budgets_file_names_itself(tmp_path: Path, text: str) -> None:
         read_budgets(path)
 
 
+def test_the_checked_in_budgets_hold_the_issue_s_limits() -> None:
+    """#326: a lean-tier unit job at most 15 minutes, 2 s per unit test.
+
+    The full tier's one-job runs (integration, 3.11, macOS) have 60 minutes (CI tiers).
+    """
+    budgets = read_budgets(ROOT / "scripts" / "time-budgets.toml")
+    assert budgets.jobs["unit (*)"] <= 15
+    assert budgets.jobs["* / integration (*)"] == 60
+    assert budgets.jobs["unit (3.11)"] == budgets.jobs["unit (macos)"] == 60
+    assert budgets.threshold_seconds == pytest.approx(2.0)
+    assert read_baseline(ROOT / "scripts" / "slow-tests-baseline.json") >= 0
+
+
 def test_jobs_are_read_from_the_listing() -> None:
     """Only finished jobs that ran count: skipped and cancelled ones measure nothing."""
     text = "\n".join(

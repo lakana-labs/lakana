@@ -11,6 +11,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
+from lakana_server.api import routing
 from lakana_server.api.responses import ERROR_MEANING, RETRY_AFTER_HEADER, ErrorOut, errors
 from lakana_server.api.routing import (
     VALIDATION_MEANING,
@@ -581,3 +582,40 @@ def test_a_body_schema_written_in_place_is_described_too() -> None:
         "Request body for a thing.\n\nSent by the web interface and the CLI."
     )
     assert schema["properties"]["name"]["description"] == "The thing's name, unique."
+
+
+def test_the_text_is_read_once_when_the_document_is_first_built(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Building an app reads no docstring; its first document does, and a rebuilt one says the same.
+
+    An app that never builds its document (every test with a client, a server nobody asks for
+    `/openapi.json`) does not pay the 10 ms of reading the text.
+    """
+    reads: list[object] = []
+    models = routing._models
+    monkeypatch.setattr(routing, "_models", lambda routes: reads.append(routes) or models(routes))
+    router = APIRouter(route_class=AuthenticateFirstRoute)
+
+    @router.get("/x/{name}")
+    def route(name: str) -> None:
+        """Show the thing.
+
+        Parameters
+        ----------
+        name
+            The thing's name.
+        """
+
+    app = FastAPI()
+    app.include_router(router)
+    describe_openapi(app, [router])
+    assert reads == []
+    first = app.openapi()
+    app.openapi_schema = None  # FastAPI keeps its document; build it afresh
+    second = app.openapi()
+    assert len(reads) == 1
+    assert second == first
+    assert (
+        second["paths"]["/x/{name}"]["get"]["parameters"][0]["description"] == "The thing's name."
+    )
