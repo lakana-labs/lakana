@@ -59,6 +59,11 @@ def test_the_session_scan_survives_the_proc_directory_disappearing(tmp_path: Pat
     assert tree.members() == []
 
 
+def test_the_exit_code_is_pinned() -> None:
+    """The local-mode supervisor repeats this number; `test_local_supervisor` pins its copy."""
+    assert EXIT_CODE == 75
+
+
 def _process(
     proc: Path,
     pid: int,

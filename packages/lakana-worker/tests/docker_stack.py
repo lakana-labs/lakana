@@ -120,15 +120,8 @@ def docker_client() -> Any:
     return client
 
 
-_BUILT: dict[str, str] = {}
-
-
 def build_task_image(client: Any) -> str:
-    """Build the task image of this interpreter's Python from `Dockerfile.task`, once per process.
-
-    Every docker module asks for it; the sources do not change during a run, so the second ask
-    returns the tag of the first (a rebuild would only hit Docker's layer cache after a
-    `uv export` and a tar of the context).
+    """Build the task image of this interpreter's Python from `Dockerfile.task`.
 
     The context is built here, holding only what `Dockerfile.task.dockerignore` admits: the
     Docker SDK reads the root `.dockerignore`, which admits only `dist/`.
@@ -144,8 +137,6 @@ def build_task_image(client: Any) -> str:
         The tag.
     """
     tag = f"lakana-task:test-py{PYTHON}"
-    if tag in _BUILT and client.images.list(name=tag):
-        return tag
     # The check environment's packages, by hash from uv.lock, as the release workflow exports them.
     requirements = subprocess.run(
         ["uv", "export", "--frozen", "--only-group", "check", "--no-emit-workspace"],
@@ -174,7 +165,6 @@ def build_task_image(client: Any) -> str:
         labels=LABELS,
         rm=True,
     )
-    _BUILT[tag] = tag
     return tag
 
 
