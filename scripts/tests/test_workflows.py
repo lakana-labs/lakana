@@ -1211,7 +1211,10 @@ def _test_steps(job: str = "test") -> dict[str, dict]:
     return {s["name"]: s for s in _jobs("ci.yml")[job]["steps"] if "name" in s}
 
 
-MEASURED = "matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'"
+MEASURED = (
+    "matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'"
+    " && needs.changes.outputs.ui_only != 'true'"
+)
 
 
 def test_only_the_python_3_14_run_measures_coverage() -> None:
@@ -1318,7 +1321,9 @@ def test_the_required_test_checks_pass_only_when_every_shard_did() -> None:
     assert job["needs"] == ["changes", "unit"]
     first = job["steps"][0]
     assert first["name"] == "Unit test shards"
-    assert first["if"] == "needs.changes.outputs.docs_only != 'true'"
+    assert first["if"] == (
+        "needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'"
+    )
     assert first["env"] == {"RESULT": "${{ needs.unit.result }}"}
     assert '[ "$RESULT" != "success" ]' in first["run"]
     assert "exit 1" in first["run"]
@@ -1475,7 +1480,7 @@ def test_the_steps_only_emit_lower_case_true_and_false() -> None:
     emitted: set[str] = set()
     for step in _jobs("ci.yml")["changes"]["steps"]:
         script = step.get("run", "")
-        emitted.update(re.findall(r'verdict="(\w+)"', script))
+        emitted.update(re.findall(r'\b(?:verdict|ui_only|docs_tests)="(\w+)"', script))
         emitted.update(re.findall(r'already_tested=(\w+)"?', script))
         emitted.update(re.findall(r"\b(?:nightly|full|idle|integration)=(\w+)", script))
     assert emitted == {"true", "false"}
@@ -1555,6 +1560,7 @@ def _tier(
     tmp_path: Path,
     event: str,
     *,
+    action: str = "synchronize",
     labels: str = "[]",
     last_sha: str = "",
     sha: str = "a" * 40,
@@ -1568,6 +1574,8 @@ def _tier(
         Scratch directory for the fake ``gh`` and the output file.
     event
         ``GITHUB_EVENT_NAME``.
+    action
+        ``github.event.action``: for a pull request ``opened``, ``synchronize`` or ``reopened``.
     labels
         The pull request's label names as JSON (``toJSON`` of the list).
     last_sha
@@ -1597,11 +1605,13 @@ def _tier(
         "GITHUB_SHA": sha,
         "GH_TOKEN": "t",
         "EVENT": event,
+        "ACTION": action,
         "LABELS": labels,
         "FAKE_LAST_SHA": last_sha,
         "FAKE_GH_FAIL": "1" if gh_fails else "0",
     }
-    assert set(step["env"]) == {"GH_TOKEN", "EVENT", "LABELS"}
+    assert set(step["env"]) == {"GH_TOKEN", "EVENT", "ACTION", "LABELS"}
+    assert step["env"]["ACTION"] == "${{ github.event.action }}"
     shell = step["shell"].replace("{0}", "").split()
     script = tmp_path / "tier.sh"
     script.write_text(step["run"])
@@ -1750,6 +1760,164 @@ def test_a_failed_changes_job_runs_the_lean_tier() -> None:
         assert runs(job, {"event": "pull_request"}), name
     for name in (*FULL_ONLY, *INTEGRATION):
         assert not runs(_jobs("ci.yml")[name], {}), name
+
+
+UI_ONLY = {
+    "event": "pull_request",
+    "docs_only": "false",
+    "ui_only": "true",
+    "docs_tests": "false",
+    "already_tested": "false",
+    "nightly": "false",
+    "full": "false",
+    "integration": "false",
+}
+"""The outputs of ``changes`` for a pull request that changes ``ui/`` only."""
+
+
+@pytest.mark.parametrize(
+    ("outputs", "expected"),
+    [
+        pytest.param(
+            UI_ONLY,
+            {"changes", "lint", "docs", "test", "release-gate", "budgets", *LEAN} - {"quarantine"},
+            id="UI-only",
+        ),
+        pytest.param(
+            {**UI_ONLY, "integration": "true"},
+            {"changes", "lint", "docs", "test", "release-gate", "budgets", "integration", *LEAN}
+            - {"quarantine"},
+            id="UI-only with the label ci:integration",
+        ),
+        pytest.param(
+            {**UI_ONLY, "ui_only": "false"},
+            {"changes", "test", "release-gate", "budgets", "unit", *LEAN},
+            id="any other pull request",
+        ),
+    ],
+)
+def test_a_ui_only_pull_request_skips_the_python_unit_jobs(
+    outputs: dict[str, str], expected: set[str]
+) -> None:
+    """The ``unit`` shards and ``quarantined tests`` skip; every required check still runs."""
+    started = {name for name, job in _jobs("ci.yml").items() if runs(job, outputs)}
+    assert started == expected
+
+
+_STEP_TERM = re.compile(
+    r"^(?:needs\.changes\.outputs\.(\w+)|matrix\.(python-version)) (==|!=) '([\w.]+)'$"
+)
+
+
+def _step_runs(step: dict, outputs: dict[str, str], python: str = "3.14") -> bool:
+    """Evaluate a step's ``if`` of ``||``-joined ``&&`` terms, the way Actions does.
+
+    Parameters
+    ----------
+    step
+        A step of the ``test`` job; without ``if`` it runs. ``always()`` counts as true: the
+        steps before it succeed here.
+    outputs
+        The outputs of ``changes``; a missing one reads as the empty string.
+    python
+        The matrix's Python version.
+
+    Returns
+    -------
+    bool
+        Whether the step runs, assuming the steps before it succeeded.
+    """
+    values = {**outputs, "python-version": python}
+    for alternative in step.get("if", "true").split(" || "):
+        matched = True
+        for term in alternative.split(" && "):
+            if term in ("true", "always()"):
+                continue
+            found = _STEP_TERM.match(term)
+            assert found, f"a condition this test cannot evaluate: {term}"
+            output, matrix, operator, expected = found.groups()
+            value = values.get(output or matrix, "")
+            if (value.lower() == expected.lower()) != (operator == "=="):
+                matched = False
+        if matched:
+            return True
+    return False
+
+
+SETUP = {"checkout", "setup-uv", "sync"}
+COVERAGE = {
+    "Download the shards' coverage data",
+    "Combine the coverage of the shards",
+    "Coverage gate",
+    "Download the shards' junit reports",
+    "Slow-test ratchet",
+    "Upload the coverage report",
+}
+
+
+def _test_job_steps(outputs: dict[str, str], python: str = "3.14") -> set[str]:
+    """Name the steps of ``test`` that run for the given outputs of ``changes``.
+
+    Parameters
+    ----------
+    outputs
+        The outputs of ``changes``.
+    python
+        The matrix's Python version.
+
+    Returns
+    -------
+    set of str
+        The names of the steps that run; the unnamed set-up steps as ``checkout``,
+        ``setup-uv`` and ``sync``.
+    """
+    names = []
+    for step in _jobs("ci.yml")["test"]["steps"]:
+        if "name" in step:
+            names.append((step["name"], step))
+        elif step.get("uses", "").startswith("actions/checkout@"):
+            names.append(("checkout", step))
+        elif step.get("uses", "").startswith("astral-sh/setup-uv@"):
+            names.append(("setup-uv", step))
+        else:
+            assert step["run"] == "uv sync --all-packages --locked", step
+            names.append(("sync", step))
+    return {name for name, step in names if _step_runs(step, outputs, python)}
+
+
+@pytest.mark.parametrize(
+    ("outputs", "expected"),
+    [
+        pytest.param(UI_ONLY, SETUP | {"Tests that read the change"}, id="UI-only"),
+        pytest.param(
+            {**UI_ONLY, "docs_tests": "true"},
+            SETUP | {"Tests that read the change"},
+            id="UI and documentation",
+        ),
+        pytest.param(
+            {**UI_ONLY, "ui_only": "false", "docs_only": "true", "docs_tests": "true"},
+            SETUP | {"Tests that read the change"},
+            id="documentation only",
+        ),
+        pytest.param(
+            {**UI_ONLY, "ui_only": "false"},
+            SETUP | {"Unit test shards"} | COVERAGE,
+            id="any other pull request",
+        ),
+        pytest.param({}, SETUP | {"Unit test shards"} | COVERAGE, id="changes failed"),
+    ],
+)
+def test_the_required_test_check_runs_what_the_change_needs(
+    outputs: dict[str, str], expected: set[str]
+) -> None:
+    """A docs-only or UI-only change runs the tests that read it: no shard check, no coverage."""
+    assert _test_job_steps(outputs) == expected
+
+
+def test_the_full_run_s_3_11_check_is_unchanged() -> None:
+    """``test (3.11)`` only checks its shard: no set-up, no coverage, no interface tests."""
+    full = {**UI_ONLY, "ui_only": "false", "full": "true", "nightly": "true"}
+    assert _test_job_steps(full, python="3.11") == {"Unit test shards"}
 
 
 WITH_PERMISSIONS = ("changes", "budgets", "release-gate")
@@ -4049,9 +4217,11 @@ def test_no_check_of_a_label_run_has_the_name_of_a_required_check() -> None:
 
 
 def test_the_label_run_never_cancels_the_pull_request_s_run() -> None:
-    """Its concurrency group is its own: per pull request, and not the group of ci.yml."""
+    """Its concurrency group is its own: per pull request and label, not the group of ci.yml."""
     label = yaml.safe_load((WORKFLOWS / "ci-label.yml").read_text())["concurrency"]
-    assert label["group"] == "ci-label-${{ github.event.pull_request.number }}"
+    assert label["group"] == (
+        "ci-label-${{ github.event.pull_request.number }}-${{ github.event.label.name }}"
+    )
     assert not label["group"].startswith(
         _workflow()["concurrency"]["group"].split("-${{")[0] + "-$"
     )
@@ -4065,6 +4235,168 @@ def test_the_label_is_read_from_the_pull_request_on_a_push_to_a_labelled_pull_re
     outputs = _tier(tmp_path, "pull_request", labels='["ci:integration"]')
     assert outputs["integration"] == "true"
     assert _workflow()[True]["pull_request"]["types"] == ["opened", "synchronize", "reopened"]
+
+
+LABEL = '["type:test", "ci:integration"]'
+"""The labels of a pull request that carries ``ci:integration``, as ``toJSON`` prints them."""
+
+
+def _integration_runs(tmp_path: Path, events: list[tuple[str, str, str | None]]) -> int:
+    """Count the runs of the integration jobs that a sequence of pull-request events starts.
+
+    Parameters
+    ----------
+    tmp_path
+        Scratch directory for the ``tier`` step.
+    events
+        Each event's action, the labels its payload lists (JSON) and, for ``labeled``, the
+        label that was added. They arrive in this order, each before the runs of the earlier
+        ones have ended (the worst case: a pull request opened with labels fires its events
+        within a second).
+
+    Returns
+    -------
+    int
+        How many runs of ``integration.yml`` end up running: ci.yml's through its ``tier``
+        step, ci-label.yml's through its job condition, after each workflow's concurrency group
+        (``cancel-in-progress``) has cancelled every run but the last of the group.
+    """
+    label_workflow = yaml.safe_load((WORKFLOWS / "ci-label.yml").read_text())
+    (condition,) = [job["if"] for job in label_workflow["jobs"].values()]
+    match = re.fullmatch(r"\$\{\{ github\.event\.label\.name == '([\w:-]+)' \}\}", condition)
+    assert match, condition
+    assert label_workflow["concurrency"]["cancel-in-progress"] is True
+    assert _workflow()["concurrency"]["cancel-in-progress"] is True
+    ci_types = _workflow()[True]["pull_request"]["types"]
+    last: dict[str, bool] = {}
+    for number, (action, labels, added) in enumerate(events):
+        context = {
+            "github.event.pull_request.number": "7",
+            "github.event.label.name": added or "",
+            "github.ref": "refs/pull/7/merge",
+            "github.event_name": "pull_request",
+        }
+        if action == "labeled":
+            group = _group(label_workflow["concurrency"]["group"], context)
+            last[group] = added == match.group(1)
+        elif action in ci_types:
+            run = tmp_path / str(number)
+            run.mkdir()
+            outputs = _tier(run, "pull_request", action=action, labels=labels)
+            last[_group(_workflow()["concurrency"]["group"], context)] = (
+                outputs["integration"] == "true"
+            )
+    return sum(last.values())
+
+
+def _group(template: str, context: dict[str, str]) -> str:
+    """Fill in a concurrency group's expressions.
+
+    Parameters
+    ----------
+    template
+        The group as the workflow spells it.
+    context
+        The value of each expression it may use.
+
+    Returns
+    -------
+    str
+        The group's name for that event.
+    """
+    return re.sub(r"\$\{\{ ([\w.]+) \}\}", lambda found: context[found.group(1)], template)
+
+
+@pytest.mark.parametrize(
+    ("events", "expected"),
+    [
+        pytest.param(
+            [("opened", LABEL, None), ("labeled", LABEL, "ci:integration")],
+            1,
+            id="opened with the label, which the opened payload lists (#1123)",
+        ),
+        pytest.param(
+            [("opened", "[]", None), ("labeled", LABEL, "ci:integration")],
+            1,
+            id="opened with the label, which the opened payload does not list yet (#1121)",
+        ),
+        pytest.param(
+            [("labeled", LABEL, "ci:integration"), ("opened", LABEL, None)],
+            1,
+            id="opened with the label, the labeled event delivered first",
+        ),
+        pytest.param(
+            [
+                ("opened", "[]", None),
+                ("synchronize", "[]", None),
+                ("labeled", LABEL, "ci:integration"),
+            ],
+            1,
+            id="the label added after the opening",
+        ),
+        pytest.param(
+            [
+                ("opened", "[]", None),
+                ("labeled", LABEL, "ci:integration"),
+                ("synchronize", LABEL, None),
+            ],
+            2,
+            id="the label added, then a push: one run for each commit",
+        ),
+        pytest.param(
+            [
+                ("opened", LABEL, None),
+                ("labeled", LABEL, "type:test"),
+                ("labeled", LABEL, "ci:integration"),
+            ],
+            1,
+            id="opened with the label, another label's event before it",
+        ),
+        pytest.param(
+            [
+                ("opened", LABEL, None),
+                ("labeled", LABEL, "ci:integration"),
+                ("labeled", LABEL, "type:test"),
+            ],
+            1,
+            id="opened with the label, another label's event after it",
+        ),
+        pytest.param(
+            [
+                ("opened", "[]", None),
+                ("labeled", LABEL, "ci:integration"),
+                ("labeled", LABEL, "area:core"),
+            ],
+            1,
+            id="another label added while the integration jobs run",
+        ),
+        pytest.param(
+            [("labeled", LABEL, "ci:integration"), ("labeled", LABEL, "ci:integration")],
+            1,
+            id="the label removed and added again",
+        ),
+        pytest.param([("synchronize", LABEL, None)], 1, id="a push to a labelled pull request"),
+        pytest.param([("reopened", LABEL, None)], 1, id="a labelled pull request reopened"),
+        pytest.param(
+            [("opened", "[]", None), ("labeled", '["type:test"]', "type:test")],
+            0,
+            id="another label",
+        ),
+        pytest.param([("synchronize", '["type:test"]', None)], 0, id="a push without the label"),
+    ],
+)
+def test_each_event_runs_the_integration_jobs_once(
+    tmp_path: Path, events: list[tuple[str, str, str | None]], expected: int
+) -> None:
+    """Opened with the label, labelled later, pushed to: one run each, never none, never two."""
+    assert _integration_runs(tmp_path, events) == expected
+
+
+def test_an_unreadable_action_runs_the_integration_jobs_rather_than_lose_them(
+    tmp_path: Path,
+) -> None:
+    """Only a plain ``opened`` leaves the run to ci-label.yml; any doubt runs them here."""
+    assert _tier(tmp_path, "pull_request", action="", labels=LABEL)["integration"] == "true"
 
 
 def test_a_failed_nightly_is_labelled_for_ci_not_for_security(tmp_path: Path) -> None:
