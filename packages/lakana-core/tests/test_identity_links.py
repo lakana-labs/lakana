@@ -9,7 +9,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import delete, event, select
+from core_test_helpers import copied_catalog
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -49,7 +50,6 @@ from lakana_core.identity.sessions import SessionService
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
-    Base,
     BrowserSession,
     Grant,
     Group,
@@ -369,12 +369,11 @@ def test_withdraw_of_an_unknown_link(world: World) -> None:
         world.links.withdraw(world.operator, uuid.uuid4())
 
 
-def test_concurrent_redeems_exactly_one_wins_sqlite(tmp_path: Path) -> None:
+def test_concurrent_redeems_exactly_one_wins_sqlite(tmp_path: Path, catalog_template: Path) -> None:
     """Two threads use one link at once on a file database: one session, one refusal."""
-    engine = create_engine(DatabaseConfig(url=f"sqlite:///{tmp_path / 'links.db'}"))
-    # Durability is not under test; without fsync the schema takes milliseconds, not a second.
-    event.listen(engine, "connect", lambda dbapi, _: dbapi.execute("PRAGMA synchronous=OFF"))
-    Base.metadata.create_all(engine)
+    engine = create_engine(
+        DatabaseConfig(url=copied_catalog(catalog_template, tmp_path / "links.db"))
+    )
     with Session(engine) as setup:
         world = World(setup, _Clock())
         link = world.links.issue_setup(world.operator)

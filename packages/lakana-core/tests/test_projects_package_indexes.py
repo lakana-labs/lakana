@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from core_test_helpers import _catalog_with
+from core_test_helpers import _catalog_with, copied_catalog
 from sqlalchemy import delete, event, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -39,7 +39,6 @@ from lakana_core.grants.service import GrantService
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
-    Base,
     Environment,
     PackageIndex,
     Principal,
@@ -653,21 +652,24 @@ def test_a_name_that_needs_quoting_is_quoted_in_the_command_the_message_suggests
 
 
 @pytest.fixture
-def two_sessions(tmp_path: Path) -> Iterator[tuple[Session, Session]]:
+def two_sessions(tmp_path: Path, catalog_template: Path) -> Iterator[tuple[Session, Session]]:
     """Provide two sessions on one file-backed SQLite database.
 
     Parameters
     ----------
     tmp_path
         Pytest's per-test directory.
+    catalog_template
+        The session's database with the schema created, copied for this one.
 
     Yields
     ------
     tuple of (Session, Session)
         The loser's session and the winner's session.
     """
-    engine = create_engine(DatabaseConfig(url=f"sqlite:///{tmp_path / 'race.db'}"))
-    Base.metadata.create_all(engine)
+    engine = create_engine(
+        DatabaseConfig(url=copied_catalog(catalog_template, tmp_path / "race.db"))
+    )
     with Session(engine) as loser, Session(engine) as winner:
         yield loser, winner
     engine.dispose()
