@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts import pytest_selection as plugin
 from scripts.pytest_selection import (
     QUARANTINE_ENV,
     SHARD_ENV,
@@ -325,6 +326,7 @@ def test_the_durations_file_knows_most_test_files() -> None:
     the same code; with every file known they differ by a few seconds.
     """
     root = Path(__file__).resolve().parents[2]
+    assert Path(plugin.DURATIONS) == root / "scripts" / "test-durations.json"  # what CI refreshes
     known = set(json.loads((root / "scripts" / "test-durations.json").read_text()))
     files = {
         path.relative_to(root).as_posix()
