@@ -251,6 +251,34 @@ runners) the gain is small: CI's unit steps took as long after the change as bef
 coverage 19.3 against 18.4 min, 3.11 15.2 against 13.9 min, within run-to-run noise). The
 change pays off for a `--basetemp` on a real disk, as the agents' capped runs use.
 
+### The server tests build each route's context once, and write files without fsync
+
+Every server test still builds its own app and runs its lifespan; three costs went away
+(December 2026).
+
+- **Route contexts, once per process.** FastAPI 0.141 builds, per app, a context for every
+  included route (dependency tree, parameter and response models) the first time the app matches
+  a request or a caller walks its routes (`lakana_server.ui.reserved_segments` does when the
+  interface is on): about 0.35 s for this app, most of what a test with a `client` spent.
+  `_route_contexts_built_once` (`packages/lakana-server/tests/conftest.py`) keeps the first build
+  and hands each app a shallow copy carrying its own app as `dependency_overrides_provider`. A
+  route whose attributes or include differ from the kept build's (a swapped `endpoint`, as in
+  `test_session_parity.py`) is built afresh. `tests/test_test_hygiene.py` checks that a copy
+  equals a fresh build, that each app reads only its own dependency overrides, and that a
+  swapped endpoint is honoured. The fixture uses FastAPI's private `_EffectiveRouteContext`; at
+  the next FastAPI upgrade, run those three tests first.
+- **The OpenAPI text, when the document is built.** `describe_openapi` reads the docstrings
+  (about 10 ms) on the first build of the document, not in `create_app`.
+- **No fsync.** `_files_written_without_fsync` replaces `os.fsync` for the session with a
+  stand-in that checks the descriptor and does not wait for the disk, as
+  `_sqlite_commits_without_fsync` does for SQLite: local storage syncs every object and its
+  directory, and no unit test can observe durability across a power cut. Like #327, this pays
+  off where the temporary files are on a real disk, little on a `tmpfs`.
+
+Measured 2026-12-22, `packages/lakana-server -m "not integration" -n 2 --dist loadfile`, Python
+3.14, no coverage, `heavy.sh` (8 GB scope, temporary files on disk): 528 s wall before, 187 s
+after; 46 test cases lost their `slow` marker.
+
 ## Pull requests that change documentation only
 
 A pull request that changes nothing but documentation skips the heavy jobs: `lint`, the `unit`
