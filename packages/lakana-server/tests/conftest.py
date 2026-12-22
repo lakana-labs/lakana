@@ -1,17 +1,22 @@
 """Shared fixtures for lakana-server tests."""
 
 import base64
+import copy
+import dataclasses
 import json
 import shutil
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Hashable, Iterator
 from datetime import UTC, datetime, timedelta
+from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 from fastapi import Request
+from fastapi.datastructures import DefaultPlaceholder
+from fastapi.routing import APIRoute, _EffectiveRouteContext, _RouterIncludeContext
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, event
 from sqlalchemy.orm import Session
@@ -184,6 +189,112 @@ def _sqlite_commits_without_fsync() -> Iterator[None]:
     event.listen(Engine, "connect", _skip_fsync)
     yield
     event.remove(Engine, "connect", _skip_fsync)
+
+
+def _frozen(value: object, keep: list[object]) -> Hashable:
+    """Turn one field of an include context into a hashable key part.
+
+    Parameters
+    ----------
+    value
+        The field's value.
+    keep
+        Collects every object keyed by identity, so it stays alive (and its id unique) while
+        the cache holds the key.
+
+    Returns
+    -------
+    Hashable
+        Plain values as they are, containers element by element, a FastAPI `Default(...)` by
+        its value, anything else by identity.
+    """
+    if value is None or isinstance(value, str | int | float | bool | Enum):
+        return value
+    if isinstance(value, DefaultPlaceholder):
+        return ("default", _frozen(value.value, keep))
+    if isinstance(value, list | tuple):
+        return tuple(_frozen(item, keep) for item in value)
+    if isinstance(value, dict):
+        return tuple((_frozen(k, keep), _frozen(v, keep)) for k, v in value.items())
+    keep.append(value)
+    return ("id", id(value))
+
+
+def _route_context_key(
+    route: APIRoute, include_context: _RouterIncludeContext, keep: list[object]
+) -> tuple[Hashable, ...]:
+    """Key a route's effective context by everything it is built from but the app.
+
+    Parameters
+    ----------
+    route
+        The route as its router declares it.
+    include_context
+        How the app included the route's router.
+    keep
+        See `_frozen`.
+
+    Returns
+    -------
+    tuple
+        The route by identity and every attribute it holds now (a test may swap a route's
+        `endpoint`, as `test_session_parity.py` does), then every field of the include context
+        except `dependency_overrides_provider` (the app, which differs per app and is put back
+        on each copy).
+    """
+    keep.append(route)
+    return (
+        id(route),
+        tuple((name, _frozen(value, keep)) for name, value in vars(route).items()),
+        *(
+            (field.name, _frozen(getattr(include_context, field.name), keep))
+            for field in dataclasses.fields(include_context)
+            if field.name != "dependency_overrides_provider"
+        ),
+    )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _route_contexts_built_once() -> Iterator[Callable[..., Any]]:
+    """Build each route's FastAPI context once per process instead of once per app.
+
+    FastAPI 0.141 builds, for every app, a context per included route (its dependency tree,
+    parameter and response models) when the app first matches a request or a caller walks its
+    routes; for this app that is about 0.35 s, more than everything else a test with a `client`
+    spends. The context depends only on the route and on how its router was included, except
+    for `dependency_overrides_provider`, the app whose `dependency_overrides` a request reads.
+    So the first build is kept and each app gets a shallow copy carrying its own app; the
+    request path, middleware, lifespan and dependency resolution all still run per app.
+    `tests/test_test_hygiene.py` checks that a copy equals a fresh build and that each app
+    still reads only its own dependency overrides.
+
+    Yields
+    ------
+    Callable
+        FastAPI's own `_EffectiveRouteContext.from_api_route`, for the check that a copy equals a
+        fresh build; the cache is in place for the session and removed afterwards.
+    """
+    build = _EffectiveRouteContext.from_api_route.__func__
+    built: dict[tuple[Hashable, ...], tuple[_EffectiveRouteContext, list[object]]] = {}
+
+    def from_api_route(
+        cls: type[_EffectiveRouteContext],
+        *,
+        original_route: APIRoute,
+        include_context: _RouterIncludeContext,
+    ) -> _EffectiveRouteContext:
+        keep: list[object] = []
+        key = _route_context_key(original_route, include_context, keep)
+        if key not in built:
+            context = build(cls, original_route=original_route, include_context=include_context)
+            built[key] = (context, keep)
+        context = copy.copy(built[key][0])
+        context.dependency_overrides_provider = include_context.dependency_overrides_provider
+        return context
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_EffectiveRouteContext, "from_api_route", classmethod(from_api_route))
+        yield build
 
 
 @pytest.fixture(scope="session")
