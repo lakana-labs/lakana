@@ -574,7 +574,6 @@
  "packages/lakana-worker/tests/test_main.py": 36.69,
  "packages/lakana-worker/tests/test_memory.py": 5.62,
  "packages/lakana-worker/tests/test_notify.py": 6.87,
- "packages/lakana-worker/tests/test_package.py": 0.0,
  "packages/lakana-worker/tests/test_pipeline.py": 23.04,
  "packages/lakana-worker/tests/test_pipeline_check_rows.py": 44.38,
  "packages/lakana-worker/tests/test_pipeline_lockdown.py": 2.84,

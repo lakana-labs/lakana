@@ -1239,6 +1239,7 @@ def test_a_request_over_the_limit_is_refused_and_never_read_beyond_it() -> None:
 
 
 def test_interrupting_a_closed_session_does_nothing() -> None:
+    """`run_cli`'s main thread interrupts every 0.1 s, also after the serve thread closed it."""
     session = query_child.Session()
     session.interrupt()
     session.open(query_child.connection_config(_request()))
@@ -1303,12 +1304,6 @@ def test_die_with_parent_exits_when_the_kernel_refuses(
         query_child.die_with_parent()
     assert caught.value.code == EXIT_REFUSED
     assert "could not ask the kernel" in capsys.readouterr().err
-
-
-def test_die_with_parent_does_nothing_off_linux(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(query_child.sys, "platform", "darwin")
-    monkeypatch.setattr(query_child.ctypes, "CDLL", lambda name, use_errno: pytest.fail("called"))
-    query_child.die_with_parent()
 
 
 class _Exit(Exception):

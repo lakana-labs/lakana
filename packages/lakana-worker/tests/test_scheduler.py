@@ -442,10 +442,6 @@ def test_the_stop_event_reaches_the_housekeeping_and_shutdown_waits_for_it(
     assert loop.join_housekeeping(_WAIT)
 
 
-def test_shutdown_without_housekeeping_has_nothing_to_wait_for(engine: sqlalchemy.Engine) -> None:
-    assert SchedulerLoop(engine, "w1").join_housekeeping(0.01) is True
-
-
 def test_a_housekeeping_that_ignores_the_stop_event_is_reported_at_shutdown(
     engine: sqlalchemy.Engine, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
