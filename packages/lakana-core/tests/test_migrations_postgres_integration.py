@@ -4293,9 +4293,10 @@ def test_0088_on_postgres() -> None:
 def test_0089_on_postgres() -> None:
     """0089 keys saved queries by their folded name, collated by code point, and indexes it.
 
-    An existing row gets its name's `str.casefold`; the column is required and collated ``"C"``,
-    so `ORDER BY name_key` is code-point order under the image's glibc collation. The downgrade
-    drops the index and the column and keeps the rows.
+    An existing row gets its name's `str.casefold`; the column is required and collated ``"C"``
+    (read from `information_schema`; on the Alpine server, whose musl collates like C, the
+    `ORDER BY name_key` check alone could not tell). The downgrade drops the index and the column
+    and keeps the rows.
     """
     revision_0088 = "95737c487bf3"
     revision_0089 = "7c1e5a9d3f20"

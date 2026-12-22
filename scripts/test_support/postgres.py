@@ -21,8 +21,7 @@ Use the context manager where a module used to write `with PostgresContainer(...
     with shared_postgres() as pg:
         url = pg.get_connection_url()
 
-or the `postgres_database` fixture (`packages/conftest.py`) in a test that takes it. Either way
-the database is new (empty unless a schema was asked for), and dropped afterwards
+The database is new (empty unless a schema was asked for), and dropped afterwards
 (`WITH (FORCE)`, so a connection a test left open does not block the drop). The image is
 `postgres:16-alpine`, the one most modules used;
 `glibc=True` gives the Debian `postgres:16` for the tests whose subject is glibc's collation.

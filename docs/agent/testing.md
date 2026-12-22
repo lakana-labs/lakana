@@ -71,14 +71,13 @@ instead.
 code asks `scripts/test_support/postgres.py` and `scripts/test_support/seaweedfs.py` instead:
 `with shared_postgres() as pg:` gives an empty database (`pg.get_connection_url()`, also `dbname`,
 `username`, `password`, `get_exposed_port`) on the one `postgres:16-alpine` server of the process,
-dropped afterwards; the `postgres_database` fixture (`packages/conftest.py`) does the same per
-test. `with shared_seaweedfs() as seaweedfs:` gives the process's one SeaweedFS emptied of every
+dropped afterwards. `with shared_seaweedfs() as seaweedfs:` gives the process's one SeaweedFS emptied of every
 bucket (create `lakana` as before). `shared_postgres(glibc=True)` is the Debian `postgres:16`, for the
-two tests about glibc's collation (Alpine's musl collates like C); it is a second server. A test that needs tables
+three tests about glibc's collation (Alpine's musl collates like C); it is a second server. A test that needs tables
 asks for them instead of building them: `shared_postgres(schema="orm")` gives a database that already
 holds every table of `Base.metadata`, `schema="migrated"` one at the Alembic head, and
-`schema=<revision id>` one upgraded to that revision (a migration test starts at the revision before its
-own and then upgrades). They are copied (`CREATE DATABASE ... TEMPLATE`) from a template the process builds
+`schema=<revision id>` one upgraded to that revision (a migration test starts where its step starts: the revision before its
+own when it upgrades first, its own when it downgrades first). They are copied (`CREATE DATABASE ... TEMPLATE`) from a template the process builds
 once; a revision's template is built from the nearest older one, so each migration runs once per
 process. A copy costs about 0.15 s;
 `Base.metadata.create_all` costs 2 s, `migrate.upgrade` to the head 3 s, and `drop_all` plus `create_all`
