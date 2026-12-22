@@ -419,7 +419,7 @@ def test_the_gate_check_catches_a_broken_workflow(
     assert any(expected in problem for problem in _gate_violations(jobs))
 
 
-_SETUP_NODE = "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
+_SETUP_NODE = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
 
 
 def _step_index(steps: list[dict], predicate: Callable[[dict], bool], what: str) -> int:
