@@ -25,7 +25,7 @@ pytestmark = pytest.mark.integration
 def test_every_list_gives_each_kind_of_caller_the_pages_of_the_python_filter_on_postgres(
     tmp_path: Path,
 ) -> None:
-    with shared_postgres() as pg:
+    with shared_postgres(glibc=True) as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)
         with Session(engine) as session:

@@ -48,7 +48,8 @@ code asks `scripts/test_support/postgres.py` and `scripts/test_support/seaweedfs
 `username`, `password`, `get_exposed_port`) on the one `postgres:16-alpine` server of the process,
 dropped afterwards; the `postgres_database` fixture (`packages/conftest.py`) does the same per
 test. `with shared_seaweedfs() as seaweedfs:` gives the process's one SeaweedFS emptied of every
-bucket (create `lakana` as before). The first ask starts the server, `pytest_unconfigure`
+bucket (create `lakana` as before). `shared_postgres(glibc=True)` is the Debian `postgres:16`, for the
+two tests about glibc's collation (Alpine's musl collates like C); it is a second server. The first ask starts the server, `pytest_unconfigure`
 stops it. "Process" is the whole run or one `pytest -n` worker; the CI shards keep whole files
 together (`LAKANA_TEST_SHARD`), so each shard starts at most one of each. Never start a
 `PostgresContainer` in a test module, and in a query on `pg_stat_activity` or `pg_locks` filter by

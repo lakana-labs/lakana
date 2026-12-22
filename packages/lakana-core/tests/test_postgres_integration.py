@@ -78,7 +78,7 @@ def test_list_namespaces_orders_hierarchically_under_a_real_glibc_collation(
     them, which is the collation-ignorable behaviour this test depends on
     to demonstrate the bug it exists to catch.
     """
-    with shared_postgres() as pg:
+    with shared_postgres(glibc=True) as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)
         with Session(engine) as session:

@@ -16,7 +16,8 @@ Use the context manager where a module used to write `with PostgresContainer(...
 
 or the `postgres_database` fixture (`packages/conftest.py`) in a test that takes it. Either way
 the database is new and empty, and dropped afterwards (`WITH (FORCE)`, so a connection a test left
-open does not block the drop). The image is `postgres:16-alpine`, the one most modules used.
+open does not block the drop). The image is `postgres:16-alpine`, the one most modules used;
+`glibc=True` gives the Debian `postgres:16` for the tests whose subject is glibc's collation.
 """
 
 from __future__ import annotations
@@ -30,13 +31,19 @@ import sqlalchemy
 from testcontainers.postgres import PostgresContainer
 
 IMAGE = "postgres:16-alpine"
+GLIBC_IMAGE = "postgres:16"
 
 _LOCK = threading.Lock()
-_SERVER: list[PostgresContainer] = []
+_SERVERS: dict[str, PostgresContainer] = {}
 
 
-def _server() -> PostgresContainer:
-    """Give the process's server, starting it on the first call.
+def _server(image: str) -> PostgresContainer:
+    """Give the process's server of an image, starting it on the first call.
+
+    Parameters
+    ----------
+    image
+        The Docker image.
 
     Returns
     -------
@@ -44,18 +51,18 @@ def _server() -> PostgresContainer:
         The running server.
     """
     with _LOCK:
-        if not _SERVER:
-            server = PostgresContainer(IMAGE, driver="pg8000")
+        if image not in _SERVERS:
+            server = PostgresContainer(image, driver="pg8000")
             server.start()
-            _SERVER.append(server)
-        return _SERVER[0]
+            _SERVERS[image] = server
+        return _SERVERS[image]
 
 
 def stop_shared_postgres() -> None:
-    """Stop the process's server, if one was started."""
+    """Stop the process's servers, if any were started."""
     with _LOCK:
-        while _SERVER:
-            _SERVER.pop().stop()
+        while _SERVERS:
+            _SERVERS.popitem()[1].stop()
 
 
 class PostgresDatabase:
@@ -102,15 +109,23 @@ class PostgresDatabase:
 
 
 @contextmanager
-def shared_postgres() -> Generator[PostgresDatabase]:
+def shared_postgres(*, glibc: bool = False) -> Generator[PostgresDatabase]:
     """Create an empty database on the process's server and drop it afterwards.
+
+    Parameters
+    ----------
+    glibc
+        Use the Debian image (`postgres:16`), whose C library collates text the way a production
+        server does (punctuation is ignored in the first pass), instead of the Alpine image,
+        whose musl library collates like C. Only a test of the collation itself needs it; it
+        starts a second server in the process.
 
     Yields
     ------
     PostgresDatabase
         The new database.
     """
-    server = _server()
+    server = _server(GLIBC_IMAGE if glibc else IMAGE)
     name = f"t{uuid.uuid4().hex}"
     admin = sqlalchemy.create_engine(server.get_connection_url(), isolation_level="AUTOCOMMIT")
     try:
