@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 import sqlglot.expressions as exp
 
@@ -103,3 +105,20 @@ def test_every_statement_of_a_script_is_read_the_lakana_way() -> None:
         exp.RegexpFullMatch,
         exp.RegexpFullMatch,
     ]
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        sql_dialect.parse,
+        sql_dialect.parse_one,
+        lambda sql: sql_dialect.parse_one(sql, into=exp.Condition),
+    ],
+    ids=["parse", "parse_one", "into"],
+)
+def test_nesting_past_the_parsers_limit_is_a_recursion_error(
+    read: Callable[[str], object],
+) -> None:
+    """Callers tell nesting from a syntax error by its type, whatever sqlglot raises for it."""
+    with pytest.raises(RecursionError):
+        read("(" * 5000 + "1" + ")" * 5000)
