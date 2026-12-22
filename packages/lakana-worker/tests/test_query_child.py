@@ -1238,6 +1238,17 @@ def test_a_request_over_the_limit_is_refused_and_never_read_beyond_it() -> None:
     assert reads == [MAX_REQUEST_BYTES + 1]
 
 
+def test_interrupting_a_closed_session_does_nothing() -> None:
+    """`run_cli`'s main thread interrupts every 0.1 s, also after the serve thread closed it."""
+    session = query_child.Session()
+    session.interrupt()
+    session.open(query_child.connection_config(_request()))
+    session.interrupt()
+    session.close()
+    session.close()
+    session.interrupt()
+
+
 def test_die_with_parent_asks_the_kernel_for_sigkill(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[int, int]] = []
 

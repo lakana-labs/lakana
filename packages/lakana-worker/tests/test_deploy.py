@@ -42,7 +42,7 @@ from lakana_core.config import StorageConfig
 from lakana_core.connections.kinds import ConnectionKind
 from lakana_core.connections.service import ConnectionService
 from lakana_core.deprecation import DeprecatedKey
-from lakana_core.errors import AlreadyExistsError, ConflictError, PermissionDenied
+from lakana_core.errors import AlreadyExistsError, ConflictError, NotFoundError, PermissionDenied
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.grants.service import GrantService
 from lakana_core.identifiers import NamespacePath, TableRef
@@ -1113,6 +1113,35 @@ def test_a_running_deploy_carries_the_workers_id(
     )
     run_deploy(session, view.id, AllowAllAuthorization(), _KEY, world.settings, worker_id="w1")
     assert seen == [(DeployStatus.RUNNING, "w1")]
+
+
+def test_a_failing_fail_never_escapes_when_the_run_is_gone(
+    session: Session,
+    principal: PrincipalRef,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """If the run cannot be marked failed because it is gone, the worker still returns.
+
+    A run that finished meanwhile (`ConflictError`) is the real race of
+    `test_a_deploy_that_wakes_after_it_was_ended_changes_nothing[fail]`.
+    """
+
+    def refuse(self: DeployService, run: DeployRun, message: str, **kwargs: object) -> None:
+        raise NotFoundError("gone")
+
+    monkeypatch.setattr(DeployService, "fail", refuse)
+    view = DeployService(session, AllowAllAuthorization()).submit(
+        principal, "dev", repository="analytics", kind=DeployKind.DEPLOY
+    )
+    row = session.get(Principal, principal.id)
+    assert row is not None
+    row.is_active = False
+    session.commit()
+    with caplog.at_level(logging.WARNING):
+        run_deploy(session, view.id, AllowAllAuthorization(), _KEY, world.settings)
+    assert "could not be marked failed" in caplog.text
 
 
 def test_unknown_and_finished_runs_are_skipped(

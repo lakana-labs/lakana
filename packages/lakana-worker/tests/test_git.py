@@ -1205,6 +1205,7 @@ def test_local_upload_pack_hooks_in_the_source_config_never_run(
 def test_describe_limit_uses_the_whole_unit() -> None:
     """The default 200 MiB and 1 GiB limits read as such; odd limits read in bytes."""
     assert _describe_limit(200 * 1024 * 1024) == "200 MiB"
+    assert _describe_limit(1024**3) == "1 GiB"
     assert _describe_limit(3 * 1024**3) == "3 GiB"
     assert _describe_limit(10_000) == "10000 bytes"
 

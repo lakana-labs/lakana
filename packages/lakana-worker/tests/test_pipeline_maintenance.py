@@ -20,7 +20,7 @@ from lakana_core.auth import AllowAllAuthorization, PrincipalRef
 from lakana_core.catalog.maintenance import MaintenanceReport
 from lakana_core.catalog.query_service import QueryService
 from lakana_core.catalog.service import CatalogService, failed_snapshot_tag
-from lakana_core.config import StorageConfig
+from lakana_core.config import RunConfig, StorageConfig
 from lakana_core.identifiers import TableRef
 from lakana_core.models import (
     AuditEvent,
@@ -223,6 +223,11 @@ def test_a_maintenance_failure_never_leaks_a_storage_credential(
     assert "Listing failed:" in run.error_message
     assert "<redacted>" in run.error_message
     assert "MAINTENANCE_SECRET_MUST_NOT_LEAK" not in run.error_message
+
+
+def test_the_maintenance_timeout_defaults_to_thirty_minutes() -> None:
+    """The setting exists and its default works without configuration."""
+    assert RunConfig().maintenance_timeout == 1800
 
 
 def test_a_maintenance_run_past_its_deadline_stops_between_steps_and_the_next_run_finishes(

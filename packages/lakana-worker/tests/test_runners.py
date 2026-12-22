@@ -27,6 +27,7 @@ from typing import Any, cast
 import pytest
 
 import lakana_worker.runners as runners_module
+from lakana import runner
 from lakana.runner import TaskDescription, parse_description
 from lakana_core.projects.discovery import DiscoveredAsset
 from lakana_core.projects.history_columns import HistorySpec
@@ -2808,6 +2809,11 @@ def test_the_sdk_parses_an_outcome_set_description(harness: Harness) -> None:
     parsed = _real_parse(harness)
     (read,) = parsed.outcome_sets.values()
     assert (read.sql, read.tables) == (_OUTCOME_READ.sql, _OUTCOME_READ.tables)
+
+
+def test_every_description_version_the_harness_reads_has_its_first_release() -> None:
+    assert sorted(runners_module.DESCRIPTION_SINCE) == list(runner.DESCRIPTION_VERSIONS)
+    assert set(runners_module.DESCRIPTION_SINCE.values()) == {"1.0.0"}
 
 
 _SHAPES: list[tuple[str, dict[str, object], int]] = [

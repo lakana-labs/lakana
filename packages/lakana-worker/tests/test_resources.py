@@ -85,6 +85,7 @@ def test_a_linux_child_that_reported_nothing_falls_back_to_the_watchdogs_reading
     assert peak_memory(reported=None, watched=3) == 3
     assert peak_memory(reported=None, watched=None) is None
     assert peak_memory(reported=5, watched=9) == 9
+    assert peak_memory(reported=5, watched=3) == 5
 
 
 def test_a_collector_merges_what_is_added_and_is_gone_after_the_block() -> None:
