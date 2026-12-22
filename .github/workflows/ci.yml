@@ -1,62 +1,108 @@
 name: CI
 
+# Three tiers (docs/agent/testing.md, "CI tiers"). Every pull request runs the lean one; the full
+# one (the integration jobs, `docs-examples`, `five-minute`, `compose-smoke`, the 3.11 and macOS
+# unit runs) runs every night when `main` changed, by hand before a release (`workflow_dispatch`),
+# and the integration part (integration.yml) also on a pull request that carries the label
+# `ci:integration`.
 on:
   pull_request:
-    # `ready_for_review` is not a default type: without it, leaving draft would start nothing.
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Not `labeled`: a label must neither replace this run nor start one whose skipped jobs bear
+    # the names of the required checks. `ci-label.yml` runs the integration jobs when
+    # `ci:integration` is added; a push to a labelled pull request runs them from here.
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
 
+# One run per ref and event: a push to `main` must not cancel the night's run, nor the other way
+# round.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
-# Runner: the repository variable CI_RUNNER (for example `self-hosted`) moves these jobs off
-# GitHub's runners; unset, they run on `ubuntu-latest`. Dependabot's pull requests and pull requests
-# from forks always run on GitHub's runners. See docs/agent/testing.md, "CI runners".
+# Every job runs on a GitHub-hosted runner (`ubuntu-latest`, or the pinned macOS image).
 jobs:
-  # Decides whether this pull request changes documentation only (`scripts/docs_only.py`).
-  # The jobs below skip their heavy work when it does. Every doubt and every error
-  # says "not docs-only". A push to main runs everything unless
-  # scripts/ci_already_tested.py proves its pull request was just tested on the same tree.
+  # Decides whether this pull request changes documentation only (`scripts/docs_only.py`) and
+  # which tier this run is (`tier` step). The jobs below skip their heavy work when it says so.
+  # Every doubt and every error says "not docs-only" and "the lean tier". A push to main runs the
+  # lean tier unless scripts/ci_already_tested.py proves its pull request was just tested on the
+  # same tree.
   changes:
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
       actions: read           # scripts/ci_already_tested.py reads the pull request's runs
     outputs:
       docs_only: ${{ steps.scope.outputs.docs_only }}
-      draft: ${{ steps.draft.outputs.draft }}
       # Only a push to main can say true, and only when scripts/ci_already_tested.py proved that
-      # the pull request that was merged has just been tested on this very tree. Every doubt,
-      # an empty output included, runs everything.
-      already_tested: ${{ github.event_name == 'push' && steps.tested.outputs.already_tested == 'true' && 'true' || 'false' }}
-      # The versions `test` runs on. A draft skips 3.11 by not having it in the matrix: the
-      # required check `test (3.11)` is then absent (pending), never green without a run.
-      # Every doubt, an empty output included, means both versions.
-      python_versions: ${{ steps.draft.outputs.draft == 'true' && '["3.14"]' || '["3.11","3.14"]' }}
+      # the pull request that was merged has just been tested on this very tree; a scheduled run
+      # says it too when `main` has not changed since the last successful one. Every doubt, an
+      # empty output included, runs the lean tier.
+      already_tested: ${{ (github.event_name == 'push' && steps.tested.outputs.already_tested == 'true' || steps.tier.outputs.idle == 'true') && 'true' || 'false' }}
+      # A scheduled or a manual run: the full tier alone, without the lean one a pull request
+      # has just had on the same commit.
+      nightly: ${{ steps.tier.outputs.nightly }}
+      # The jobs only the full run has: the 3.11 unit run, macOS, `five-minute`, `compose-smoke`.
+      full: ${{ steps.tier.outputs.full }}
+      # The integration jobs and `docs-examples`: the full run, or a pull request with the label
+      # `ci:integration`.
+      integration: ${{ steps.tier.outputs.integration }}
+      # The version `test` runs on: 3.11 in the full run, 3.14 (with the coverage) otherwise.
+      python_versions: ${{ steps.tier.outputs.full == 'true' && '["3.11"]' || '["3.14"]' }}
+      # Its shards: one job for 3.11 in the full run, six for 3.14.
+      shards: ${{ steps.tier.outputs.full == 'true' && '[1]' || '[1,2,3,4,5,6]' }}
     steps:
-      # A draft pull request skips `integration`, `five-minute`, `compose-smoke` and the 3.11 leg
-      # of `test`; leaving draft (`ready_for_review`) starts the full run. Only an event that
-      # says "true" is a draft: anything else, an empty value included, runs everything.
-      - id: draft
+      # The tier of this run (docs/agent/testing.md, "CI tiers"). A pull request and a push run the
+      # lean tier; `workflow_dispatch` and `schedule` run the full one, a scheduled run only when
+      # `main` has a commit the last successful scheduled run did not test (`idle` otherwise: the
+      # jobs skip). The label `ci:integration` adds the integration jobs to a pull request.
+      # Anything unreadable means the lean tier and no full run: the jobs of the lean tier are
+      # the required checks, and a failed lookup of the last night runs the full tier.
+      - id: tier
         shell: bash --noprofile --norc {0}
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          DRAFT: ${{ github.event.pull_request.draft }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
-          draft="false"
-          if [ "$EVENT" = "pull_request" ] && [ "$DRAFT" = "true" ]; then
-            draft="true"
-          fi
-          echo "draft=${draft}" >> "$GITHUB_OUTPUT"
+          nightly=false full=false idle=false integration=false
+          case "$EVENT" in
+            workflow_dispatch)
+              nightly=true full=true
+              ;;
+            schedule)
+              nightly=true
+              last="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?event=schedule&status=success&branch=main&per_page=1" \
+                --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null)" || last=""
+              if [ -n "$last" ] && [ "$last" = "$GITHUB_SHA" ]; then
+                idle=true
+                echo "main has not changed since the last successful scheduled run ($last): nothing to test."
+              else
+                full=true
+              fi
+              ;;
+            pull_request)
+              if printf '%s' "$LABELS" | grep -qF '"ci:integration"'; then
+                integration=true
+              fi
+              ;;
+          esac
+          if [ "$full" = "true" ]; then integration=true; fi
+          {
+            echo "nightly=${nightly}"
+            echo "full=${full}"
+            echo "idle=${idle}"
+            echo "integration=${integration}"
+          } >> "$GITHUB_OUTPUT"
       # The classifier is fetched from the base commit, so a pull request cannot change the
-      # rule it is judged by. It is fetched, not checked out: a sparse checkout would stay
-      # configured in the workspace a self-hosted runner reuses for the next job.
+      # rule it is judged by. It is fetched, not checked out.
       - id: scope
         shell: bash --noprofile --norc {0}
         env:
@@ -79,8 +125,8 @@ jobs:
           echo "docs_only=${verdict}" >> "$GITHUB_OUTPUT"
 
       # A push to main: the squash merge of an up-to-date pull request has the tree CI has just
-      # tested on that pull request, so `test`, `integration`, `five-minute`, `compose-smoke` and
-      # `docs-examples` skip. The script is fetched from the pushed commit itself (it is main's
+      # tested on that pull request, so `unit`, `test`, `ui` and `quarantined tests` skip (the full
+      # tier is the night's). The script is fetched from the pushed commit itself (it is main's
       # own code, not a pull request's). It prints its reason to the log; anything but a clean
       # `already_tested=true` on its standard output, a failing fetch included, means false.
       - id: tested
@@ -103,8 +149,8 @@ jobs:
 
   lint:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.nightly != 'true' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -150,15 +196,15 @@ jobs:
   # violation (split off because the two together ran over the "ui (*)" budget);
   # `ui (e2e smoke, N/2)` and `ui (e2e server, N/2)` (two shards each) build the interface again
   # and run a shard of one Playwright suite on Chromium; `ui (visual)` compares screenshots
-  # inside the pinned Playwright image. The required check `ui` waits for all of them. They run on
-  # drafts too, and only when the interface, a tool its gates run or this workflow changed; the
+  # inside the pinned Playwright image. The required check `ui` waits for all of them. They run in
+  # the lean tier (not in the full run), and only when the interface, a tool its gates run or this workflow changed; the
   # scope steps are the same (scripts/tests/test_workflows.py).
   # See docs/agent/testing.md, "The ui/ gates".
   ui-gates:
     name: ui (gates)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -222,8 +268,8 @@ jobs:
   ui-unit:
     name: ui (unit, ${{ matrix.shard }}/2)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -272,8 +318,8 @@ jobs:
   ui-coverage:
     name: ui (unit coverage)
     needs: [changes, ui-unit]
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -327,8 +373,8 @@ jobs:
   ui-gate-proofs:
     name: ui (gate proofs)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -373,8 +419,8 @@ jobs:
   ui-e2e-smoke:
     name: ui (e2e smoke, ${{ matrix.shard }}/2)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -424,8 +470,8 @@ jobs:
   ui-e2e-server:
     name: ui (e2e server, ${{ matrix.shard }}/2)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -479,8 +525,8 @@ jobs:
   ui-visual:
     name: ui (visual)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -526,8 +572,8 @@ jobs:
   # The required check `ui`: green only when every interface job above was.
   ui:
     needs: [changes, ui-gates, ui-unit, ui-coverage, ui-gate-proofs, ui-e2e-smoke, ui-e2e-server, ui-visual]
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Interface jobs
@@ -549,8 +595,8 @@ jobs:
           done
           exit "$failed"
 
-  # The unit suite in shards side by side: six on 3.14, whose coverage run is the slow one, and
-  # five on 3.11. `LAKANA_TEST_SHARD=I/N` (scripts/pytest_selection.py) keeps whole test files,
+  # The unit suite in shards side by side: six on 3.14, whose coverage run is the slow one (the lean
+  # tier), and one job on 3.11 (the full tier: the night has time, and every job costs set-up). `LAKANA_TEST_SHARD=I/N` (scripts/pytest_selection.py) keeps whole test files,
   # spread by the seconds in scripts/test-durations.json. Only the 3.14 shards measure coverage; `test (3.14)` combines
   # their data and runs the coverage gate and the slow-test ratchet. Within a shard the run is parallel, a test file never split
   # across processes. The 3.14 run stops at two processes: with coverage's C tracer
@@ -559,19 +605,16 @@ jobs:
   # three: at four it peaked at 5,956-6,100 MB in October 2026, within 200 MB of the 6 GB limit of
   # scripts/pytest_memory_limit.py. Measuring costs about a third of a run, so 3.11 does not.
   unit:
-    name: unit (${{ matrix.python-version }}, ${{ matrix.shard }}/${{ matrix.python-version == '3.14' && 6 || 5 }})
+    name: unit (${{ matrix.python-version == '3.14' && format('3.14, {0}/6', matrix.shard) || '3.11' }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    timeout-minutes: 25
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: ${{ matrix.python-version == '3.14' && 25 || 90 }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ${{ fromJSON(needs.changes.outputs.python_versions || '["3.11","3.14"]') }}
-        shard: [1, 2, 3, 4, 5]
-        include:
-          - python-version: "3.14"
-            shard: 6
+        python-version: ${{ fromJSON(needs.changes.outputs.python_versions || '["3.14"]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.shards || '[1,2,3,4,5,6]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -592,16 +635,14 @@ jobs:
           --junitxml=junit-${{ matrix.shard }}.xml -o junit_family=xunit1
       - name: Unit tests
         if: matrix.python-version != '3.14'
-        env:
-          LAKANA_TEST_SHARD: ${{ matrix.shard }}/5
         run: uv run pytest -n auto --maxprocesses 3 --dist loadfile
       - name: Unit tests on the oldest supported Polars
         # `lakana[assets]` accepts polars>=1.30 and the lock holds 2.x. The tests that touch
-        # Polars run once more on 1.30 (about 3 min), in one 3.11 shard; a type that exists only
+        # Polars run once more on 1.30 (about 3 min), in the 3.11 job; a type that exists only
         # in Polars 2 is skipped there. The first command fails the step if `--with` ever stops
         # shadowing the locked Polars. A test file that imports Polars must be in this list or in
         # the exclusions of scripts/tests/test_workflows.py (docs/agent/testing.md, "Polars 1 and 2").
-        if: matrix.python-version == '3.11' && matrix.shard == 3
+        if: matrix.python-version == '3.11'
         run: |
           uv run --with 'polars==1.30.*' python -c "import polars; assert polars.__version__.startswith('1.30.'), polars.__version__"
           uv run --with 'polars==1.30.*' pytest -p no:cacheprovider \
@@ -641,22 +682,22 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # `test (3.11)` and `test (3.14)` are required checks, so this job always runs and reports:
-  # it passes only when every `unit` shard did, and for a docs-only change it runs the tests that
+  # `test (3.14)` is a required check, so this job always runs and reports (`test (3.11)` is the
+  # full run's, and not required): it passes only when every `unit` shard did, and for a docs-only change it runs the tests that
   # read the documentation instead. `test (3.14)` combines the shards' coverage and runs the
-  # coverage gate and the slow-test ratchet. On a draft the matrix holds 3.14 alone (see
-  # `python_versions` above). `needs.unit.result` covers every shard of both versions, so a
-  # failing shard fails both checks; its own job names it.
+  # coverage gate and the slow-test ratchet. The matrix holds 3.14 alone, or 3.11 alone in the
+  # full run (see `python_versions` above). `needs.unit.result` covers every shard of the version, so a
+  # failing shard fails the check; its own job names it.
   test:
     needs: [changes, unit]
-    # Not skipped for a pull request, whose `test (3.11)` and `test (3.14)` are required checks.
+    # Not skipped for a pull request, whose `test (3.14)` is a required check.
     if: ${{ !cancelled() && needs.changes.outputs.already_tested != 'true' }}
     timeout-minutes: 15
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ${{ fromJSON(needs.changes.outputs.python_versions || '["3.11","3.14"]') }}
+        python-version: ${{ fromJSON(needs.changes.outputs.python_versions || '["3.14"]') }}
     steps:
       - name: Unit test shards
         if: needs.changes.outputs.docs_only != 'true'
@@ -730,25 +771,20 @@ jobs:
           retention-days: 7
 
   # Lakana's local mode runs on macOS (Python 3.13 and later), so these jobs run what a macOS user
-  # runs: the unit suite, in five shards, and the "Getting started" example (in the fifth), which
-  # ends with `lakana server reset --local`. Four shards took up to 15.4 of their 15 minutes. Docker-based tests and coverage stay on Linux. They
-  # are pinned to GitHub's macOS runner, never the `CI_RUNNER` switch (GitHub hosts no macOS on a
-  # self-hosted machine, and a fork's code must not reach one). The runner has 3 cores and 7 GB:
+  # runs: the unit suite and the "Getting started" example, in one job (the full tier has time, and
+  # every job costs set-up: five shards took 37 job-minutes), which ends with `lakana server reset --local`. Docker-based tests and coverage stay on Linux. They
+  # are pinned to GitHub's macOS runner. The runner has 3 cores and 7 GB:
   # two test workers fit (the memory limit of scripts/pytest_memory_limit.py, 6 GB by default,
-  # only enforces on Linux). A pull request runs them when it touches packages/ (and the files
-  # the jobs use); only packages/ is tested here, scripts/ is repository tooling that runs on
-  # Linux; every push to `main` runs them, and the push that merges a release pull request is the
-  # release's check. `test (macos)` collects the shards; it is not a required check yet.
+  # only enforces on Linux). They run in the full tier only (the night, a manual run before a
+  # release), and then only if packages/ (or a file the jobs use) changed for a pull request, which
+  # a full run is not; only packages/ is tested here, scripts/ is repository tooling that runs on
+  # Linux. `test (macos)` collects the shards; it is not a required check.
   unit-macos:
-    name: unit (macos, ${{ matrix.shard }}/5)
+    name: unit (macos)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.draft != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.full == 'true' }}
     runs-on: macos-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5]
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -774,13 +810,11 @@ jobs:
         run: uv sync --all-packages --locked
       - name: Unit tests
         if: steps.scope.outputs.run == 'true'
-        env:
-          LAKANA_TEST_SHARD: ${{ matrix.shard }}/5
         run: uv run pytest packages -m "not integration" -n 2 --dist loadfile -p no:cacheprovider
       # scripts/run_docs_examples.sh uses GNU `timeout` and `setsid` and bash 4: Homebrew has the
       # first and the last, and a few lines of Python stand in for `setsid`, which macOS lacks.
       - name: Tools the example runner needs
-        if: steps.scope.outputs.run == 'true' && matrix.shard == 5
+        if: steps.scope.outputs.run == 'true'
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"       # a slow `brew update` must not eat the time budget
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
@@ -800,7 +834,7 @@ jobs:
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
       - name: Getting-started example (init, start, deploy, run, query, reset)
-        if: steps.scope.outputs.run == 'true' && matrix.shard == 5
+        if: steps.scope.outputs.run == 'true'
         env:
           LAKANA_DOCS_EXAMPLE_BUDGET: "240"
         run: uv run bash scripts/run_docs_examples.sh getting-started
@@ -808,23 +842,26 @@ jobs:
   test-macos:
     name: test (macos)
     needs: [changes, unit-macos]
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.draft != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.full == 'true' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: macOS shards
+      - name: macOS job
         env:
           RESULT: ${{ needs.unit-macos.result }}
         run: |
           if [ "$RESULT" != "success" ]; then
-            echo "::error::A macOS shard ended with '$RESULT': the failing job of this run is named 'unit (macos, N/5)'."
+            echo "::error::The macOS job ended with '$RESULT': it is named 'unit (macos)', and its log names the test."
             exit 1
           fi
 
   # The documentation site: every code block checked, the site built in strict mode.
-  # Fast, and it guards a documentation-only change, so it has no condition.
+  # Fast, and it guards a documentation-only change, so it skips for nothing but the full run,
+  # which comes after the lean one on the same commit.
   docs:
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.nightly != 'true' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -853,251 +890,15 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Runs the example projects the site shows, each against a fresh local instance, in four
-  # shards side by side. `LAKANA_DOCS_SHARD=I/N` makes the runner run the examples
-  # `scripts/docs_example_shards.py` gives shard I: the longest first, each to the shard with the
-  # least time so far, by the seconds in scripts/docs-example-durations.json. One shard alone is
-  # not the check: `docs-examples` below collects them and compares the pages with the output.
-  docs-examples-shard:
-    name: docs-examples (${{ matrix.shard }}/4)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        with:
-          fetch-depth: 0          # hatch-vcs needs tags to compute a version
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
-        with:
-          enable-cache: true
-      - run: uv sync --locked --all-packages
-      # The example "train-and-predict" runs a Python asset: its project carries the lakana wheel
-      # of this commit in a folder, and every other package comes from the public package index.
-      - name: Build the lakana wheel for the Python-asset example
-        run: uv build --package lakana --wheel --out-dir "$RUNNER_TEMP/wheelhouse"
-      - name: Run the documentation's example projects
-        env:
-          LAKANA_TEST_WHEELHOUSE: ${{ runner.temp }}/wheelhouse
-          LAKANA_DOCS_EXAMPLE_BUDGET: "240"
-          LAKANA_DOCS_CAPTURE: ${{ runner.temp }}/docs-captures
-          LAKANA_DOCS_SHARD: ${{ matrix.shard }}/4
-        run: uv run bash scripts/run_docs_examples.sh
-      - name: Upload what the examples printed
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        with:
-          name: docs-captures-${{ matrix.shard }}
-          path: ${{ runner.temp }}/docs-captures
-          if-no-files-found: warn
-          include-hidden-files: false
-          retention-days: 7
-
-  # The required check `docs-examples`: green only when every shard was, and when the pages'
-  # output blocks match what the examples printed, which needs the captures of all shards.
-  docs-examples:
-    needs: [changes, docs-examples-shard]
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 10
-    steps:
-      - name: Example shards
-        env:
-          RESULT: ${{ needs.docs-examples-shard.result }}
-        run: |
-          if [ "$RESULT" != "success" ]; then
-            echo "::error::A docs-examples shard ended with '$RESULT': the failing job of this run is named 'docs-examples (N/4)', and its log names the example."
-            exit 1
-          fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        with:
-          fetch-depth: 0          # hatch-vcs needs tags to compute a version
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
-        with:
-          enable-cache: true
-      - run: uv sync --locked --all-packages
-      - name: Download what every shard's examples printed
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
-        with:
-          pattern: docs-captures-*
-          path: ${{ runner.temp }}/docs-captures
-          merge-multiple: true
-      # What each region of an example printed, compared with the `<!-- output: EXAMPLE#REGION -->`
-      # blocks of the pages (parts that differ per run masked). A mismatch prints a diff; to repair
-      # the pages, download the artifact below and run
-      # `uv run python scripts/docs_blocks.py --fix --captured DIR` (docs/agent/testing.md).
-      - name: Compare the pages' output blocks with what the examples printed
-        env:
-          LAKANA_DOCS_CAPTURE: ${{ runner.temp }}/docs-captures
-        run: uv run python scripts/docs_blocks.py
-      - name: Upload what the examples printed
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        with:
-          name: docs-captures
-          path: ${{ runner.temp }}/docs-captures
-          if-no-files-found: warn
-          include-hidden-files: false
-          retention-days: 7
-
-  # The integration tier, in jobs side by side so each failure is named by its own job and no
-  # job waits for another: the tests against Postgres and SeaweedFS in three shards, the Docker
-  # isolation tests, and the Python-asset tests with their wheel index in two. `integration`, the
-  # required check, passes only when all of them did. No test waits without a bound, and nothing
-  # here may hold a runner if one does. Every pytest here keeps its temp files under
-  # $RUNNER_TEMP, on the work disk: /tmp on GitHub's hosted runners can have a disk quota, and
-  # the Python-asset tests, which copy the wheel directory into every project and build a venv
-  # per project, exceeded it.
-  integration-services:
-    name: integration (services, ${{ matrix.shard }}/3)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.draft != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        with:
-          fetch-depth: 0          # hatch-vcs needs tags to compute a version
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
-        with:
-          enable-cache: true
-      - run: uv sync --all-packages --locked
-      # Three shards since December 2026: with two, `integration (services, 2/2)` took 15 to 16
-      # minutes of its 15 (#1005).
-      # The tests that install no packages and start no task container: a package index outage
-      # must not take them down with the Python-asset tests.
-      - name: Integration tests
-        env:
-          LAKANA_TEST_SHARD: ${{ matrix.shard }}/3
-        run: >-
-          uv run pytest -m "integration and not docker" --basetemp "$RUNNER_TEMP/pytest-integration"
-          --ignore=packages/lakana-server/tests/test_python_assets_integration.py
-          --ignore=packages/lakana-server/tests/test_python_assets_models_integration.py
-          --junitxml=junit-integration-${{ matrix.shard }}.xml -o junit_family=xunit1
-      - name: Upload the junit report of this shard
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        with:
-          name: junit-integration-${{ matrix.shard }}
-          path: junit-integration-${{ matrix.shard }}.xml
-          if-no-files-found: warn
-          retention-days: 7
-
-  # The exit criterion of task isolation, against this runner's Docker Engine (28 or later:
-  # GitHub's ubuntu-latest has it). LAKANA_TEST_DOCKER=1 turns "no Docker here" from a skip into
-  # a failure.
-  integration-docker:
-    name: integration (docker)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.draft != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        with:
-          fetch-depth: 0          # hatch-vcs needs tags to compute a version
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
-        with:
-          enable-cache: true
-      - run: uv sync --all-packages --locked
-      # One Docker case runs an ingestion asset end to end with the real lakana: the same
-      # offline wheel index as the Python-asset tests.
-      - name: Restore the wheel index
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
-        with:
-          path: ${{ runner.temp }}/wheelhouse
-          key: wheelhouse-${{ runner.os }}-${{ hashFiles('uv.lock', '.python-version') }}
-      - name: Build the wheel index for the Python-asset tests
-        run: bash scripts/build_wheelhouse.sh "$RUNNER_TEMP/wheelhouse"
-      # Normally about 5 minutes. A test that hangs gets its stacks dumped after 5 minutes
-      # (faulthandler_timeout), and the step is cut at 12 so the dump is in the log before the
-      # job budget (scripts/time-budgets.toml) is spent; a cancelled job loses its log (#475).
-      - name: Docker isolation tests
-        timeout-minutes: 12
-        env:
-          LAKANA_TEST_DOCKER: "1"
-          LAKANA_TEST_WHEELHOUSE: ${{ runner.temp }}/wheelhouse
-        run: uv run pytest -m docker -o faulthandler_timeout=300 --basetemp "$RUNNER_TEMP/pytest-docker" packages/lakana-worker/tests
-
-  # The Python-asset tests install from an offline wheel directory. Building it is the only step
-  # that may ask a package index, and only for wheels the cache does not hold: the locked wheels
-  # are cached by uv.lock, the lakana wheel is rebuilt from this checkout every time. Its own
-  # step, so its failure is named as such. This job and integration (docker) need the index, so
-  # each builds it itself from the same cache. The tests are in two files, one per shard: in one
-  # job they took 13 to 18 minutes of the 15-minute budget (#1005).
-  integration-assets:
-    name: integration (python assets, ${{ matrix.shard }}/2)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.draft != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        with:
-          fetch-depth: 0          # hatch-vcs needs tags to compute a version
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
-        with:
-          enable-cache: true
-      - run: uv sync --all-packages --locked
-      - name: Restore the wheel index
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
-        with:
-          path: ${{ runner.temp }}/wheelhouse
-          key: wheelhouse-${{ runner.os }}-${{ hashFiles('uv.lock', '.python-version') }}
-      - name: Build the wheel index for the Python-asset tests
-        run: bash scripts/build_wheelhouse.sh "$RUNNER_TEMP/wheelhouse"
-      # Without LAKANA_TEST_WHEELHOUSE these tests skip locally and fail here.
-      - name: Python-asset integration tests
-        env:
-          LAKANA_TEST_WHEELHOUSE: ${{ runner.temp }}/wheelhouse
-          LAKANA_TEST_SHARD: ${{ matrix.shard }}/2
-        run: >-
-          uv run pytest -m integration --basetemp "$RUNNER_TEMP/pytest-assets"
-          packages/lakana-server/tests/test_python_assets_integration.py
-          packages/lakana-server/tests/test_python_assets_models_integration.py
-          --junitxml=junit-integration-assets-${{ matrix.shard }}.xml -o junit_family=xunit1
-      - name: Upload the junit report of this shard
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        with:
-          name: junit-integration-assets-${{ matrix.shard }}
-          path: junit-integration-assets-${{ matrix.shard }}.xml
-          if-no-files-found: warn
-          retention-days: 7
-
-  # The required check `integration`: green only when every integration job above was.
+  # The integration tier: the integration jobs and `docs-examples`, in the reusable workflow
+  # integration.yml. It runs in the full tier (nightly, manual) and for a pull request that
+  # carries the label `ci:integration` (again on each push to it); the run that adding the label
+  # starts is `ci-label.yml`, which calls the same workflow. A called job is reported as
+  # `integration / NAME`, so none of these checks is a required one.
   integration:
-    needs: [changes, integration-services, integration-docker, integration-assets]
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.draft != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 5
-    steps:
-      - name: Integration jobs
-        env:
-          SERVICES: ${{ needs.integration-services.result }}
-          DOCKER: ${{ needs.integration-docker.result }}
-          ASSETS: ${{ needs.integration-assets.result }}
-        run: |
-          failed=0
-          for pair in "services:$SERVICES" "docker:$DOCKER" "python assets:$ASSETS"; do
-            if [ "${pair#*:}" != "success" ]; then
-              echo "::error::The job 'integration (${pair%%:*}...)' ended with '${pair#*:}': its log names the test."
-              failed=1
-            fi
-          done
-          exit "$failed"
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.integration == 'true' && needs.changes.outputs.already_tested != 'true' }}
+    uses: ./.github/workflows/integration.yml
 
   # Tests in quarantine (`@pytest.mark.quarantine(issue=N)`) are skipped in every job above and
   # run here, where a failure never fails the run: the step summary says how they did, so a fix
@@ -1107,8 +908,8 @@ jobs:
   quarantine:
     name: quarantined tests
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -1134,8 +935,9 @@ jobs:
 
   five-minute:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.draft != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.already_tested != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with: {fetch-depth: 0}
@@ -1159,22 +961,26 @@ jobs:
             python:3.14-slim bash /scripts/five_minute_test.sh --find-links /dist "lakana[server]==$version"
           cat "$RUNNER_TEMP/out.md" >> "$GITHUB_STEP_SUMMARY"
 
-  # Starts the real console scripts in containers: it runs for any change under packages/*/src/
-  # and for the files listed in the filter below.
+  # Starts the real console scripts in containers. A scheduled or manual run always runs it; a pull
+  # request never does (the full tier only).
   compose-smoke:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.draft != 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.already_tested != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with: {fetch-depth: 0}
       - id: changes
         name: Did the bundle change?
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
           base=${{ github.event.pull_request.base.sha || 'HEAD~1' }}
           # The ingestion part of the smoke test reads the files and stand-in of two examples.
           # The root commit has no parent: nothing to compare with, so everything counts as changed.
-          if ! git rev-parse --verify --quiet "$base" > /dev/null; then
+          # A scheduled or manual run tests the head of its branch whatever the last commit changed.
+          if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$base" > /dev/null; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           elif git diff --name-only "$base" HEAD | grep -qE '^(Dockerfile|packages/[^/]+/src/|\.dockerignore|packages/[^/]+/pyproject\.toml|packages/[^/]+/hatch_build\.py|uv\.lock|scripts/(compose_smoke_test|offline_install_test|build_wheelhouse|python_asset_project)\.sh|docs/examples/compose-[a-z-]+\.sh|docs/examples/ingest-(files|rest)/(exports/|stand_in\.py|make_certs\.py|items-)|\.github/workflows/(ci|release)\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
@@ -1195,15 +1001,56 @@ jobs:
         timeout-minutes: 10
         run: bash scripts/offline_install_test.sh lakana:ci
 
-  # Each job of this run against its budget in scripts/time-budgets.toml (a unit or integration
-  # job at most 15 minutes). It waits for every other job and reads their times from the API,
+  # The required check `release gate`: it passes at once on every pull request but a release PR (the
+  # branch release-please opens). A release PR can merge only when the full run
+  # (`workflow_dispatch` of this workflow, started by hand on the release branch) succeeded on its
+  # head commit; a push to the branch changes the head, so the next full run must be started
+  # again. When the full run has ended successfully, release-gate-rerun.yml (a `workflow_run`
+  # workflow, since only then does the run count as successful) re-runs this job, so the check
+  # turns green without a push. See docs/agent/release.md, "The full run before a release".
+  release-gate:
+    name: release gate
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read           # the runs of this workflow for the pull request's head commit
+    steps:
+      - name: A full run on this commit
+        shell: bash --noprofile --norc -eo pipefail {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          # The branch release-please opens its pull request from (docs/agent/release.md). It is read
+          # here, not taken from `changes`: a failed `changes` job must not open the gate.
+          case "$HEAD_REF" in
+            release-please--*) ;;
+            *)
+              echo "Not a release pull request: nothing to wait for."
+              exit 0
+              ;;
+          esac
+          found="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=success&head_sha=${HEAD_SHA}&per_page=1" \
+            --jq '.total_count')" || found=0
+          if [ "${found:-0}" -ge 1 ]; then
+            echo "A full run succeeded on ${HEAD_SHA}."
+            exit 0
+          fi
+          echo "::error::No successful full run on ${HEAD_SHA}, the head of this release pull request. Start one: Actions, CI, Run workflow, branch ${HEAD_REF}. When it succeeds, this check turns green by itself; a new push to the branch needs a new full run."
+          exit 1
+
+  # Each job of this run against its budget in scripts/time-budgets.toml (a PR-tier job at most 15
+  # minutes, a job of the full tier 60). It waits for every other job and reads their times from the API,
   # hence `actions: read`; the slow-test ratchet runs in `test (3.14)`. See docs/agent/testing.md,
   # "Time budgets".
   budgets:
     name: time budgets
-    needs: [lint, ui, test, test-macos, docs, docs-examples, integration, five-minute, compose-smoke, quarantine]
+    needs: [lint, ui, test, test-macos, docs, integration, five-minute, compose-smoke, quarantine, release-gate]
     if: ${{ !cancelled() }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read

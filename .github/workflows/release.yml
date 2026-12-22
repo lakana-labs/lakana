@@ -14,7 +14,7 @@ jobs:
   # Opens and merges the release pull request; it builds nothing, so it may run on the
   # configured runner. Every job below builds or publishes and stays on GitHub's runners.
   release-please:
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     # Nothing from GITHUB_TOKEN: the action is given RELEASE_PLEASE_TOKEN below and uses only
     # that to open the release PR, tag and create the release.
     permissions: {}
