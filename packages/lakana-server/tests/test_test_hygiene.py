@@ -2,6 +2,7 @@
 
 import dataclasses
 import functools
+import os
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -15,11 +16,12 @@ from sqlalchemy import inspect, text
 
 from lakana_core.db import create_engine
 from lakana_core.models import Base
+from lakana_core.storage.fsspec_storage import FsspecStorage
 from lakana_server.api.platform.whoami import router as whoami_router
 from lakana_server.app import create_app
 from lakana_server.deps import get_principal
 from lakana_server.settings import Settings
-from tests.conftest import AUTH_HEADER
+from tests.conftest import AUTH_HEADER, _fsync_without_flush
 
 
 def test_no_server_test_hard_codes_a_tmp_storage_root() -> None:
@@ -85,6 +87,21 @@ def test_a_test_database_skips_fsync_but_keeps_every_production_pragma(
             assert pragma("PRAGMA busy_timeout").scalar_one() > 0
     finally:
         engine.dispose()
+
+
+def test_a_stored_file_skips_the_flush_but_lands_under_its_name(tmp_path: Path) -> None:
+    """Local storage's syncs wait for no disk in tests, yet the object is written and renamed.
+
+    The stand-in still refuses a closed descriptor, as `os.fsync` does.
+    """
+    assert os.fsync is _fsync_without_flush
+    FsspecStorage(f"file://{tmp_path}/lake", {}).write("a/b.bin", b"data")
+    assert (tmp_path / "lake" / "a" / "b.bin").read_bytes() == b"data"
+    assert os.listdir(tmp_path / "lake" / "a") == ["b.bin"]
+    descriptor = os.open(tmp_path, os.O_RDONLY)
+    os.close(descriptor)
+    with pytest.raises(OSError):
+        os.fsync(descriptor)
 
 
 def _build_route_contexts(settings: Settings) -> None:

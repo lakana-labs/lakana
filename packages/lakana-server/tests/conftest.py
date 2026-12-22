@@ -3,6 +3,7 @@
 import base64
 import copy
 import json
+import os
 import shutil
 import sqlite3
 from collections.abc import Callable, Iterator
@@ -186,6 +187,39 @@ def _sqlite_commits_without_fsync() -> Iterator[None]:
     event.listen(Engine, "connect", _skip_fsync)
     yield
     event.remove(Engine, "connect", _skip_fsync)
+
+
+def _fsync_without_flush(fd: int) -> None:
+    """Stand in for `os.fsync`: check the descriptor, but do not wait for the disk.
+
+    Parameters
+    ----------
+    fd
+        The file or directory descriptor; a closed or invalid one still raises `OSError`, as
+        `os.fsync` would.
+    """
+    os.fstat(fd)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _files_written_without_fsync() -> Iterator[None]:
+    """Let every file the server writes in this test process skip the flush to disk.
+
+    Local storage syncs each object it writes and then its directory, so a rename survives a
+    power cut (`lakana_core.storage.fsspec_storage`); the bootstrap token file is synced too.
+    Each flush waits for the disk, 10 ms or more where the temporary files are on a real disk,
+    and many API tests write several objects. No unit test can observe durability across a
+    power cut; that the file is there under its name, with its contents and mode, still is,
+    as for `_sqlite_commits_without_fsync`. A test that replaces `os.fsync` itself still can.
+
+    Yields
+    ------
+    None
+        `os.fsync` is replaced for the session and put back afterwards.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(os, "fsync", _fsync_without_flush)
+        yield
 
 
 def _route_inputs(route: APIRoute, include_context: _RouterIncludeContext) -> tuple[object, ...]:
