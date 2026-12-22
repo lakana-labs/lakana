@@ -91,7 +91,7 @@ export interface SearchKindsOut {
 }
 
 /** How many hits a page of one kind holds. */
-export const SEARCH_PAGE = 20;
+const SEARCH_PAGE = 20;
 
 /**
  * Counts the hits of every kind and reads the first of each.

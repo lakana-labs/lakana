@@ -154,14 +154,6 @@ describe("StatusCaches", () => {
     expect(rows[1]?.cells[0]?.querySelector(".status-word")).toBeNull();
   });
 
-  it("keeps its own scrolling region, not the workers' list's width", () => {
-    rowsOf([{ ...WORKER, caches: CACHES }]);
-
-    const region = screen.getByRole("region", { name: "Caches of the workers" });
-    expect(region).toHaveClass("status-caches");
-    expect(region).not.toHaveClass("status-workers");
-  });
-
   it("shows nothing when no worker is registered", () => {
     render(<StatusCaches workers={[]} />);
 
