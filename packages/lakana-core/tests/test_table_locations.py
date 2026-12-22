@@ -702,7 +702,11 @@ def test_cleanup_location_deletes_only_inside_the_location_and_says_so(
 def test_cleanup_location_reports_what_it_could_not_do(
     session: Session, principal: PrincipalRef, store: Path
 ) -> None:
-    """Outside the root, a failed listing and a failed delete each answer `False`."""
+    """Outside the root, a failed listing and a failed delete each answer `False`.
+
+    Any error, not only one of the operating system: a cleanup runs after the caller's own error
+    and must never replace it.
+    """
     _catalog(session, principal, store)
     resolved = _resolved(session)
     assert writes_module.cleanup_location(resolved, "file:///elsewhere/t") is False
@@ -715,6 +719,9 @@ def test_cleanup_location_reports_what_it_could_not_do(
         assert writes_module.cleanup_location(resolved, location) is False
     with mock.patch.object(storage, "delete", side_effect=PermissionError("no")):
         assert writes_module.cleanup_location(resolved, location) is False
+    for method in ("list", "delete"):
+        with mock.patch.object(storage, method, side_effect=RuntimeError("storage outage")):
+            assert writes_module.cleanup_location(resolved, location) is False
     assert file.exists()
 
 
