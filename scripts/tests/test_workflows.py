@@ -1023,6 +1023,7 @@ def _run_ui_scope_step(tmp_path: Path, changed: str, *, moved_from: str = "READM
         "scripts/coverage_gate.py",
         "packages/lakana-server/src/lakana_server/ui.py",
         "packages/lakana-server/tests/conftest.py",
+        "packages/lakana-server/tests/server_test_helpers.py",
         "packages/lakana-server/tests/test_ui_real_build.py",
         "packages/lakana-server/pyproject.toml",
         "packages/lakana-core/src/lakana_core/catalog/service.py",

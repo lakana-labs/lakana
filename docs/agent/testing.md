@@ -617,9 +617,9 @@ breaks: another Python version, another OS, the services, the examples. So (22 D
 1. **The lean tier**, on every pull request and (when nothing proves the commit tested) every push
    to `main`: `changes`, `lint`, the four 3.14 `unit` shards and `test (3.14)` (the coverage gate
    and the slow-test ratchet), `docs`, the `ui (*)` jobs (they skip themselves unless
-   `ui/`, the source of `lakana-core` or `lakana-server`, or their own tools changed; the Python
-   tests of those packages do not count), `quarantined tests`, `release gate` and `time budgets`, and the other workflows'
-   checks. The required checks are `lint`, `test (3.14)`, `ui`, `docs`, `release gate`, `conventional`,
+   `ui/`, the source or a top-level file of `lakana-core` or `lakana-server`, or their own tools
+   changed; of those packages' Python tests only the three files that `ui (gates)` runs count),
+   `quarantined tests`, `release gate` and `time budgets`, and the other workflows' checks. The required checks are `lint`, `test (3.14)`, `ui`, `docs`, `release gate`, `conventional`,
    `static` and `secrets`.
 2. **The full tier**: `unit (3.11)`, `unit (macos)` with `test (3.11)` and `test (macos)`,
    `integration / integration (services)`, `(python assets)` and `(docker)`,
@@ -1686,9 +1686,9 @@ all of them).
   (`sudo npx playwright install-deps`) are installed; CI covers it.
 - **When it runs.** The `ui (…)` jobs run on every pull request, drafts included, and each skips its steps when a
   pull request provably changes nothing under `ui/`, `tools/jscpd/`, the duplication and coverage scripts,
-  the UI duplication baseline, lakana-server's `ui.py` and `test_ui_real_build.py`,
-  `packages/lakana-server` or `packages/lakana-core` (for `e2e:server`), or `ci.yml`; they all
-  ask that with the same step (`scripts/tests/test_workflows.py` holds them equal). Each has a
+  the UI duplication baseline, `src/` and the top-level files of `packages/lakana-server` and
+  `packages/lakana-core`, the server's `tests/conftest.py`, `tests/server_test_helpers.py` and
+  `tests/test_ui_real_build.py` (which `ui (gates)` runs), or `ci.yml`; they all ask that with the same step (`scripts/tests/test_workflows.py` holds them equal). Each has a
   time budget of 10 minutes (`"ui (*)"` in `scripts/time-budgets.toml`), the waiting job `ui`
   one of 5. A suite that outgrows its job gets a job of its own the same way (a new
   `ui (…)` job that `ui` waits for), not a larger budget.

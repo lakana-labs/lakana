@@ -260,7 +260,7 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|server_test_helpers|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
@@ -325,7 +325,7 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|server_test_helpers|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
@@ -374,7 +374,7 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|server_test_helpers|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
@@ -424,7 +424,7 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|server_test_helpers|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
@@ -475,7 +475,7 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|server_test_helpers|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
@@ -526,7 +526,7 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|server_test_helpers|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
