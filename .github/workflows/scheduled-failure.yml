@@ -2,14 +2,14 @@ name: Scheduled failure report
 
 # A failed scheduled run notifies only the last person who edited its cron, so the weekly image
 # scan failed unseen for three weeks. This turns the failure of a scheduled security or canary
-# workflow into an open issue: one per workflow, labelled type:security and assigned to the
-# maintainer; a further failure while it is open adds a comment. Close the issue once a
+# workflow (the nightly full run of CI included) into an open issue: one per workflow, labelled
+# type:security and assigned to the maintainer; a further failure while it is open adds a comment. Close the issue once a
 # scheduled run passes again. scripts/tests/test_workflows.py pins the list below to every
 # scheduled workflow (mutation.yml is left out on purpose).
 
 on:
   workflow_run:
-    workflows: ["Dependency canary", "CodeQL", "Fuzzing", "Scorecard", "Security (deep)"]
+    workflows: ["CI", "Dependency canary", "CodeQL", "Fuzzing", "Scorecard", "Security (deep)"]
     types: [completed]
 
 permissions: {}

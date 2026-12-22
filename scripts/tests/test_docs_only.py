@@ -38,7 +38,7 @@ SKIPPED_JOBS = {
     "security.yml": ("static", "npm-audit"),
 }
 ALWAYS_RUN = {
-    "ci.yml": ("changes", "test", "docs", "budgets"),
+    "ci.yml": ("changes", "test", "docs", "budgets", "release-gate", "release-gate-rerun"),
     "security.yml": ("changes", "secrets"),
 }
 HEAVY_ONLY = "!cancelled() && needs.changes.outputs.docs_only != 'true'"
@@ -176,7 +176,7 @@ def test_heavy_jobs_are_skipped_only_for_a_docs_only_change(workflow: str, name:
     needs = job["needs"] if isinstance(job["needs"], list) else [job["needs"]]
     assert needs[0] == "changes"
     if workflow == "ci.yml":
-        # ci.yml's jobs add conditions of their own (a draft, a commit tested already); each is
+        # ci.yml's jobs add conditions of their own (the tier, a commit tested already); each is
         # a further `&&` term, and none replaces the docs-only one. The terms are pinned in
         # test_workflows.py.
         terms = job["if"].removeprefix("${{ ").removesuffix(" }}").split(" && ")
@@ -188,7 +188,7 @@ def test_heavy_jobs_are_skipped_only_for_a_docs_only_change(workflow: str, name:
 
 
 def test_the_test_job_always_reports_and_runs_the_docs_tests() -> None:
-    """``test (3.11)`` and ``test (3.14)`` are required: the job never skips for a pull request."""
+    """``test (3.14)`` is required: the job never skips for a pull request."""
     job = _jobs("ci.yml")["test"]
     assert job["needs"] == ["changes", "unit"]
     # The only condition is the one that skips a push to main already tested (change in
@@ -214,7 +214,20 @@ def test_jobs_that_guard_every_change_have_no_condition(workflow: str, name: str
     if name == "budgets":
         # It waits for the other jobs and must still run after one of them failed.
         assert _jobs(workflow)[name]["if"] == "${{ !cancelled() }}"
-    elif name != "test":
+    elif name == "docs":
+        # Only a scheduled or manual run, which comes after the pull request's own, skips it.
+        assert _jobs(workflow)[name]["if"] == (
+            "${{ !cancelled() && needs.changes.outputs.nightly != 'true' }}"
+        )
+    elif name == "release-gate":
+        assert _jobs(workflow)[name]["if"] == (
+            "${{ !cancelled() && github.event_name == 'pull_request' }}"
+        )
+    elif name == "release-gate-rerun":
+        assert _jobs(workflow)[name]["if"] == (
+            "${{ github.event_name == 'workflow_dispatch' && success() }}"
+        )
+    elif name not in ("test",):
         assert "if" not in _jobs(workflow)[name]
 
 
@@ -232,8 +245,8 @@ def test_the_docs_job_checks_the_blocks_and_builds_the_site_strictly() -> None:
     assert uploads
     assert uploads[0]["with"]["path"] == "site-build"
     assert uploads[0]["with"]["retention-days"] == 7
-    assert "if" not in job
-    assert "needs" not in job
+    assert job["needs"] == "changes"
+    assert "docs_only" not in job["if"]
     assert all("if" not in step for step in job["steps"])
 
 
@@ -253,7 +266,7 @@ def test_the_examples_job_runs_the_runner() -> None:
     """The example projects run end to end unless the change is documentation only."""
     job = _jobs("ci.yml")["docs-examples-shard"]
     assert any("scripts/run_docs_examples.sh" in step.get("run", "") for step in job["steps"])
-    assert job["timeout-minutes"] <= 25
+    assert job["timeout-minutes"] <= 90  # one job in the full tier (docs/agent/testing.md)
 
 
 def test_the_examples_job_builds_the_lakana_wheel_before_it_runs_the_examples() -> None:

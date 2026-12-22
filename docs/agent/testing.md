@@ -106,7 +106,7 @@ shard (#1008: three new files once sent the heaviest files into one shard). Ever
 shard and every xdist worker computes the same split from the same collection, so the shards
 together run every test once. When the shards drift apart (a budget failure shows it), refresh the
 file from the junit artifacts of a green run (`junit-unit-*`, `junit-integration-*`, which
-include `junit-integration-assets-*`); a test checks that at most a tenth of the test files lack an entry, because a file without one counts one second and a stale file skews the shards (in November 2026 a quarter had none, and the three shards summed to 1082, 1429 and 1396 s of measured test time; with a fresh file they sum to 1302 s each). The Linux run went to four shards in November 2026: three shards of balanced files still took 13 to 14 minutes each (on Linux 3.14, 9 to 16 minutes in the ten runs before November 13, 2026, with up to 6 minutes between runs of the same shard), too close to the 15-minute budget. On 5 December 2026 the four 3.14 shards, balanced with fresh durations, needed about 1,700 s of measured test time each (850 s at two processes plus setup, over 15 minutes; `unit (3.14, 2/4)` took 16.8 and 16.9 minutes on PRs #941 and #944), so the Linux run went to five. On 19 December 2026 one of the five 3.14 shards took 15.2 to 15.6 minutes in four of six runs, while most took 9 to 11: the shards were balanced, but the same shard's tests took up to 1.7 times as long on one runner as on another. So 3.14 uses six, which leaves room for a slow runner; 3.11, without coverage, stays at five. The macOS run uses five: with four, `unit (macos, 1/4)` took 15.2 and 15.4 minutes on main's runs for 0.23.0 (November 28, 2026), and the other shards 14.3 to 14.8. Each coverage shard uploads `.coverage.shard-N`; `test (3.14)` downloads them all by the `coverage-data-*` pattern, so a further shard needs no change there.
+include `junit-integration-assets-*`); a test checks that at most a tenth of the test files lack an entry, because a file without one counts one second and a stale file skews the shards (in November 2026 a quarter had none, and the three shards summed to 1082, 1429 and 1396 s of measured test time; with a fresh file they sum to 1302 s each). The Linux run went to four shards in November 2026: three shards of balanced files still took 13 to 14 minutes each (on Linux 3.14, 9 to 16 minutes in the ten runs before November 13, 2026, with up to 6 minutes between runs of the same shard), too close to the 15-minute budget. On 5 December 2026 the four 3.14 shards, balanced with fresh durations, needed about 1,700 s of measured test time each (850 s at two processes plus setup, over 15 minutes; `unit (3.14, 2/4)` took 16.8 and 16.9 minutes on PRs #941 and #944), so the Linux run went to five. On 19 December 2026 one of the five 3.14 shards took 15.2 to 15.6 minutes in four of six runs, while most took 9 to 11: the shards were balanced, but the same shard's tests took up to 1.7 times as long on one runner as on another. So 3.14 uses six, which leaves room for a slow runner; 3.11, without coverage, stays at five. Since the CI tiers (22 December 2026) 3.11 and macOS run only in the full tier, as one job each (see "CI tiers"); the rest of this paragraph is the history of the sharding. The macOS run used five: with four, `unit (macos, 1/4)` took 15.2 and 15.4 minutes on main's runs for 0.23.0 (November 28, 2026), and the other shards 14.3 to 14.8. Each coverage shard uploads `.coverage.shard-N`; `test (3.14)` downloads them all by the `coverage-data-*` pattern, so a further shard needs no change there.
 
 ```bash
 gh run download RUN_ID -p 'junit-*' -D ~/.cache/lakana-junit
@@ -310,61 +310,60 @@ does not run for a docs-only pull request and would fail on `main` after the mer
 
 ## What CI runs, and when
 
+GitHub Actions time is a cost, so CI has three tiers. A pull request runs the **lean** tier, which
+holds every required check. The **full** tier, which holds everything else, runs every night, by
+hand before a release, and in part for a pull request that asks for it. See "CI tiers" below
+for the reasons and the release gate.
+
 `ci.yml` has one `changes` job that decides what the rest runs. Every doubt, every error and
-every missing output of it means "run everything".
+every missing output of it means "the lean tier".
 
 | Event | Runs |
 |---|---|
-| Pull request, **draft** | `lint`, `ui`, `docs`, `docs-examples` (with its four shards), the 3.14 `unit` shards and `test (3.14)` (with the coverage gate and the ratchets), `quarantined tests`, `time budgets` |
-| Pull request, **ready for review** (also the moment it leaves draft) | everything (`ui` included): the above plus the 3.11 shards and `test (3.11)`, the macOS shards and `test (macos)` (they test only if the pull request touches `packages/`), the `integration` jobs, `five-minute`, `compose-smoke` |
-| Dependabot's pull requests | everything (they are never drafts) |
-| Documentation-only pull request | see the section above; a draft also lacks `test (3.11)` |
-| Push to `main`: the squash merge of an up-to-date pull request whose last run was complete | `lint`, `docs` (the rest was just tested on the same tree), the macOS jobs, `time budgets` |
-| Push to `main`: anything else (a direct push, a draft's last run, a re-run that failed, any doubt) | everything |
+| Pull request (draft or not, Dependabot's too) | the lean tier: `lint`, `ui`, `docs`, the 3.14 `unit` shards (six) and `test (3.14)` (the coverage gate and the ratchets), `quarantined tests`, `release gate`, `time budgets` |
+| Pull request with the label `ci:integration` | the lean tier plus the integration jobs (`integration (services)`, `(python assets)`, `(docker)`) and `docs-examples` |
+| Documentation-only pull request | see the section above: `test (3.14)` (the documentation tests), `docs`, `release gate`, `time budgets` |
+| Release pull request (branch `release-please--*`) | the lean tier; `release gate` fails until a full run succeeded on its head commit (below) |
+| Push to `main`: the squash merge of an up-to-date pull request whose last run was green | `lint`, `docs`, `time budgets` (the rest was just tested on the same tree) |
+| Push to `main`: anything else (a direct push, a re-run that failed, any doubt) | the lean tier |
+| Nightly (02:30 UTC), when `main` changed since the last successful nightly | the full tier (below), and `time budgets` |
+| Nightly, nothing new on `main` | nothing but `changes` and `time budgets` |
+| Manual run (`workflow_dispatch`) on a branch | the full tier on that branch |
 
-- **Drafts.** A draft skips the `integration` jobs, `five-minute`, `compose-smoke`, the macOS
-  jobs and the 3.11 legs of `unit` and `test`. The 3.11 legs are not skipped by a condition: the
-  `unit` and `test` matrices are built from the `changes` job's `python_versions` output (`["3.14"]` on a draft, both versions otherwise), so
-  on a draft the required check `test (3.11)` does not exist, which blocks a merge. A job
-  skipped by a condition on a matrix cell would show as a green check that ran nothing.
-  `ready_for_review` is a trigger type of the workflow (it is not a default), so leaving draft
-  starts the full run. A draft cannot be merged anyway.
+- **Drafts** are not a tier any more: a draft pull request runs the lean tier like any other.
+  `ready_for_review` no longer starts a run. Agents may still keep pull requests in draft while
+  they iterate; it saves nothing, and it says "not ready".
 - **The merge to `main`.** After a squash merge of an up-to-date pull request, the tree on `main`
   is the tree of the pull request's head commit, which CI has just tested. On a push to `main`
   the `changes` job runs `scripts/ci_already_tested.py` (fetched from the pushed commit), and if
-  it proves that, `unit`, `test`, `ui`, the `integration` jobs, `five-minute`, `compose-smoke`,
-  `docs-examples` (with its shards) and `quarantined tests` skip. It says "already tested" only if the commit has exactly one pull request, merged with
+  it proves that, `unit`, `test`, `ui` and `quarantined tests` skip (`lint`, `docs` and
+  `time budgets` run as before). It says "already tested" only if the commit has exactly one pull request, merged with
   this very commit into the repository's default branch, whose base was never changed (no
   `base_ref_changed` or `base_ref_force_pushed` event: a run made against another branch
   proves nothing about `main`) and whose head commit no other pull request shares (runs are
   found by head commit, so another pull request's run would be taken for this one's), one
   parent that the head contains, the head's tree equals this tree, and
-  the latest `pull_request` run of `ci.yml` for the head completed with `test (3.11)`,
-  `test (3.14)`, `integration`, `five-minute`, `compose-smoke`, `docs-examples` and `ui` all
-  `success` (a `skipped` job, as on a draft or a documentation-only change, is a no; "latest"
+  the latest `pull_request` run of `ci.yml` for the head completed with `test (3.14)` and `ui`
+  both `success` (a `skipped` job, as on a documentation-only change, is a no; "latest"
   is by run number, so a failed re-run of an older run does not override a newer green run).
   The first lookup of the pull request is retried once after 10 s, for the API's lag right after
   a merge. Every
   doubt, API error, timeout, missing `gh`, or truncated page says "not tested" and runs
   everything; the job log has one line with the reason. A pull request event never skips this
-  way. If you rename one of the seven jobs, change `REQUIRED_JOBS` in the script too: until then
+  way. If you rename one of the two jobs, change `REQUIRED_JOBS` in the script too: until then
   it says "not tested" (safe, but the saving is gone). The job has `actions: read` and
   `pull-requests: read` for this.
-- **Agents keep their pull requests in draft while they iterate** (`gh pr create --draft`) and
-  mark them ready (`gh pr ready`) when the work is done, which starts the full run once instead
-  of on every push.
-- **The integration jobs** run side by side, so each failure is named by its own job and none
-  waits for another: `integration (services, 1/3)` to `(services, 3/3)` run the integration tests
-  that install nothing and start no task container (`-m "integration and not docker"`, sharded
-  like the unit suite, each writing a junit report), `integration (docker)` the "Docker isolation
-  tests" (`-m docker` with `LAKANA_TEST_DOCKER=1`, see "Docker isolation tests (M7b)"), and
-  `integration (python assets, 1/2)` and `(python assets, 2/2)` build the wheel index (only they
-  and the Docker job need one) and run the Python-asset tests, one of their two files each. The
-  required check `integration` waits for the three jobs (with all their shards) and fails naming
-  each one that did not succeed. Each has a 30-minute timeout. In December 2026 the services
-  tests went from two shards to three and the Python-asset tests from one job to two: two
-  services shards took 15 to 16 minutes and the one Python-asset job 13 to 18, against budgets of
-  15 (#1005).
+- **The integration jobs** (the full tier, or the label `ci:integration`) run side by side, so
+  each failure is named by its own job and none waits for another, and each is one job, without
+  shards: `integration (services)` runs the integration tests that install nothing and start no
+  task container (`-m "integration and not docker"`, writing a junit report),
+  `integration (docker)` the "Docker isolation tests" (`-m docker` with `LAKANA_TEST_DOCKER=1`,
+  see "Docker isolation tests (M7b)"), and `integration (python assets)` builds the wheel index
+  (only it and the Docker job need one) and runs the Python-asset tests, both files. The required
+  check `integration` (not required on a pull request any more) waits for the three jobs and fails
+  naming each one that did not succeed. Each has a 90-minute timeout and a 60-minute budget. They
+  were three, one and two jobs of 15 minutes (#1005) while every pull request ran them; the full
+  tier has time, and each job costs minutes of set-up, so there are fewer.
 - **`compose-smoke`** starts the real console scripts in containers, so it runs for any change under
   `packages/*/src/` as well as for the bundle, packaging and script files in the filter of its
   "Did the bundle change?" step, and for the files and the REST stand-in of the `ingest-files`
@@ -377,8 +376,8 @@ every missing output of it means "run everything".
   script must check. Its last step, `scripts/offline_install_test.sh`, runs the built image under
   `docker run --network none` with `LAKANA_WORKER__EXTENSION_SOURCE=none` and checks that local mode
   starts and answers `lakana sql` (#493, the proof for the offline install how-to); the script is in
-  the filter too. A `unit` shard has a 25-minute timeout, `test` 15 minutes.
-- **Coverage** is measured on 3.14 only, by the three 3.14 shards, and combined in exactly one
+  the filter too. A 3.14 `unit` shard has a 25-minute timeout, `test` 15 minutes.
+- **Coverage** is measured on 3.14 only, by the six 3.14 shards, and combined in exactly one
   job, `test (3.14)` (see "Coverage" below). That job uploads the combined report,
   `coverage.json`, as the artifact `coverage-report` (kept 7 days), also when the gate fails,
   and the log names the files and lines it failed on.
@@ -403,20 +402,20 @@ every missing output of it means "run everything".
   because one job ran over its 10 minutes, and the proofs split off `ui (gates)` when the two
   together took up to 10.3 minutes).
 - **`test (macos)`** (job `test-macos`) is the macOS check: Lakana's local mode supports macOS
-  (Python 3.13 and later), and the five shards it collects, `unit (macos, 1/5)` to `(macos, 5/5)`
-  (job `unit-macos`), run what a macOS user runs, on GitHub's `macos-latest`
+  (Python 3.13 and later), and the one job it collects, `unit (macos)`
+  (job `unit-macos`), runs what a macOS user runs, on GitHub's `macos-latest`
   (Apple Silicon, 3 cores, 7 GB) with Python 3.14. They run the `packages/` unit suite (not
   `scripts/`, which is Linux tooling whose tests need GNU tools) with
   `pytest packages -m "not integration" -n 2`, without coverage (the coverage gate stays on the Linux 3.14 job), and
-  the fifth shard runs `scripts/run_docs_examples.sh getting-started`, which ends with `lakana server reset --local`.
+  the same job runs `scripts/run_docs_examples.sh getting-started`, which ends with `lakana server reset --local`.
   Docker-based tests (`integration`, `five-minute`, `compose-smoke`) do not run: macOS runners
   have no Docker. `scripts/pytest_memory_limit.py` needs `/proc`, so on macOS it does nothing and
   the limit's 6 GB default (below the runner's 7 GB) is not enforced; two workers fit. The example
   runner needs GNU `timeout` and `setsid` and bash 4, so the job installs Homebrew's `bash` and
-  `coreutils` and puts a small Python `setsid` in front of the path. The shards always run on
-  GitHub's runner, never the `CI_RUNNER` switch (see "CI runners"); a pull request runs them only if
-  it changes `packages/`, the root `pyproject.toml`, `uv.lock`, `docs/examples/` or the files the job runs, and it skips a
-  draft and a documentation-only change like the other heavy jobs. A failure fails the run (the
+  `coreutils` and puts a small Python `setsid` in front of the path. The job always runs on
+  GitHub's runner, never the `CI_RUNNER` switch (see "CI runners"). It is part of the full tier
+  only (the night and the manual run before a release; no pull request starts it), and a
+  documentation-only change skips it. A failure fails the run (the
   first runs' 50 failures were fixed in #153). It is **not a required check yet**; the maintainer
   makes it one after a week of green runs (#148). A failure that only macOS shows is fixed or
   filed as an issue. A test that cannot hold on macOS (it reads `/proc`, or needs a file name
@@ -492,6 +491,63 @@ every missing output of it means "run everything".
 - **`release.yml`** is described in `docs/agent/release.md`; it also attaches the SBOM to each
   GitHub release, and publishes the documentation site on GitHub Pages (`pages` and
   `pages-deploy`; see "The documentation site on GitHub Pages" there).
+
+## CI tiers
+
+A pull request cost about 250 job-minutes (the last seven: unit 3.14 about 50, unit 3.11 44,
+unit macOS 37, integration services 28, Python assets 19, Docker 4, `compose-smoke` 7,
+`five-minute` 2, `docs-examples` 30, `ui` 24). Most of it tested what a pull request rarely
+breaks: another Python version, another OS, the services, the examples. So (22 December 2026):
+
+1. **The lean tier**, on every pull request and (when nothing proves the commit tested) every push
+   to `main`: `changes`, `lint`, the six 3.14 `unit` shards and `test (3.14)` (the coverage gate
+   and the slow-test ratchet), `docs`, the `ui (*)` jobs (they skip themselves when `ui/` is
+   untouched), `quarantined tests`, `release gate` and `time budgets`, and the other workflows'
+   checks. The required checks are `lint`, `test (3.14)`, `ui`, `docs`, `release gate`, `conventional`,
+   `static` and `secrets`.
+2. **The full tier**: `unit (3.11)`, `unit (macos)` with `test (3.11)` and `test (macos)`,
+   `integration (services)`, `(python assets)` and `(docker)` with `integration`,
+   `docs-examples (examples)` with `docs-examples`, `compose-smoke` and `five-minute`. It runs
+   - **every night at 02:30 UTC, only if `main` changed**: the `tier` step of `changes` compares
+     `main`'s head with the head of the last successful scheduled run of `ci.yml`; if they are
+     the same, every job skips (the run says so and costs about a minute), and any doubt runs the
+     full tier. The lean tier is not repeated: every commit on `main` came through a pull
+     request that ran it. A red night opens an issue, one per workflow, through
+     `scheduled-failure.yml` (it lists the workflow `CI`; its issue carries the label
+     `type:security` like the others). Close the issue when a night passes.
+   - **by hand** (Actions, CI, Run workflow, a branch): the same jobs on that branch. This is the
+     run before a release.
+   - **in part for a pull request with the label `ci:integration`**: the integration jobs and
+     `docs-examples`, and again on every push to the labelled pull request. Add the label when
+     a change touches what they test (the server's storage, the worker's Docker isolation, a
+     Python asset, an example). The label is created once with
+     `gh label create ci:integration --description "Run the integration jobs and the docs examples on this PR" --color 0E8A16`.
+     The trigger `labeled` fires for any label, and a new run replaces the one in progress, so
+     put labels on a pull request when you create it.
+3. **No shards in the full tier.** Its jobs are one job each (3.11, macOS, the three integration
+   jobs, the examples): wall time matters little there, set-up per job does. A job has a
+   timeout of 90 minutes and a budget of 60 (`scripts/time-budgets.toml`); each takes about
+   30 to 40 minutes, as the sum of its former shards says (the unit suite on 3.11 about 35
+   minutes of tests, the examples 29 minutes in `scripts/docs-example-durations.json`). A job
+   that nears 50 minutes gets two shards again. `scripts/pytest_selection.py` stays: the 3.14
+   shards of the lean tier use it, and the job names are not the matrix's (`unit (3.11)`).
+
+**The release gate.** `release gate` is a required check. On every pull request but the release
+PR (the head branch `release-please--*`, which `release.yml` opens) it passes at once. On the
+release PR it passes only when a successful `workflow_dispatch` run of `ci.yml` exists for the PR's
+head commit; otherwise it fails and says how to start one. That run is started by hand, once per
+head commit (a push to the release branch makes a new head, which needs a new run). When the run
+succeeds, its last job `release gate (rerun)` finds the open pull request of the branch and
+re-runs the `release gate` job of the pull request's latest run through the API
+(`actions: write`), so the check turns green without a new push. If the pull request's run is
+still going, it waits up to five minutes, then says to re-run the job by hand. The gate reads
+the branch name in its own job, not from `changes`, so a failed `changes` job cannot open it. See
+`docs/agent/release.md`, "The full run before a release".
+
+**Pull requests that need the full tier** (a change to `Dockerfile*`, the packaging, the
+worker's isolation or the compose files) carry the label `ci:integration`; `compose-smoke`,
+`five-minute` and the 3.11 and macOS runs wait for the night, and `main` is fixed the next day
+if one fails. A red night is the next thing to fix.
 
 ## The documentation site
 
@@ -671,8 +727,8 @@ lakana sql "SELECT * FROM gold.station_ranking ORDER BY warmth_rank"
 - **The checker compares.** `scripts/docs_blocks.py --captured DIR` (or the same variable)
   compares each tied block with its file after both are masked (below); a mismatch names the
   page and line and prints a diff of the masked texts. Without a capture it checks only that the
-  region exists in `run.sh` and says that the comparison was skipped. CI's `docs-examples (N/4)`
-  shards run the examples with the variable set and upload their captures as `docs-captures-N`,
+  region exists in `run.sh` and says that the comparison was skipped. CI's `docs-examples (examples)`
+  job runs the examples with the variable set and uploads their captures as `docs-captures-examples`,
   even when a step failed; the `docs-examples` job merges them, compares, and uploads the merged
   captures as the artifact `docs-captures`, also when the comparison failed.
 - **`--fix` refreshes.** `uv run python scripts/docs_blocks.py --fix --captured DIR` rewrites only
@@ -855,7 +911,7 @@ output, not part of the instance's log. It is best effort: at most 30 s, one lin
 command that fails, and the example's exit status is unchanged. In CI the `docs` job runs the
 block check (without `--fix`), the generated-reference check, the
 strict build and the built-site check, and uploads `site-build` as the `docs-site` artifact
-(kept 7 days); each `docs-examples (N/4)` shard builds the `lakana` wheel of the commit (`uv build --package lakana
+(kept 7 days); the `docs-examples (examples)` job builds the `lakana` wheel of the commit (`uv build --package lakana
 --wheel --out-dir DIR`) and runs the runner with `LAKANA_TEST_WHEELHOUSE=DIR`. The example
 `train-and-predict` runs Python assets that train and load a scikit-learn model, and ends with a job on
 `* * * * *` that must fire on the real clock: its `run.sh` polls `lakana runs list` for up to 150 s for a
@@ -868,17 +924,16 @@ memory scope. The runner's private `HOME` hides uv's cache and the Pythons uv do
 example sets `UV_PYTHON` to the interpreter that runs it, and the worker builds with its own cache.
 `docs-examples` is a required check; `docs` is not.
 
-**Shards (#363).** The examples run in four jobs side by side, `docs-examples (1/4)` to
-`(4/4)`, because one after another they took 12.5 to 12.8 minutes against a 15-minute budget
-(three shards at first; four since three ran up to 9.6 of their 10 minutes each).
-`LAKANA_DOCS_SHARD=I/N`, with no example named, makes the runner ask
-`python3 -m scripts.docs_example_shards select I/N` which examples are shard I: the longest first,
-each to the shard with the least time so far, by the seconds in
+**Shards (#363).** The examples used to run in four jobs side by side. They are one job now,
+`docs-examples (examples)` (the full tier has time, and each job costs set-up; they take about
+half an hour in all). The sharding stays in the runner: `LAKANA_DOCS_SHARD=I/N`, with no example
+named, makes it ask `python3 -m scripts.docs_example_shards select I/N` which examples are shard
+I: the longest first, each to the shard with the least time so far, by the seconds in
 `scripts/docs-example-durations.json` (an example without an entry counts 30 s). Every shard
 computes the same split from the same directory, so each example runs exactly once; a shard and
-example names together are refused. The required check `docs-examples` waits for the four,
-fails for any shard that did not succeed (that shard's log names the example), and compares the
-pages with the merged captures, which needs all of them. `scripts/tests/test_docs_example_shards.py`
+example names together are refused. Unset, the runner runs every example. The check
+`docs-examples` waits for the job, fails if it did not succeed (its log names the example), and
+compares the pages with the captures. `scripts/tests/test_docs_example_shards.py`
 fails for a new example without a recorded time, and for an entry whose example is gone. Record
 the time the runner printed for it (each shard's log ends with a table `| example | N s |`), or
 refresh the whole file from a run's logs when the shards drift apart:
@@ -925,7 +980,7 @@ maintainer who wants to run CI on a runner of their own.
 - **What moves:** every job of `ci.yml`, `security.yml`, `conventional.yml`, `mutation.yml` and
   `security-deep.yml`, and the `release-please` job of `release.yml`, which only opens and merges
   the release pull request.
-- **What never moves:** the macOS shards `unit (macos, N/5)` (macOS runs only on GitHub's own runners) and every job
+- **What never moves:** the macOS job `unit (macos)` (macOS runs only on GitHub's own runners) and every job
   that builds or publishes a release. What users install is
   built on GitHub's runners, not on someone's machine.
 - **A pull request from a fork always uses GitHub's runner.** The `runs-on` expression honours
@@ -1740,8 +1795,9 @@ CI's time is the main cost of each change, so it has budgets, enforced like cove
 the test, the budget, and the next step.
 
 - **Minutes per job.** `[jobs]` maps check names (`fnmatch` patterns, the first match wins) to
-  minutes: a `unit` shard at most 15, each integration job at most 15, the collecting jobs and
-  the small ones less. The job `time budgets` runs last (`!cancelled()`, so also after a failure),
+  minutes: a 3.14 `unit` shard at most 15, each of the lean tier's other jobs 5 to 15, and the
+  one-job runs of the full tier (`unit (3.11)`, `unit (macos)`, `integration (*)`,
+  `docs-examples (*)`, `compose-smoke`, `five-minute`) 60, the collecting jobs and the small ones less. The job `time budgets` runs last (`!cancelled()`, so also after a failure),
   reads the jobs of its own run attempt from the API (`actions: read`, nothing else) and fails for
   a job that took longer than its budget, or that has none. `scripts/tests/test_workflows.py`
   finds a job without a budget before CI does. It is not a required check: a red `time budgets`
