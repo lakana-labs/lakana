@@ -700,6 +700,20 @@ def test_every_listed_reader_exists(name: str) -> None:
     assert all((ROOT / path).exists() for path in listed), listed
 
 
+HAND_LISTED = {
+    "scripts/tests/test_no_legacy_name.py": "scans every tracked file, ui/ included",
+    "scripts/tests/test_docs_site.py": "greps every tracked file for a page's old path",
+}
+"""Readers of ``ui/`` that name no file under it, so the scan cannot find them."""
+
+
+def test_the_readers_the_scan_cannot_find_stay_on_the_list() -> None:
+    """Dropping one of them from ``ui_readers`` fails here, as the scan fails for the others."""
+    missing = set(HAND_LISTED) - set(_step_list("ui_readers"))
+    assert missing == set()
+    assert not set(HAND_LISTED) & set(_interface_readers())
+
+
 def test_the_ui_only_check_runs_every_python_test_that_reads_ui() -> None:
     """A Python test that reads a file under ``ui/`` runs for a UI-only change too.
 
