@@ -1,4 +1,4 @@
-"""Tests for the docs-only check and for the workflows that depend on it."""
+"""Tests for the docs-only and UI-only checks and for the workflows that depend on them."""
 
 import io
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.docs_only import MAX_FILES, is_docs_only, main
+from scripts.docs_only import MAX_FILES, is_docs_only, is_ui_only, main
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -121,6 +121,76 @@ def test_main_prints_the_verdict_for_the_paths_on_stdin(
     monkeypatch.setattr("sys.stdin", io.StringIO("docs/scope.md\nuv.lock\n"))
     assert main() == 0
     assert capsys.readouterr().out == "false\n"
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        pytest.param(["ui/src/App.tsx"], id="one interface file"),
+        pytest.param(["ui/src/api/grants.ts", "ui/package.json", "ui/package-lock.json"], id="api"),
+        pytest.param(["ui/src/App.tsx", "docs/site/how-to/sign-in.md"], id="with its page"),
+        pytest.param(["ui/e2e/smoke.spec.ts", "README.md", "mkdocs.yml"], id="with docs"),
+    ],
+)
+def test_interface_changes_are_ui_only(paths: list[str]) -> None:
+    """Files under ``ui/``, with or without documentation, count."""
+    assert is_ui_only(paths) is True
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        pytest.param(["ui/src/App.tsx", "packages/lakana-server/src/lakana_server/ui.py"], id="py"),
+        pytest.param(["ui/src/App.tsx", ".github/workflows/ci.yml"], id="ci.yml"),
+        pytest.param(["ui/src/App.tsx", "scripts/docs_only.py"], id="scripts"),
+        pytest.param(["ui/src/App.tsx", "uv.lock"], id="uv.lock"),
+        pytest.param(["ui/src/App.tsx", "Dockerfile"], id="Dockerfile"),
+        pytest.param(["ui/src/App.tsx", "tools/jscpd/package.json"], id="a tool"),
+        pytest.param(["ui/src/App.tsx", "docs/examples/getting-started/run.sh"], id="an example"),
+        pytest.param(["ui/src/App.tsx", "unknown"], id="an unknown path"),
+        pytest.param(["docs/site/index.md"], id="documentation only"),
+        pytest.param(["ui"], id="ui itself"),
+        pytest.param(["uix/a.ts"], id="a look-alike"),
+        pytest.param(["ui/../uv.lock"], id="dot-dot"),
+        pytest.param(["./ui/src/App.tsx"], id="dot"),
+        pytest.param(["/ui/src/App.tsx"], id="absolute"),
+        pytest.param(["ui\\src\\App.tsx"], id="backslash"),
+        pytest.param(["ui/src/App.tsx", ""], id="an empty line"),
+        pytest.param([], id="no files"),
+    ],
+)
+def test_anything_else_is_not_ui_only(paths: list[str]) -> None:
+    """One path outside ``ui/`` and documentation, or any doubt, runs the unit tests."""
+    assert is_ui_only(paths) is False
+
+
+def test_a_listing_at_the_api_limit_is_not_ui_only() -> None:
+    """A listing that may have been cut short could hide a Python file."""
+    assert is_ui_only(["ui/a.ts"] * (MAX_FILES - 1)) is True
+    assert is_ui_only(["ui/a.ts"] * MAX_FILES) is False
+
+
+def test_main_prints_the_ui_verdict_in_a_form_an_old_copy_never_prints(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--ui-only`` answers ``ui_only=...``; the docs verdict stays ``true``/``false``."""
+    monkeypatch.setattr("sys.stdin", io.StringIO("ui/src/App.tsx\n"))
+    assert main(["--ui-only"]) == 0
+    assert capsys.readouterr().out == "ui_only=true\n"
+    monkeypatch.setattr("sys.stdin", io.StringIO("ui/src/App.tsx\nuv.lock\n"))
+    assert main(["--ui-only"]) == 0
+    assert capsys.readouterr().out == "ui_only=false\n"
+    monkeypatch.setattr("sys.stdin", io.StringIO("ui/src/App.tsx\n"))
+    assert main([]) == 0
+    assert capsys.readouterr().out == "false\n"
+
+
+def test_an_unknown_option_prints_no_verdict(capsys: pytest.CaptureFixture[str]) -> None:
+    """A misspelt option is an error with nothing on standard output, which reads as a no."""
+    with pytest.raises(SystemExit) as stopped:
+        main(["--ui"])
+    assert stopped.value.code == 2
+    assert capsys.readouterr().out == ""
 
 
 def _jobs(workflow: str) -> dict:
