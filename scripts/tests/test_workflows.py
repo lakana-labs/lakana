@@ -1888,15 +1888,15 @@ def _test_job_steps(outputs: dict[str, str], python: str = "3.14") -> set[str]:
 @pytest.mark.parametrize(
     ("outputs", "expected"),
     [
-        pytest.param(UI_ONLY, SETUP | {"Tests that read the interface"}, id="UI-only"),
+        pytest.param(UI_ONLY, SETUP | {"Tests that read the change"}, id="UI-only"),
         pytest.param(
             {**UI_ONLY, "docs_tests": "true"},
-            SETUP | {"Tests that read the interface", "Documentation tests"},
+            SETUP | {"Tests that read the change"},
             id="UI and documentation",
         ),
         pytest.param(
             {**UI_ONLY, "ui_only": "false", "docs_only": "true", "docs_tests": "true"},
-            SETUP | {"Documentation tests"},
+            SETUP | {"Tests that read the change"},
             id="documentation only",
         ),
         pytest.param(
@@ -1910,7 +1910,7 @@ def _test_job_steps(outputs: dict[str, str], python: str = "3.14") -> set[str]:
 def test_the_required_test_check_runs_what_the_change_needs(
     outputs: dict[str, str], expected: set[str]
 ) -> None:
-    """A UI-only change runs the tests that read ``ui/``: no shard check, no coverage gate."""
+    """A docs-only or UI-only change runs the tests that read it: no shard check, no coverage."""
     assert _test_job_steps(outputs) == expected
 
 
@@ -1918,16 +1918,6 @@ def test_the_full_run_s_3_11_check_is_unchanged() -> None:
     """``test (3.11)`` only checks its shard: no set-up, no coverage, no interface tests."""
     full = {**UI_ONLY, "ui_only": "false", "full": "true", "nightly": "true"}
     assert _test_job_steps(full, python="3.11") == {"Unit test shards"}
-
-
-def test_the_ui_only_step_says_why_the_unit_tests_did_not_run() -> None:
-    """The log of ``test (3.14)`` says what it skipped and why, before it runs anything."""
-    run = _test_steps()["Tests that read the interface"]["run"]
-    first = run.splitlines()[0]
-    assert first.startswith('echo "::notice::Only ui/')
-    assert "Python unit tests" in first
-    assert "coverage gate" in first
-    assert "--cov" not in run
 
 
 WITH_PERMISSIONS = ("changes", "budgets", "release-gate")

@@ -388,25 +388,34 @@ Two things keep this from weakening the required checks:
   head commit compare the same commits, so they get the same verdict.
 - `test (3.14)` is a required check, and a skipped matrix job would never report under that
   name. The `test` job therefore always runs and switches its steps: the documentation tests for
-  a docs-only change, otherwise the check of the `unit` shards (its matrix is the tier's version:
+  a docs-only change (`scripts/tests` and the package tests that read documentation, the list
+  `docs_readers` of its step "Tests that read the change"), otherwise the check of the `unit` shards (its matrix is the tier's version:
   3.14, or 3.11 in the full run; see "CI tiers").
 
-A test that reads a documentation file belongs in `scripts/tests`. Placed anywhere else, it
-does not run for a docs-only pull request and would fail on `main` after the merge.
-`scripts/tests/test_docs_only.py` pins the rule and the workflow conditions.
+A test that reads a documentation file belongs in `scripts/tests`. A package test that reads a
+page (a how-to quoted by its test, `packages/lakana/README.md`) must be on `docs_readers`:
+`scripts/tests/test_docs_only.py` finds every package test that names a tracked documentation
+file and fails for one that is neither listed nor explained in its `DOCS_NOT_READERS`. The list
+was checked on 22 December 2026 by running the package suite under a file-access audit hook,
+which found the same 13 files. `scripts/tests/test_docs_only.py` also pins the rule and the
+workflow conditions.
 
 **UI-only pull requests.** The same script answers, with `--ui-only`, whether every changed path
 is under `ui/` or documentation, with at least one under `ui/` (maintainer decision, 22 December
 2026). Then the `unit` shards and `quarantined tests` skip; `test (3.14)` still reports and runs,
-without coverage, the Python tests that read files under `ui/` (the list in its step "Tests that
-read the interface"), and the documentation tests when documentation changed too. `ui (gates)`
-runs `test_ui_real_build.py` against the real build, and `lint` runs as before (it measures the
-duplication in `ui/src`). A test that reads a file under `ui/` must be on that list:
-`scripts/tests/test_docs_only.py` finds every Python file that names a tracked file under `ui/`
-and fails for one that is neither listed nor explained in its `NOT_READERS`. A test that scans
-every tracked file (`test_no_legacy_name.py`) names no file, so it is on the list by hand. After
-the merge, `main` counts a UI-only pull request as tested (`test (3.14)` and `ui` succeeded), so
-a Python test that reads `ui/` and is missing from the list fails only in the night's run.
+without coverage, the Python tests that read files under `ui/` (the list `ui_readers` of its step
+"Tests that read the change"), and the documentation tests too when documentation changed; a
+file on both lists runs once. A UI-only run takes about 30 s of tests, one with documentation
+about 4 minutes (most of it `scripts/tests`). `ui (gates)` runs `test_ui_real_build.py` against
+the real build, and `lint` runs as before (it measures the duplication in `ui/src`). A test that
+reads a file under `ui/` must be on that list: `scripts/tests/test_docs_only.py` finds every
+Python file that names a tracked file under `ui/` (a bare file name counts only in a module that
+names `ui` or a path under it) and fails for one that is neither listed nor explained in its
+`UI_NOT_READERS`. That test is on the list itself, so a UI change that trips it fails in its own
+run. A test that scans every tracked file (`test_no_legacy_name.py`) names no file, so it is on
+the list by hand. After the merge, `main` counts a UI-only pull request as tested (`test (3.14)`
+and `ui` succeeded), so a Python test that reads `ui/` and is missing from the list fails only in
+the night's run.
 
 ## What CI runs, and when
 
@@ -422,8 +431,8 @@ every missing output of it means "the lean tier".
 |---|---|
 | Pull request (draft or not, Dependabot's too) | the lean tier: `lint`, `ui`, `docs`, the 3.14 `unit` shards (six) and `test (3.14)` (the coverage gate and the ratchets), `quarantined tests`, `release gate`, `time budgets` |
 | Pull request with the label `ci:integration` | the lean tier plus `integration / ...` (`integration (services)`, `(python assets)`, `(docker)` and `docs-examples`) on a push or a reopening; adding the label, at opening too, starts only the latter, as `integration-label / ...` |
-| Documentation-only pull request | see the section above: `test (3.14)` (the documentation tests), `docs`, `release gate`, `time budgets` |
-| UI-only pull request (`ui/`, and documentation, only) | the lean tier without the `unit` shards and `quarantined tests`: `test (3.14)` runs only the Python tests that read files under `ui/`, without the Python coverage gate, and the documentation tests when documentation changed too (see the section above) |
+| Documentation-only pull request into `main` | see the section above: `test (3.14)` (the documentation tests), `docs`, `release gate`, `time budgets` |
+| UI-only pull request into `main` (`ui/`, and documentation, only) | the lean tier without the `unit` shards and `quarantined tests`: `test (3.14)` runs only the Python tests that read files under `ui/`, without the Python coverage gate, and the documentation tests when documentation changed too (see the section above) |
 | Release pull request (branch `release-please--*`) | the lean tier; `release gate` fails until a full run succeeded on its head commit (below) |
 | Push to `main`: the squash merge of an up-to-date pull request whose last run was green | `lint`, `docs`, `time budgets` (the rest was just tested on the same tree) |
 | Push to `main`: anything else (a direct push, a re-run that failed, any doubt) | the lean tier |

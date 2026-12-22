@@ -1,6 +1,7 @@
 """Tests for the docs-only and UI-only checks and for the workflows that depend on them."""
 
 import ast
+import functools
 import io
 import os
 import re
@@ -10,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.docs_only import MAX_FILES, is_docs_only, is_ui_only, main
+from scripts.docs_only import MAX_FILES, _is_documentation, is_docs_only, is_ui_only, main
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -360,21 +361,32 @@ def test_only_a_pull_request_into_the_default_branch_gets_a_reduced_run(
     assert set(outputs) == set(reduced)
 
 
-NOT_READERS = {
-    "packages/lakana-server/src/lakana_server/ui.py": "index.html of the built ui_dist",
+UI_NOT_READERS = {
     "packages/lakana-server/tests/conftest.py": "index.html of a built dist",
     "packages/lakana-server/tests/test_browser_guard.py": "index.html of a built dist",
     "packages/lakana-server/tests/test_ui_real_build.py": "the real build: `ui (gates)` runs it",
     "packages/lakana-server/tests/test_ui_serving.py": "index.html of a built dist",
-    "scripts/check_built_site.py": "index.html of the documentation site",
-    "scripts/tests/test_check_built_site.py": "index.html of the documentation site",
-    "scripts/check_licenses.py": "lock files in general; its tests use a temporary tree",
-    "scripts/tests/test_check_licenses.py": "a temporary tree",
+    "scripts/tests/test_check_licenses.py": (
+        "one test runs main() on the repository, which opens ui/package-lock.json, and checks only"
+        " the command it runs; a lock npm cannot read fails `ui (gates)`, and `static` runs the"
+        " real check"
+    ),
     "scripts/check_ui_parity.py": "read through scripts/tests/test_ui_parity.py",
     "scripts/tests/test_select_tests.py": "changed paths as data",
-    "scripts/tests/test_docs_only.py": "changed paths as data",
 }
 """Python files that name a file under ``ui/`` without a test of them reading it, and why."""
+
+DOCS_NOT_READERS = {
+    "packages/lakana-core/tests/test_projects_credential_scan.py": "a README.md of a test project",
+    "packages/lakana-core/tests/test_projects_credential_sweep.py": "a README.md of a test project",
+    "packages/lakana-core/tests/test_projects_discovery.py": "a README.md of a test project",
+    "packages/lakana-worker/tests/test_deploy.py": "a README.md of a test project",
+    "packages/lakana/tests/cli/test_project_init.py": "the README.md lakana init writes",
+}
+"""Package tests that name a documentation file without reading it, and why."""
+
+_UI_ROOT = re.compile(r"""["']ui(?:/[^"'\s]*)?["']""")
+"""A string naming ``ui`` or a path under it: only a module with one joins bare names to it."""
 
 
 def _named_paths(source: str) -> set[str]:
@@ -415,56 +427,194 @@ def _named_paths(source: str) -> set[str]:
     return names
 
 
-def _interface_readers() -> dict[str, set[str]]:
-    """Find the tracked Python files that name a tracked file or folder under ``ui/``.
+@functools.cache
+def _module(path: str) -> tuple[str, frozenset[str]]:
+    """Read a tracked Python file once for both scans.
 
-    A name counts relative to the repository, to ``ui/`` and to ``ui/src/``; a folder counts
-    when the name has a ``/`` and is deeper than ``ui/src`` (``ui`` and ``ui/src`` alone are the
-    roots that tests join file names to).
+    Parameters
+    ----------
+    path
+        Its repository-relative path.
+
+    Returns
+    -------
+    tuple of (str, frozenset of str)
+        Its source and the paths it names (`_named_paths`).
+    """
+    source = (ROOT / path).read_text(encoding="utf-8")
+    return source, frozenset(_named_paths(source))
+
+
+def _tracked(*patterns: str) -> list[str]:
+    """List the files git tracks.
+
+    Parameters
+    ----------
+    *patterns
+        Pathspecs; none for every file.
+
+    Returns
+    -------
+    list of str
+        Repository-relative paths.
+    """
+    out = subprocess.run(
+        ["git", "ls-files", "-z", *patterns], cwd=ROOT, check=True, capture_output=True
+    ).stdout
+    return [p for p in out.decode().split("\0") if p]
+
+
+def _readers(
+    targets: set[str],
+    modules: list[str],
+    bases: tuple[str, ...],
+    *,
+    roots: frozenset[str],
+    bare_names: re.Pattern[str] | None = None,
+) -> dict[str, set[str]]:
+    """Find the modules that name one of `targets`.
+
+    Parameters
+    ----------
+    targets
+        The tracked files that count.
+    modules
+        The Python files to search.
+    bases
+        What a name may be relative to; ``{package}`` stands for the module's package
+        (``packages/NAME/``).
+    roots
+        Folders a name may stand for without counting as a read of all they hold: the roots
+        tests join file names to.
+    bare_names
+        If given, a name without ``/`` counts only in a module whose source matches it.
 
     Returns
     -------
     dict of str to set of str
-        Each such Python file and the paths under ``ui/`` it names.
+        Each such module and the files or folders it names. A folder counts when the name has
+        a ``/``.
     """
-
-    def tracked(*patterns: str) -> list[str]:
-        out = subprocess.run(
-            ["git", "ls-files", "-z", *patterns], cwd=ROOT, check=True, capture_output=True
-        ).stdout
-        return [p for p in out.decode().split("\0") if p]
-
-    files = set(tracked("ui"))
-    folders = {"/".join(f.split("/")[:i]) for f in files for i in range(3, f.count("/") + 1)}
+    folders = {"/".join(f.split("/")[:i]) for f in targets for i in range(1, f.count("/") + 1)}
+    folders -= roots
     readers: dict[str, set[str]] = {}
-    for module in tracked("*.py"):
+    for module in modules:
+        source, names = _module(module)
+        package = "/".join(module.split("/")[:2]) + "/"
+        bare = bare_names is None or bare_names.search(source) is not None
         found = set()
-        for name in _named_paths((ROOT / module).read_text(encoding="utf-8")):
-            for candidate in (name, f"ui/{name}", f"ui/src/{name}"):
-                if candidate in files or ("/" in name and candidate in folders):
+        for name in names:
+            if "/" not in name and not bare:
+                continue
+            for base in bases:
+                candidate = base.replace("{package}", package) + name
+                if candidate in targets or ("/" in name and candidate in folders):
                     found.add(candidate)
         if found:
             readers[module] = found
     return readers
 
 
+def _interface_readers() -> dict[str, set[str]]:
+    """Find the tracked Python files that name a tracked file or folder under ``ui/``.
+
+    Returns
+    -------
+    dict of str to set of str
+        Each such Python file and the paths under ``ui/`` it names.
+    """
+    return _readers(
+        set(_tracked("ui")),
+        _tracked("*.py"),
+        ("", "ui/", "ui/src/"),
+        roots=frozenset({"ui", "ui/src"}),
+        bare_names=_UI_ROOT,
+    )
+
+
+def _documentation_readers() -> dict[str, set[str]]:
+    """Find the package tests that name a tracked documentation file or folder.
+
+    Returns
+    -------
+    dict of str to set of str
+        Each test module (or helper under a ``tests`` folder) and what it names.
+    """
+    return _readers(
+        {path for path in _tracked() if _is_documentation(path)},
+        [m for m in _tracked("packages/*.py") if "/tests/" in m],
+        ("", "docs/", "docs/site/", "{package}"),
+        roots=frozenset(
+            {"docs", "packages"} | {f"packages/{p.name}" for p in (ROOT / "packages").iterdir()}
+        ),
+    )
+
+
+def _step_list(name: str) -> list[str]:
+    """Read a bash array of the step ``Tests that read the change``.
+
+    Parameters
+    ----------
+    name
+        ``docs_readers`` or ``ui_readers``.
+
+    Returns
+    -------
+    list of str
+        Its entries.
+    """
+    found = re.search(rf"\b{name}=\(\n(.*?)\n\s*\)", _reduced_step()["run"], re.DOTALL)
+    assert found, name
+    return found.group(1).split()
+
+
+def _reduced_step() -> dict:
+    """Find the step of ``test`` that runs for a docs-only or UI-only change.
+
+    Returns
+    -------
+    dict
+        The step.
+    """
+    return next(
+        s for s in _jobs("ci.yml")["test"]["steps"] if s.get("name") == "Tests that read the change"
+    )
+
+
+@pytest.mark.parametrize("name", ["docs_readers", "ui_readers"])
+def test_every_listed_reader_exists(name: str) -> None:
+    """A renamed or deleted test must leave its list too."""
+    listed = _step_list(name)
+    assert listed == sorted(set(listed), key=listed.index)
+    assert all((ROOT / path).exists() for path in listed), listed
+
+
 def test_the_ui_only_check_runs_every_python_test_that_reads_ui() -> None:
     """A Python test that reads a file under ``ui/`` runs for a UI-only change too.
 
     A new such test comes with a Python change, which runs the whole suite, this test included:
-    it fails until the test is added to the list of ``test (3.14)`` or to `NOT_READERS`.
+    it fails until the test is added to ``ui_readers`` or to `UI_NOT_READERS`. This test is on
+    the list itself, so a UI-only change that makes it fail (a new file under ``ui/`` that some
+    module happens to name) fails in its own run.
     """
-    run = next(
-        s["run"]
-        for s in _jobs("ci.yml")["test"]["steps"]
-        if s.get("name") == "Tests that read the interface"
-    )
-    listed = set(re.findall(r"\b(?:packages|scripts)/\S+\.py\b", run))
-    assert all((ROOT / path).is_file() for path in listed), listed
+    listed = set(_step_list("ui_readers"))
     readers = _interface_readers()
-    missing = {f: sorted(p) for f, p in readers.items() if f not in listed and f not in NOT_READERS}
+    missing = {f: sorted(p) for f, p in readers.items() if f not in listed | set(UI_NOT_READERS)}
     assert missing == {}
-    assert set(NOT_READERS) <= set(readers), set(NOT_READERS) - set(readers)
+    assert set(UI_NOT_READERS) <= set(readers), set(UI_NOT_READERS) - set(readers)
+
+
+def test_the_documentation_tests_run_every_package_test_that_reads_documentation() -> None:
+    """A package test that reads a documentation file runs for a docs-only change too.
+
+    ``scripts/tests`` runs whole; a test under ``packages/`` that reads a page must be on
+    ``docs_readers`` or in `DOCS_NOT_READERS`.
+    """
+    listed = set(_step_list("docs_readers"))
+    readers = _documentation_readers()
+    missing = {f: sorted(p) for f, p in readers.items() if f not in listed | set(DOCS_NOT_READERS)}
+    assert missing == {}
+    assert set(DOCS_NOT_READERS) <= set(readers), set(DOCS_NOT_READERS) - set(readers)
 
 
 def test_the_reader_scan_finds_the_ways_tests_name_a_file() -> None:
@@ -477,6 +627,89 @@ def test_the_reader_scan_finds_the_ways_tests_name_a_file() -> None:
     )
     assert {"ui/src/api", "package.json", "ui/src/i18n/en.json"} <= _named_paths(source)
     assert "not a path" not in _named_paths(source)
+
+
+FAKE_UV = """#!/bin/sh
+# Stands in for `uv run pytest ...`: it writes its arguments, one per line.
+printf '%s\\n' "$@" > "$FAKE_UV_ARGS"
+"""
+
+
+def _reduced_run(tmp_path: Path, *, docs_tests: str, ui_only: str) -> tuple[list[str], str]:
+    """Run the step ``Tests that read the change`` with a stand-in for ``uv``.
+
+    Parameters
+    ----------
+    tmp_path
+        Scratch directory.
+    docs_tests
+        The ``docs_tests`` output of ``changes``.
+    ui_only
+        The ``ui_only`` output of ``changes``.
+
+    Returns
+    -------
+    tuple of (list of str, str)
+        The paths given to pytest, and what the step printed.
+    """
+    step = _reduced_step()
+    assert step["env"] == {
+        "DOCS_TESTS": "${{ needs.changes.outputs.docs_tests }}",
+        "UI_ONLY": "${{ needs.changes.outputs.ui_only }}",
+    }
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "uv").write_text(FAKE_UV)
+    (bin_dir / "uv").chmod(0o755)
+    args = tmp_path / "args"
+    script = tmp_path / "step.sh"
+    script.write_text(step["run"])
+    env = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "DOCS_TESTS": docs_tests,
+        "UI_ONLY": ui_only,
+        "FAKE_UV_ARGS": str(args),
+    }
+    # The shell Actions uses for a `run` step without `shell`.
+    done = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    words = args.read_text().splitlines()
+    assert words[:8] == ["run", "pytest", "-n", "auto", "--maxprocesses", "3", "--dist", "loadfile"]
+    assert words[8:10] == ["-p", "no:cacheprovider"]
+    assert not [w for w in words if w.startswith("--cov")]
+    return words[10:], done.stdout
+
+
+def test_a_ui_only_change_runs_the_readers_of_ui(tmp_path: Path) -> None:
+    """Only the ``ui_readers``, after a notice that says why the unit tests do not run."""
+    paths, log = _reduced_run(tmp_path, docs_tests="false", ui_only="true")
+    assert paths == _step_list("ui_readers")
+    assert "::notice::Only ui/" in log
+    assert "Python unit tests" in log
+    assert "coverage gate" in log
+
+
+def test_a_docs_only_change_runs_the_documentation_tests(tmp_path: Path) -> None:
+    """``scripts/tests`` and the package tests that read documentation."""
+    paths, log = _reduced_run(tmp_path, docs_tests="true", ui_only="false")
+    assert paths == _step_list("docs_readers")
+    assert "scripts/tests" in paths
+    assert "::notice::Only documentation" in log
+
+
+def test_a_ui_and_documentation_change_runs_each_file_once(tmp_path: Path) -> None:
+    """Both lists, but a file in ``scripts/tests`` or on both lists only once."""
+    paths, _log = _reduced_run(tmp_path, docs_tests="true", ui_only="true")
+    assert len(paths) == len(set(paths))
+    assert paths[: len(_step_list("docs_readers"))] == _step_list("docs_readers")
+    for path in _step_list("ui_readers"):
+        assert path in paths or path.startswith("scripts/tests/"), path
+    assert not [p for p in paths if p.startswith("scripts/tests/")]
 
 
 def _jobs(workflow: str) -> dict:
@@ -546,8 +779,9 @@ def test_the_test_job_always_reports_and_runs_the_docs_tests() -> None:
     # test_workflows.py); never one that depends on the pull request's content.
     assert "docs_only" not in job.get("if", "")
     steps = {s["name"]: s for s in job["steps"] if "name" in s}
-    assert steps["Documentation tests"]["if"] == "needs.changes.outputs.docs_tests == 'true'"
-    assert steps["Documentation tests"]["run"] == "uv run pytest scripts/tests"
+    assert steps["Tests that read the change"]["if"] == (
+        "needs.changes.outputs.docs_tests == 'true' || needs.changes.outputs.ui_only == 'true'"
+    )
     assert steps["Unit test shards"]["if"] == (
         "needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'"
     )

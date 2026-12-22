@@ -720,7 +720,7 @@ jobs:
   # read the documentation instead. For a UI-only change (ui/, and documentation, only) the
   # shards skip and it runs the Python tests that read files under ui/, without coverage, and the
   # documentation tests if documentation changed too (`ui (gates)` runs the server's tests against
-  # the real build); scripts/tests/test_docs_only.py checks that the list names every such test. `test (3.14)` combines the shards' coverage and runs the
+  # the real build). `test (3.14)` combines the shards' coverage and runs the
   # coverage gate and the slow-test ratchet. The matrix holds 3.14 alone, or 3.11 alone in the
   # full run (see `python_versions` above). `needs.unit.result` covers every shard of the version, so a
   # failing shard fails the check; its own job names it.
@@ -755,26 +755,63 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - if: needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.ui_only == 'true' || matrix.python-version == '3.14'
         run: uv sync --all-packages --locked
-      - name: Documentation tests
-        if: needs.changes.outputs.docs_tests == 'true'
-        run: uv run pytest scripts/tests
-      - name: Tests that read the interface
-        if: needs.changes.outputs.ui_only == 'true'
+      # A docs-only or UI-only change runs these instead of the shards, without coverage: the
+      # documentation tests (scripts/tests, and the package tests that read documentation) when
+      # documentation changed, the Python tests that read files under ui/ when ui/ did; a file on
+      # both lists runs once. scripts/tests/test_docs_only.py checks that each list names every
+      # Python test that reads such a file.
+      - name: Tests that read the change
+        if: needs.changes.outputs.docs_tests == 'true' || needs.changes.outputs.ui_only == 'true'
+        env:
+          DOCS_TESTS: ${{ needs.changes.outputs.docs_tests }}
+          UI_ONLY: ${{ needs.changes.outputs.ui_only }}
         run: |
-          echo "::notice::Only ui/ (and documentation) changed: the Python unit tests and the Python coverage gate do not run, only the Python tests that read files under ui/."
-          uv run pytest -n auto --maxprocesses 3 --dist loadfile -p no:cacheprovider \
-            packages/lakana-server/tests/test_step_up_ui.py \
-            scripts/tests/test_docs_look.py \
-            scripts/tests/test_docs_site.py \
-            scripts/tests/test_no_legacy_name.py \
-            scripts/tests/test_npm_audit.py \
-            scripts/tests/test_oidc_how_tos.py \
-            scripts/tests/test_ui_connection_kinds.py \
-            scripts/tests/test_ui_grant_vocabulary.py \
-            scripts/tests/test_ui_parity.py \
-            scripts/tests/test_ui_project.py \
-            scripts/tests/test_user_text_urls.py \
+          docs_readers=(
+            scripts/tests
+            packages/lakana-core/tests/test_ab_assign.py
+            packages/lakana-core/tests/test_git_owned_refusals.py
+            packages/lakana-core/tests/test_policy_column_masks.py
+            packages/lakana-core/tests/test_policy_row_filters.py
+            packages/lakana-core/tests/test_projects_glossary.py
+            packages/lakana-core/tests/test_runs_failures.py
+            packages/lakana-core/tests/test_table_drift.py
+            packages/lakana-server/tests/api/platform/test_tables_definition.py
+            packages/lakana-server/tests/test_configuration.py
+            packages/lakana-worker/tests/test_pipeline_views.py
+            packages/lakana/tests/cli/test_app.py
+            packages/lakana/tests/cli/test_exit_codes_pinned.py
+            packages/lakana/tests/cli/test_tables_cmd.py
+          )
+          ui_readers=(
+            packages/lakana-server/tests/test_step_up_ui.py
+            scripts/tests/test_docs_look.py
+            scripts/tests/test_docs_only.py
+            scripts/tests/test_docs_site.py
+            scripts/tests/test_no_legacy_name.py
+            scripts/tests/test_npm_audit.py
+            scripts/tests/test_oidc_how_tos.py
+            scripts/tests/test_ui_connection_kinds.py
+            scripts/tests/test_ui_grant_vocabulary.py
+            scripts/tests/test_ui_parity.py
+            scripts/tests/test_ui_project.py
+            scripts/tests/test_user_text_urls.py
             scripts/tests/test_workflows.py
+          )
+          targets=()
+          if [ "$DOCS_TESTS" = "true" ]; then
+            echo "::notice::Only documentation (and ui/) changed: the Python unit tests and the Python coverage gate do not run, only the tests that read documentation."
+            targets+=("${docs_readers[@]}")
+          fi
+          if [ "$UI_ONLY" = "true" ]; then
+            echo "::notice::Only ui/ (and documentation) changed: the Python unit tests and the Python coverage gate do not run, only the Python tests that read files under ui/."
+            for file in "${ui_readers[@]}"; do
+              # Already listed, or inside scripts/tests, which runs whole for documentation.
+              if [ "$DOCS_TESTS" = "true" ] && [ "${file#scripts/tests/}" != "$file" ]; then continue; fi
+              case " ${targets[*]} " in *" $file "*) continue ;; esac
+              targets+=("$file")
+            done
+          fi
+          uv run pytest -n auto --maxprocesses 3 --dist loadfile -p no:cacheprovider "${targets[@]}"
       - name: Download the shards' coverage data
         if: matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
