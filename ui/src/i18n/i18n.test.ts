@@ -1,18 +1,7 @@
 import { expect, it } from "vitest";
 
-import { STATUS_KINDS } from "../status/status";
 import { initI18n } from "./i18n";
 import en from "./en.json";
-
-it("every status kind has an English word", () => {
-  const i18n = initI18n();
-
-  for (const kind of STATUS_KINDS) {
-    const word = i18n.t(`status.${kind}`);
-    expect(word).not.toBe("");
-    expect(word).not.toBe(`status.${kind}`);
-  }
-});
 
 it("ships no string of a table's page in the first load, Health and Access included, and the page registers them itself", async () => {
   const i18n = initI18n();

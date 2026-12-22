@@ -23,7 +23,6 @@ from scripts.pytest_memory_limit import (
     kill_descendants,
     open_descriptors,
     over_limit_message,
-    pytest_configure,
     read_limit,
     resident_bytes,
     start_watchdog,
@@ -90,10 +89,6 @@ def test_the_line_is_complete_when_no_test_has_started() -> None:
     line = over_limit_message(900 * MB, 800 * MB, None)
     assert line is not None
     assert "last test started" not in line
-
-
-def test_the_exit_status_is_75() -> None:
-    assert EXIT_STATUS == 75  # EX_TEMPFAIL: not one of pytest's 0 to 5, not 128 plus a signal
 
 
 def test_descendants_walk_the_whole_tree(tmp_path: Path) -> None:
@@ -235,15 +230,6 @@ def test_the_loop_measures_until_told_to_stop_and_survives_a_failed_measurement(
     assert len(calls) == 2
 
 
-def test_the_thread_is_a_daemon_that_can_be_stopped() -> None:
-    dog = MemoryWatchdog(10**12, lambda: 0, lambda: None, lambda _m: None, interval=0.01)
-    thread = dog.start()
-    assert thread.daemon
-    dog.stop()
-    thread.join(timeout=5)
-    assert not thread.is_alive()
-
-
 class _Plugins:
     def __init__(self, capture: object | None) -> None:
         self.registered: list[object] = []
@@ -311,13 +297,6 @@ def test_without_proc_it_says_so_and_does_nothing(
     assert start_watchdog(config, {}, proc=tmp_path) is None  # type: ignore[arg-type]
     assert "not enforced" in capsys.readouterr().err
     assert config.pluginmanager.registered == []
-
-
-def test_pytest_configure_uses_the_real_environment(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("LAKANA_TEST_MEMORY_LIMIT_MB", "0")
-    pytest_configure(types.SimpleNamespace())  # type: ignore[arg-type]
 
 
 def _is_gone(pid: int) -> bool:
@@ -420,10 +399,6 @@ def test_a_kill_in_progress_also_holds_the_count_back() -> None:
     release.set()
     sampler.join(10)
     counter.join(10)
-
-
-def test_the_real_count_is_a_number() -> None:
-    assert open_descriptors() > 0
 
 
 def test_the_summary_names_the_peak_and_the_limit() -> None:

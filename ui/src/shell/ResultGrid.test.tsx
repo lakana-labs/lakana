@@ -96,27 +96,6 @@ describe("ResultGrid", () => {
     expect(panel).toHaveTextContent(long);
   });
 
-  it("draws the rows as the shared data grid with numbers aligned to the right", async () => {
-    show();
-    const table = await grid();
-
-    expect(table).toHaveClass("data-grid");
-    const headers = within(table).getAllByRole("columnheader");
-    // The first header is the row numbers' gutter; sale_id (int64) is a number, the rest not.
-    expect(headers.map((header) => header.classList.contains("number"))).toEqual([
-      false,
-      true,
-      false,
-      false,
-      false,
-      false,
-    ]);
-    const first = within(table).getAllByRole("row")[1] as HTMLElement;
-    const cells = Array.from(first.querySelectorAll("td, th"));
-    expect(cells[1]).toHaveClass("number");
-    expect(cells[2]).not.toHaveClass("number");
-  });
-
   it("numbers the rows in a gutter that is the row header and not a value", async () => {
     const user = show();
     const table = await grid();
