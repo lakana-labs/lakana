@@ -1013,6 +1013,7 @@ def _housekeeping(
     uploads: mock.MagicMock | None = None,
     parts: mock.MagicMock | None = None,
     drift: mock.MagicMock | None = None,
+    stop: threading.Event | None = None,
 ) -> None:
     """Run `main`, then the housekeeping callable it gave the scheduler, once.
 
@@ -1054,6 +1055,8 @@ def _housekeeping(
         Stands in for `sweep_task_result_parts`; a mock that succeeds when `None`.
     drift
         Stands in for `sweep_drift`; a mock that succeeds when `None`.
+    stop
+        The shutdown event the housekeeping is given; a new one when `None`.
     """
     monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{tmp_path}/lakana.db")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
@@ -1081,7 +1084,7 @@ def _housekeeping(
         scheduler_mock.return_value.start.return_value.is_alive.return_value = False
         main()
         scheduler_mock.call_args.kwargs["housekeeping"](
-            datetime(2026, 10, 5, 12, 0, tzinfo=UTC), threading.Event()
+            datetime(2026, 10, 5, 12, 0, tzinfo=UTC), stop or threading.Event()
         )
 
 
@@ -1105,10 +1108,83 @@ _SWEEPS = (
 )
 
 
+_STEP = datetime(2026, 10, 5, 12, 0, tzinfo=UTC)
+
+# What each sweep is given: the leading arguments after the session ("storage" is a
+# `StorageResolver`, "engine" the `RunEngine`), and the keyword arguments taken from the step:
+# `now` (#561, #22: the step's time, not the clock), `rotation` (the first run's 0) and
+# `should_stop` (the shutdown event: a sweep without it would outlive the worker's stop).
+_SWEEP_ARGS: dict[str, tuple[tuple[str, ...], dict[str, object], bool]] = {
+    "artifacts": (("storage",), {"now": _STEP, "rotation": 0}, True),
+    "parts": (("storage",), {"rotation": 0}, True),
+    "locations": (("storage",), {"now": _STEP, "rotation": 0}, True),
+    "uploads": (("storage",), {"now": _STEP}, True),
+    "code": (("storage",), {"now": _STEP, "rotation": 0}, True),
+    "temps": (("storage",), {"now": _STEP, "rotation": 0}, True),
+    "credentials": (("storage",), {"now": _STEP}, True),
+    "texts": ((), {}, True),
+    "fires": ((), {}, False),
+    "reads": ((), {"now": _STEP}, False),
+    "health": ((), {"now": _STEP, "rotation": 0}, True),
+    "drift": (("engine",), {}, True),
+    "sizes": (("storage",), {}, True),
+    "health_keys": ((), {}, False),
+    "columns": (("storage",), {}, False),
+    "policies": (("storage",), {}, False),
+}
+
+
 def test_housekeeping_runs_every_sweep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each sweep is called once, with its storage, the step's time and rotation, and the stop."""
+    from sqlalchemy.orm import Session
+
+    from lakana_core.storage.resolver import StorageResolver
+    from lakana_worker.tasks import RunEngine
+
+    assert set(_SWEEP_ARGS) == set(_SWEEPS)
     sweeps = {name: mock.MagicMock() for name in _SWEEPS}
-    _housekeeping(tmp_path, monkeypatch, **sweeps)
+    stop = threading.Event()
+
+    _housekeeping(tmp_path, monkeypatch, stop=stop, **sweeps)
+
     assert {name: sweep.call_count for name, sweep in sweeps.items()} == dict.fromkeys(_SWEEPS, 1)
+    kinds = {"storage": StorageResolver, "engine": RunEngine}
+    for name, (leading, expected, stops) in _SWEEP_ARGS.items():
+        call = sweeps[name].call_args
+        assert isinstance(call.args[0], Session), name
+        assert len(call.args) == 1 + len(leading), name
+        for argument, kind in zip(call.args[1:], leading, strict=True):
+            assert isinstance(argument, kinds[kind]), (name, kind)
+        given = {key: value for key, value in call.kwargs.items() if key in expected}
+        assert given == expected, name
+        if stops:
+            assert call.kwargs["should_stop"]() is False, name
+        else:
+            assert "should_stop" not in call.kwargs, name
+    stop.set()
+    for name, (_, _, stops) in _SWEEP_ARGS.items():
+        if stops:
+            assert sweeps[name].call_args.kwargs["should_stop"]() is True, name
+
+
+_SWEEP_FAILURES = {
+    "artifacts": "The artifact sweep failed",
+    "code": "The code archive sweep failed",
+    "fires": "The job fire sweep failed",
+    "reads": "The table reads sweep failed",
+    "columns": "The table column backfill failed",
+    "locations": "The table location sweep failed",
+    "sizes": "The table size measurement failed",
+    "health": "The table health sweep failed",
+    "policies": "The binding of earlier row filters and column masks failed",
+    "health_keys": "The table health backfill failed",
+    "texts": "The project file sweep failed",
+    "temps": "The temporary file sweep failed",
+    "credentials": "The credential scan of earlier project versions failed",
+    "uploads": "The table upload sweep failed",
+    "parts": "The task result parts sweep failed",
+    "drift": "The drift profile sweep failed",
+}
 
 
 @pytest.mark.parametrize("failing", _SWEEPS)
@@ -1120,8 +1196,8 @@ def test_a_failing_sweep_is_logged_and_the_others_still_run(
     with caplog.at_level(logging.WARNING):
         _housekeeping(tmp_path, monkeypatch, **sweeps)
     assert {name: sweep.call_count for name, sweep in sweeps.items()} == dict.fromkeys(_SWEEPS, 1)
-    assert "OSError" in caplog.text
-    assert "sweep_failed" in {getattr(r, "event", None) for r in caplog.records}
+    failed = [r for r in caplog.records if getattr(r, "event", None) == "sweep_failed"]
+    assert [r.getMessage() for r in failed] == [f"{_SWEEP_FAILURES[failing]} (OSError)."]
 
 
 def test_housekeeping_also_sweeps_the_code_archives_with_the_same_time_and_rotation(
@@ -1263,6 +1339,14 @@ def test_the_start_up_log_says_when_nothing_collects_leftovers(
     assert "tables whose create never finished" in lines[0]
     assert "package cache is not trimmed" in lines[0]
     assert "table health signals are neither checked for freshness nor deleted" in lines[0]
+
+
+def test_the_start_up_log_is_quiet_when_the_sweep_is_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO):
+        _run_main(tmp_path, monkeypatch)
+    assert "LAKANA_RUN__SWEEP_INTERVAL=0" not in caplog.text
 
 
 def test_the_worker_warns_at_start_up_only_when_old_format_secrets_are_accepted(
