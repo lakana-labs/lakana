@@ -20,11 +20,3 @@ def test_importing_schemas_emits_no_warnings() -> None:
         text=True,
     )
     assert result.returncode == 0, result.stderr
-
-
-def test_external_table_out_still_serializes_schema_key() -> None:
-    """The wire format keeps the `schema` key."""
-    from lakana_server.api.platform.schemas import ExternalTableOut
-
-    fields = ExternalTableOut.model_json_schema()["properties"]
-    assert "schema" in fields

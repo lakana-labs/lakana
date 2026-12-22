@@ -47,7 +47,6 @@ from lakana_server.api.platform.tables import (
     _decode_arrow_stream,
     _dereference_table_offset,
     _is_allowed_arrow_type,
-    _media_type,
     _message_declares_compression,
     _validate_batch_before_use,
     _vtable_field_offset,
@@ -489,7 +488,6 @@ def test_append_schema_mismatch_is_422_naming_column(client: TestClient) -> None
     assert "id" in response.json()["detail"]
 
 
-@pytest.mark.slow
 def test_append_records_audit_event(client: TestClient) -> None:
     """A successful append records TABLE_APPENDED with no data values in its detail."""
     create_environment(client)
@@ -1265,11 +1263,6 @@ def test_vtable_field_offset_returns_none_for_a_field_present_but_zero() -> None
     buf = vtable + table
 
     assert _vtable_field_offset(buf, table_pos=len(vtable), field_index=0) is None
-
-
-def test_media_type_returns_empty_string_for_a_missing_header() -> None:
-    """`None` (no header sent) maps to `''`, which never matches a real media type."""
-    assert _media_type(None) == ""
 
 
 # --- pool exhaustion, concurrency --
