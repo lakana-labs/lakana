@@ -1939,6 +1939,33 @@ def test_format_characters_are_escaped_except_joiners(world: _World) -> None:
     assert record["message"] == "RuntimeError: a\\u202eb\\u200bc\\ufeffd\u200de\u200cf"
 
 
+def test_die_with_parent_asks_the_kernel_for_sigkill(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[int, int]] = []
+
+    class FakeLibc:
+        def prctl(self, option: int, argument: int) -> int:
+            calls.append((option, argument))
+            return 0
+
+    def fake_cdll(name: object, *, use_errno: bool = False) -> FakeLibc:
+        assert name is None and use_errno is True
+        return FakeLibc()
+
+    monkeypatch.setattr(runner.sys, "platform", "linux")
+    monkeypatch.setattr(runner.ctypes, "CDLL", fake_cdll)
+    runner.die_with_parent()
+    assert calls == [(1, int(signal.SIGKILL))]
+
+
+def test_die_with_parent_does_nothing_off_linux(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("must not load libc")
+
+    monkeypatch.setattr(runner.sys, "platform", "darwin")
+    monkeypatch.setattr(runner.ctypes, "CDLL", refuse)
+    runner.die_with_parent()
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG is Linux-only")
 def test_the_harness_dies_with_the_process_that_started_it(tmp_path: Path) -> None:
     """On Linux the child sets `PR_SET_PDEATHSIG`."""
@@ -1967,6 +1994,18 @@ def test_the_harness_dies_with_the_process_that_started_it(tmp_path: Path) -> No
         time.sleep(0.05)
     os.kill(pid, 9)
     pytest.fail("the harness outlived the process that started it")
+
+
+def test_die_with_parent_exits_when_the_prctl_call_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FailingLibc:
+        def prctl(self, option: int, argument: int) -> int:
+            return -1
+
+    monkeypatch.setattr(runner.sys, "platform", "linux")
+    monkeypatch.setattr(runner.ctypes, "CDLL", lambda *_a, **_k: FailingLibc())
+    with pytest.raises(SystemExit) as caught:
+        runner.die_with_parent()
+    assert caught.value.code == 1
 
 
 def test_a_harness_whose_worker_is_already_gone_exits_without_a_record(
