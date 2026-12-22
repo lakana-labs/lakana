@@ -213,6 +213,21 @@ describe("RepositoriesPlace", () => {
     expect(columnTexts(region)[0]).toBe("analytics");
   });
 
+  it("says a repository has no credential in the warning colour", async () => {
+    renderShell("/settings/repositories", {
+      routes: listed([
+        { ...DBT, credential_secret: null },
+        { ...ANALYTICS, deploy_keys: [] },
+      ]),
+    });
+
+    const missing = await screen.findByText("No credential");
+    expect(missing).toHaveClass("repository-uncredentialed");
+    expect(screen.getByText("SSH key in secret analytics-deploy-key")).not.toHaveClass(
+      "repository-uncredentialed",
+    );
+  });
+
   it("Connect is a manager's", async () => {
     renderShell("/settings/repositories", { routes: listed([]) });
     expect(await screen.findByRole("link", { name: "Connect a repository" })).toBeInTheDocument();

@@ -145,6 +145,14 @@ describe("PackageIndexesPlace", () => {
     expect(link).toHaveAttribute("href", "/settings/package-indexes/te%E2%80%AEam");
   });
 
+  it("keeps a long URL in its own cell, which wraps", async () => {
+    const url = `https://pkgs.example.org/${"data-platform/".repeat(20)}simple`;
+    renderShell(PATH, { routes: listed([{ ...TEAM, url }]) });
+
+    const region = await screen.findByRole("region", { name: "Package indexes" });
+    expect(within(region).getByText(url).closest("td")).toHaveClass("package-index-url");
+  });
+
   it("says so when no index is registered, with the command for a reader", async () => {
     renderShell(PATH, asManager(listed([])));
     expect(await screen.findByText("No package index is registered yet.")).toBeInTheDocument();

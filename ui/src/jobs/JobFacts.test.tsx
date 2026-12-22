@@ -82,6 +82,13 @@ describe("JobFacts", () => {
     expect(fact("After each deploy")).toHaveTextContent("No");
   });
 
+  it("shows a cron it cannot word as it is, in monospace", () => {
+    renderFacts(aJob({ cron: "*/15 8-18 * * 1-5", timezone: "UTC", next_run_at: null }));
+
+    const text = within(fact("Schedule")).getByText("*/15 8-18 * * 1-5 UTC");
+    expect(text).toHaveClass("jobs-verbatim");
+  });
+
   it("says when a job has no schedule here", () => {
     renderFacts(
       aJob({
