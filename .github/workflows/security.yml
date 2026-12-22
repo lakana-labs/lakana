@@ -13,7 +13,7 @@ jobs:
   # The jobs below skip their heavy work when it does. Every doubt and every error
   # says "not docs-only", and a push to main always runs everything.
   changes:
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
@@ -21,8 +21,7 @@ jobs:
       docs_only: ${{ steps.scope.outputs.docs_only }}
     steps:
       # The classifier is fetched from the base commit, so a pull request cannot change the
-      # rule it is judged by. It is fetched, not checked out: a sparse checkout would stay
-      # configured in the workspace a self-hosted runner reuses for the next job.
+      # rule it is judged by. It is fetched, not checked out.
       - id: scope
         shell: bash --noprofile --norc {0}
         env:
@@ -47,7 +46,7 @@ jobs:
   static:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -75,7 +74,7 @@ jobs:
     name: npm audit
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -140,7 +139,7 @@ jobs:
           echo "npm audit, scripts/npm_audit.py and osv-scanner fail on a known advisory, as they should."
 
   secrets:
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
