@@ -224,7 +224,6 @@ from lakana_worker.runners import (
     StopSignal,
     TrainingSetRead,
 )
-from lakana_worker.task_integrity import check_manifest_version
 from lakana_worker.task_lease import LeaseKeeper, LeaseLost
 from lakana_worker.task_outcome import TaskFailure, TaskOutcome
 from lakana_worker.tasks import RunEngine, run_claimed
@@ -3854,12 +3853,12 @@ def test_an_artifact_entry_is_never_run_as_a_table_write(py: PyWorld) -> None:
         assert session.scalars(select(Table).where(Table.name == "scores")).all() == []
 
 
-# The worker reads a manifest's version in two places: `check_manifest_version` (the range, below)
-# and the checks reader (`LISTS_CHECKS`, `CHECKS_VERSION`), which tells a manifest before checks
-# (versions 1 to 3, no `checks`), the one with checks only (4) and every later one (5 to 17, whose
-# checks list may be empty) apart. One full task run each for the oldest, the last without checks,
-# the first with checks, the first with a list of checks that may be empty and the current one;
-# `test_every_version_up_to_the_current_one_is_accepted` below covers each of the 17 by the range.
+# The worker reads a manifest's version in two places: `check_manifest_version` (the range) and the
+# checks reader (`LISTS_CHECKS`, `CHECKS_VERSION`), which tells a manifest before checks (versions
+# 1 to 3, no `checks`) from one with checks (4 and later). One full task run each for the oldest,
+# the last without checks, the first with checks, the first of the later ones and the current one;
+# `test_a_sql_task_of_a_manifest_of_a_version_up_to_the_current_one_still_runs` in `test_tasks.py`
+# runs every one of the 17, and the refusals above the current one are tested there too.
 @pytest.mark.parametrize("version", [1, 3, 4, 5, MANIFEST_VERSION])
 def test_a_python_task_of_a_manifest_of_a_version_up_to_the_current_one_still_runs(
     py: PyWorld, version: int
@@ -3891,12 +3890,6 @@ def test_a_python_task_of_a_manifest_of_a_version_up_to_the_current_one_still_ru
         change(session)
     run_claimed(engine, claimed)
     assert _task(py.world, "gold.scores").status is TaskStatus.SUCCEEDED
-
-
-@pytest.mark.parametrize("version", list(range(1, MANIFEST_VERSION + 1)))
-def test_every_version_up_to_the_current_one_is_accepted(version: int) -> None:
-    """The range check lets each version a deploy has written through; no task is run."""
-    check_manifest_version({"version": version})
 
 
 @pytest.mark.parametrize("output", ["models", "", None, 3, ["artifact"], "Artifact", "Model"])

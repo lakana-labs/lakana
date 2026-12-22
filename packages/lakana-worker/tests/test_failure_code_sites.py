@@ -13,6 +13,7 @@ from pathlib import Path
 
 _SOURCE = Path(__file__).resolve().parents[1] / "src" / "lakana_worker"
 _FILES = sorted(_SOURCE.glob("*.py"))
+assert _FILES, f"no source files under {_SOURCE}"
 
 
 def _calls(tree: ast.AST, name: str) -> list[ast.Call]:
