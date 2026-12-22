@@ -176,6 +176,7 @@ def test_the_checked_in_budgets_hold_the_issue_s_limits() -> None:
     assert budgets.jobs["* / integration (*)"] == 60
     assert budgets.jobs["unit (3.11)"] == budgets.jobs["unit (macos)"] == 60
     assert budgets.threshold_seconds == pytest.approx(2.0)
+    assert budgets.reference_seconds and budgets.reference_seconds > 0  # CI scales by it (#725)
     assert read_baseline(ROOT / "scripts" / "slow-tests-baseline.json") >= 0
 
 
