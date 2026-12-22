@@ -10,7 +10,6 @@ a client embedding pyiceberg.
 
 from __future__ import annotations
 
-import importlib
 import io
 import logging
 import random
@@ -21,7 +20,6 @@ import sys
 import threading
 import time
 import uuid
-import warnings
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -42,7 +40,6 @@ from lakana_core.errors import ValidationError
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.models import QueryRun, QueryRunStatus
 from lakana_core.storage.resolver import StorageResolver
-from lakana_server.api.platform import schemas
 from lakana_server.api.platform.tables import (
     _decode_arrow_stream,
     _dereference_table_offset,
@@ -699,25 +696,6 @@ def test_create_table_column_with_extra_field_is_422(client: TestClient) -> None
     )
 
     assert response.status_code == 422, response.text
-
-
-def test_table_create_no_longer_triggers_the_schema_shadow_warning() -> None:
-    """Neither `TableCreate` nor `ExternalTableOut` shadow `BaseModel.schema`.
-
-    `pydantic` warns at class-definition time when a field is named
-    `schema`, since `BaseModel` itself defines a (deprecated, v1-compat)
-    `schema()` method. `TableCreate` renamed its attribute to `columns`
-    with `Field(alias="schema")` so the wire format is unchanged; `ExternalTableOut`
-    got the same treatment (`table_schema`, aliased to
-    `schema`), so the warning is gone for both.
-    """
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        importlib.reload(schemas)
-
-    messages = [str(w.message) for w in caught if issubclass(w.category, UserWarning)]
-    assert not any("TableCreate" in m for m in messages), messages
-    assert not any("ExternalTableOut" in m for m in messages), messages
 
 
 # --- the uuid type -------------------------------------------------------

@@ -197,7 +197,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0          # hatch-vcs needs tags to compute a version
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
       - run: uv sync --all-packages --locked
@@ -212,7 +212,7 @@ jobs:
       # Copied code: jscpd (pinned in tools/jscpd) reports the clones in the packages' source,
       # tests excluded because they repeat their setup on purpose; the ratchet fails when the
       # duplicated lines or the clones rise above scripts/duplication-baseline.json.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: "22"
       - name: duplication (jscpd)
@@ -260,13 +260,13 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|server_test_helpers|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
           fi
       - if: steps.scope.outputs.run == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version-file: ui/.nvmrc
           cache: npm
@@ -293,7 +293,7 @@ jobs:
         name: build
         run: npm --prefix ui run build
       - if: steps.scope.outputs.run == 'true'
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       # The real build served by the real lakana-server: the page's policy, everything it loads.
       - if: steps.scope.outputs.run == 'true'
         name: the build served by lakana-server
@@ -325,13 +325,13 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|server_test_helpers|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
           fi
       - if: steps.scope.outputs.run == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version-file: ui/.nvmrc
           cache: npm
@@ -374,13 +374,13 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|server_test_helpers|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
           fi
       - if: steps.scope.outputs.run == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version-file: ui/.nvmrc
           cache: npm
@@ -424,13 +424,13 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|server_test_helpers|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
           fi
       - if: steps.scope.outputs.run == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version-file: ui/.nvmrc
           cache: npm
@@ -475,13 +475,13 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|server_test_helpers|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
           fi
       - if: steps.scope.outputs.run == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version-file: ui/.nvmrc
           cache: npm
@@ -496,7 +496,7 @@ jobs:
         name: Chromium
         run: npx --prefix ui playwright install --with-deps chromium
       - if: steps.scope.outputs.run == 'true'
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       - if: steps.scope.outputs.run == 'true'
         name: Playwright against lakana-server (Chromium)
         run: |
@@ -526,13 +526,13 @@ jobs:
         run: |
           # Anything but a pull request that provably changes nothing relevant runs the job.
           if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
+            || git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/(src/|[^/]+$)|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/tests/(conftest|server_test_helpers|test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No change to ui/ or its gates: skipping the interface's gates."
           fi
       - if: steps.scope.outputs.run == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version-file: ui/.nvmrc
           cache: npm
@@ -604,7 +604,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0          # hatch-vcs needs tags to compute a version
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
@@ -701,7 +701,7 @@ jobs:
         with:
           fetch-depth: 0          # hatch-vcs needs tags to compute a version
       - if: needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.ui_only == 'true' || matrix.python-version == '3.14'
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
@@ -844,7 +844,7 @@ jobs:
             echo "No change under packages/: skipping the macOS run."
           fi
       - if: steps.scope.outputs.run == 'true'
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
           python-version: "3.14"
@@ -909,7 +909,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0          # hatch-vcs needs tags to compute a version
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
       - run: uv sync --locked --all-packages --group docs
@@ -957,7 +957,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0          # hatch-vcs needs tags to compute a version
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
       - run: uv sync --all-packages --locked
@@ -983,7 +983,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with: {fetch-depth: 0}
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       - run: uv build --all-packages -o dist
       - name: Five-minute exit test (clean python:3.14-slim container)
         # Pinned to this job's own build: an
@@ -1028,7 +1028,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.changes.outputs.run == 'true'
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       - if: steps.changes.outputs.run == 'true'
         run: |
           uv build --all-packages -o dist
