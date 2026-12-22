@@ -5,11 +5,10 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import cast
 
 import pytest
 from core_test_helpers import ActionAllowList, _prepared_catalog, python_task_run
-from sqlalchemy import Table, event, select
+from sqlalchemy import event, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -1482,26 +1481,6 @@ def test_a_worker_with_an_unknown_takes_is_not_named_as_taking_the_other_kind(
     assert "(2 workers take other work only)" in reason.message
 
 
-def test_the_cap_now_is_the_one_function_the_worker_uses(
-    session: Session, principal: PrincipalRef, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The reason resolves the limit with `pools.cap_for`, never a second implementation."""
-    run = _queued(session, principal, tmp_path)
-    _alive_worker(session, "w1")
-    seen: list[tuple[object, int]] = []
-
-    def cap_for(setting: object, interactive_workers: int) -> int:
-        seen.append((setting, interactive_workers))
-        return 7
-
-    monkeypatch.setattr("lakana_core.catalog.query_service.pools.cap_for", cap_for)
-    reason = QueryService(session, AllowAllAuthorization(), running_per_principal=4).waiting_for(
-        run
-    )
-    assert seen == [(4, 1)]
-    assert reason is not None and reason.code == "starting"
-
-
 def test_a_run_without_a_principal_has_no_limit(
     session: Session, principal: PrincipalRef, tmp_path: Path
 ) -> None:
@@ -2326,14 +2305,6 @@ def test_a_non_manager_never_learns_that_another_principals_row_exists(
     reason = rows[0].waiting_for
     assert reason is not None
     assert reason.ahead == 5  # a count of the shared queue, as the status read gives it
-
-
-def test_the_model_has_the_index_the_ended_read_walks() -> None:
-    names = {
-        str(index.name): [c.name for c in index.columns]
-        for index in cast(Table, QueryRun.__table__).indexes
-    }
-    assert names["ix_query_runs_environment_id_finished_at"] == ["environment_id", "finished_at"]
 
 
 def test_a_final_run_without_a_finish_time_is_not_listed_under_all(

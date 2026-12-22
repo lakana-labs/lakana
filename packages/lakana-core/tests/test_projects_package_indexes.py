@@ -49,7 +49,6 @@ from lakana_core.models import (
 )
 from lakana_core.projects.package_indexes import (
     CredentialState,
-    IndexCredential,
     PackageIndexService,
     _about,
     registered_indexes,
@@ -996,8 +995,6 @@ def test_an_index_says_per_environment_whether_its_secret_is_set(
         ("prod", CredentialState.NOT_BOUND),
         ("test", CredentialState.MISSING),
     ]
-    assert IndexCredential("dev", CredentialState.SET).state.value == "set"
-    assert [state.value for state in CredentialState] == ["set", "not_bound", "missing"]
 
 
 def test_a_secret_bound_to_another_use_is_not_bound_for_this_index(

@@ -19,8 +19,8 @@ import pyarrow as pa
 import pyarrow.ipc
 import pytest
 from fastapi.testclient import TestClient
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.auth import AllowAllAuthorization
 from lakana_core.bootstrap import ensure_bootstrap_principal
@@ -51,7 +51,7 @@ def client() -> Iterator[TestClient]:
     TestClient
         A client whose bootstrap administrator uses `_ADMIN`.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres() as pg:
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
             bootstrap_pat_key_id="lineagevis",

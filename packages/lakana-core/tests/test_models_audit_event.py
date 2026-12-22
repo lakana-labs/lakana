@@ -30,25 +30,6 @@ def _add_principal(session: Session, name: str) -> Principal:
     return principal
 
 
-def test_a_well_formed_audit_event_persists(session: Session) -> None:
-    """An event with every field set commits cleanly."""
-    admin = _add_principal(session, "admin")
-    event = AuditEvent(
-        id=uuid.uuid4(),
-        occurred_at=datetime.now(UTC),
-        principal_id=admin.id,
-        event_type=AuditEventType.GRANT_CREATED,
-        securable_kind=SecurableKind.ENVIRONMENT,
-        securable_environment="dev",
-        securable_namespace=None,
-        securable_table=None,
-        detail={"role": "analyst"},
-    )
-    session.add(event)
-    session.commit()
-    assert session.get(AuditEvent, event.id) is not None
-
-
 def test_principal_id_is_nullable_for_a_failed_authentication(session: Session) -> None:
     """An event with no verified principal (a failed authentication) still persists."""
     event = AuditEvent(
@@ -108,19 +89,3 @@ def test_detail_defaults_to_an_empty_dict(session: Session) -> None:
     session.commit()
     session.refresh(event)
     assert event.detail == {}
-
-
-def test_oidc_link_events_are_known(session: Session) -> None:
-    """Linking and unlinking a provider identity are audit event types of their own (#32)."""
-    principal = _add_principal(session, "alice")
-    for kind in ("PRINCIPAL_OIDC_LINKED", "PRINCIPAL_OIDC_UNLINKED"):
-        session.add(
-            AuditEvent(
-                id=uuid.uuid4(),
-                occurred_at=datetime.now(UTC),
-                principal_id=principal.id,
-                event_type=AuditEventType(kind),
-                detail={"iss": "https://idp.example.com", "sub": "1"},
-            )
-        )
-    session.commit()

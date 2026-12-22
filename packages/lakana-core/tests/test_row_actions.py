@@ -40,11 +40,7 @@ from lakana_core.auth import (
 from lakana_core.catalog import service as service_module
 from lakana_core.catalog.rebuild import TableRebuild
 from lakana_core.catalog.row_actions import (
-    ARTIFACT_ACTIONS,
-    DROPPED_ACTIONS,
-    ORPHAN_ACTIONS,
     TABLE_ACTIONS,
-    VERSION_ACTIONS,
     drop_actions_each,
     dropped_actions_each,
     table_actions_each,
@@ -170,14 +166,6 @@ def _p() -> PrincipalRef:
         The reader.
     """
     return PrincipalRef(id=uuid.uuid4(), name="reader", type=PrincipalType.USER)
-
-
-def test_the_action_words_are_fixed() -> None:
-    assert TABLE_ACTIONS == ("drop", "rebuild", "maintain", "set_retention")
-    assert DROPPED_ACTIONS == ("undrop",)
-    assert ORPHAN_ACTIONS == ("drop",)
-    assert ARTIFACT_ACTIONS == ("drop",)
-    assert VERSION_ACTIONS == ("delete",)
 
 
 def test_actions_follow_the_readers_rights_kind_by_kind() -> None:

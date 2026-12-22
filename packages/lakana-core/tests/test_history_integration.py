@@ -11,11 +11,11 @@ from unittest import mock
 
 import pyarrow as pa
 import pytest
-from core_test_helpers import SeaweedFsContainer
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import shared_seaweedfs
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
 from lakana_core.bootstrap import ensure_bootstrap_principal
@@ -84,8 +84,8 @@ def stack() -> Iterator[Stack]:
         The engine and the principal.
     """
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres() as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)

@@ -35,11 +35,28 @@ real services — never mocks.** This is architectural intent: core is
 testable with in-memory SQLite and a temp directory, and testcontainers (real Postgres, real
 object storage) back the integration tier only. The store is SeaweedFS.
 `packages/lakana-core/tests/test_postgres_integration.py` is the worked example: it carries
-`pytestmark = pytest.mark.integration` and stands up a real `postgres:16-alpine` via
+`pytestmark = pytest.mark.integration` and runs against a real `postgres:16-alpine` via
 testcontainers. Everything else runs on in-memory SQLite and `tmp_path`. Add the
 `integration` marker and a testcontainers fixture the moment a test needs a real Postgres or
 SeaweedFS (S3) instance rather than SQLite/a temp directory; don't reach for mocks of those services
 instead.
+
+**One Postgres and one SeaweedFS per test process, never one per module.** A container costs 2 s
+(Postgres) to 9 s (SeaweedFS) to start, and about 40 modules used to start their own. Integration
+code asks `scripts/test_support/postgres.py` and `scripts/test_support/seaweedfs.py` instead:
+`with shared_postgres() as pg:` gives an empty database (`pg.get_connection_url()`, also `dbname`,
+`username`, `password`, `get_exposed_port`) on the one `postgres:16-alpine` server of the process,
+dropped afterwards; the `postgres_database` fixture (`packages/conftest.py`) does the same per
+test. `with shared_seaweedfs() as seaweedfs:` gives the process's one SeaweedFS emptied of every
+bucket (create `lakana` as before). `shared_postgres(glibc=True)` is the Debian `postgres:16`, for the
+two tests about glibc's collation (Alpine's musl collates like C); it is a second server. The first ask starts the server, `pytest_unconfigure`
+stops it. "Process" is the whole run or one `pytest -n` worker; the CI shards keep whole files
+together (`LAKANA_TEST_SHARD`), so each shard starts at most one of each. Never start a
+`PostgresContainer` in a test module, and in a query on `pg_stat_activity` or `pg_locks` filter by
+`datname = current_database()`: the server also holds the databases of earlier tests. Create no
+roles, extensions or server settings in a test; they belong to the server, not to the database. A
+test that needs other SeaweedFS identity keys starts its own `SeaweedFsContainer` (the class in
+`seaweedfs.py`).
 
 **Helpers that tests of two packages share live in `scripts/test_support/`** (test code only,
 never installed; `scripts` is on every test run's import path). The local HTTPS server with a

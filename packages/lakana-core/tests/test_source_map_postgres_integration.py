@@ -8,13 +8,13 @@ from pathlib import Path
 
 import pytest
 from core_test_helpers import _prepared_catalog
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import delete, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from test_projects_deploys import _manifest
 from test_projects_source_map import ASSET_F, REC_F
-from testcontainers.postgres import PostgresContainer
 
 import lakana_core.projects.source_map as source_map
 from lakana_core.auth import AllowAllAuthorization
@@ -42,7 +42,7 @@ def engine() -> Iterator[Engine]:
     Engine
         An engine on it.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres() as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         yield engine
         engine.dispose()

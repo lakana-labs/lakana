@@ -16,10 +16,10 @@ from health_test_helpers import (
     _table_id,
     health_catalog,
 )
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog import health_sweep
@@ -40,7 +40,7 @@ def engine() -> Iterator[Engine]:
     Engine
         An engine on it.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres() as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         yield engine
         engine.dispose()

@@ -9,9 +9,9 @@ from uuid import uuid4
 
 import pytest
 from graph_test_helpers import CONNECTION, KEY_IMPACT, Grants, add_ingest, build_star
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.auth import PrincipalRef, TaskScope
 from lakana_core.catalog.graph_model import LineageWay, NodeKind
@@ -32,7 +32,7 @@ def engine() -> Iterator[Engine]:
     Engine
         An engine on it.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres() as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         yield engine
         engine.dispose()

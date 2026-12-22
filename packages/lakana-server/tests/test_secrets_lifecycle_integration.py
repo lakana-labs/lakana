@@ -19,9 +19,9 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.config import DatabaseConfig, SecretsConfig
 from lakana_core.db import create_engine
@@ -48,7 +48,7 @@ def test_secret_values_are_absent_from_the_secrets_routes_audit_log_row_and_log(
     retried = f"retried-{uuid.uuid4().hex}"
     stored_values = (stored, rotated, retried)
 
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres() as pg:
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
             bootstrap_pat_key_id="testkey",

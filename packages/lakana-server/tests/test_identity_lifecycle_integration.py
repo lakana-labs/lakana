@@ -13,9 +13,9 @@ import time
 import pytest
 import requests
 import uvicorn
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef, SecurableKind
 from lakana_core.config import DatabaseConfig
@@ -45,7 +45,7 @@ def _free_port() -> int:
 
 def test_a_second_principal_creates_a_pat_and_authenticates_with_it() -> None:
     """A service account, created and issued a PAT via the API, authenticates with it."""
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres() as pg:
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
             bootstrap_pat_key_id="exitcriterion",

@@ -22,8 +22,9 @@ from pyiceberg.exceptions import CommitFailedException, NamespaceNotEmptyError
 from pyiceberg.schema import Schema
 from pyiceberg.table.update import AssertTableUUID
 from pyiceberg.types import LongType, NestedField, StringType
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import shared_seaweedfs
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.catalog.location_sweep import sweep_table_locations
 from lakana_core.config import DatabaseConfig
@@ -32,7 +33,6 @@ from lakana_core.models import Base
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
 from lakana_server.settings import Settings
-from tests.server_test_helpers import SeaweedFsContainer
 
 pytestmark = pytest.mark.integration
 
@@ -55,8 +55,8 @@ def _free_port() -> int:
 def test_an_external_pyiceberg_client_creates_and_reads_a_table() -> None:
     """The full lifecycle, driven by an unmodified pyiceberg RestCatalog."""
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres() as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         bucket_client = seaweedfs.get_client()
         bucket_client.make_bucket("lakana")

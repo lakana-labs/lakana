@@ -25,10 +25,11 @@ from pathlib import Path
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import SeaweedFsContainer, shared_seaweedfs
 from sqlalchemy import Engine, delete, func, select
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 import lakana
 from lakana._models import Deploy
@@ -61,7 +62,6 @@ from lakana_server.app import create_app
 from lakana_server.settings import Settings
 from lakana_worker.deploy import DeploySettings, code_path
 from lakana_worker.poller import poll_once
-from tests.server_test_helpers import SeaweedFsContainer
 
 pytestmark = pytest.mark.integration
 
@@ -112,8 +112,8 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Stack]:
     """
     roots = tmp_path_factory.mktemp("repos")
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres() as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         seaweedfs.get_client().make_bucket("lakana")
         settings = Settings(

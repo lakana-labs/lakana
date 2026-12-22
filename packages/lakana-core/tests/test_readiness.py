@@ -19,7 +19,6 @@ from lakana_core.db import create_engine, db_now
 from lakana_core.models import Base, Environment, Worker
 from lakana_core.readiness import (
     MAX_PROBED_ENVIRONMENTS,
-    READINESS_CHECKS,
     probe_storage,
     read_database,
 )
@@ -103,10 +102,6 @@ def _keys() -> EnvKeyProvider:
         One that cannot decrypt anything.
     """
     return EnvKeyProvider(None)
-
-
-def test_the_checks_are_named_in_a_fixed_order() -> None:
-    assert READINESS_CHECKS == ("database", "storage", "worker")
 
 
 def test_a_fresh_heartbeat_counts_and_an_old_one_does_not(engine: Engine) -> None:

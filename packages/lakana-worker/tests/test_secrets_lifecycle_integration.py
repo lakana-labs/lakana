@@ -24,9 +24,9 @@ import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import shared_seaweedfs
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
-from worker_test_helpers import SeaweedFsContainer
 
 from lakana_core.bootstrap import ensure_bootstrap_principal
 from lakana_core.catalog.query_service import QueryService
@@ -67,8 +67,8 @@ def _master_key() -> str:
 def test_a_secret_created_via_the_api_backs_a_real_environments_storage() -> None:
     """A real query succeeds against a secret-backed environment, and a wrong secret fails."""
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres() as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         db_url = pg.get_connection_url()
         engine = create_engine(DatabaseConfig(url=db_url))

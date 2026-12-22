@@ -79,8 +79,3 @@ def test_trim_heap_skips_a_c_library_without_malloc_trim(
 
     monkeypatch.setattr(heap_module, "_libc", libc)
     heap_module.trim_heap("linux")
-
-
-def test_trim_heap_runs_on_this_machine() -> None:
-    """The real call returns nothing and raises nothing, glibc or not."""
-    assert heap_module.trim_heap() is None

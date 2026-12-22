@@ -28,9 +28,9 @@ import pyarrow.ipc
 import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import shared_seaweedfs
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
-from worker_test_helpers import SeaweedFsContainer
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef, SecurableKind
 from lakana_core.bootstrap import ensure_bootstrap_admin_grant, ensure_bootstrap_principal
@@ -86,8 +86,8 @@ def _sample_customers_parquet_bytes() -> bytes:
 def test_a_row_filter_and_a_column_mask_both_take_effect_end_to_end() -> None:
     """A join across a nested CTE comes out filtered and masked, for API-created policies."""
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres() as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)

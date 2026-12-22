@@ -16,13 +16,13 @@ from pathlib import Path
 
 import pytest
 from core_test_helpers import _prepared_catalog, artifact_service, stored_model_version
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import event, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from test_ml_pointers import _REF, _manifest, _run, _trains
 from test_projects_deploys import _repo
 from test_undeploy_queued_deploys import InFlight, _in_thread
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
 from lakana_core.config import DatabaseConfig
@@ -57,7 +57,7 @@ def engine() -> Iterator[Engine]:
     Engine
         An engine on it.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres() as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)
         yield engine

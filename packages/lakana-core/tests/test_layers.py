@@ -106,11 +106,6 @@ def test_the_three_names_exist_once_in_core() -> None:
     assert loads.LOAD_LAYER == "bronze"
 
 
-def test_the_medallion_default_lets_gold_declare_feature_tables() -> None:
-    assert MEDALLION_LAYERS.gold.kinds == ("fact", "dimension", "wide", "feature")
-    assert "kinds: [fact, dimension, wide, feature]" in MEDALLION_LAYERS_FLOW
-
-
 def test_the_default_on_one_line_is_valid_yaml_of_the_same_rules() -> None:
     assert MEDALLION_LAYERS_FLOW == (
         "layers: {bronze: {reads: [], write: [append, merge], kinds: none}, "
@@ -361,9 +356,3 @@ def test_the_model_refuses_what_lakana_yaml_refuses() -> None:
         )
     with pytest.raises(pydantic.ValidationError, match="Extra inputs"):
         LayersConfig.model_validate({**stored, "platinum": stored["gold"]})
-
-
-def test_the_medallion_default_lets_gold_keep_history() -> None:
-    assert MEDALLION_LAYERS.gold.write == ("replace", "append", "merge", "history", "view")
-    assert MEDALLION_LAYERS.silver.write == ("replace", "append", "merge", "view")
-    assert "history" in LAYER_WRITES

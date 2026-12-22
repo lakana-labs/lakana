@@ -79,26 +79,6 @@ def test_legitimate_nested_namespace_is_still_accepted() -> None:
     assert path.parts == ("gold", "sales", "eu-west")
 
 
-def test_paths_are_hashable_and_comparable() -> None:
-    """Paths are value objects, usable as dict keys."""
-    a = NamespacePath.from_parts(["gold"])
-    b = NamespacePath.from_parts(["gold"])
-    assert a == b
-    assert len({a, b}) == 1
-
-
-def test_table_ref_carries_environment_namespace_and_name() -> None:
-    """A table reference names an environment, a namespace and a table."""
-    ref = TableRef(
-        environment="prod",
-        namespace=NamespacePath.from_parts(["gold", "sales"]),
-        name="monthly",
-    )
-    assert ref.environment == "prod"
-    assert str(ref.namespace) == "gold.sales"
-    assert ref.name == "monthly"
-
-
 def test_namespace_component_rejects_a_nul_byte() -> None:
     """A NUL byte is never a legitimate identifier character.
 

@@ -36,9 +36,10 @@ import httpx
 import pyarrow as pa
 import pyarrow.ipc
 import pytest
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import SeaweedFsContainer
 from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
-from testcontainers.community.postgres import PostgresContainer
 
 from lakana_core.config import DatabaseConfig, SecretsConfig
 from lakana_core.db import create_engine
@@ -65,7 +66,6 @@ from lakana_server.app import create_app
 from lakana_server.settings import Settings
 from lakana_worker.pipeline import run_one
 from tests.python_asset_helpers import serving
-from tests.server_test_helpers import SeaweedFsContainer
 
 pytestmark = pytest.mark.integration
 
@@ -412,7 +412,7 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Generator[_Stack, None, N
     collector.setLevel(logging.DEBUG)
     previous = {name: logging.getLogger(name).level for name in LEVEL_FOLLOWING_LOGGERS}
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
+        shared_postgres() as pg,
         SeaweedFsContainer(access_key=access_key, secret_key=secret_key) as seaweedfs,
     ):
         seaweedfs.get_client().make_bucket("lakana")

@@ -9,14 +9,14 @@ storage and the pointer in Postgres.
 import uuid
 
 import pytest
-from core_test_helpers import SeaweedFsContainer
 from minio import Minio
 from minio.error import S3Error
 from pyiceberg.schema import Schema
 from pyiceberg.table.update import AssertTableUUID, SetPropertiesUpdate
 from pyiceberg.types import LongType, NestedField, StringType
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import shared_seaweedfs
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.auth import AllowAllAuthorization
 from lakana_core.bootstrap import ensure_bootstrap_principal
@@ -64,8 +64,8 @@ def _object_size(client: Minio, location: str) -> int:
 def test_the_full_table_lifecycle_on_postgres_and_seaweedfs() -> None:
     """Create, commit, rename and drop a table end to end."""
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres() as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         Base.metadata.create_all(engine)

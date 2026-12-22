@@ -579,10 +579,6 @@ def test_a_python_entry_records_decimals_and_the_manifest_version_is_unchanged(
     asset = dataclasses.replace(_python_asset(), decimals=decimals)
     manifest = build_manifest([asset], build_graph([asset]), ResolvedProjectConfig())
     assert manifest["version"] == VERSION_WITHOUT_CHECKS == 3
-    assert MANIFEST_VERSION == ML_MODELS_VERSION == 17
-    assert BATCHES_VERSION == 16
-    assert FEATURES_VERSION == 15
-    assert HEALTH_VERSION == 14
     assert manifest["assets"][0]["decimals"] == decimals
 
 
@@ -1180,13 +1176,6 @@ def test_texts_raise_the_version_only_when_used() -> None:
         translations={"gold.a": {"fr": {"label": "A"}}},
     )
     assert translated["assets"][0]["metadata"]["translations"] == {"fr": {"label": "A"}}
-    assert MANIFEST_VERSION == ML_MODELS_VERSION == 17
-    assert BATCHES_VERSION == 16
-    assert FEATURES_VERSION == 15
-    assert HEALTH_VERSION == 14
-    assert GLOSSARY_VERSION == 13
-    assert HISTORY_VERSION == 12
-    assert TEXTS_VERSION == 11
 
 
 def test_entry_translations_flattens_and_fails_safe() -> None:

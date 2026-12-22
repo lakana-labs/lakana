@@ -31,7 +31,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.script.base import Script
-from testcontainers.postgres import PostgresContainer
+from scripts.test_support.postgres import shared_postgres
 
 from lakana_core import migrate
 from lakana_core.models import Base
@@ -57,7 +57,7 @@ def test_upgrade_head_downgrade_base_upgrade_head_reproduces_the_schema() -> Non
         If any downgrade step lands on the wrong revision, if an application table
         survives the trip to `base`, or if the two schema snapshots differ.
     """
-    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         head = _head_revision(url)
         revisions = _revisions_head_to_base(url)
@@ -90,7 +90,7 @@ def test_upgraded_schema_matches_the_orm_models_on_postgres() -> None:
     AssertionError
         If alembic's comparison of the migrated schema with `Base.metadata` is not empty.
     """
-    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+    with shared_postgres() as pg:
         url = pg.get_connection_url()
         migrate.upgrade(url)
         engine = sqlalchemy.create_engine(url)

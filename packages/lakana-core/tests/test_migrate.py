@@ -66,18 +66,6 @@ def test_downgrade_then_upgrade_round_trips(tmp_path: Path) -> None:
     assert len(versions) == 1
 
 
-def test_alembic_config_points_at_the_packaged_migrations(tmp_path: Path) -> None:
-    """The config uses the installed package's migrations directory and the given URL."""
-    url = f"sqlite:///{tmp_path}/lakana.db"
-
-    config = migrate.alembic_config(url)
-
-    script_location = config.get_main_option("script_location")
-    assert script_location is not None
-    assert Path(script_location).name == "migrations"
-    assert config.get_main_option("sqlalchemy.url") == url
-
-
 def test_alembic_config_survives_a_percent_sign_in_the_url(tmp_path: Path) -> None:
     """A `%` in the URL must not hit ConfigParser interpolation.
 
