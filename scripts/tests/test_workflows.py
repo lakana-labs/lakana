@@ -1211,7 +1211,10 @@ def _test_steps(job: str = "test") -> dict[str, dict]:
     return {s["name"]: s for s in _jobs("ci.yml")[job]["steps"] if "name" in s}
 
 
-MEASURED = "matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'"
+MEASURED = (
+    "matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'"
+    " && needs.changes.outputs.ui_only != 'true'"
+)
 
 
 def test_only_the_python_3_14_run_measures_coverage() -> None:
@@ -1318,7 +1321,9 @@ def test_the_required_test_checks_pass_only_when_every_shard_did() -> None:
     assert job["needs"] == ["changes", "unit"]
     first = job["steps"][0]
     assert first["name"] == "Unit test shards"
-    assert first["if"] == "needs.changes.outputs.docs_only != 'true'"
+    assert first["if"] == (
+        "needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'"
+    )
     assert first["env"] == {"RESULT": "${{ needs.unit.result }}"}
     assert '[ "$RESULT" != "success" ]' in first["run"]
     assert "exit 1" in first["run"]
@@ -1475,7 +1480,7 @@ def test_the_steps_only_emit_lower_case_true_and_false() -> None:
     emitted: set[str] = set()
     for step in _jobs("ci.yml")["changes"]["steps"]:
         script = step.get("run", "")
-        emitted.update(re.findall(r'verdict="(\w+)"', script))
+        emitted.update(re.findall(r'\b(?:verdict|ui_only|docs_tests)="(\w+)"', script))
         emitted.update(re.findall(r'already_tested=(\w+)"?', script))
         emitted.update(re.findall(r"\b(?:nightly|full|idle|integration)=(\w+)", script))
     assert emitted == {"true", "false"}
@@ -1755,6 +1760,174 @@ def test_a_failed_changes_job_runs_the_lean_tier() -> None:
         assert runs(job, {"event": "pull_request"}), name
     for name in (*FULL_ONLY, *INTEGRATION):
         assert not runs(_jobs("ci.yml")[name], {}), name
+
+
+UI_ONLY = {
+    "event": "pull_request",
+    "docs_only": "false",
+    "ui_only": "true",
+    "docs_tests": "false",
+    "already_tested": "false",
+    "nightly": "false",
+    "full": "false",
+    "integration": "false",
+}
+"""The outputs of ``changes`` for a pull request that changes ``ui/`` only."""
+
+
+@pytest.mark.parametrize(
+    ("outputs", "expected"),
+    [
+        pytest.param(
+            UI_ONLY,
+            {"changes", "lint", "docs", "test", "release-gate", "budgets", *LEAN} - {"quarantine"},
+            id="UI-only",
+        ),
+        pytest.param(
+            {**UI_ONLY, "integration": "true"},
+            {"changes", "lint", "docs", "test", "release-gate", "budgets", "integration", *LEAN}
+            - {"quarantine"},
+            id="UI-only with the label ci:integration",
+        ),
+        pytest.param(
+            {**UI_ONLY, "ui_only": "false"},
+            {"changes", "test", "release-gate", "budgets", "unit", *LEAN},
+            id="any other pull request",
+        ),
+    ],
+)
+def test_a_ui_only_pull_request_skips_the_python_unit_jobs(
+    outputs: dict[str, str], expected: set[str]
+) -> None:
+    """The ``unit`` shards and ``quarantined tests`` skip; every required check still runs."""
+    started = {name for name, job in _jobs("ci.yml").items() if runs(job, outputs)}
+    assert started == expected
+
+
+_STEP_TERM = re.compile(
+    r"^(?:needs\.changes\.outputs\.(\w+)|matrix\.(python-version)) (==|!=) '([\w.]+)'$"
+)
+
+
+def _step_runs(step: dict, outputs: dict[str, str], python: str = "3.14") -> bool:
+    """Evaluate a step's ``if`` of ``||``-joined ``&&`` terms, the way Actions does.
+
+    Parameters
+    ----------
+    step
+        A step of the ``test`` job; without ``if`` it runs. ``always()`` counts as true: the
+        steps before it succeed here.
+    outputs
+        The outputs of ``changes``; a missing one reads as the empty string.
+    python
+        The matrix's Python version.
+
+    Returns
+    -------
+    bool
+        Whether the step runs, assuming the steps before it succeeded.
+    """
+    values = {**outputs, "python-version": python}
+    for alternative in step.get("if", "true").split(" || "):
+        matched = True
+        for term in alternative.split(" && "):
+            if term in ("true", "always()"):
+                continue
+            found = _STEP_TERM.match(term)
+            assert found, f"a condition this test cannot evaluate: {term}"
+            output, matrix, operator, expected = found.groups()
+            value = values.get(output or matrix, "")
+            if (value.lower() == expected.lower()) != (operator == "=="):
+                matched = False
+        if matched:
+            return True
+    return False
+
+
+SETUP = {"checkout", "setup-uv", "sync"}
+COVERAGE = {
+    "Download the shards' coverage data",
+    "Combine the coverage of the shards",
+    "Coverage gate",
+    "Download the shards' junit reports",
+    "Slow-test ratchet",
+    "Upload the coverage report",
+}
+
+
+def _test_job_steps(outputs: dict[str, str], python: str = "3.14") -> set[str]:
+    """Name the steps of ``test`` that run for the given outputs of ``changes``.
+
+    Parameters
+    ----------
+    outputs
+        The outputs of ``changes``.
+    python
+        The matrix's Python version.
+
+    Returns
+    -------
+    set of str
+        The names of the steps that run; the unnamed set-up steps as ``checkout``,
+        ``setup-uv`` and ``sync``.
+    """
+    names = []
+    for step in _jobs("ci.yml")["test"]["steps"]:
+        if "name" in step:
+            names.append((step["name"], step))
+        elif step.get("uses", "").startswith("actions/checkout@"):
+            names.append(("checkout", step))
+        elif step.get("uses", "").startswith("astral-sh/setup-uv@"):
+            names.append(("setup-uv", step))
+        else:
+            assert step["run"] == "uv sync --all-packages --locked", step
+            names.append(("sync", step))
+    return {name for name, step in names if _step_runs(step, outputs, python)}
+
+
+@pytest.mark.parametrize(
+    ("outputs", "expected"),
+    [
+        pytest.param(UI_ONLY, SETUP | {"Tests that read the interface"}, id="UI-only"),
+        pytest.param(
+            {**UI_ONLY, "docs_tests": "true"},
+            SETUP | {"Tests that read the interface", "Documentation tests"},
+            id="UI and documentation",
+        ),
+        pytest.param(
+            {**UI_ONLY, "ui_only": "false", "docs_only": "true", "docs_tests": "true"},
+            SETUP | {"Documentation tests"},
+            id="documentation only",
+        ),
+        pytest.param(
+            {**UI_ONLY, "ui_only": "false"},
+            SETUP | {"Unit test shards"} | COVERAGE,
+            id="any other pull request",
+        ),
+        pytest.param({}, SETUP | {"Unit test shards"} | COVERAGE, id="changes failed"),
+    ],
+)
+def test_the_required_test_check_runs_what_the_change_needs(
+    outputs: dict[str, str], expected: set[str]
+) -> None:
+    """A UI-only change runs the tests that read ``ui/``: no shard check, no coverage gate."""
+    assert _test_job_steps(outputs) == expected
+
+
+def test_the_full_run_s_3_11_check_is_unchanged() -> None:
+    """``test (3.11)`` only checks its shard: no set-up, no coverage, no interface tests."""
+    full = {**UI_ONLY, "ui_only": "false", "full": "true", "nightly": "true"}
+    assert _test_job_steps(full, python="3.11") == {"Unit test shards"}
+
+
+def test_the_ui_only_step_says_why_the_unit_tests_did_not_run() -> None:
+    """The log of ``test (3.14)`` says what it skipped and why, before it runs anything."""
+    run = _test_steps()["Tests that read the interface"]["run"]
+    first = run.splitlines()[0]
+    assert first.startswith('echo "::notice::Only ui/')
+    assert "Python unit tests" in first
+    assert "coverage gate" in first
+    assert "--cov" not in run
 
 
 WITH_PERMISSIONS = ("changes", "budgets", "release-gate")

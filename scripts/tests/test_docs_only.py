@@ -1,6 +1,10 @@
 """Tests for the docs-only and UI-only checks and for the workflows that depend on them."""
 
+import ast
 import io
+import os
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -193,6 +197,241 @@ def test_an_unknown_option_prints_no_verdict(capsys: pytest.CaptureFixture[str])
     assert capsys.readouterr().out == ""
 
 
+FAKE_GH = """#!/bin/sh
+# Stands in for `gh api .../contents/scripts/docs_only.py?ref=BASE` and `.../pulls/N/files`.
+case "$2" in
+  */contents/*) [ "$FAKE_FETCH_FAIL" = "1" ] && exit 1; cat "$FAKE_SCRIPT" ;;
+  */pulls/*) printf '%s' "$FAKE_CHANGED" ;;
+  *) exit 1 ;;
+esac
+"""
+OLD_SCRIPT = "import sys\nsys.stdin.read()\nprint('false')\n"
+"""A base's copy from before ``--ui-only``: it ignores the option and answers ``false``."""
+
+
+def _scope(
+    tmp_path: Path,
+    changed: str,
+    *,
+    event: str = "pull_request",
+    script: str | None = None,
+    fetch_fails: bool = False,
+) -> dict[str, str]:
+    """Run ci.yml's ``scope`` step with a stand-in for ``gh`` and read its outputs.
+
+    Parameters
+    ----------
+    tmp_path
+        Scratch directory.
+    changed
+        The changed paths the files API lists, one per line.
+    event
+        ``github.event_name``.
+    script
+        The classifier fetched from the base; this checkout's ``scripts/docs_only.py`` if None.
+    fetch_fails
+        Whether fetching the classifier fails.
+
+    Returns
+    -------
+    dict of str to str
+        The step's outputs.
+    """
+    step = next(s for s in _jobs("ci.yml")["changes"]["steps"] if s.get("id") == "scope")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "gh").write_text(FAKE_GH)
+    (bin_dir / "gh").chmod(0o755)
+    source = tmp_path / "base_docs_only.py"
+    source.write_text(script if script is not None else (ROOT / "scripts/docs_only.py").read_text())
+    runner_temp = tmp_path / "runner"
+    runner_temp.mkdir()
+    out = tmp_path / "out"
+    out.write_text("")
+    env = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "GITHUB_OUTPUT": str(out),
+        "RUNNER_TEMP": str(runner_temp),
+        "GITHUB_REPOSITORY": "o/r",
+        "EVENT": event,
+        "PR": "7",
+        "BASE_SHA": "b" * 40,
+        "FAKE_SCRIPT": str(source),
+        "FAKE_CHANGED": changed,
+        "FAKE_FETCH_FAIL": "1" if fetch_fails else "0",
+    }
+    runner = tmp_path / "step.sh"
+    runner.write_text(step["run"])
+    shell = step["shell"].replace("{0}", "").split()
+    subprocess.run([*shell, str(runner)], env=env, check=True, capture_output=True)
+    return dict(line.split("=", 1) for line in out.read_text().splitlines())
+
+
+def _verdicts(docs_only: str, ui_only: str, docs_tests: str) -> dict[str, str]:
+    return {"docs_only": docs_only, "ui_only": ui_only, "docs_tests": docs_tests}
+
+
+@pytest.mark.parametrize(
+    ("changed", "expected"),
+    [
+        pytest.param("ui/src/App.tsx\n", _verdicts("false", "true", "false"), id="UI-only"),
+        pytest.param(
+            "ui/src/App.tsx\ndocs/site/index.md\n",
+            _verdicts("false", "true", "true"),
+            id="UI and documentation",
+        ),
+        pytest.param("docs/site/index.md\n", _verdicts("true", "false", "true"), id="docs-only"),
+        pytest.param(
+            "ui/src/App.tsx\nscripts/x.py\n", _verdicts("false", "false", "false"), id="UI and py"
+        ),
+        pytest.param("", _verdicts("false", "false", "false"), id="no files"),
+    ],
+)
+def test_the_scope_step_reports_the_verdicts(
+    tmp_path: Path, changed: str, expected: dict[str, str]
+) -> None:
+    """The step's outputs for each kind of change, through the real classifier."""
+    assert _scope(tmp_path, changed) == expected
+
+
+@pytest.mark.parametrize(
+    ("event", "script", "fetch_fails"),
+    [
+        pytest.param("pull_request", OLD_SCRIPT, False, id="a base from before --ui-only"),
+        pytest.param("pull_request", "raise SystemExit(1)\n", False, id="a broken classifier"),
+        pytest.param("pull_request", None, True, id="the fetch fails"),
+        pytest.param("push", None, False, id="a push"),
+    ],
+)
+def test_the_scope_step_says_not_ui_only_on_any_doubt(
+    tmp_path: Path, event: str, script: str | None, fetch_fails: bool
+) -> None:
+    """An old or broken classifier, a failed fetch and another event all run the unit tests."""
+    outputs = _scope(
+        tmp_path, "ui/src/App.tsx\n", event=event, script=script, fetch_fails=fetch_fails
+    )
+    assert outputs == _verdicts("false", "false", "false")
+
+
+NOT_READERS = {
+    "packages/lakana-server/src/lakana_server/ui.py": "index.html of the built ui_dist",
+    "packages/lakana-server/tests/conftest.py": "index.html of a built dist",
+    "packages/lakana-server/tests/test_browser_guard.py": "index.html of a built dist",
+    "packages/lakana-server/tests/test_ui_real_build.py": "the real build: `ui (gates)` runs it",
+    "packages/lakana-server/tests/test_ui_serving.py": "index.html of a built dist",
+    "scripts/check_built_site.py": "index.html of the documentation site",
+    "scripts/tests/test_check_built_site.py": "index.html of the documentation site",
+    "scripts/check_licenses.py": "lock files in general; its tests use a temporary tree",
+    "scripts/tests/test_check_licenses.py": "a temporary tree",
+    "scripts/check_ui_parity.py": "read through scripts/tests/test_ui_parity.py",
+    "scripts/tests/test_select_tests.py": "changed paths as data",
+    "scripts/tests/test_docs_only.py": "changed paths as data",
+}
+"""Python files that name a file under ``ui/`` without a test of them reading it, and why."""
+
+
+def _named_paths(source: str) -> set[str]:
+    """Collect the strings of a module, and the ``a / "b" / "c"`` chains of them, as paths.
+
+    Parameters
+    ----------
+    source
+        A Python module's source.
+
+    Returns
+    -------
+    set of str
+        Each string constant without spaces, and each run of constants joined by ``/``.
+    """
+
+    def chain(node: ast.expr) -> list[str | None]:
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            return chain(node.left) + chain(node.right)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return [node.value]
+        return [None]
+
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if node.value and not re.search(r"\s", node.value):
+                names.add(node.value.strip("/"))
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            run: list[str] = []
+            for part in [*chain(node), None]:
+                if part is None:
+                    if len(run) > 1:
+                        names.add("/".join(run).strip("/"))
+                    run = []
+                else:
+                    run.append(part)
+    return names
+
+
+def _interface_readers() -> dict[str, set[str]]:
+    """Find the tracked Python files that name a tracked file or folder under ``ui/``.
+
+    A name counts relative to the repository, to ``ui/`` and to ``ui/src/``; a folder counts
+    when the name has a ``/`` and is deeper than ``ui/src`` (``ui`` and ``ui/src`` alone are the
+    roots that tests join file names to).
+
+    Returns
+    -------
+    dict of str to set of str
+        Each such Python file and the paths under ``ui/`` it names.
+    """
+
+    def tracked(*patterns: str) -> list[str]:
+        out = subprocess.run(
+            ["git", "ls-files", "-z", *patterns], cwd=ROOT, check=True, capture_output=True
+        ).stdout
+        return [p for p in out.decode().split("\0") if p]
+
+    files = set(tracked("ui"))
+    folders = {"/".join(f.split("/")[:i]) for f in files for i in range(3, f.count("/") + 1)}
+    readers: dict[str, set[str]] = {}
+    for module in tracked("*.py"):
+        found = set()
+        for name in _named_paths((ROOT / module).read_text(encoding="utf-8")):
+            for candidate in (name, f"ui/{name}", f"ui/src/{name}"):
+                if candidate in files or ("/" in name and candidate in folders):
+                    found.add(candidate)
+        if found:
+            readers[module] = found
+    return readers
+
+
+def test_the_ui_only_check_runs_every_python_test_that_reads_ui() -> None:
+    """A Python test that reads a file under ``ui/`` runs for a UI-only change too.
+
+    A new such test comes with a Python change, which runs the whole suite, this test included:
+    it fails until the test is added to the list of ``test (3.14)`` or to `NOT_READERS`.
+    """
+    run = next(
+        s["run"]
+        for s in _jobs("ci.yml")["test"]["steps"]
+        if s.get("name") == "Tests that read the interface"
+    )
+    listed = set(re.findall(r"\b(?:packages|scripts)/\S+\.py\b", run))
+    assert all((ROOT / path).is_file() for path in listed), listed
+    readers = _interface_readers()
+    missing = {f: sorted(p) for f, p in readers.items() if f not in listed and f not in NOT_READERS}
+    assert missing == {}
+    assert set(NOT_READERS) <= set(readers), set(NOT_READERS) - set(readers)
+
+
+def test_the_reader_scan_finds_the_ways_tests_name_a_file() -> None:
+    """A full path, a file joined to a root, and a ``/`` chain are all found."""
+    source = (
+        'A = ROOT / "ui" / "src" / "api"\n'
+        'B = (UI / "package.json").read_text()\n'
+        'C = json.loads((ROOT / "ui/src/i18n/en.json").read_text())\n'
+        'D = "not a path"\n'
+    )
+    assert {"ui/src/api", "package.json", "ui/src/i18n/en.json"} <= _named_paths(source)
+    assert "not a path" not in _named_paths(source)
+
+
 def _jobs(workflow: str) -> dict:
     """Load the jobs of a workflow file.
 
@@ -217,7 +456,8 @@ def test_the_changes_job_cannot_skip_the_pipeline_by_failing(workflow: str) -> N
     step = next(s for s in job["steps"] if s.get("id") == "scope")
     script = step["run"]
     assert 'verdict="false"' in script.splitlines()[0]
-    assert 'echo "docs_only=${verdict}" >> "$GITHUB_OUTPUT"' in script
+    assert 'echo "docs_only=${verdict}"' in script
+    assert '>> "$GITHUB_OUTPUT"' in script
     assert "set -e" not in script
     assert step["shell"] == "bash --noprofile --norc {0}"
     # The classifier is fetched from the base commit, so a pull request cannot change the
@@ -259,12 +499,14 @@ def test_the_test_job_always_reports_and_runs_the_docs_tests() -> None:
     # test_workflows.py); never one that depends on the pull request's content.
     assert "docs_only" not in job.get("if", "")
     steps = {s["name"]: s for s in job["steps"] if "name" in s}
-    docs_only = "needs.changes.outputs.docs_only == 'true'"
-    assert steps["Documentation tests"]["if"] == docs_only
+    assert steps["Documentation tests"]["if"] == "needs.changes.outputs.docs_tests == 'true'"
     assert steps["Documentation tests"]["run"] == "uv run pytest scripts/tests"
-    assert steps["Unit test shards"]["if"] == "needs.changes.outputs.docs_only != 'true'"
+    assert steps["Unit test shards"]["if"] == (
+        "needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'"
+    )
     assert steps["Coverage gate"]["if"] == (
         "matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'"
+        " && needs.changes.outputs.ui_only != 'true'"
     )
 
 

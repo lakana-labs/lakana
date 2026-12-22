@@ -28,9 +28,10 @@ permissions:
 
 # Every job runs on a GitHub-hosted runner (`ubuntu-latest`, or the pinned macOS image).
 jobs:
-  # Decides whether this pull request changes documentation only (`scripts/docs_only.py`) and
-  # which tier this run is (`tier` step). The jobs below skip their heavy work when it says so.
-  # Every doubt and every error says "not docs-only" and "the lean tier". A push to main runs the
+  # Decides whether this pull request changes documentation only, or the web interface (and
+  # documentation) only (`scripts/docs_only.py`), and which tier this run is (`tier` step). The
+  # jobs below skip their heavy work when it says so. Every doubt and every error says "not
+  # docs-only", "not UI-only" and "the lean tier". A push to main runs the
   # lean tier unless scripts/ci_already_tested.py proves its pull request was just tested on the
   # same tree.
   changes:
@@ -41,6 +42,12 @@ jobs:
       actions: read           # scripts/ci_already_tested.py reads the pull request's runs
     outputs:
       docs_only: ${{ steps.scope.outputs.docs_only }}
+      # Only ui/ and documentation changed: the `unit` shards and `quarantined tests` skip, and
+      # `test (3.14)` runs the Python tests that read files under ui/ instead.
+      ui_only: ${{ steps.scope.outputs.ui_only }}
+      # `test (3.14)` runs the documentation tests (scripts/tests): a docs-only change, or a
+      # UI-only one that changes documentation too.
+      docs_tests: ${{ steps.scope.outputs.docs_tests }}
       # Only a push to main can say true, and only when scripts/ci_already_tested.py proved that
       # the pull request that was merged has just been tested on this very tree; a scheduled run
       # says it too when `main` has not changed since the last successful one. Every doubt, an
@@ -111,7 +118,8 @@ jobs:
             echo "integration=${integration}"
           } >> "$GITHUB_OUTPUT"
       # The classifier is fetched from the base commit, so a pull request cannot change the
-      # rule it is judged by. It is fetched, not checked out.
+      # rule it is judged by. It is fetched, not checked out. A base whose copy predates
+      # `--ui-only` prints `false` for it, never `ui_only=true`: not UI-only.
       - id: scope
         shell: bash --noprofile --norc {0}
         env:
@@ -120,18 +128,26 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          verdict="false"
+          verdict="false" ui_only="false" docs_tests="false"
           if [ "$EVENT" = "pull_request" ]; then
             if gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/docs_only.py?ref=${BASE_SHA}" \
               -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/docs_only.py" \
               && gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --paginate \
               --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed.txt"; then
               if [ "$(python3 "$RUNNER_TEMP/docs_only.py" < "$RUNNER_TEMP/changed.txt")" = "true" ]; then
-                verdict="true"
+                verdict="true" docs_tests="true"
+              elif [ "$(python3 "$RUNNER_TEMP/docs_only.py" --ui-only < "$RUNNER_TEMP/changed.txt")" = "ui_only=true" ]; then
+                ui_only="true"
+                # Every path is under ui/ or documentation: one outside ui/ is documentation.
+                if grep -qv '^ui/' "$RUNNER_TEMP/changed.txt"; then docs_tests="true"; fi
               fi
             fi
           fi
-          echo "docs_only=${verdict}" >> "$GITHUB_OUTPUT"
+          {
+            echo "docs_only=${verdict}"
+            echo "ui_only=${ui_only}"
+            echo "docs_tests=${docs_tests}"
+          } >> "$GITHUB_OUTPUT"
 
       # A push to main: the squash merge of an up-to-date pull request has the tree CI has just
       # tested on that pull request, so `unit`, `test`, `ui` and `quarantined tests` skip (the full
@@ -616,7 +632,7 @@ jobs:
   unit:
     name: unit (${{ matrix.python-version == '3.14' && format('3.14, {0}/6', matrix.shard) || '3.11' }})
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.ui_only != 'true' }}
     timeout-minutes: ${{ matrix.python-version == '3.14' && 25 || 90 }}
     runs-on: ubuntu-latest
     strategy:
@@ -693,7 +709,10 @@ jobs:
 
   # `test (3.14)` is a required check, so this job always runs and reports (`test (3.11)` is the
   # full run's, and not required): it passes only when every `unit` shard did, and for a docs-only change it runs the tests that
-  # read the documentation instead. `test (3.14)` combines the shards' coverage and runs the
+  # read the documentation instead. For a UI-only change (ui/, and documentation, only) the
+  # shards skip and it runs the Python tests that read files under ui/, without coverage, and the
+  # documentation tests if documentation changed too (`ui (gates)` runs the server's tests against
+  # the real build); scripts/tests/test_docs_only.py checks that the list names every such test. `test (3.14)` combines the shards' coverage and runs the
   # coverage gate and the slow-test ratchet. The matrix holds 3.14 alone, or 3.11 alone in the
   # full run (see `python_versions` above). `needs.unit.result` covers every shard of the version, so a
   # failing shard fails the check; its own job names it.
@@ -709,7 +728,7 @@ jobs:
         python-version: ${{ fromJSON(needs.changes.outputs.python_versions || '["3.14"]') }}
     steps:
       - name: Unit test shards
-        if: needs.changes.outputs.docs_only != 'true'
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'
         env:
           RESULT: ${{ needs.unit.result }}
         run: |
@@ -717,22 +736,39 @@ jobs:
             echo "::error::A unit shard ended with '$RESULT': the failing job of this run is named 'unit (VERSION, SHARD)', and its log names the test."
             exit 1
           fi
-      - if: needs.changes.outputs.docs_only == 'true' || matrix.python-version == '3.14'
+      - if: needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.ui_only == 'true' || matrix.python-version == '3.14'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0          # hatch-vcs needs tags to compute a version
-      - if: needs.changes.outputs.docs_only == 'true' || matrix.python-version == '3.14'
+      - if: needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.ui_only == 'true' || matrix.python-version == '3.14'
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
-      - if: needs.changes.outputs.docs_only == 'true' || matrix.python-version == '3.14'
+      - if: needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.ui_only == 'true' || matrix.python-version == '3.14'
         run: uv sync --all-packages --locked
       - name: Documentation tests
-        if: needs.changes.outputs.docs_only == 'true'
+        if: needs.changes.outputs.docs_tests == 'true'
         run: uv run pytest scripts/tests
+      - name: Tests that read the interface
+        if: needs.changes.outputs.ui_only == 'true'
+        run: |
+          echo "::notice::Only ui/ (and documentation) changed: the Python unit tests and the Python coverage gate do not run, only the Python tests that read files under ui/."
+          uv run pytest -n auto --maxprocesses 3 --dist loadfile -p no:cacheprovider \
+            packages/lakana-server/tests/test_step_up_ui.py \
+            scripts/tests/test_docs_look.py \
+            scripts/tests/test_docs_site.py \
+            scripts/tests/test_no_legacy_name.py \
+            scripts/tests/test_npm_audit.py \
+            scripts/tests/test_oidc_how_tos.py \
+            scripts/tests/test_ui_connection_kinds.py \
+            scripts/tests/test_ui_grant_vocabulary.py \
+            scripts/tests/test_ui_parity.py \
+            scripts/tests/test_ui_project.py \
+            scripts/tests/test_user_text_urls.py \
+            scripts/tests/test_workflows.py
       - name: Download the shards' coverage data
-        if: matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'
+        if: matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           pattern: coverage-data-*
@@ -741,14 +777,14 @@ jobs:
       # One report from all the shards. The gate names the files and lines it fails on, and
       # `coverage.json` is uploaded below, so no per-file table is printed.
       - name: Combine the coverage of the shards
-        if: matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'
+        if: matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'
         run: |
           uv run coverage combine coverage-data
           uv run coverage json
       # The floor of 80 % over everything; a pull request is also held to 90 % of the lines it
       # changes. `fetch-depth: 0` above brings the base commit.
       - name: Coverage gate
-        if: matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'
+        if: matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'
         env:
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -757,7 +793,7 @@ jobs:
           if [ "$EVENT" = "pull_request" ]; then base=(--base "$BASE_SHA"); fi
           uv run python scripts/coverage_gate.py --kind python "${base[@]}"
       - name: Download the shards' junit reports
-        if: matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'
+        if: matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           pattern: junit-unit-*
@@ -766,12 +802,12 @@ jobs:
       # A unit test of 2 s or more must be marked slow, and the number of slow tests may fall,
       # never rise (scripts/time-budgets.toml, scripts/slow-tests-baseline.json).
       - name: Slow-test ratchet
-        if: matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'
+        if: matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'
         run: uv run python scripts/time_budgets.py slow-tests --confirm junit/*.xml
       # The report the gate read, kept for a week so a missed line can be looked up without
       # running the suite again.
       - name: Upload the coverage report
-        if: always() && matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'
+        if: always() && matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: coverage-report
@@ -917,7 +953,7 @@ jobs:
   quarantine:
     name: quarantined tests
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' && needs.changes.outputs.ui_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
