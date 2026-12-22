@@ -13,8 +13,10 @@ The example projects under ``docs/examples/`` are not documentation, whatever th
 suffix: they are code that CI runs, and a change to one must run it.
 
 Every doubt resolves to ``false``, which runs the whole pipeline: an empty list, a
-path that is not plainly relative, and a listing long enough to have been cut short
-by the pull-request files API.
+path that is not plainly relative, and a listing long enough to have been cut short.
+The workflows read the paths from the comparison of the event's commits
+(``compare/BASE...HEAD``), which lists at most 300 files; they give no verdict for 300 or
+more before this script runs.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ import sys
 from collections.abc import Sequence
 
 MAX_FILES = 3000
-"""The pull-request files API returns at most this many entries."""
+"""A listing this long is a doubt whatever its source (the pull-request files API stops here)."""
 
 
 def _is_plain(path: str) -> bool:
@@ -33,7 +35,7 @@ def _is_plain(path: str) -> bool:
     Parameters
     ----------
     path
-        A path as the pull-request files API reports it.
+        A path as the GitHub API reports it.
 
     Returns
     -------
@@ -51,7 +53,7 @@ def _is_interface(path: str) -> bool:
     Parameters
     ----------
     path
-        A repository-relative path as the pull-request files API reports it.
+        A repository-relative path as the GitHub API reports it.
 
     Returns
     -------
@@ -68,7 +70,7 @@ def _is_documentation(path: str) -> bool:
     Parameters
     ----------
     path
-        A repository-relative path as the pull-request files API reports it.
+        A repository-relative path as the GitHub API reports it.
 
     Returns
     -------

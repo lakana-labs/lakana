@@ -3,6 +3,7 @@
 import ast
 import functools
 import io
+import json
 import os
 import re
 import subprocess
@@ -198,13 +199,30 @@ def test_an_unknown_option_prints_no_verdict(capsys: pytest.CaptureFixture[str])
     assert capsys.readouterr().out == ""
 
 
-FAKE_GH = """#!/bin/sh
-# Stands in for `gh api .../contents/scripts/docs_only.py?ref=BASE` and `.../pulls/N/files`.
-case "$2" in
-  */contents/*) [ "$FAKE_FETCH_FAIL" = "1" ] && exit 1; cat "$FAKE_SCRIPT" ;;
-  */pulls/*) printf '%s' "$FAKE_CHANGED" ;;
-  *) exit 1 ;;
-esac
+FAKE_GH = """#!/usr/bin/env python3
+# Stands in for `gh api`: the classifier from `contents/...`, the event's comparison from
+# `compare/BASE...HEAD` (run through the step's own --jq filter with jq), and the live pull
+# request's files from `pulls/N/files`. It logs each path it is asked for.
+import os, subprocess, sys
+
+args = sys.argv[2:]
+path = args[0]
+with open(os.environ["FAKE_GH_LOG"], "a") as log:
+    log.write(path + "\\n")
+if "/contents/" in path:
+    if os.environ["FAKE_FETCH_FAIL"] == "1":
+        sys.exit(1)
+    sys.stdout.write(open(os.environ["FAKE_SCRIPT"]).read())
+elif "/compare/" in path:
+    if os.environ["FAKE_COMPARE_FAIL"] == "1":
+        sys.exit(1)
+    jq = args[args.index("--jq") + 1]
+    answer = os.environ["FAKE_COMPARE"]
+    sys.exit(subprocess.run(["jq", "-r", jq], input=answer, text=True).returncode)
+elif "/pulls/" in path:
+    sys.stdout.write(os.environ["FAKE_LIVE"])
+else:
+    sys.exit(1)
 """
 OLD_SCRIPT = "import sys\nsys.stdin.read()\nprint('false')\n"
 """A base's copy from before ``--ui-only``: it ignores the option and answers ``false``."""
@@ -212,9 +230,11 @@ OLD_SCRIPT = "import sys\nsys.stdin.read()\nprint('false')\n"
 
 def _scope(
     tmp_path: Path,
-    changed: str,
+    changed: str | list[dict[str, str]] | None,
     *,
     workflow: str = "ci.yml",
+    live: str = "",
+    compare_fails: bool = False,
     event: str = "pull_request",
     script: str | None = None,
     fetch_fails: bool = False,
@@ -228,9 +248,15 @@ def _scope(
     tmp_path
         Scratch directory.
     changed
-        The changed paths the files API lists, one per line.
+        The files of the event's comparison: paths one per line, or the API's ``files``
+        entries (with ``previous_filename`` for a rename), or None for an answer without
+        ``files``.
     workflow
         The workflow file whose step runs.
+    live
+        The files the live pull request lists, one per line, which must not count.
+    compare_fails
+        Whether the comparison API fails.
     event
         ``github.event_name``.
     script
@@ -248,6 +274,9 @@ def _scope(
         The step's outputs.
     """
     step = next(s for s in _jobs(workflow)["changes"]["steps"] if s.get("id") == "scope")
+    assert step["env"]["BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
+    assert step["env"]["HEAD_SHA"] == "${{ github.event.pull_request.head.sha }}"
+    assert "PR" not in step["env"]
     assert step["env"]["BASE_REF"] == "${{ github.event.pull_request.base.ref }}"
     assert step["env"]["DEFAULT_BRANCH"] == "${{ github.event.repository.default_branch }}"
     bin_dir = tmp_path / "bin"
@@ -266,18 +295,31 @@ def _scope(
         "RUNNER_TEMP": str(runner_temp),
         "GITHUB_REPOSITORY": "o/r",
         "EVENT": event,
-        "PR": "7",
         "BASE_SHA": "b" * 40,
+        "HEAD_SHA": "c" * 40,
         "BASE_REF": base_ref,
         "DEFAULT_BRANCH": default_branch,
         "FAKE_SCRIPT": str(source),
-        "FAKE_CHANGED": changed,
+        "FAKE_COMPARE": json.dumps(
+            {}
+            if changed is None
+            else {"files": [{"filename": p} for p in changed.splitlines()]}
+            if isinstance(changed, str)
+            else {"files": changed}
+        ),
+        "FAKE_COMPARE_FAIL": "1" if compare_fails else "0",
+        "FAKE_LIVE": live,
+        "FAKE_GH_LOG": str(tmp_path / "gh.log"),
         "FAKE_FETCH_FAIL": "1" if fetch_fails else "0",
     }
     runner = tmp_path / "step.sh"
     runner.write_text(step["run"])
     shell = step["shell"].replace("{0}", "").split()
     subprocess.run([*shell, str(runner)], env=env, check=True, capture_output=True)
+    if event == "pull_request" and base_ref == default_branch and base_ref:
+        asked = (tmp_path / "gh.log").read_text().splitlines()
+        assert f"repos/o/r/compare/{'b' * 40}...{'c' * 40}" in asked or fetch_fails, asked
+        assert not [a for a in asked if "/pulls/" in a], asked
     return dict(line.split("=", 1) for line in out.read_text().splitlines())
 
 
@@ -359,6 +401,75 @@ def test_only_a_pull_request_into_the_default_branch_gets_a_reduced_run(
     )
     assert set(outputs.values()) == {"false"}
     assert set(outputs) == set(reduced)
+
+
+def _no_verdict(workflow: str) -> dict[str, str]:
+    return _verdicts("false", "false", "false") if workflow == "ci.yml" else {"docs_only": "false"}
+
+
+IN_SCOPE = {"ci.yml": "ui/src/App.tsx", "security.yml": "docs/site/index.md"}
+"""A path that gets each workflow's reduced verdict."""
+
+
+@pytest.mark.parametrize("workflow", sorted(IN_SCOPE))
+def test_the_files_come_from_the_event_s_commits_not_the_live_pull_request(
+    tmp_path: Path, workflow: str
+) -> None:
+    """Retargeted and re-run, the live pull request lists other files; they do not count."""
+    path = IN_SCOPE[workflow]
+    python = "packages/lakana/src/lakana/cli.py\n"
+    assert _scope(tmp_path / "a", python, workflow=workflow, live=f"{path}\n") == _no_verdict(
+        workflow
+    )
+    assert _scope(tmp_path / "b", f"{path}\n", workflow=workflow, live=python) != _no_verdict(
+        workflow
+    )
+
+
+@pytest.mark.parametrize("workflow", sorted(IN_SCOPE))
+def test_a_comparison_of_300_files_may_have_been_cut_short(tmp_path: Path, workflow: str) -> None:
+    """The comparison lists at most 300 files: 299 still get a verdict, 300 do not."""
+    folder = "ui/src" if workflow == "ci.yml" else "docs/site"
+    files = [{"filename": f"{folder}/f{n}.md"} for n in range(300)]
+    assert _scope(tmp_path / "a", files[:299], workflow=workflow) != _no_verdict(workflow)
+    assert _scope(tmp_path / "b", files, workflow=workflow) == _no_verdict(workflow)
+
+
+@pytest.mark.parametrize("workflow", sorted(IN_SCOPE))
+def test_a_rename_out_of_packages_counts_its_old_name(tmp_path: Path, workflow: str) -> None:
+    """``previous_filename`` is a changed path too: the file left the Python code."""
+    renamed = [
+        {
+            "filename": IN_SCOPE[workflow],
+            "previous_filename": "packages/lakana/src/lakana/cli.py",
+            "status": "renamed",
+        }
+    ]
+    assert _scope(tmp_path, renamed, workflow=workflow) == _no_verdict(workflow)
+
+
+@pytest.mark.parametrize("workflow", sorted(IN_SCOPE))
+@pytest.mark.parametrize(
+    "compare",
+    [
+        pytest.param({"compare_fails": True}, id="an API error"),
+        pytest.param({"changed": []}, id="no files"),
+        pytest.param({"changed": [{"name": "ui/a.ts"}]}, id="an answer without filenames"),
+        pytest.param({"changed": None}, id="an answer without files"),
+    ],
+)
+def test_an_unreadable_comparison_gives_no_verdict(
+    tmp_path: Path, workflow: str, compare: dict
+) -> None:
+    """An error, an empty list or an odd answer runs the whole pipeline."""
+    changed = compare.get("changed", f"{IN_SCOPE[workflow]}\n")
+    outputs = _scope(
+        tmp_path,
+        changed,
+        workflow=workflow,
+        compare_fails=compare.get("compare_fails", False),
+    )
+    assert outputs == _no_verdict(workflow)
 
 
 UI_NOT_READERS = {

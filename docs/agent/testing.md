@@ -374,7 +374,10 @@ it proves the content was tested (below).
 Markdown file that is not inside a package's `src` tree. **`docs/examples/` counts as code**,
 Markdown files included, so that editing an example runs it. Anything else, including a workflow
 file, `LICENSE`, `NOTICE` and an `mkdocs.yml` anywhere but the root, runs the whole pipeline. So does every doubt: an empty or very
-long file list, or a failure of the detection itself.
+long file list, or a failure of the detection itself. The list is that of the event's own commits,
+`compare/BASE...HEAD` with the old name of every renamed file, not the live pull request's: a
+re-run keeps its event, and the pull request may have been retargeted since. The comparison lists
+at most 300 files, so 300 or more give no verdict.
 
 Two things keep this from weakening the required checks:
 
