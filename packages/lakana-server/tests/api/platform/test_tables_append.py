@@ -488,7 +488,6 @@ def test_append_schema_mismatch_is_422_naming_column(client: TestClient) -> None
     assert "id" in response.json()["detail"]
 
 
-@pytest.mark.slow
 def test_append_records_audit_event(client: TestClient) -> None:
     """A successful append records TABLE_APPENDED with no data values in its detail."""
     create_environment(client)
