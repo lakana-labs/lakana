@@ -13,13 +13,14 @@
 "unit (3.11)" = 60
 "unit (macos)" = 60
 "unit (*)" = 15
-"integration (*)" = 60
+# A job of a reusable workflow is reported as `CALLER / JOB` (integration.yml, called as
+# `integration` by ci.yml and as `integration-label` by ci-label.yml).
+"* / integration (*)" = 60
+"* / docs-examples (*)" = 60
+"* / docs-examples" = 5
 "test (*)" = 10
 "release gate" = 5
 "release gate (rerun)" = 15
-"integration" = 5
-"docs-examples (*)" = 60
-"docs-examples" = 5
 "compose-smoke" = 60
 "five-minute" = 60
 "lint" = 10

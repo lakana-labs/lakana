@@ -3,7 +3,8 @@ name: Scheduled failure report
 # A failed scheduled run notifies only the last person who edited its cron, so the weekly image
 # scan failed unseen for three weeks. This turns the failure of a scheduled security or canary
 # workflow (the nightly full run of CI included) into an open issue: one per workflow, labelled
-# type:security and assigned to the maintainer; a further failure while it is open adds a comment. Close the issue once a
+# type:security and assigned to the maintainer (the nightly CI run, a test failure, is labelled
+# area:ci and type:bug instead); a further failure while it is open adds a comment. Close the issue once a
 # scheduled run passes again. scripts/tests/test_workflows.py pins the list below to every
 # scheduled workflow (mutation.yml is left out on purpose).
 
@@ -33,13 +34,15 @@ jobs:
         run: |
           set -euo pipefail
           export TITLE="Scheduled run failed: $WORKFLOW"
+          # The nightly CI run fails on a test, not on a security control.
+          if [ "$WORKFLOW" = "CI" ]; then labels="area:ci,type:bug"; else labels="type:security"; fi
           body="The scheduled run of $WORKFLOW failed on $SHA: $RUN_URL"
-          number=$(gh issue list --state open --label type:security --limit 200 \
+          number=$(gh issue list --state open --label "${labels%%,*}" --limit 200 \
             --json number,title --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
           if [ -n "$number" ]; then
             gh issue comment "$number" --body "$body"
           else
-            gh issue create --title "$TITLE" --label type:security --assignee chrschy --body "$body
+            gh issue create --title "$TITLE" --label "$labels" --assignee chrschy --body "$body
 
           Next step: read the failed job's log at the link above. For the image scan (Trivy), follow
           docs/agent/security.md, \"Image scan\". Close this issue once a scheduled run passes;

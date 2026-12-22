@@ -321,7 +321,7 @@ every missing output of it means "the lean tier".
 | Event | Runs |
 |---|---|
 | Pull request (draft or not, Dependabot's too) | the lean tier: `lint`, `ui`, `docs`, the 3.14 `unit` shards (six) and `test (3.14)` (the coverage gate and the ratchets), `quarantined tests`, `release gate`, `time budgets` |
-| Pull request with the label `ci:integration` | the lean tier plus the integration jobs (`integration (services)`, `(python assets)`, `(docker)`) and `docs-examples` |
+| Pull request with the label `ci:integration` | the lean tier plus `integration / ...` (`integration (services)`, `(python assets)`, `(docker)` and `docs-examples`); adding the label starts only the latter, as `integration-label / ...` |
 | Documentation-only pull request | see the section above: `test (3.14)` (the documentation tests), `docs`, `release gate`, `time budgets` |
 | Release pull request (branch `release-please--*`) | the lean tier; `release gate` fails until a full run succeeded on its head commit (below) |
 | Push to `main`: the squash merge of an up-to-date pull request whose last run was green | `lint`, `docs`, `time budgets` (the rest was just tested on the same tree) |
@@ -353,15 +353,14 @@ every missing output of it means "the lean tier".
   way. If you rename one of the two jobs, change `REQUIRED_JOBS` in the script too: until then
   it says "not tested" (safe, but the saving is gone). The job has `actions: read` and
   `pull-requests: read` for this.
-- **The integration jobs** (the full tier, or the label `ci:integration`) run side by side, so
-  each failure is named by its own job and none waits for another, and each is one job, without
-  shards: `integration (services)` runs the integration tests that install nothing and start no
+- **The integration jobs** (the full tier, or the label `ci:integration`; the reusable workflow
+  `integration.yml`) run side by side, so each failure is named by its own job and none waits
+  for another, and each is one job, without shards: `integration (services)` runs the integration tests that install nothing and start no
   task container (`-m "integration and not docker"`, writing a junit report),
   `integration (docker)` the "Docker isolation tests" (`-m docker` with `LAKANA_TEST_DOCKER=1`,
   see "Docker isolation tests (M7b)"), and `integration (python assets)` builds the wheel index
-  (only it and the Docker job need one) and runs the Python-asset tests, both files. The required
-  check `integration` (not required on a pull request any more) waits for the three jobs and fails
-  naming each one that did not succeed. Each has a 90-minute timeout and a 60-minute budget. They
+  (only it and the Docker job need one) and runs the Python-asset tests, both files. The caller's
+  job `integration` (not a required check) is green only when all the called jobs were. Each has a 90-minute timeout and a 60-minute budget. They
   were three, one and two jobs of 15 minutes (#1005) while every pull request ran them; the full
   tier has time, and each job costs minutes of set-up, so there are fewer.
 - **`compose-smoke`** starts the real console scripts in containers, so it runs for any change under
@@ -506,8 +505,8 @@ breaks: another Python version, another OS, the services, the examples. So (22 D
    checks. The required checks are `lint`, `test (3.14)`, `ui`, `docs`, `release gate`, `conventional`,
    `static` and `secrets`.
 2. **The full tier**: `unit (3.11)`, `unit (macos)` with `test (3.11)` and `test (macos)`,
-   `integration (services)`, `(python assets)` and `(docker)` with `integration`,
-   `docs-examples (examples)` with `docs-examples`, `compose-smoke` and `five-minute`. It runs
+   `integration / integration (services)`, `(python assets)` and `(docker)`,
+   `integration / docs-examples (examples)` with `integration / docs-examples`, `compose-smoke` and `five-minute`. It runs
    - **every night at 02:30 UTC, only if `main` changed**: the `tier` step of `changes` compares
      `main`'s head with the head of the last successful scheduled run of `ci.yml`; if they are
      the same, every job skips (the run says so and costs about a minute), and any doubt runs the
@@ -522,8 +521,14 @@ breaks: another Python version, another OS, the services, the examples. So (22 D
      a change touches what they test (the server's storage, the worker's Docker isolation, a
      Python asset, an example). The label is created once with
      `gh label create ci:integration --description "Run the integration jobs and the docs examples on this PR" --color 0E8A16`.
-     The trigger `labeled` fires for any label, and a new run replaces the one in progress, so
-     put labels on a pull request when you create it.
+     The jobs live in the reusable workflow `integration.yml`. `ci.yml` calls it as the job
+     `integration` (full tier, or a pull request that carries the label, on each push), and
+     `ci-label.yml`, which reacts only to `labeled` and only to this label, calls it as
+     `integration-label`. `ci.yml` has no `labeled` trigger on purpose: a label must not
+     replace the pull request's run, and a run in which the lean jobs were skipped would
+     report skipped checks named `test (3.14)`, `ui` and so on, which count as passing for branch
+     protection. A called job is reported as `CALLER / JOB`, so no check of a label run has a
+     required name (a test pins it), and the label workflow has its own concurrency group.
 3. **No shards in the full tier.** Its jobs are one job each (3.11, macOS, the three integration
    jobs, the examples): wall time matters little there, set-up per job does. A job has a
    timeout of 90 minutes and a budget of 60 (`scripts/time-budgets.toml`); each takes about

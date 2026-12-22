@@ -173,7 +173,7 @@ def test_the_checked_in_budgets_hold_the_issue_s_limits() -> None:
     """
     budgets = read_budgets(ROOT / "scripts" / "time-budgets.toml")
     assert budgets.jobs["unit (*)"] <= 15
-    assert budgets.jobs["integration (*)"] == 60
+    assert budgets.jobs["* / integration (*)"] == 60
     assert budgets.jobs["unit (3.11)"] == budgets.jobs["unit (macos)"] == 60
     assert budgets.threshold_seconds == pytest.approx(2.0)
     assert read_baseline(ROOT / "scripts" / "slow-tests-baseline.json") >= 0

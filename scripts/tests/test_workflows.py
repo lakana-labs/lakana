@@ -219,7 +219,14 @@ RUNNER = (
     " && vars.CI_RUNNER) || 'ubuntu-latest' }}"
 )
 MACOS_JOB = "unit-macos"
-SWITCHABLE = ("ci.yml", "security.yml", "conventional.yml", "mutation.yml", "security-deep.yml")
+SWITCHABLE = (
+    "ci.yml",
+    "integration.yml",
+    "security.yml",
+    "conventional.yml",
+    "mutation.yml",
+    "security-deep.yml",
+)
 
 
 @pytest.mark.parametrize("workflow", SWITCHABLE)
@@ -230,8 +237,8 @@ def test_every_ci_job_can_run_on_the_configured_runner(workflow: str) -> None:
     dependency versions nobody has looked at yet.
     """
     for name, job in _jobs(workflow).items():
-        if (workflow, name) == ("ci.yml", MACOS_JOB):
-            continue  # GitHub offers macOS only on its own runners: see the test below
+        if (workflow, name) == ("ci.yml", MACOS_JOB) or "uses" in job:
+            continue  # macOS only on GitHub's runners (see below); a call has no runner
         assert job["runs-on"] == RUNNER, f"{workflow}: job `{name}` must use `runs-on: {RUNNER}`"
 
 
@@ -1503,17 +1510,16 @@ def test_the_evaluator_compares_strings_without_regard_to_case() -> None:
 
 
 def test_a_pull_request_runs_on_the_events_that_change_what_it_tests() -> None:
-    """Opening, pushing to, re-opening and labelling a pull request start a run; a draft is no tier.
+    """Opening, pushing to and re-opening a pull request start a run; a draft is no tier.
 
-    ``labeled`` is how ``ci:integration`` starts the integration jobs; a scheduled and a manual
-    trigger carry the full tier. ``ready_for_review`` is gone: a draft runs the same jobs.
+    A label does not (``ci-label.yml`` handles it); a scheduled and a manual trigger carry the
+    full tier. ``ready_for_review`` is gone: a draft runs the same jobs.
     """
     triggers = _workflow()[True]
     assert set(triggers["pull_request"]["types"]) == {
         "opened",
         "synchronize",
         "reopened",
-        "labeled",
     }
     assert set(triggers) == {"pull_request", "push", "schedule", "workflow_dispatch"}
     assert triggers["push"] == {"branches": ["main"]}
@@ -1699,14 +1705,8 @@ def test_the_python_versions_come_from_the_changes_job() -> None:
 
 
 FULL_ONLY = ("unit-macos", "test-macos", "five-minute", "compose-smoke")
-INTEGRATION = (
-    "integration",
-    "integration-services",
-    "integration-docker",
-    "integration-assets",
-    "docs-examples",
-    "docs-examples-shard",
-)
+INTEGRATION = ("integration",)
+"""The caller of integration.yml: its jobs have no conditions of their own."""
 LEAN = (
     "lint",
     "ui",
@@ -1787,13 +1787,8 @@ SKIPPED_WHEN_TESTED = (
     "ui-visual",
     "test",
     "integration",
-    "integration-services",
-    "integration-docker",
-    "integration-assets",
     "five-minute",
     "compose-smoke",
-    "docs-examples",
-    "docs-examples-shard",
     "quarantine",
 )
 TESTED_TERM = "needs.changes.outputs.already_tested != 'true'"
@@ -2189,7 +2184,6 @@ def test_the_full_run_re_runs_the_gate_of_the_pull_request_when_it_succeeds() ->
         "changes",
         "test",
         "test-macos",
-        "docs-examples",
         "integration",
         "five-minute",
         "compose-smoke",
@@ -2625,6 +2619,8 @@ def test_a_fork_pull_request_never_reaches_the_configured_runner() -> None:
     assert RUNNER.index("head.repo.full_name") < RUNNER.index("vars.CI_RUNNER")
     for path in sorted(WORKFLOWS.glob("*.yml")):
         for name, job in yaml.safe_load(path.read_text())["jobs"].items():
+            if "uses" in job:  # a call of a reusable workflow: its jobs are checked in their file
+                continue
             runs_on = str(job["runs-on"])
             assert "self-hosted" not in runs_on, f"{path.name}: job `{name}`"
             if "CI_RUNNER" in runs_on:
@@ -3468,7 +3464,7 @@ def test_the_docker_isolation_tests_have_a_step_of_their_own_that_needs_docker()
     Its own step, so a Docker failure is named as such; `LAKANA_TEST_DOCKER=1` makes a missing
     Docker a failure instead of a skip, and the first step leaves these tests out.
     """
-    jobs = _jobs("ci.yml")
+    jobs = _jobs("integration.yml")
     first = next(
         s for s in jobs["integration-services"]["steps"] if s.get("name") == "Integration tests"
     )
@@ -3492,7 +3488,7 @@ def test_a_hanging_docker_test_dumps_its_stacks_before_the_step_is_cut() -> None
     """The step stops inside the job budget, after the stack dump, so the log survives (#475)."""
     docker = next(
         s
-        for s in _jobs("ci.yml")["integration-docker"]["steps"]
+        for s in _jobs("integration.yml")["integration-docker"]["steps"]
         if s.get("name") == "Docker isolation tests"
     )
     dump = int(docker["run"].split("faulthandler_timeout=")[1].split()[0])
@@ -3509,7 +3505,7 @@ def test_every_integration_pytest_keeps_its_temp_files_off_the_runners_tmp() -> 
     venv build of the module failed with "Disk quota exceeded" there. `$RUNNER_TEMP` is on the
     work disk, where the wheel directory and uv's cache already live.
     """
-    steps = [step for name in INTEGRATION_JOBS for step in _jobs("ci.yml")[name]["steps"]]
+    steps = [step for name in INTEGRATION_JOBS for step in _jobs("integration.yml")[name]["steps"]]
     pytests = [step for step in steps if "pytest" in step.get("run", "")]
 
     assert len(pytests) == 3
@@ -3524,20 +3520,27 @@ INTEGRATION_JOBS = ("integration-services", "integration-docker", "integration-a
 @pytest.mark.parametrize("name", INTEGRATION_JOBS)
 def test_each_integration_job_has_a_timeout(name: str) -> None:
     """No test waits without a bound, and no integration job may hold a runner for hours."""
-    assert _jobs("ci.yml")[name]["timeout-minutes"] == 90
+    assert _jobs("integration.yml")[name]["timeout-minutes"] == 90
 
 
-def test_the_required_integration_check_passes_only_when_every_integration_job_did() -> None:
-    """``integration`` is a required check: it waits for the three jobs and checks each result."""
+def test_ci_calls_the_integration_workflow_in_the_full_tier_or_for_the_label() -> None:
+    """The caller holds the conditions; the called jobs hold none, so any caller can start them."""
     job = _jobs("ci.yml")["integration"]
-    assert job["needs"] == ["changes", *INTEGRATION_JOBS]
-    assert job["if"] == _jobs("ci.yml")["integration-services"]["if"]
-    for name in INTEGRATION_JOBS:
-        assert job["if"] == _jobs("ci.yml")[name]["if"], name
-    (step,) = job["steps"]
-    assert set(step["env"].values()) == {f"${{{{ needs.{n}.result }}}}" for n in INTEGRATION_JOBS}
-    assert 'exit "$failed"' in step["run"]
-    assert "uses" not in step
+    assert job["uses"] == "./.github/workflows/integration.yml"
+    assert job["needs"] == "changes"
+    assert _terms(job["if"]) == [
+        "!cancelled()",
+        "needs.changes.outputs.docs_only != 'true'",
+        "needs.changes.outputs.integration == 'true'",
+        TESTED_TERM,
+    ]
+    workflow = yaml.safe_load((WORKFLOWS / "integration.yml").read_text())
+    assert workflow[True] == {"workflow_call": None}
+    assert workflow["permissions"] == {"contents": "read"}
+    for name, called in workflow["jobs"].items():
+        assert "if" not in called, name
+        assert "changes" not in str(called.get("needs", "")), name
+    assert set(workflow["jobs"]) == {"docs-examples-shard", "docs-examples", *INTEGRATION_JOBS}
 
 
 PYTHON_ASSET_FILES = (
@@ -3558,7 +3561,7 @@ def test_the_services_and_python_asset_tests_run_in_one_job_each_and_only_assets
     index (the Docker module runs one ingestion asset end to end with the real lakana), each
     job with the same cache and build steps.
     """
-    jobs = _jobs("ci.yml")
+    jobs = _jobs("integration.yml")
     services = jobs["integration-services"]
     assert "strategy" not in services
     assert services["name"] == "integration (services)"
@@ -3593,7 +3596,7 @@ def test_the_services_and_python_asset_tests_run_in_one_job_each_and_only_assets
         assert next(s for s in docker["steps"] if s.get("name") == step_name) == next(
             s for s in assets["steps"] if s.get("name") == step_name
         ), step_name
-    for name, job in jobs.items():
+    for name, job in {**_jobs("ci.yml"), **jobs}.items():
         if name not in ("integration-assets", "integration-docker"):
             assert "build_wheelhouse.sh" not in str(job), name
 
@@ -3607,6 +3610,28 @@ def test_the_two_dockerfiles_pin_the_same_python_314_base_image() -> None:
     assert main == task
 
 
+def _called(caller: str, uses: str) -> list[tuple[str, dict]]:
+    """List the jobs of a called workflow as the checks named ``CALLER / JOB``.
+
+    Parameters
+    ----------
+    caller
+        The calling job's key.
+    uses
+        The ``uses`` path of the calling job.
+
+    Returns
+    -------
+    list of tuple
+        Each job's key and a copy of it whose ``name`` carries the caller's prefix.
+    """
+    called = yaml.safe_load((ROOT / uses).read_text())["jobs"]
+    return [
+        (f"{caller} / {n}", {**j, "name": f"{caller} / {j.get('name', n)}"})
+        for n, j in called.items()
+    ]
+
+
 def _check_names() -> list[str]:
     """Name every check ``ci.yml`` reports, its matrix expanded.
 
@@ -3617,7 +3642,14 @@ def _check_names() -> list[str]:
         without a name, its key followed by the matrix values in parentheses, as Actions does.
     """
     names = []
+    entries: list[tuple[str, dict]] = []
     for key, job in _jobs("ci.yml").items():
+        if "uses" in job:  # a called workflow's jobs are reported as `CALLER / JOB`
+            entries.extend(_called(key, job["uses"]))
+        else:
+            entries.append((key, job))
+    entries.extend(_called("integration-label", "./.github/workflows/integration.yml"))
+    for key, job in entries:
         matrix = job.get("strategy", {}).get("matrix", {})
         versions = ["3.11", "3.14"] if "python-version" in matrix else [None]
         for version in versions:
@@ -3646,10 +3678,11 @@ def test_every_ci_job_has_a_time_budget() -> None:
     assert "release gate" in names
     assert "release gate (rerun)" in names
     assert "test (3.11)" in names
-    assert "integration (services)" in names
-    assert "integration (python assets)" in names
-    assert "docs-examples (examples)" in names
-    assert "docs-examples" in names
+    assert "integration / integration (services)" in names
+    assert "integration / integration (python assets)" in names
+    assert "integration / docs-examples (examples)" in names
+    assert "integration / docs-examples" in names
+    assert "integration-label / integration (docker)" in names
     assert {
         "ui",
         "ui (gates)",
@@ -3710,10 +3743,10 @@ def test_the_documentation_examples_run_in_one_job_of_the_full_tier() -> None:
 
     About half an hour in all (``scripts/docs-example-durations.json``), inside the 60 minutes.
     """
-    job = _jobs("ci.yml")["docs-examples-shard"]
+    job = _jobs("integration.yml")["docs-examples-shard"]
     assert job["name"] == "docs-examples (examples)"
     assert "strategy" not in job
-    assert job["needs"] == "changes"
+    assert "needs" not in job
     assert job["timeout-minutes"] == 90
     step = next(s for s in job["steps"] if "scripts/run_docs_examples.sh" in s.get("run", ""))
     assert "LAKANA_DOCS_SHARD" not in step["env"]
@@ -3731,12 +3764,11 @@ def test_the_documentation_examples_run_in_one_job_of_the_full_tier() -> None:
 
 def test_the_docs_examples_check_collects_the_job_and_compares_the_pages() -> None:
     """``docs-examples`` fails for a failed examples job, then compares the pages."""
-    jobs = _jobs("ci.yml")
+    jobs = _jobs("integration.yml")
     job = jobs["docs-examples"]
-    assert job["needs"] == ["changes", "docs-examples-shard"]
-    assert job["if"] == jobs["docs-examples-shard"]["if"]
+    assert job["needs"] == "docs-examples-shard"
     assert "strategy" not in job
-    assert "name" not in job  # the check keeps the name branch protection requires
+    assert "name" not in job
     first = job["steps"][0]
     assert first["env"] == {"RESULT": "${{ needs.docs-examples-shard.result }}"}
     assert '[ "$RESULT" != "success" ]' in first["run"]
@@ -3957,3 +3989,101 @@ def test_the_house_rules_hold_when_the_baseline_knows_the_violation(tmp_path: Pa
 def test_a_baseline_entry_added_by_hand_fails_the_check(tmp_path: Path) -> None:
     """The baseline only shrinks: an entry the base branch did not hold fails."""
     assert _run_house_rules_step(tmp_path, base="{}", head=_KNOWN) == 1
+
+
+# ---- A label starts the integration jobs without touching ci.yml's run or its required checks ----
+
+REQUIRED_CHECKS = {
+    "lint",
+    "test (3.14)",
+    "ui",
+    "docs",
+    "release gate",
+    "conventional",
+    "static",
+    "secrets",
+}
+"""The required checks (docs/agent/testing.md, "CI tiers"); no label run may report their names."""
+
+
+def test_ci_yml_does_not_react_to_a_label() -> None:
+    """A `labeled` run of ci.yml would replace the pull request's run and skip its required jobs.
+
+    A skipped job named like a required check counts as passing for branch protection, so adding
+    a label after a failed run could make a failing pull request mergeable.
+    """
+    assert "labeled" not in _workflow()[True]["pull_request"]["types"]
+    assert "unlabeled" not in _workflow()[True]["pull_request"]["types"]
+
+
+def test_the_label_workflow_runs_only_the_integration_jobs_for_that_label() -> None:
+    """Its one job calls integration.yml, and only for `ci:integration`; nothing else runs."""
+    workflow = yaml.safe_load((WORKFLOWS / "ci-label.yml").read_text())
+    assert workflow[True] == {"pull_request": {"types": ["labeled"]}}
+    assert workflow["permissions"] == {"contents": "read"}
+    (name, job) = next(iter(workflow["jobs"].items()))
+    assert len(workflow["jobs"]) == 1
+    assert job["if"] == "${{ github.event.label.name == 'ci:integration' }}"
+    assert job["uses"] == "./.github/workflows/integration.yml"
+    assert "steps" not in job
+    assert name == "integration-label"
+
+
+def test_no_check_of_a_label_run_has_the_name_of_a_required_check() -> None:
+    """A called job is `CALLER / JOB`; none of those names, nor the caller's, is a required one."""
+    workflow = yaml.safe_load((WORKFLOWS / "ci-label.yml").read_text())
+    reachable = set(workflow["jobs"])
+    for caller, job in workflow["jobs"].items():
+        called = yaml.safe_load((ROOT / job["uses"]).read_text())["jobs"]
+        for key, called_job in called.items():
+            assert "uses" not in called_job, "a nested call this test does not follow"
+            reachable.add(f"{caller} / {called_job.get('name', key)}")
+            reachable.add(called_job.get("name", key))  # the unprefixed name, to be safe
+    assert not reachable & REQUIRED_CHECKS, reachable & REQUIRED_CHECKS
+    for name in reachable:
+        assert not name.startswith(tuple(f"{c} " for c in REQUIRED_CHECKS)) or " / " in name, name
+
+
+def test_the_label_run_never_cancels_the_pull_request_s_run() -> None:
+    """Its concurrency group is its own: per pull request, and not the group of ci.yml."""
+    label = yaml.safe_load((WORKFLOWS / "ci-label.yml").read_text())["concurrency"]
+    assert label["group"] == "ci-label-${{ github.event.pull_request.number }}"
+    assert not label["group"].startswith(
+        _workflow()["concurrency"]["group"].split("-${{")[0] + "-$"
+    )
+    assert label["cancel-in-progress"] is True
+
+
+def test_the_label_is_read_from_the_pull_request_on_a_push_to_a_labelled_pull_request(
+    tmp_path: Path,
+) -> None:
+    """ci.yml runs the integration jobs again on a later push when the label is on the PR."""
+    outputs = _tier(tmp_path, "pull_request", labels='["ci:integration"]')
+    assert outputs["integration"] == "true"
+    assert _workflow()[True]["pull_request"]["types"] == ["opened", "synchronize", "reopened"]
+
+
+def test_a_failed_nightly_is_labelled_for_ci_not_for_security(tmp_path: Path) -> None:
+    """The nightly CI run fails on a test: `area:ci` and `type:bug`, not `type:security`."""
+    (step,) = next(iter(_scheduled_failure()["jobs"].values()))["steps"]
+    fake = tmp_path / "gh"
+    log = tmp_path / "calls"
+    fake.write_text(
+        '#!/bin/sh\nIFS="|"; printf "%s" "$*" | tr "\\n" " " >> "$LOG"; echo >> "$LOG"\n'
+    )
+    fake.chmod(0o755)
+    env = {
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "LOG": str(log),
+        "GH_TOKEN": "t",
+        "GH_REPO": "o/r",
+        "WORKFLOW": "CI",
+        "RUN_URL": "https://example.org/run/1",
+        "SHA": "abc",
+    }
+    subprocess.run(["bash", "-c", step["run"]], env=env, check=True)
+    listing, create = log.read_text().splitlines()
+    assert "--label|area:ci" in listing
+    args = create.split("|")
+    assert args[args.index("--label") + 1] == "area:ci,type:bug"
+    assert "type:security" not in create

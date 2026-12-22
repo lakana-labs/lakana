@@ -3,12 +3,14 @@ name: CI
 # Three tiers (docs/agent/testing.md, "CI tiers"). Every pull request runs the lean one; the full
 # one (the integration jobs, `docs-examples`, `five-minute`, `compose-smoke`, the 3.11 and macOS
 # unit runs) runs every night when `main` changed, by hand before a release (`workflow_dispatch`),
-# and the integration part also on a pull request that carries the label `ci:integration`.
+# and the integration part (integration.yml) also on a pull request that carries the label
+# `ci:integration`.
 on:
   pull_request:
-    # `labeled` starts the integration jobs when `ci:integration` is added; any other label also
-    # starts a run, which replaces the one in progress.
-    types: [opened, synchronize, reopened, labeled]
+    # Not `labeled`: a label must neither replace this run nor start one whose skipped jobs bear
+    # the names of the required checks. `ci-label.yml` runs the integration jobs when
+    # `ci:integration` is added; a push to a labelled pull request runs them from here.
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
   schedule:
@@ -892,234 +894,15 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Runs the example projects the site shows, each against a fresh local instance (the full tier,
-  # or a pull request with the label `ci:integration`), in one job: every job costs set-up, and
-  # the examples take about half an hour in all (scripts/docs-example-durations.json). The runner
-  # still takes `LAKANA_DOCS_SHARD=I/N`; this job does not set it. `docs-examples` below collects the
-  # job's output and compares the pages with it.
-  docs-examples-shard:
-    name: docs-examples (examples)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.integration == 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        with:
-          fetch-depth: 0          # hatch-vcs needs tags to compute a version
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
-        with:
-          enable-cache: true
-      - run: uv sync --locked --all-packages
-      # The example "train-and-predict" runs a Python asset: its project carries the lakana wheel
-      # of this commit in a folder, and every other package comes from the public package index.
-      - name: Build the lakana wheel for the Python-asset example
-        run: uv build --package lakana --wheel --out-dir "$RUNNER_TEMP/wheelhouse"
-      - name: Run the documentation's example projects
-        env:
-          LAKANA_TEST_WHEELHOUSE: ${{ runner.temp }}/wheelhouse
-          LAKANA_DOCS_EXAMPLE_BUDGET: "240"
-          LAKANA_DOCS_CAPTURE: ${{ runner.temp }}/docs-captures
-        run: uv run bash scripts/run_docs_examples.sh
-      - name: Upload what the examples printed
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        with:
-          name: docs-captures-examples
-          path: ${{ runner.temp }}/docs-captures
-          if-no-files-found: warn
-          include-hidden-files: false
-          retention-days: 7
-
-  # The required check `docs-examples`: green only when every shard was, and when the pages'
-  # output blocks match what the examples printed, which needs the captures of all shards.
-  docs-examples:
-    needs: [changes, docs-examples-shard]
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.integration == 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 10
-    steps:
-      - name: Example job
-        env:
-          RESULT: ${{ needs.docs-examples-shard.result }}
-        run: |
-          if [ "$RESULT" != "success" ]; then
-            echo "::error::The docs-examples job ended with '$RESULT': it is named 'docs-examples (examples)', and its log names the example."
-            exit 1
-          fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        with:
-          fetch-depth: 0          # hatch-vcs needs tags to compute a version
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
-        with:
-          enable-cache: true
-      - run: uv sync --locked --all-packages
-      - name: Download what every shard's examples printed
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
-        with:
-          pattern: docs-captures-*
-          path: ${{ runner.temp }}/docs-captures
-          merge-multiple: true
-      # What each region of an example printed, compared with the `<!-- output: EXAMPLE#REGION -->`
-      # blocks of the pages (parts that differ per run masked). A mismatch prints a diff; to repair
-      # the pages, download the artifact below and run
-      # `uv run python scripts/docs_blocks.py --fix --captured DIR` (docs/agent/testing.md).
-      - name: Compare the pages' output blocks with what the examples printed
-        env:
-          LAKANA_DOCS_CAPTURE: ${{ runner.temp }}/docs-captures
-        run: uv run python scripts/docs_blocks.py
-      - name: Upload what the examples printed
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        with:
-          name: docs-captures
-          path: ${{ runner.temp }}/docs-captures
-          if-no-files-found: warn
-          include-hidden-files: false
-          retention-days: 7
-
-  # The integration tier (the full run, or a pull request with the label `ci:integration`), in
-  # jobs side by side so each failure is named by its own job and no job waits for another: the tests against Postgres and SeaweedFS, the Docker
-  # isolation tests, and the Python-asset tests with their wheel index. `integration`, the
-  # required check, passes only when all of them did. No test waits without a bound, and nothing
-  # here may hold a runner if one does. Every pytest here keeps its temp files under
-  # $RUNNER_TEMP, on the work disk: /tmp on GitHub's hosted runners can have a disk quota, and
-  # the Python-asset tests, which copy the wheel directory into every project and build a venv
-  # per project, exceeded it.
-  integration-services:
-    name: integration (services)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.integration == 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        with:
-          fetch-depth: 0          # hatch-vcs needs tags to compute a version
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
-        with:
-          enable-cache: true
-      - run: uv sync --all-packages --locked
-      # One job: the full tier has time, and every job costs set-up (docs/agent/testing.md, "CI tiers").
-      # The tests that install no packages and start no task container: a package index outage
-      # must not take them down with the Python-asset tests.
-      - name: Integration tests
-        run: >-
-          uv run pytest -m "integration and not docker" --basetemp "$RUNNER_TEMP/pytest-integration"
-          --ignore=packages/lakana-server/tests/test_python_assets_integration.py
-          --ignore=packages/lakana-server/tests/test_python_assets_models_integration.py
-          --junitxml=junit-integration-services.xml -o junit_family=xunit1
-      - name: Upload the junit report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        with:
-          name: junit-integration-services
-          path: junit-integration-services.xml
-          if-no-files-found: warn
-          retention-days: 7
-
-  # The exit criterion of task isolation, against this runner's Docker Engine (28 or later:
-  # GitHub's ubuntu-latest has it). LAKANA_TEST_DOCKER=1 turns "no Docker here" from a skip into
-  # a failure.
-  integration-docker:
-    name: integration (docker)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.integration == 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        with:
-          fetch-depth: 0          # hatch-vcs needs tags to compute a version
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
-        with:
-          enable-cache: true
-      - run: uv sync --all-packages --locked
-      # One Docker case runs an ingestion asset end to end with the real lakana: the same
-      # offline wheel index as the Python-asset tests.
-      - name: Restore the wheel index
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
-        with:
-          path: ${{ runner.temp }}/wheelhouse
-          key: wheelhouse-${{ runner.os }}-${{ hashFiles('uv.lock', '.python-version') }}
-      - name: Build the wheel index for the Python-asset tests
-        run: bash scripts/build_wheelhouse.sh "$RUNNER_TEMP/wheelhouse"
-      # Normally about 5 minutes. A test that hangs gets its stacks dumped after 5 minutes
-      # (faulthandler_timeout), and the step is cut at 12 so the dump is in the log before the
-      # job budget (scripts/time-budgets.toml) is spent; a cancelled job loses its log (#475).
-      - name: Docker isolation tests
-        timeout-minutes: 12
-        env:
-          LAKANA_TEST_DOCKER: "1"
-          LAKANA_TEST_WHEELHOUSE: ${{ runner.temp }}/wheelhouse
-        run: uv run pytest -m docker -o faulthandler_timeout=300 --basetemp "$RUNNER_TEMP/pytest-docker" packages/lakana-worker/tests
-
-  # The Python-asset tests install from an offline wheel directory. Building it is the only step
-  # that may ask a package index, and only for wheels the cache does not hold: the locked wheels
-  # are cached by uv.lock, the lakana wheel is rebuilt from this checkout every time. Its own
-  # step, so its failure is named as such. This job and integration (docker) need the index, so
-  # each builds it itself from the same cache. The tests are in two files, run in one job: the full
-  # tier has time, and every job costs set-up.
-  integration-assets:
-    name: integration (python assets)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.integration == 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        with:
-          fetch-depth: 0          # hatch-vcs needs tags to compute a version
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
-        with:
-          enable-cache: true
-      - run: uv sync --all-packages --locked
-      - name: Restore the wheel index
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
-        with:
-          path: ${{ runner.temp }}/wheelhouse
-          key: wheelhouse-${{ runner.os }}-${{ hashFiles('uv.lock', '.python-version') }}
-      - name: Build the wheel index for the Python-asset tests
-        run: bash scripts/build_wheelhouse.sh "$RUNNER_TEMP/wheelhouse"
-      # Without LAKANA_TEST_WHEELHOUSE these tests skip locally and fail here.
-      - name: Python-asset integration tests
-        env:
-          LAKANA_TEST_WHEELHOUSE: ${{ runner.temp }}/wheelhouse
-        run: >-
-          uv run pytest -m integration --basetemp "$RUNNER_TEMP/pytest-assets"
-          packages/lakana-server/tests/test_python_assets_integration.py
-          packages/lakana-server/tests/test_python_assets_models_integration.py
-          --junitxml=junit-integration-assets.xml -o junit_family=xunit1
-      - name: Upload the junit report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        with:
-          name: junit-integration-assets
-          path: junit-integration-assets.xml
-          if-no-files-found: warn
-          retention-days: 7
-
-  # The required check `integration`: green only when every integration job above was.
+  # The integration tier: the integration jobs and `docs-examples`, in the reusable workflow
+  # integration.yml. It runs in the full tier (nightly, manual) and for a pull request that
+  # carries the label `ci:integration` (again on each push to it); the run that adding the label
+  # starts is `ci-label.yml`, which calls the same workflow. A called job is reported as
+  # `integration / NAME`, so none of these checks is a required one.
   integration:
-    needs: [changes, integration-services, integration-docker, integration-assets]
+    needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.integration == 'true' && needs.changes.outputs.already_tested != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 5
-    steps:
-      - name: Integration jobs
-        env:
-          SERVICES: ${{ needs.integration-services.result }}
-          DOCKER: ${{ needs.integration-docker.result }}
-          ASSETS: ${{ needs.integration-assets.result }}
-        run: |
-          failed=0
-          for pair in "services:$SERVICES" "docker:$DOCKER" "python assets:$ASSETS"; do
-            if [ "${pair#*:}" != "success" ]; then
-              echo "::error::The job 'integration (${pair%%:*}...)' ended with '${pair#*:}': its log names the test."
-              failed=1
-            fi
-          done
-          exit "$failed"
+    uses: ./.github/workflows/integration.yml
 
   # Tests in quarantine (`@pytest.mark.quarantine(issue=N)`) are skipped in every job above and
   # run here, where a failure never fails the run: the step summary says how they did, so a fix
@@ -1268,7 +1051,7 @@ jobs:
   # "Time budgets".
   budgets:
     name: time budgets
-    needs: [lint, ui, test, test-macos, docs, docs-examples, integration, five-minute, compose-smoke, quarantine, release-gate, release-gate-rerun]
+    needs: [lint, ui, test, test-macos, docs, integration, five-minute, compose-smoke, quarantine, release-gate, release-gate-rerun]
     if: ${{ !cancelled() }}
     runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
@@ -1293,7 +1076,7 @@ jobs:
   # (a job of a running workflow cannot be re-run); then it says what to do by hand.
   release-gate-rerun:
     name: release gate (rerun)
-    needs: [changes, test, test-macos, docs-examples, integration, five-minute, compose-smoke]
+    needs: [changes, test, test-macos, integration, five-minute, compose-smoke]
     if: ${{ github.event_name == 'workflow_dispatch' && success() }}
     runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 15
