@@ -11,7 +11,7 @@ from unittest import mock
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from core_test_helpers import ActionAllowList
+from core_test_helpers import ActionAllowList, copied_catalog
 from pyiceberg.manifest import DataFileContent
 from pyiceberg.partitioning import PartitionField, PartitionSpec
 from pyiceberg.schema import Schema
@@ -46,7 +46,6 @@ from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
-    Base,
     LineageEdge,
     Principal,
     PrincipalType,
@@ -973,21 +972,26 @@ def _noted_writes(
 
 
 @pytest.fixture
-def two_sessions(tmp_path: Path) -> Iterator[tuple[Session, Session, PrincipalRef]]:
+def two_sessions(
+    tmp_path: Path, catalog_template: Path
+) -> Iterator[tuple[Session, Session, PrincipalRef]]:
     """Provide a writer and a second connection on one SQLite file, and a persisted principal.
 
     Parameters
     ----------
     tmp_path
         Holds the database file.
+    catalog_template
+        The session's database with the schema created, copied for this one.
 
     Yields
     ------
     tuple of (Session, Session, PrincipalRef)
         The writer's session, the observer's session and the principal.
     """
-    engine = create_engine(DatabaseConfig(url=f"sqlite:///{tmp_path / 'rules.db'}"))
-    Base.metadata.create_all(engine)
+    engine = create_engine(
+        DatabaseConfig(url=copied_catalog(catalog_template, tmp_path / "rules.db"))
+    )
     with Session(engine) as writer, Session(engine) as observer:
         ref = PrincipalRef(id=uuid.uuid4(), name="admin", type=PrincipalType.USER)
         writer.add(Principal(id=ref.id, type=ref.type, name=ref.name, is_active=True))

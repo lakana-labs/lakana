@@ -44,10 +44,8 @@ def url() -> Iterator[str]:
     str
         Its URL.
     """
-    with shared_postgres() as pg:
-        url = pg.get_connection_url()
-        migrate.upgrade(url)
-        yield url
+    with shared_postgres(schema="migrated") as pg:
+        yield pg.get_connection_url()
 
 
 @pytest.fixture(scope="module")

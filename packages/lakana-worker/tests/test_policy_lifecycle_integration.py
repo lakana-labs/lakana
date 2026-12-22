@@ -44,7 +44,7 @@ from lakana_core.grants.service import GrantService
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.identity.pats import PatService
 from lakana_core.identity.principals import PrincipalService
-from lakana_core.models import Base, PrincipalType, QueryRunStatus
+from lakana_core.models import PrincipalType, QueryRunStatus
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
 from lakana_server.settings import Settings
@@ -86,11 +86,10 @@ def _sample_customers_parquet_bytes() -> bytes:
 def test_a_row_filter_and_a_column_mask_both_take_effect_end_to_end() -> None:
     """A join across a nested CTE comes out filtered and masked, for API-created policies."""
     with (
-        shared_postgres() as pg,
+        shared_postgres(schema="orm") as pg,
         shared_seaweedfs() as seaweedfs,
     ):
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(engine)
         client = seaweedfs.get_client()
         client.make_bucket("lakana")
         endpoint = f"http://{seaweedfs.get_config()['endpoint']}"

@@ -22,7 +22,7 @@ from lakana_core.catalog.translations import lock_table
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
 from lakana_core.identifiers import NamespacePath, TableRef
-from lakana_core.models import Base, Principal, PrincipalType, Table, TextTranslation
+from lakana_core.models import Principal, PrincipalType, Table, TextTranslation
 from lakana_core.storage.resolver import StorageResolver
 
 pytestmark = pytest.mark.integration
@@ -41,9 +41,8 @@ def engine() -> Iterator[Engine]:
     Engine
         An engine on it.
     """
-    with shared_postgres() as pg:
+    with shared_postgres(schema="orm") as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(engine)
         yield engine
         engine.dispose()
 

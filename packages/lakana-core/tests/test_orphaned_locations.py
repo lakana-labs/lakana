@@ -18,7 +18,7 @@ from unittest import mock
 
 import pytest
 from botocore.exceptions import ConnectTimeoutError, EndpointConnectionError, NoCredentialsError
-from core_test_helpers import ActionAllowList, _earlier_layout
+from core_test_helpers import ActionAllowList, _earlier_layout, copied_catalog
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_table_location_sweep import _claim, _events, _files, _location, _put, _record, _schema
@@ -52,7 +52,6 @@ from lakana_core.errors import (
 )
 from lakana_core.models import (
     AuditEventType,
-    Base,
     Environment,
     Namespace,
     Table,
@@ -68,21 +67,24 @@ _OLD = timedelta(days=40)
 
 
 @pytest.fixture
-def session(tmp_path: Path) -> Iterator[Session]:
+def session(tmp_path: Path, catalog_template: Path) -> Iterator[Session]:
     """Provide a session on a SQLite file (overrides the in-memory one).
 
     Parameters
     ----------
     tmp_path
         Holds the database file and, under `store/`, the environment's storage.
+    catalog_template
+        The session's database with the schema created, copied for this one.
 
     Yields
     ------
     Session
         A session whose schema has been created from the models.
     """
-    engine = create_engine(DatabaseConfig(url=f"sqlite:///{tmp_path / 'catalog.db'}"))
-    Base.metadata.create_all(engine)
+    engine = create_engine(
+        DatabaseConfig(url=copied_catalog(catalog_template, tmp_path / "catalog.db"))
+    )
     with Session(engine) as s:
         yield s
     engine.dispose()

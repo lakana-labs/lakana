@@ -795,9 +795,9 @@ def test_the_ui_gates_job_runs_every_gate() -> None:
 
 
 def test_vitest_runs_in_two_shards_whose_coverage_one_job_judges() -> None:
-    """Each shard uploads its report; one job merges them and runs the thresholds and the ratchet.
+    """Each shard uploads its report; one job merges them and runs the thresholds and the gate.
 
-    The merge reads the folder the download fills, and the ratchet the summary the merge writes.
+    The merge reads the folder the download fills, and the gate the reports the merge writes.
     """
     unit = _jobs("ci.yml")["ui-unit"]
     assert unit["name"] == "ui (unit, ${{ matrix.shard }}/2)"
@@ -825,10 +825,8 @@ def test_vitest_runs_in_two_shards_whose_coverage_one_job_judges() -> None:
     merge = _step_index(
         steps, _runs("npm --prefix ui run test:coverage:merge"), "the merged report"
     )
-    ratchet = _step_index(
-        steps, _runs("python3 -m scripts.ui_coverage_ratchet"), "the coverage ratchet"
-    )
-    assert download < merge < ratchet
+    gate = _step_index(steps, lambda step: step.get("name") == "Coverage gate", "the coverage gate")
+    assert download < merge < gate
 
 
 def test_only_a_shard_lifts_the_coverage_thresholds() -> None:
@@ -1074,7 +1072,7 @@ def _run_ui_scope_step(tmp_path: Path, changed: str) -> str:
         "ui/package-lock.json",
         "tools/jscpd/package.json",
         ".github/workflows/ci.yml",
-        "scripts/ui_coverage_ratchet.py",
+        "scripts/coverage_gate.py",
         "packages/lakana-server/src/lakana_server/ui.py",
         "packages/lakana-server/tests/test_ui_real_build.py",
     ],
@@ -1226,7 +1224,7 @@ MEASURED = "matrix.python-version == '3.14' && needs.changes.outputs.docs_only !
 
 
 def test_only_the_python_3_14_run_measures_coverage() -> None:
-    """The ratchet reads the 3.14 report; measuring on 3.11 costs a third of its run time."""
+    """The coverage gate reads the 3.14 report; measuring on 3.11 costs a third of its run time."""
     steps = _test_steps("unit")
     measured = steps["Unit tests (with coverage)"]
     plain = steps["Unit tests"]
@@ -1234,11 +1232,11 @@ def test_only_the_python_3_14_run_measures_coverage() -> None:
     assert "--cov" in measured["run"]
     assert plain["if"] == "matrix.python-version != '3.14'"
     assert "--cov" not in plain["run"]
-    assert _test_steps()["Coverage ratchet"]["if"] == MEASURED
+    assert _test_steps()["Coverage gate"]["if"] == MEASURED
 
 
-def test_the_3_14_run_uploads_its_coverage_report_also_when_the_ratchet_fails() -> None:
-    """A missed line can be looked up in the report the ratchet read, without a new run."""
+def test_the_3_14_run_uploads_its_coverage_report_also_when_the_gate_fails() -> None:
+    """A missed line can be looked up in the report the gate read, without a new run."""
     steps = _test_steps()
     names = list(steps)
     upload = steps["Upload the coverage report"]
@@ -1246,7 +1244,7 @@ def test_the_3_14_run_uploads_its_coverage_report_also_when_the_ratchet_fails() 
     assert upload["uses"].startswith("actions/upload-artifact@")
     assert upload["with"]["name"] == "coverage-report"
     assert upload["with"]["path"] == "coverage.json"
-    assert names.index("Upload the coverage report") > names.index("Coverage ratchet")
+    assert names.index("Upload the coverage report") > names.index("Coverage gate")
 
 
 UNIT_SHARDS = "${{ matrix.python-version == '3.14' && 6 || 5 }}"
@@ -1305,12 +1303,11 @@ def test_the_3_14_shards_hand_their_coverage_data_and_junit_reports_on() -> None
     assert test["Combine the coverage of the shards"]["run"].splitlines() == [
         "uv run coverage combine coverage-data",
         "uv run coverage json",
-        "uv run coverage report --skip-covered --show-missing",
     ]
     assert (
         names.index("Download the shards' coverage data")
         < names.index("Combine the coverage of the shards")
-        < names.index("Coverage ratchet")
+        < names.index("Coverage gate")
     )
     assert test["Slow-test ratchet"]["run"] == (
         "uv run python scripts/time_budgets.py slow-tests --confirm junit/*.xml"
@@ -1350,11 +1347,62 @@ def test_both_unit_runs_are_parallel_and_3_14_measures_with_the_c_tracer() -> No
     assert "-n" not in pyproject["tool"]["pytest"]["ini_options"]["addopts"].split()
 
 
-def test_the_report_names_the_lines_a_miss_is_in() -> None:
-    """A flaky branch must be named by the failing run itself."""
-    run = _test_steps()["Combine the coverage of the shards"]["run"]
-    assert "coverage json" in run
-    assert "coverage report --skip-covered --show-missing" in run
+def _gate_arguments(step: dict, tmp_path: Path, **env: str) -> list[str]:
+    """Run a coverage-gate step with a stand-in for the gate and return what it was given.
+
+    Parameters
+    ----------
+    step
+        The workflow step.
+    tmp_path
+        Scratch directory.
+    **env
+        The step's environment (``EVENT``, ``BASE_SHA``).
+
+    Returns
+    -------
+    list of str
+        The arguments of ``coverage_gate``.
+    """
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True)
+    out = tmp_path / "args"
+    for name in ("uv", "python3"):
+        stub = bin_dir / name
+        stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{out}"\n')
+        stub.chmod(0o755)
+    run = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", **env},
+        check=True,
+    )
+    assert run.returncode == 0
+    return out.read_text().split()
+
+
+@pytest.mark.parametrize(
+    ("step", "kind"),
+    [
+        (lambda: _test_steps()["Coverage gate"], "python"),
+        (
+            lambda: next(
+                s
+                for s in _jobs("ci.yml")["ui-coverage"]["steps"]
+                if s.get("name") == "Coverage gate"
+            ),
+            "ui",
+        ),
+    ],
+)
+def test_the_coverage_gate_checks_changed_lines_for_a_pull_request_and_the_floor_for_a_push(
+    step: Callable[[], dict], kind: str, tmp_path: Path
+) -> None:
+    """A pull request is judged against its base commit; a push to main by the floor alone."""
+    pull = _gate_arguments(step(), tmp_path / "pr", EVENT="pull_request", BASE_SHA="abc123")
+    assert pull[pull.index("--kind") + 1] == kind
+    assert pull[pull.index("--base") + 1] == "abc123"
+    push = _gate_arguments(step(), tmp_path / "push", EVENT="push", BASE_SHA="")
+    assert "--base" not in push
 
 
 def _workflow() -> dict:

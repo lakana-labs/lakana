@@ -17,21 +17,20 @@ from lakana_core.auth import PrincipalRef
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
 from lakana_core.drift.queue import claim_due
-from lakana_core.models import Base
 
 pytestmark = pytest.mark.integration
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def engine() -> Iterator[Engine]:
-    """Start one Postgres.
+    """Give each test an engine on a new database that holds every table.
 
     Yields
     ------
     Engine
         An engine on it.
     """
-    with shared_postgres() as pg:
+    with shared_postgres(schema="orm") as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         yield engine
         engine.dispose()
@@ -51,8 +50,6 @@ def session(engine: Engine) -> Iterator[Session]:
     Session
         A session on the fresh schema.
     """
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
     with Session(engine) as s:
         yield s
 

@@ -33,7 +33,7 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture(scope="module")
 def engine() -> Iterator[Engine]:
-    """Start one Postgres.
+    """Give each test an engine on a new database that holds every table.
 
     Yields
     ------

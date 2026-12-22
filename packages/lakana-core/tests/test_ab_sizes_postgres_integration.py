@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from lakana_core.ab.tests import next_sizes_seq
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
-from lakana_core.models import Base, MlAbTest, MlAbTestRun
+from lakana_core.models import MlAbTest, MlAbTestRun
 
 pytestmark = pytest.mark.integration
 
@@ -35,9 +35,8 @@ def engine() -> Iterator[Engine]:
     Engine
         An engine on it.
     """
-    with shared_postgres() as pg:
+    with shared_postgres(schema="orm") as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(engine)
         yield engine
         engine.dispose()
 

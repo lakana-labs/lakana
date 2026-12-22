@@ -36,7 +36,7 @@ from lakana_core.config import DatabaseConfig, StorageConfig
 from lakana_core.db import create_engine
 from lakana_core.errors import ConflictError
 from lakana_core.identifiers import TableRef
-from lakana_core.models import Base, Table, TableLocation, TableLocationState
+from lakana_core.models import Table, TableLocation, TableLocationState
 from lakana_core.runs.lockdown import ProtectedWriteGuard
 from lakana_core.storage.resolver import StorageResolver
 
@@ -55,9 +55,8 @@ def engine() -> Iterator[sqlalchemy.Engine]:
     sqlalchemy.Engine
         An engine on the container.
     """
-    with shared_postgres() as pg:
+    with shared_postgres(schema="orm") as pg:
         built = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(built)
         yield built
         built.dispose()
 

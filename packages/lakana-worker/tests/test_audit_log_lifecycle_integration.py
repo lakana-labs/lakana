@@ -34,7 +34,7 @@ from lakana_core.db import create_engine
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.identity.pats import PatService
-from lakana_core.models import Base, Principal
+from lakana_core.models import Principal
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
 from lakana_server.settings import Settings
@@ -81,11 +81,10 @@ def test_every_audited_category_is_recorded_and_readable_via_the_api() -> None:
     rotated plaintext value back to its reader.
     """
     with (
-        shared_postgres() as pg,
+        shared_postgres(schema="orm") as pg,
         shared_seaweedfs() as seaweedfs,
     ):
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(engine)
         client = seaweedfs.get_client()
         client.make_bucket("lakana")
         endpoint = f"http://{seaweedfs.get_config()['endpoint']}"

@@ -17,6 +17,7 @@ from core_test_helpers import (
     _config,
     _minimal_schema,
     _prepared_catalog,
+    copied_catalog,
     ensure_table,
     python_task_run,
 )
@@ -52,7 +53,6 @@ from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
-    Base,
     Environment,
     JobVersion,
     LineageEdge,
@@ -2319,21 +2319,24 @@ class _World(NamedTuple):
 
 
 @pytest.fixture
-def world(tmp_path: Path) -> Iterator[_World]:
+def world(tmp_path: Path, catalog_template: Path) -> Iterator[_World]:
     """Build an unprotected `dev` with `bronze.events` and `bronze.src` on a SQLite file.
 
     Parameters
     ----------
     tmp_path
         Holds the database file and the environment's storage.
+    catalog_template
+        The session's database with the schema created, copied for this one.
 
     Yields
     ------
     _World
         The writer's session, a second connection to observe through, the catalog, a principal.
     """
-    engine = create_engine(DatabaseConfig(url=f"sqlite:///{tmp_path / 'fence.db'}"))
-    Base.metadata.create_all(engine)
+    engine = create_engine(
+        DatabaseConfig(url=copied_catalog(catalog_template, tmp_path / "fence.db"))
+    )
     with Session(engine) as writer, Session(engine) as observer:
         ref = PrincipalRef(id=uuid.uuid4(), name="admin", type=PrincipalType.USER)
         writer.add(Principal(id=ref.id, type=ref.type, name=ref.name, is_active=True))

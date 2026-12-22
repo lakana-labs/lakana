@@ -13,6 +13,7 @@ import contextlib
 import dataclasses
 import enum
 import hashlib
+import shutil
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -1487,3 +1488,22 @@ def stored_model_version(
         )
     session.commit()
     return artifact_id
+
+
+def copied_catalog(template: Path, database: Path) -> str:
+    """Copy the session's schema template to a database file of the test's own.
+
+    Parameters
+    ----------
+    template
+        The `catalog_template` fixture: a read-only file with the schema created.
+    database
+        Where the test's database goes; its directory must exist.
+
+    Returns
+    -------
+    str
+        The SQLAlchemy URL of the copy, for `DatabaseConfig(url=...)`.
+    """
+    shutil.copyfile(template, database)
+    return f"sqlite:///{database}"

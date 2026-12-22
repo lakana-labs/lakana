@@ -31,7 +31,7 @@ from lakana_core.config import DatabaseConfig, StorageConfig
 from lakana_core.db import create_engine
 from lakana_core.errors import ConflictError, ValidationError
 from lakana_core.identifiers import NamespacePath, TableRef
-from lakana_core.models import AuditEvent, AuditEventType, Base, HistoryWaitingFill
+from lakana_core.models import AuditEvent, AuditEventType, HistoryWaitingFill
 from lakana_core.storage.resolver import StorageResolver
 
 pytestmark = pytest.mark.integration
@@ -84,11 +84,10 @@ def stack() -> Iterator[Stack]:
         The engine and the principal.
     """
     with (
-        shared_postgres() as pg,
+        shared_postgres(schema="orm") as pg,
         shared_seaweedfs() as seaweedfs,
     ):
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(engine)
         seaweedfs.get_client().make_bucket("lakana")
         with Session(engine) as session:
             admin = ensure_bootstrap_principal(session, "admin")

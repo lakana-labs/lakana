@@ -22,7 +22,7 @@ from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
 from lakana_core.grants.roles import Role
 from lakana_core.grants.service import GrantService
-from lakana_core.models import Base, Principal
+from lakana_core.models import Principal
 from lakana_server.app import create_app
 from lakana_server.settings import Settings
 
@@ -45,15 +45,12 @@ def _free_port() -> int:
 
 def test_a_second_principal_creates_a_pat_and_authenticates_with_it() -> None:
     """A service account, created and issued a PAT via the API, authenticates with it."""
-    with shared_postgres() as pg:
+    with shared_postgres(schema="orm") as pg:
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
             bootstrap_pat_key_id="exitcriterion",
             bootstrap_pat_secret="faketoken",
         )
-        schema_engine = create_engine(settings.database)
-        Base.metadata.create_all(schema_engine)
-        schema_engine.dispose()
 
         app = create_app(settings)
         port = _free_port()

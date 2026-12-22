@@ -2,6 +2,31 @@
 
 Referenced from `CLAUDE.md` when you are writing or changing tests.
 
+## What a test must earn
+
+A test is code to read, run and keep green. It stays only if it earns that.
+
+- It checks a behaviour that a person or another component relies on, and it fails when that
+  behaviour breaks. Ask for every new test: which behaviour fails if this breaks? If you cannot
+  say, do not write it.
+- Never write a test only to reach a coverage number. The floor (80 %) and the check on changed
+  lines (90 %) are a safety net, not a goal. See "Coverage".
+- Test through the public layer (the API, the CLI, the SDK, the screen a person sees) before a
+  private function. A test of internals that restates the code breaks on every refactor and
+  catches nothing.
+- One test per behaviour. Several inputs of one behaviour are one parametrized test, not many.
+- Delete dead code instead of covering it. A branch no behaviour reaches is a candidate for
+  removal, not for a test.
+- Security and access tests (denials, scoping, secrets, the guards) are never weakened,
+  merged away or dropped to slim the suite.
+- Do not test constants, wiring a type checker already proves, or a library's own behaviour.
+- A new test runs on every pull request, so it is written for speed. Share costly setup: copy
+  `catalog_template` or `migrated_db` instead of creating a schema, and use the shared apps and
+  servers the conftests provide. Never wait for real time: inject a clock or a `monotonic` and move
+  it, instead of a `sleep` or a real timeout. Use the smallest data that shows the behaviour: patch
+  a budget or batch size down (the artifact release tests set `RELEASE_BUDGET_FILES` to 3) rather
+  than build hundreds of rows. A unit test that takes 1 s or more says why in its docstring.
+
 ## `unit` vs `integration`
 
 `pyproject.toml` registers five pytest markers:
@@ -49,7 +74,16 @@ code asks `scripts/test_support/postgres.py` and `scripts/test_support/seaweedfs
 dropped afterwards; the `postgres_database` fixture (`packages/conftest.py`) does the same per
 test. `with shared_seaweedfs() as seaweedfs:` gives the process's one SeaweedFS emptied of every
 bucket (create `lakana` as before). `shared_postgres(glibc=True)` is the Debian `postgres:16`, for the
-two tests about glibc's collation (Alpine's musl collates like C); it is a second server. The first ask starts the server, `pytest_unconfigure`
+two tests about glibc's collation (Alpine's musl collates like C); it is a second server. A test that needs tables
+asks for them instead of building them: `shared_postgres(schema="orm")` gives a database that already
+holds every table of `Base.metadata`, `schema="migrated"` one at the Alembic head, and
+`schema=<revision id>` one upgraded to that revision (a migration test starts at the revision before its
+own and then upgrades). They are copied (`CREATE DATABASE ... TEMPLATE`) from a template the process builds
+once; a revision's template is built from the nearest older one, so each migration runs once per
+process. A copy costs about 0.15 s;
+`Base.metadata.create_all` costs 2 s, `migrate.upgrade` to the head 3 s, and `drop_all` plus `create_all`
+between tests 3 s: never use them to get a starting schema (a fixture that wants a clean schema per test
+takes a new database from the template, not a truncate: that costs 2 s as well). The first ask starts the server, `pytest_unconfigure`
 stops it. "Process" is the whole run or one `pytest -n` worker; the CI shards keep whole files
 together (`LAKANA_TEST_SHARD`), so each shard starts at most one of each. Never start a
 `PostgresContainer` in a test module, and in a query on `pg_stat_activity` or `pg_locks` filter by
@@ -87,7 +121,7 @@ keeps every patch of the test in place until after `tmp_path` is removed (#875).
 serves bare repositories with `git http-backend` behind an in-process HTTPS server (self-signed
 certificate, basic auth; any-username, fixed-username and 401/403/404 modes; protocol v2 or v0 for
 `allowReachableSHA1InWant`). It needs only the `git` binary, so the fetcher and the deploy pipeline
-count toward the coverage ratchet. SSH needs a real `sshd` and runs in the integration tier
+count toward coverage. SSH needs a real `sshd` and runs in the integration tier
 (`test_git_ssh_integration.py`, built from `tests/sshd/Dockerfile`). A live test against github.com
 and gitlab.com is #16. A repository owned by *another uid* (the Compose mount) cannot be made
 in a unit test without root; `scripts/compose_smoke_test.sh` pins it end to end.
@@ -121,7 +155,7 @@ they need more memory per process (below). The required checks `test (3.11)` and
 wait for the shards and pass only when every shard did (`needs.unit.result` covers both versions,
 so a failing shard fails both checks; the shard's own job names the test). `test (3.14)` also
 downloads each shard's coverage data, runs `coverage combine`, `coverage json` and `coverage report
---skip-covered --show-missing`, then the coverage ratchet and the slow-test ratchet (see "Time
+--skip-covered --show-missing`, then the coverage gate and the slow-test ratchet (see "Time
 budgets").
 
 `addopts` carries no `-n`, so a plain `uv run pytest` stays serial. The default Python of a
@@ -143,7 +177,7 @@ if [ -n "$failed" ]; then
   echo "Stopped at $failed: fix it first; coverage of a partial run would read as a drop."
 else
   uv run coverage combine .coverage.local-* && uv run coverage json \
-    && uv run python scripts/coverage_ratchet.py
+    && uv run python scripts/coverage_gate.py --kind python
 fi
 ```
 
@@ -153,7 +187,7 @@ all five targets; which part of what they keep grows (coverage data, a cache, im
 was not isolated, since the per-target runs fit with room to spare. Fresh workers per target
 peak at 2.9 GB (`lakana-core`), 2.3 GB (`lakana-worker`), 2.2 GB (`lakana-server`, `scripts`)
 and 1.3 GB (`lakana`) (2026-11-14, Python 3.14, `-n 2`, `--cov`); the combined report is the
-whole suite's and passed the ratchet at 100.00 %. `lakana-core` took 39 minutes that day on a
+whole suite's and passed the coverage check. `lakana-core` took 39 minutes that day on a
 busy machine, `lakana-server` and `lakana-worker` 7 each, `scripts` 3, `lakana` 1.5.
 
 - **Why `loadfile`:** every test of one file runs in one process, in file order. Test-level
@@ -181,7 +215,7 @@ busy machine, `lakana-server` and `lakana-worker` 7 each, `scripts` 3, `lakana` 
   process), so the serial run peaked at 4.8 GB and no parallel run fitted (2026-10-10: `-n 2`
   killed under 6 GB, `-n 4` under 6 and 8 GB).
   `[tool.coverage.run] core = "ctrace"` in `pyproject.toml` selects the C tracer that 3.11 to
-  3.13 use anyway. With it, measured 2026-10-11 under a 6 GB cap, coverage 100 % each time:
+  3.13 use anyway. With it, measured 2026-10-11 under a 6 GB cap, the report was complete each time:
   serial 797 s / 1.9 GB; `-n 2` 397 s / 4.2 GB; `-n 3` 274 s / 5.0 GB; `-n 4` killed at 96 %.
   The 3.14 processes are still heavier than those of 3.11 and 3.13, so CI uses two, and so does a local run.
   If a parallel 3.14 run is killed again, check first that the setting is still there.
@@ -193,7 +227,7 @@ busy machine, `lakana-server` and `lakana-worker` 7 each, `scripts` 3, `lakana` 
   `journalctl --user | grep oom-kill`.
 - **Measured 2026-10-10, Python 3.13, this machine:** serial 533 s without coverage;
   `-n 4 --dist loadfile` 139 s without and 185 s with `--cov --cov-report=json`; 10,818 tests
-  passed, coverage 100 %, and `scripts/coverage_ratchet.py` accepts the merged report. Python
+  passed, and `scripts/coverage_gate.py` accepted the merged report. Python
   3.11 at `-n 4`: 154 s, peak 4.77 GB.
 
 ### The CLI tests share one app (#101)
@@ -233,7 +267,7 @@ every core busy), and `packages/lakana-server/tests/cli` without the integration
 `scripts/test_support/cli_env.py`, which clears the CLI's own variables and GitHub Actions' OIDC
 request variables and asks for plain output.
 
-### The server and worker tests copy one catalog and skip fsync (#327)
+### The server, worker and core tests copy one catalog and skip fsync (#327)
 
 Every server test still gets its own SQLite file and its own app; two costs are shared instead.
 
@@ -256,6 +290,15 @@ Every server test still gets its own SQLite file and its own app; two costs are 
   `tests/test_test_databases.py` pins it as `test_test_hygiene.py` does for the server. Two
   set-back tests of `test_python_tasks.py` that the slow-test ratchet flagged went from 2.0–3.0 s
   to 0.7–1.0 s on their own (2026-10-30, Python 3.14, `--cov`, `--basetemp` on disk).
+- **So do the core tests.** `packages/lakana-core/tests/conftest.py` has the same
+  `_sqlite_commits_without_fsync` and `catalog_template`. A module that needs a database file
+  (two connections, a lock, a commit another session must see) builds its engine on
+  `copied_catalog(catalog_template, path)` from `core_test_helpers.py`; the in-memory `session`
+  loads the template's bytes into each new connection (`sqlite3.Connection.deserialize`, 1 ms
+  against 25 ms for `create_all`). `test_migrations.py` copies a file per revision
+  (`migrated_db`) instead of upgrading from an empty database. Only a test of schema creation
+  itself (`test_db.py`'s engine tests, `test_migrate.py`, the drift check of
+  `test_migrations.py`) still builds the schema. `tests/test_test_databases.py` pins it.
 
 Measured 2026-10-24, `packages/lakana-server` alone, Python 3.14, `-n 2 --dist loadfile`, no
 coverage, 6 GB scope, `--basetemp` on disk: 1,099 s before, 116 s after; the 902 tests under
@@ -313,7 +356,7 @@ every missing output of it means "run everything".
 
 | Event | Runs |
 |---|---|
-| Pull request, **draft** | `lint`, `ui`, `docs`, `docs-examples` (with its four shards), the 3.14 `unit` shards and `test (3.14)` (with coverage and the ratchets), `quarantined tests`, `time budgets` |
+| Pull request, **draft** | `lint`, `ui`, `docs`, `docs-examples` (with its four shards), the 3.14 `unit` shards and `test (3.14)` (with the coverage gate and the ratchets), `quarantined tests`, `time budgets` |
 | Pull request, **ready for review** (also the moment it leaves draft) | everything (`ui` included): the above plus the 3.11 shards and `test (3.11)`, the macOS shards and `test (macos)` (they test only if the pull request touches `packages/`), the `integration` jobs, `five-minute`, `compose-smoke` |
 | Dependabot's pull requests | everything (they are never drafts) |
 | Documentation-only pull request | see the section above; a draft also lacks `test (3.11)` |
@@ -377,9 +420,9 @@ every missing output of it means "run everything".
   starts and answers `lakana sql` (#493, the proof for the offline install how-to); the script is in
   the filter too. A `unit` shard has a 25-minute timeout, `test` 15 minutes.
 - **Coverage** is measured on 3.14 only, by the three 3.14 shards, and combined in exactly one
-  job, `test (3.14)` (see the coverage ratchet below). That job uploads the combined report,
-  `coverage.json`, as the artifact `coverage-report` (kept 7 days), also when the ratchet fails,
-  and its log lists every file below 100 % with the missed lines.
+  job, `test (3.14)` (see "Coverage" below). That job uploads the combined report,
+  `coverage.json`, as the artifact `coverage-report` (kept 7 days), also when the gate fails,
+  and the log names the files and lines it failed on.
 - **Time budgets** are checked by `time budgets`, the last job, and by the slow-test ratchet in
   `test (3.14)` (see "Time budgets" below).
 - **`quarantined tests`** runs the tests in quarantine and never fails the run (see "Flaky tests:
@@ -391,7 +434,7 @@ every missing output of it means "run everything".
   `ui (gates)` (every gate but Vitest, the browser tests and `prove-gates`), `ui (unit, N/2)`
   (Vitest with coverage, in two shards since December 2026, when it took 8 of the 10 minutes of
   `ui (gates)`) and, after them, `ui (unit coverage)` (one report from the shards, its thresholds
-  and the coverage ratchet),
+  and the coverage gate),
   `ui (gate proofs)` (`prove-gates`, on a build of its own), `ui (e2e smoke, N/2)` and
   `ui (e2e server, N/2)` (one Playwright suite each, on a build of their own, each in two
   shards, `playwright test --shard=N/2`: the smoke suite since #714 took one job over its 10
@@ -405,7 +448,7 @@ every missing output of it means "run everything".
   (job `unit-macos`), run what a macOS user runs, on GitHub's `macos-latest`
   (Apple Silicon, 3 cores, 7 GB) with Python 3.14. They run the `packages/` unit suite (not
   `scripts/`, which is Linux tooling whose tests need GNU tools) with
-  `pytest packages -m "not integration" -n 2`, without coverage (the ratchet stays on the Linux 3.14 job), and
+  `pytest packages -m "not integration" -n 2`, without coverage (the coverage gate stays on the Linux 3.14 job), and
   the fifth shard runs `scripts/run_docs_examples.sh getting-started`, which ends with `lakana server reset --local`.
   Docker-based tests (`integration`, `five-minute`, `compose-smoke`) do not run: macOS runners
   have no Docker. `scripts/pytest_memory_limit.py` needs `/proc`, so on macOS it does nothing and
@@ -1223,80 +1266,70 @@ starts a process reaps it.
   `test_0032_adds_the_unknown_mark_of_a_kept_table`): `tables.kept_unknown` as a boolean, not null,
   false for an existing mark, the downgrade and the upgrade again.
 
-## The coverage ratchet
+## Coverage
 
-What is measured is `[tool.coverage.run] source` in `pyproject.toml`: the four packages'
-`src` trees **and `scripts/`**. The CI tools are gates themselves (documentation-only,
-licence, conventional-title, mutation and coverage checks), so they are held to the same
-100 % of lines and branches; their tests in `scripts/tests` are omitted from the
-measurement. Adding a file under `scripts/` needs no configuration, only its tests. The
-pattern excluded for this, in `[tool.coverage.report] exclude_also` beside
-`if TYPE_CHECKING:` and `raise NotImplementedError`, is `if __name__ == "__main__":`, which
-runs only when Python executes the file as a program; each script's `main()` is tested
-directly. Shell scripts are not measured.
+Two checks, run by `scripts/coverage_gate.py` for the Python packages and for the web interface.
 
-`scripts/coverage_ratchet.py` reads `coverage.json` (produced by
-`pytest --cov --cov-report=json`) and fails on any of three checks (or, with a message
-naming the file and the next step, on a missing or malformed report or baseline):
+- **The floor.** Total coverage, lines and branches together, is at least 80 %. A fixed number: no
+  baseline file, nothing to raise.
+- **New code.** Of the lines a pull request adds or changes (`git diff BASE...HEAD`, the new
+  side) that the report can measure, at least 90 % ran. Comments, blank lines, deleted lines,
+  tests and files outside the measured source do not count. A change with no measurable line
+  passes. A push to `main` is held to the floor only.
 
-- **Staleness** — the report must be newer than every `.py` file under the coverage source
-  roots configured in `pyproject.toml`. Without this the ratchet scores whatever the last
-  `--cov` run happened to leave behind, which is not a hypothetical: it once reported
-  `100.00%` for a tree containing a module it had never measured, because the intervening
-  `pytest` run carried no `--cov` flag. **A percentage from a stale report is not a
-  measurement.** Files the coverage `omit` setting leaves out (`scripts/tests`) do not count,
-  but editing any other file under `scripts/` makes the report stale, so run the full
-  `pytest --cov --cov-report=json` before the ratchet.
-- **The floor** — `DEFAULT_FLOOR = 90.0`, overridable with `--floor`.
-- **The baseline** — the highest coverage ever recorded, in `.coverage-baseline` (currently
-  `100.00`). Coverage may rise but must never fall below its own baseline, even if that value
-  is above the floor.
+What is measured is `[tool.coverage.run] source` in `pyproject.toml`: the four packages' `src`
+trees **and `scripts/`** (their tests in `scripts/tests` are omitted). The pattern
+`if __name__ == "__main__":` is excluded in `[tool.coverage.report] exclude_also`: it runs only
+when Python executes the file as a program; each script's `main()` is tested directly. Shell
+scripts are not measured. For the interface, `ui/vitest.config.ts` holds the 80 % thresholds and
+measures `ui/src` (without `main.tsx` and `App.tsx`).
 
-A failure of the floor or the baseline prints both percentages with as many decimals as it takes
-for them to differ (one line missed in 80,000 is `99.999%`, not the `100.00%` two decimals would
-show), then every file of `coverage.json` with a missing line or branch, for example
-`packages/lakana-core/src/lakana_core/catalog/saved_queries.py: lines 782; branches 352->354` (an
-arc to `exit` leaves the function). If no file lists one, it says so and points at what
-`[tool.coverage]` omits and measures.
+**The numbers are not goals.** 80 % and 90 % catch a change that ships without any test; they
+say nothing about whether the tests are good. Never write a test to lift a number (see "What a
+test must earn"). If the gate names a line, ask which behaviour fails when it breaks. Write the
+test that checks that behaviour, or delete the code when nothing needs it.
 
-Because of the staleness check, `pytest` and the ratchet are one step, not two: run
-`pytest` **with** `--cov --cov-report=json` or the ratchet will refuse the report rather
-than quietly score the previous one.
+The gate refuses a report older than any source file it describes (Python files under the
+coverage source roots, `ui/src` for the interface): `pytest` without `--cov` leaves the previous
+`coverage.json` in place, and a percentage from a stale report is not a measurement. A missing or
+malformed report, or a `--base` that is not a commit of the clone, fails with a message naming
+the next step; the check never passes silently for lack of input. A changed file the report does
+not describe (a test, a document, a file outside the coverage source) does not count toward the
+90 %.
 
-CI measures coverage on Python 3.14 only (the 3.11 run executes the same tests without `--cov`,
-which saves about a third of its time). The three 3.14 shards each keep their coverage data
+CI measures Python coverage on 3.14 only (the 3.11 run executes the same tests without `--cov`,
+which saves about a third of its time). The six 3.14 shards each keep their coverage data
 (`.coverage.shard-N`, artifact `coverage-data-N`); `test (3.14)` combines them with `coverage
-combine` into one report and prints `coverage report --skip-covered --show-missing`, so a branch
-that fails the ratchet is named by file and line in that job's log. One shard alone is not the
-suite: the ratchet only ever reads the combined report.
+combine` and `coverage json` into one report and runs the gate, with `--base` set to the pull
+request's base commit. The gate prints the files with the most unrun lines on a floor failure
+and each file's unrun changed lines on a new-code failure; the whole report is the artifact
+`coverage-report` (kept 7 days). `ui (unit coverage)` does the same for the interface, from the
+merged report of its two shards (`coverage-summary.json` for the floor, `coverage-final.json` for
+the changed lines: a line is measured when a statement starts on it, and ran when such a
+statement did). One shard alone is not the suite: the gate only reads the combined report.
 
-The ratchet is a CI gate (see "Local gates"); to reproduce a failure locally, run it the
-same way CI does, over the whole suite: one package at a time, the data combined (the loop in
-"Running the unit suite in parallel"; one run over everything outgrows the memory limit, #488).
-
-**To raise the baseline** after adding tests that increase coverage, pass `--update`:
+To reproduce a failure locally, run it the way CI does, over the whole suite: one package at a
+time, the data combined (the loop in "Running the unit suite in parallel"; one run over everything
+outgrows the memory limit, #488). For the changed lines of a branch:
 
 ```bash
-uv run python scripts/coverage_ratchet.py --update
+uv run python scripts/coverage_gate.py --kind python --base origin/main
+# the interface, after `npm --prefix ui run test:coverage`:
+python3 -m scripts.coverage_gate --kind ui --base origin/main
 ```
 
-This overwrites `.coverage-baseline` with the new (higher) percentage and should be
-committed alongside the tests that earned it. The script only ever writes a value when
-`current` is used to update — it does not lower the file automatically, so don't hand-edit
-`.coverage-baseline` downward to "make room."
+Without `--base` only the floor is checked. A coverage number from a run of some packages is
+not a gate result: the floor needs the whole suite. The changed-lines check is meaningful from
+a partial run when every test of the touched files ran, and `--floor 0` skips the floor.
 
-### Where the ratchet stands today
+**When the gate fails.**
 
-`ci.yml`'s `Coverage ratchet` step runs the script with no `--floor` override, so it uses
-`DEFAULT_FLOOR = 90.0` — the same invocation as "Run it locally" above. The M0 `--floor 0`
-concession was removed early (commit `3f52492`), which also set a real baseline from
-measured coverage instead of `0.00`.
-
-Because `.coverage-baseline` currently reads `100.00`, the baseline is the stricter check
-right now: any PR that drops total coverage below 100% fails even though it would still
-clear the 90% floor. Both checks run on every CI invocation; whichever is higher wins. As
-the codebase grows and coverage settles below 100%, the 90% floor becomes the operative
-bound instead — but it has been enforced, unconditionally, since the baseline was set.
+- *The floor fell below 80 %.* Look at which files lost coverage in the change: a test deleted
+  with its code is fine; code that lost its test is not. Add the test that checks its behaviour.
+- *Changed lines did not run.* The listed ranges are the lines no test ran. Add a test for the
+  behaviour they implement, through the public layer. If you cannot name a behaviour, the code
+  may not be needed: remove it.
+- *Never* add an `omit`, a `# pragma: no cover` or a coverage exclusion to fit.
 
 ## The duplication ratchet
 
@@ -1366,7 +1399,7 @@ all of them).
 | Vitest with coverage (thresholds 90 %) | `npm --prefix ui run test:coverage` | `check`, CI `ui (unit, N/2)` and `ui (unit coverage)` |
 | build | `npm --prefix ui run build` | `check`, CI `ui (gates)` |
 | size-limit (`ui/.size-limit.mjs`: the gzipped first load (the entry chunk and the chunks `index.html` preloads with it), each chunk loaded on demand on its own (a shared limit, or a named one found by the start of its file name for a larger screen such as Home), CSS, fonts; a raised limit needs a sentence in its pull request) | `npm --prefix ui run size` | `check`, CI `ui (gates)` |
-| UI coverage ratchet | `python3 -m scripts.ui_coverage_ratchet` | CI `ui (unit coverage)` |
+| Coverage gate (80 % floor, 90 % of changed lines) | `python3 -m scripts.coverage_gate --kind ui` | CI `ui (unit coverage)` |
 | the real build served by lakana-server (`test_ui_real_build.py`: `/` carries `csp.txt` byte for byte, every `src`/`href` of the page and `url()` of its CSS answers 200 with its type, the licence notices are plain text; skipped without a build) | `uv run pytest packages/lakana-server/tests/test_ui_real_build.py` | after `build`: locally, CI `ui (gates)` |
 | Playwright on Chromium (`e2e/shell.spec.ts` in light and dark: axe with WCAG 2.2 AA tags on every area, the menu, the profile picture dialog and the palette, no request to the API but the session routes it stubs with `page.route` (`e2e/session.ts`), no console error (the user menu's picture loaded from a `blob:` URL under the policy), deep link styled, theme without a flash, a theme switch that fades the colours over 200 ms (none on first paint, none under reduced motion), no horizontal scroll at 768 and 1280 px; the root's `color-scheme` (so the scrollbars) dark under a dark system and under an explicit dark choice, light under a light system and under an explicit light choice; the palette centred over the whole window in its upper third at 1280 and 600 px, axe clean; at 320 px (WCAG 1.4.10 reflow) no horizontal scroll, axe, the folded menu by keyboard; at 600 px wide and 500, 900 and 1400 px high the top bar keeps its height and the content starts right below it; `e2e/glyphs.spec.ts`: the eight glyphs at 12 px saved as screenshots in colour, greyscale and the three colour-blindness simulations (the contrast numbers are checked by Vitest in `src/status/colour-vision.test.ts`); `e2e/mark.spec.ts`: the mark at 16 and 32 px saved as screenshots, sail, hull and float apart at 16 px, and `public/favicon.png` equal to `public/favicon.svg` at 32 px (`node ui/scripts/favicon-png.mjs` renders it again); `e2e/sign-in.spec.ts`: an invite link, the required passkey step with the CDP virtual authenticator, sign out everywhere and a passkey sign-in against stubbed routes, axe on each step; `e2e/cli-sign-in.spec.ts`: `lakana login`'s two confirmation pages against stubbed routes in light and dark: axe on both, both by keyboard alone with the focus never on `<body>`, the browser sent to `http://127.0.0.1:<port>/` with the code and the state (`page.waitForRequest`), the confirmation at 320 px with a 64-character host inside the window and no sideways scroll, no request but the stubbed ones and no console error; `e2e/oidc.spec.ts`: sign-in through the identity provider against stubbed routes (`e2e/oidc.ts`, whose provider page answers a 303 back to the interface as a real provider does) in light and dark: a sign-in with the provider by keyboard landing on the page the person wanted, every refusal page (all thirteen reasons) with its heading focused and axe clean, an invite through the provider with the link's secret only in the start's body, the profile's link dialog with Escape back on its button, a linked person's profile with its passkeys read-only and the tokens' window, Settings › Sign-in with the warning at one unlinked administrator, Unlink on a person by keyboard with the focus on the heading after it, a linked person's Create token that goes through the provider and back with no POST before the second press, nothing that mentions a provider (and no flow started) when it is off, and at 320 px no sideways scroll with a 200-character provider name holding U+202E; no request but the stubbed ones and no console error but the browser's line for an expected 401 or 403; `e2e/notices.spec.ts`: every runtime dependency's licence notice in the build; `e2e/connect.spec.ts`: Connect a repository's four steps against stubbed probe and repository routes, axe after each step in light and dark, no page error, no API request but the stubbed ones, and at 320 px no horizontal scroll; `e2e/layout.spec.ts`: the layout rules of #782 (`docs/agent/still-water.md`, "Layout and rhythm") measured against stubbed routes: at 1280 and 1440 px the Catalog, Queries, Jobs, Connections, Settings › Environments and Access › People and Grants with no horizontal page scroll, no list region that scrolls sideways, the page as wide as the working area less its 24 px gutter and every list name on one line; a 300-character name cut with an ellipsis and shown whole in the tooltip on hover and on focus, closed by Escape and by Tab; the query result's two downloads 32 px high and 8 px apart; the primary action at the top right on the title's line; Grants' filters one height; a run's state a pill at most 20 px high with the 12 px glyph; Alt+Left going back from the pages of a table, a run, a task, a connection, an environment and a group, each with a breadcrumb, and from Queries, which has none, but not from inside the SQL editor and not while the Actions menu or the palette is open; and on Connections, Jobs, Runs, Deploys, Environments, Repositories, People, Groups, Grants, Tokens, Secrets, Row filters & masks, Invites and Configuration the toolbar's count (none on Jobs, whose sections count), its controls 32 px high and Refresh at its right end, and, on the lists whose rows end in a `›` (Connections, Jobs, Runs, Environments, Repositories, People, Groups and Recovery links), at least one `›` and each within the cell's padding of the list's right edge; on Row filters & masks at 1280 and 1440 px, who, the masked column and the time each on one line; a catalog's error banner, Home's no-access notice, Settings › Sign-in's warning and Home's update note (its × at the note's end) spanning their column, measured once the fonts have loaded, and a page's intro keeping the 720 px reading width (#820); `e2e/heading-focus.spec.ts`: on 29 screens of the visual suite's shots, once the fonts have loaded (every sign-in step, Home, Catalog, a table's Overview, Health and Lineage, Jobs, a run, a connection, Settings' places and one's account) every heading the interface focuses by script (`tabindex="-1"`) shows its ring, and the ring meets no line of text outside the heading (#821); `e2e/catalog.spec.ts`: the Catalog list against stubbed routes (`e2e/session.ts` answers the list by its query: a second page behind a cursor, a search with column and description matches, none, an empty namespace, a 404 for an unknown environment): axe on the list, the open Sort by, a search, no hits and an empty namespace in light and dark; at least 24 px measured between the visible content of every two neighbouring cells; the tree, the search field, Sort by, the headers and Show more by keyboard alone (the focus stays in the tree, goes to the first new row after Show more); Back and Forward restoring the place, the search and the sort; at 1280 × 800 every column of the list visible without the list scrolling; one compact density, a stored roomy choice ignored and the column heads one 32 px row; at 320 px no horizontal scroll and the list scrolling in its own focusable region; a hover on a time, a size and a health word reaching the element that carries its title; a plain click on those cells opening the table and a drag that selects text in a cell not opening it; the stored place opened from Home and Show all tables showing all tables; `e2e/table.spec.ts`: a table's page (`/catalog/prod/gold.sales/fact_sales`, stubbed by `e2e/session.ts`, with a preview that is queued at the first poll and has finished at the second, a definition whose file holds markup and a right-to-left override, a health with a failed check and, for an administrator, readers, a lineage with an asset, a job and a connection, and the grants, row filters and column masks of the table) in light and dark: axe on all seven tabs (Overview, Columns, Preview with the Value panel open, Lineage, References, Health and Access), the seven tabs wrapping at 320 px in both themes with every tab inside the window and passing axe, with the editor of a table's and of a column's texts open and Escape returning focus to Edit, and in Defined in's file dialog with Escape returning focus to the path; Overview fitting 1920 × 1080 without scrolling; the blocks of Overview, Lineage, References, Health and Access as flat panels (the surface tint, a 1 px hairline, no shadow, a heading in the section step above the body text, panels at least 16 px apart and more space between panels than inside one, no room kept for an empty copy hint) and none on Columns; at 320 px every status word of Health and Access on one line and every list that does not scroll inside its panel; compact rows of Columns, Health and Access (at least the 32 px row, below 44 px); and in Chromium the tabs, Edit, Save, the file dialog and the grid by keyboard alone (the grid is one Tab stop with the arrow keys inside), no horizontal scroll at 320 px on any tab with Columns, Preview, Health's checks and the Lineage drawing scrolling in their own focusable region, Lineage, Health and Access by keyboard alone (a step button that goes when nothing is further hands the focus to the drawing's region, and a drawing's table is reached through the list), the full-screen lineage opening, passing axe and returning the focus on Escape and on Close, the full-screen lineage filling the window at 1920 × 1080 and 1280 × 800 with Close in view, lineage boxes growing to their text up to 320 px and ending a longer line in "…" on the tab and in full screen, every tab, Preview and the Lineage drawing included, using the whole width of the working area, the preview's dense data grid (24 px rows, numbers right-aligned in tabular figures, a sticky header, a row-number gutter left out of a selection, axe in dark), no word in Health's tables broken inside at 1280 and 1920 px and no "null" in Observed, Health's signals scrolling in their own region at 320 px, the editor's empty counter taking no room, Back and Forward between the tabs and the lineage depths, a click on a table in the drawing opening its page with no page load, Readers › opening Health with the readers heading focused, Health details › and Lineage ›, the file view showing markup as text and marking the override, a preview that waits, shows its rows and its masked column and is cancelled when the tab is left, a hover that changes nothing and a click that shows a cell whole in the Value panel, a Catalog row and a Home link opening the table page, no request but the stubbed ones on every tab, `/grants`, `/row-filters` and `/column-masks` included, and no console error; `e2e/manage.spec.ts`: the table's Actions menu and the catalog's Dropped, Expiring and Orphans views against stubbed routes (`e2e/manage.ts`) in light and dark: axe on the open menu, the Drop, Maintain now and Retention dialogs, each view, an Undrop and the References tab, and on the open menu and the Rebuild dialog of a table a project defines; the menu, each dialog and each view by keyboard alone with the focus returning to Actions or landing on the result line; a git-owned table's menu described by the sentence that names its file (`aria-describedby` on the menu, Drop `aria-disabled`); no horizontal scroll at 320 px in each view with the lists in their own focusable region; no request but the stubbed ones and no console error; Back and Forward between the views keeping the place; and in Chromium a Drop that asks for the passkey touch, sends again and lands on Dropped; `e2e/places.spec.ts`: the Catalog tree's place menu against stubbed routes (`e2e/places.ts`, with `dev` protected) in light and dark: axe on the open menu, the New namespace, New external table and Delete namespace dialogs, a refused registration, the form of a protected environment and the notes after a create and a delete (one with the result line beside it: two status regions at once); the menu and each dialog by keyboard alone with the focus returning to Actions or landing on the note; a namespace with tables offering Delete disabled with the sentence that says why (`aria-describedby` on the menu); no horizontal scroll at 320 px with the menu and each dialog open; no request but the stubbed ones and no console error; and in Chromium a Delete namespace that asks for the passkey touch, sends again and lands on the environment; `e2e/artifacts.spec.ts`: an artifact's page against stubbed routes (`e2e/artifacts.ts`, with its own tree holding `prod.ml` and the list's `ml.model` row of kind `ARTIFACT`: a current version of two files, a deleted one, the bytes of each file and the reader's open upload) in light and dark: axe on the Overview, the Versions tab with a version's files open, the Delete version dialog and its summary, the uploads block after a Withdraw, the Drop dialog and the note after a drop; the tabs, Files, Download, Delete…, Withdraw and Drop by keyboard alone (Escape pressed only once the focus is inside the Delete version dialog) with the focus returning to the button that opened a dialog or landing on the version's row, the status or the note, never on `<body>`; a git-owned artifact's menu described by the sentence that names its file, Drop `aria-disabled` and Delete… on its versions still offered; no horizontal scroll at 320 px on each tab, the versions and the files below them scrolling in the versions' focusable region; Download saving the file under its last path segment with its bytes (Playwright's download event), and a file whose bytes differ from the manifest saving nothing and saying so; no request but the stubbed ones and no console error; and in Chromium a Delete… that asks for the passkey touch, sends again and shows what was freed; `e2e/editor-csp.spec.ts`: the SQL editor styled in its open shadow root by constructed stylesheets, with no `<style>` element, no violation of the content security policy and no console error, and lint's error underline and gutter marker drawn without a `data:` image, in every engine; `e2e/queries.spec.ts`: the Queries screen against stubbed routes (`e2e/queries.ts`: `prod` protected and `dev`, a run queued, running and succeeded, a run that fails at line 2, column 1, a run that goes on until cancelled, a page, the CSV and the spreadsheet, Saved with an own, a shared and an administrator's view of a private query, Recent, and the saved queries' create, update and delete) in light and dark: axe idle, running, cancelled, with a result, with an error, with the Save and Delete dialogs, on a saved query without its SQL, and folded at 320 px with the Queries ▾ popover open; the picker, the editor, Run with Ctrl/⌘ Enter, the grid, both downloads (the files' bytes), Cancel with Escape and the library by keyboard alone, the focus never on `<body>`; Escape closing the completion list first and cancelling only on the next press, no cancel sent before it; a protected environment's mark and word visible in greyscale (screenshots through `e2e/colour-vision.ts`, which `glyphs.spec.ts` shares); no horizontal scroll at 320 px with the library folded, with a result, an error and the Save dialog; the editor's chunk not in the first load and loaded on opening Queries, and Format's chunk not before Format; a failed run's underline over the word at its line and column and its gutter marker drawn under the policy (`e2e/csp.ts` records violations), Go to moving the cursor there and an edit taking the mark away; and no request but the stubbed ones, no console error and no violation through a run, a download, a failed run, Save as new, Delete and Recent; `e2e/settings.spec.ts`: Settings' left list against stubbed routes, with the places by keyboard alone, the Section picker at 320 px, the old `/access/` addresses redirecting with Back skipping them, and a person without rights given a percent-encoded address to a hidden place (`/settings/%73ign-in/invites`) told so, with no request for it; `e2e/access.spec.ts`: Settings › Access › Groups, a group's page, Grants and What I may do against stubbed routes (`e2e/access.ts`, which keeps the groups, members and grants a test changes) in light and dark: Grants' filters, list region and Remove and Add grant by keyboard alone with the passkey touch sent before the write and the focus back on Add grant after Escape, a group's Add, Remove and Delete group (the name typed) by keyboard with the passkey touch sent before each write and the focus never on `<body>`, no write control in a managed instance and no request carrying `override_managed`, at 320 px no horizontal page scroll with each list in its own focusable region and a 300-character name on one line, What I may do for a person without admin rights, axe on every page and dialog, no request but the stubbed ones and no console error; `e2e/status-repositories.spec.ts`: Settings › Status and Repositories against stubbed routes (`stubRepositories` and `stubReader` in `e2e/repositories.ts`) in light and dark: Status with the detail (bars, the workers lost first, the scheduler) and without it (no Workers heading and no scheduler read), the repositories by keyboard (a row opened, Test access with the git host's refusal, Replace key with the passkey touch sent before the POST and the focus on Deploy keys after Done, Delete repository), a reader who sends no write on the list, a page and `/new`, and at 320 px no sideways page scroll with the list scrolling in its region and Edit inside the window, axe clean, no request but the stubbed ones and no console error; `e2e/environments.spec.ts`: Settings › Environments against stubbed routes (`stubEnvironments` and `stubMara` in `e2e/environments.ts`) in light and dark: an environment created, its retention set, protected, unprotected and deleted with its files, all by keyboard, with the passkey ceremony's requests before each guarded write, the focus never on `<body>` and axe clean with each dialog open; mara, who manages dev and dev-old only, seeing usage and the deleted environment's actions for those alone, no request for prod's usage and no write but dev's retention; an option's sentinel value in Create environment found only in the one POST body, never in an address, a console message, a storage or the page; and at 320 px no sideways page scroll with the list and the leftover directories scrolling in their regions and the dialogs inside the window; `e2e/tokens-secrets.spec.ts`: one's own API tokens, Settings › Access › Tokens and Secrets against stubbed routes (`stubTokensSecrets` and `stubSecretsOfDevOnly` in `e2e/access.ts`) in light and dark: Create a token by keyboard on `/account` with the passkey touch sent before the POST, the token shown once with the `lakana login` line, the focus on API tokens after Done and the token gone from the page, its inputs and both storages; Tokens' Owner filter, Show more and a personal and a task token's Revoke by keyboard with the focus on the section's heading and never on `<body>`; Secrets for a person who manages `dev` only (a linked `prod` named as refused and never read, the picker offering `dev` alone) with Add secret by keyboard, the touch before the POST and the value in no request address, console message, storage entry or the page afterwards; at 320 px no horizontal page scroll on Tokens and Secrets with each list scrolling in its own region and every dialog inside the window; axe on each page and dialog, no request but the stubbed ones and no console error; `e2e/policies.spec.ts`: Settings › Access › Row filters & masks and Access file against stubbed routes (`stubPolicies` in `e2e/access.ts`) in light and dark: the filters, both list regions, Show more, a Delete and Add filter or mask by keyboard with the passkey touch sent before each write and the focus on the section's heading or back on Add filter or mask, a managed environment's policies marked with no Delete and a managed instance with no write and no request carrying `override_managed`, a policy manager who is no administrator landing on Row filters & masks with no read of `/access/status` or `/access/export`, Download access file by keyboard saving `access.yaml` with the stubbed text and the text's sentinel nowhere on the page, in either storage or in a console message, at 320 px no horizontal page scroll with each list in its own focusable region, a 4,000-character expression wrapped in its cell and every dialog inside the window; axe on each page and dialog, no request but the stubbed ones and no console error; `e2e/audit.spec.ts`: Settings › Audit log against stubbed routes (`stubAudit` in `e2e/audit.ts`) in light and dark: axe, an event's details opened and closed, When sorted (the oldest first) and the filters applied by keyboard, an unknown event type refused beside its field with nothing sent, Clear filters, and at 320 px no sideways page with the list scrolling in its own region; `e2e/sign-in-configuration.spec.ts`: Settings › Sign-in, Invites, Recovery links and Configuration against stubbed routes (`stubSignInAndConfiguration` in `e2e/access.ts`) in light and dark: the session lengths saved, an invite created and a recovery link issued by keyboard with the passkey ceremony's requests before each write, the link shown once and gone afterwards and the focus back on the button that opened the dialog; the old `/access/invites` and `/access/recovery-links` landing on Sign-in with their search and hash and Back skipping them; Configuration's find field, region and Clear search by keyboard with a master key's value a faulty stub sent in no page text, storage or console message; at 320 px no horizontal page scroll with each list in its own region, names on one line and a long value wrapped in its cell; hidden characters in a value and an invite marked; axe on each page and dialog, no request but the stubbed ones and no console error; `e2e/jobs.spec.ts`: the Jobs list and the job, run and task pages against stubbed routes (`e2e/jobs.ts`: the environments `dev` and `prod` (protected), the job `orders_hourly` in `dev` with a paused schedule, a running run in `dev`, a queued run of no job and a failed run of no job with the run's own message, beside the job `daily_sales` of `analytics` in `prod` with a schedule and a Slack notification through a secret, a failed run of seven tasks with one `timeout`, one `upstream_failed` and a failed check, a running run that reads cancelled once its cancel was asked for, a task's log in three pieces, and Run now, Pause, Resume schedule, Cancel, Resume and Show rows) in light and dark: on the list, axe on Running now, Failed, needs attention and All jobs, the open filter, the Cancel and Pause dialogs opened from rows and a search with no hits; at least 24 px between the visible content of every two neighbouring cells at 1920 px; the filter, the search, Cancel (the focus back on it after Escape), Pause (the focus on Resume after it) and a job's link by keyboard alone; Run's press not opening its row and the queued run showing under Running now; at 320 px no horizontal scroll with the three lists scrolling in their own focusable region; the filter remembered across a reload and Back and Forward keeping the filter and the search; no read while the tab is hidden and one at once when it shows; no request but the stubbed ones and no console error; on the pages, axe on the job page, a failed run, a task with its log, the Show source dialog, the Cancel and Pause dialogs and a run the server does not know; the breadcrumbs from a task back to its run, its job and Jobs; Run now, Pause schedule and Resume schedule, Cancel, Resume, Show source, Log and Show rows by keyboard alone, the focus staying on Run now, returning to the button that opened a dialog, landing on the run's heading after Resume and never on `<body>`; no horizontal scroll at 320 px with the tasks and the attempts scrolling in their own focusable region and the log wrapping; a log that grows over three polls (offsets 0 and the end of each piece) and is read no more once complete; no read of a running run while the tab is hidden (`visibilityState` and the `visibilitychange` event) and one read at once when it is shown again; no request but the stubbed ones and no console error; and Home's failed run opening the run's page; on the Runs and Deploys tabs (the stubs add every run, the ended ones with a run of a selection and a resume on a second page, and the deploys of `analytics` in `prod`: a dry run, the current deploy, a failed one, an older deploy by an account since deleted and an older rollback, with the current version, each version's jobs and a rollback running at its first read and succeeded at the second), axe on the Runs tab after Show more, the Deploys tab and the rollback dialog of a protected environment; the tabs, State, Job, Show more, Read again, Roll back to this… and the dialog by keyboard alone, the focus back on the row's button after Escape and never on `<body>` once the rollback ended; the dialog naming the job both versions define and the one the rollback brings back, the rollback followed from running to succeeded with the list read again and the older version current; Back and Forward keeping each tab's filters and a job's link to its repository's deploys; a resume's link to the run it continues and no control that starts a run; at 320 px no horizontal scroll with each list in its own focusable region and the tabs inside the window; no read of the runs or of the rollback while the tab is hidden; no request but the stubbed ones and no console error; and a job whose start waits (`stubWaitingJob`, #786) in light and dark at 1440 px: its Waiting pill as All jobs' next run with the last result kept, the shared tooltip saying what it waits for on hover and on focus and closing on Escape, a click on the pill opening the job's page, the page's facts with the pill, the sentence, the link to the run and the trigger of the request, the Runs tab's first row Waiting with the link to that run and the tooltip on hover above the row's link, axe on all three, and no console error; `e2e/queries-clickthrough.spec.ts`, `e2e/jobs-clickthrough.spec.ts` and `e2e/connections-clickthrough.spec.ts`: the click-through checks the review of M7 parts 4–6 made by hand, once in light (Queries: the toolbar above the editor and the library beside it, completion of a namespace's tables and an alias's columns with the hover over a column against a stubbed catalog, the Value panel, a result larger than a spreadsheet at 320 px, a name pasted from two lines through the real clipboard (Chromium), the library's filter across a reload, the dialogs' sentences, a saved query read offline, the focus after Save, Delete and a cancel, and the chunks of the first Format; Jobs: a job page's filters and run in the history, the dialogs' sentences, the focus after a cancel on a run's page and under Running now, a start that waits, the links underlined in the accent, the chunks of each tab and the rollback dialog; Connections: the focus as keys are added to the limit and removed); each also walks its pages with Tab and requires a focus ring at every stop (`e2e/focus-ring.ts`). A check the app does otherwise than the review expected is skipped with the issue it waits for; `e2e/hidden-characters.spec.ts`: every stubbed answer with a right-to-left override in each text (see "The hidden-character check" below) on Home, the Catalog list, tree, search and views, all seven tabs of a table's page with the Value panel, the full-screen lineage, Defined in's file and both text editors, every dialog of the table's and the place menu's Actions, a queued maintenance, an Undrop, a created namespace and a refused registration, an artifact's tabs and dialogs, Settings' Access and Sign-in places, one's account and a sign-in notice, an invite link's landing, the identity provider's name on the sign-in page, Settings › Sign-in (with the issuer) and one's account, a linked person's e-mail and name on their page, `lakana login`'s two confirmations, the four steps of Connect a repository, the Jobs list's three sections, its open filter, the Cancel and Pause dialogs of a row and a search, and a job's page, the Pause and Cancel dialogs, a failed run with the Show source dialog, a task's page with its attempts and its log (each piece of it marked) and a run the server does not know (its 404 sentence), the Runs tab with a selection's patterns, the Deploys tab with its Repository menu, the rollback dialog and the note after a rollback, Groups, a group's page with its Remove and Delete group dialogs, Grants with its Remove dialog and Add grant's environments, What I may do and a person's grants and groups, Tokens with the Revoke dialogs of a personal and a task token, one's account with its API tokens, Secrets with its Delete and Set use dialogs, Row filters & masks with both Delete dialogs and Add filter or mask's environments, and Access file with its changes by hand and Download access file's environments, and Configuration's values: each step showing a named stubbed value with its mark and no override shown as itself anywhere, no request but the stubbed ones; the check's positive control (a raw override in a text node, an `aria-label`, an `alt`, an `<option>`'s `label`, a submit button's text, an SVG title and the document title found, a form field's value left alone); what `poison` changes per answer type; and what `apiTypes()` reads from `src/api`) | `npm --prefix ui run e2e:smoke` | locally after `check`, CI `ui (e2e smoke, N/2)` |
 | Playwright against a real lakana-server (`ui/e2e-server/home.spec.ts`, `sign-in.spec.ts`, `catalog.spec.ts`, `table.spec.ts`, `manage.spec.ts`, `places.spec.ts`, `artifacts.spec.ts`, `queries.spec.ts`, `jobs.spec.ts`, `user-picture.spec.ts`, `settings.spec.ts`, `access.spec.ts` (Groups, a group, Grants and What I may do: a group made, filled, granted a role from Add grant, its grant seen on the group's and the person's pages, removed and the group deleted; a person's own grants; axe in light and dark) and `status-repositories.spec.ts` (Status for an administrator with its Workers and Scheduler and the version `GET /api/v1/info` answers, and for a reader of one environment without Workers; an HTTPS repository registered through the API, opened from the list, its default ref edited after the virtual authenticator's touch and deleted; a reader sees the list and the page without Connect, Edit, Delete or Test; axe on the list and a page in light and dark), `tokens-secrets.spec.ts` (an invited person's own token made on `/account` after the passkey touch, working as a Bearer token on `GET /api/v1/whoami` and refused (401) once revoked; an administrator finding a person's token through the person page's link and revoking it; a person with `MANAGE_SECRET` in one new environment landing on Secrets with that environment alone, adding, rotating (Rotated filled) and deleting a secret, with no read of the other environment's secrets; axe on Tokens and Secrets in light and dark) and `environments.spec.ts` (an administrator creating an environment under the server's data directory after the passkey touch, setting its retention, protecting and unprotecting it, deleting it and finding it among the deleted, restoring it and deleting it with its files; a person granted `VIEWER` and `MANAGE_ENVIRONMENT` on one environment with no Create, Set retention, usage and Delete but no Protect; a fresh environment's Leftover directories saying Nothing left over; an old leftover directory deleted after the passkey touch went stale, the file gone and the touch asked before the delete (#735); axe on the list and a page in light and dark), `policies.spec.ts` (an administrator adding a row filter and a column mask after the passkey touch, seeing both on the table's Access tab and deleting them after `ageThePasskeyTouch`; a person with `MANAGE_POLICY` alone landing on Row filters & masks, creating and deleting a filter, and told they cannot use Access file; an environment exported through Download access file, planned and applied, its policies then marked ⌂ Git with no Delete and the scope In sync; axe on both places in light and dark) and `sign-in-configuration.spec.ts` (an administrator's Configuration showing the bootstrap secret, the master key and the database URL as secret, set, with neither their text in the answer nor on the page; new session lengths saved after `ageThePasskeyTouch` with the touch sent before the PATCH, and put back; an invited person told they cannot use Configuration, with no read of it; axe on Sign-in and Configuration in light and dark), each test setting the state it needs through the REST API, so none depends on another file having run first; config `ui/playwright.server.config.ts`: the server starts on port 4174 with a fresh SQLite database under `ui/.e2e-server/`, serves the production build and is stopped at the end; links come from the bootstrap token through the REST API; setup link and passkey sign-in after sign out with the CDP virtual authenticator, the link's own secret (`s=`) gone from the address bar and the history state, the local link's automatic sign-in (the server runs with `LAKANA_UI__LOCAL_SIGN_IN`) with no Back or Forward step showing a `#`, a used link, the session cookie (HttpOnly, SameSite=Strict, per port), the cookie alone refused without the page's CSRF token while a new tab of the origin stays signed in, the token kept in `localStorage` and removed at sign-out, the 127.0.0.1 redirect, a cross-origin POST refused while the same POST from the origin reaches the route, an invited person with no access, axe in light and dark; a profile picture refused with the server's 422 sentence, set, shown in the user menu from a `blob:` URL with no console error (so no content security policy violation), and removed; Home: a newly invited administrator's first sign-in with the welcome and the whole tour by keyboard to Finish, recorded and not shown again after a reload, Skip on the welcome recorded, Get started with "Add a passkey" done after the passkey step, Get started hidden across a reload and brought back from Help, no update note on a development build even after a version was seen (the note shown and hidden once: Vitest), the status box saying Down with the no-worker sentence (the e2e server runs no worker), Connect a repository answering the refused host-key check (503 with Retry-After) with the server's sentence and the next step, and axe on the welcome, a tour step, Home and Help in light and dark at 1280 and 320 px; the Catalog: each test creates its own environment and looks only at it, an administrator drilling down from All tables through an environment and gold to gold.sales and back, a search finding a table by a column name and widening from an empty namespace to all, a header and Created sorting in the address and after a reload, a reader granted one table seeing only it with its owner and counting only it, a person with no access seeing no Catalog and the permission state on `/catalog`, and axe on the real list, a search and an empty namespace in light and dark at 1280 and 320 px; a table's page (`table.spec.ts`, each test in its own environment): an administrator opening a table from the list and seeing its seven tabs (no Defined in for a table no project defines), editing the description to Edited here and going back to the text from Git, a reader granted the table seeing its owner and last read but no Edit, a reader without the right to run queries seeing the Preview line with no preview sent, leaving the Preview tab cancelling the queued preview (the query reads CANCELLED; no worker runs), an administrator seeing a reader by name under Who has access, a reader's Access tab saying Read yes, Write and Drop no with the next step and asking for no grants, row filters or masks, a reader's Health tab sending `readers=false` and showing only how many people read the table, an administrator's Health tab asking for the readers (no `readers=false`) and showing the names section while a reader's shows only the count (the `ACTIVITY_VIEWED` entry itself is covered by the server's `test_view_audit.py`; the e2e server runs no worker, so no one has read a table, and the suite stays on the REST API), the lineage of a table no project defines saying nothing is there, and axe on all seven tabs in light and dark at 1280 and 320 px; `manage.spec.ts`, each test in its own environment: an invited administrator with a passkey dropping a table, finding it in Dropped and restoring it (the table answers 404, then 200), Retention on tomorrow's day putting the table in Expiring with its rule, Maintain now leaving a QUEUED query, the References tab of a table without a model saying none are declared, a local administrator without a passkey refused with the sentence the page shows for the server's 409 `NoPasskeyError`, word for word, and the table kept, and Orphans listing a table whose only project version is past, with Drop; that version is one of the three writes the suite makes straight into the server's SQLite file, as a deploy needs a git host and a worker; `places.spec.ts`, each test in its own environment: an invited administrator with a passkey creating a namespace from the tree, seeing it there and deleting it (the namespace then answers 404), the same delete after the person's passkey touch went stale (`ageThePasskeyTouch` moves it an hour back in the SQLite file, the suite's second direct write: the page reads the stale touch, asks for a new one and sends the delete once, after it), an administrator registering an external table over a CSV the test writes under the environment's `raw/` and landing on its page with the focus on its heading and `id` and `amount` under Columns, and a person who may delete a namespace but not read the table in it refused with the server's sentence, the namespace kept and Cancel returning the focus to Actions; `artifacts.spec.ts`, each test in its own environment with an artifact stored through the REST API as the SDK stores it (`uploadArtifact`: begin with the manifest, put each file, commit): an administrator opening it from the Catalog list (the row's second line says Artifact) and downloading a file whose saved bytes equal the uploaded ones, an invited administrator with a passkey deleting the current version (the row then reads Deleted and current moves to the version before) and dropping the artifact, landing on its namespace with the note (the artifact then answers 404), a person withdrawing an upload they began from the page (`beginUploadAs`, with the page's session and CSRF token; their uploads then list none), and a local administrator without a passkey refused with the sentence the page shows for the server's 409 `NoPasskeyError`, word for word, and the version kept; `queries.spec.ts`, each test in its own environment, with a worker the file starts in `beforeAll` and stops in `afterAll` (`startWorker`): `SELECT 42 AS answer` run from the editor, seen in the grid and downloaded as CSV (`"answer"\r\n42\r\n`, the server quotes every name of the header row) and as a spreadsheet (a file starting with `PK`), `SELECT 1\nFROM` failing with the underline, the gutter marker and Go to line 2 under the content security policy with no console error, a saved query shared with everyone seen and opened by an invited person who may query and refused (403) to one who may not, Recent showing a run again after a reload with its result, and an administrator seeing an invited person's private saved query without its SQL (Run off) and deleting it, and a long query left for Home, found running in Recent and cancelled there; `connection-tests.spec.ts`, with a worker of its own like `queries.spec.ts`: Test all in an environment of two connections that reach nothing, counted "0 OK, 2 not OK" once the worker has tested them; `jobs.spec.ts`, each test in its own environment with a repository deployed by `recordDeployedJob` (the suite's third direct write: a project version whose manifest declares one table and the job `daily_sales` with a schedule and `notify:`, its succeeded deploy, the environment's pointer to it and the job's schedule row): an administrator seeing the job's facts (Notifies · Slack · via secret `alerts-webhook`, the schedule in words with its next run), Run now queuing a run that shows as Queued (the server runs no worker) with the focus kept on Run now, Cancel asking first and showing Cancelling…, and the run reading Cancelled once a worker the test starts (`startWorker`) and stops carries the cancel out; Pause schedule and Resume schedule changing the Schedule fact, across a reload; a reader of the environment (`READ_ENVIRONMENT`) seeing the same facts with no Run now, Pause, Resume or Cancel and no secret's name; and axe on the job page, its queued run and the run's page in light and dark at 1280 and 320 px with no horizontal scroll; on the Jobs list, with the job deployed in two environments whose repositories share a tag the search finds: an administrator seeing it under All jobs in both, filtering to one with the choice kept across a reload, Run queuing a run that shows as Queued under Running now, and Cancel moving it out once a worker the test starts carries the cancel out; a reader of one environment seeing only its job, no control and no other environment in the filter; and axe on the list in light and dark at 1280 and 320 px with no horizontal scroll; on the Runs and Deploys tabs, with a repository deployed twice by `recordDeployHistory` (which `recordDeployedJob` calls with one version: a project version and a succeeded deploy for each, the last current): an administrator seeing the current version and Roll back to this… on the older one only, the dialog listing the job both versions define and the one only the older defines as back, and Roll back queuing a rollback that stays queued with the note saying it is rolling back and the focus back on the button; a reader of the environment seeing the deploys with no button; the Runs tab listing a run queued through Run now; and axe on both tabs and the dialog in light and dark at 1280 and 320 px with no horizontal scroll; `settings.spec.ts`: an administrator's places and the old addresses, a person without rights seeing Status only, and axe; `search.spec.ts`, each test in its own environment: a person granted `READ_TABLE` on one of two tables that match `orders` seeing that table and its columns only, in Ctrl K and on `/search`, with no Runs, People or Terms section and no "· 0", while the administrator sees both tables and People; and a run written straight into the SQLite file by `recordRun` (a direct write into the SQLite file like `recordDeployedJob`'s, as no worker finishes a run here) found by four characters of its id with its state and age and opened) | `npm --prefix ui run build`, then `npm --prefix ui run e2e:server -- --project=chromium` | CI `ui (e2e server, N/2)` (Chromium, two shards); Firefox and WebKit nightly in `canary.yml` job `ui-browsers` |
@@ -1376,11 +1409,11 @@ all of them).
 | npm audit and osv-scanner over `ui/` and `tools/jscpd` locks, level `low`, but for the time-limited allowlist (see "Process" in `docs/agent/security.md`) | `python3 scripts/npm_audit.py ui tools/jscpd` | `security.yml` `npm audit` |
 | licences of the npm locks | `uv run python scripts/check_licenses.py` | `security.yml` `static` |
 
-- **The UI coverage ratchet.** `scripts/ui_coverage_ratchet.py` combines lines and branches of
-  Vitest's `ui/coverage/coverage-summary.json` into one number, with a floor of 90 %, against
-  `ui/.coverage-baseline` (100.00 from the start). It refuses a report older than `ui/src`.
-  After a passing run that raised coverage, record it with `python3 -m scripts.ui_coverage_ratchet
-  --update`; never lower the baseline or add a coverage exclusion to fit.
+- **The UI coverage gate.** `scripts/coverage_gate.py --kind ui` combines lines and branches of
+  Vitest's `ui/coverage/coverage-summary.json` into one number, with a floor of 80 % (Vitest's
+  own thresholds are 80 too), and on a pull request checks 90 % of the changed lines in
+  `coverage-final.json` (see "Coverage"). It refuses a report older than `ui/src`. Never add a
+  coverage exclusion to fit.
 - **`prove-gates`** (`ui/scripts/prove-gates.mjs`) copies `ui/` and the build into a scratch
   directory (`$GATE_PROBE_DIR`, default `~/.cache/lakana-ui-gate-probe`; CI uses
   `$RUNNER_TEMP/gate-probe`), links in the server sources Vitest reads (`SERVER_SOURCES`:
@@ -1393,7 +1426,7 @@ all of them).
   errors, an import out of `src/api/` and a cycle, an unused file, an untested branch, a size limit
   of 1 B, an 80-token copy), runs the gate and requires it to fail with the expected message; four
   probes check the other way round: that a `fetch` inside `src/api/` and words in a test are accepted, that a file whose
-  branches are all tested keeps the coverage ratchet at its baseline, and that a file no test loads
+  functions are all tested clears the coverage floor, and that a file no test loads
   is still listed as uncovered by the project's own coverage settings. The eleven ESLint
   probes share one ESLint run (one run takes 15 s locally, about 23 s in CI; nine runs made the
   proofs take 290 s of what was then one `ui` job, #586): all their files are written at once and each probe must
@@ -1404,10 +1437,10 @@ all of them).
   say), the probe's message ends with that step's exit status and the end of its output. It prints
   one line per probe and fails naming every gate that got its probe wrong: fix the gate, not the
   probe. Each gate's run may take 180 s (`TIMEOUT_MS`); a run cut by the timeout is judged a leak. The coverage probes do not run the whole Vitest suite (264-273 s in CI on
-  2026-11-25, past the 360 s this was under load, #822). The ratchet probe plants a file with
-  enough covered lines that one untested branch lands the total between the ratchet's floor (90)
-  and its baseline (100), runs Vitest with coverage over `src/probe/` only (about a second) and
-  requires `below the baseline`; the same file fully tested must pass. A third probe runs the
+  2026-11-25, past the 360 s this was under load, #822). The floor probe plants a file of two
+  functions and a test of one, so about half of it runs and the total lands below the floor
+  (80), runs Vitest with coverage over `src/probe/` only (about a second) and
+  requires `below the floor`; the same file fully tested must pass. A third probe runs the
   project's own coverage settings, no override, over `src/probe/` with a planted file nothing
   imports and requires the summary to list it with no covered line, which fails when
   `coverage.include` is narrowed. The whole suite with coverage stays in `npm run check` (the
@@ -1540,7 +1573,7 @@ all of them).
   webkit` works without `--with-deps`, but WebKit does not start until the system libraries
   (`sudo npx playwright install-deps`) are installed; CI covers it.
 - **When it runs.** The `ui (…)` jobs run on drafts too, and each skips its steps when a
-  pull request provably changes nothing under `ui/`, `tools/jscpd/`, the three ratchet scripts,
+  pull request provably changes nothing under `ui/`, `tools/jscpd/`, the duplication and coverage scripts,
   the UI duplication baseline, lakana-server's `ui.py` and `test_ui_real_build.py`,
   `packages/lakana-server` or `packages/lakana-core` (for `e2e:server`), or `ci.yml`; they all
   ask that with the same step (`scripts/tests/test_workflows.py` holds them equal). Each has a
@@ -1875,10 +1908,10 @@ failure on `main`.
 
 Local runs before a push are lean and **selected by the package graph**: the static checks always,
 and the tests that import a package the change touches, read from the test files themselves. Nothing
-local replaces a CI gate: **the coverage ratchet, Python 3.11 and 3.13, the oldest Polars and
+local replaces a CI gate: **the coverage gate, Python 3.11 and 3.13, the oldest Polars and
 macOS run only in CI** (`test (3.14)`, `test (3.11)`, the 3.11 shard's Polars step,
 `test (macos)`). A local run of them is for reproducing a failure CI showed, and a coverage number
-from a local run of some packages is not a ratchet result: never report it as one.
+from a local run of some packages is not a gate result: never report it as one.
 
 Always, whatever changed:
 
@@ -2157,7 +2190,7 @@ uses the real database, token service, query service and catalog (`test_python_t
 through the harness's function selection, so the two cannot drift apart. The adversarial token
 cases run over `TestClient` with real `GrantAuthorization`
 (`packages/lakana-server/tests/api/platform/test_bound_task_tokens.py`). All of it counts
-toward the coverage ratchet. `test_index_credentials.py` and `test_venvs_private_index.py` are the
+toward coverage. `test_index_credentials.py` and `test_venvs_private_index.py` are the
 exception to the scripted `uv`: they run the real `uv sync` against two package indexes on loopback
 (`index_fixture.py`, served by the test process) and install one package of under 1 KiB, so they
 need `uv` (which `uv run pytest` provides in the `UV` variable) and no network. They pin what uv

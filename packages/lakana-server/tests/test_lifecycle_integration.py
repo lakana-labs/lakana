@@ -29,7 +29,6 @@ from sqlalchemy.orm import Session
 from lakana_core.catalog.location_sweep import sweep_table_locations
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine, db_now
-from lakana_core.models import Base
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
 from lakana_server.settings import Settings
@@ -55,7 +54,7 @@ def _free_port() -> int:
 def test_an_external_pyiceberg_client_creates_and_reads_a_table() -> None:
     """The full lifecycle, driven by an unmodified pyiceberg RestCatalog."""
     with (
-        shared_postgres() as pg,
+        shared_postgres(schema="orm") as pg,
         shared_seaweedfs() as seaweedfs,
     ):
         bucket_client = seaweedfs.get_client()
@@ -69,16 +68,8 @@ def test_an_external_pyiceberg_client_creates_and_reads_a_table() -> None:
         )
 
         # The app's lifespan bootstraps the admin principal but does not run
-        # migrations (that is a separate deploy step in production); create
-        # the schema directly, matching the pattern in
-        # `packages/lakana-server/tests/conftest.py`'s `settings` fixture.
-        # Its own `try/finally` keeps this engine from leaking if anything
-        # below raises before the server is even started.
-        schema_engine = create_engine(settings.database)
-        try:
-            Base.metadata.create_all(schema_engine)
-        finally:
-            schema_engine.dispose()
+        # migrations (that is a separate deploy step in production); the database
+        # comes with the schema of `Base.metadata` already created (`schema="orm"`).
 
         app = create_app(settings)
         port = _free_port()
