@@ -137,7 +137,7 @@ shard (#1008: three new files once sent the heaviest files into one shard). Ever
 shard and every xdist worker computes the same split from the same collection, so the shards
 together run every test once. When the shards drift apart (a budget failure shows it), refresh the
 file from the junit artifacts of a green run (`junit-unit-*`, `junit-integration-*`, which
-include `junit-integration-assets-*`); a test checks that at most a tenth of the test files lack an entry, because a file without one counts one second and a stale file skews the shards (in November 2026 a quarter had none, and the three shards summed to 1082, 1429 and 1396 s of measured test time; with a fresh file they sum to 1302 s each). The Linux run went to four shards in November 2026: three shards of balanced files still took 13 to 14 minutes each (on Linux 3.14, 9 to 16 minutes in the ten runs before November 13, 2026, with up to 6 minutes between runs of the same shard), too close to the 15-minute budget. On 5 December 2026 the four 3.14 shards, balanced with fresh durations, needed about 1,700 s of measured test time each (850 s at two processes plus setup, over 15 minutes; `unit (3.14, 2/4)` took 16.8 and 16.9 minutes on PRs #941 and #944), so the Linux run went to five. On 19 December 2026 one of the five 3.14 shards took 15.2 to 15.6 minutes in four of six runs, while most took 9 to 11: the shards were balanced, but the same shard's tests took up to 1.7 times as long on one runner as on another. So 3.14 went to six, to leave room for a slow runner; 3.11, without coverage, stayed at five. On 22 December 2026, after the suite was slimmed (the six jobs of PR #1127 took 42 job-minutes, those of two pull requests on 20 December 56 each), 3.14 went back to three shards, of three processes each instead of two, since every job costs set-up. Since the CI tiers (the same day) 3.11 and macOS run only in the full tier, as one job each (see "CI tiers"); the rest of this paragraph is the history of the sharding. The macOS run used five: with four, `unit (macos, 1/4)` took 15.2 and 15.4 minutes on main's runs for 0.23.0 (November 28, 2026), and the other shards 14.3 to 14.8. Each coverage shard uploads `.coverage.shard-N`; `test (3.14)` downloads them all by the `coverage-data-*` pattern, so a further shard needs no change there.
+include `junit-integration-assets-*`); a test checks that at most a tenth of the test files lack an entry, because a file without one counts one second and a stale file skews the shards (in November 2026 a quarter had none, and the three shards summed to 1082, 1429 and 1396 s of measured test time; with a fresh file they sum to 1302 s each). The Linux run went to four shards in November 2026: three shards of balanced files still took 13 to 14 minutes each (on Linux 3.14, 9 to 16 minutes in the ten runs before November 13, 2026, with up to 6 minutes between runs of the same shard), too close to the 15-minute budget. On 5 December 2026 the four 3.14 shards, balanced with fresh durations, needed about 1,700 s of measured test time each (850 s at two processes plus setup, over 15 minutes; `unit (3.14, 2/4)` took 16.8 and 16.9 minutes on PRs #941 and #944), so the Linux run went to five. On 19 December 2026 one of the five 3.14 shards took 15.2 to 15.6 minutes in four of six runs, while most took 9 to 11: the shards were balanced, but the same shard's tests took up to 1.7 times as long on one runner as on another. So 3.14 went to six, to leave room for a slow runner; 3.11, without coverage, stayed at five. On 22 December 2026, after the suite was slimmed (the six jobs of PR #1127 took 42 job-minutes, those of two pull requests on 20 December 56 each), 3.14 went back to four shards of two processes each, since every job costs set-up; three shards of three processes came within 300 MB of the memory limit in CI (#1129). Since the CI tiers (the same day) 3.11 and macOS run only in the full tier, as one job each (see "CI tiers"); the rest of this paragraph is the history of the sharding. The macOS run used five: with four, `unit (macos, 1/4)` took 15.2 and 15.4 minutes on main's runs for 0.23.0 (November 28, 2026), and the other shards 14.3 to 14.8. Each coverage shard uploads `.coverage.shard-N`; `test (3.14)` downloads them all by the `coverage-data-*` pattern, so a further shard needs no change there.
 
 ```bash
 gh run download RUN_ID -p 'junit-*' -D ~/.cache/lakana-junit
@@ -615,7 +615,7 @@ unit macOS 37, integration services 28, Python assets 19, Docker 4, `compose-smo
 breaks: another Python version, another OS, the services, the examples. So (22 December 2026):
 
 1. **The lean tier**, on every pull request and (when nothing proves the commit tested) every push
-   to `main`: `changes`, `lint`, the three 3.14 `unit` shards and `test (3.14)` (the coverage gate
+   to `main`: `changes`, `lint`, the four 3.14 `unit` shards and `test (3.14)` (the coverage gate
    and the slow-test ratchet), `docs`, the `ui (*)` jobs (they skip themselves when `ui/` is
    untouched), `quarantined tests`, `release gate` and `time budgets`, and the other workflows'
    checks. The required checks are `lint`, `test (3.14)`, `ui`, `docs`, `release gate`, `conventional`,
@@ -1140,7 +1140,7 @@ win. Run one test job at a time; the limit is sized for one.
 Every run ends with a line such as `test memory: peak 2985 MB resident (pytest and child
 processes), limit 6144 MB`. Measured peaks (2026-10-10): the whole suite run serially, 1.6 GB on
 Python 3.13 and 3.11 (4.8 GB at `-n 4`) and 1.9 GB on 3.14 (4.2 GB at `-n 2`, 5.0 GB at
-`-n 3`, the most that fits; see "Running the unit suite in parallel"). Measured 2026-10-17 on
+`-n 3`; see "Running the unit suite in parallel"). Measured 2026-10-17 on
 `packages/lakana-core/tests` alone, serial, no coverage, Linux x86_64: 797 MB on 3.14 against
 592 MB on 3.13; the 3 GB against 1 GB of issue #72 does not show without coverage (with it, see
 the `sysmon` bullet above). Measured 2026-10-22 on DuckDB 2.0.0, Python 3.14, `-n 3 --dist loadfile`,
@@ -1412,7 +1412,7 @@ not describe (a test, a document, a file outside the coverage source) does not c
 90 %.
 
 CI measures Python coverage on 3.14 only (the 3.11 run executes the same tests without `--cov`,
-which saves about a third of its time). The three 3.14 shards each keep their coverage data
+which saves about a third of its time). The four 3.14 shards each keep their coverage data
 (`.coverage.shard-N`, artifact `coverage-data-N`); `test (3.14)` combines them with `coverage
 combine` and `coverage json` into one report and runs the gate, with `--base` set to the pull
 request's base commit. The gate prints the files with the most unrun lines on a floor failure
