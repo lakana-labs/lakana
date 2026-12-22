@@ -7,7 +7,7 @@ import warnings
 
 import adbc_driver_manager.dbapi as adbc
 import pytest
-from testcontainers.community.postgres import PostgresContainer
+from scripts.test_support.postgres import shared_postgres
 
 from lakana.ingest import _check
 
@@ -37,7 +37,7 @@ def test_the_postgresql_check_logs_in_and_leaves_nothing_open(
 
     monkeypatch.setattr(adbc.Connection, "cursor", recording_cursor)
     monkeypatch.setattr(adbc.Connection, "close", recording_close)
-    with PostgresContainer("postgres:16-alpine", driver=None) as server:
+    with shared_postgres() as server:
         port = int(server.get_exposed_port(5432))
         body = {
             "name": "crm",

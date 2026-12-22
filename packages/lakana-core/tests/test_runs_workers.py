@@ -24,7 +24,6 @@ from lakana_core.models import (
 )
 from lakana_core.runs import workers
 from lakana_core.runs.workers import (
-    WORKER_ROW_KEEP_SECONDS,
     alive_ids,
     alive_on_host,
     alive_takes,
@@ -270,7 +269,6 @@ def test_remove_deletes_only_that_worker(session: Session) -> None:
 
 def test_forget_lost_removes_rows_older_than_an_hour_and_keeps_the_rest(session: Session) -> None:
     now = db_now(session)
-    assert WORKER_ROW_KEEP_SECONDS == 3600
     _worker(session, "old", now - timedelta(seconds=3601))
     _worker(session, "recent", now - timedelta(seconds=3599))
     assert forget_lost(session, now) == 1

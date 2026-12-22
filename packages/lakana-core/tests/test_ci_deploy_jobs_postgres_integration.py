@@ -7,52 +7,32 @@ from pathlib import Path
 
 import pytest
 from ci_trust_test_helpers import add_rule, ci_world
-from sqlalchemy.engine import Engine
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy.orm import Session
 from test_ci_deploy_jobs import _ci_deploy, _events, _runs, _start
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
-from lakana_core.models import AuditEventType, Base, RunTrigger
+from lakana_core.models import AuditEventType, RunTrigger
 from lakana_core.projects.deploy_jobs import OUTCOME_NOT_STARTED, OUTCOME_STARTED
 
 pytestmark = pytest.mark.integration
 
 
-@pytest.fixture(scope="module")
-def engine() -> Iterator[Engine]:
-    """Start one Postgres.
-
-    Yields
-    ------
-    Engine
-        An engine on it.
-    """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
-        engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        yield engine
-        engine.dispose()
-
-
 @pytest.fixture
-def session(engine: Engine) -> Iterator[Session]:
-    """Give each test a fresh schema.
-
-    Parameters
-    ----------
-    engine
-        The engine.
+def session() -> Iterator[Session]:
+    """Give each test a new database on the shared server, with every table.
 
     Yields
     ------
     Session
-        A session on the fresh schema.
+        A session on it.
     """
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
-    with Session(engine) as s:
-        yield s
+    with shared_postgres(schema="orm") as pg:
+        engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
+        with Session(engine) as s:
+            yield s
+        engine.dispose()
 
 
 @pytest.mark.parametrize("opted_in", [True, False])

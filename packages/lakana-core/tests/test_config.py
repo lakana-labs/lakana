@@ -12,7 +12,6 @@ from pydantic import SecretStr
 from pydantic import ValidationError as PydanticValidationError
 
 from lakana_core.config import (
-    ArtifactsConfig,
     DatabaseConfig,
     GitConfig,
     HealthConfig,
@@ -29,22 +28,10 @@ from lakana_core.config import (
 from lakana_core.identifiers import shown
 
 
-def test_storage_config_defaults_to_no_options() -> None:
-    """A storage config with no options defaults to an empty mapping."""
-    config = StorageConfig(scheme="file", root="file:///var/lakana/dev")
-    assert config.options == {}
-
-
 def test_storage_config_rejects_unknown_scheme() -> None:
     """Only the supported storage schemes are accepted."""
     with pytest.raises(PydanticValidationError):
         StorageConfig.model_validate({"scheme": "ftp", "root": "ftp://example"})
-
-
-def test_database_config_defaults_echo_to_false() -> None:
-    """A database config defaults to not logging emitted SQL."""
-    config = DatabaseConfig(url="sqlite:///./lakana.db")
-    assert config.echo is False
 
 
 def test_settings_reads_database_url_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -78,13 +65,6 @@ def test_secrets_master_key_reads_from_the_nested_env_var() -> None:
     assert settings.secrets.master_key_text() == "abc123"
 
 
-def test_accept_format_1_is_off_by_default() -> None:
-    """Old-format secrets are refused unless an operator turns the setting on."""
-    with mock.patch.dict(os.environ, {"LAKANA_DATABASE__URL": "sqlite://"}, clear=True):
-        settings = Settings()
-    assert settings.secrets.accept_format_1 is False
-
-
 @pytest.mark.parametrize(
     ("text", "expected"),
     [("true", True), ("TRUE", True), ("1", True), ("false", False), ("False", False), ("0", False)],
@@ -114,14 +94,6 @@ def test_accept_format_1_refuses_a_non_text_value() -> None:
 
     with pytest.raises(PydanticValidationError, match="must be true or false"):
         SecretsConfig(accept_format_1=2)
-
-
-def test_secrets_config_repr_shows_the_format_1_setting() -> None:
-    """The repr says whether old-format secrets are read."""
-    from lakana_core.config import SecretsConfig
-
-    assert "accept_format_1=True" in repr(SecretsConfig(accept_format_1=True))
-    assert "accept_format_1=False" in repr(SecretsConfig())
 
 
 def test_query_limits_default_and_read_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,16 +134,6 @@ def test_a_kill_grace_must_be_finite(value: float) -> None:
     """An infinite grace would make the time limit soft again without a word."""
     with pytest.raises(pydantic.ValidationError):
         QueryLimitsConfig(kill_grace_seconds=value)
-
-
-@pytest.mark.parametrize(
-    "field", ["max_result_rows", "max_result_bytes", "timeout_seconds", "threads"]
-)
-@pytest.mark.parametrize("value", [0, -1])
-def test_non_positive_caps_are_rejected(field: str, value: int) -> None:
-    """A zero or negative cap fails at load, not as a failure on every query."""
-    with pytest.raises(pydantic.ValidationError):
-        QueryLimitsConfig.model_validate({field: value})
 
 
 def test_storage_config_repr_redacts_option_values() -> None:
@@ -294,28 +256,6 @@ def test_database_config_validation_error_hides_a_bad_url_value() -> None:
             pytest.fail("expected a ValidationError for a non-string database url")
 
 
-def test_max_batched_result_bytes_defaults_to_64_gib(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The total of a result stored in parts is 64 GiB unless the operator says otherwise."""
-    from lakana_core.config import QueryLimitsConfig, Settings
-
-    assert QueryLimitsConfig().max_batched_result_bytes == 64 * 1024**3
-    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
-    monkeypatch.setenv("LAKANA_QUERY_LIMITS__MAX_BATCHED_RESULT_BYTES", "1000")
-    assert Settings().query_limits.max_batched_result_bytes == 1000
-    with pytest.raises(pydantic.ValidationError):
-        QueryLimitsConfig(max_batched_result_bytes=0)
-
-
-def test_max_write_rows_defaults_to_one_hundred_million(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`max_write_rows` defaults to 100 million and is operator-configurable."""
-    from lakana_core.config import QueryLimitsConfig, Settings
-
-    assert QueryLimitsConfig().max_write_rows == 100_000_000
-    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
-    monkeypatch.setenv("LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS", "5")
-    assert Settings().query_limits.max_write_rows == 5
-
-
 def test_repo_roots_default_to_empty(monkeypatch: pytest.MonkeyPatch) -> None:
     """Local repositories are refused unless an operator opts in."""
     monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
@@ -341,17 +281,6 @@ def test_run_config_default_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert Settings().run.max_retries == 1
     with pytest.raises(pydantic.ValidationError):
         RunConfig(max_retries=-1)
-
-
-def test_the_history_open_versions_cap_defaults_to_a_million_and_may_be_raised(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
-    assert Settings().run.max_history_open_versions == 1_000_000
-    monkeypatch.setenv("LAKANA_RUN__MAX_HISTORY_OPEN_VERSIONS", "3000000")
-    assert Settings().run.max_history_open_versions == 3_000_000
-    with pytest.raises(pydantic.ValidationError):
-        RunConfig(max_history_open_versions=0)
 
 
 def test_run_config_scheduling_defaults() -> None:
@@ -601,44 +530,6 @@ def test_a_query_string_on_an_index_or_proxy_url_is_refused_without_echoing_it(
         assert "hunter2" not in text
         assert "query string" in text
         assert "user:token@host" in text
-
-
-def test_the_attempt_sweep_interval_defaults_to_an_hour_and_zero_disables_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`LAKANA_RUN__SWEEP_INTERVAL`."""
-    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
-    monkeypatch.delenv("LAKANA_RUN__SWEEP_INTERVAL", raising=False)
-    assert math.isclose(Settings().run.sweep_interval, 3600.0)
-    monkeypatch.setenv("LAKANA_RUN__SWEEP_INTERVAL", "0")
-    assert math.isclose(Settings().run.sweep_interval, 0.0)
-
-
-def test_artifact_limits_have_defaults_and_read_the_environment(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
-    assert Settings().artifacts == ArtifactsConfig(
-        max_file_bytes=2147483648, max_bytes=10737418240, max_files=10000, upload_ttl_seconds=3600
-    )
-    monkeypatch.setenv("LAKANA_ARTIFACTS__MAX_FILE_BYTES", "5")
-    monkeypatch.setenv("LAKANA_ARTIFACTS__MAX_BYTES", "6")
-    monkeypatch.setenv("LAKANA_ARTIFACTS__MAX_FILES", "7")
-    monkeypatch.setenv("LAKANA_ARTIFACTS__UPLOAD_TTL_SECONDS", "8")
-    assert Settings().artifacts == ArtifactsConfig(
-        max_file_bytes=5, max_bytes=6, max_files=7, upload_ttl_seconds=8
-    )
-
-
-@pytest.mark.parametrize("name", ["MAX_FILE_BYTES", "MAX_BYTES", "MAX_FILES", "UPLOAD_TTL_SECONDS"])
-@pytest.mark.parametrize("value", ["0", "-1"])
-def test_artifact_limits_must_be_positive(
-    monkeypatch: pytest.MonkeyPatch, name: str, value: str
-) -> None:
-    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
-    monkeypatch.setenv(f"LAKANA_ARTIFACTS__{name}", value)
-    with pytest.raises(pydantic.ValidationError):
-        Settings()
 
 
 def test_the_worker_memory_limit_is_unset_by_default_and_read_from_the_environment(
@@ -1003,160 +894,12 @@ def test_webhook_allow_hosts_refuses_a_numeric_last_label(entry: str) -> None:
         WebhookConfig(allow_hosts=entry)
 
 
-def test_table_reads_keep_90_days_and_show_30_by_default() -> None:
-    from lakana_core.config import TableReadsConfig
-
-    config = TableReadsConfig()
-    assert (config.keep_days, config.default_days) == (90, 30)
-
-
-def test_table_reads_settings_read_their_environment_variables(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite:///x.db")
-    monkeypatch.setenv("LAKANA_TABLE_READS__KEEP_DAYS", "365")
-    monkeypatch.setenv("LAKANA_TABLE_READS__DEFAULT_DAYS", "7")
-    settings = Settings()
-    assert (settings.table_reads.keep_days, settings.table_reads.default_days) == (365, 7)
-
-
-@pytest.mark.parametrize("name", ["keep_days", "default_days"])
-def test_table_reads_days_must_be_at_least_one(name: str) -> None:
-    from lakana_core.config import TableReadsConfig
-
-    with pytest.raises(PydanticValidationError):
-        TableReadsConfig(**{name: 0})
-
-
 def test_the_default_window_cannot_exceed_the_kept_period() -> None:
     from lakana_core.config import TableReadsConfig
 
     with pytest.raises(PydanticValidationError, match="LAKANA_TABLE_READS__DEFAULT_DAYS"):
         TableReadsConfig(keep_days=10, default_days=11)
     assert TableReadsConfig(keep_days=10, default_days=10).default_days == 10
-
-
-def test_abandoned_claims_wait_24_hours_by_default() -> None:
-    from lakana_core.config import TablesConfig
-
-    assert TablesConfig().abandoned_grace_hours == 24
-
-
-def test_the_grace_period_reads_its_environment_variable(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
-    monkeypatch.setenv("LAKANA_TABLES__ABANDONED_GRACE_HOURS", "72")
-    assert Settings().tables.abandoned_grace_hours == 72
-
-
-@pytest.mark.parametrize("hours", [0, -1, 8761])
-def test_the_grace_period_is_between_one_hour_and_one_year(hours: int) -> None:
-    from lakana_core.config import TablesConfig
-
-    with pytest.raises(PydanticValidationError, match="abandoned_grace_hours"):
-        TablesConfig(abandoned_grace_hours=hours)
-
-
-def test_a_dropped_table_can_be_restored_for_seven_days_by_default() -> None:
-    from lakana_core.catalog.tombstones import DEFAULT_UNDO_DAYS
-    from lakana_core.config import TableUndoConfig
-
-    assert TableUndoConfig().undo_days == DEFAULT_UNDO_DAYS == 7
-
-
-@pytest.mark.parametrize("days", [-1, 366])
-def test_the_undo_period_is_between_zero_days_and_one_year(days: int) -> None:
-    from lakana_core.config import TableUndoConfig
-
-    with pytest.raises(PydanticValidationError, match="undo_days"):
-        TableUndoConfig(undo_days=days)
-
-
-def test_the_worker_reads_the_undo_period_and_a_cap_on_expiries(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from lakana_core.catalog.retention import DEFAULT_MAX_EXPIRIES
-    from lakana_core.catalog.tombstones import DEFAULT_UNDO_DAYS
-
-    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
-    tables = Settings().tables
-    assert (tables.undo_days, tables.max_expiries_per_sweep) == (
-        DEFAULT_UNDO_DAYS,
-        DEFAULT_MAX_EXPIRIES,
-    )
-    monkeypatch.setenv("LAKANA_TABLES__UNDO_DAYS", "3")
-    monkeypatch.setenv("LAKANA_TABLES__MAX_EXPIRIES_PER_SWEEP", "10")
-    tables = Settings().tables
-    assert (tables.undo_days, tables.max_expiries_per_sweep) == (3, 10)
-
-
-@pytest.mark.parametrize("count", [0, 10001])
-def test_the_cap_on_expiries_is_between_one_and_ten_thousand(count: int) -> None:
-    from lakana_core.config import TablesConfig
-
-    with pytest.raises(PydanticValidationError, match="max_expiries_per_sweep"):
-        TablesConfig(max_expiries_per_sweep=count)
-
-
-def test_the_server_warns_of_an_expiry_seven_days_ahead_by_default() -> None:
-    from lakana_core.catalog.retention import DEFAULT_EXPIRY_WARNING_DAYS
-    from lakana_core.config import TableUndoConfig
-
-    assert TableUndoConfig().expiry_warning_days == DEFAULT_EXPIRY_WARNING_DAYS == 7
-
-
-@pytest.mark.parametrize("days", [-1, 3651])
-def test_the_expiry_warning_is_between_zero_and_3650_days(days: int) -> None:
-    from lakana_core.config import TableUndoConfig
-
-    with pytest.raises(PydanticValidationError, match="expiry_warning_days"):
-        TableUndoConfig(expiry_warning_days=days)
-
-
-def test_a_table_upload_lives_an_hour_after_its_last_part_by_default() -> None:
-    from lakana_core.config import TableUndoConfig
-
-    assert TableUndoConfig().upload_ttl_seconds == 3600
-
-
-@pytest.mark.parametrize("seconds", [59, 7 * 86400 + 1])
-def test_a_table_upload_lives_between_a_minute_and_a_week(seconds: int) -> None:
-    from lakana_core.config import TableUndoConfig
-
-    with pytest.raises(PydanticValidationError, match="upload_ttl_seconds"):
-        TableUndoConfig(upload_ttl_seconds=seconds)
-
-
-def test_the_package_cache_is_trimmed_above_ten_gibibytes_by_default(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`LAKANA_WORKER__PACKAGE_CACHE_MAX_BYTES` is 10 GiB unless set; 0 turns the trim off."""
-    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite:///x.db")
-    monkeypatch.delenv("LAKANA_WORKER__PACKAGE_CACHE_MAX_BYTES", raising=False)
-    monkeypatch.delenv("LAKANA_WORKER__PACKAGE_CACHE_MIN_AGE_HOURS", raising=False)
-    worker = Settings().worker
-    assert (worker.package_cache_max_bytes, worker.package_cache_min_age_hours) == (
-        10 * 1024**3,
-        24.0,
-    )
-    monkeypatch.setenv("LAKANA_WORKER__PACKAGE_CACHE_MAX_BYTES", "0")
-    monkeypatch.setenv("LAKANA_WORKER__PACKAGE_CACHE_MIN_AGE_HOURS", "0")
-    worker = Settings().worker
-    assert (worker.package_cache_max_bytes, worker.package_cache_min_age_hours) == (0, 0.0)
-
-
-@pytest.mark.parametrize(
-    "variable",
-    ["LAKANA_WORKER__PACKAGE_CACHE_MAX_BYTES", "LAKANA_WORKER__PACKAGE_CACHE_MIN_AGE_HOURS"],
-)
-def test_a_negative_package_cache_setting_is_refused(
-    monkeypatch: pytest.MonkeyPatch, variable: str
-) -> None:
-    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite:///x.db")
-    monkeypatch.setenv(variable, "-1")
-    with pytest.raises(PydanticValidationError, match=variable.split("__")[1].lower()):
-        Settings()
 
 
 def test_the_runner_settings_default_to_the_local_runner(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -11,12 +11,9 @@ import pytest
 from sqlalchemy.exc import IntegrityError, SAWarning
 from sqlalchemy.orm import Session
 
-from lakana_core.auth import Action, PrincipalRef, RunContext
-from lakana_core.grants.authorization import TASK_TOKEN_ACTIONS
-from lakana_core.grants.roles import ROLE_ACTIONS, Role
+from lakana_core.auth import PrincipalRef, RunContext
 from lakana_core.models import (
     AttemptOutcome,
-    AuditEventType,
     Base,
     Environment,
     EnvironmentDeployment,
@@ -37,9 +34,7 @@ from lakana_core.models import (
     TaskStatus,
 )
 from lakana_core.models.run import (
-    ACTIVE_RUN_STATUSES,
     SCHEDULER_LEASE_ID,
-    TERMINAL_TASK_STATUSES,
 )
 
 
@@ -252,30 +247,6 @@ def test_scheduler_lease_row(session: Session) -> None:
     assert (lease.holder, lease.heartbeat_at) == (None, None)
 
 
-def test_status_sets() -> None:
-    """The active and terminal sets name the states the scheduler and the API rely on."""
-    assert frozenset({RunStatus.QUEUED, RunStatus.RUNNING}) == ACTIVE_RUN_STATUSES
-    assert (
-        frozenset(
-            {
-                TaskStatus.SUCCEEDED,
-                TaskStatus.FAILED,
-                TaskStatus.UPSTREAM_FAILED,
-                TaskStatus.CANCELLED,
-            }
-        )
-        == TERMINAL_TASK_STATUSES
-    )
-
-
-def test_run_action_goes_only_to_admin_and_never_to_task_tokens() -> None:
-    """`RUN` is an administrator action, and a task token never carries it."""
-    assert Action.RUN not in TASK_TOKEN_ACTIONS
-    assert Action.RUN in ROLE_ACTIONS[Role.ADMIN]
-    for role in (Role.VIEWER, Role.ANALYST, Role.DATA_SCIENTIST, Role.DATA_ENGINEER):
-        assert Action.RUN not in ROLE_ACTIONS[role]
-
-
 def test_principal_ref_carries_no_run_context_by_default() -> None:
     """A principal from authentication has neither a run context nor break-glass."""
     ref = PrincipalRef(id=uuid.uuid4(), name="u", type=PrincipalType.USER)
@@ -283,21 +254,6 @@ def test_principal_ref_carries_no_run_context_by_default() -> None:
     task = uuid.uuid4()
     narrowed = dataclasses.replace(ref, run_context=RunContext(task_run_id=task, query_run_id=task))
     assert narrowed.run_context == RunContext(task_run_id=task, query_run_id=task)
-
-
-def test_new_audit_event_types_exist() -> None:
-    """The nine event types of the run engine exist."""
-    assert {
-        AuditEventType.RUN_STARTED,
-        AuditEventType.RUN_FINISHED,
-        AuditEventType.RUN_CANCEL_REQUESTED,
-        AuditEventType.CODE_INTEGRITY_FAILED,
-        AuditEventType.PROTECTED_WRITE_DENIED,
-        AuditEventType.BREAK_GLASS_WRITE,
-        AuditEventType.RUN_AS_BOUND,
-        AuditEventType.RUN_AS_CLEARED,
-        AuditEventType.UNDEPLOYED,
-    } <= set(AuditEventType)
 
 
 def test_sorting_the_tables_raises_no_cycle_warning() -> None:

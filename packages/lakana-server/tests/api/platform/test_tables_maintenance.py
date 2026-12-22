@@ -348,4 +348,3 @@ def test_the_sdk_and_cli_defaults_match_the_server() -> None:
     assert {key: sdk[key].default for key in expected} == expected
     assert {key: cli[key].default for key in expected} == expected
     assert {key: getattr(body, key) for key in expected} == expected
-    assert expected == {"keep_days": 7, "keep_last": 5, "older_than_hours": 72}

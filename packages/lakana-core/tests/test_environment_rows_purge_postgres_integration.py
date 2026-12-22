@@ -13,10 +13,10 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_environment_rows_purge import _old, _records
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.auth import AllowAllAuthorization
 from lakana_core.bootstrap import ensure_bootstrap_principal
@@ -26,7 +26,6 @@ from lakana_core.db import create_engine
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
-    Base,
     Environment,
     Namespace,
     Table,
@@ -39,16 +38,15 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture(scope="module")
 def engine() -> Iterator[sqlalchemy.Engine]:
-    """Start Postgres once for the module and create the schema.
+    """Give the module a new database on the shared server, with every table.
 
     Yields
     ------
     sqlalchemy.Engine
-        An engine on the container.
+        An engine on it.
     """
-    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+    with shared_postgres(schema="orm") as pg:
         built = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(built)
         yield built
         built.dispose()
 

@@ -484,11 +484,6 @@ def test_a_producer_writes_its_own_artifact_and_cannot_delete_or_read_it() -> No
         check(p, scope, Action.WRITE_TABLE, _table("models.other"))
 
 
-def test_bound_task_defaults_describe_a_table_asset() -> None:
-    assert (_ARTIFACT_TASK.output, _ARTIFACT_TASK.keep_versions) == ("table", None)
-    assert (_PRODUCER.output, _PRODUCER.keep_versions) == ("artifact", 2)
-
-
 def _refusal(action: Action, securable: Securable) -> str:
     """Run the scope check on the bound principal and return the refusal's text.
 

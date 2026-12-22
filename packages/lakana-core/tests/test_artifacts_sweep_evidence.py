@@ -944,19 +944,20 @@ def test_the_files_of_an_artifact_are_checked_against_the_database_in_batches(
 # ---- the release budget ---------------------------------------------------------------------
 
 
-@pytest.mark.slow
 def test_pruning_versions_that_free_no_file_still_costs_a_request_at_most_its_budget(
     session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    budget = 3
+    monkeypatch.setattr("lakana_core.artifacts.service.RELEASE_BUDGET_FILES", budget)
     service = artifact_service(session, tmp_path)
-    for _ in range(206):
+    for _ in range(budget + 6):
         store_version(service, principal, ARTIFACT_REF, {"a": b"a"})
     artifact_id = _id(session)
     session.execute(
-        update(ArtifactVersion).where(ArtifactVersion.version <= 205).values(deleted_at=_NOW)
+        update(ArtifactVersion).where(ArtifactVersion.version <= budget + 5).values(deleted_at=_NOW)
     )
     session.commit()
-    retired: list[tuple[int, set[str]]] = [(n, set()) for n in range(205, 0, -1)]
+    retired: list[tuple[int, set[str]]] = [(n, set()) for n in range(budget + 5, 0, -1)]
     deletes: list[str] = []
     real = FsspecStorage.delete
 
@@ -967,12 +968,12 @@ def test_pruning_versions_that_free_no_file_still_costs_a_request_at_most_its_bu
     monkeypatch.setattr(FsspecStorage, "delete", delete)
     service._release(ARTIFACT_REF, artifact_id, retired)
     monkeypatch.undo()
-    assert len(deletes) == 200
+    assert len(deletes) == budget
     left = [n for n in _everything(session, artifact_id) if n.startswith("manifests/")]
-    assert len(left) == 206 - 200
+    assert len(left) == 6
     report = _sweep(session)
     assert report.manifests_deleted == 5
-    assert _everything(session, artifact_id) >= {"manifests/206.json"}
+    assert _everything(session, artifact_id) >= {f"manifests/{budget + 6}.json"}
     assert len([n for n in _everything(session, artifact_id) if n.startswith("manifests/")]) == 1
 
 
