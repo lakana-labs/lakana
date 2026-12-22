@@ -381,6 +381,11 @@ Two things keep this from weakening the required checks:
 - The `changes` job takes `scripts/docs_only.py` from the base branch, so a pull request
   cannot change the rule it is judged by. A change to the rule takes effect for the pull
   requests after it.
+- Only a pull request into the default branch gets a verdict (docs-only or UI-only, in `ci.yml`
+  and `security.yml`); an empty base or default branch is a doubt. The checks belong to the head
+  commit, so a reduced run made against another base would still count once the pull request
+  is retargeted to `main`, which starts no new run. Two pull requests into `main` with the same
+  head commit compare the same commits, so they get the same verdict.
 - `test (3.14)` is a required check, and a skipped matrix job would never report under that
   name. The `test` job therefore always runs and switches its steps: the documentation tests for
   a docs-only change, otherwise the check of the `unit` shards (its matrix is the tier's version:

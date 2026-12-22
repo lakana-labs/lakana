@@ -120,6 +120,10 @@ jobs:
       # The classifier is fetched from the base commit, so a pull request cannot change the
       # rule it is judged by. It is fetched, not checked out. A base whose copy predates
       # `--ui-only` prints `false` for it, never `ui_only=true`: not UI-only.
+      # Only a pull request into the default branch gets a verdict: the checks belong to the
+      # head commit, so a reduced run against another base would still count for it once the
+      # pull request is retargeted to `main` (an `edited` event, which starts no run). An empty
+      # base or default branch is a doubt.
       - id: scope
         shell: bash --noprofile --norc {0}
         env:
@@ -127,9 +131,13 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           verdict="false" ui_only="false" docs_tests="false"
-          if [ "$EVENT" = "pull_request" ]; then
+          if [ "$EVENT" = "pull_request" ] && { [ -z "$BASE_REF" ] || [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; }; then
+            echo "The base '${BASE_REF}' is not the default branch '${DEFAULT_BRANCH}': the whole pipeline runs."
+          elif [ "$EVENT" = "pull_request" ]; then
             if gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/docs_only.py?ref=${BASE_SHA}" \
               -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/docs_only.py" \
               && gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --paginate \

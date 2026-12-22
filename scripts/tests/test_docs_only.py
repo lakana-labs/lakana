@@ -213,11 +213,14 @@ def _scope(
     tmp_path: Path,
     changed: str,
     *,
+    workflow: str = "ci.yml",
     event: str = "pull_request",
     script: str | None = None,
     fetch_fails: bool = False,
+    base_ref: str = "main",
+    default_branch: str = "main",
 ) -> dict[str, str]:
-    """Run ci.yml's ``scope`` step with a stand-in for ``gh`` and read its outputs.
+    """Run a workflow's ``scope`` step with a stand-in for ``gh`` and read its outputs.
 
     Parameters
     ----------
@@ -225,21 +228,29 @@ def _scope(
         Scratch directory.
     changed
         The changed paths the files API lists, one per line.
+    workflow
+        The workflow file whose step runs.
     event
         ``github.event_name``.
     script
         The classifier fetched from the base; this checkout's ``scripts/docs_only.py`` if None.
     fetch_fails
         Whether fetching the classifier fails.
+    base_ref
+        The pull request's base branch.
+    default_branch
+        The repository's default branch.
 
     Returns
     -------
     dict of str to str
         The step's outputs.
     """
-    step = next(s for s in _jobs("ci.yml")["changes"]["steps"] if s.get("id") == "scope")
+    step = next(s for s in _jobs(workflow)["changes"]["steps"] if s.get("id") == "scope")
+    assert step["env"]["BASE_REF"] == "${{ github.event.pull_request.base.ref }}"
+    assert step["env"]["DEFAULT_BRANCH"] == "${{ github.event.repository.default_branch }}"
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
+    bin_dir.mkdir(parents=True)
     (bin_dir / "gh").write_text(FAKE_GH)
     (bin_dir / "gh").chmod(0o755)
     source = tmp_path / "base_docs_only.py"
@@ -256,6 +267,8 @@ def _scope(
         "EVENT": event,
         "PR": "7",
         "BASE_SHA": "b" * 40,
+        "BASE_REF": base_ref,
+        "DEFAULT_BRANCH": default_branch,
         "FAKE_SCRIPT": str(source),
         "FAKE_CHANGED": changed,
         "FAKE_FETCH_FAIL": "1" if fetch_fails else "0",
@@ -311,6 +324,40 @@ def test_the_scope_step_says_not_ui_only_on_any_doubt(
         tmp_path, "ui/src/App.tsx\n", event=event, script=script, fetch_fails=fetch_fails
     )
     assert outputs == _verdicts("false", "false", "false")
+
+
+@pytest.mark.parametrize(
+    ("base_ref", "default_branch"),
+    [
+        pytest.param("release/1.0", "main", id="another base"),
+        pytest.param("", "main", id="an empty base"),
+        pytest.param("main", "", id="an empty default branch"),
+        pytest.param("", "", id="both empty"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("workflow", "changed"),
+    [
+        ("ci.yml", "ui/src/App.tsx\n"),
+        ("ci.yml", "docs/site/index.md\n"),
+        ("security.yml", "docs/site/index.md\n"),
+    ],
+)
+def test_only_a_pull_request_into_the_default_branch_gets_a_reduced_run(
+    tmp_path: Path, workflow: str, changed: str, base_ref: str, default_branch: str
+) -> None:
+    """A verdict made against another base would still count after a retarget to ``main``."""
+    reduced = _scope(tmp_path / "main", changed, workflow=workflow)
+    assert "true" in reduced.values()
+    outputs = _scope(
+        tmp_path / "other",
+        changed,
+        workflow=workflow,
+        base_ref=base_ref,
+        default_branch=default_branch,
+    )
+    assert set(outputs.values()) == {"false"}
+    assert set(outputs) == set(reduced)
 
 
 NOT_READERS = {
