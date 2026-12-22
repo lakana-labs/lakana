@@ -162,6 +162,13 @@ def test_it_gives_up_after_the_limit_and_names_the_missing_packages() -> None:
     assert clock.now == wait.TIMEOUT_SECONDS
 
 
+def test_the_defaults_are_fifteen_minutes_and_thirty_seconds() -> None:
+    """The bounds the release job relies on."""
+    assert wait.TIMEOUT_SECONDS == 900
+    assert wait.POLL_SECONDS == 30
+    assert wait.PACKAGES == ("lakana", "lakana-core", "lakana-server", "lakana-worker")
+
+
 def test_fetch_body_reads_a_page_and_treats_a_failure_as_not_there(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
