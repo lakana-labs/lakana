@@ -209,7 +209,8 @@ def reported_licence(entry: dict[str, str]) -> str:
     The licence expression (PEP 639) counts before the classifiers, and those before the free
     ``License`` text. The sources are never joined: since version 6, ``pip-licenses`` joins the
     classifiers and the free text with ``"; "`` by default, which `classify_python` reads as
-    alternatives, so a GPL classifier beside ``License: MIT`` would pass.
+    alternatives, so a GPL classifier beside ``License: MIT`` would pass. Only an empty field or
+    ``UNKNOWN`` counts as missing: another odd value is judged, not skipped.
 
     Parameters
     ----------
@@ -222,7 +223,7 @@ def reported_licence(entry: dict[str, str]) -> str:
         The licence text, or ``UNKNOWN``.
     """
     sources = ("License-Expression", "License-Classifier", "License-Metadata")
-    return next((entry[s] for s in sources if not is_unknown(entry[s])), "UNKNOWN")
+    return next((entry[s] for s in sources if entry[s] not in {"", "UNKNOWN"}), "UNKNOWN")
 
 
 def is_unknown(license_text: str) -> bool:

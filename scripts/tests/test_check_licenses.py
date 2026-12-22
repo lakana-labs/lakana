@@ -440,6 +440,9 @@ def test_main_inspects_every_dependency_group(monkeypatch: pytest.MonkeyPatch) -
         (_sources("MIT", "BSD License", "GPL"), "MIT"),
         (_sources("UNKNOWN", "BSD License; Public Domain", "GPL"), "BSD License; Public Domain"),
         (_sources("UNKNOWN", "UNKNOWN", "Apache-2.0"), "Apache-2.0"),
+        (_sources("", "", "MIT"), "MIT"),
+        (_sources("NONE", "UNKNOWN", "MIT"), "NONE"),
+        (_sources("UNKNOWN", "n/a", "MIT"), "n/a"),
         (_sources("UNKNOWN", "UNKNOWN", "UNKNOWN"), "UNKNOWN"),
     ],
 )
