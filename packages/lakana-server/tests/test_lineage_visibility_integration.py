@@ -27,9 +27,7 @@ from lakana_core.bootstrap import ensure_bootstrap_principal
 from lakana_core.catalog.json_schema import ColumnSpec
 from lakana_core.catalog.service import CatalogService
 from lakana_core.config import DatabaseConfig
-from lakana_core.db import create_engine
 from lakana_core.identifiers import TableRef
-from lakana_core.models import Base
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
 from lakana_server.settings import Settings
@@ -51,15 +49,12 @@ def client() -> Iterator[TestClient]:
     TestClient
         A client whose bootstrap administrator uses `_ADMIN`.
     """
-    with shared_postgres() as pg:
+    with shared_postgres(schema="orm") as pg:
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
             bootstrap_pat_key_id="lineagevis",
             bootstrap_pat_secret="lineagevissecret",
         )
-        engine = create_engine(settings.database)
-        Base.metadata.create_all(engine)
-        engine.dispose()
         with TestClient(create_app(settings)) as c:
             yield c
 

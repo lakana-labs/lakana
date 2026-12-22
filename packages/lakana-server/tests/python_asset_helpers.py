@@ -36,7 +36,6 @@ from lakana_core.identity.task_tokens import TaskTokenService
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
-    Base,
     Environment,
     JobVersion,
     Principal,
@@ -130,7 +129,7 @@ def running_services(tmp_path_factory: pytest.TempPathFactory) -> Generator[Serv
     """
     roots = tmp_path_factory.mktemp("repos")
     with (
-        shared_postgres() as pg,
+        shared_postgres(schema="orm") as pg,
         shared_seaweedfs() as seaweedfs,
     ):
         seaweedfs.get_client().make_bucket("lakana")
@@ -141,9 +140,6 @@ def running_services(tmp_path_factory: pytest.TempPathFactory) -> Generator[Serv
             repo_roots=[str(roots)],
             secrets=SecretsConfig(master_key=MASTER_KEY),
         )
-        engine = create_engine(settings.database)
-        Base.metadata.create_all(engine)
-        engine.dispose()
         config = seaweedfs.get_config()
         yield Services(
             settings=settings,

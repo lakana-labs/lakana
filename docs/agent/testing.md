@@ -49,7 +49,16 @@ code asks `scripts/test_support/postgres.py` and `scripts/test_support/seaweedfs
 dropped afterwards; the `postgres_database` fixture (`packages/conftest.py`) does the same per
 test. `with shared_seaweedfs() as seaweedfs:` gives the process's one SeaweedFS emptied of every
 bucket (create `lakana` as before). `shared_postgres(glibc=True)` is the Debian `postgres:16`, for the
-two tests about glibc's collation (Alpine's musl collates like C); it is a second server. The first ask starts the server, `pytest_unconfigure`
+two tests about glibc's collation (Alpine's musl collates like C); it is a second server. A test that needs tables
+asks for them instead of building them: `shared_postgres(schema="orm")` gives a database that already
+holds every table of `Base.metadata`, `schema="migrated"` one at the Alembic head, and
+`schema=<revision id>` one upgraded to that revision (a migration test starts at the revision before its
+own and then upgrades). They are copied (`CREATE DATABASE ... TEMPLATE`) from a template the process builds
+once; a revision's template is built from the nearest older one, so each migration runs once per
+process. A copy costs about 0.15 s;
+`Base.metadata.create_all` costs 2 s, `migrate.upgrade` to the head 3 s, and `drop_all` plus `create_all`
+between tests 3 s: never use them to get a starting schema (a fixture that wants a clean schema per test
+takes a new database from the template, not a truncate: that costs 2 s as well). The first ask starts the server, `pytest_unconfigure`
 stops it. "Process" is the whole run or one `pytest -n` worker; the CI shards keep whole files
 together (`LAKANA_TEST_SHARD`), so each shard starts at most one of each. Never start a
 `PostgresContainer` in a test module, and in a query on `pg_stat_activity` or `pg_locks` filter by

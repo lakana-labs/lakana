@@ -35,7 +35,7 @@ from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.identifiers import NamespacePath, TableRef
-from lakana_core.models import Base, QueryRunStatus
+from lakana_core.models import QueryRunStatus
 from lakana_core.secrets.keys import EnvKeyProvider
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
@@ -67,12 +67,11 @@ def _master_key() -> str:
 def test_a_secret_created_via_the_api_backs_a_real_environments_storage() -> None:
     """A real query succeeds against a secret-backed environment, and a wrong secret fails."""
     with (
-        shared_postgres() as pg,
+        shared_postgres(schema="orm") as pg,
         shared_seaweedfs() as seaweedfs,
     ):
         db_url = pg.get_connection_url()
         engine = create_engine(DatabaseConfig(url=db_url))
-        Base.metadata.create_all(engine)
         real_config = seaweedfs.get_config()
 
         settings = Settings(

@@ -24,7 +24,6 @@ from lakana_core.identity.sessions import SessionService
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
-    Base,
     BrowserSession,
     Principal,
     PrincipalType,
@@ -45,9 +44,8 @@ def engine() -> Iterator[Engine]:
     Engine
         An engine on it.
     """
-    with shared_postgres() as pg:
+    with shared_postgres(schema="orm") as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(engine)
         yield engine
         engine.dispose()
 

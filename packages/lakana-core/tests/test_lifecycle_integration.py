@@ -26,7 +26,6 @@ from lakana_core.config import DatabaseConfig, StorageConfig
 from lakana_core.db import create_engine, db_now
 from lakana_core.errors import ConflictError, NotFoundError
 from lakana_core.identifiers import NamespacePath, TableRef
-from lakana_core.models import Base
 from lakana_core.storage.resolver import StorageResolver
 
 pytestmark = pytest.mark.integration
@@ -64,11 +63,10 @@ def _object_size(client: Minio, location: str) -> int:
 def test_the_full_table_lifecycle_on_postgres_and_seaweedfs() -> None:
     """Create, commit, rename and drop a table end to end."""
     with (
-        shared_postgres() as pg,
+        shared_postgres(schema="orm") as pg,
         shared_seaweedfs() as seaweedfs,
     ):
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(engine)
         client = seaweedfs.get_client()
         client.make_bucket("lakana")
         endpoint = f"http://{seaweedfs.get_config()['endpoint']}"

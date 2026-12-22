@@ -52,7 +52,7 @@ from lakana_core.config import DatabaseConfig, StorageConfig
 from lakana_core.db import create_engine
 from lakana_core.errors import PermissionDenied
 from lakana_core.identifiers import NamespacePath, TableRef
-from lakana_core.models import Base, QueryRunStatus
+from lakana_core.models import QueryRunStatus
 from lakana_core.storage.resolver import StorageResolver
 from lakana_worker.pipeline import run_one
 
@@ -126,11 +126,10 @@ def _sample_parquet_bytes() -> bytes:
 def test_a_multi_hop_query_runs_and_produces_lineage() -> None:
     """Two real Iceberg tables, joined by a submitted query, with lineage computed."""
     with (
-        shared_postgres() as pg,
+        shared_postgres(schema="orm") as pg,
         shared_seaweedfs() as seaweedfs,
     ):
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(engine)
         client = seaweedfs.get_client()
         client.make_bucket("lakana")
         endpoint = f"http://{seaweedfs.get_config()['endpoint']}"
@@ -217,11 +216,10 @@ def test_a_multi_hop_query_runs_and_produces_lineage() -> None:
 def test_an_unauthorized_table_reference_fails_the_run() -> None:
     """A principal with no READ_TABLE grant on a referenced table gets a failed run, not a leak."""
     with (
-        shared_postgres() as pg,
+        shared_postgres(schema="orm") as pg,
         shared_seaweedfs() as seaweedfs,
     ):
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(engine)
         client = seaweedfs.get_client()
         client.make_bucket("lakana")
         endpoint = f"http://{seaweedfs.get_config()['endpoint']}"
@@ -315,11 +313,10 @@ def test_an_unauthorized_table_reference_fails_the_run() -> None:
 def test_a_raw_zone_query_reads_a_registered_external_table() -> None:
     """A table registered via create_external_table is queryable through the same pipeline."""
     with (
-        shared_postgres() as pg,
+        shared_postgres(schema="orm") as pg,
         shared_seaweedfs() as seaweedfs,
     ):
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(engine)
         client = seaweedfs.get_client()
         client.make_bucket("lakana")
         endpoint = f"http://{seaweedfs.get_config()['endpoint']}"

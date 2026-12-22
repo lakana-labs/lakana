@@ -39,11 +39,9 @@ from lakana_core.auth import AllowAllAuthorization, PrincipalRef
 from lakana_core.config import DatabaseConfig
 from lakana_core.connections.kinds import ConnectionKind
 from lakana_core.connections.service import ConnectionService
-from lakana_core.db import create_engine
 from lakana_core.errors import ConflictError
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.models import (
-    Base,
     Connection,
     DeployRun,
     DeployStatus,
@@ -112,7 +110,7 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Stack]:
     """
     roots = tmp_path_factory.mktemp("repos")
     with (
-        shared_postgres() as pg,
+        shared_postgres(schema="orm") as pg,
         shared_seaweedfs() as seaweedfs,
     ):
         seaweedfs.get_client().make_bucket("lakana")
@@ -122,9 +120,6 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Stack]:
             bootstrap_pat_secret="m5bintegrationsecret",
             repo_roots=[str(roots)],
         )
-        engine = create_engine(settings.database)
-        Base.metadata.create_all(engine)
-        engine.dispose()
         config = seaweedfs.get_config()
         yield _Stack(
             settings=settings,

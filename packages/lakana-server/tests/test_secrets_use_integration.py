@@ -46,7 +46,6 @@ from lakana_core.db import create_engine
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.log_setup import LEVEL_FOLLOWING_LOGGERS
 from lakana_core.models import (
-    Base,
     Environment,
     JobVersion,
     Principal,
@@ -412,7 +411,7 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Generator[_Stack, None, N
     collector.setLevel(logging.DEBUG)
     previous = {name: logging.getLogger(name).level for name in LEVEL_FOLLOWING_LOGGERS}
     with (
-        shared_postgres() as pg,
+        shared_postgres(schema="orm") as pg,
         SeaweedFsContainer(access_key=access_key, secret_key=secret_key) as seaweedfs,
     ):
         seaweedfs.get_client().make_bucket("lakana")
@@ -423,9 +422,6 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Generator[_Stack, None, N
             repo_roots=[str(roots)],
             secrets=SecretsConfig(master_key=_MASTER_KEY),
         )
-        schema_engine = create_engine(settings.database)
-        Base.metadata.create_all(schema_engine)
-        schema_engine.dispose()
         endpoint = f"http://{seaweedfs.get_config()['endpoint']}"
         app = create_app(settings)
         db = create_engine(settings.database)

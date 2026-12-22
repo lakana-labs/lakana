@@ -26,7 +26,6 @@ from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.grants.roles import Role
 from lakana_core.grants.service import GrantService
 from lakana_core.models import (
-    Base,
     Connection,
     Environment,
     PackageIndex,
@@ -60,9 +59,8 @@ def engine() -> Iterator[Engine]:
     Engine
         An engine on it.
     """
-    with shared_postgres() as pg:
+    with shared_postgres(schema="orm") as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(engine)
         yield engine
         engine.dispose()
 

@@ -23,7 +23,7 @@ from lakana_core.grants.roles import Role
 from lakana_core.grants.service import GrantService
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.identity.principals import PrincipalService
-from lakana_core.models import Base, PrincipalType, QueryRunStatus
+from lakana_core.models import PrincipalType, QueryRunStatus
 from lakana_core.policy.column_masks import ColumnMaskService
 from lakana_core.policy.row_filters import RowFilterService
 from lakana_core.storage.resolver import StorageResolver
@@ -66,11 +66,10 @@ def _customers(
 def test_a_rename_and_an_added_column_then_a_filtered_and_masked_read() -> None:
     """Old and new files through presigned URLs, a filter, a mask and real grants."""
     with (
-        shared_postgres() as pg,
+        shared_postgres(schema="orm") as pg,
         shared_seaweedfs() as seaweedfs,
     ):
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(engine)
         seaweedfs.get_client().make_bucket("lakana")
         endpoint = f"http://{seaweedfs.get_config()['endpoint']}"
         with Session(engine) as session:

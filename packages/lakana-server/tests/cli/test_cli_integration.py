@@ -24,9 +24,7 @@ from scripts.test_support.seaweedfs import shared_seaweedfs
 from sqlalchemy.orm import Session
 
 from lakana_core.config import DatabaseConfig
-from lakana_core.db import create_engine
 from lakana_core.grants.authorization import GrantAuthorization
-from lakana_core.models import Base
 from lakana_server.app import create_app
 from lakana_server.settings import Settings
 from lakana_worker.poller import poll_once
@@ -51,7 +49,7 @@ def test_cli_round_trip_against_postgres_and_seaweedfs(tmp_path: Path) -> None:
         CSV fixture appended to the table.
     """
     with (
-        shared_postgres() as pg,
+        shared_postgres(schema="orm") as pg,
         shared_seaweedfs() as seaweedfs,
     ):
         bucket_client = seaweedfs.get_client()
@@ -67,9 +65,6 @@ def test_cli_round_trip_against_postgres_and_seaweedfs(tmp_path: Path) -> None:
         # The app's lifespan bootstraps the admin principal but does not run
         # migrations (a separate deploy step in production); create the
         # schema directly, matching `test_sdk_integration.py`.
-        schema_engine = create_engine(settings.database)
-        Base.metadata.create_all(schema_engine)
-        schema_engine.dispose()
 
         with TestClient(create_app(settings)) as client:
             engine = client.app.state.engine

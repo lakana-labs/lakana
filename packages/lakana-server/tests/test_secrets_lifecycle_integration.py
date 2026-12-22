@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.config import DatabaseConfig, SecretsConfig
 from lakana_core.db import create_engine
-from lakana_core.models import Base, Secret
+from lakana_core.models import Secret
 from lakana_core.secrets.crypto import decrypt_secret_row
 from lakana_core.secrets.keys import EnvKeyProvider
 from lakana_server.api.platform.sessions import NO_SESSION
@@ -48,16 +48,13 @@ def test_secret_values_are_absent_from_the_secrets_routes_audit_log_row_and_log(
     retried = f"retried-{uuid.uuid4().hex}"
     stored_values = (stored, rotated, retried)
 
-    with shared_postgres() as pg:
+    with shared_postgres(schema="orm") as pg:
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
             bootstrap_pat_key_id="testkey",
             bootstrap_pat_secret="testsecret",
             secrets=SecretsConfig(master_key=_MASTER_KEY),
         )
-        schema_engine = create_engine(settings.database)
-        Base.metadata.create_all(schema_engine)
-        schema_engine.dispose()
 
         app = create_app(settings)
         bodies: list[str] = []

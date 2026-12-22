@@ -33,7 +33,6 @@ from lakana_core.grants.service import GrantService
 from lakana_core.identity.principals import PrincipalService
 from lakana_core.models import (
     AuditEventType,
-    Base,
     Connection,
     ConnectionTest,
     ConnectionTestOutcome,
@@ -275,15 +274,14 @@ def _grants(session: Session) -> None:
 
 
 def test_the_sorted_lists_page_every_row_once_on_postgres(tmp_path: Path) -> None:
-    with shared_postgres() as pg:
-        engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        for check in (_principals, _runs, _connections, _audit, _grants):
-            Base.metadata.drop_all(engine)
-            Base.metadata.create_all(engine)
+    for check in (_principals, _runs, _connections, _audit, _grants):
+        with shared_postgres(schema="orm") as pg:
+            engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
             with Session(engine) as session:
                 check(session)
-        Base.metadata.drop_all(engine)
-        Base.metadata.create_all(engine)
+            engine.dispose()
+    with shared_postgres(schema="orm") as pg:
+        engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         with Session(engine) as session:
             callers = build_world(session, tmp_path)
             for caller in callers:
