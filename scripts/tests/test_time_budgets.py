@@ -176,6 +176,7 @@ def test_the_checked_in_budgets_hold_the_issue_s_limits() -> None:
     assert budgets.jobs["* / integration (*)"] == 60
     assert budgets.jobs["unit (3.11)"] == budgets.jobs["unit (macos)"] == 60
     assert budgets.threshold_seconds == pytest.approx(2.0)
+    assert budgets.reference_seconds and budgets.reference_seconds > 0  # CI scales by it (#725)
     assert read_baseline(ROOT / "scripts" / "slow-tests-baseline.json") >= 0
 
 
@@ -997,13 +998,6 @@ def test_the_reference_is_read_and_may_be_left_out(tmp_path: Path) -> None:
         path.write_text(BUDGETS_TOML + f"reference_seconds = {value}\n")
         with pytest.raises(ValueError, match="reference_seconds"):
             read_budgets(path)
-
-
-def test_the_checked_in_budgets_record_the_reference() -> None:
-    """CI scales by it, so it is there and positive."""
-    reference = read_budgets(ROOT / "scripts" / "time-budgets.toml").reference_seconds
-    assert reference is not None
-    assert reference > 0
 
 
 def _clock(readings: list[float]) -> Callable[[], float]:

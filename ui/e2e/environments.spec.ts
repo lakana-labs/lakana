@@ -168,6 +168,7 @@ for (const theme of ["light", "dark"] as const) {
       context,
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       test.skip(browserName !== "chromium", "the passkey touch uses a virtual authenticator");
       const errors = consoleErrors(page);
       await addAdminPasskey(context, page);
@@ -239,6 +240,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("an option goes nowhere", async ({ browserName, context, page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       test.skip(browserName !== "chromium", "the passkey touch uses a virtual authenticator");
       await addAdminPasskey(context, page);
       await stubStepUpCeremony(page);

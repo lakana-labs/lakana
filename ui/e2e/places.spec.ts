@@ -193,6 +193,7 @@ for (const theme of ["light", "dark"] as const) {
     test("the menu and each dialog work by keyboard alone; focus returns to Actions or lands on the note", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const actions = await openPlace(page, "prod", "bronze");
       for (const [item, title] of BRONZE_ITEMS) {
         await tabTo(page, actions);
@@ -257,6 +258,7 @@ for (const theme of ["light", "dark"] as const) {
     test("a namespace with tables shows Delete disabled, and a screen reader hears why on opening", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const actions = await openPlace(page, "prod", "gold");
       await tabTo(page, actions);
       await page.keyboard.press("Enter");
@@ -276,6 +278,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("no horizontal scroll at 320 px with the menu and each dialog open", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await page.setViewportSize({ width: 320, height: 640 });
       const actions = await openPlace(page, "prod", "bronze");
       await actions.click();
@@ -303,6 +306,7 @@ for (const theme of ["light", "dark"] as const) {
     test("the place menu asks only for stubbed routes and logs no console error", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const errors = consoleErrors(page);
       const requests: string[] = [];
       const open = new Set<Request>();
