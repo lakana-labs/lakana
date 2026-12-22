@@ -2,7 +2,7 @@
 
 sqlglot's DuckDB dialect follows the newest DuckDB, and since sqlglot 30.25 two of its readings
 differ from what Lakana promises its users, so every place that parses SQL Lakana runs or checks
-reads it through `parse_one` and `parse` here:
+reads it through `parse_one`, `parse` and `parse_type` here:
 
 - `~` and `!~` match the whole text, as `regexp_full_match` does (`docs/site/reference/
   sql-in-queries.md`). sqlglot now reads them as the partial match DuckDB 2.0 gives them
@@ -171,6 +171,23 @@ def parse_one(
     """
     with _nesting_limit():
         return sqlglot.parse_one(sql, dialect=reading_dialect(dialect), into=into)
+
+
+def parse_type(type_name: str) -> exp.DataType:
+    """Read a DuckDB type name with Lakana's reading of DuckDB.
+
+    Parameters
+    ----------
+    type_name
+        A DuckDB type name, such as `DECIMAL(10, 2)`.
+
+    Returns
+    -------
+    sqlglot.expressions.DataType
+        The type.
+    """
+    with _nesting_limit():
+        return exp.DataType.build(type_name, dialect=LakanaDuckDB)
 
 
 def parse(sql: str, dialect: DialectType = _DUCKDB) -> list[exp.Expr | None]:

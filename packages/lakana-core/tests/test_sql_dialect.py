@@ -122,3 +122,10 @@ def test_nesting_past_the_parsers_limit_is_a_recursion_error(
     """Callers tell nesting from a syntax error by its type, whatever sqlglot raises for it."""
     with pytest.raises(RecursionError):
         read("(" * 5000 + "1" + ")" * 5000)
+
+
+def test_a_type_nested_past_the_parsers_limit_is_a_recursion_error() -> None:
+    """A column's declared type is read under the same rule as SQL text."""
+    assert sql_dialect.parse_type("STRUCT(a DECIMAL(10, 2))[]").sql("duckdb")
+    with pytest.raises(RecursionError):
+        sql_dialect.parse_type("STRUCT(a " * 2000 + "INTEGER" + ")" * 2000)

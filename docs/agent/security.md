@@ -5557,7 +5557,7 @@ stock reading: `exp.to_table`, `exp.condition`, `exp.cast` (its type), `exp.Data
 `Select.where`/`from_`/`select`, `exp.alias_` and `sqlglot.optimizer.optimize`. The packages hand
 those builders nodes or no SQL of a user: the generated read alias is built as
 `exp.Table(this=exp.to_identifier(alias))`, a column's declared type is read by
-`query_rewrite._type` with `sql_dialect.reading_dialect`, and `checks.count_query` and the empty
+`sql_dialect.parse_type`, and `checks.count_query` and the empty
 relation pass only expressions and identifiers. A reviewer checks a new builder call by hand.
 
 **The ambiguity gate qualifies tables, not columns.** `_require_unambiguous_references` runs
