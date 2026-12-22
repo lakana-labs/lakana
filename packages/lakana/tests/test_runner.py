@@ -13,6 +13,7 @@ import os
 import pickle  # nosec B403 -- writes the test's own model files
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
