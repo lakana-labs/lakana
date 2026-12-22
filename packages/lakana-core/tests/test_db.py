@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import (
     _as_utc,
+    _configure_sqlite,
     _keepalive_listener,
     create_engine,
     db_now,
@@ -72,6 +73,25 @@ def test_sqlite_engine_rejects_a_dangling_foreign_key() -> None:
         )
         with pytest.raises(IntegrityError):
             session.commit()
+    engine.dispose()
+
+
+def test_a_plain_sqlalchemy_engine_does_not() -> None:
+    """The same insert succeeds on an engine built without the factory.
+
+    This is the failing direction, and it is the whole point: without it,
+    the test above would pass just as well if the listener were registered
+    globally against SQLAlchemy's `Engine` class by some other import, or
+    if SQLite had started enforcing foreign keys on its own. It proves the
+    enforcement is attached by `create_engine` and by nothing else.
+    """
+    engine = sqlalchemy_create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(
+            Namespace(id=uuid.uuid4(), environment_id=uuid.uuid4(), path="gold", properties={})
+        )
+        session.commit()
     engine.dispose()
 
 
@@ -119,6 +139,31 @@ def test_the_echo_and_statement_errors_never_show_parameters(
     assert "SECRET-CIPHERTEXT" not in caplog.text
     assert "SECRET-NONCE" not in str(failed.value)
     assert "hidden due to hide_parameters" in str(failed.value)
+
+
+def test_the_listener_leaves_non_sqlite_connections_alone() -> None:
+    """The pragma is not issued against a Postgres connection.
+
+    The same factory serves both backends, so the listener must be inert
+    off SQLite. Exercising this directly rather than only through the
+    Postgres integration test keeps the branch covered in the unit tier,
+    where the integration marker is deselected.
+    """
+
+    class _ExplodingConnection:
+        """A connection that fails if anything tries to use it."""
+
+        def cursor(self) -> None:
+            """Fail: the listener must not reach for a cursor here.
+
+            Raises
+            ------
+            AssertionError
+                Always.
+            """
+            raise AssertionError("The pragma must not be issued off SQLite.")
+
+    _configure_sqlite(_ExplodingConnection(), object())
 
 
 def test_sqlite_file_connections_use_wal_and_a_busy_timeout(tmp_path: Path) -> None:
