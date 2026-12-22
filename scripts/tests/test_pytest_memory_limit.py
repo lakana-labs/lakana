@@ -16,6 +16,7 @@ import pytest
 
 from scripts import pytest_memory_limit as plugin
 from scripts.pytest_memory_limit import (
+    DEFAULT_LIMIT_MB,
     EXIT_STATUS,
     MemoryWatchdog,
     descendants,
@@ -52,6 +53,10 @@ def _proc(tmp_path: Path, tree: dict[int, tuple[int, int]]) -> Path:
     return tmp_path
 
 
+def test_the_default_limit_is_6_gb() -> None:
+    assert read_limit({}) == DEFAULT_LIMIT_MB * MB == 6144 * MB
+
+
 def test_the_environment_variable_changes_the_limit() -> None:
     assert read_limit({"LAKANA_TEST_MEMORY_LIMIT_MB": "512"}) == 512 * MB
 
@@ -80,6 +85,12 @@ def test_over_the_limit_the_line_names_the_numbers_the_variable_and_the_test() -
     assert f"Exit status {EXIT_STATUS}" in line
 
 
+def test_the_line_is_complete_when_no_test_has_started() -> None:
+    line = over_limit_message(900 * MB, 800 * MB, None)
+    assert line is not None
+    assert "last test started" not in line
+
+
 def test_descendants_walk_the_whole_tree(tmp_path: Path) -> None:
     proc = _proc(tmp_path, {10: (1, 1), 11: (10, 1), 12: (11, 1), 13: (999, 1)})
     (proc / "99").mkdir()  # a process that vanished between listing and reading
@@ -100,6 +111,12 @@ def test_resident_bytes_sums_anonymous_and_shared_memory_of_the_tree(tmp_path: P
 def test_file_backed_pages_are_not_counted(tmp_path: Path) -> None:
     proc = _proc(tmp_path, {10: (1, 100)})
     assert resident_bytes(10, proc) == 100 * 1024  # not the 99999 kB of VmRSS or 77777 of RssFile
+
+
+def test_a_malformed_memory_line_counts_as_nothing(tmp_path: Path) -> None:
+    proc = _proc(tmp_path, {10: (1, 100)})
+    (proc / "10" / "status").write_text("RssAnon:\tlots kB\nRssShmem:\n")
+    assert resident_bytes(10, proc) == 0
 
 
 def test_a_process_whose_name_is_not_utf8_is_still_in_the_tree(tmp_path: Path) -> None:
