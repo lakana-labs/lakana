@@ -717,7 +717,6 @@ UI_GATES = (
 UI_WORK_JOBS = (
     "ui-gates",
     "ui-unit",
-    "ui-coverage",
     "ui-gate-proofs",
     "ui-e2e-smoke",
     "ui-e2e-server",
@@ -725,7 +724,7 @@ UI_WORK_JOBS = (
 )
 """The jobs that run the interface's gates (#586, #506).
 
-``ui`` waits for all of them; Vitest and the two Playwright suites run in two shards each.
+``ui`` waits for all of them.
 """
 UI_E2E = {
     "ui-e2e-smoke": ("run e2e:smoke -- --shard=${{ matrix.shard }}/2",),
@@ -785,49 +784,12 @@ def test_the_ui_gates_job_runs_every_gate() -> None:
     assert not any("run test" in c for c in commands)
 
 
-def test_vitest_runs_in_two_shards_whose_coverage_one_job_judges() -> None:
-    """Each shard uploads its report; one job merges them and runs the thresholds and the gate.
-
-    The merge reads the folder the download fills, and the gate the reports the merge writes.
-    """
-    unit = _jobs("ci.yml")["ui-unit"]
-    assert unit["name"] == "ui (unit, ${{ matrix.shard }}/2)"
-    assert unit["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2]}}
-    (run,) = [c for c in _job_commands("ui-unit") if "run test" in c]
-    report = "coverage-shards/blob-${{ matrix.shard }}.json"
-    assert "run test:coverage:shard -- --shard=${{ matrix.shard }}/2 " in run
-    assert run.endswith(f"--outputFile.blob={report}")
-    upload = unit["steps"][_step_index(unit["steps"], _is("actions/upload-artifact"), "upload")]
-    assert upload["with"]["name"] == "ui-coverage-${{ matrix.shard }}"
-    assert upload["with"]["path"] == f"ui/{report}"
-    assert upload["with"]["if-no-files-found"] == "error"
-    assert upload["if"] == "${{ !cancelled() && steps.scope.outputs.run == 'true' }}"
-
-    whole = _jobs("ci.yml")["ui-coverage"]
-    assert whole["name"] == "ui (unit coverage)"
-    assert "ui-unit" in whole["needs"]
-    steps = whole["steps"]
-    download = _step_index(steps, _is("actions/download-artifact"), "the download")
-    assert steps[download]["with"] == {
-        "pattern": "ui-coverage-*",
-        "path": "ui/coverage-shards",
-        "merge-multiple": True,
-    }
-    merge = _step_index(
-        steps, _runs("npm --prefix ui run test:coverage:merge"), "the merged report"
-    )
-    gate = _step_index(steps, lambda step: step.get("name") == "Coverage gate", "the coverage gate")
-    assert download < merge < gate
-
-
-def test_only_a_shard_lifts_the_coverage_thresholds() -> None:
-    """A shard covers a part of the code; the merged report must meet the project's thresholds."""
+def test_vitest_measures_the_whole_suite_before_the_coverage_gate_reads_it() -> None:
+    """The gate reads the reports of the run before it: every test, held to the thresholds."""
+    commands = _job_commands("ui-unit")
+    whole_suite = commands.index("npm --prefix ui run test:coverage")
+    assert whole_suite < _first(commands, "scripts.coverage_gate --kind ui")
     scripts = json.loads((ROOT / "ui" / "package.json").read_text())["scripts"]
-    assert "thresholds" in scripts["test:coverage:shard"]
-    merge = scripts["test:coverage:merge"]
-    assert "--coverage" in merge.split()
-    assert "--merge-reports=coverage-shards" in merge.split()
-    assert "thresholds" not in merge
     assert "thresholds" not in scripts["test:coverage"]
 
 
@@ -875,18 +837,14 @@ def test_the_two_playwright_suites_and_the_gates_cover_what_one_ui_job_ran() -> 
     assert sum("run prove-gates" in c for c in everywhere) == 1
 
 
-def test_the_smoke_suite_runs_in_two_shards() -> None:
-    """Each shard is a job of its own, named for the budget, and none stops the other (#714)."""
-    job = _jobs("ci.yml")["ui-e2e-smoke"]
-    assert job["name"] == "ui (e2e smoke, ${{ matrix.shard }}/2)"
-    assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2]}}
-
-
-def test_the_server_suite_runs_in_two_shards() -> None:
-    """Each shard is a job of its own, named for the budget, and none stops the other (#832)."""
-    job = _jobs("ci.yml")["ui-e2e-server"]
-    assert job["name"] == "ui (e2e server, ${{ matrix.shard }}/2)"
-    assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2]}}
+@pytest.mark.parametrize("name", sorted(UI_E2E))
+def test_the_shards_of_a_playwright_suite_run_every_test(name: str) -> None:
+    """A shard missing from the matrix would leave its files unrun without any failure."""
+    strategy = _jobs("ci.yml")[name]["strategy"]
+    (suite,) = [c for c in _job_commands(name) if "--shard=" in c]
+    count = int(suite.rpartition("--shard=${{ matrix.shard }}/")[2])
+    assert strategy["matrix"]["shard"] == list(range(1, count + 1))
+    assert strategy["fail-fast"] is False
 
 
 def test_the_visual_job_compares_screenshots_in_the_image_and_keeps_the_differences() -> None:
@@ -928,12 +886,9 @@ def test_the_visual_image_is_the_version_of_playwright_the_interface_pins() -> N
 
 @pytest.mark.parametrize("name", UI_WORK_JOBS)
 def test_each_ui_job_waits_only_for_changes_and_has_a_timeout(name: str) -> None:
-    """The jobs start together, right after ``changes``, under ``ui``'s condition.
-
-    Only the job that merges the coverage of Vitest's shards waits for another: those shards.
-    """
+    """The jobs start together, right after ``changes``, under ``ui``'s condition."""
     job = _jobs("ci.yml")[name]
-    assert job["needs"] == (["changes", "ui-unit"] if name == "ui-coverage" else "changes")
+    assert job["needs"] == "changes"
     assert job["timeout-minutes"] == 15
     assert job["if"] == _jobs("ci.yml")["ui"]["if"]
     assert job["name"].startswith("ui (")
@@ -987,9 +942,7 @@ def test_the_ui_check_fails_and_names_a_job_that_did_not_succeed(name: str, resu
     done = _run_the_ui_check({name: result})
     assert done.returncode == 1
     (error,) = [line for line in done.stdout.splitlines() if line.startswith("::error::")]
-    assert f"'ui ({name.removeprefix('ui-').replace('-', ' ')})'" in error.replace(
-        "ui (unit coverage)", "ui (coverage)"
-    )
+    assert f"'ui ({name.removeprefix('ui-').replace('-', ' ')})'" in error
 
 
 @pytest.mark.parametrize("name", UI_WORK_JOBS)
@@ -1083,15 +1036,13 @@ def test_the_ui_job_skips_a_change_outside_ui(path: str, tmp_path: Path) -> None
 def test_every_ui_step_after_the_scope_waits_for_it(name: str) -> None:
     """A skipped scope skips everything but the checkout and the scope step itself.
 
-    The two uploads that run after a failure (the differences of ``ui (visual)``, the report of
-    a Vitest shard, whose failed tests the merged report then names) ask the scope too.
+    The upload that runs after a failure (the differences of ``ui (visual)``) asks the scope too.
     """
     steps = _jobs("ci.yml")[name]["steps"]
     scope = next(i for i, s in enumerate(steps) if s.get("id") == "scope")
     ran = "steps.scope.outputs.run == 'true'"
-    after_a_failure = {f"failure() && {ran}", f"${{{{ !cancelled() && {ran} }}}}"}
     assert all(
-        s["if"] == ran or (s["if"] in after_a_failure and "upload-artifact" in s["uses"])
+        s["if"] == ran or (s["if"] == f"failure() && {ran}" and "upload-artifact" in s["uses"])
         for s in steps[scope + 1 :]
     )
 
@@ -1211,7 +1162,10 @@ def _test_steps(job: str = "test") -> dict[str, dict]:
     return {s["name"]: s for s in _jobs("ci.yml")[job]["steps"] if "name" in s}
 
 
-MEASURED = "matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'"
+MEASURED = (
+    "matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true'"
+    " && needs.changes.outputs.ui_only != 'true'"
+)
 
 
 def test_only_the_python_3_14_run_measures_coverage() -> None:
@@ -1238,33 +1192,43 @@ def test_the_3_14_run_uploads_its_coverage_report_also_when_the_gate_fails() -> 
     assert names.index("Upload the coverage report") > names.index("Coverage gate")
 
 
-UNIT_NAME = (
-    "unit (${{ matrix.python-version == '3.14' && format('3.14, {0}/6', matrix.shard) || '3.11' }})"
-)
-"""The name of ``unit``: six shards on 3.14, one job on 3.11."""
+def _lean_shards() -> list[int]:
+    """Read the shards ``changes`` hands the 3.14 ``unit`` run.
+
+    Returns
+    -------
+    list of int
+        The shard numbers.
+    """
+    return json.loads(_jobs("ci.yml")["changes"]["outputs"]["shards"].split("'")[-2])
 
 
-def test_the_unit_suite_runs_in_six_shards_on_3_14_and_one_job_on_3_11() -> None:
+def test_the_3_14_shards_together_run_the_whole_unit_suite() -> None:
     """The shards a version runs are exactly the ones it splits the files into.
 
     A shard missing from the matrix would leave its test files unrun without any failure. The
-    ``changes`` job hands the matrix the shards of the tier (six for the lean tier's 3.14, one
-    for the full run's 3.11), so no shard of the other version is ever left over.
+    ``changes`` job hands the matrix the shards of the tier (one job for the full run's 3.11), so
+    no shard of the other version is ever left over; an empty output (a failed ``changes`` job)
+    falls back to the lean tier's.
     """
+    shards = _lean_shards()
+    count = len(shards)
+    assert shards == list(range(1, count + 1))
     job = _jobs("ci.yml")["unit"]
     matrix = job["strategy"]["matrix"]
-    assert matrix["shard"] == "${{ fromJSON(needs.changes.outputs.shards || '[1,2,3,4,5,6]') }}"
+    fallback = json.dumps(shards, separators=(",", ":"))
+    assert matrix["shard"] == f"${{{{ fromJSON(needs.changes.outputs.shards || '{fallback}') }}}}"
     assert "include" not in matrix
     assert matrix["python-version"] == (
         "${{ fromJSON(needs.changes.outputs.python_versions || '[\"3.14\"]') }}"
     )
     assert job["timeout-minutes"] == "${{ matrix.python-version == '3.14' && 25 || 90 }}"
     assert job["strategy"]["fail-fast"] is False
-    assert job["name"] == UNIT_NAME
+    assert f"format('3.14, {{0}}/{count}', matrix.shard) || '3.11'" in job["name"]
     assert job["needs"] == "changes"
     steps = _test_steps("unit")
     assert steps["Unit tests (with coverage)"]["env"] == {
-        "LAKANA_TEST_SHARD": "${{ matrix.shard }}/6"
+        "LAKANA_TEST_SHARD": f"${{{{ matrix.shard }}}}/{count}"
     }
     assert "env" not in steps["Unit tests"]  # the one 3.11 job runs everything
     # The oldest-Polars step lists its files itself and must not be sharded.
@@ -1318,14 +1282,18 @@ def test_the_required_test_checks_pass_only_when_every_shard_did() -> None:
     assert job["needs"] == ["changes", "unit"]
     first = job["steps"][0]
     assert first["name"] == "Unit test shards"
-    assert first["if"] == "needs.changes.outputs.docs_only != 'true'"
+    assert first["if"] == (
+        "needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'"
+    )
     assert first["env"] == {"RESULT": "${{ needs.unit.result }}"}
-    assert '[ "$RESULT" != "success" ]' in first["run"]
-    assert "exit 1" in first["run"]
+    for result in ("success", "failure", "cancelled", "skipped", ""):
+        env = {**os.environ, "RESULT": result}
+        done = subprocess.run(["bash", "-e", "-c", first["run"]], env=env, capture_output=True)
+        assert (done.returncode == 0) is (result == "success"), result
 
 
 def test_both_unit_runs_are_parallel_and_3_14_measures_with_the_c_tracer() -> None:
-    """3.11 runs with up to three processes, the 3.14 coverage run with up to two.
+    """Two processes in a 3.14 shard and three on 3.11 stay well inside the memory limit.
 
     On Python 3.14 coverage.py would choose its ``sysmon`` core, which keeps every code object
     the suite ever compiles: 4.8 GB serially and out of memory in parallel. ``core = "ctrace"``
@@ -1382,9 +1350,7 @@ def _gate_arguments(step: dict, tmp_path: Path, **env: str) -> list[str]:
         (lambda: _test_steps()["Coverage gate"], "python"),
         (
             lambda: next(
-                s
-                for s in _jobs("ci.yml")["ui-coverage"]["steps"]
-                if s.get("name") == "Coverage gate"
+                s for s in _jobs("ci.yml")["ui-unit"]["steps"] if s.get("name") == "Coverage gate"
             ),
             "ui",
         ),
@@ -1475,7 +1441,7 @@ def test_the_steps_only_emit_lower_case_true_and_false() -> None:
     emitted: set[str] = set()
     for step in _jobs("ci.yml")["changes"]["steps"]:
         script = step.get("run", "")
-        emitted.update(re.findall(r'verdict="(\w+)"', script))
+        emitted.update(re.findall(r'\b(?:verdict|ui_only|docs_tests)="(\w+)"', script))
         emitted.update(re.findall(r'already_tested=(\w+)"?', script))
         emitted.update(re.findall(r"\b(?:nightly|full|idle|integration)=(\w+)", script))
     assert emitted == {"true", "false"}
@@ -1526,9 +1492,7 @@ def test_the_changes_job_reports_the_tier_and_the_version_to_test() -> None:
     assert outputs["python_versions"] == (
         "${{ steps.tier.outputs.full == 'true' && '[\"3.11\"]' || '[\"3.14\"]' }}"
     )
-    assert outputs["shards"] == (
-        "${{ steps.tier.outputs.full == 'true' && '[1]' || '[1,2,3,4,5,6]' }}"
-    )
+    assert outputs["shards"].startswith("${{ steps.tier.outputs.full == 'true' && '[1]' || '[")
     assert "draft" not in outputs
 
 
@@ -1555,6 +1519,7 @@ def _tier(
     tmp_path: Path,
     event: str,
     *,
+    action: str = "synchronize",
     labels: str = "[]",
     last_sha: str = "",
     sha: str = "a" * 40,
@@ -1568,6 +1533,8 @@ def _tier(
         Scratch directory for the fake ``gh`` and the output file.
     event
         ``GITHUB_EVENT_NAME``.
+    action
+        ``github.event.action``: for a pull request ``opened``, ``synchronize`` or ``reopened``.
     labels
         The pull request's label names as JSON (``toJSON`` of the list).
     last_sha
@@ -1597,11 +1564,13 @@ def _tier(
         "GITHUB_SHA": sha,
         "GH_TOKEN": "t",
         "EVENT": event,
+        "ACTION": action,
         "LABELS": labels,
         "FAKE_LAST_SHA": last_sha,
         "FAKE_GH_FAIL": "1" if gh_fails else "0",
     }
-    assert set(step["env"]) == {"GH_TOKEN", "EVENT", "LABELS"}
+    assert set(step["env"]) == {"GH_TOKEN", "EVENT", "ACTION", "LABELS"}
+    assert step["env"]["ACTION"] == "${{ github.event.action }}"
     shell = step["shell"].replace("{0}", "").split()
     script = tmp_path / "tier.sh"
     script.write_text(step["run"])
@@ -1674,7 +1643,7 @@ def test_a_scheduled_run_that_cannot_tell_tests_everything(tmp_path: Path, last_
 def test_the_python_versions_come_from_the_changes_job() -> None:
     """``test (3.14)`` is the pull request's required check; the version is never left to doubt.
 
-    The fallback is the lean tier (3.14, six shards): an empty output (the ``changes`` job
+    The fallback is the lean tier (3.14): an empty output (the ``changes`` job
     failed) must still leave the required check in place.
     """
     for name in ("unit", "test"):
@@ -1683,9 +1652,6 @@ def test_the_python_versions_come_from_the_changes_job() -> None:
             "${{ fromJSON(needs.changes.outputs.python_versions || '[\"3.14\"]') }}"
         )
         assert matrix["fail-fast"] is False
-    assert _jobs("ci.yml")["unit"]["strategy"]["matrix"]["shard"] == (
-        "${{ fromJSON(needs.changes.outputs.shards || '[1,2,3,4,5,6]') }}"
-    )
 
 
 FULL_ONLY = ("unit-macos", "test-macos", "five-minute", "compose-smoke")
@@ -1696,7 +1662,6 @@ LEAN = (
     "ui",
     "ui-gates",
     "ui-unit",
-    "ui-coverage",
     "ui-gate-proofs",
     "ui-e2e-smoke",
     "ui-e2e-server",
@@ -1752,6 +1717,164 @@ def test_a_failed_changes_job_runs_the_lean_tier() -> None:
         assert not runs(_jobs("ci.yml")[name], {}), name
 
 
+UI_ONLY = {
+    "event": "pull_request",
+    "docs_only": "false",
+    "ui_only": "true",
+    "docs_tests": "false",
+    "already_tested": "false",
+    "nightly": "false",
+    "full": "false",
+    "integration": "false",
+}
+"""The outputs of ``changes`` for a pull request that changes ``ui/`` only."""
+
+
+@pytest.mark.parametrize(
+    ("outputs", "expected"),
+    [
+        pytest.param(
+            UI_ONLY,
+            {"changes", "lint", "docs", "test", "release-gate", "budgets", *LEAN} - {"quarantine"},
+            id="UI-only",
+        ),
+        pytest.param(
+            {**UI_ONLY, "integration": "true"},
+            {"changes", "lint", "docs", "test", "release-gate", "budgets", "integration", *LEAN}
+            - {"quarantine"},
+            id="UI-only with the label ci:integration",
+        ),
+        pytest.param(
+            {**UI_ONLY, "ui_only": "false"},
+            {"changes", "test", "release-gate", "budgets", "unit", *LEAN},
+            id="any other pull request",
+        ),
+    ],
+)
+def test_a_ui_only_pull_request_skips_the_python_unit_jobs(
+    outputs: dict[str, str], expected: set[str]
+) -> None:
+    """The ``unit`` shards and ``quarantined tests`` skip; every required check still runs."""
+    started = {name for name, job in _jobs("ci.yml").items() if runs(job, outputs)}
+    assert started == expected
+
+
+_STEP_TERM = re.compile(
+    r"^(?:needs\.changes\.outputs\.(\w+)|matrix\.(python-version)) (==|!=) '([\w.]+)'$"
+)
+
+
+def _step_runs(step: dict, outputs: dict[str, str], python: str = "3.14") -> bool:
+    """Evaluate a step's ``if`` of ``||``-joined ``&&`` terms, the way Actions does.
+
+    Parameters
+    ----------
+    step
+        A step of the ``test`` job; without ``if`` it runs. ``always()`` counts as true: the
+        steps before it succeed here.
+    outputs
+        The outputs of ``changes``; a missing one reads as the empty string.
+    python
+        The matrix's Python version.
+
+    Returns
+    -------
+    bool
+        Whether the step runs, assuming the steps before it succeeded.
+    """
+    values = {**outputs, "python-version": python}
+    for alternative in step.get("if", "true").split(" || "):
+        matched = True
+        for term in alternative.split(" && "):
+            if term in ("true", "always()"):
+                continue
+            found = _STEP_TERM.match(term)
+            assert found, f"a condition this test cannot evaluate: {term}"
+            output, matrix, operator, expected = found.groups()
+            value = values.get(output or matrix, "")
+            if (value.lower() == expected.lower()) != (operator == "=="):
+                matched = False
+        if matched:
+            return True
+    return False
+
+
+SETUP = {"checkout", "setup-uv", "sync"}
+COVERAGE = {
+    "Download the shards' coverage data",
+    "Combine the coverage of the shards",
+    "Coverage gate",
+    "Download the shards' junit reports",
+    "Slow-test ratchet",
+    "Upload the coverage report",
+}
+
+
+def _test_job_steps(outputs: dict[str, str], python: str = "3.14") -> set[str]:
+    """Name the steps of ``test`` that run for the given outputs of ``changes``.
+
+    Parameters
+    ----------
+    outputs
+        The outputs of ``changes``.
+    python
+        The matrix's Python version.
+
+    Returns
+    -------
+    set of str
+        The names of the steps that run; the unnamed set-up steps as ``checkout``,
+        ``setup-uv`` and ``sync``.
+    """
+    names = []
+    for step in _jobs("ci.yml")["test"]["steps"]:
+        if "name" in step:
+            names.append((step["name"], step))
+        elif step.get("uses", "").startswith("actions/checkout@"):
+            names.append(("checkout", step))
+        elif step.get("uses", "").startswith("astral-sh/setup-uv@"):
+            names.append(("setup-uv", step))
+        else:
+            assert step["run"] == "uv sync --all-packages --locked", step
+            names.append(("sync", step))
+    return {name for name, step in names if _step_runs(step, outputs, python)}
+
+
+@pytest.mark.parametrize(
+    ("outputs", "expected"),
+    [
+        pytest.param(UI_ONLY, SETUP | {"Tests that read the change"}, id="UI-only"),
+        pytest.param(
+            {**UI_ONLY, "docs_tests": "true"},
+            SETUP | {"Tests that read the change"},
+            id="UI and documentation",
+        ),
+        pytest.param(
+            {**UI_ONLY, "ui_only": "false", "docs_only": "true", "docs_tests": "true"},
+            SETUP | {"Tests that read the change"},
+            id="documentation only",
+        ),
+        pytest.param(
+            {**UI_ONLY, "ui_only": "false"},
+            SETUP | {"Unit test shards"} | COVERAGE,
+            id="any other pull request",
+        ),
+        pytest.param({}, SETUP | {"Unit test shards"} | COVERAGE, id="changes failed"),
+    ],
+)
+def test_the_required_test_check_runs_what_the_change_needs(
+    outputs: dict[str, str], expected: set[str]
+) -> None:
+    """A docs-only or UI-only change runs the tests that read it: no shard check, no coverage."""
+    assert _test_job_steps(outputs) == expected
+
+
+def test_the_full_run_s_3_11_check_is_unchanged() -> None:
+    """``test (3.11)`` only checks its shard: no set-up, no coverage, no interface tests."""
+    full = {**UI_ONLY, "ui_only": "false", "full": "true", "nightly": "true"}
+    assert _test_job_steps(full, python="3.11") == {"Unit test shards"}
+
+
 WITH_PERMISSIONS = ("changes", "budgets", "release-gate")
 """The jobs with more than the workflow's read-only ``contents``; each has its own pin."""
 
@@ -1764,7 +1887,6 @@ SKIPPED_WHEN_TESTED = (
     "ui",
     "ui-gates",
     "ui-unit",
-    "ui-coverage",
     "ui-gate-proofs",
     "ui-e2e-smoke",
     "ui-e2e-server",
@@ -1962,15 +2084,6 @@ def test_which_jobs_run_for_each_event(event: str) -> None:
     jobs = _jobs("ci.yml")
     ran = {name for name, job in jobs.items() if name != "changes" and runs(job, EVENTS[event])}
     assert ran == WHAT_RUNS[event]
-
-
-def test_the_full_run_tests_python_3_11_in_one_job_and_the_lean_run_3_14_in_six() -> None:
-    """The versions and shard counts follow the tier; the unit job's name carries the count."""
-    outputs = _jobs("ci.yml")["changes"]["outputs"]
-    assert "'[\"3.11\"]'" in outputs["python_versions"]
-    assert "'[1]'" in outputs["shards"]
-    assert "'[1,2,3,4,5,6]'" in outputs["shards"]
-    assert _jobs("ci.yml")["unit"]["name"] == UNIT_NAME
 
 
 def test_the_test_job_never_skips_on_a_pull_request() -> None:
@@ -3659,14 +3772,15 @@ def _check_names() -> list[str]:
         versions = ["3.11", "3.14"] if "python-version" in matrix else [None]
         for version in versions:
             shards = matrix.get("shard", [None])
-            if isinstance(shards, str):  # the tier's shards: six on 3.14, one job on 3.11
-                shards = [1, 2, 3, 4, 5, 6] if version == "3.14" else [1]
+            if isinstance(shards, str):  # the tier's shards; one job on 3.11
+                shards = _lean_shards() if version == "3.14" else [1]
             for shard in shards:
                 values = ", ".join(str(v) for v in (version, shard) if v is not None)
                 name = job.get("name", f"{key} ({values})" if values else key)
                 name = name.replace("${{ matrix.python-version }}", str(version))
-                if name == UNIT_NAME:
-                    name = f"unit (3.14, {shard}/6)" if version == "3.14" else "unit (3.11)"
+                if key == "unit":
+                    lean = f"unit (3.14, {shard}/{len(shards)})"
+                    name = lean if version == "3.14" else "unit (3.11)"
                 names.append(name.replace("${{ matrix.shard }}", str(shard)))
     return names
 
@@ -3677,7 +3791,7 @@ def test_every_ci_job_has_a_time_budget() -> None:
     names = [name for name in _check_names() if name != "time budgets"]
     assert "unit (3.11)" in names
     assert not any(n.startswith("unit (3.11,") for n in names)
-    assert "unit (3.14, 6/6)" in names
+    assert "unit (3.14, 1/4)" in names
     assert not any("${{" in name for name in names)
     assert "unit (macos)" in names
     assert "release gate" in names
@@ -3690,9 +3804,7 @@ def test_every_ci_job_has_a_time_budget() -> None:
     assert {
         "ui",
         "ui (gates)",
-        "ui (unit, 1/2)",
-        "ui (unit, 2/2)",
-        "ui (unit coverage)",
+        "ui (unit)",
         "ui (gate proofs)",
         "ui (e2e smoke, 1/2)",
         "ui (e2e smoke, 2/2)",
@@ -4049,9 +4161,11 @@ def test_no_check_of_a_label_run_has_the_name_of_a_required_check() -> None:
 
 
 def test_the_label_run_never_cancels_the_pull_request_s_run() -> None:
-    """Its concurrency group is its own: per pull request, and not the group of ci.yml."""
+    """Its concurrency group is its own: per pull request and label, not the group of ci.yml."""
     label = yaml.safe_load((WORKFLOWS / "ci-label.yml").read_text())["concurrency"]
-    assert label["group"] == "ci-label-${{ github.event.pull_request.number }}"
+    assert label["group"] == (
+        "ci-label-${{ github.event.pull_request.number }}-${{ github.event.label.name }}"
+    )
     assert not label["group"].startswith(
         _workflow()["concurrency"]["group"].split("-${{")[0] + "-$"
     )
@@ -4065,6 +4179,168 @@ def test_the_label_is_read_from_the_pull_request_on_a_push_to_a_labelled_pull_re
     outputs = _tier(tmp_path, "pull_request", labels='["ci:integration"]')
     assert outputs["integration"] == "true"
     assert _workflow()[True]["pull_request"]["types"] == ["opened", "synchronize", "reopened"]
+
+
+LABEL = '["type:test", "ci:integration"]'
+"""The labels of a pull request that carries ``ci:integration``, as ``toJSON`` prints them."""
+
+
+def _integration_runs(tmp_path: Path, events: list[tuple[str, str, str | None]]) -> int:
+    """Count the runs of the integration jobs that a sequence of pull-request events starts.
+
+    Parameters
+    ----------
+    tmp_path
+        Scratch directory for the ``tier`` step.
+    events
+        Each event's action, the labels its payload lists (JSON) and, for ``labeled``, the
+        label that was added. They arrive in this order, each before the runs of the earlier
+        ones have ended (the worst case: a pull request opened with labels fires its events
+        within a second).
+
+    Returns
+    -------
+    int
+        How many runs of ``integration.yml`` end up running: ci.yml's through its ``tier``
+        step, ci-label.yml's through its job condition, after each workflow's concurrency group
+        (``cancel-in-progress``) has cancelled every run but the last of the group.
+    """
+    label_workflow = yaml.safe_load((WORKFLOWS / "ci-label.yml").read_text())
+    (condition,) = [job["if"] for job in label_workflow["jobs"].values()]
+    match = re.fullmatch(r"\$\{\{ github\.event\.label\.name == '([\w:-]+)' \}\}", condition)
+    assert match, condition
+    assert label_workflow["concurrency"]["cancel-in-progress"] is True
+    assert _workflow()["concurrency"]["cancel-in-progress"] is True
+    ci_types = _workflow()[True]["pull_request"]["types"]
+    last: dict[str, bool] = {}
+    for number, (action, labels, added) in enumerate(events):
+        context = {
+            "github.event.pull_request.number": "7",
+            "github.event.label.name": added or "",
+            "github.ref": "refs/pull/7/merge",
+            "github.event_name": "pull_request",
+        }
+        if action == "labeled":
+            group = _group(label_workflow["concurrency"]["group"], context)
+            last[group] = added == match.group(1)
+        elif action in ci_types:
+            run = tmp_path / str(number)
+            run.mkdir()
+            outputs = _tier(run, "pull_request", action=action, labels=labels)
+            last[_group(_workflow()["concurrency"]["group"], context)] = (
+                outputs["integration"] == "true"
+            )
+    return sum(last.values())
+
+
+def _group(template: str, context: dict[str, str]) -> str:
+    """Fill in a concurrency group's expressions.
+
+    Parameters
+    ----------
+    template
+        The group as the workflow spells it.
+    context
+        The value of each expression it may use.
+
+    Returns
+    -------
+    str
+        The group's name for that event.
+    """
+    return re.sub(r"\$\{\{ ([\w.]+) \}\}", lambda found: context[found.group(1)], template)
+
+
+@pytest.mark.parametrize(
+    ("events", "expected"),
+    [
+        pytest.param(
+            [("opened", LABEL, None), ("labeled", LABEL, "ci:integration")],
+            1,
+            id="opened with the label, which the opened payload lists (#1123)",
+        ),
+        pytest.param(
+            [("opened", "[]", None), ("labeled", LABEL, "ci:integration")],
+            1,
+            id="opened with the label, which the opened payload does not list yet (#1121)",
+        ),
+        pytest.param(
+            [("labeled", LABEL, "ci:integration"), ("opened", LABEL, None)],
+            1,
+            id="opened with the label, the labeled event delivered first",
+        ),
+        pytest.param(
+            [
+                ("opened", "[]", None),
+                ("synchronize", "[]", None),
+                ("labeled", LABEL, "ci:integration"),
+            ],
+            1,
+            id="the label added after the opening",
+        ),
+        pytest.param(
+            [
+                ("opened", "[]", None),
+                ("labeled", LABEL, "ci:integration"),
+                ("synchronize", LABEL, None),
+            ],
+            2,
+            id="the label added, then a push: one run for each commit",
+        ),
+        pytest.param(
+            [
+                ("opened", LABEL, None),
+                ("labeled", LABEL, "type:test"),
+                ("labeled", LABEL, "ci:integration"),
+            ],
+            1,
+            id="opened with the label, another label's event before it",
+        ),
+        pytest.param(
+            [
+                ("opened", LABEL, None),
+                ("labeled", LABEL, "ci:integration"),
+                ("labeled", LABEL, "type:test"),
+            ],
+            1,
+            id="opened with the label, another label's event after it",
+        ),
+        pytest.param(
+            [
+                ("opened", "[]", None),
+                ("labeled", LABEL, "ci:integration"),
+                ("labeled", LABEL, "area:core"),
+            ],
+            1,
+            id="another label added while the integration jobs run",
+        ),
+        pytest.param(
+            [("labeled", LABEL, "ci:integration"), ("labeled", LABEL, "ci:integration")],
+            1,
+            id="the label removed and added again",
+        ),
+        pytest.param([("synchronize", LABEL, None)], 1, id="a push to a labelled pull request"),
+        pytest.param([("reopened", LABEL, None)], 1, id="a labelled pull request reopened"),
+        pytest.param(
+            [("opened", "[]", None), ("labeled", '["type:test"]', "type:test")],
+            0,
+            id="another label",
+        ),
+        pytest.param([("synchronize", '["type:test"]', None)], 0, id="a push without the label"),
+    ],
+)
+def test_each_event_runs_the_integration_jobs_once(
+    tmp_path: Path, events: list[tuple[str, str, str | None]], expected: int
+) -> None:
+    """Opened with the label, labelled later, pushed to: one run each, never none, never two."""
+    assert _integration_runs(tmp_path, events) == expected
+
+
+def test_an_unreadable_action_runs_the_integration_jobs_rather_than_lose_them(
+    tmp_path: Path,
+) -> None:
+    """Only a plain ``opened`` leaves the run to ci-label.yml; any doubt runs them here."""
+    assert _tier(tmp_path, "pull_request", action="", labels=LABEL)["integration"] == "true"
 
 
 def test_a_failed_nightly_is_labelled_for_ci_not_for_security(tmp_path: Path) -> None:

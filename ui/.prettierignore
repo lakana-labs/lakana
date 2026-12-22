@@ -3,4 +3,3 @@ test-results
 playwright-report
 package-lock.json
 .e2e-server
-coverage-shards
