@@ -81,10 +81,32 @@ def _child(
     )
 
 
+@pytest.fixture(scope="module")
+def served(tmp_path_factory: pytest.TempPathFactory) -> subprocess.CompletedProcess[str]:
+    """Run the entry point once, serving with the lines of `_SERVE`; two tests read its output.
+
+    A child costs about two seconds, the time of importing the server. The tests below read
+    different lines of the one output and the child changes nothing they could disturb.
+
+    Parameters
+    ----------
+    tmp_path_factory
+        Pytest's session-wide temporary directory factory (the child's database).
+
+    Returns
+    -------
+    subprocess.CompletedProcess
+        The finished child, output captured as text.
+    """
+    return _child(_SERVE, tmp_path_factory.mktemp("serve"))
+
+
 @pytest.mark.slow
-def test_serving_prints_a_lakana_info_line_with_time_level_and_name(tmp_path: Path) -> None:
+def test_serving_prints_a_lakana_info_line_with_time_level_and_name(
+    served: subprocess.CompletedProcess[str],
+) -> None:
     """The suppressed-denial line of the audit logger reaches stderr when the server serves."""
-    done = _child(_SERVE, tmp_path)
+    done = served
     assert done.returncode == 0, done.stderr
     assert any(
         re.fullmatch(rf"{_STAMP} INFO lakana_core\.audit\.authorization: denial line", line)
@@ -93,9 +115,9 @@ def test_serving_prints_a_lakana_info_line_with_time_level_and_name(tmp_path: Pa
 
 
 @pytest.mark.slow
-def test_a_uvicorn_line_is_printed_once(tmp_path: Path) -> None:
+def test_a_uvicorn_line_is_printed_once(served: subprocess.CompletedProcess[str]) -> None:
     """Uvicorn's loggers do not propagate to the root handler this adds, so nothing doubles."""
-    done = _child(_SERVE, tmp_path)
+    done = served
     assert done.returncode == 0, done.stderr
     assert sum("uvicorn line" in line for line in done.stderr.splitlines()) == 1, done.stderr
 

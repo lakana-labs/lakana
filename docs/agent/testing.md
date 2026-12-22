@@ -312,6 +312,46 @@ runners) the gain is small: CI's unit steps took as long after the change as bef
 coverage 19.3 against 18.4 min, 3.11 15.2 against 13.9 min, within run-to-run noise). The
 change pays off for a `--basetemp` on a real disk, as the agents' capped runs use.
 
+### The server tests build each route's context once, and write files without fsync
+
+Every server test still builds its own app and runs its lifespan; three costs went away
+(December 2026).
+
+- **Route contexts, once per process.** FastAPI 0.141 builds, per app, a context for every
+  included route (dependency tree, parameter and response models) the first time the app matches
+  a request or a caller walks its routes (`lakana_server.ui.reserved_segments` does when the
+  interface is on): about 0.35 s for this app, most of what a test with a `client` spent.
+  `_route_contexts_built_once` (`packages/lakana-server/tests/conftest.py`) keeps the first build
+  and hands each app a shallow copy carrying its own app as `dependency_overrides_provider`. A
+  route whose attributes or include differ from the kept build's (a swapped `endpoint`, as in
+  `test_session_parity.py`) is built afresh. `tests/test_test_hygiene.py` checks that a copy
+  equals a fresh build, that each app reads only its own dependency overrides, that a swapped
+  endpoint is honoured, and that a second app really reuses the kept build (an upgrade that
+  stops going through the patched function would otherwise only make the suite slow again). The
+  fixture uses two private FastAPI classes, `_EffectiveRouteContext` and
+  `_RouterIncludeContext`; at the next FastAPI upgrade, run those tests first.
+- **The OpenAPI text, when the document is built.** `describe_openapi` reads the docstrings
+  (about 10 ms) on the first build of the document, not in `create_app`.
+- **No fsync.** `_files_written_without_fsync` replaces `os.fsync` for the session with a
+  stand-in that checks the descriptor and does not wait for the disk, as
+  `_sqlite_commits_without_fsync` does for SQLite: local storage syncs every object and its
+  directory, and no unit test can observe durability across a power cut. Like #327, this pays
+  off where the temporary files are on a real disk, little on a `tmpfs`.
+
+Both patches, like the SQLite listener, stay in force for the rest of the pytest process: when
+one run covers several packages (CI's unit tier), the core, worker and SDK tests a process runs
+after the server's also get the stand-in `os.fsync` and the kept contexts for any app they build.
+Every fsync test there wraps or replaces whatever `os.fsync` is at the time, so none loses its
+check. The kept contexts also keep alive every route they were built for, including routers a
+test builds for itself; that is a few hundred small objects.
+
+Measured 2026-12-22, `packages/lakana-server -m "not integration" -n 2 --dist loadfile`, Python
+3.14, no coverage, `heavy.sh` (8 GB scope, temporary files on disk): 528 s wall before, 187 s
+after; 34 test cases lost their `slow` marker against `main`. The baseline in
+`scripts/slow-tests-baseline.json` is the number of marked unit tests after that, counted as the
+ratchet counts them (every collected unit test with the marker, `scripts/` included):
+`pytest -m "slow and not integration" --collect-only -q`, 155 on 2026-12-22.
+
 ## Pull requests that change documentation only
 
 A pull request that changes nothing but documentation skips the heavy jobs: `lint`, the `unit`
