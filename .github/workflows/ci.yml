@@ -63,8 +63,8 @@ jobs:
       integration: ${{ steps.tier.outputs.integration }}
       # The version `test` runs on: 3.11 in the full run, 3.14 (with the coverage) otherwise.
       python_versions: ${{ steps.tier.outputs.full == 'true' && '["3.11"]' || '["3.14"]' }}
-      # Its shards: one job for 3.11 in the full run, six for 3.14.
-      shards: ${{ steps.tier.outputs.full == 'true' && '[1]' || '[1,2,3,4,5,6]' }}
+      # Its shards: one job for 3.11 in the full run, three for 3.14.
+      shards: ${{ steps.tier.outputs.full == 'true' && '[1]' || '[1,2,3]' }}
     steps:
       # The tier of this run (docs/agent/testing.md, "CI tiers"). A pull request and a push run the
       # lean tier; `workflow_dispatch` and `schedule` run the full one, a scheduled run only when
@@ -232,8 +232,8 @@ jobs:
 
   # The web interface (ui/) in jobs side by side, so neither the Playwright suites nor the
   # gates' proofs add to the gates' time (#586): `ui (gates)` runs every gate of
-  # `npm --prefix ui run check` but Vitest; `ui (unit, N/2)` runs Vitest with coverage and
-  # `ui (unit coverage)` its thresholds and coverage gate; `ui (gate proofs)` builds the interface
+  # `npm --prefix ui run check` but Vitest; `ui (unit)` runs Vitest with coverage, its
+  # thresholds and the coverage gate; `ui (gate proofs)` builds the interface
   # again (about a second) and runs `prove-gates`, which shows each gate still fails on a
   # violation (split off because the two together ran over the "ui (*)" budget);
   # `ui (e2e smoke, N/2)` and `ui (e2e server, N/2)` (two shards each) build the interface again
@@ -304,19 +304,15 @@ jobs:
         name: size-limit
         run: npm --prefix ui run size
 
-  # The Vitest suite with coverage in two shards side by side (Vitest's --shard splits it by file):
-  # with its 4,787 tests it alone took 8 of the 10 minutes of `ui (gates)` (December 2026). A
-  # shard measures only its own tests, so the 80 % thresholds wait for `ui (unit coverage)`.
+  # The Vitest suite with coverage and its thresholds, then the coverage gate (the 80 % floor, and
+  # 90 % of the changed lines) on the reports that run wrote to ui/coverage/. It takes
+  # about 7 minutes, so it is a job beside `ui (gates)`: both in one would be over 10.
   ui-unit:
-    name: ui (unit, ${{ matrix.shard }}/2)
+    name: ui (unit)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -344,60 +340,8 @@ jobs:
         name: install
         run: npm ci --ignore-scripts --prefix ui
       - if: steps.scope.outputs.run == 'true'
-        name: Vitest with coverage, this shard
-        run: npm --prefix ui run test:coverage:shard -- --shard=${{ matrix.shard }}/2 --outputFile.blob=coverage-shards/blob-${{ matrix.shard }}.json
-      - if: ${{ !cancelled() && steps.scope.outputs.run == 'true' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        with:
-          name: ui-coverage-${{ matrix.shard }}
-          path: ui/coverage-shards/blob-${{ matrix.shard }}.json
-          if-no-files-found: error
-          retention-days: 1
-
-  # One report from the shards' blobs, which carry their coverage: the thresholds and the coverage
-  # gate (the 80 % floor, and 90 % of the changed lines) judge the whole suite, as
-  # `npm --prefix ui run test:coverage` does locally.
-  ui-coverage:
-    name: ui (unit coverage)
-    needs: [changes, ui-unit]
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        with:
-          fetch-depth: 0
-      - id: scope
-        name: Did the interface change?
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          # Anything but a pull request that provably changes nothing relevant runs the job.
-          if [ "$EVENT" != "pull_request" ] || ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" > /dev/null \
-            || git diff --name-only "$BASE_SHA" HEAD | grep -qE '^(ui/|packages/lakana-(server|core)/|tools/jscpd/|scripts/(coverage_gate|duplication_ratchet)\.py|scripts/duplication-baseline-ui\.json|packages/lakana-server/(src/lakana_server/ui|tests/test_ui_real_build)\.py|\.github/workflows/ci\.yml)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No change to ui/ or its gates: skipping the interface's gates."
-          fi
-      - if: steps.scope.outputs.run == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
-        with:
-          node-version-file: ui/.nvmrc
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - if: steps.scope.outputs.run == 'true'
-        name: install
-        run: npm ci --ignore-scripts --prefix ui
-      - if: steps.scope.outputs.run == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
-        with:
-          pattern: ui-coverage-*
-          path: ui/coverage-shards
-          merge-multiple: true
-      - if: steps.scope.outputs.run == 'true'
-        name: one coverage report from the shards
-        run: npm --prefix ui run test:coverage:merge
+        name: Vitest with coverage
+        run: npm --prefix ui run test:coverage
       - if: steps.scope.outputs.run == 'true'
         name: Coverage gate
         env:
@@ -456,8 +400,8 @@ jobs:
           npm --prefix ui run prove-gates
 
   # The Playwright smoke test on Chromium against the production build, its API routes stubbed,
-  # in two shards side by side (Playwright's --shard splits it by file), so that it stays inside
-  # the "ui (*)" time budget as the screens add to it.
+  # in two shards side by side (Playwright's --shard splits it by file): in one job it would take
+  # 12.6 minutes or more (December 2026), over the 10 of the "ui (*)" time budget.
   ui-e2e-smoke:
     name: ui (e2e smoke, ${{ matrix.shard }}/2)
     needs: changes
@@ -507,8 +451,8 @@ jobs:
   # The sign-in end to end: a real lakana-server on a fresh SQLite database serves the build
   # that was just made (Firefox and WebKit run nightly in canary.yml). The suite runs in two
   # shards side by side (Playwright's --shard splits it by file, and each shard starts its own
-  # server), since it took 10.3 minutes of its 10 on the search's pull request (#832); no
-  # file depends on another having run first.
+  # server): in one job it would take 9.4 to 10.3 minutes of its 10 (five runs, December 2026);
+  # no file depends on another having run first.
   ui-e2e-server:
     name: ui (e2e server, ${{ matrix.shard }}/2)
     needs: changes
@@ -613,7 +557,7 @@ jobs:
 
   # The required check `ui`: green only when every interface job above was.
   ui:
-    needs: [changes, ui-gates, ui-unit, ui-coverage, ui-gate-proofs, ui-e2e-smoke, ui-e2e-server, ui-visual]
+    needs: [changes, ui-gates, ui-unit, ui-gate-proofs, ui-e2e-smoke, ui-e2e-server, ui-visual]
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -622,32 +566,31 @@ jobs:
         env:
           GATES: ${{ needs.ui-gates.result }}
           UNIT: ${{ needs.ui-unit.result }}
-          COVERAGE: ${{ needs.ui-coverage.result }}
           GATE_PROOFS: ${{ needs.ui-gate-proofs.result }}
           E2E_SMOKE: ${{ needs.ui-e2e-smoke.result }}
           E2E_SERVER: ${{ needs.ui-e2e-server.result }}
           VISUAL: ${{ needs.ui-visual.result }}
         run: |
           failed=0
-          for pair in "gates:$GATES" "unit:$UNIT" "unit coverage:$COVERAGE" "gate proofs:$GATE_PROOFS" "e2e smoke:$E2E_SMOKE" "e2e server:$E2E_SERVER" "visual:$VISUAL"; do
+          for pair in "gates:$GATES" "unit:$UNIT" "gate proofs:$GATE_PROOFS" "e2e smoke:$E2E_SMOKE" "e2e server:$E2E_SERVER" "visual:$VISUAL"; do
             if [ "${pair#*:}" != "success" ]; then
-              echo "::error::The job 'ui (${pair%%:*})' ended with '${pair#*:}' (for unit, e2e smoke and e2e server, one of its shards, such as 'ui (unit, N/2)'): its log names the failing step."
+              echo "::error::The job 'ui (${pair%%:*})' ended with '${pair#*:}' (for e2e smoke and e2e server, one of its shards, such as 'ui (e2e smoke, N/2)'): its log names the failing step."
               failed=1
             fi
           done
           exit "$failed"
 
-  # The unit suite in shards side by side: six on 3.14, whose coverage run is the slow one (the lean
+  # The unit suite in shards side by side: three on 3.14, whose coverage run is the slow one (the lean
   # tier), and one job on 3.11 (the full tier: the night has time, and every job costs set-up). `LAKANA_TEST_SHARD=I/N` (scripts/pytest_selection.py) keeps whole test files,
   # spread by the seconds in scripts/test-durations.json. Only the 3.14 shards measure coverage; `test (3.14)` combines
   # their data and runs the coverage gate and the slow-test ratchet. Within a shard the run is parallel, a test file never split
-  # across processes. The 3.14 run stops at two processes: with coverage's C tracer
-  # (`core = "ctrace"` in pyproject.toml) it peaks at 4.2 GB with two, 5.0 GB with three, and is
-  # killed under 6 GB with four (measured 2026-10-11 over the whole suite). The other run stops at
-  # three: at four it peaked at 5,956-6,100 MB in October 2026, within 200 MB of the 6 GB limit of
+  # across processes. Both runs stop at three processes: with coverage's C tracer
+  # (`core = "ctrace"` in pyproject.toml) the 3.14 one peaks at 4.2 GB with two, 5.0 GB with three,
+  # and is killed under 6 GB with four (measured 2026-10-11 over the whole suite). The 3.11 one
+  # stops there because at four it peaked at 5,956-6,100 MB in October 2026, within 200 MB of the 6 GB limit of
   # scripts/pytest_memory_limit.py. Measuring costs about a third of a run, so 3.11 does not.
   unit:
-    name: unit (${{ matrix.python-version == '3.14' && format('3.14, {0}/6', matrix.shard) || '3.11' }})
+    name: unit (${{ matrix.python-version == '3.14' && format('3.14, {0}/3', matrix.shard) || '3.11' }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.ui_only != 'true' }}
     timeout-minutes: ${{ matrix.python-version == '3.14' && 25 || 90 }}
@@ -656,7 +599,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ${{ fromJSON(needs.changes.outputs.python_versions || '["3.14"]') }}
-        shard: ${{ fromJSON(needs.changes.outputs.shards || '[1,2,3,4,5,6]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.shards || '[1,2,3]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -671,9 +614,9 @@ jobs:
       - name: Unit tests (with coverage)
         if: matrix.python-version == '3.14'
         env:
-          LAKANA_TEST_SHARD: ${{ matrix.shard }}/6
+          LAKANA_TEST_SHARD: ${{ matrix.shard }}/3
         run: >-
-          uv run pytest -n auto --maxprocesses 2 --dist loadfile --cov --cov-report=
+          uv run pytest -n auto --maxprocesses 3 --dist loadfile --cov --cov-report=
           --junitxml=junit-${{ matrix.shard }}.xml -o junit_family=xunit1
       - name: Unit tests
         if: matrix.python-version != '3.14'
