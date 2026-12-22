@@ -4227,9 +4227,11 @@ def test_no_check_of_a_label_run_has_the_name_of_a_required_check() -> None:
 
 
 def test_the_label_run_never_cancels_the_pull_request_s_run() -> None:
-    """Its concurrency group is its own: per pull request, and not the group of ci.yml."""
+    """Its concurrency group is its own: per pull request and label, not the group of ci.yml."""
     label = yaml.safe_load((WORKFLOWS / "ci-label.yml").read_text())["concurrency"]
-    assert label["group"] == "ci-label-${{ github.event.pull_request.number }}"
+    assert label["group"] == (
+        "ci-label-${{ github.event.pull_request.number }}-${{ github.event.label.name }}"
+    )
     assert not label["group"].startswith(
         _workflow()["concurrency"]["group"].split("-${{")[0] + "-$"
     )
@@ -4258,30 +4260,61 @@ def _integration_runs(tmp_path: Path, events: list[tuple[str, str, str | None]])
         Scratch directory for the ``tier`` step.
     events
         Each event's action, the labels its payload lists (JSON) and, for ``labeled``, the
-        label that was added.
+        label that was added. They arrive in this order, each before the runs of the earlier
+        ones have ended (the worst case: a pull request opened with labels fires its events
+        within a second).
 
     Returns
     -------
     int
-        How many of the events run ``integration.yml``: ci.yml's runs through its ``tier``
-        step, ci-label.yml's through its job condition.
+        How many runs of ``integration.yml`` end up running: ci.yml's through its ``tier``
+        step, ci-label.yml's through its job condition, after each workflow's concurrency group
+        (``cancel-in-progress``) has cancelled every run but the last of the group.
     """
-    label_job = yaml.safe_load((WORKFLOWS / "ci-label.yml").read_text())["jobs"]
-    (condition,) = [job["if"] for job in label_job.values()]
+    label_workflow = yaml.safe_load((WORKFLOWS / "ci-label.yml").read_text())
+    (condition,) = [job["if"] for job in label_workflow["jobs"].values()]
     match = re.fullmatch(r"\$\{\{ github\.event\.label\.name == '([\w:-]+)' \}\}", condition)
     assert match, condition
+    assert label_workflow["concurrency"]["cancel-in-progress"] is True
+    assert _workflow()["concurrency"]["cancel-in-progress"] is True
     ci_types = _workflow()[True]["pull_request"]["types"]
-    count = 0
+    last: dict[str, bool] = {}
     for number, (action, labels, added) in enumerate(events):
+        context = {
+            "github.event.pull_request.number": "7",
+            "github.event.label.name": added or "",
+            "github.ref": "refs/pull/7/merge",
+            "github.event_name": "pull_request",
+        }
         if action == "labeled":
-            count += added == match.group(1)
+            group = _group(label_workflow["concurrency"]["group"], context)
+            last[group] = added == match.group(1)
         elif action in ci_types:
             run = tmp_path / str(number)
             run.mkdir()
-            count += (
-                _tier(run, "pull_request", action=action, labels=labels)["integration"] == "true"
+            outputs = _tier(run, "pull_request", action=action, labels=labels)
+            last[_group(_workflow()["concurrency"]["group"], context)] = (
+                outputs["integration"] == "true"
             )
-    return count
+    return sum(last.values())
+
+
+def _group(template: str, context: dict[str, str]) -> str:
+    """Fill in a concurrency group's expressions.
+
+    Parameters
+    ----------
+    template
+        The group as the workflow spells it.
+    context
+        The value of each expression it may use.
+
+    Returns
+    -------
+    str
+        The group's name for that event.
+    """
+    return re.sub(r"\$\{\{ ([\w.]+) \}\}", lambda found: context[found.group(1)], template)
 
 
 @pytest.mark.parametrize(
@@ -4319,6 +4352,38 @@ def _integration_runs(tmp_path: Path, events: list[tuple[str, str, str | None]])
             ],
             2,
             id="the label added, then a push: one run for each commit",
+        ),
+        pytest.param(
+            [
+                ("opened", LABEL, None),
+                ("labeled", LABEL, "type:test"),
+                ("labeled", LABEL, "ci:integration"),
+            ],
+            1,
+            id="opened with the label, another label's event before it",
+        ),
+        pytest.param(
+            [
+                ("opened", LABEL, None),
+                ("labeled", LABEL, "ci:integration"),
+                ("labeled", LABEL, "type:test"),
+            ],
+            1,
+            id="opened with the label, another label's event after it",
+        ),
+        pytest.param(
+            [
+                ("opened", "[]", None),
+                ("labeled", LABEL, "ci:integration"),
+                ("labeled", LABEL, "area:core"),
+            ],
+            1,
+            id="another label added while the integration jobs run",
+        ),
+        pytest.param(
+            [("labeled", LABEL, "ci:integration"), ("labeled", LABEL, "ci:integration")],
+            1,
+            id="the label removed and added again",
         ),
         pytest.param([("synchronize", LABEL, None)], 1, id="a push to a labelled pull request"),
         pytest.param([("reopened", LABEL, None)], 1, id="a labelled pull request reopened"),

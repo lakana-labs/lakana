@@ -12,9 +12,11 @@ on:
   pull_request:
     types: [labeled]
 
-# Its own group, per pull request: never the group of ci.yml.
+# Its own group, per pull request and label: never the group of ci.yml, and the `labeled` event
+# of another label (several fire at once for a pull request opened with labels) never cancels the
+# run of `ci:integration`; adding that label again cancels its earlier run.
 concurrency:
-  group: ci-label-${{ github.event.pull_request.number }}
+  group: ci-label-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 permissions:

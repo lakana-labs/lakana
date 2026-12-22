@@ -630,7 +630,10 @@ breaks: another Python version, another OS, the services, the examples. So (22 D
      replace the pull request's run, and a run in which the lean jobs were skipped would
      report skipped checks named `test (3.14)`, `ui` and so on, which count as passing for branch
      protection. A called job is reported as `CALLER / JOB`, so no check of a label run has a
-     required name (a test pins it), and the label workflow has its own concurrency group.
+     required name (a test pins it), and the label workflow has its own concurrency group, per
+     pull request and label: the `labeled` events of a pull request opened with several labels
+     fire within a second, and in one group per pull request the last would cancel the
+     integration run (runs 6 and 9 of `ci-label.yml` were cancelled so).
 3. **No shards in the full tier.** Its jobs are one job each (3.11, macOS, the three integration
    jobs, the examples): wall time matters little there, set-up per job does. A job has a
    timeout of 90 minutes and a budget of 60 (`scripts/time-budgets.toml`); each takes about
