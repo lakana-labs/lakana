@@ -314,8 +314,9 @@ it rolls back to, and is refused when one of them can no longer be restored. So 
 project version deployed before this release, or to any commit whose `lakana.yaml` sets no
 `models.pointers`, removes every pointer of the repository, and a scoring asset that reads one by
 name then fails, as after an undeploy; `lakana rollback` lists the removals only once they are
-done. Add the pointers to that commit, or deploy one that has them, instead. Dropping a model
-removes its pointers and their history (the audit events stay). Going back drops the table and the
+done. A past commit cannot be changed, so instead of rolling back to one without pointers, deploy a
+new commit that brings back the earlier code and keeps the pointers in its `lakana.yaml`. Dropping
+a model removes its pointers and their history (the audit events stay). Going back drops the table and the
 column, with every pointer and its history; the model versions stay.
 
 ### A/B tests of a model, started by a deploy
