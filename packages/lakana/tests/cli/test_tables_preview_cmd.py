@@ -239,7 +239,7 @@ def test_preview_refused_for_a_viewer_names_the_next_step(tmp_path: Path) -> Non
         "Preview runs a query as you, which needs the right to run queries in dev. "
         "Ask an administrator for the Analyst role there."
     )
-    api.on("POST", _PREVIEW, status=403, json={"detail": refusal, "type": "PermissionDeniedError"})
+    api.on("POST", _PREVIEW, status=403, json={"detail": refusal, "code": "permission_denied"})
     result = invoke(make_state(tmp_path, api), "table", "preview", "gold.orders", "--env", "dev")
     assert result.exit_code != 0
     assert "Ask an administrator for the Analyst role there." in result.stderr

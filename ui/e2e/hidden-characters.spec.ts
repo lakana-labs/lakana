@@ -188,7 +188,7 @@ test.beforeEach(({ browserName }) => {
 const SYNTHETIC_READ_AS: Readonly<Record<string, string>> = {
   '["action","allowed","reason","via"]': "PermissionOut",
   '["capped","items","next_cursor"]': "TableListPageOut",
-  '["detail","type"]': "ErrorBody",
+  '["code","detail"]': "ErrorBody",
   '["distance","id","kind","name"]': "GraphNodeOut",
   '["edges","error","nodes","permissions"]': "GraphOut",
   '["environment","health","kind","last_write_at","name","namespace","owner","state","uuid"]':
@@ -385,7 +385,7 @@ test("the answers carry the override in every text but each type's codes, ids an
     capped: false,
   });
   // A name that is a code in one type is text in another: PermissionOut's reason is text, a
-  // lineage node's kind a code. An error's type, ids and the ends of an edge stay as they are.
+  // lineage node's kind a code. An error's code, ids and the ends of an edge stay as they are.
   expect(
     poison({
       permissions: [{ action: "drop", allowed: false, via: [], reason: "Not the owner." }],

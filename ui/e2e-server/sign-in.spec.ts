@@ -281,7 +281,7 @@ test("the session cookie alone signs nobody in; a new tab of the origin stays si
   ] as const) {
     const alone = await request.fetch(path, { method, headers: { Cookie: jar, Origin: ORIGIN } });
     expect(alone.status(), `${method} ${path}`).toBe(401);
-    expect(((await alone.json()) as { type?: string }).type).toBe("CsrfRefused");
+    expect(((await alone.json()) as { code?: string }).code).toBe("csrf_refused");
   }
   const withToken = await request.get("/api/v1/sign-in/session", {
     headers: { Cookie: jar, Origin: ORIGIN, "X-Lakana-CSRF": token ?? "" },
