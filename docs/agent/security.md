@@ -3010,9 +3010,14 @@ artifact store (M5c2b)" holds for a model's files: a model is an artifact whose 
    snapshot the attempt's read saw (`columns_at_snapshot`, the snapshot's schema; for a read that
    saw no snapshot or a view, the table as described now), without its key, time or a history
    table's added columns (`whole_table_columns`, the function the worker builds the model task's
-   read with). A mismatch is `MODEL_FEATURE_COLUMNS` (422); a snapshot not found, a table no read
+   read with). A table taken whole whose only difference is columns the record does not name got
+   them after the worker prepared the task: `MODEL_FEATURE_COLUMNS_ADDED` (409), and another
+   attempt names them. Any other mismatch is `MODEL_FEATURE_COLUMNS` (422); a snapshot not found,
+   a table no read
    saw or the task may no longer read is `MODEL_FEATURE_COLUMNS_UNKNOWN` (409); an `OSError`
-   reading metadata is `StorageUnavailableError` (503). The harness retries the last two. Pins:
+   reading metadata is `StorageUnavailableError` (503). The harness retries the 409s and the 503.
+   Nothing is stored in any of them. Pins:
+   `test_a_column_added_before_the_read_is_refused_for_another_attempt`,
    `test_a_feature_tables_columns_other_than_the_manifests_are_refused`,
    `test_a_whole_feature_table_is_judged_by_the_snapshot_its_read_saw`,
    `test_a_feature_table_whose_read_snapshot_is_gone_is_refused_for_another_attempt`,
@@ -3090,7 +3095,12 @@ the guard apply as to any write. What makes the two tables special, and who may 
   says the model's file defines them (`defined_by`, `refuse_owned_drop`, `refuse_declared_name`),
   and `DeployService._tracking_issues` refuses an asset, another repository's asset or an
   existing object of either name (`TRACKING_CLASH`, `TRACKING_EXISTS`, or `TRACKING_TAKEN` to a
-  deployer who may not read it: the check reads the rows and the metadata whoever deploys). A
+  deployer who may not read it: the check reads the rows, and where they do not settle it the
+  metadata, whoever deploys). The rows settle it for a model that has stored a version
+  (`records_table`), so such a deploy reads nothing from storage. Otherwise a storage that does not
+  answer or refuses the credentials fails the deploy in words (`TABLE_STORAGE_UNREACHABLE`,
+  `TABLE_STORAGE_REFUSED`), as do metadata that is missing or broken (`TRACKING_UNREADABLE`, which
+  tells a deployer without `READ_TABLE` no more than `TRACKING_TAKEN`). A
   table is the model's own only when it carries the model's mark (`TRACKING_OF_PROPERTY`,
   `lakana.tracking-of` = the artifact id, set by `write_tracking` in the create's own commit;
   `create_table` refuses a `lakana.*` property and `commit_table` refuses setting or removing
@@ -3119,9 +3129,10 @@ the guard apply as to any write. What makes the two tables special, and who may 
   repeated commit appends only what is missing; the record's `params_snapshot_id` and
   `metrics_snapshot_id` (migration 0099; `0` for nothing to add) say what is done, and
   `tracked` is both set. Each append is pinned (`SnapshotPin`, read by
-  `CatalogService._current_pin` *before* the edge is looked for), so a concurrent write of the
+  `CatalogService._tracking_state` *before* the edge is looked for), so a concurrent write of the
   same rows that commits in between makes it fail and the retry finds the edge: two commits of
-  one version at once append once. The internal `CatalogService._tracking_state` reads the pin
+  one version at once append once. The ownership, the edge and the pin are of one table id; a
+  table dropped and created again between two lookups makes the try start over. The internal `CatalogService._tracking_state` reads the pin
   and the properties without authorization and returns them only to server code. The `TABLE_WRITE` of the append carries
   `reason: model_tracking` and the attempt's `task_run_id`.
 - **Rows from before 0099** (only in a database built from unreleased sources) get
@@ -3148,11 +3159,15 @@ Pins: `test_ml_tracking.py` (`test_a_commit_appends_params_and_metrics_rows`,
 `test_a_model_deploys_again_after_a_version_with_nothing_to_add`,
 `test_two_writes_of_one_version_at_once_append_once`,
 `test_a_version_stored_before_the_tables_is_neither_tracked_nor_pending`,
-`test_an_unexpected_error_after_the_version_leaves_it_untracked`,
+`test_a_failed_write_after_the_version_leaves_it_untracked`,
 `test_renames_and_commits_cannot_reach_a_tracking_table`, `test_a_rename_onto_a_tracking_name_is_refused`,
 `test_a_table_someone_else_made_under_the_name_never_becomes_the_models`,
 `test_the_tracking_write_refuses_a_foreign_table_in_words`,
 `test_a_marked_table_is_the_models_even_when_no_version_records_it`,
+`test_an_unmarked_table_a_version_records_is_the_models`,
+`test_a_model_with_a_version_deploys_while_storage_is_down`,
+`test_a_deploy_that_must_read_a_tracking_table_says_why_it_cannot`,
+`test_a_table_created_again_between_two_lookups_gets_the_rows`,
 `test_no_route_creates_a_table_with_the_models_mark`.
 
 **Loading a model in a consumer (D3, `lakana._model_formats.load_model`, `lakana.runner`).** A

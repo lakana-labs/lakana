@@ -12,6 +12,7 @@ import dataclasses
 import difflib
 import functools
 import hashlib
+import logging
 import re
 import time
 import uuid
@@ -93,7 +94,13 @@ from lakana_core.ci_oidc.scope import (
 )
 from lakana_core.connections.service import missing_connections
 from lakana_core.db import db_now
-from lakana_core.errors import ConflictError, GraphBusyError, NotFoundError, ValidationError
+from lakana_core.errors import (
+    ConflictError,
+    GraphBusyError,
+    LakanaError,
+    NotFoundError,
+    ValidationError,
+)
 from lakana_core.identifiers import (
     RESERVED_SUFFIX,
     NamespacePath,
@@ -123,7 +130,14 @@ from lakana_core.ml.pointers import (
     standing_pointers,
     version_issues,
 )
-from lakana_core.ml.tracking import TRACKING_CLASH, TRACKING_EXISTS, TRACKING_TAKEN, owns_table
+from lakana_core.ml.tracking import (
+    TRACKING_CLASH,
+    TRACKING_EXISTS,
+    TRACKING_TAKEN,
+    TRACKING_UNREADABLE,
+    owns_table,
+    records_table,
+)
 from lakana_core.models import (
     ArtifactVersion,
     AuditEventType,
@@ -272,8 +286,11 @@ from lakana_core.runs.waiting import (
     query_wait_reason,
     with_work,
 )
+from lakana_core.secrets.keys import KeyProvider
 from lakana_core.secrets.uses import SecretUse, bind_command, describe_use
 from lakana_core.storage.resolver import StorageResolver
+
+logger = logging.getLogger(__name__)
 
 CONFLICT_MESSAGE = "Another deploy or rollback moved this environment's deployment first; retry."
 
@@ -1494,6 +1511,9 @@ class DeployService:
         count as alive when a queued deploy says why it waits.
     graph_clock
         Seconds, monotonic, for the budget of the impact check; a test passes its own.
+    key_provider
+        Decrypts the secret an environment's storage names, for the reads of a model's tables of
+        params and metrics. Needed only to validate a project (the worker gives it).
     """
 
     def __init__(
@@ -1503,9 +1523,11 @@ class DeployService:
         lease_seconds: int = 60,
         *,
         graph_clock: Callable[[], float] = time.monotonic,
+        key_provider: KeyProvider | None = None,
     ) -> None:
         self._session = session
         self._authz = authz
+        self._key_provider = key_provider
         self._lease_seconds = lease_seconds
         self._graph_clock = graph_clock
 
@@ -5575,10 +5597,11 @@ class DeployService:
         list of ProjectIssue
             On an asset of the project whose name is a model's tracking table
             (`TRACKING_CLASH`); on a model whose tracking table another repository produces, or
-            that exists in the environment as anything but the table this model's versions
-            wrote (`TRACKING_EXISTS`: a view, an external table, an artifact, or a table
-            without a lineage edge from the model). An object `p` may not read makes no issue,
-            as for an asset's own name.
+            that exists in the environment as anything but the model's own table
+            (`TRACKING_EXISTS`: a view, an external table, an artifact, or a table that neither
+            carries the model's mark nor is recorded by one of its versions, `_tracking_fits`).
+            For an object `p` may not read the issue says only that the name is taken
+            (`TRACKING_TAKEN`).
         """
         issues: list[ProjectIssue] = []
         by_name = {asset.table: asset for asset in assets}
@@ -5632,8 +5655,9 @@ class DeployService:
     def _tracking_fits(self, environment: str, model: str, name: str) -> bool:
         """Say whether a model may take a name for its params or metrics in an environment.
 
-        Read from the rows and the table's metadata, whoever deploys: a table the deployer may
-        not read counts as much as one it may.
+        Read from the rows, whoever deploys: a table the deployer may not read counts as much as
+        one it may. The table's metadata is read from storage only when no version of the model
+        records the table, so a model that has stored a version deploys while storage is down.
 
         Parameters
         ----------
@@ -5651,6 +5675,14 @@ class DeployService:
             (`lakana_core.ml.tracking.owns_table`: the model's mark, or a version of the model
             that records it). A view, an external table, an artifact, and any other table,
             also one some other write made from the model, are not.
+
+        Raises
+        ------
+        ValidationError
+            `TRACKING_UNREADABLE`, when the table's metadata is missing or broken.
+        LakanaError
+            In words, when the storage did not answer (`StorageUnavailableError`: deploy again
+            later) or refused its credentials (`StorageRefusedError`).
         """
         table_ref = TableRef.from_dotted(environment, name)
         model_ref = TableRef.from_dotted(environment, model)
@@ -5662,17 +5694,31 @@ class DeployService:
         model_id = resolve_table_id(
             self._session, environment, model_ref.namespace.joined(), model_ref.name
         )
-        catalog = CatalogService(self._session, StorageResolver(self._session), self._authz)
+        if model_id is None:
+            return False
+        if records_table(self._session, model_id, table_id):
+            return True
+        catalog = CatalogService(
+            self._session, StorageResolver(self._session, self._key_provider), self._authz
+        )
         try:
             state = catalog._tracking_state(table_ref)
         except NotFoundError:
             # A row without metadata (a create that never finished) is nobody's tracking table.
             return False
-        return (
-            model_id is not None
-            and state is not None
-            and owns_table(self._session, model_id, table_id, state[1])
-        )
+        except LakanaError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "The metadata of %s in %s could not be read while a deploy was validated (%s).",
+                shown(name),
+                shown(environment),
+                type(exc).__name__,
+            )
+            raise ValidationError(
+                TRACKING_UNREADABLE.format(name=name, environment=environment, model=model)
+            ) from exc
+        return state is not None and owns_table(self._session, model_id, table_id, state[1])
 
     def _new_name_issues(
         self, env: Environment, assets: Sequence[ParsedAsset], elsewhere: Collection[str]
@@ -5802,7 +5848,9 @@ class DeployService:
         ref = TableRef.from_dotted(env.name, table)
         if definition_for(deployed_definitions(self._session, env.id), ref) is not None:
             return False
-        catalog = CatalogService(self._session, StorageResolver(self._session), self._authz)
+        catalog = CatalogService(
+            self._session, StorageResolver(self._session, self._key_provider), self._authz
+        )
         return catalog._dropped_tracking_table(env, ref)
 
     def validate_glossary(

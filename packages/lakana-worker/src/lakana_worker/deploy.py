@@ -784,7 +784,7 @@ def run_deploy(
     if run is None or run.status is not DeployStatus.QUEUED:
         logger.warning("Deploy run %s is gone or not queued; skipping.", run_id)
         return
-    service = DeployService(session, authz)
+    service = DeployService(session, authz, key_provider=key_provider)
     environment = session.get(Environment, run.environment_id)
     repository = session.get(Repository, run.repository_id)
     if environment is None or repository is None:

@@ -510,6 +510,7 @@ from lakana_core.storage.resolver import (
 from lakana_core.storage.unavailable import (
     ORPHANED_STORAGE_REFUSED,
     ORPHANED_STORAGE_UNREACHABLE,
+    TABLE_STORAGE_REFUSED,
     TABLE_STORAGE_UNREACHABLE,
     is_storage_unavailable,
     storage_failure,
@@ -4175,7 +4176,7 @@ class CatalogService:
         if not isinstance(location, str):
             return False
         file_io = self._storage.for_environment(ref.environment).file_io
-        return TRACKING_OF_PROPERTY in read_metadata(file_io, location).properties
+        return TRACKING_OF_PROPERTY in self._stored_metadata(ref, file_io, location).properties
 
     def _lookup_table(self, ns: Namespace, name: str) -> Table | None:
         """Look up a table row within a namespace, without authorizing.
@@ -6647,8 +6648,40 @@ class CatalogService:
             raise NotFoundError(f"Table {ref.name!r} has no metadata yet.")
         if resolved is None:
             resolved = self._storage.for_environment(ref.environment)
+        metadata = self._stored_metadata(ref, resolved.file_io, row.metadata_location)
+        return LoadedTable(
+            ref=ref,
+            uuid=row.id,
+            metadata_location=row.metadata_location,
+            metadata=metadata,
+            text_language=row.text_language,
+        )
+
+    @staticmethod
+    def _stored_metadata(ref: TableRef, file_io: FileIO, location: str) -> TableMetadata:
+        """Read a table's metadata file, and say in words when the storage did not answer.
+
+        Parameters
+        ----------
+        ref
+            The table, for the message and the log line.
+        file_io
+            Reads the environment's storage.
+        location
+            The metadata file.
+
+        Returns
+        -------
+        TableMetadata
+            The metadata.
+
+        Raises
+        ------
+        StorageUnavailableError
+            If the storage did not answer (`TABLE_STORAGE_UNREACHABLE`).
+        """
         try:
-            metadata = read_metadata(resolved.file_io, row.metadata_location)
+            return read_metadata(file_io, location)
         except Exception as exc:
             if not is_storage_unavailable(exc):
                 raise
@@ -6662,13 +6695,6 @@ class CatalogService:
             raise StorageUnavailableError(
                 TABLE_STORAGE_UNREACHABLE.format(environment=shown(ref.environment))
             ) from None
-        return LoadedTable(
-            ref=ref,
-            uuid=row.id,
-            metadata_location=row.metadata_location,
-            metadata=metadata,
-            text_language=row.text_language,
-        )
 
     def commit_table(
         self,
@@ -10171,12 +10197,30 @@ class CatalogService:
         Raises
         ------
         NotFoundError
-            If no table has the name.
+            If no table has the name, or its create never finished.
+        StorageUnavailableError
+            If the environment's storage did not answer (`_to_loaded_table`).
+        StorageRefusedError
+            If it refused the environment's credentials (`TABLE_STORAGE_REFUSED`).
         """
         _, row = self._find_table(ref)
         if row.table_type is not TableType.ICEBERG:
             return None
-        metadata = self._to_loaded_table(ref, row).metadata
+        try:
+            metadata = self._to_loaded_table(ref, row).metadata
+        except Exception as exc:
+            if storage_failure(exc) != "refused":
+                raise
+            logger.warning(
+                "The storage of environment %s refused access while table %s was read (%s).",
+                shown(ref.environment),
+                shown(ref.name),
+                type(exc).__name__,
+                extra=log_event(LogEvent.STORAGE_REFUSED),
+            )
+            raise StorageRefusedError(
+                TABLE_STORAGE_REFUSED.format(environment=shown(ref.environment))
+            ) from None
         return SnapshotPin(row.id, metadata.current_snapshot_id), dict(metadata.properties)
 
     def read_watermark(

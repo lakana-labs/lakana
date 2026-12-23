@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import logging
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -48,6 +49,7 @@ from lakana_core.errors import (
     ConflictError,
     NameReservedError,
     PermissionDenied,
+    StorageRefusedError,
     StorageUnavailableError,
     ValidationError,
 )
@@ -64,6 +66,7 @@ from lakana_core.ml.tracking import (
     TRACKING_OF_PROPERTY,
     TRACKING_REFUSED,
     TRACKING_TAKEN,
+    TRACKING_UNREADABLE,
     tracking_names,
 )
 from lakana_core.models import (
@@ -90,6 +93,7 @@ from lakana_core.runs.lockdown import (
     WriteOperation,
 )
 from lakana_core.storage.resolver import StorageResolver
+from lakana_core.storage.unavailable import TABLE_STORAGE_REFUSED, TABLE_STORAGE_UNREACHABLE
 
 _GOLD = NamespacePath.from_parts(["gold"])
 _MODEL = TableRef("dev", _GOLD, "churn")
@@ -1037,17 +1041,31 @@ def test_a_version_stored_before_the_tables_is_neither_tracked_nor_pending(
     assert models.list_versions(principal, _MODEL).items[0].tracked is None
 
 
-def test_an_unexpected_error_after_the_version_leaves_it_untracked(
+@pytest.mark.parametrize(
+    ("error", "level"),
+    [
+        (RuntimeError("something Lakana does not expect"), logging.ERROR),
+        (StorageUnavailableError("the store is down"), logging.WARNING),
+    ],
+    ids=["unexpected", "expected"],
+)
+def test_a_failed_write_after_the_version_leaves_it_untracked(
     session: Session,
     tmp_path: Path,
     principal: PrincipalRef,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    level: int,
 ) -> None:
-    """Not a 500: the version is stored, answers untracked, and the error is logged in full."""
+    """Not a 500: the version is stored and answers untracked.
+
+    An error Lakana does not expect is an ERROR with its traceback, so an operator's alert sees
+    it; one that another commit may not meet is a WARNING.
+    """
 
     def broken(*args: object, **kwargs: object) -> object:
-        raise RuntimeError("something Lakana does not expect")
+        raise error
 
     artifacts, models = _services(session, tmp_path)
     monkeypatch.setattr(CatalogService, "write_batches", broken)
@@ -1055,7 +1073,8 @@ def test_an_unexpected_error_after_the_version_leaves_it_untracked(
     assert record.params_snapshot_id is None
     assert models.get_version(principal, _MODEL, 1).tracked is False
     (logged,) = [r for r in caplog.records if "could not be written" in r.getMessage()]
-    assert logged.exc_info is not None
+    assert logged.levelno == level
+    assert bool(logged.exc_info) is (level == logging.ERROR)
 
 
 def test_renames_and_commits_cannot_reach_a_tracking_table(
@@ -1233,6 +1252,123 @@ def test_a_marked_table_is_the_models_even_when_no_version_records_it(
     assert _validate(session, principal) == []
     second = _commit(artifacts, models, _trainer(session, principal))
     assert second.params_table_id is not None
+
+
+def test_an_unmarked_table_a_version_records_is_the_models(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record alone makes a table the model's: the next version is appended to it."""
+    import lakana_core.ml.tracking as tracking
+
+    artifacts, models = _services(session, tmp_path)
+    with monkeypatch.context() as unmarked:
+        unmarked.setattr(tracking, "TRACKING_OF_PROPERTY", "note")
+        _commit(artifacts, models, _trainer(session, principal))
+    catalog = _catalog(session)
+    state = catalog._tracking_state(_METRICS)
+    assert state is not None and TRACKING_OF_PROPERTY not in state[1]
+    second = _commit(artifacts, models, _trainer(session, principal))
+    assert second.metrics_snapshot_id
+    versions = {row["version"] for row in _scan(catalog, principal, _METRICS).to_pylist()}
+    assert versions == {1, 2}
+
+
+def _unreadable(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    """Make every read of a table's metadata file fail.
+
+    Parameters
+    ----------
+    monkeypatch
+        Pytest's monkeypatch.
+    error
+        What the read raises.
+    """
+
+    def failing(*args: object) -> None:
+        raise error
+
+    monkeypatch.setattr("lakana_core.catalog.service.read_metadata", failing)
+
+
+def test_a_model_with_a_version_deploys_while_storage_is_down(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record says whose the tables are, so the deploy reads nothing from storage."""
+    _deployed(session, tmp_path, principal)
+    _unreadable(monkeypatch, ConnectionRefusedError("10.0.0.7:8333"))
+    assert _validate(session, principal) == []
+
+
+@pytest.mark.parametrize(
+    ("error", "refusal", "message"),
+    [
+        (
+            ConnectionRefusedError("10.0.0.7:8333"),
+            StorageUnavailableError,
+            TABLE_STORAGE_UNREACHABLE.format(environment="dev"),
+        ),
+        (
+            PermissionError("s3://lake/dev"),
+            StorageRefusedError,
+            TABLE_STORAGE_REFUSED.format(environment="dev"),
+        ),
+        (
+            FileNotFoundError("s3://lake/dev"),
+            ValidationError,
+            TRACKING_UNREADABLE.format(
+                name="gold.churn__params", environment="dev", model="gold.churn"
+            ),
+        ),
+    ],
+    ids=["down", "refused", "missing"],
+)
+def test_a_deploy_that_must_read_a_tracking_table_says_why_it_cannot(
+    session: Session,
+    tmp_path: Path,
+    principal: PrincipalRef,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    refusal: type[Exception],
+    message: str,
+) -> None:
+    """No version records the table, so only its metadata can tell whose it is."""
+    _deployed(session, tmp_path, principal)
+    stored = session.scalars(select(MlModelVersion)).one()
+    stored.params_table_id = None
+    session.commit()
+    _unreadable(monkeypatch, error)
+    with pytest.raises(refusal) as caught:
+        _validate(session, principal)
+    assert str(caught.value) == message
+
+
+def test_a_table_created_again_between_two_lookups_gets_the_rows(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The write goes by one table: never by the edge of a dropped one and the pin of the next."""
+    import lakana_core.ml.tracking as tracking
+
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    first = _commit(artifacts, models, trainer, metrics={"auc": 0.5})
+    old, artifact_id = first.metrics_table_id, first.artifact_id
+    catalog = _catalog(session)
+    catalog.drop_table(principal, _METRICS)
+    new = _commit(artifacts, models, trainer, metrics={"auc": 0.6}).metrics_table_id
+    assert new != old
+    real, stale = tracking.resolve_table_id, [old]
+
+    def looked_up_before_the_drop(*args: Any) -> uuid.UUID | None:  # ruff: ignore[any-type]
+        return stale.pop() if stale else real(*args)
+
+    monkeypatch.setattr(tracking, "resolve_table_id", looked_up_before_the_drop)
+    version = tracking._Version("gold.churn", artifact_id, 1, None, None, datetime.now(UTC))
+    _, written = tracking._write_table(
+        session, catalog, trainer.actor, _METRICS, METRICS_SCHEMA, version, [("auc", 0.5, None)]
+    )
+    assert written == new
+    versions = {row["version"] for row in _scan(catalog, principal, _METRICS).to_pylist()}
+    assert versions == {1, 2}
 
 
 def test_no_route_creates_a_table_with_the_models_mark(

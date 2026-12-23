@@ -1856,6 +1856,41 @@ def _model_version(session: Session, principal: PrincipalRef, version: int) -> N
     session.commit()
 
 
+def test_a_model_deploys_where_the_storage_credentials_are_a_secret(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """The deploy reads the table under `gold.churn__params` with the environment's secret."""
+    files = {
+        "assets/gold/churn.py": _TRAINS_PY,
+        "pyproject.toml": _PYPROJECT,
+        "uv.lock": _lock_text(),
+    }
+    commit(world.repo_path, files)
+    _model_version(session, principal, 1)
+    catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+    gold = NamespacePath.from_parts(["gold"])
+    schema = Schema(NestedField(1, "id", LongType(), required=True))
+    catalog.create_table(principal, TableRef("dev", gold, "old_params"), schema=schema)
+    session.scalars(select(Table).where(Table.name == "old_params")).one().name = "churn__params"
+    SecretService(session, AllowAllAuthorization(), _KEY).create(
+        principal,
+        environment="dev",
+        name="lake-keys",
+        values={"s3.access-key-id": "k"},
+        use=SecretUse.environment(),
+    )
+    session.scalars(select(Environment)).one().storage_secret_ref = "lake-keys"
+    session.commit()
+    run = _submit_and_run(
+        session, principal, world, DeployKind.DRY_RUN, settings=_python_settings(world)
+    )
+    assert run.error_message == (
+        "assets/gold/churn.py:6: `gold.churn__params` already exists in dev as a table, and "
+        "Lakana writes the params of the model `gold.churn` there; drop it first, or rename the "
+        "model."
+    )
+
+
 def test_a_deploy_checks_and_records_the_pointers_of_its_lakana_yaml(
     session: Session, principal: PrincipalRef, world: World
 ) -> None:

@@ -12,6 +12,15 @@ TABLE_STORAGE_UNREACHABLE = (
 """What a table read says when the environment's storage did not answer. `{environment}` is the
 name as `lakana_core.identifiers.shown` makes it safe; no path, host or storage text is in it."""
 
+TABLE_STORAGE_REFUSED = (
+    "The storage of environment '{environment}' refused access, so no table was read. Ask the "
+    "operator to check the environment's storage credentials (its storage options, or the secret "
+    "they name), then try again."
+)
+"""What a read of a model's table of params or metrics says when the storage refused the
+environment's credentials. `{environment}` is the shown name; no path, host or storage text is in
+it."""
+
 ORPHANED_STORAGE_REFUSED = (
     "The storage of environment '{environment}' refused access, so no directory was listed or "
     "deleted. Ask the operator to check the environment's storage credentials (its storage "

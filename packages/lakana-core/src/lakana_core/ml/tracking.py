@@ -81,9 +81,11 @@ __all__ = [
     "TRACKING_REFUSED",
     "TRACKING_REFUSED_CODE",
     "TRACKING_TAKEN",
+    "TRACKING_UNREADABLE",
     "check_tracking",
     "is_tracked",
     "owns_table",
+    "records_table",
     "tracked_state",
     "tracking_names",
     "write_tracking",
@@ -131,6 +133,13 @@ TRACKING_TAKEN = (
 """`TRACKING_EXISTS` for a deployer who may not read the object: it says only that the name is
 taken."""
 
+TRACKING_UNREADABLE = (
+    "`{name}` exists in {environment}, but its metadata cannot be read, so Lakana cannot tell "
+    "whether it is a table of the model `{model}`. Ask the operator to check the files of "
+    "{environment}'s storage, then deploy again."
+)
+"""The deploy's refusal when a table under a tracking name has metadata that is missing or broken.
+It says no more to a deployer who may not read the table than `TRACKING_TAKEN` does."""
 
 TRACKING_NOT_OWN = (
     "{name} holds a table that the model {model} did not create; its params and metrics are "
@@ -377,7 +386,9 @@ def _write_once(
 
     The append is pinned to the snapshot the table had *before* its lineage was searched for
     the version's edge: a writer of the same rows that commits in between makes the append
-    fail (`ConflictError`), and the next try finds its edge instead of writing them twice.
+    fail (`ConflictError`), and the next try finds its edge instead of writing them twice. The
+    ownership, the edge and the pin are all of the one table found first: when the name holds
+    another table by the time its state is read, the try fails and the next one starts over.
 
     Parameters
     ----------
@@ -407,11 +418,15 @@ def _write_once(
     ValidationError
         `TRACKING_NOT_OWN` when a table holds the name that is not the model's (`owns_table`):
         nothing is recorded or written.
+    ConflictError
+        When the table was dropped and created again meanwhile, or another writer committed.
     """
     table_id = resolve_table_id(session, ref.environment, ref.namespace.joined(), ref.name)
     pin = None
     if table_id is not None:
         state = catalog._tracking_state(ref)
+        if state is not None and state[0].table_id != table_id:
+            raise ConflictError(f"{shown(ref.dotted())} was dropped and created again; retry.")
         if state is None or not owns_table(session, version.artifact_id, table_id, state[1]):
             raise ValidationError(
                 TRACKING_NOT_OWN.format(name=shown(ref.dotted()), model=shown(version.model)),
@@ -466,6 +481,28 @@ def owns_table(
     """
     if properties.get(TRACKING_OF_PROPERTY) == str(artifact_id):
         return True
+    return records_table(session, artifact_id, table_id)
+
+
+def records_table(session: Session, artifact_id: uuid.UUID, table_id: uuid.UUID) -> bool:
+    """Say whether a version of a model records a table as one it was written to.
+
+    Read from the database alone, so it answers while the storage is down.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    artifact_id
+        The model's artifact.
+    table_id
+        The table.
+
+    Returns
+    -------
+    bool
+        `True` when a version has it as its `params_table_id` or `metrics_table_id`.
+    """
     recorded = session.scalars(
         select(MlModelVersion.id)
         .where(
