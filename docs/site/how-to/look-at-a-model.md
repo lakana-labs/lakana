@@ -22,7 +22,7 @@ chosen one yet, it asks you to choose. Each row shows:
 - the model's name, as `namespace.name`;
 - the version each of **Champion** and **Challenger** names, or **None**;
 - **Drift**: **Needs a look** when the newest scoring run of a version a pointer names found
-  columns that moved, **Steady** when it found none, and **Not scored** before any scoring run
+  columns that moved, **Steady** when it found none, and **No results yet** when no scoring run has
   judged one;
 - how many versions the model has had, the newest version's format and when it was last trained.
 

@@ -1496,7 +1496,7 @@ lakana deploy --env dev
  1 file changed, 2 insertions(+)
 Queued deploy 481f3a65-04a5-4c59-bed8-606ab98a5ac8
 Deployed readings in dev at a354b409f8bde8e3dd0d87fa19d2212f2c4586cc
-No changes.
+No table or job changes.
 Checks:
   bronze.sensor_log: battery_in_range (keep)
   bronze.sensors: every_sensor_has_a_station (warn)

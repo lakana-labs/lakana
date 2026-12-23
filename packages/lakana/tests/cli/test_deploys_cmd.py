@@ -398,13 +398,13 @@ def test_no_wait_json_prints_the_accepted_run(tmp_path: Path) -> None:
 
 
 def test_no_changes_is_said(tmp_path: Path) -> None:
-    """A deploy with an empty diff prints `No changes.`."""
+    """A deploy with an empty diff prints `No table or job changes.`."""
     api = _api(diff={"added": [], "removed": []})
     result = invoke(make_state(tmp_path, api), "deploy", "analytics", "--env", "dev")
-    assert "No changes." in result.stdout
+    assert "No table or job changes." in result.stdout
     api = _api(diff=None)
     assert (
-        "No changes."
+        "No table or job changes."
         in invoke(make_state(tmp_path, api), "deploy", "analytics", "--env", "dev").stdout
     )
 
@@ -1613,12 +1613,12 @@ def test_project_version_show_notes_hidden_edges(tmp_path: Path) -> None:
 def test_no_visible_changes_with_hidden_adopted_does_not_claim_no_changes(
     tmp_path: Path,
 ) -> None:
-    """`No changes.` followed by a hidden-adopted note would contradict itself."""
+    """`No table or job changes.` followed by a hidden-adopted note would contradict itself."""
     api = _api(diff={"added": [], "adopted": []}, hidden_adopted=3)
     out = _plain(
         invoke(make_state(tmp_path, api), "deploy", "analytics", "--env", "dev", env=_CI).stdout
     )
-    assert "No changes." not in out
+    assert "No table or job changes." not in out
     assert "No visible changes; 3 adopted table(s) hidden" in out
 
 
@@ -1848,7 +1848,7 @@ def test_a_deploy_that_changes_only_jobs_does_not_say_no_changes(tmp_path: Path)
     out = _plain(
         invoke(make_state(tmp_path, api), "deploy", "analytics", "--env", "dev", env=_CI).stdout
     )
-    assert "No changes." not in out
+    assert "No table or job changes." not in out
     assert "Jobs: added nightly" in out
 
 
@@ -2053,7 +2053,7 @@ def test_a_deploy_prints_each_hint_after_the_diff_and_never_as_a_changed_table(
         "dev",
         env=_CI,
     )
-    assert "No changes." in _plain(alone.stdout)
+    assert "No table or job changes." in _plain(alone.stdout)
     assert f"hint: {_HINT}" in _plain(alone.stderr)
 
 

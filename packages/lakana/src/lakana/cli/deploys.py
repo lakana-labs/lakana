@@ -169,7 +169,7 @@ def _report(state: CliState, deploy: Deploy, verb: str) -> None:
             "(you can't read them)."
         )
     elif not jobs:
-        typer.echo("No changes.")
+        typer.echo("No table or job changes.")
     if jobs:
         typer.echo("Jobs:")
         for line in jobs:

@@ -222,7 +222,7 @@ lakana model version show gold.sales_forecaster --env dev
 │ params        │ season_length=12                         │
 │ metrics       │                                          │
 │ restricted    │                                          │
-│ drift         │ not scored yet                           │
+│ drift         │ no drift results yet                     │
 │ commit_sha    │ fca98df46938ff6a12122aef582ce37c9fbe45ac │
 │ run_id        │ 497e1084-ead1-4564-832f-f9e19d41650f     │
 │ deleted_at    │                                          │
@@ -230,10 +230,10 @@ lakana model version show gold.sales_forecaster --env dev
 ```
 
 `skops-arrow` is Lakana's format for forecasting models, and `runs_code` is `False` because loading
-it runs no code from the file, as long as you can trust the types you listed. `features` and `training_sets` are empty: this model learns from the
-past values alone, not from feature columns. `drift` stays at `not scored yet` although the model has
-made a forecast: Lakana watches the drift of feature and prediction columns, and this example has
-neither.
+it runs no code from the file, as long as you can trust the types you listed. `features` and
+`training_sets` are empty: this model learns from the past values alone, not from feature columns.
+`drift` stays at `no drift results yet` after a forecast: Lakana watches the drift of feature and
+prediction columns, and this example has neither.
 
 !!! warning "Whoever may read the model can read its past values"
     A forecasting model keeps the numbers it was trained on, here every shop's sales for four

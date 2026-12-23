@@ -45,7 +45,7 @@
       "ok": "Steady",
       "no_history": "Not judged yet: too little history",
       "no_metrics": "Not judged: no figures recorded",
-      "none": "Not scored"
+      "none": "No results yet"
     },
     "share": "{{share, number(maximumFractionDigits: 2)}} %",
     "status": {

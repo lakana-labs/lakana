@@ -284,7 +284,8 @@ def summary_line(summary: ModelDriftSummary | None) -> str:
     Parameters
     ----------
     summary
-        The summary, or `None` before the version was scored.
+        The summary, or `None` while the version has no drift results: it was not scored, or
+        scored without a column that drift watches.
 
     Returns
     -------
@@ -292,7 +293,7 @@ def summary_line(summary: ModelDriftSummary | None) -> str:
         One line.
     """
     if summary is None:
-        return "not scored yet"
+        return "no drift results yet"
     fired = "" if not summary.fired else f", {summary.fired} column(s) fired"
     run = "" if summary.run_id is None else f" in run {summary.run_id}"
     return _output.inline(f"{summary.state}{fired}{run}, {utc_minute(summary.checked_at)}", 1000)

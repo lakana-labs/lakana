@@ -707,7 +707,7 @@ lakana model version show gold.churn_model --env dev
 │ metrics       │ accuracy=0.6575, auc=0.676279, brier=0.229082, f1=0.519298, log_loss=0.653618, positive_rate=0.405,  │
 │               │ precision=0.45679, recall=0.601626                                                                   │
 │ restricted    │                                                                                                      │
-│ drift         │ not scored yet                                                                                       │
+│ drift         │ no drift results yet                                                                                 │
 │ commit_sha    │ ef91e532df9e7e06d4d9f80ea7355c9e8a983ab6                                                             │
 │ run_id        │ b92f5899-6c16-4634-91a3-0da692d50edb                                                                 │
 │ deleted_at    │                                                                                                      │
@@ -774,7 +774,7 @@ lakana deploy --env dev
  1 file changed, 4 insertions(+)
 Queued deploy bba41152-27e3-40ee-9079-f881d884caad
 Deployed churn in dev at c5870ac7eb19db4807eda269edd90dbd1830f976
-No changes.
+No table or job changes.
 Checks:
   gold.churn_spine: key_not_null (generated), key_unique (generated)
   gold.customer_activity: key_not_null (generated), key_unique (generated)

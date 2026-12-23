@@ -1207,7 +1207,8 @@ the column and segment, the measure's value (`PSI 3.69` or `null rate 12.0 %`, o
 result with `observed` and `band` (the new and the usual values), `measure`, `alert`, the scoring
 asset's `table`, the `scoring_set`, the `snapshots` it read, `run_id` and `observed_at`. `lakana
 model version show` sums up the version's newest scoring run in a `drift` line: its worst state, how
-many columns fired, the run and when, or `not scored yet`.
+many columns fired, the run and when, or `no drift results yet` when it was not scored, or scored without a
+column that drift watches.
 
 **Drift in the models list.** `lakana model list` (`GET /environments/{env}/models`,
 `client.models.list`) shows, for each model, when it was last trained and how it drifts, so you
