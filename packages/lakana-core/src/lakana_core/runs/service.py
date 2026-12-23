@@ -520,7 +520,7 @@ class RunView:
     trigger
         ``schedule``, ``api`` or ``manual``; `None` for an ad-hoc run.
     scheduled_for
-        For a scheduled run, the time the schedule named.
+        The time the schedule named, for a scheduled run or one that resumes it.
     missed
         How many earlier scheduled times this run stands in for.
     notifications
@@ -1649,7 +1649,7 @@ class RunService:
         trigger
             What started it; `None` for an ad-hoc run.
         scheduled_for
-            For a scheduled run, the time the schedule named.
+            The time the schedule named, for a scheduled run or one that resumes it.
         missed
             How many earlier scheduled times the run stands in for.
         merged
@@ -1843,7 +1843,7 @@ class RunService:
         trigger
             What started it; `None` for an ad-hoc run.
         scheduled_for
-            For a scheduled run, the time the schedule named.
+            The time the schedule named, for a scheduled run or one that resumes it.
         missed
             How many earlier scheduled times the run stands in for.
         merged
@@ -2833,6 +2833,9 @@ class RunService:
     def resume(self, p: PrincipalRef, environment: str, run_id: uuid.UUID) -> RunView:
         """Start a new run of the same project version over what did not succeed.
 
+        The new run keeps the job and the scheduled time of the one it resumes, so an asset that
+        picks its data by `ctx.run.scheduled_for` finishes the same day's work.
+
         Parameters
         ----------
         p
@@ -2898,6 +2901,7 @@ class RunService:
             resumed_from=source.id,
             job=source.job,
             trigger=trigger_of(p) if source.job is not None else None,
+            scheduled_for=source.scheduled_for,
         )
 
     # -- logs and status -----------------------------------------------------

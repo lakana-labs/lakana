@@ -1110,6 +1110,28 @@ def test_resume_of_a_run_keeps_its_job_and_takes_the_trigger_of_the_resumer(
     assert (again.job, again.trigger) == (None, None)
 
 
+def test_a_resumed_run_keeps_the_scheduled_time_even_when_resumed_again(
+    session: Session, deployed: Repository, principal: PrincipalRef
+) -> None:
+    """The day's work is finished as that day's, however often it is resumed."""
+    from lakana_core.models import TaskRun, TaskStatus
+
+    runs = RunService(session, AllowAllAuthorization(), caps=RunCaps())
+    first = _service(session).start(principal, "dev", "analytics", "manual").run
+    assert first is not None
+    due = datetime(2026, 3, 2, 1, 0, tzinfo=UTC)
+    session.execute(update(Run).values(scheduled_for=due))
+    run_id = first.id
+    for _ in range(2):
+        session.execute(update(Run).values(status=RunStatus.FAILED))
+        session.execute(update(TaskRun).values(status=TaskStatus.FAILED))
+        session.commit()
+        resumed = runs.resume(principal, "dev", run_id)
+        assert resumed.id != run_id
+        assert resumed.scheduled_for == due
+        run_id = resumed.id
+
+
 def test_a_waiting_start_whose_selection_matches_nothing_any_more_is_dropped(
     session: Session, deployed: Repository, principal: PrincipalRef
 ) -> None:

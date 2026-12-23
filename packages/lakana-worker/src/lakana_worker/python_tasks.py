@@ -1501,6 +1501,8 @@ class _Prepared:
     outcome_sets
         Parameter → the read of each outcome set, evaluated at the run's time
         (`_outcome_set_reads`).
+    run
+        What the asset may know of its own run (`PythonTask.run`).
     """
 
     environment: str
@@ -1536,6 +1538,7 @@ class _Prepared:
     prediction_drift: object = None
     split: dict[str, SplitPlan] = field(default_factory=dict)
     outcome_sets: dict[str, OutcomeSetRead] = field(default_factory=dict)
+    run: dict[str, object] | None = None
 
     @property
     def connections(self) -> dict[str, dict[str, object]]:
@@ -2487,6 +2490,7 @@ class PythonRuntime:
                     predictions=prepared.predictions,
                     split=prepared.split,
                     outcome_sets=prepared.outcome_sets,
+                    run=prepared.run,
                 ),
                 sink,
                 stop,
@@ -3096,6 +3100,16 @@ class PythonRuntime:
             if declared is None or declared.model is None
             else entry.get("drift"),
             split=split,
+            # Never who started the run: that is a person, and an asset has no use for it.
+            run={
+                "id": str(run.id),
+                "commit": version.commit_sha,
+                "started_at": (run.started_at or run.created_at).isoformat(),
+                "scheduled_for": None
+                if run.scheduled_for is None
+                else run.scheduled_for.isoformat(),
+                "attempt": claimed.attempt,
+            },
         )
         return prepared, tarball
 

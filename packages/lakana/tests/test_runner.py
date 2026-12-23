@@ -3533,6 +3533,14 @@ def _document(world: _World, **overrides: object) -> dict[str, object]:
     return json.loads(world.description(**overrides))
 
 
+_RUN = {
+    "id": "5f0c2b1e-0000-4000-8000-000000000001",
+    "commit": "a" * 40,
+    "started_at": "2026-03-02T09:15:00+01:00",
+    "scheduled_for": "2026-03-02T08:00:00+00:00",
+    "attempt": 2,
+}
+
 _ARTIFACT_INPUT = {
     "inputs": {"model": "models.churn"},
     "input_kinds": {"model": "artifact"},
@@ -3553,6 +3561,12 @@ _ARTIFACT_INPUT = {
         ({"scoring_sets": {}}, "scoring_sets is for a version 7 document only"),
         ({"outcome_sets": {}}, "outcome_sets is for a version 7 document only"),
         ({"load_pickle": []}, "load_pickle is for a version 7 document only"),
+        ({"run": "x"}, "run is malformed"),
+        ({"run": {}}, "run is malformed"),
+        ({"run": {**_RUN, "attempt": True}}, "run is malformed"),
+        ({"run": {**_RUN, "started_at": "soon"}}, "run is malformed"),
+        ({"run": {**_RUN, "scheduled_for": "2026-03-02T08:00:00"}}, "run is malformed"),
+        ({"run": {**_RUN, "attempt": 0}}, "run is malformed"),
         ({"output": "models"}, "output must be 'table', 'artifact' or 'model'"),
         ({"output": None}, "output must be 'table', 'artifact' or 'model'"),
         ({"output": ["table"]}, "output must be 'table', 'artifact' or 'model'"),
@@ -4535,6 +4549,45 @@ def test_ctx_gives_the_default_on_a_first_run(world: _World) -> None:
     overrides = _v3(watermark={"column": "d", "value": None}, expected="none")
     assert world.run(**overrides) == 0
     assert _uploaded(world).to_pydict() == {"d": [datetime.date(2020, 1, 1)]}
+
+
+def test_ctx_run_tells_the_asset_of_its_own_run(world: _World) -> None:
+    """Every field reaches the function, the times in UTC."""
+    fields = ("id", "commit", "environment", "asset", "started_at", "scheduled_for", "attempt")
+    _write_asset(
+        world,
+        f"return pl.DataFrame({{'seen': [str(getattr(ctx.run, n)) for n in {fields!r}]}})",
+        signature="obs, ctx",
+    )
+    assert world.run(run=_RUN) == 0
+    assert _uploaded(world).to_pydict() == {
+        "seen": [
+            _RUN["id"],
+            "a" * 40,
+            _document(world)["environment"],
+            _document(world)["table"],
+            "2026-03-02 08:15:00+00:00",
+            "2026-03-02 08:00:00+00:00",
+            "2",
+        ]
+    }
+
+
+def test_ctx_run_says_none_for_a_run_no_schedule_started(world: _World) -> None:
+    _write_asset(
+        world,
+        "return pl.DataFrame({'manual': [ctx.run.scheduled_for is None]})",
+        signature="obs, ctx",
+    )
+    assert world.run(run={**_RUN, "scheduled_for": None}) == 0
+    assert _uploaded(world).to_pydict() == {"manual": [True]}
+
+
+def test_ctx_run_under_an_older_worker_says_what_to_upgrade(world: _World) -> None:
+    """Only an asset that reads `ctx.run` fails: `ctx` itself is still given."""
+    _write_asset(world, "return pl.DataFrame({'id': [ctx.run.id]})", signature="obs, ctx")
+    assert world.run() != 0
+    assert "the worker that runs this task is older than this lakana" in str(world.record())
 
 
 def _record_file(world: _World, files: list[dict[str, object]]) -> str:
@@ -6799,7 +6852,12 @@ def _model_version(**changes: object) -> ModelVersion:
 
 
 def _scoring_world(
-    world: _World, body: str, *, load_pickle: bool = True, batched: int | None = None
+    world: _World,
+    body: str,
+    *,
+    load_pickle: bool = True,
+    batched: int | None = None,
+    signature: str = "model, rows",
 ) -> dict[str, object]:
     """Write an asset that scores `rows` with `model`; script the model and the read.
 
@@ -6813,6 +6871,8 @@ def _scoring_world(
         Whether the project lets the task load `gold.m` when stored with pickle.
     batched
         The rows of one batch of `rows`, or `None` to read it whole.
+    signature
+        The function's parameters.
 
     Returns
     -------
@@ -6825,7 +6885,7 @@ def _scoring_world(
     _write_asset(
         world,
         body,
-        signature="model, rows",
+        signature=signature,
         inputs=f"inputs={{'model': 'gold.m', 'rows': {rows}}}",
     )
     path = world.root / "assets" / "gold" / "scores.py"
@@ -6942,6 +7002,14 @@ def test_a_scoring_set_reaches_the_function_with_the_feature_columns(world: _Wor
     assert call["data"].to_pydict() == {"customer_id": [1, 2], "score": [20.0, 40.0]}  # ty: ignore[missing-attribute]
 
 
+def test_a_scoring_function_reads_its_run(world: _World) -> None:
+    body = "return rows.select('customer_id', score=pl.lit(float(ctx.run.attempt)))"
+    overrides = _scoring_world(world, body, signature="model, rows, ctx")
+    assert world.run(run=_RUN, **overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    assert call["data"].to_pydict() == {"customer_id": [1, 2], "score": [2.0, 2.0]}  # ty: ignore[missing-attribute]
+
+
 def test_a_batched_scoring_set_arrives_in_parts(world: _World) -> None:
     body = (
         "seen = [frame.columns for frame in rows]\n"
@@ -7052,6 +7120,7 @@ def _shadow_world(
     batched: int | None = None,
     columns: dict[str, str] | None = None,
     challenger: int = 4,
+    signature: str = "model, rows",
 ) -> dict[str, object]:
     """Write an asset that scores with the champion (3) and shadows the challenger.
 
@@ -7069,13 +7138,15 @@ def _shadow_world(
         Lakana's columns; the defaults when `None`.
     challenger
         The challenger's version.
+    signature
+        The function's parameters.
 
     Returns
     -------
     dict
         The description overrides.
     """
-    overrides = _scoring_world(world, body, batched=batched)
+    overrides = _scoring_world(world, body, signature=signature, batched=batched)
     overrides["yields"] = yields
     world.client.artifacts.files[f"model.v{challenger}"] = pickle.dumps({"weights": [3]})
     world.client.artifacts.files["model.v3"] = pickle.dumps({"weights": [1, 2]})
@@ -7116,6 +7187,14 @@ _SCORE_BODY = (
     "return rows.select('customer_id', score=pl.lit(float(len(model.feature_names))), "
     "seen=pl.lit(model.pointer))"
 )
+
+
+def test_every_pointers_call_reads_the_same_run(world: _World) -> None:
+    body = "return rows.select('customer_id', score=pl.lit(float(ctx.run.attempt)))"
+    overrides = _shadow_world(world, body, signature="model, rows, ctx")
+    assert world.run(run=_RUN, **overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    assert cast("pa.Table", call["data"]).column("score").to_pylist() == [2.0] * 4
 
 
 def test_one_call_per_pointer_with_its_model(world: _World) -> None:

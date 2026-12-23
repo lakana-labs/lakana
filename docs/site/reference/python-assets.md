@@ -556,8 +556,10 @@ def order_totals(orders: pl.DataFrame) -> pl.DataFrame:
 
 ## The asset's context
 
-A function that has a parameter named `ctx` receives the context of its run there. Its one method
-today is `ctx.watermark(default=None)`: the largest value of the asset's `watermark` column that
+A function that has a parameter named `ctx` receives the context of its run there: its watermark
+and what it may know of [its own run](#the-run).
+
+`ctx.watermark(default=None)` is the largest value of the asset's `watermark` column that
 its table holds, as an `int`, a `decimal.Decimal`, a `datetime.date` or a `datetime.datetime`
 (naive for a `timestamp` column, in UTC for a `timestamptz` one). On a first run the table has
 no rows yet and `ctx.watermark()` returns `default`, so give the earliest value you want to load,
@@ -599,6 +601,56 @@ def orders(ctx) -> pl.DataFrame:
   ``watermark column `name` is a string; it must be one of int, long, decimal, date, timestamp, timestamptz``.
 - **Without a watermark.** `ctx.watermark()` returns `default` for an asset without `watermark`,
   such as a replace or a merge without one.
+
+### The run
+
+`ctx.run` says which run the function is part of. It is read-only.
+
+| Field | Type | What it is |
+|---|---|---|
+| `id` | `str` | The run's id, as `lakana runs list` shows it. |
+| `commit` | `str` | The commit of the deployed project version the run executes. |
+| `environment` | `str` | The environment's name, such as `dev`. |
+| `asset` | `str` | The asset's table, such as `gold.orders`. |
+| `started_at` | `datetime` | When the run started, in UTC. The same for every task of the run and for every attempt. |
+| `scheduled_for` | `datetime` or `None` | The time the job's schedule named, in UTC; `None` for a run that no schedule started. A resumed run keeps the one of the run it resumes. |
+| `attempt` | `int` | The number of this attempt of the task, from 1. |
+
+```python
+from datetime import timedelta
+from zoneinfo import ZoneInfo
+
+import polars as pl
+from lakana import asset
+
+
+@asset
+def daily_orders(ctx) -> pl.DataFrame:
+    due = ctx.run.scheduled_for or ctx.run.started_at
+    day = due.astimezone(ZoneInfo("Europe/Berlin")).date() - timedelta(days=1)
+    return pl.read_parquet(f"exports/orders-{day}.parquet")
+```
+
+- **Take the scheduled time, not the clock.** A scheduled run can start late, and a failed task is
+  tried again later. `scheduled_for` and `started_at` stay the same for every attempt, so the
+  function reads the same day each time.
+- **Convert before you take a date.** The times are in UTC; the example converts them to the time
+  zone of the job's schedule, so a run due at 00:30 in Berlin counts for the right day.
+- **Only a scheduled run has a scheduled time.** For a run started by hand, by the API or by a
+  deploy, the example falls back to its start.
+- **A resumed run keeps the scheduled time.** `lakana runs resume` starts a new run with its own id
+  and start, but `scheduled_for` stays that of the run it resumes, so the example reads the same
+  day's file. If the resumed run had no scheduled time, the example goes by the new start.
+- **Resume before the next run.** If a newer run has succeeded since, resuming the older one writes
+  the older day over the newer in a table that is replaced, and older times into one that is
+  appended to, which a reader with a watermark on that time skips. Start a fresh run instead.
+- **One run can stand in for several times.** After downtime, one run covers the times that were
+  missed, and `scheduled_for` names the newest. To load everything since the last write, use a
+  `watermark` instead.
+- **Who started the run is not there.** It is a person, and an asset has no use for it.
+- **An older worker does not send it.** Reading `ctx.run` then fails with
+  ``ctx.run is not available: the worker that runs this task is older than this lakana; upgrade the server and its workers``.
+  `ctx.watermark()` works as before.
 
 ## Polars 1 and Polars 2
 

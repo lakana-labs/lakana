@@ -149,6 +149,21 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### An asset can read its own run
+
+`ctx.run` gives a Python asset the id, commit, environment, start time, scheduled time and attempt
+number of its run ([The run](../reference/python-assets.md#the-run)). It needs a server and workers of
+this release and a project locked with the `lakana` of this release.
+
+A run started with `lakana runs resume` now keeps the scheduled time of the run it resumes. Before,
+its `scheduled_for` was empty in the API and in `lakana runs show`. An asset that
+scores with a model or reads outcomes now works as of that scheduled time, no longer as of the
+resumed run's own start: the time features are read at, the predictions' `scored_at` column and the
+cut-off for outcomes. Resume a failed run before the next one: if a newer run has succeeded since,
+resuming the older one writes the older day's data over the newer in a table that is replaced, and
+adds rows with an older `scored_at` to one that is appended to, which a reader that keeps a
+watermark on that column skips. Start a fresh run instead.
+
 ### A model whose run principal may not write its tables fails once
 
 A model asset whose run principal may not create or write the model's `<model>__params` and

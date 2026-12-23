@@ -11083,6 +11083,38 @@ def test_every_attempt_judges_at_the_runs_start_without_a_schedule(py: PyWorld) 
     assert "TIMESTAMPTZ '2026-03-02 08:15:00.000000+00'" in expected.sql
 
 
+def test_every_attempt_is_told_of_its_run(py: PyWorld) -> None:
+    """A retry gets the same run, times and commit; only the attempt's number moves.
+
+    Nothing in it names the person who started the run.
+    """
+    engine = py.engine(_retried)
+    claimed = py.claim_python(engine)
+    started, scheduled = (datetime(2026, 3, 2, 8, m, tzinfo=UTC) for m in (15, 0))
+    with py.world.session() as session:
+        run = session.get(Run, claimed.run_id)
+        assert run is not None
+        run.scheduled_for, run.started_at = scheduled, started
+        version = session.get(JobVersion, run.job_version_id)
+        assert version is not None
+        commit = version.commit_sha
+        session.commit()
+    run_claimed(engine, claimed)
+    with py.world.session() as session:
+        scheduler_tick(session, datetime.now(UTC) + timedelta(hours=1), lambda: 0.5)
+    run_claimed(engine, _claim(py.world))
+    told = {
+        "id": str(claimed.run_id),
+        "commit": commit,
+        "started_at": "2026-03-02T08:15:00+00:00",
+        "scheduled_for": "2026-03-02T08:00:00+00:00",
+    }
+    assert [task.run for task in py.runner.tasks] == [
+        {**told, "attempt": 1},
+        {**told, "attempt": 2},
+    ]
+
+
 def test_a_task_without_an_outcome_set_gets_none(py: PyWorld) -> None:
     engine = py.engine(_refused)
     run_claimed(engine, py.claim_python(engine))

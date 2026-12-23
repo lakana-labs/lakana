@@ -180,6 +180,7 @@ from lakana.context import (
     WATERMARK_TAGS,
     AssetContext,
     ReadFile,
+    RunInfo,
     WatermarkValue,
     decode_watermark,
 )
@@ -933,6 +934,8 @@ class TaskDescription:
         document has one, and only while a test stood when the run was created.
     outcome_sets
         Each outcome set's parameter to its read; only a version 7 document has any.
+    run
+        What `ctx.run` gives; `None` when the worker sent none.
     """
 
     server_url: str
@@ -972,6 +975,65 @@ class TaskDescription:
     predictions: PredictionsRead | None = None
     split: dict[str, SplitRead] = field(default_factory=dict)
     outcome_sets: dict[str, OutcomeSetRead] = field(default_factory=dict)
+    run: RunInfo | None = None
+
+
+def _run_info(document: dict[str, object], environment: str, table: str) -> RunInfo | None:
+    """Read ``run``: what the asset may know of its own run.
+
+    Parameters
+    ----------
+    document
+        The decoded description; any version may carry the key.
+    environment
+        The description's environment.
+    table
+        The asset's table.
+
+    Returns
+    -------
+    RunInfo or None
+        The run; `None` when the worker sent none.
+
+    Raises
+    ------
+    ValueError
+        For a value of another shape.
+    """
+    value = document.get("run")
+    if value is None:
+        return None
+    bad = ValueError("task description: run is malformed")
+    if not isinstance(value, dict):
+        raise bad
+    attempt, scheduled = value.get("attempt"), value.get("scheduled_for")
+    run_id, commit, started = (value.get(k) for k in ("id", "commit", "started_at"))
+    if (
+        not isinstance(run_id, str)
+        or not isinstance(commit, str)
+        or not isinstance(started, str)
+        or not (scheduled is None or isinstance(scheduled, str))
+        or not isinstance(attempt, int)
+        or isinstance(attempt, bool)
+        or attempt < 1
+    ):
+        raise bad
+    try:
+        started_at = dt.datetime.fromisoformat(started)
+        scheduled_for = None if scheduled is None else dt.datetime.fromisoformat(scheduled)
+    except ValueError:
+        raise bad from None
+    if started_at.tzinfo is None or (scheduled_for is not None and scheduled_for.tzinfo is None):
+        raise bad
+    return RunInfo(
+        id=run_id,
+        commit=commit,
+        environment=environment,
+        asset=table,
+        started_at=started_at.astimezone(dt.UTC),
+        scheduled_for=None if scheduled_for is None else scheduled_for.astimezone(dt.UTC),
+        attempt=attempt,
+    )
 
 
 def _text(document: dict[str, object], key: str) -> str:
@@ -2136,6 +2198,7 @@ def parse_description(text: str) -> TaskDescription:
         predictions=predictions,
         split=_split(document, models, predictions),
         outcome_sets=outcome_sets,
+        run=_run_info(document, _text(document, "environment"), _text(document, "table")),
     )
 
 
@@ -3762,7 +3825,7 @@ def run_asset(description: TaskDescription, client: Client, root: Path) -> dict[
             if scored is None:
                 with _UserCode(values):
                     if _takes_context(function, description):
-                        values["ctx"] = AssetContext(description.watermark)
+                        values["ctx"] = AssetContext(description.watermark, description.run)
                     result = function(**values)
         finally:
             context._set_model_log(None)
@@ -4339,7 +4402,7 @@ def _call_values(
                 version=call.version if read.versions else None,
             )
     if _takes_context(function, description):
-        values["ctx"] = AssetContext(description.watermark)
+        values["ctx"] = AssetContext(description.watermark, description.run)
     return values
 
 

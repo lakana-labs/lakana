@@ -539,6 +539,9 @@ class PythonTask:
     outcome_sets
         Parameter → the read of each outcome set, evaluated at the run's time; empty for an
         asset without one.
+    run
+        What `ctx.run` tells the asset of its own run: ``id``, ``commit``, ``started_at``,
+        ``scheduled_for`` (ISO 8601, UTC) and ``attempt``; `None` outside the worker (tests).
     """
 
     code_dir: Path
@@ -585,6 +588,7 @@ class PythonTask:
     predictions: Predictions | None = None
     split: Mapping[str, SplitPlan] = field(default_factory=dict)
     outcome_sets: Mapping[str, OutcomeSetRead] = field(default_factory=dict)
+    run: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -1278,6 +1282,8 @@ def task_description(
         it: its `asset()` lacks the argument, so the asset fails at import, and before 1.0 a
         deploy refuses a lock with another minor version anyway. A task with a record of files
         read gets ``files_read_path``, the record's path in `work_dir` (`write_files_read`).
+        ``run`` (what `ctx.run` gives) is sent in every version: a harness that does not know
+        the key ignores it.
     """
     batches = bool(task.batched) or task.yields
     models = (
@@ -1311,6 +1317,8 @@ def task_description(
         "decimals": task.decimals,
         "work_dir": work_dir,
     }
+    if task.run is not None:
+        document["run"] = dict(task.run)
     if task.evolve_schema:
         document["evolve_schema"] = True
     if task.write != "replace" or task.connections or task.training_sets or batches:

@@ -50,7 +50,7 @@ REQUIRED_JOBS = (
 )
 """The jobs `main`'s CI skips for a tested commit; each must have succeeded in the pull request.
 
-A pull request runs the lean tier only: the integration jobs, the 3.11 and macOS unit runs and
+A pull request runs the lean tier only: the integration jobs, the 3.11 unit run and
 the rest of the full tier are the night's and the release's (docs/agent/testing.md, "CI tiers").
 """
 

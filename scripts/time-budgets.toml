@@ -11,7 +11,6 @@
 # matters little there, set-up per job does. They get 60 minutes. The jobs of the pull request's
 # lean tier keep 15.
 "unit (3.11)" = 60
-"unit (macos)" = 60
 "unit (*)" = 15
 # A job of a reusable workflow is reported as `CALLER / JOB` (integration.yml, called as
 # `integration` by ci.yml and as `integration-label` by ci-label.yml).

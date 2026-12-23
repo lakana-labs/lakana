@@ -169,12 +169,12 @@ def test_a_broken_budgets_file_names_itself(tmp_path: Path, text: str) -> None:
 def test_the_checked_in_budgets_hold_the_issue_s_limits() -> None:
     """#326: a lean-tier unit job at most 15 minutes, 2 s per unit test.
 
-    The full tier's one-job runs (integration, 3.11, macOS) have 60 minutes (CI tiers).
+    The full tier's one-job runs (integration, 3.11) have 60 minutes (CI tiers).
     """
     budgets = read_budgets(ROOT / "scripts" / "time-budgets.toml")
     assert budgets.jobs["unit (*)"] <= 15
     assert budgets.jobs["* / integration (*)"] == 60
-    assert budgets.jobs["unit (3.11)"] == budgets.jobs["unit (macos)"] == 60
+    assert budgets.jobs["unit (3.11)"] == 60
     assert budgets.threshold_seconds == pytest.approx(2.0)
     assert budgets.reference_seconds and budgets.reference_seconds > 0  # CI scales by it (#725)
     assert read_baseline(ROOT / "scripts" / "slow-tests-baseline.json") >= 0
@@ -235,8 +235,8 @@ def test_a_job_over_its_budget_names_the_job_the_budget_and_the_next_step() -> N
 
 def test_the_first_matching_pattern_is_the_budget() -> None:
     """A specific name may come before a pattern that would also match."""
-    budgets = Budgets(jobs={"unit (macos, *)": 20.0, "unit (*)": 15.0}, threshold_seconds=2.0)
-    errors, _ = check_jobs([JobTime("unit (macos, 1/2)", 18.0)], budgets)
+    budgets = Budgets(jobs={"unit (3.11, *)": 20.0, "unit (*)": 15.0}, threshold_seconds=2.0)
+    errors, _ = check_jobs([JobTime("unit (3.11, 1/2)", 18.0)], budgets)
     assert errors == []
 
 

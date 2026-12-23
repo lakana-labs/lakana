@@ -51082,7 +51082,7 @@
               }
             ],
             "title": "Scheduled For",
-            "description": "For a scheduled run, the time the schedule named."
+            "description": "The time the schedule named, for a scheduled run or one that resumes it."
           },
           "missed": {
             "type": "integer",

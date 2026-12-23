@@ -63,7 +63,7 @@ Answer fields: `RunOut`
 | `tasks` | list of `TaskRunOut` | yes | Task runs (empty in listings). |
 | `job` | text or null | no | The job the run belongs to; null for an ad-hoc run. |
 | `trigger` | text or null | no | ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
-| `scheduled_for` | text (date-time) or null | no | For a scheduled run, the time the schedule named. |
+| `scheduled_for` | text (date-time) or null | no | The time the schedule named, for a scheduled run or one that resumes it. |
 | `missed` | whole number | no | How many earlier scheduled times this run stands in for. |
 | `notifications` | list of `NotificationOut` | no | The notifications the run queued, oldest first (empty in listings). |
 | `failed_tasks` | whole number | no | How many tasks ended ``failed`` (not ``upstream_failed`` or ``cancelled``); also in listings. |
@@ -187,7 +187,7 @@ Answer fields: `RunOut`
 | `tasks` | list of `TaskRunOut` | yes | Task runs (empty in listings). |
 | `job` | text or null | no | The job the run belongs to; null for an ad-hoc run. |
 | `trigger` | text or null | no | ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
-| `scheduled_for` | text (date-time) or null | no | For a scheduled run, the time the schedule named. |
+| `scheduled_for` | text (date-time) or null | no | The time the schedule named, for a scheduled run or one that resumes it. |
 | `missed` | whole number | no | How many earlier scheduled times this run stands in for. |
 | `notifications` | list of `NotificationOut` | no | The notifications the run queued, oldest first (empty in listings). |
 | `failed_tasks` | whole number | no | How many tasks ended ``failed`` (not ``upstream_failed`` or ``cancelled``); also in listings. |
@@ -340,7 +340,7 @@ Answer fields: `RunOut`
 | `tasks` | list of `TaskRunOut` | yes | Task runs (empty in listings). |
 | `job` | text or null | no | The job the run belongs to; null for an ad-hoc run. |
 | `trigger` | text or null | no | ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
-| `scheduled_for` | text (date-time) or null | no | For a scheduled run, the time the schedule named. |
+| `scheduled_for` | text (date-time) or null | no | The time the schedule named, for a scheduled run or one that resumes it. |
 | `missed` | whole number | no | How many earlier scheduled times this run stands in for. |
 | `notifications` | list of `NotificationOut` | no | The notifications the run queued, oldest first (empty in listings). |
 | `failed_tasks` | whole number | no | How many tasks ended ``failed`` (not ``upstream_failed`` or ``cancelled``); also in listings. |
@@ -397,7 +397,7 @@ Answer fields: `RunOut`
 | `tasks` | list of `TaskRunOut` | yes | Task runs (empty in listings). |
 | `job` | text or null | no | The job the run belongs to; null for an ad-hoc run. |
 | `trigger` | text or null | no | ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
-| `scheduled_for` | text (date-time) or null | no | For a scheduled run, the time the schedule named. |
+| `scheduled_for` | text (date-time) or null | no | The time the schedule named, for a scheduled run or one that resumes it. |
 | `missed` | whole number | no | How many earlier scheduled times this run stands in for. |
 | `notifications` | list of `NotificationOut` | no | The notifications the run queued, oldest first (empty in listings). |
 | `failed_tasks` | whole number | no | How many tasks ended ``failed`` (not ``upstream_failed`` or ``cancelled``); also in listings. |

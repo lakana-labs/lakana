@@ -357,8 +357,8 @@ ratchet counts them (every collected unit test with the marker, `scripts/` inclu
 ## Pull requests that change documentation only
 
 A pull request that changes nothing but documentation skips the heavy jobs: `lint`, the `unit`
-shards, `integration` and its jobs, `five-minute`, `compose-smoke`, `docs-examples` and its shards, the macOS
-jobs, `quarantined tests` and `static`. The `test` job still
+shards, `integration` and its jobs, `five-minute`, `compose-smoke`, `docs-examples` and its shards,
+`quarantined tests` and `static`. The `test` job still
 runs (as `test (3.14)`), but only `scripts/tests`, which holds every test that reads the
 documentation (the legacy-name check among them). `docs` (the block check, the strict build and the
 check of the built site), `changes`, `conventional`, `secrets`, `cla` and `time budgets` run as always. For a
@@ -515,28 +515,11 @@ every missing output of it means "the lean tier".
   jobs, every shard included, were (see "The `ui/` gates" below; split in #586
   because one job ran over its 10 minutes, and the proofs split off `ui (gates)` when the two
   together took up to 10.3 minutes).
-- **`test (macos)`** (job `test-macos`) is the macOS check: Lakana's local mode supports macOS
-  (Python 3.13 and later), and the one job it collects, `unit (macos)`
-  (job `unit-macos`), runs what a macOS user runs, on GitHub's `macos-latest`
-  (Apple Silicon, 3 cores, 7 GB) with Python 3.14. They run the `packages/` unit suite (not
-  `scripts/`, which is Linux tooling whose tests need GNU tools) with
-  `pytest packages -m "not integration" -n 2`, without coverage (the coverage gate stays on the Linux 3.14 job), and
-  the same job runs `scripts/run_docs_examples.sh getting-started`, which ends with `lakana server reset --local`.
-  Docker-based tests (`integration`, `five-minute`, `compose-smoke`) do not run: macOS runners
-  have no Docker. `scripts/pytest_memory_limit.py` needs `/proc`, so on macOS it does nothing and
-  the limit's 6 GB default (below the runner's 7 GB) is not enforced; two workers fit. The example
-  runner needs GNU `timeout` and `setsid` and bash 4, so the job installs Homebrew's `bash` and
-  `coreutils` and puts a small Python `setsid` in front of the path. The job always runs on
-  GitHub's runner. It is part of the full tier
-  only (the night and the manual run before a release; no pull request starts it), and a
-  documentation-only change skips it. A failure fails the run (the
-  first runs' 50 failures were fixed in #153). It is **not a required check yet**; the maintainer
-  makes it one after a week of green runs (#148). A failure that only macOS shows is fixed or
-  filed as an issue. A test that cannot hold on macOS (it reads `/proc`, or needs a file name
-  APFS refuses) is skipped there with `skipif(sys.platform == "darwin", reason=...)` naming why;
-  one that only assumes a Linux path or limit is made portable instead. Code that differs on macOS
-  gets a seam (a missing `os.O_PATH`, `sys.platform`, an errno) so its macOS branch runs on Linux
-  too and coverage holds.
+- **No macOS job.** There was one, in the full tier, until 23 December 2026; the maintainer removed
+  it. GitHub often had no free macOS machine, and the night then counted as failed. Local mode still
+  supports macOS (Python 3.13 and later). Code that differs there gets a seam (a missing
+  `os.O_PATH`, `sys.platform`, an errno), so that its macOS branch is tested on Linux as far as
+  that goes. No test needs a real Mac: one that never runs in CI is not kept.
 
 ### Scorecard, Semgrep and the release workflow
 
@@ -621,7 +604,7 @@ breaks: another Python version, another OS, the services, the examples. So (22 D
    changed; of those packages' Python tests only the three files that `ui (gates)` runs count),
    `quarantined tests`, `release gate` and `time budgets`, and the other workflows' checks. The required checks are `lint`, `test (3.14)`, `ui`, `docs`, `release gate`, `conventional`,
    `static` and `secrets`.
-2. **The full tier**: `unit (3.11)`, `unit (macos)` with `test (3.11)` and `test (macos)`,
+2. **The full tier**: `unit (3.11)` with `test (3.11)`,
    `integration / integration (services)`, `(python assets)` and `(docker)`,
    `integration / docs-examples (examples)` with `integration / docs-examples`, `compose-smoke` and `five-minute`. It runs
    - **every night at 02:30 UTC, only if `main` changed**: the `tier` step of `changes` compares
@@ -654,7 +637,7 @@ breaks: another Python version, another OS, the services, the examples. So (22 D
      pull request and label: the `labeled` events of a pull request opened with several labels
      fire within a second, and in one group per pull request the last would cancel the
      integration run (runs 6 and 9 of `ci-label.yml` were cancelled so).
-3. **No shards in the full tier.** Its jobs are one job each (3.11, macOS, the three integration
+3. **No shards in the full tier.** Its jobs are one job each (3.11, the three integration
    jobs, the examples): wall time matters little there, set-up per job does. A job has a
    timeout of 90 minutes and a budget of 60 (`scripts/time-budgets.toml`); each takes about
    30 to 40 minutes, as the sum of its former shards says (the unit suite on 3.11 about 35
@@ -680,7 +663,7 @@ the branch name in its own job, not from `changes`, so a failed `changes` job ca
 
 **Pull requests that need the full tier** (a change to `Dockerfile*`, the packaging, the
 worker's isolation or the compose files) carry the label `ci:integration`; `compose-smoke`,
-`five-minute` and the 3.11 and macOS runs wait for the night, and `main` is fixed the next day
+`five-minute` and the 3.11 run wait for the night, and `main` is fixed the next day
 if one fails. A red night is the next thing to fix.
 
 **A red `ci:integration` run does not block the merge.** `integration / ...` and
@@ -1128,10 +1111,9 @@ need neither uv nor the network.
 
 ## CI runners
 
-Every CI job runs on a GitHub-hosted runner: `ubuntu-latest`, and the pinned `macos-latest` for
-`unit (macos)`. There is no switch to a runner of your own (there was one, a repository variable
-`CI_RUNNER`, until 22 December 2026; nothing used it). `scripts/tests/test_workflows.py` pins that
-every job of every workflow names one of the two.
+Every CI job runs on a GitHub-hosted runner: `ubuntu-latest`. There is no switch to
+a runner of your own (there was one, a repository variable `CI_RUNNER`, until 22 December 2026;
+nothing used it). `scripts/tests/test_workflows.py` pins that every job of every workflow names it.
 
 ## Memory limit
 
@@ -1918,7 +1900,7 @@ the test, the budget, and the next step.
 
 - **Minutes per job.** `[jobs]` maps check names (`fnmatch` patterns, the first match wins) to
   minutes: a 3.14 `unit` shard at most 15, each of the lean tier's other jobs 5 to 15, and the
-  one-job runs of the full tier (`unit (3.11)`, `unit (macos)`, `integration (*)`,
+  one-job runs of the full tier (`unit (3.11)`, `integration (*)`,
   `docs-examples (*)`, `compose-smoke`, `five-minute`) 60, the collecting jobs and the small ones less. The job `time budgets` runs last (`!cancelled()`, so also after a failure),
   reads the jobs of its own run attempt from the API (`actions: read`, nothing else) and fails for
   a job that took longer than its budget, or that has none. `scripts/tests/test_workflows.py`
@@ -2045,10 +2027,10 @@ failure on `main`.
 
 Local runs before a push are lean and **selected by the package graph**: the static checks always,
 and the tests that import a package the change touches, read from the test files themselves. Nothing
-local replaces a CI gate: **the coverage gate, Python 3.11 and 3.13, the oldest Polars and
-macOS run only in CI** (`test (3.14)`, `test (3.11)`, the 3.11 job's Polars step,
-`test (macos)`). A local run of them is for reproducing a failure CI showed, and a coverage number
-from a local run of some packages is not a gate result: never report it as one.
+local replaces a CI gate: **the coverage gate, Python 3.11 and 3.13, and the oldest Polars
+run only in CI** (`test (3.14)`, `test (3.11)`, the 3.11 job's Polars step). A local
+run of them is for reproducing a failure CI showed, and a coverage number from a local run of some
+packages is not a gate result: never report it as one.
 
 Always, whatever changed:
 

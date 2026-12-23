@@ -430,9 +430,9 @@ def _predictions_read(read: Mapping[str, Any]) -> ModelRead:
     """Build the read of a run's predictions from its marker.
 
     The prediction table at the run's own snapshot, its rows of the run's scoring time only
-    (an append table holds earlier runs too), split by version and the ``by:`` columns. Lakana's
-    columns and the segment columns are never profiled; every column counts only when a policy
-    restricts the table for the run's principal.
+    (an append table holds earlier runs too; a resumed run shares its source's time), split by
+    version and the ``by:`` columns. Lakana's columns and the segment columns are never profiled;
+    every column counts only when a policy restricts the table for the run's principal.
 
     Parameters
     ----------

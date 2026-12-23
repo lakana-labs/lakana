@@ -4586,7 +4586,7 @@ class Run:
         ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a
         deploy started the job as its deployer); `None` for an ad-hoc run.
     scheduled_for
-        For a scheduled run, the time the schedule named.
+        The time the schedule named, for a scheduled run or one that resumes it.
     missed
         How many earlier scheduled times this run stands in for.
     notifications

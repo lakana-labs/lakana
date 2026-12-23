@@ -43,6 +43,8 @@ the Apache Iceberg specification, not this page.
 `lakana` package exports, the client with the resource objects reached through it and their
 methods, the data classes those methods return and take, and the documented modules
 `lakana.errors`, `lakana.ml`, `lakana.assets` and `lakana.ingest` ([The ingest helpers](ingest.md)).
+What an asset reads from its parameter `ctx` is promised too, as
+[The asset's context](python-assets.md#the-assets-context) documents it; the class behind it is not.
 
 **Not promised:**
 

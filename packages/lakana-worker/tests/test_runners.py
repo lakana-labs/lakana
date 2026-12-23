@@ -866,6 +866,12 @@ def test_a_replace_without_connections_keeps_description_version_2(harness: Harn
     )
 
 
+def test_the_run_is_described_without_a_new_description_version(harness: Harness) -> None:
+    """A project that locks an older `lakana` keeps running: its harness ignores the key."""
+    description = _description(harness, run={"id": "r", "attempt": 1})
+    assert (description["version"], description["run"]) == (2, {"id": "r", "attempt": 1})
+
+
 def test_an_evolving_replace_says_so_and_keeps_description_version_2(harness: Harness) -> None:
     """The key rides on a version 2 document: an evolving replace needs no version 3 field."""
     description = _description(harness, evolve_schema=True)
