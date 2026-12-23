@@ -4,7 +4,7 @@ import gc
 from collections.abc import Iterator
 
 import pytest
-from core_test_helpers import SeaweedFsContainer
+from scripts.test_support.seaweedfs import shared_seaweedfs
 
 from lakana_core.errors import NotFoundError
 from lakana_core.storage import ChildEntry, FsspecStorage
@@ -24,7 +24,7 @@ def storage() -> Iterator[FsspecStorage]:
     FsspecStorage
         Storage rooted at ``s3://lakana/dev``.
     """
-    with SeaweedFsContainer() as seaweedfs:
+    with shared_seaweedfs() as seaweedfs:
         seaweedfs.get_client().make_bucket(BUCKET)
         yield FsspecStorage(
             f"s3://{BUCKET}/dev",

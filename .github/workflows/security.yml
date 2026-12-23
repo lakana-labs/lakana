@@ -13,33 +13,48 @@ jobs:
   # The jobs below skip their heavy work when it does. Every doubt and every error
   # says "not docs-only", and a push to main always runs everything.
   changes:
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
     outputs:
       docs_only: ${{ steps.scope.outputs.docs_only }}
     steps:
       # The classifier is fetched from the base commit, so a pull request cannot change the
-      # rule it is judged by. It is fetched, not checked out: a sparse checkout would stay
-      # configured in the workspace a self-hosted runner reuses for the next job.
+      # rule it is judged by. It is fetched, not checked out.
+      # Only a pull request into the default branch gets a verdict: the checks belong to the
+      # head commit, so a reduced run against another base would still count for it once the
+      # pull request is retargeted to `main` (an `edited` event, which starts no run). An empty
+      # base or default branch is a doubt.
+      # The changed files are those of the event's own commits (`compare/BASE...HEAD`, old names
+      # of renamed files included), not the live pull request's: a re-run keeps the event, and
+      # the pull request may have been retargeted since. The comparison lists at most 300 files,
+      # so 300 or more, none, or an unreadable answer is a doubt.
       - id: scope
         shell: bash --noprofile --norc {0}
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          PR: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           verdict="false"
-          if [ "$EVENT" = "pull_request" ]; then
+          if [ "$EVENT" = "pull_request" ] && { [ -z "$BASE_REF" ] || [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; }; then
+            echo "The base '${BASE_REF}' is not the default branch '${DEFAULT_BRANCH}': the whole pipeline runs."
+          elif [ "$EVENT" = "pull_request" ]; then
             if gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/docs_only.py?ref=${BASE_SHA}" \
               -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/docs_only.py" \
-              && gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --paginate \
-              --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed.txt"; then
+              && gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE_SHA}...${HEAD_SHA}" \
+              --jq '(.files | length), (.files[] | .filename, (.previous_filename // empty))' > "$RUNNER_TEMP/compare.txt" \
+              && count="$(head -n 1 "$RUNNER_TEMP/compare.txt")" \
+              && [[ "$count" =~ ^[0-9]+$ ]] && [ "$count" -gt 0 ] && [ "$count" -lt 300 ] \
+              && tail -n +2 "$RUNNER_TEMP/compare.txt" > "$RUNNER_TEMP/changed.txt"; then
               if [ "$(python3 "$RUNNER_TEMP/docs_only.py" < "$RUNNER_TEMP/changed.txt")" = "true" ]; then
                 verdict="true"
               fi
+            else
+              echo "The changed files could not be listed, or are too many: the whole pipeline runs."
             fi
           fi
           echo "docs_only=${verdict}" >> "$GITHUB_OUTPUT"
@@ -47,19 +62,22 @@ jobs:
   static:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
       - run: uv sync --all-packages --all-groups --all-extras --locked
       - name: bandit
         run: uv run --with 'bandit[toml]' bandit -r packages -c pyproject.toml
+      # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9) in Pillow 13.0.0 has no published fix yet; Lakana
+      # opens only JPEG, PNG and WebP pictures and never uses ImageMath, so it is not affected.
+      # Remove the ignore with the bump to Pillow 13.1.0 (#1117).
       - name: pip-audit
-        run: uv run --locked --all-groups --with pip-audit pip-audit
+        run: uv run --locked --all-groups --with pip-audit pip-audit --ignore-vuln GHSA-rr9w-vmjp-9cg9
       - name: Dependency licences
         run: uv run python scripts/check_licenses.py
 
@@ -72,12 +90,12 @@ jobs:
     name: npm audit
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version-file: ui/.nvmrc
       # The lock is enough: nothing is installed. `scripts/npm_audit.py` runs `npm audit --json`
@@ -137,7 +155,7 @@ jobs:
           echo "npm audit, scripts/npm_audit.py and osv-scanner fail on a known advisory, as they should."
 
   secrets:
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:

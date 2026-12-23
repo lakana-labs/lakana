@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../../api";
-import { DESCRIPTION_MAX, LABEL_MAX, TextEditor, type TextEditorProps } from "./TextEditor";
+import { TextEditor, type TextEditorProps } from "./TextEditor";
 
 const TEXTS = { description: "Every sale.", label: "Sales" };
 
@@ -32,11 +32,6 @@ function show(overrides: Partial<TextEditorProps> = {}) {
 }
 
 describe("TextEditor", () => {
-  it("states its limits", () => {
-    expect(DESCRIPTION_MAX).toBe(4000);
-    expect(LABEL_MAX).toBe(100);
-  });
-
   it("starts with the current texts and focus in the label, the first field", () => {
     show();
 

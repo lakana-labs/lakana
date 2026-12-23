@@ -8,13 +8,13 @@ Every module, class, function, and method needs a numpydoc-style docstring. Ther
 `[tool.ruff.lint.pydocstyle]` table in `pyproject.toml` — it was deleted along with
 `convention = "numpy"` when the project was set up. Setting a `convention` would make ruff *restrict*
 the pydocstyle rule set to that convention's defaults, which would have left `D417`
-(`undocumented-param`) off, since the numpy convention preset doesn't enable it. Instead,
+(`undocumented-parameter`) off, since the numpy convention preset doesn't enable it. Instead,
 `pyproject.toml`'s `[tool.ruff.lint]` selects the whole `"D"` group (plus preview `"DOC"`),
 which turns on every pydocstyle rule including `D417`, and then carves out only the rules
 that would fight numpydoc's format via an explicit `ignore` list — by rule *name*, not
 code, per `RUF201` (see "Two ruff quirks worth knowing" below): things like
-`incorrect-blank-line-before-class` (D203) and `multi-line-summary-first-line`/
-`multi-line-summary-second-line` (D212/D213), which conflict with where numpydoc puts the
+`incorrect-blank-line-before-class-docstring` (D203) and `multiline-docstring-summary-on-separate-line`/
+`multiline-docstring-summary-on-first-line` (D212/D213), which conflict with where numpydoc puts the
 summary and the class docstring's blank line. It is not optional decoration: ruff checks
 that a docstring exists, and the preview `DOC` rules cross-check it against the real
 signature — a missing `Returns` section (`DOC201`) or an undocumented `Raises` (`DOC501`)
@@ -30,7 +30,7 @@ name a raised error as `lakana.errors.X` for an `X` that `lakana` exports (or a 
 parameter. A helper of such a module stays out of its `__all__`, which is what it promises.
 
 **`D417`'s real precondition — read this before assuming a missing `Parameters` section is
-caught.** `D417` (`undocumented-param`) only compares an *existing* `Parameters` section
+caught.** `D417` (`undocumented-parameter`) only compares an *existing* `Parameters` section
 against the function's signature: write a `Parameters` section that lists some but not all
 parameters, and it flags the ones you left out. Omit the `Parameters` section entirely,
 and `D417` has nothing to compare against, so it stays silent — a function can be
@@ -41,11 +41,11 @@ on the author, not the gate — the docstring-exists check (`D103` etc.) only re
 docstring to be present, not that it document parameters.
 
 The opposite drift — a docstring that still documents a parameter a refactor removed from
-the signature — is caught independently by `DOC102` (`docstring-extraneous-parameter`),
+the signature — is caught independently by `DOC102` (`extraneous-docstring-parameter`),
 which does not depend on `D417` or on whether the `Parameters` section is complete:
 
 ```
-docstring-extraneous-parameter: Documented parameter `b` is not in the function's signature
+extraneous-docstring-parameter: Documented parameter `b` is not in the function's signature
 ```
 
 **Good:**
@@ -73,8 +73,8 @@ def read_baseline(path: Path) -> float:
 `uv run ruff check --no-cache` against the repo's real config:
 
 ```
-undocumented-param: Missing argument description in the docstring for `read_baseline`: `verbose`
-docstring-missing-returns: `return` is not documented in docstring
+undocumented-parameter: Missing argument description in the docstring for `read_baseline`: `verbose`
+missing-docstring-returns-section: `return` is not documented in docstring
 ```
 
 ```python
@@ -94,7 +94,7 @@ def read_baseline(path: Path, verbose: bool) -> float:
 `D417` fires here only because the docstring *has* a `Parameters` section and `verbose` is
 missing from it — deleting the whole `Parameters` section (as this example used to do)
 would silence `D417` even though `path` and `verbose` would then both be undocumented; see
-"`D417`'s real precondition" above. `DOC201` (`docstring-missing-returns`) fires
+"`D417`'s real precondition" above. `DOC201` (`missing-docstring-returns-section`) fires
 independently, for the missing `Returns` section.
 
 Two exceptions, both in `pyproject.toml`: magic methods (`D105`) and `__init__` (`D107`,
@@ -102,7 +102,7 @@ documented on the class instead) don't need their own docstring. Test modules an
 functions are also exempt (`D100`/`D103` ignored under `**/tests/**`) — a test reads as its
 own documentation.
 
-`DOC502` (`docstring-extraneous-exception`) is deliberately ignored too. It would otherwise
+`DOC502` (`extraneous-docstring-exception`) is deliberately ignored too. It would otherwise
 flag a delegating wrapper — a function with no `raise` of its own that documents an
 exception raised by something it calls — for documenting an exception "it doesn't raise."
 `NamespacePath.parse` and `.child` (`packages/lakana-core/src/lakana_core/identifiers.py`) hit
@@ -340,7 +340,7 @@ gates are in "The `ui/` gates" in `docs/agent/testing.md`.
 ## Upper bounds on the deeply used dependencies
 
 `sqlglot` and `pyiceberg` (`lakana-core`) and `duckdb` (`lakana-worker`) carry an upper bound:
-`sqlglot>=30.31.0,<31`, `pyiceberg>=0.12,<0.13`, `duckdb>=2.0.1,<3`. Lakana uses their APIs deeply
+`sqlglot>=30.31.0,<30.40`, `pyiceberg>=0.12,<0.13`, `duckdb>=2.0.1,<3`. Lakana uses their APIs deeply
 (`sqlglot` drives lineage and the query rewriter for row filters and column masks), and
 they change signatures in minor releases. The lock does not protect a user: `pip install` ignores
 it, so an unbounded requirement takes the newest release on the day it is installed (a `sqlglot`
@@ -360,7 +360,7 @@ the guard's ambiguity check skips the column step. When a minor release has to b
 until the guard is adapted, the hold below it is also an `ignore` in `.github/dependabot.yml`,
 or the weekly group raises the bound itself (#528 did); `scripts/tests/test_dependency_bounds.py`
 fails when the two disagree. Lift both together, once the guard is adapted without weakening a
-check.
+check. Today's hold is `<30.40`: Lakana's parser is not adapted to sqlglot 30.40 yet.
 
 To raise a bound: its own pull request (the Dependabot updates keep the lock current inside the
 bounds), after reading the upstream changelog, with the suite green on the new version.
@@ -378,6 +378,10 @@ build the same as strong copyleft. `scripts/check_licenses.py` runs in `security
 every PR, over an environment with every dependency group **and every extra of every
 workspace package** (`uv run --all-groups --all-extras --all-packages pip-licenses`): a
 dependency only `lakana[assets]` pulls in is judged like any other.
+Each package is judged by one source: its licence expression, else its classifiers, else the free
+`License` text (`--from=all` and `reported_licence`). pip-licenses 6 joins the classifiers and the
+free text by default, and the gate reads a joined list as a choice, so a GPL classifier beside
+`License: MIT` would pass.
 A Python package whose metadata names no licence (`pip-licenses` reports `UNKNOWN`, or the text is empty, `none` or `n/a`; the same on the npm
 side) fails too, unless it has an entry in `UNKNOWN_PYTHON_LICENCES`, keyed by name and version, that records the licence read from its own
 files and where it was checked (`atheris` 3.1.0: Apache-2.0, the bundled `LICENSE` file). Another version fails until checked

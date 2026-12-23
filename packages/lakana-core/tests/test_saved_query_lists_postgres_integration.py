@@ -11,13 +11,12 @@ from pathlib import Path
 
 import pytest
 from saved_query_test_helpers import LIMITS, LISTS, build_world, new_pages, old_pages
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
-from lakana_core.models import Base
 
 pytestmark = pytest.mark.integration
 
@@ -25,9 +24,8 @@ pytestmark = pytest.mark.integration
 def test_every_list_gives_each_kind_of_caller_the_pages_of_the_python_filter_on_postgres(
     tmp_path: Path,
 ) -> None:
-    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+    with shared_postgres(glibc=True, schema="orm") as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(engine)
         with Session(engine) as session:
             probe = session.execute(
                 text("SELECT v FROM (VALUES ('dev-eu'), ('deva')) AS t(v) ORDER BY v")

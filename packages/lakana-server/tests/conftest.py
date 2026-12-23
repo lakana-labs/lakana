@@ -1,10 +1,12 @@
 """Shared fixtures for lakana-server tests."""
 
 import base64
+import copy
 import json
+import os
 import shutil
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +14,7 @@ from typing import Any, cast
 
 import pytest
 from fastapi import Request
+from fastapi.routing import APIRoute, _EffectiveRouteContext, _RouterIncludeContext
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, event
 from sqlalchemy.orm import Session
@@ -184,6 +187,116 @@ def _sqlite_commits_without_fsync() -> Iterator[None]:
     event.listen(Engine, "connect", _skip_fsync)
     yield
     event.remove(Engine, "connect", _skip_fsync)
+
+
+def _fsync_without_flush(fd: int) -> None:
+    """Stand in for `os.fsync`: check the descriptor, but do not wait for the disk.
+
+    Parameters
+    ----------
+    fd
+        The file or directory descriptor; a closed or invalid one still raises `OSError`, as
+        `os.fsync` would.
+    """
+    os.fstat(fd)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _files_written_without_fsync() -> Iterator[None]:
+    """Let every file the server writes in this test process skip the flush to disk.
+
+    Local storage syncs each object it writes and then its directory, so a rename survives a
+    power cut (`lakana_core.storage.fsspec_storage`); the bootstrap token file is synced too.
+    Each flush waits for the disk, 10 ms or more where the temporary files are on a real disk,
+    and many API tests write several objects. No unit test can observe durability across a
+    power cut; that the file is there under its name, with its contents and mode, still is,
+    as for `_sqlite_commits_without_fsync`. A test that replaces `os.fsync` itself still can.
+
+    Yields
+    ------
+    None
+        `os.fsync` is replaced for the session and put back afterwards.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(os, "fsync", _fsync_without_flush)
+        yield
+
+
+def _route_inputs(route: APIRoute, include_context: _RouterIncludeContext) -> tuple[object, ...]:
+    """Read what FastAPI builds a route's effective context from, apart from the app.
+
+    Parameters
+    ----------
+    route
+        The route as its router declares it.
+    include_context
+        How the app included the route's router.
+
+    Returns
+    -------
+    tuple
+        Every attribute the route holds now (a test may swap a route's `endpoint`, as
+        `test_session_parity.py` does), then every field of the include context except
+        `dependency_overrides_provider`: the app, which differs per app and is put back on each
+        copy. Compared with `==`, which takes an identical item as equal without looking
+        inside, so a check costs microseconds.
+    """
+    context = vars(include_context)
+    return (
+        *vars(route).values(),
+        *(value for name, value in context.items() if name != "dependency_overrides_provider"),
+    )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _route_contexts_built_once() -> Iterator[Callable[..., Any]]:
+    """Build each route's FastAPI context once per process instead of once per app.
+
+    FastAPI 0.141 builds, for every app, a context per included route (its dependency tree,
+    parameter and response models) when the app first matches a request or a caller walks its
+    routes; for this app that is about 0.35 s, more than everything else a test with a `client`
+    spends. The context depends only on the route and on how its router was included, except
+    for `dependency_overrides_provider`, the app whose `dependency_overrides` a request reads.
+    So the first build is kept and each app gets a shallow copy carrying its own app; the
+    request path, middleware, lifespan and dependency resolution all still run per app. A
+    route whose attributes or include differ from a kept build's (by `==`, against copies of
+    the lists and dicts taken at the build) is built afresh. `tests/test_test_hygiene.py`
+    checks that a copy equals a fresh build, that each app still reads only its own dependency
+    overrides, and that a swapped endpoint is honoured.
+
+    Yields
+    ------
+    Callable
+        FastAPI's own `_EffectiveRouteContext.from_api_route`, for the check that a copy equals a
+        fresh build; the cache is in place for the session and removed afterwards.
+    """
+    build = _EffectiveRouteContext.from_api_route.__func__
+    # By the route's id; the route is kept in each entry, so its id stays its own.
+    built: dict[int, list[tuple[APIRoute, tuple[object, ...], _EffectiveRouteContext]]] = {}
+
+    def from_api_route(
+        cls: type[_EffectiveRouteContext],
+        *,
+        original_route: APIRoute,
+        include_context: _RouterIncludeContext,
+    ) -> _EffectiveRouteContext:
+        inputs = _route_inputs(original_route, include_context)
+        entries = built.setdefault(id(original_route), [])
+        kept = next((c for r, i, c in entries if r is original_route and i == inputs), None)
+        if kept is None:
+            kept = build(cls, original_route=original_route, include_context=include_context)
+            # Copies, so a list or dict changed in place later no longer matches.
+            snapshot = tuple(
+                copy.copy(v) if isinstance(v, list | dict | set) else v for v in inputs
+            )
+            entries.append((original_route, snapshot, kept))
+        context = copy.copy(kept)
+        context.dependency_overrides_provider = include_context.dependency_overrides_provider
+        return context
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_EffectiveRouteContext, "from_api_route", classmethod(from_api_route))
+        yield build
 
 
 @pytest.fixture(scope="session")

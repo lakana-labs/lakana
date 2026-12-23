@@ -11,10 +11,9 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-import pytest
-
 _SOURCE = Path(__file__).resolve().parents[1] / "src" / "lakana_worker"
 _FILES = sorted(_SOURCE.glob("*.py"))
+assert _FILES, f"no source files under {_SOURCE}"
 
 
 def _calls(tree: ast.AST, name: str) -> list[ast.Call]:
@@ -111,63 +110,46 @@ def _where(path: Path, call: ast.Call) -> str:
     return f"{path.name}:{call.lineno}"
 
 
-@pytest.mark.parametrize("path", _FILES, ids=lambda p: p.name)
-def test_every_task_failure_names_its_code(path: Path) -> None:
-    """`TaskFailure(kind, message, code, ...)`: the code is there, and only a release has none.
-
-    Parameters
-    ----------
-    path
-        A module of the worker.
-    """
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+def test_every_task_failure_names_its_code() -> None:
+    """`TaskFailure(kind, message, code, ...)`: the code is there, and only a release has none."""
     missing = []
-    for call in _calls(tree, "TaskFailure"):
-        code = call.args[2] if len(call.args) > 2 else _keyword(call, "code")
-        if code is None or _is_none(code):
-            missing.append(_where(path, call))
+    for path in _FILES:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for call in _calls(tree, "TaskFailure"):
+            code = call.args[2] if len(call.args) > 2 else _keyword(call, "code")
+            if code is None or _is_none(code):
+                missing.append(_where(path, call))
     assert missing == []
 
 
-@pytest.mark.parametrize("path", _FILES, ids=lambda p: p.name)
-def test_every_failure_outcome_names_its_code(path: Path) -> None:
-    """A `TaskOutcome` (or a Python attempt's `ended`) that fails passes `failure_code`.
-
-    Parameters
-    ----------
-    path
-        A module of the worker.
-    """
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    missing = [
-        _where(path, call)
-        for call in (*_calls(tree, "TaskOutcome"), *_calls(tree, "ended"))
-        if call.args
-        and not _is_release_or_success(call.args[0])
-        and _keyword(call, "failure_code") is None
-    ]
-    assert missing == []
-
-
-@pytest.mark.parametrize("path", _FILES, ids=lambda p: p.name)
-def test_every_failed_process_outcome_names_its_code(path: Path) -> None:
-    """A `RunOutcome(succeeded=False, ...)` passes `failure_code`.
-
-    Parameters
-    ----------
-    path
-        A module of the worker.
-    """
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+def test_every_failure_outcome_names_its_code() -> None:
+    """A `TaskOutcome` (or a Python attempt's `ended`) that fails passes `failure_code`."""
     missing = []
-    for call in _calls(tree, "RunOutcome"):
-        succeeded = _keyword(call, "succeeded")
-        if (
-            isinstance(succeeded, ast.Constant)
-            and succeeded.value is False
+    for path in _FILES:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        missing += [
+            _where(path, call)
+            for call in (*_calls(tree, "TaskOutcome"), *_calls(tree, "ended"))
+            if call.args
+            and not _is_release_or_success(call.args[0])
             and _keyword(call, "failure_code") is None
-        ):
-            missing.append(_where(path, call))
+        ]
+    assert missing == []
+
+
+def test_every_failed_process_outcome_names_its_code() -> None:
+    """A `RunOutcome(succeeded=False, ...)` passes `failure_code`."""
+    missing = []
+    for path in _FILES:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for call in _calls(tree, "RunOutcome"):
+            succeeded = _keyword(call, "succeeded")
+            if (
+                isinstance(succeeded, ast.Constant)
+                and succeeded.value is False
+                and _keyword(call, "failure_code") is None
+            ):
+                missing.append(_where(path, call))
     assert missing == []
 
 

@@ -332,7 +332,10 @@ def test_a_second_claim_waits_for_the_first_and_then_finds_the_cap_reached(
     wait_for_lock_waiter(stack.db, pid_of_a, timeout=_WAIT_SECONDS)
     with stack.db.connect() as connection:
         advisory_waiters = connection.execute(
-            text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+            text(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+                " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+            )
         ).scalar_one()
     assert advisory_waiters >= 1, "B does not wait for the advisory lock"
     assert b.result is None, "B decided before A committed"

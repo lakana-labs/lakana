@@ -5576,7 +5576,7 @@ stock reading: `exp.to_table`, `exp.condition`, `exp.cast` (its type), `exp.Data
 `Select.where`/`from_`/`select`, `exp.alias_` and `sqlglot.optimizer.optimize`. The packages hand
 those builders nodes or no SQL of a user: the generated read alias is built as
 `exp.Table(this=exp.to_identifier(alias))`, a column's declared type is read by
-`query_rewrite._type` with `sql_dialect.reading_dialect`, and `checks.count_query` and the empty
+`sql_dialect.parse_type`, and `checks.count_query` and the empty
 relation pass only expressions and identifiers. A reviewer checks a new builder call by hand.
 
 **The ambiguity gate qualifies tables, not columns.** `_require_unambiguous_references` runs
@@ -6739,7 +6739,7 @@ already allows.
   never content in any event: names, ids, counts, times, fixed reasons) are the one list. A field in
   neither is withheld (fail closed: a new field never leaks, not even as a digest), and
   `AuditService.record` warns `UnclassifiedAuditFieldWarning`, which `pyproject.toml` makes an error
-  for the whole test suite, so the 100 % coverage of every `record` call turns an unclassified field
+  for the whole test suite, so any test that reaches a `record` call turns an unclassified field
   into a failing test. Decided as shown: a break-glass `reason` (written for the reviewer of the log),
   `problem` of `CODE_INTEGRITY_FAILED` (fixed sentences), table and column names, and `schema_diff`
   (column names and types, no defaults or values). No other event carries a column value: a
@@ -9110,8 +9110,8 @@ layer fails the run. Fix it at the root, strictest first:
   upgrade`) and the build checks the version with `dpkg --compare-versions`, so a stale mirror fails
   the build rather than the scan. `_DEBIAN_FIXES` in `packages/lakana/tests/test_dockerfile.py`
   lists them; drop an entry, its two lines and their comments once a digest bump carries the fix.
-  Since 2026-11-08: `zlib1g` (CVE-2026-85091, CVE-2026-76844); since 2026-12-04: `libzstd1`
-  (CVE-2026-124851).
+  None is listed since 2026-12-22: the digests of that day carry the fixes of `zlib1g`
+  (CVE-2026-85091, CVE-2026-76844) and `libzstd1` (CVE-2026-124851).
 - **A stale digest, before any CVE:** the same weekly run's `base-digests` job
   (`scripts/check_base_digests.py`) asks Docker Hub and ghcr.io where each tag pinned in
   `Dockerfile` and `Dockerfile.task` points today. A pin on the tag's current digest passes however

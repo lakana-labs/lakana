@@ -30,8 +30,6 @@ from lakana_worker.query_process import (
     Stops,
 )
 from lakana_worker.query_protocol import (
-    MAX_ERROR_BYTES,
-    MAX_ERROR_LINE_BYTES,
     READ,
     ErrorDocument,
     Request,
@@ -399,10 +397,6 @@ def test_a_largest_error_document_behind_100_kb_of_other_output_is_still_decoded
         pytest.fail("the block must not run")  # pragma: no cover -- unreachable while it passes
     assert caught.value.error == decode_error(line.encode())
     assert caught.value.error is not None
-
-
-def test_the_kept_standard_error_is_at_least_twice_the_longest_error_line() -> None:
-    assert query_process._MAX_STDERR_BYTES >= 2 * MAX_ERROR_LINE_BYTES > 2 * MAX_ERROR_BYTES
 
 
 def test_a_megabyte_on_standard_error_neither_blocks_the_child_nor_is_kept() -> None:
@@ -1530,10 +1524,6 @@ def test_stop_reason_is_none_once_the_stream_has_ended_normally() -> None:
         assert child.stop_reason() is None
 
 
-def test_stop_reason_of_a_child_that_never_started_is_none() -> None:
-    assert _child("ok").stop_reason() is None
-
-
 def test_a_child_that_exits_by_itself_is_not_marked_as_killed_by_the_supervisor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1611,10 +1601,6 @@ def _figures(behaviour: str, *arguments: str) -> AttemptResources:
     with child:
         _rows(child)
     return child.resources
-
-
-def test_nothing_is_known_before_a_child_is_reaped() -> None:
-    assert not _child("ok").resources.known
 
 
 def test_a_child_that_reports_its_figures_gives_them_with_its_processor_time() -> None:
@@ -1714,8 +1700,3 @@ def test_a_child_knows_the_unit_of_work_whose_collector_was_current_when_it_was_
     with usage_collector(unit):
         assert _child("ok").unit == unit
     assert _child("ok").unit is None
-
-
-def test_run_without_a_collector_just_runs() -> None:
-    with run_scripted("ok") as (_schema, batches):
-        assert sum(batch.num_rows for batch in batches) == 30

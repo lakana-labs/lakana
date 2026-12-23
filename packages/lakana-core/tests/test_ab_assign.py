@@ -10,9 +10,7 @@ from pathlib import Path
 import pytest
 
 from lakana_core.ab.assign import (
-    ASSIGNMENT_PREFIX,
     BUCKETS,
-    SEPARATOR,
     arm_of,
     bucket,
     duckdb_bucket_sql,
@@ -42,11 +40,6 @@ def _value(entry: dict) -> object:
     if kind == "uuid":
         return uuid.UUID(value)
     return value
-
-
-def test_the_assignment_constants_are_pinned() -> None:
-    """The prefix, the separator and the buckets are part of the promise."""
-    assert (ASSIGNMENT_PREFIX, SEPARATOR, BUCKETS) == ("lakana-ab-1", "\x1f", 10_000)
 
 
 def test_vectors_match_in_python_and_duckdb() -> None:

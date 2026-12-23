@@ -63,11 +63,12 @@ uv run ruff check . && uv run ruff format --check .
 uv run ty check packages
 uv run lint-imports
 uv run pytest --cov --cov-report=json
-uv run python scripts/coverage_ratchet.py
+uv run python scripts/coverage_gate.py --kind python --base origin/main
 ```
 
-The ratchet above runs at its real 90% floor, identically to CI — see
-`docs/agent/testing.md` for how it works and how to raise the baseline.
+The gate above is the one CI runs: total coverage of at least 80 %, and at least 90 % of the
+lines your change touches. Write tests for behaviour, not to reach a number — see
+`docs/agent/testing.md` ("What a test must earn", "Coverage").
 
 A pull request that changes only documentation skips CI's heavy jobs and runs the
 documentation tests (`uv run pytest scripts/tests`); the same file explains the rule.

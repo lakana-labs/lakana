@@ -28,7 +28,6 @@ def test_a_plain_value_has_one_form() -> None:
 
 
 def test_forms_shorter_than_the_minimum_are_left_out() -> None:
-    assert MIN_SECRET_CHARS == 4
     assert secret_forms("abc") == set()
     short = secret_forms("a\nb")
     assert "a\nb" not in short

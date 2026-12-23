@@ -18,7 +18,6 @@ import {
   UP,
 } from "../test/table";
 import {
-  ACTIVE_STATUSES,
   cancelQuery,
   describeColumn,
   describeTable,
@@ -210,10 +209,6 @@ describe("table", () => {
     expect(server.sent.every((request) => request.headers["x-lakana-background"] === "1")).toBe(
       true,
     );
-  });
-
-  it("names the active states of a run in the server's upper case", () => {
-    expect(ACTIVE_STATUSES).toEqual(["QUEUED", "RUNNING"]);
   });
 
   it("lists the grants on exactly one level, at most 200, and says whether the server has more", async () => {

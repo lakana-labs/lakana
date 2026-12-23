@@ -381,6 +381,7 @@ for (const theme of ["light", "dark"] as const) {
     test("no horizontal scroll at 320 px, with where and used by under the name", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await stubConnections(page);
       await page.setViewportSize({ width: 320, height: 640 });
       await openList(page);
@@ -415,6 +416,7 @@ for (const theme of ["light", "dark"] as const) {
     test("with the room of a desktop, where and used by have their own columns", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await stubConnections(page);
       await openList(page);
       await expect(page.getByRole("columnheader", { name: "Where" })).toBeVisible();

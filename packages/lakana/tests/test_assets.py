@@ -706,14 +706,6 @@ def test_the_decorator_refuses_a_measures_value_of_the_wrong_shape(
         cast("Any", asset)(kind="fact", grain="g", key="none", measures=measures)
 
 
-def test_the_sdk_currencies_are_the_two_lists_together() -> None:
-    assert lakana.assets.CURRENCY_CODES == (
-        lakana.assets.CURRENT_CURRENCIES | lakana.assets.WITHDRAWN_CURRENCIES
-    )
-    assert "EUR" in lakana.assets.CURRENT_CURRENCIES
-    assert "DEM" in lakana.assets.WITHDRAWN_CURRENCIES
-
-
 def test_the_decorator_keeps_a_label_and_a_description_as_given() -> None:
     texts = {"label": "Revenue", "description": "Net of returns."}
     decorate = asset(
@@ -1089,11 +1081,6 @@ def test_a_training_set_is_an_input_of_an_asset() -> None:
 def test_training_set_is_exported() -> None:
     assert "training_set" in lakana.__all__
     assert lakana.training_set is lakana.assets.training_set
-
-
-def test_the_training_set_limits() -> None:
-    assert lakana.assets.MAX_FEATURE_NAMES == 100
-    assert lakana.assets.MAX_FEATURE_TABLES == 16
 
 
 def test_a_training_set_may_list_the_most_names() -> None:

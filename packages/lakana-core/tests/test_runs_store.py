@@ -54,7 +54,6 @@ from lakana_core.runs.store import (
     LEASE_EXPIRED_MESSAGE,
     MAINTENANCE_LOST_MESSAGE,
     QUERY_LOST_MESSAGE,
-    SWEEP_BATCH,
     WORKER_LOST_WRITE_MESSAGE,
     WRITE_LOST_MESSAGE,
     LostOutcome,
@@ -1435,7 +1434,6 @@ def test_the_count_of_a_check_is_swept_with_its_own_text_and_a_write_with_the_wr
 def test_the_sweep_takes_a_bounded_batch_oldest_first(
     session: Session, environment_id: uuid.UUID, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert SWEEP_BATCH == 100
     monkeypatch.setattr(store, "SWEEP_BATCH", 2)
     now = db_now(session)
     _worker(session, "dead", age_seconds=61, now=now)

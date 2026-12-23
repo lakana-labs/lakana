@@ -112,7 +112,6 @@ def test_login_create_append_and_query(
     assert actual.equals(expected)
 
 
-@pytest.mark.slow
 def test_every_command_group_against_the_real_app(
     cli_state: CliState,
     invoke_cli: Callable[..., Result],

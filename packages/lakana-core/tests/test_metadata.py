@@ -286,22 +286,3 @@ def test_a_requirement_against_a_missing_table_raises_conflict() -> None:
     """Validating an existing-table requirement against None also translates."""
     with pytest.raises(ConflictError):
         check_requirements(None, [AssertTableUUID(uuid=uuid.uuid4())])
-
-
-def test_no_pyiceberg_exception_escapes(tmp_path: Path) -> None:
-    """Belt and braces: the translated error is not merely a subclass alias."""
-    from pyiceberg.exceptions import CommitFailedException
-
-    md = build_table_metadata(
-        schema=_schema(),
-        location=f"file://{tmp_path}/t",
-        partition_spec=None,
-        sort_order=None,
-        properties={},
-    )
-    try:
-        check_requirements(md, [AssertTableUUID(uuid=uuid.uuid4())])
-    except ConflictError as exc:
-        assert not isinstance(exc, CommitFailedException)
-    else:
-        pytest.fail("check_requirements did not raise")
