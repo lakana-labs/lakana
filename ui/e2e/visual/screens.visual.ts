@@ -60,6 +60,36 @@ async function quiet(open: { count: number }): Promise<void> {
     .toBe(true);
 }
 
+/** Where the page notes that the pointer was pressed; it outlives a navigation. */
+const PRESSED = "visual-pointer-pressed";
+
+/**
+ * Notes each press of the pointer from now on, for {@link restPointer}.
+ *
+ * @param page - The page, before it loads anything.
+ */
+async function watchPointer(page: Page): Promise<void> {
+  await page.addInitScript((key) => {
+    const note = (): void => {
+      sessionStorage.setItem(key, "yes");
+    };
+    window.addEventListener("pointerdown", note, { capture: true });
+  }, PRESSED);
+}
+
+/**
+ * Moves the pointer to the corner if it was pressed, so the picture shows no hover of what lies
+ * under the click's place. After the keyboard alone it stays: a mouse move would take away the
+ * focus ring that belongs in the picture.
+ *
+ * @param page - The page, after the shot's `act`.
+ */
+async function restPointer(page: Page): Promise<void> {
+  if (await page.evaluate((key) => sessionStorage.getItem(key) !== null, PRESSED)) {
+    await page.mouse.move(0, 0);
+  }
+}
+
 for (const shot of SHOTS) {
   // The phone projects of playwright.visual.config.ts take only the shots tagged @phone, the
   // desktop ones every shot but those tagged @phone-only.
@@ -69,10 +99,12 @@ for (const shot of SHOTS) {
     const open = inFlight(page);
     await page.clock.setFixedTime(NOW);
     await shot.stub(page);
+    await watchPointer(page);
     await page.goto(shot.path);
     await expect(shot.ready(page)).toBeVisible({ timeout: 10_000 });
     if (shot.act !== undefined) {
       await shot.act(page);
+      await restPointer(page);
     }
     // What loads on demand after the data, also after `act` or a navigation inside the page
     // (a place's Actions, a chunk, a dialog's own read), is in the picture too.
