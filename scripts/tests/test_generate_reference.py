@@ -814,8 +814,9 @@ def test_every_route_documents_429_with_retry_after() -> None:
         if operation["responses"].get("429")
         != {
             "description": (
-                "Too many requests, over a limit the server keeps (today only the sign-in "
-                "routes have one); ask again after the seconds in `Retry-After`."
+                "Over a limit the server keeps for you, your token or your address, such as one "
+                "result page at a time; ask again after the seconds in `Retry-After`. Nothing "
+                "was done."
             ),
             "headers": {
                 "Retry-After": {
