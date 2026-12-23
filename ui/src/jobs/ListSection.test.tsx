@@ -71,6 +71,14 @@ async function aFrame(): Promise<void> {
   );
 }
 
+/**
+ * Lets the timers that are due run. Real ones: jsdom draws its frames with `setTimeout`, so a fake
+ * clock would hold them back, in the tests after it too.
+ */
+async function theTimers(): Promise<void> {
+  await act(() => new Promise((done) => setTimeout(done)));
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -87,56 +95,45 @@ describe("ListSection", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { level: 2, name: "Running now" })).toHaveFocus();
     });
-    await act(() => new Promise((done) => setTimeout(done)));
+    await theTimers();
   });
 
   it("leaves the focus alone once the person moved it away within the page", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout"] });
-    try {
-      const { rerender } = render(section(true));
-      const cancel = screen.getByRole("button", { name: "Cancel" });
-      cancel.focus();
+    const { rerender } = render(section(true));
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    cancel.focus();
 
-      // A click on a blank part of the page: the focus goes to the page, the row stays.
-      blurWithoutNext();
-      cancel.blur();
-      act(() => {
-        vi.runAllTimers();
-      });
-      rerender(section(false));
-      await aFrame();
+    // A click on a blank part of the page: the focus goes to the page, the row stays.
+    blurWithoutNext();
+    cancel.blur();
+    await theTimers();
+    rerender(section(false));
+    await aFrame();
 
-      expect(document.activeElement).toBe(document.body);
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(document.activeElement).toBe(document.body);
   });
 
-  it("does not take the focus when a frame runs before the timer of a blank click", () => {
-    vi.useFakeTimers({ toFake: ["setTimeout"] });
+  it("does not take the focus when a frame runs before the timer of a blank click", async () => {
     const frames: FrameRequestCallback[] = [];
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
       frames.push(callback);
       return frames.length;
     });
-    try {
-      const { rerender } = render(section(true));
-      const cancel = screen.getByRole("button", { name: "Cancel" });
-      cancel.focus();
-      // A render while the focus is in the section schedules a frame ...
-      rerender(section(true));
-      // ... the person clicks a blank part of the page ...
-      blurWithoutNext();
-      cancel.blur();
-      // ... and the frame comes before the timer that records it.
-      act(() => {
-        frames.at(-1)?.(0);
-      });
+    const { rerender } = render(section(true));
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    cancel.focus();
+    // A render while the focus is in the section schedules a frame ...
+    rerender(section(true));
+    // ... the person clicks a blank part of the page ...
+    blurWithoutNext();
+    cancel.blur();
+    // ... and the frame comes before the timer that records it: nothing here waits for one.
+    act(() => {
+      frames.at(-1)?.(0);
+    });
 
-      expect(document.activeElement).toBe(document.body);
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(document.activeElement).toBe(document.body);
+    await theTimers();
   });
 
   it("keeps the focus of a person who went from the section into another dialog, then on to the page, and clicked a blank part", async () => {
