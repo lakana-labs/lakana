@@ -587,7 +587,7 @@ API does not say which action creates)*:
 
 | Situation | Status |
 |---|---|
-| Delete | `204`, no body |
+| Delete | `204`, no body; one exception below |
 | Create | `201`, the created object |
 | Work accepted for later | `202` |
 | Any other action | `200` |
@@ -597,6 +597,9 @@ API does not say which action creates)*:
 
 Example: `DELETE /api/v1/environments/{environment_name}/secrets/{secret_name}` answers 204; a per-principal
 concurrency limit answers 429, not 503. No client sends a mutation again by itself after a 429.
+One delete answers `200` with a body: `DELETE .../artifacts/{name}/versions/{version}` says which files
+it freed and which it kept and why, which no route can tell afterwards. The rule names that route
+(`DELETES_WITH_AN_ANSWER` in `scripts/house_rules.py`); a new delete answers 204.
 One exception hides which limit it was: beginning an artifact upload answers the same 503 for the
 caller's own second manifest as for a full server.
 

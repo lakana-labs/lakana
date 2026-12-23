@@ -144,6 +144,12 @@ answers (`401`, `403`, `404`, `409` and others) are listed with the routes that 
 with the body of [an error](#error-codes). A change of that wording is not a change of the
 contract. Every route is described below, in [The routes, by area](#the-routes-by-area).
 
+## What a delete answers
+
+A `DELETE` answers `204` without a body. One answers `200` with a body:
+`DELETE /api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/versions/{version}` lists the
+files it freed and the ones it kept, which cannot be read afterwards.
+
 ## Error codes
 
 Every refusal and failure of the platform API has one body:

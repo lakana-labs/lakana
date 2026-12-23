@@ -1,6 +1,7 @@
 """Tests for the house-rules ratchet: a new public surface follows the house rules."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -311,6 +312,18 @@ def test_a_delete_that_answers_200_fails() -> None:
     fine = {"responses": {"204": {"description": "Gone"}}}
     found = _rest({"/api/v1/a": {"delete": deleting}, "/api/v1/b": {"delete": fine}})
     assert found == {Violation("rest-delete-204", "DELETE /api/v1/a")}
+
+
+def test_only_the_delete_of_an_artifact_version_may_answer_200() -> None:
+    """It says what it freed and kept; the exception is that route alone, not its neighbours."""
+    deleting = {"responses": {"200": {"description": "OK"}}}
+    version = "/api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/versions/{version}"
+    neighbours = [version.replace("artifacts", "models"), version.rsplit("/", 2)[0]]
+    found = _rest({path: {"delete": deleting} for path in [version, *neighbours]})
+    assert found == {
+        Violation("rest-delete-204", "DELETE " + re.sub(r"{\w+}", "{}", path))
+        for path in neighbours
+    }
 
 
 def test_an_error_body_without_a_code_fails() -> None:
