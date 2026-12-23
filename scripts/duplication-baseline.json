@@ -1,6 +1,6 @@
 {
-  "duplicated_lines": 928,
-  "clones": 56,
+  "duplicated_lines": 907,
+  "clones": 55,
   "pairs": {
     "lakana-core/src/lakana_core/artifacts/manifest.py ↔ lakana/src/lakana/_artifact_manifest.py": {
       "clones": 1,
@@ -99,8 +99,8 @@
       "lines": 11
     },
     "lakana-server/src/lakana_server/api/platform/schemas.py ↔ lakana/src/lakana/_models.py": {
-      "clones": 8,
-      "lines": 121
+      "clones": 7,
+      "lines": 100
     },
     "lakana-server/src/lakana_server/api/platform/schemas.py ↔ lakana/src/lakana/resources/column_masks.py": {
       "clones": 1,
