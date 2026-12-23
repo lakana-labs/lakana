@@ -1009,9 +1009,40 @@ promised columns hides the table from the list; adding columns does not.
 The walk is yours: a table you may not read is not listed, and neither is a comparison downstream
 of a prediction table you may not read. Lakana looks at the first 50 tables it reaches, nearest
 first; when there were more, `truncated` is `true`, and a comparison further away may be missing.
-The tables are listed by `GET …/models/{name}/comparisons`, `client.models.comparisons` and the
-Compare page of the web interface, which reads their rows as you, with your masks and row
-filters ([Look at a model](../how-to/look-at-a-model.md#5-compare-versions)).
+The tables are listed by `GET …/models/{name}/comparisons`, `client.models.comparisons`,
+`lakana model compare` and the Compare page of the web interface, which reads their rows as you,
+with your masks and row filters ([Look at a model](../how-to/look-at-a-model.md#5-compare-versions)).
+
+### Comparing versions from the command line
+
+`lakana model compare` puts versions of one model side by side: a column per version, headed by
+its number and the pointers that name it (`version 2 (champion)`), and a row per metric its
+training logged, with an empty cell where a version has no such metric. Each version is one
+training run, with its own run, commit and metrics. Without version numbers it compares the
+versions `champion` and `challenger` name. When those are fewer than two distinct versions (one
+pointer stands, both name the same version, or neither stands), it adds the newest live versions
+beside them up to two, in ascending order; a model with one live version is shown alone, with a
+line that says so and how many versions were deleted. A pointer that names a deleted version
+shows it, marked `deleted`; when no live version stands beside it, the line says the model has no
+live version and counts that one among the deleted. Name up to 10 versions to compare them in
+the order given. Below the table it lists the
+comparison tables found downstream of the model, as above, each with the `lakana table preview`
+command that shows its rows:
+
+<!-- source: docs/examples/model-registry/run.sh#model-compare -->
+```bash
+lakana model compare gold.churn_model --env dev
+```
+
+A reader who may not read the model is refused (exit 5) with the same words whether it exists or
+not, and a table the reader may not read is not listed. `--output json` prints one object:
+`versions` (each as `lakana model version show` prints it), `comparisons` (each with `table`,
+`kind`, `by` and `columns`) and `comparisons_truncated`. When the comparison tables cannot be
+listed, for example while the server's lineage graph is busy, the versions are still printed
+(`comparisons` and `comparisons_truncated` are `null` in JSON), then the error, and the command
+exits with the error's code. The whole example, with its output:
+[Score it in shadow](../how-to/train-and-score-a-model.md#score-it-in-shadow). The options are in the
+[CLI reference](cli/lakana-model.md#lakana-model-compare).
 
 ## Drift
 

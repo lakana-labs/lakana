@@ -97,6 +97,13 @@ COMMANDS: dict[str, tuple[str, ...]] = {
     "model ab-test show": ("models.ab_tests.get",),
     "model ab-test history": ("models.ab_tests.history", "models.ab_tests.iter_history"),
     "model ab-test run list": ("models.ab_tests.runs.list", "models.ab_tests.runs.iter"),
+    "model compare": (
+        "models.pointers.iter",
+        "models.versions.iter",
+        "models.versions.get",
+        "models.comparisons.list",
+        "models.comparisons.iter",
+    ),
     "sql": (
         "client.sql",
         "queries.submit",
