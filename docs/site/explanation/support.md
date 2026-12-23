@@ -39,8 +39,9 @@ when you use it, and where to go with a question or a problem.
 - **Linux** is the platform the automated tests run on, with Python 3.11 and 3.14, and with the
   Compose bundle.
 - **macOS** is meant to work for local mode, but no automated test runs on it. Please report what
-  does not work there. It needs Python 3.13 or newer: with an older one, `lakana server start --local` stops before it starts anything, and a
-  worker started by hand stops at start, each with a message that says so.
+  does not work there. It needs Python 3.13 or newer: with an older one,
+  `lakana server start --local` stops before it starts anything, and a worker started by hand stops
+  at start, each with a message that says so.
 - **Windows** is planned through WSL 2, the Linux environment built into Windows (issue #62).
   It has not been verified yet. Native Windows is not supported.
 

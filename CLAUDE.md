@@ -36,8 +36,8 @@ import-linter enforces these boundaries; `uv run lint-imports` checks them.
    and prints them; `lakana-core`, shared fixtures, `pyproject.toml`, `uv.lock` or `scripts/`
    select everything). In CI only:
    `pytest --cov --cov-report=json` with `scripts/coverage_gate.py` (80 % floor, 90 % of the
-   changed lines), and Python 3.11 and
-   3.13. A local pytest is not a gate result and must never be presented as one — the
+   changed lines), and Python 3.11 and 3.13. A local pytest is not a gate result and must never
+   be presented as one — the
    gate refuses a report older than the code rather than lie
    (`docs/agent/testing.md`, "Local gates"). For `ui/`: `npm --prefix ui run check` and
    `npm --prefix ui run e2e:smoke` (Node 26; `docs/agent/testing.md`, "The `ui/` gates"); the UI

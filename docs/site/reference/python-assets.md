@@ -642,7 +642,8 @@ def daily_orders(ctx) -> pl.DataFrame:
   and start, but `scheduled_for` stays that of the run it resumes, so the example reads the same
   day's file. If the resumed run had no scheduled time, the example goes by the new start.
 - **Resume before the next run.** If a newer run has succeeded since, resuming the older one writes
-  the older day over the newer in a table that is replaced. Start a fresh run instead.
+  the older day over the newer in a table that is replaced, and older times into one that is
+  appended to, which a reader with a watermark on that time skips. Start a fresh run instead.
 - **One run can stand in for several times.** After downtime, one run covers the times that were
   missed, and `scheduled_for` names the newest. To load everything since the last write, use a
   `watermark` instead.

@@ -6,7 +6,7 @@ The kernel's ``ru_maxrss`` of a reaped child is not a measure of the child on Li
 peak is the child's own ``VmHWM`` (`lakana_worker.own_peak`), which the child reports about
 itself at its end, or the last reading of the memory watchdog for a child that was killed.
 Processor time is not inherited and always comes from ``wait4``. macOS has no ``/proc``, but its
-``ru_maxrss`` is the child's own (a macOS CI test shows it is not inherited), in bytes: the child
+``ru_maxrss`` is the child's own (measured on macOS: it is not inherited), in bytes: the child
 reports it about itself through ``getrusage``, and ``wait4`` gives the same figure.
 """
 

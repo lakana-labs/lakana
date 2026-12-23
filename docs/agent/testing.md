@@ -518,7 +518,8 @@ every missing output of it means "the lean tier".
 - **No macOS job.** There was one, in the full tier, until 23 December 2026; the maintainer removed
   it. GitHub often had no free macOS machine, and the night then counted as failed. Local mode still
   supports macOS (Python 3.13 and later). Code that differs there gets a seam (a missing
-  `os.O_PATH`, `sys.platform`, an errno), so that its macOS branch is tested on Linux.
+  `os.O_PATH`, `sys.platform`, an errno), so that its macOS branch is tested on Linux as far as
+  that goes. No test needs a real Mac: one that never runs in CI is not kept.
 
 ### Scorecard, Semgrep and the release workflow
 
@@ -1110,9 +1111,9 @@ need neither uv nor the network.
 
 ## CI runners
 
-Every CI job runs on a GitHub-hosted runner: `ubuntu-latest`. There is no switch to a runner of your own (there was one, a repository variable
-`CI_RUNNER`, until 22 December 2026; nothing used it). `scripts/tests/test_workflows.py` pins that
-every job of every workflow names it.
+Every CI job runs on a GitHub-hosted runner: `ubuntu-latest`. There is no switch to
+a runner of your own (there was one, a repository variable `CI_RUNNER`, until 22 December 2026;
+nothing used it). `scripts/tests/test_workflows.py` pins that every job of every workflow names it.
 
 ## Memory limit
 
@@ -2027,8 +2028,9 @@ failure on `main`.
 Local runs before a push are lean and **selected by the package graph**: the static checks always,
 and the tests that import a package the change touches, read from the test files themselves. Nothing
 local replaces a CI gate: **the coverage gate, Python 3.11 and 3.13, and the oldest Polars
-run only in CI** (`test (3.14)`, `test (3.11)`, the 3.11 job's Polars step). A local run of them is for reproducing a failure CI showed, and a coverage number
-from a local run of some packages is not a gate result: never report it as one.
+run only in CI** (`test (3.14)`, `test (3.11)`, the 3.11 job's Polars step). A local
+run of them is for reproducing a failure CI showed, and a coverage number from a local run of some
+packages is not a gate result: never report it as one.
 
 Always, whatever changed:
 

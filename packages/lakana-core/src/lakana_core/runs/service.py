@@ -2072,7 +2072,7 @@ class RunService:
         trigger
             What starts the run. ``schedule`` needs no caller and only the bound principal.
         scheduled_for
-            The time the schedule named, for a scheduled run or one that resumes it.
+            For a scheduled run, the time the schedule named.
         missed
             How many earlier scheduled times the run stands in for.
 
