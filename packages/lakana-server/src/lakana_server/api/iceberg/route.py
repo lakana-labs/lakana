@@ -116,7 +116,7 @@ def _error_response(exc: Exception, status_code: int, message: str) -> JSONRespo
     headers = {"Retry-After": "5"} if isinstance(exc, StorageUnavailableError) else None
     return JSONResponse(
         status_code=status_code,
-        content=iceberg_error(exc, status_code, message),
+        content=iceberg_error(type(exc).__name__, status_code, message),
         headers=headers,
     )
 

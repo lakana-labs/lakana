@@ -27,8 +27,10 @@ from typing import Any, TypeVar
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from starlette.routing import BaseRoute, Match
+from starlette.routing import Match
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from lakana_server.errors import PayloadTooLargeError, refusal_body
 
 _Endpoint = TypeVar("_Endpoint", bound=Callable[..., Any])
 
@@ -107,9 +109,6 @@ class BodyLimitMiddleware:
         The limit, in bytes; a body of exactly this size is accepted.
     exempt
         The routes that stream their own body (`streaming_routes`).
-    iceberg
-        The routes of the Iceberg REST catalog, whose errors have their own shape. Matched the
-        way `exempt` is, so a `root_path` is handled the same.
     """
 
     def __init__(
@@ -117,12 +116,10 @@ class BodyLimitMiddleware:
         app: ASGIApp,
         max_bytes: int,
         exempt: list[APIRoute],
-        iceberg: Iterable[BaseRoute] = (),
     ) -> None:
         self.app = app
         self.max_bytes = max_bytes
         self._exempt = exempt
-        self._iceberg = list(iceberg)
 
     def _is_exempt(self, scope: Scope) -> bool:
         """Say whether the request is for a route that streams its own body.
@@ -151,16 +148,13 @@ class BodyLimitMiddleware:
         send
             The ASGI send channel.
         """
-        message = _too_large_message(self.max_bytes)
-        if any(route.matches(scope)[0] != Match.NONE for route in self._iceberg):
-            content: dict[str, Any] = {
-                "error": {"message": message, "type": "PayloadTooLargeError", "code": 413}
-            }
-        else:
-            content = {
-                "detail": message,
-                "code": "payload_too_large",
-            }
+        content = refusal_body(
+            scope,
+            413,
+            _too_large_message(self.max_bytes),
+            code=PayloadTooLargeError.code,
+            kind=PayloadTooLargeError.__name__,
+        )
         await JSONResponse(content, status_code=413)(scope, receive, send)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:

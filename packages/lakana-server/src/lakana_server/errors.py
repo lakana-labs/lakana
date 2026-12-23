@@ -17,6 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
+from starlette.types import Scope
 
 from lakana_core.errors import (
     AlreadyExistsError,
@@ -100,13 +101,62 @@ ICEBERG_PATHS = "/v1/"
 """What every path of the Iceberg REST catalog starts with."""
 
 
-def iceberg_error(exc: Exception, status_code: int, message: str) -> dict[str, object]:
+def app_path(scope: Scope) -> str:
+    """Read the request path below the server's path prefix.
+
+    Parameters
+    ----------
+    scope
+        The ASGI scope.
+
+    Returns
+    -------
+    str
+        `path` without a leading `root_path`.
+    """
+    path: str = scope.get("path", "")
+    root: str = scope.get("root_path", "")
+    if root and path.startswith(root):
+        return path[len(root) :]
+    return path
+
+
+def refusal_body(
+    scope: Scope, status_code: int, message: str, *, code: str, kind: str
+) -> dict[str, object]:
+    """Build the error body of the surface a request is for, where no route has answered it.
+
+    Parameters
+    ----------
+    scope
+        The ASGI scope of the request.
+    status_code
+        The HTTP status.
+    message
+        The message for the caller.
+    code
+        The platform API's stable name of the error.
+    kind
+        The Iceberg REST specification's `type` of the error.
+
+    Returns
+    -------
+    dict
+        `iceberg_error` for a path of the Iceberg REST catalog, matched by a route or not; else
+        ``{"detail", "code"}``.
+    """
+    if app_path(scope).startswith(ICEBERG_PATHS):
+        return iceberg_error(kind, status_code, message)
+    return {"detail": message, "code": code}
+
+
+def iceberg_error(kind: str, status_code: int, message: str) -> dict[str, object]:
     """Build the error body the Iceberg REST specification asks for.
 
     Parameters
     ----------
-    exc
-        The error; its class name is the specification's `type`.
+    kind
+        The specification's `type`: the name of the error's class.
     status_code
         The HTTP status, which the specification repeats as `code`.
     message
@@ -117,7 +167,7 @@ def iceberg_error(exc: Exception, status_code: int, message: str) -> dict[str, o
     dict
         ``{"error": {"message", "type", "code"}}``.
     """
-    return {"error": {"message": message, "type": type(exc).__name__, "code": status_code}}
+    return {"error": {"message": message, "type": kind, "code": status_code}}
 
 
 class PayloadTooLargeError(LakanaError):
@@ -549,17 +599,14 @@ def install_exception_handlers(app: FastAPI) -> None:
         assert isinstance(exc, HTTPException)  # nosec B101 -- registered for it only
         if exc.status_code in {204, 304}:
             return Response(status_code=exc.status_code, headers=exc.headers)
-        if request.url.path.startswith(ICEBERG_PATHS):
-            return JSONResponse(
-                status_code=exc.status_code,
-                content=iceberg_error(exc, exc.status_code, str(exc.detail)),
-                headers=exc.headers,
-            )
-        return JSONResponse(
-            status_code=exc.status_code,
-            content={"detail": str(exc.detail), "code": http_error_code(exc.status_code)},
-            headers=exc.headers,
+        content = refusal_body(
+            request.scope,
+            exc.status_code,
+            str(exc.detail),
+            code=http_error_code(exc.status_code),
+            kind=type(exc).__name__,
         )
+        return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)
 
     def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
         """Answer an error no other handler knows (a bug) without saying anything of it.
@@ -570,18 +617,20 @@ def install_exception_handlers(app: FastAPI) -> None:
         Parameters
         ----------
         request
-            The request. Unused; required by FastAPI's exception handler signature.
+            The request, for its path.
         exc
-            The error. Unused: its text may hold anything, so it never reaches the client.
+            The error: its text may hold anything, so it never reaches the client.
 
         Returns
         -------
         JSONResponse
-            Status 500 with `{"detail": UNEXPECTED, "code": "internal_error"}`.
+            Status 500 with `{"detail": UNEXPECTED, "code": "internal_error"}`, or Iceberg's
+            shape below its paths, with the error's class name as the `type`.
         """
-        return JSONResponse(
-            status_code=500, content={"detail": UNEXPECTED, "code": LakanaError.code}
+        content = refusal_body(
+            request.scope, 500, UNEXPECTED, code=LakanaError.code, kind=type(exc).__name__
         )
+        return JSONResponse(status_code=500, content=content)
 
     app.add_exception_handler(LakanaError, handle_lakana_error)
     app.add_exception_handler(RequestValidationError, handle_validation_error)

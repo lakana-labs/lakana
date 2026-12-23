@@ -90,7 +90,6 @@ def test_unknown_host_is_refused_with_the_setting_named(client: TestClient) -> N
     r = client.get("/", headers={"Host": "evil.example:8000"})
     assert r.status_code == 421
     assert r.json()["code"] == "host_not_allowed"
-    assert r.json()["code"] == "host_not_allowed"
     assert "LAKANA_UI__PUBLIC_URL" in r.json()["detail"]
     assert "evil" not in r.text
 
@@ -145,6 +144,40 @@ def test_every_session_cookie_name_makes_browser_traffic(client: TestClient, coo
     """Any `lakana_session*` or `__Host-lakana_session` name, in any letter case."""
     r = client.get("/api/v1/whoami", headers={"Cookie": cookie, "Host": "evil.example:8000"})
     assert r.status_code == 421
+
+
+@pytest.mark.parametrize("prefix", ["", "/lakana"], ids=["no-prefix", "root-path"])
+@pytest.mark.parametrize(
+    ("method", "path", "headers", "body", "status"),
+    [
+        ("POST", "/v1/no/such/path", {}, b"x" * 2_000_000, 413),
+        ("GET", "/v1/config", {**COOKIE, "Host": "evil.example:8000"}, b"", 421),
+        ("POST", "/v1/config", {**COOKIE, "Origin": "https://evil.example"}, b"", 403),
+        ("GET", "/v1/no/such/path", {}, b"", 404),
+        ("DELETE", "/v1/config", {}, b"", 405),
+    ],
+    ids=["too-large", "host", "origin", "unknown-path", "method"],
+)
+def test_every_refusal_below_v1_has_the_iceberg_shape(
+    ui_dist: Path,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    prefix: str,
+    method: str,
+    path: str,
+    headers: dict[str, str],
+    body: bytes,
+    status: int,
+) -> None:
+    """An engine parses only the specification's body, whichever layer refuses the request."""
+    monkeypatch.setattr(lakana_server.ui, "UI_DIST", ui_dist)
+    app = create_app(settings.model_copy(update={"ui": UiConfig(enabled=True)}))
+    client = TestClient(app, base_url=PUBLIC, root_path=prefix)
+    response = client.request(method, prefix + path, headers=headers, content=body)
+    assert response.status_code == status
+    error = response.json()["error"]
+    assert (set(response.json()), set(error)) == ({"error"}, {"message", "type", "code"})
+    assert error["code"] == status
 
 
 def test_sign_in_route_with_an_unknown_host_is_refused(client: TestClient) -> None:
