@@ -87,6 +87,12 @@ const SCREENS: readonly Screen[] = [
     loaded: (page) => page.getByRole("link", { name: "7", exact: true }),
   },
   {
+    name: "Models › Compare",
+    stub: stubModels,
+    path: `${MODEL_PAGE}/compare`,
+    loaded: (page) => page.getByRole("link", { name: "gold.churn_ab_result" }),
+  },
+  {
     name: "Models › a version's drift",
     stub: stubModels,
     path: `${VERSION_PAGE}/drift`,

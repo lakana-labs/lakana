@@ -1,20 +1,22 @@
 /**
  * A model's Versions tab: every version, newest first, a page at a time, each with its pointers,
- * format, when and by whom it was stored, how it drifts and its first metrics.
+ * format, when and by whom it was stored, how it drifts and its first metrics. A box on each live
+ * version picks it for Compare; the picked versions live in the address (`?pick=3,5`).
  *
  * @packageDocumentation
  */
 import { type JSX, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import { listModelVersions, type ModelRef, type ModelVersionOut } from "../api/models";
 import { openFromCell, Unknown, When } from "../catalog/cells";
 import { useCursorPages } from "../catalog/views/useCursorPages";
 import { ViewList } from "../catalog/views/ViewList";
 import { markedText } from "../shell/VisibleText";
+import { parseVersions } from "./compareVersions";
 import { HeadRow, Person } from "./frame";
-import { versionPath } from "./paths";
+import { comparePath, versionPath } from "./paths";
 import { DriftState, FormatWord, PointerPill, RunsCodePill } from "./words";
 import "./modelStrings";
 
@@ -29,18 +31,30 @@ interface VersionRowProps {
   readonly version: ModelVersionOut;
   /** The metrics shown as columns, by name. */
   readonly metrics: readonly string[];
+  /** Whether the version is picked for Compare. */
+  readonly picked: boolean;
+  /** Picks the version for Compare, or leaves it out again. */
+  readonly onPick: (version: number, picked: boolean) => void;
 }
 
 /**
  * One version's row: a live one opens its page, a deleted one is plain text marked Deleted.
  *
- * @param props - The model, the version and the metric columns.
+ * @param props - The model, the version, the metric columns and whether it is picked.
  * @param props.modelRef - The model.
  * @param props.version - The version.
  * @param props.metrics - The metric columns.
+ * @param props.picked - Whether it is picked for Compare.
+ * @param props.onPick - Picks it, or leaves it out.
  * @returns The row.
  */
-function VersionRow({ modelRef: ref, version, metrics }: VersionRowProps): JSX.Element {
+function VersionRow({
+  modelRef: ref,
+  version,
+  metrics,
+  picked,
+  onPick,
+}: VersionRowProps): JSX.Element {
   const { t, i18n } = useTranslation();
   const numbers = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 4 });
   const live = version.deleted_at === null;
@@ -48,6 +62,18 @@ function VersionRow({ modelRef: ref, version, metrics }: VersionRowProps): JSX.E
     // Cells with hover text sit above the row's link overlay so the pointer reaches them; a plain
     // click on one is handed to the link. The keyboard has the link.
     <tr onClick={live ? openFromCell : undefined}>
+      <td className="models-pick">
+        {live && (
+          <input
+            type="checkbox"
+            checked={picked}
+            aria-label={t("models.compare.pick", { version: version.version })}
+            onChange={(event) => {
+              onPick(version.version, event.target.checked);
+            }}
+          />
+        )}
+      </td>
       <td>
         {live ? (
           <Link className="row-name" to={versionPath(ref, version.version)}>
@@ -128,6 +154,19 @@ export function VersionsTab({ modelRef: ref }: { readonly modelRef: ModelRef }):
     (version) => version.deleted_at === null && Object.keys(version.metrics).length > 0,
   );
   const metrics = Object.keys(named?.metrics ?? {}).slice(0, METRIC_COLUMNS);
+  const [search, setSearch] = useSearchParams();
+  const picked = parseVersions(search.get("pick") ?? "") ?? [];
+  const pick = (version: number, on: boolean): void => {
+    const next = on ? [...picked, version] : picked.filter((each) => each !== version);
+    const query = new URLSearchParams(search);
+    if (next.length === 0) {
+      query.delete("pick");
+    } else {
+      query.set("pick", next.join(","));
+    }
+    // At once, not in a transition: the box shows what the address holds, so it must not lag.
+    setSearch(query, { replace: true, flushSync: true });
+  };
   return (
     <ViewList
       pages={pages}
@@ -136,11 +175,21 @@ export function VersionsTab({ modelRef: ref }: { readonly modelRef: ModelRef }):
       region={t("models.versions.region")}
       rowsOpen
       scroll="models-scroll"
-      toolbar={{ count: "models.versions" }}
+      toolbar={{
+        count: "models.versions",
+        filters: (
+          <Link className="button" to={comparePath(ref, picked)}>
+            {picked.length === 0
+              ? t("models.compare.link")
+              : t("models.compare.linkCount", { count: picked.length })}
+          </Link>
+        ),
+      }}
       head={
         <HeadRow
           open
           columns={[
+            { label: t("models.compare.picked"), hidden: true },
             { label: t("models.versions.version") },
             { label: t("models.versions.pointers") },
             { label: t("models.versions.format") },
@@ -153,7 +202,14 @@ export function VersionsTab({ modelRef: ref }: { readonly modelRef: ModelRef }):
       }
     >
       {versions.map((version) => (
-        <VersionRow key={version.version} modelRef={ref} version={version} metrics={metrics} />
+        <VersionRow
+          key={version.version}
+          modelRef={ref}
+          version={version}
+          metrics={metrics}
+          picked={picked.includes(version.version)}
+          onPick={pick}
+        />
       ))}
     </ViewList>
   );

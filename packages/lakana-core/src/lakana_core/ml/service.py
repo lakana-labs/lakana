@@ -62,6 +62,7 @@ from lakana_core.auth import (
     Securable,
     permits_each,
 )
+from lakana_core.catalog.graph_service import GraphService
 from lakana_core.catalog.identity import resolve_environment_id, resolve_table_id
 from lakana_core.catalog.service import CatalogService
 from lakana_core.db import db_now
@@ -89,6 +90,7 @@ from lakana_core.errors import (
 )
 from lakana_core.identifiers import NamespacePath, TableRef, shown
 from lakana_core.identity.task_tokens import tables_behind
+from lakana_core.ml.comparisons import ComparisonPage, find_comparisons
 from lakana_core.ml.formats import RUNS_CODE_FORMATS
 from lakana_core.ml.identity import declared_models, is_model, model_task
 from lakana_core.ml.pointers import (
@@ -124,7 +126,13 @@ from lakana_core.models import (
     TaskToken,
 )
 from lakana_core.models.query_run import QueryOrigin, QueryRunStatus
-from lakana_core.pagination import LIST_LIMIT_DEFAULT, PAGE_LIMIT_MAX, Page, page_in_order
+from lakana_core.pagination import (
+    LIST_LIMIT_DEFAULT,
+    PAGE_LIMIT_MAX,
+    Page,
+    check_list_limit,
+    page_in_order,
+)
 from lakana_core.projects.definition import DefiningFile, deployed_entries, owned_by_git
 from lakana_core.projects.manifest import (
     entry_input_kinds,
@@ -2291,6 +2299,64 @@ class MlModelService:
         )
 
     # jscpd:ignore-end
+
+    def list_comparisons(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        graph: GraphService,
+        *,
+        limit: int = LIST_LIMIT_DEFAULT,
+        cursor: str | None = None,
+    ) -> ComparisonPage:
+        """List the tables downstream of a model that hold a comparison, by name.
+
+        Checks the model as every read under it does, then walks down from it as the reader
+        (`lakana_core.ml.comparisons.find_comparisons`).
+
+        Parameters
+        ----------
+        p
+            The reader.
+        ref
+            The model.
+        graph
+            The metadata graph on the same session.
+        limit
+            Most tables returned (1 to `PAGE_LIMIT_MAX`).
+        cursor
+            The `next_cursor` of the previous page.
+
+        Returns
+        -------
+        ComparisonPage
+            One page of the tables the reader may read, and whether the search stopped at its
+            cap.
+
+        Raises
+        ------
+        PermissionDenied
+            If the reader may not read the name, whether the model exists or not.
+        NotFoundError
+            If no artifact has the name, or it is not a model.
+        ValidationError
+            If the name belongs to a table or a view, `limit` is out of range, or `cursor` is
+            not one this list issued.
+        GraphBusyError
+            If the walk ran past the graph's time budget.
+        """
+        self._model_row(p, ref)
+        check_list_limit(limit, PAGE_LIMIT_MAX)
+        found, truncated = find_comparisons(graph, self._session, p, ref.environment, ref)
+        page = page_in_order(
+            found,
+            kind="model-comparisons",
+            key_of=lambda table: (table.table,),
+            limit=limit,
+            cursor=cursor,
+            limit_max=PAGE_LIMIT_MAX,
+        )
+        return ComparisonPage(page.items, page.next_cursor, truncated)
 
     @staticmethod
     def _no_pointer(ref: TableRef, pointer: str) -> NotFoundError:

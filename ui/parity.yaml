@@ -513,6 +513,8 @@
   { class: read, part: 9, done: true }
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}/profile":
   { class: read, part: 9, done: true }
+"GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/comparisons":
+  { class: read, part: 9, done: true, note: "the Compare page's outcomes" }
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/drift":
   { class: read, part: 9, done: true }
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers":

@@ -160,6 +160,7 @@ describe("a model's page", () => {
     expect(within(deleted as HTMLElement).queryByRole("link")).toBeNull();
     // The metric columns are the newest version's first three, the same on every row.
     expect(screen.getAllByRole("columnheader").map((head) => head.textContent)).toEqual([
+      "Versions to compare",
       "Version",
       "Pointers",
       "Format",

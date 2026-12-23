@@ -31,6 +31,7 @@ import { statusOf } from "./status";
 import type { DriftState as DriftStateValue } from "../api/models";
 import { DriftReason } from "../models/DriftTab";
 import { ProfileState } from "../models/TrainingTab";
+import { ComparisonState } from "../models/OutcomeComparison";
 import {
   ChangeWord,
   DriftResultState,
@@ -387,5 +388,22 @@ describe("values the interface does not know", () => {
     const pill = container.querySelector(".status-label");
     expect(pill).toHaveTextContent("stale");
     expect(pill?.querySelector(".status-glyph-other")).not.toBeNull();
+  });
+
+  it("words the comparison states it knows and shows one it does not as sent", () => {
+    // The Compare page words compare_groups' `state` it knows; the Queries grid above keeps
+    // showing every value as stored.
+    expect(knownWord(<ComparisonState state="ok" />)).toBe("Enough rows");
+    expect(knownWord(<ComparisonState state="too_few" />)).toBe("Too few rows to compare");
+    expect(otherWord(<ComparisonState state="underpowered" />)).toBe("underpowered");
+    // A state it knows is a pill with its own glyph too, so one column shows one form.
+    for (const [state, glyph] of [
+      ["ok", "succeeded"],
+      ["too_few", "warning"],
+    ] as const) {
+      const { container, unmount } = render(<ComparisonState state={state} />);
+      expect(container.querySelector(`.status-label .status-glyph-${glyph}`)).not.toBeNull();
+      unmount();
+    }
   });
 });

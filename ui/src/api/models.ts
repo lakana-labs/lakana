@@ -3,7 +3,7 @@
  * pointers, the moves of a pointer, a model's A/B tests with their history and group sizes, a
  * version's training profile and a model's drift results, the same routes `lakana model
  * list|show`, `model version list|show`, `model pointer list|history`, `model ab-test
- * list|show|history|run list`, `model profile show` and `model drift list` use. Every one is a read; nothing
+ * list|show|history|run list`, `model profile show` and `model drift list` use, and the comparison tables of a model. Every one is a read; nothing
  * in the area changes a model.
  *
  * @packageDocumentation
@@ -587,6 +587,47 @@ export async function abTestRuns(
     withQuery(path, pageQuery(cursor)),
   );
   return { items: page.items, nextCursor: page.next_cursor, hiddenTables: page.hidden_tables };
+}
+
+/** The kind of a comparison table; an open list. */
+type ComparisonKind = "metrics" | "groups";
+
+/** A table downstream of a model that holds a comparison of its predictions. */
+export interface ModelComparisonOut {
+  /** The table's dotted name. */
+  readonly table: string;
+  /** `metrics` (`lakana.compare`) or `groups` (`lakana.compare_groups`); an open list. */
+  readonly kind: ComparisonKind;
+  /** The columns it is grouped by, in schema order; for `groups` the group column is among them. */
+  readonly by: readonly string[];
+  /** All its columns, in schema order. */
+  readonly columns: readonly string[];
+}
+
+/** A model's comparison tables, and whether the server's search stopped at its cap. */
+export interface ModelComparisons {
+  /** The tables the reader may read, by name. */
+  readonly items: readonly ModelComparisonOut[];
+  /** Whether more tables lay downstream than the server examines (50). */
+  readonly truncated: boolean;
+}
+
+/**
+ * Reads the tables downstream of a model that hold a comparison of its predictions, found by
+ * the server by lineage and shape as the reader: one page holds them all.
+ *
+ * @param ref - The model.
+ * @returns The tables and whether the search was cut.
+ * @throws {ApiError} for a refusal: 403 alike whether or not the model exists.
+ */
+export async function listComparisons(ref: ModelRef): Promise<ModelComparisons> {
+  const query = pageQuery(null);
+  query.set("limit", String(LONG_PAGE));
+  const page = await api.request<PageOut<ModelComparisonOut> & { readonly truncated: boolean }>(
+    "GET",
+    withQuery(modelApiPath(ref, "/comparisons"), query),
+  );
+  return { items: page.items, truncated: page.truncated };
 }
 
 /** The kind of a drift result; an open list. */

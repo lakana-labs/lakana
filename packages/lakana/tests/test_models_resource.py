@@ -14,6 +14,8 @@ import pytest
 from lakana._config import ResolvedConfig
 from lakana._http import HttpTransport
 from lakana._models import (
+    ModelComparison,
+    ModelComparisonPage,
     ModelDriftSummary,
     ModelFeature,
     ModelInfo,
@@ -625,3 +627,86 @@ def test_sdk_model_has_trained_at_and_drift() -> None:
         str(caught.value)
         == "The server's answer is not a model's drift as a Lakana server sends it."
     )
+
+
+COMPARISON: dict[str, Any] = {
+    "table": "gold.churn_comparison",
+    "kind": "metrics",
+    "by": ["model_pointer"],
+    "columns": ["model_pointer", "prediction", "metric", "value", "rows"],
+}
+"""A `ModelComparisonOut` as the server sends it."""
+
+
+def _comparisons(request: httpx.Request) -> httpx.Response:
+    """Answer the comparisons route of `models.churn` in two pages.
+
+    Parameters
+    ----------
+    request
+        The request.
+
+    Returns
+    -------
+    httpx.Response
+        The canned answer.
+    """
+    if request.url.params.get("cursor") is None:
+        groups = {**COMPARISON, "table": "gold.churn_ab_result", "kind": "groups"}
+        return httpx.Response(200, json={"items": [groups], "next_cursor": "c", "truncated": True})
+    return httpx.Response(200, json={"items": [COMPARISON], "next_cursor": None, "truncated": True})
+
+
+def test_sdk_comparisons_list_is_a_page_and_iter_walks_it() -> None:
+    calls: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.raw_path.decode())
+        return _comparisons(request)
+
+    http = httpx.Client(transport=httpx.MockTransport(answer), base_url=_CONFIG.url)
+    transport = HttpTransport(_CONFIG, http_client=http)
+    comparisons = Models(transport, Artifacts(transport)).comparisons
+    page = comparisons.list("dev", "models.churn", limit=1)
+    assert isinstance(page, ModelComparisonPage)
+    assert (len(page), page.next_cursor, page.truncated) == (1, "c", True)
+    (first,) = page
+    assert (first.table, first.kind, first.by) == (
+        "gold.churn_ab_result",
+        "groups",
+        ("model_pointer",),
+    )
+    assert calls == [f"{_MODELS}/comparisons?limit=1"]
+    walked = list(comparisons.iter("dev", "models.churn", page_size=1))
+    assert walked == [
+        ModelComparison(
+            table="gold.churn_ab_result",
+            kind="groups",
+            by=("model_pointer",),
+            columns=("model_pointer", "prediction", "metric", "value", "rows"),
+        ),
+        ModelComparison(
+            table="gold.churn_comparison",
+            kind="metrics",
+            by=("model_pointer",),
+            columns=("model_pointer", "prediction", "metric", "value", "rows"),
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"items": [{**COMPARISON, "by": "model_pointer"}], "next_cursor": None, "truncated": False},
+        {"items": [COMPARISON], "next_cursor": None},
+        {"items": [{**COMPARISON, "kind": None}], "next_cursor": None, "truncated": False},
+    ],
+)
+def test_an_odd_comparison_page_is_refused(body: dict[str, Any]) -> None:
+    http = httpx.Client(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body)),
+        base_url=_CONFIG.url,
+    )
+    transport = HttpTransport(_CONFIG, http_client=http)
+    with pytest.raises(InvalidResponse):
+        Models(transport, Artifacts(transport)).comparisons.list("dev", "models.churn")

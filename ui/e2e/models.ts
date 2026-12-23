@@ -3,7 +3,9 @@
  * the model `gold.churn_model` of `prod` with seven versions (3 the champion, 5 the challenger, 6 a
  * pickle, 2 deleted), its pointers and the champion's moves, the running A/B test
  * `retention_jan` with its history and group sizes, version 7's training record and profile, its
- * drift results of two scoring runs, and what the model feeds. They are the unit tests' fixtures
+ * drift results of two scoring runs, what the model feeds, and its two comparison tables
+ * (`gold.churn_comparison`, Champion against Challenger, and `gold.churn_ab_result`, the arms of
+ * the test) with their previews. They are the unit tests' fixtures
  * (`src/test/models.ts`), answered like a server would.
  *
  * @packageDocumentation
@@ -15,6 +17,10 @@ import {
   ARTIFACT_API,
   artifactVersion,
   EARLIER_RUN,
+  GROUP_ROWS,
+  GROUPS,
+  METRIC_ROWS,
+  METRICS,
   MODEL_API,
   modelRoutes,
   pageOf,
@@ -22,7 +28,7 @@ import {
 } from "../src/test/models";
 import type { ModelDriftOut } from "../src/api/models";
 import type { FakeAnswer } from "../src/test/server";
-import { assetNode, graphEdge, graphNode, LINEAGE_PATH } from "../src/test/table";
+import { assetNode, graphEdge, graphNode, LINEAGE_PATH, queryStatus } from "../src/test/table";
 
 import { signInAsAdmin, STUBBED } from "./session";
 
@@ -93,6 +99,28 @@ const FEEDS = (() => {
   };
 })();
 
+/** The tables of `gold` the comparisons' previews read. */
+const TABLES = `/api/v1/environments/${PROD}/namespaces/gold/tables`;
+
+/** The queries of `prod`. */
+const QUERIES = `/api/v1/environments/${PROD}/queries`;
+
+/**
+ * The answers of one comparison table's preview: its queued run, the run's state and its rows.
+ *
+ * @param table - The table's name in `gold`.
+ * @param id - The preview's query id.
+ * @param rows - The rows.
+ * @returns The answers by path.
+ */
+function previewOf(table: string, id: string, rows: unknown): [string, FakeAnswer][] {
+  return [
+    [`${TABLES}/${table}/preview`, { status: 202, body: { query_id: id } }],
+    [`${QUERIES}/${id}`, { status: 200, body: queryStatus("SUCCEEDED", { query_id: id }) }],
+    [`${QUERIES}/${id}/result`, { status: 200, body: rows }],
+  ];
+}
+
 /**
  * The fixed answers of the Models area by path: the readable environments, the models of `prod`
  * and everything under `gold.churn_model`, version 6 (a pickle) too, version 7's drift (narrowed by
@@ -105,10 +133,18 @@ const ANSWERS: ReadonlyMap<string, FakeAnswer> = new Map(
       [`GET ${ARTIFACT_API}/versions/6`]: artifactVersion(6),
       [`GET ${MODEL_API}/drift`]: DRIFT,
       [`GET ${LINEAGE_PATH}`]: FEEDS,
+      [`GET ${MODEL_API}/comparisons`]: {
+        status: 200,
+        body: { items: [GROUPS, METRICS], next_cursor: null, truncated: false },
+      },
     }),
   )
     .filter(([key]) => key !== "GET /api/v1/tables/tree")
-    .map(([key, answer]) => [key.replace(/^GET /u, ""), answer as FakeAnswer]),
+    .map(([key, answer]): [string, FakeAnswer] => [key.replace(/^GET /u, ""), answer as FakeAnswer])
+    .concat(
+      previewOf("churn_comparison", "6c1f8d2b-4e3a-4f7b-8c9d-0a1b2c3d4e5f", METRIC_ROWS),
+      previewOf("churn_ab_result", "7d2a9e3c-5f4b-4a8c-9d0e-1b2c3d4e5f6a", GROUP_ROWS),
+    ),
 );
 
 /** The paths these stubs answer, beside those of `session.ts`. */

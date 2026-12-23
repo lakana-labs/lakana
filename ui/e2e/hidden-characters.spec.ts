@@ -136,6 +136,7 @@ const LITERAL_CODES: Record<string, string> = {
   LinkDescriptionOut: "kind state",
   ListSortChoice: "order",
   ListTablesQuery: "order sort",
+  ModelComparisonOut: "kind",
   ModelDriftOut: "kind state",
   ModelDriftSummaryOut: "state",
   ModelPointerMoveOut: "change",
@@ -1128,6 +1129,13 @@ walk(
     await page.getByRole("button", { name: /^History of tenure_months/ }).click();
     await expect(page.getByRole("table", { name: /^History of tenure_months/ })).toBeVisible();
     await expectMarked(page, "a column's history", ["tenure_months"]);
+    // Compare names the comparison tables, then the values their rows are grouped by. (The
+    // poisoned column names no longer match the helpers' own, so the figures read as none.)
+    await visit(page, `${model}/compare`, ["churn_comparison", "churn_ab_result"]);
+    await page.getByRole("button", { name: /^Show the rows of gold\.churn_comparison/ }).click();
+    await expectMarked(page, "a metrics table's heads", ["champion", "challenger"]);
+    await page.getByRole("button", { name: /^Show the rows of gold\.churn_ab_result/ }).click();
+    await expectMarked(page, "a groups table's groups", ["holdout", "control"]);
     expectOnlyStubbed(paths, MODELS_STUBBED);
   },
 );

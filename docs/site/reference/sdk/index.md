@@ -84,6 +84,7 @@ Every set of values in an answer is open, unless the stability promise names it 
 | `client.models.drift` | [Models](models.md) | A model's drift results: how each scoring run compared, newest first. |
 | `client.models.ab_tests` | [Models](models.md) | A model's A/B tests, every change a deploy made to one, and their group sizes. |
 | `client.models.ab_tests.runs` | [Models](models.md) | The group sizes of each scoring run of a model's A/B test. |
+| `client.models.comparisons` | [Models](models.md) | The tables downstream of a model that hold a comparison of its predictions. |
 | `client.queries` | [Queries](queries.md) | The `queries` resource of the platform API. |
 | `client.saved_queries` | [Saved queries](saved-queries.md) | Saved queries: SQL kept under a name, private or shared with the environment. |
 | `client.principals` | [Principals](principals.md) | The `principals` resource of the platform API. |
@@ -124,4 +125,4 @@ Every set of values in an answer is open, unless the stability promise names it 
 
 ## Data classes
 
-[Data classes](data-classes.md): the 245 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 247 classes the methods return or take besides plain values, with their fields.

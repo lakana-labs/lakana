@@ -17,7 +17,7 @@ import pytest
 from test_model_ab_tests_resource import CHANGES as AB_TEST_CHANGES
 from test_model_ab_tests_resource import RUNNING as AB_TEST
 from test_model_drift_resource import FIRED, PROFILE
-from test_models_resource import _VERSION
+from test_models_resource import _VERSION, COMPARISON
 from test_resources_connections import _ANSWER as _CONNECTION
 from test_resources_data import _HEALTH_BODY, _SIGNAL_BODY
 from test_resources_deploy_wait import _BODY as _DEPLOY
@@ -35,7 +35,11 @@ from lakana.resources.graph import _page_from_json as _graph_page_from_json
 from lakana.resources.jobs import job_from_json
 from lakana.resources.model_ab_tests import ab_test_change_from_json, ab_test_from_json
 from lakana.resources.model_drift import drift_result_from_json, model_profile_from_json
-from lakana.resources.models import model_version_from_json, pointer_move_from_json
+from lakana.resources.models import (
+    comparison_from_json,
+    model_version_from_json,
+    pointer_move_from_json,
+)
 from lakana.resources.queries import _status_from_json
 from lakana.resources.runs import run_from_json
 from lakana.resources.table_profiles import table_profile_from_json
@@ -276,6 +280,10 @@ _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
             }
         ),
         lambda v: v.drift.state,
+    ),
+    "model comparison kind": (
+        lambda: comparison_from_json({**COMPARISON, "kind": _UNKNOWN}),
+        lambda c: c.kind,
     ),
     "model profile state": (
         lambda: model_profile_from_json({**PROFILE, "state": _UNKNOWN}),

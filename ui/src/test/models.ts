@@ -7,12 +7,14 @@
  * @packageDocumentation
  */
 import type { ColumnProfileOut } from "../api/profiles";
+import type { ResultPageOut } from "../api/table";
 import type {
   AbTestHistoryEntryOut,
   AbTestOut,
   AbTestRunOut,
   ModelOut,
   ModelPointerMoveOut,
+  ModelComparisonOut,
   ModelDriftOut,
   ModelPointerOut,
   ModelProfileOut,
@@ -473,6 +475,7 @@ export function modelRoutes(over: Record<string, FakeRoute> = {}): Record<string
     "GET /api/v1/environments/prod/models": pageOf([aModel()]),
     [`GET ${MODEL_API}`]: { status: 200, body: aModel() },
     [`GET ${MODEL_API}/versions`]: pageOf(VERSIONS),
+    [`GET ${MODEL_API}/versions/3`]: { status: 200, body: VERSIONS[4] },
     [`GET ${MODEL_API}/versions/5`]: { status: 200, body: VERSIONS[2] },
     [`GET ${MODEL_API}/versions/7`]: { status: 200, body: VERSIONS[0] },
     [`GET ${MODEL_API}/versions/7/profile`]: { status: 200, body: aProfile() },
@@ -497,6 +500,10 @@ export function modelRoutes(over: Record<string, FakeRoute> = {}): Record<string
       status: 200,
       body: { items: AB_RUNS, next_cursor: null, hidden_tables: 0 },
     },
+    [`GET ${MODEL_API}/comparisons`]: {
+      status: 200,
+      body: { items: [], next_cursor: null, truncated: false },
+    },
     ...over,
   };
 }
@@ -515,3 +522,96 @@ export const MISSING: FakeRoute = {
   status: 404,
   body: { type: "NotFoundError", detail: "No model gold.churn_model in prod." },
 };
+
+/** The champion against the challenger, as `lakana.compare` wrote it by `model_pointer`. */
+export const METRICS: ModelComparisonOut = {
+  table: "gold.churn_comparison",
+  kind: "metrics",
+  by: ["model_pointer"],
+  columns: ["model_pointer", "prediction", "metric", "value", "rows"],
+};
+
+/** The arms of `retention_jan`, as `lakana.compare_groups` wrote them by `ab_group`. */
+export const GROUPS: ModelComparisonOut = {
+  table: "gold.churn_ab_result",
+  kind: "groups",
+  by: ["ab_group"],
+  columns: [
+    "ab_group",
+    "rows",
+    "open",
+    "missing",
+    "value",
+    "difference",
+    "lower",
+    "upper",
+    "relative",
+    "state",
+  ],
+};
+
+/**
+ * A page of rows, as the preview reads it.
+ *
+ * @param columns - The columns' names and types.
+ * @param rows - The rows.
+ * @param over - The fields that differ.
+ * @returns The page.
+ */
+export function rowsPage(
+  columns: readonly (readonly [string, string])[],
+  rows: readonly (readonly unknown[])[],
+  over: Partial<ResultPageOut> = {},
+): ResultPageOut {
+  return {
+    columns: columns.map(([name, type]) => ({ name, type })),
+    columns_cut: 0,
+    masked_columns: [],
+    masked_columns_cut: 0,
+    rows,
+    row_cut: [],
+    row_count: rows.length,
+    next_offset: null,
+    duration_ms: 120,
+    preview: { table: "gold.churn_comparison" },
+    ...over,
+  };
+}
+
+/** The columns of `gold.churn_comparison`. */
+export const METRIC_COLUMNS = [
+  ["model_pointer", "string"],
+  ["prediction", "string"],
+  ["metric", "string"],
+  ["value", "double"],
+  ["rows", "int64"],
+] as const;
+
+/** The champion's and the challenger's AUC and log loss. */
+export const METRIC_ROWS = rowsPage(METRIC_COLUMNS, [
+  ["champion", "churn_score", "auc", 0.842, "48210"],
+  ["challenger", "churn_score", "auc", 0.871, "5120"],
+  ["champion", "churn_score", "log_loss", 0.351, "48210"],
+  ["challenger", "churn_score", "log_loss", 0.33, "5120"],
+]);
+
+/** The columns of `gold.churn_ab_result`. */
+export const GROUP_COLUMNS = [
+  ["ab_group", "string"],
+  ["rows", "int64"],
+  ["open", "int64"],
+  ["missing", "int64"],
+  ["value", "double"],
+  ["difference", "double"],
+  ["lower", "double"],
+  ["upper", "double"],
+  ["relative", "double"],
+  ["state", "string"],
+] as const;
+
+/** The control, the challenger arm and a holdout of too few rows. */
+export const GROUP_ROWS = rowsPage(GROUP_COLUMNS, [
+  ["control", "9000", "310", "12", 0.112, null, null, null, null, "ok"],
+  ["challenger", "1000", "40", "3", 0.094, -0.018, -0.037, 0.001, -0.1607, "ok"],
+  ["holdout", "21", "2", "0", 0.095, null, null, null, null, "too_few"],
+]);

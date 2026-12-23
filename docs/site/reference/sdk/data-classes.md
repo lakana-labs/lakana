@@ -1514,6 +1514,31 @@ Read-only attribute: `tuple[str, ...]`
 
 Name the features in order.
 
+## `ModelComparison`
+
+A table downstream of a model that holds a comparison of its predictions.
+
+The server finds it by lineage and shape: at most two assets down from the model, its columns hold every output column of `lakana.compare` or `lakana.compare_groups`.
+
+| Field | Type | Description |
+|---|---|---|
+| `table` | `str` | The table's dotted name; read its rows with a query. |
+| `kind` | `str` | ``metrics`` (`lakana.compare`'s columns) or ``groups`` (`lakana.compare_groups`'s). The list is open: a newer server may add kinds, and the SDK keeps one it does not know as it was sent. |
+| `by` | `tuple[str, ...]` | The columns it is grouped by, in schema order; for ``groups`` the group column is among them. |
+| `columns` | `tuple[str, ...]` | All its columns, in schema order. |
+
+## `ModelComparisonPage`
+
+One page of a model's comparison tables, by name.
+
+The page is iterable and sized over its items; `client.models.comparisons.iter` walks every page.
+
+| Field | Type | Description |
+|---|---|---|
+| `items` | `list[ModelComparison]` | The tables on this page; only tables you may read. |
+| `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
+| `truncated` | `bool` | Whether more tables lay downstream than one search examines (50), so a comparison table may be missing from the list. |
+
 ## `ModelDriftPage`
 
 One page of a model's drift results, newest first.

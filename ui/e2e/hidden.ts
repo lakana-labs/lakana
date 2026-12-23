@@ -401,6 +401,11 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["null_rate","null_rate_shift","reference","share","threshold","top"]': "HealthBandOut",
   '["gold.customers"]': "-",
   '["horizon"]': "-",
+  // A model's comparison tables (#13, M8 slice 7, PR E): the page says whether the search was
+  // cut, and each table's preview is a query whose state the page polls.
+  '["items","next_cursor","truncated"]': "WirePage",
+  '["by","columns","kind","table"]': "ModelComparisonOut",
+  '["error_cause","error_message","query_id","status"]': "QueryStatusOut",
 };
 
 /**

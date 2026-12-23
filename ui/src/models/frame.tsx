@@ -280,6 +280,8 @@ export interface Column {
   readonly label: string;
   /** Whether it holds numbers, which are right-aligned. */
   readonly number?: boolean;
+  /** Whether its name is for screen readers only, as for a column of boxes. */
+  readonly hidden?: boolean;
 }
 
 /**
@@ -307,7 +309,11 @@ export function HeadRow({
           scope="col"
           className={column.number === true ? "number" : undefined}
         >
-          {column.label}
+          {column.hidden === true ? (
+            <span className="visually-hidden">{column.label}</span>
+          ) : (
+            column.label
+          )}
         </th>
       ))}
       {open && (

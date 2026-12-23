@@ -218,7 +218,9 @@ interface.
     alert when they moved (`lakana model drift list`); and A/B tests: a share of the entities is
     acted on with a challenger, started and ended by a commit and a deploy, with outcomes joined
     later by `lakana.outcome_set` and the groups compared with intervals by
-    `lakana.compare_groups`.
+    `lakana.compare_groups`; and the Models area of the web interface, which shows the models,
+    their versions, pointers, drift and A/B tests, and compares versions on their metrics and on
+    the outcome tables those two functions write.
 8. **M12, stable contract.** The written stability promise for every public surface (#966), and
     every surface brought to it before v1.0.0. The first phase runs beside M8: the rules, reserved
     names, open value lists, the rule for a client and a server of different versions, and room

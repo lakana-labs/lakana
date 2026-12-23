@@ -984,6 +984,19 @@ export const SHOTS: readonly Shot[] = [
     path: `${VERSION_PAGE}/drift`,
     ready: text("3 results of the newest run"),
   },
+  {
+    name: "model-compare",
+    stub: stubModels,
+    path: `${MODEL_PAGE}/compare`,
+    ready: text("Versions side by side on what their training runs logged."),
+    act: async (page) => {
+      await page.getByRole("button", { name: "Show the rows of gold.churn_comparison" }).click();
+      await page.getByRole("button", { name: "Show the rows of gold.churn_ab_result" }).click();
+      await page.getByText("Too few rows to compare").waitFor();
+      await page.getByText("Rows (challenger)").waitFor();
+    },
+    phone: true,
+  },
 
   // Settings.
   {

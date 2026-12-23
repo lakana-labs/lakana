@@ -558,6 +558,10 @@ lakana sql "SELECT metric, round(max(value) FILTER (WHERE model_pointer = 'champ
 8 rows
 ```
 
+In the web interface, the model's Compare page finds `gold.churn_comparison` downstream of the
+model and shows the same rows beside the two versions' logged metrics
+([Compare versions](look-at-a-model.md#5-compare-versions)).
+
 ### Promote it
 
 Lakana gives the comparison; the decision is yours. To promote version 3, change the pointer line

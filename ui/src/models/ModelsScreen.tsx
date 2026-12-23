@@ -16,6 +16,7 @@ import { ModelList } from "./ModelList";
 import { ModelPage } from "./ModelPage";
 import {
   AB_TEST_ROUTE,
+  COMPARE_ROUTE,
   MODEL_ROUTE,
   type ModelTab,
   modelRefOf,
@@ -28,6 +29,8 @@ import { VERSION_TABS } from "./versionTabs";
 // A version's page loads when one is first opened: its Overview lists the version's files as the
 // Catalog does, which the list and a model's page do not need.
 const VersionPage = lazy(async () => ({ default: (await import("./VersionPage")).VersionPage }));
+// The Compare page loads when it is first opened: its outcome tables read rows with the preview.
+const ComparePage = lazy(async () => ({ default: (await import("./ComparePage")).ComparePage }));
 
 /**
  * The model the address names, the same object while the address names the same model, so the
@@ -108,10 +111,25 @@ function AbTest(): JSX.Element {
 }
 
 /**
+ * Renders a model's Compare page, afresh for each model.
+ *
+ * @returns The page.
+ */
+function Compare(): JSX.Element {
+  const { t } = useTranslation();
+  const ref = useModelRef();
+  return (
+    <Suspense fallback={<p role="status">{t("models.compare.loadingPage")}</p>}>
+      <ComparePage key={`${ref.environment}/${ref.namespace}/${ref.name}`} modelRef={ref} />
+    </Suspense>
+  );
+}
+
+/**
  * The Models screen: the list at `/models`, a model's Overview at
  * `/models/{environment}/{namespace}/{name}` with its Versions and A/B tests tabs below it, a
- * version at `…/versions/{version}` with its Training data, Lineage and Drift tabs below it, a test at `…/ab-tests/{test}`, and the not-found state for
- * every other address.
+ * version at `…/versions/{version}` with its Training data, Lineage and Drift tabs below it, a test at `…/ab-tests/{test}`, Compare at
+ * `…/compare`, and the not-found state for every other address.
  *
  * @returns The place the address names.
  */
@@ -123,6 +141,7 @@ export function AreaScreen(): JSX.Element {
         <Route path={`${MODEL_ROUTE}/:tab?`} element={<Model />} />
         <Route path={`${VERSION_ROUTE}/:tab?`} element={<Version />} />
         <Route path={AB_TEST_ROUTE} element={<AbTest />} />
+        <Route path={COMPARE_ROUTE} element={<Compare />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </div>

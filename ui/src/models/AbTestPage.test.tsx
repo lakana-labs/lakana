@@ -64,6 +64,9 @@ describe("an A/B test's page", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "A/B test retention_jan" }),
     ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("link", { name: "Outcomes of this test on the Compare page" }),
+    ).toHaveAttribute("href", `${PAGE}/compare#outcomes`);
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(within(crumbs).getByRole("link", { name: "gold.churn_model" })).toHaveAttribute(
       "href",

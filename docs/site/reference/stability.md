@@ -282,6 +282,7 @@ These are the open lists most likely to grow, as examples:
 | Training profile states | `state` of a model version's training profile (`ready`, `due`, `failed`, `none` today) |
 | Why a signal has no values | `observed.reason` of a health signal (`error`, `no_rows`, `not_finite`, `not_recorded`, `paused`, `reference_gone`, `retyped`, `too_few_rows` and `unreadable` today) |
 | Outcome states | `<name>_state` of an [outcome set](python-assets.md#outcome-sets)'s rows (`known`, `open`, `missing` today) |
+| Comparison kinds | `kind` of a model's comparison table (`metrics`, `groups` today; `client.models.comparisons`) |
 | A/B comparison states | `state` of each row of [`lakana.compare_groups`](models.md#comparing-the-groups) (`ok`, `too_few` today) |
 | Profile column kinds | `kind` of a column of a table's drift profile (`number`, `date`, `timestamp`, `category`, `other` today) |
 | Needs your attention | `kind` of an item of the home page's attention list |

@@ -492,3 +492,49 @@ Yield every group size of a test, newest recorded first, fetching pages as neede
 | `page_size` | `int` | `100` | Items per request (1 to 1,000). |
 
 Returns: `Iterator of AbTestRun`. Each size, once.
+
+## `client.models.comparisons`
+
+Each method takes the environment, then the model's name.
+
+The tables downstream of a model that hold a comparison of its predictions.
+
+A team writes them with `lakana.compare` (kind ``metrics``) or `lakana.compare_groups` (kind ``groups``) in an asset of its own. The server finds them by lineage and shape, as you: only tables you may read are listed. Read a table's rows with a query.
+
+### `client.models.comparisons.list`
+
+Signature: `client.models.comparisons.list(environment: str, qualified_name: str, *, limit: int | None = None, cursor: str | None = None) -> ModelComparisonPage`
+
+List one page of a model's comparison tables, by name.
+
+`iter` walks every page.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
+| `limit` | `int | None` | `None` | Most tables returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `ModelComparisonPage`. Each table with its kind and the columns it is grouped by, the cursor of the next page (`None` on the last), and whether the server's search was cut (`truncated`).
+
+| Error | When |
+|---|---|
+| `lakana.PermissionDenied` | Without read access to the model (the same whether it exists or not). |
+| `lakana.NotFound` | When the name is no model's. |
+| `lakana.ValidationError` | For a `cursor` the server did not issue. |
+| `lakana.InvalidResponse` | When the answer is not a page of comparison tables as a Lakana server sends it. |
+
+### `client.models.comparisons.iter`
+
+Signature: `client.models.comparisons.iter(environment: str, qualified_name: str, *, page_size: int = 100) -> Iterator[ModelComparison]`
+
+Yield every comparison table of a model, by name, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
+| `page_size` | `int` | `100` | Tables per request (1 to 1,000). |
+
+Returns: `Iterator of ModelComparison`. Each table, once.
