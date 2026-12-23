@@ -9313,7 +9313,8 @@ the one `FROM` line of `.clusterfuzzlite/Dockerfile.runner` (never built; the wo
 line and passes it to `nightly.sh`), next to the builder's `Dockerfile`: Dependabot's docker
 ecosystem reads both and bumps them in one `fuzz-images` pull request
 (`test_the_runner_is_bumped_with_the_builder`). `nightly.sh` tells a fuzzer that exited non-zero
-and wrote no crash input (it did not start) from a crash, and only a crash claims its input is in
+and wrote no crash input in this run (it did not start) from a crash, also when an earlier run left
+its files in the directory, and only a crash claims its input is in
 the artifact.
 
 **The corpus is kept with `actions/cache`, never with ClusterFuzzLite's filestore.** The nightly
