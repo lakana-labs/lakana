@@ -34,7 +34,7 @@ forbidden_modules =
 # only the two specific legitimate paths are excused, so the transitive
 # check still catches everything else — this boundary is security-relevant
 # (architecture Constraint 2).
-ignore_imports =
+ignored_imports =
     lakana_core.** -> pyiceberg
     lakana_core.** -> fsspec
 
@@ -85,7 +85,7 @@ source_modules =
     lakana_worker
 forbidden_modules =
     duckdb
-ignore_imports =
+ignored_imports =
     lakana_worker.query_child -> duckdb
 
 # The launcher holds the Docker socket, so it is root on the host: it must stay small and

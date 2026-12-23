@@ -49363,7 +49363,7 @@
               }
             ],
             "title": "Lineage",
-            "description": "Column lineage, set only when `status` is `SUCCEEDED`."
+            "description": "Column lineage, set only when `status` is `SUCCEEDED`, and `null` even then when it is too long to trace, as for a sum of thousands of columns."
           },
           "write_mode": {
             "anyOf": [

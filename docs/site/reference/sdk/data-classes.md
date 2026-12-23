@@ -2328,7 +2328,7 @@ A query run's current status.
 | `id` | `str` | The query's id. |
 | `status` | `str` | `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED` or `CANCELLED`. |
 | `error_message` | `str | None` | Set when `status` is `FAILED` or `CANCELLED`. |
-| `lineage` | `dict[str, list[dict[str, str]]] | None` | Column lineage, set only when `status` is `SUCCEEDED`. |
+| `lineage` | `dict[str, list[dict[str, str]]] | None` | Column lineage, set only when `status` is `SUCCEEDED`, and `None` even then when it is too long to trace, as for a sum of thousands of columns. |
 | `write_mode` | `str | None` | A write run's mode, `None` for a read. |
 | `target` | `str | None` | A write run's target, as submitted. |
 | `rows_written` | `int | None` | Rows a write run wrote. |

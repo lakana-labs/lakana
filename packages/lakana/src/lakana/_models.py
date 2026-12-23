@@ -1684,7 +1684,8 @@ class QueryStatus:
     error_message
         Set when `status` is `FAILED` or `CANCELLED`.
     lineage
-        Column lineage, set only when `status` is `SUCCEEDED`.
+        Column lineage, set only when `status` is `SUCCEEDED`, and `None` even then when it is too
+        long to trace, as for a sum of thousands of columns.
     write_mode
         A write run's mode, `None` for a read.
     target
