@@ -23,7 +23,7 @@ import { fakeWebAuthn } from "../test/webauthn";
 
 const SIGNED_OUT = {
   status: 401,
-  body: { detail: "Sign in to use this.", type: "AuthenticationError" },
+  body: { detail: "Sign in to use this.", code: "not_authenticated" },
 };
 const OPTIONS = { status: 200, body: { ceremony_id: "c-1", public_key: { challenge: "abc" } } };
 
@@ -217,7 +217,7 @@ describe("Interface", () => {
         status: 409,
         body: {
           detail: "This browser is already signed in, so the local sign-in link was not used.",
-          type: "ConflictError",
+          code: "conflict",
         },
       },
     });
@@ -244,7 +244,7 @@ describe("Interface", () => {
       "GET /api/v1/sign-in/session": SIGNED_OUT,
       "POST /api/v1/sign-in/links/describe": {
         status: 410,
-        body: { detail: "x", type: "LinkUnusableError", state },
+        body: { detail: "x", code: "link_unusable", state },
       },
     });
 
@@ -263,7 +263,7 @@ describe("Interface", () => {
       "GET /api/v1/sign-in/session": { status: 200, body: ADMIN_SESSION },
       "GET /api/v1/sign-in/notices": {
         status: 401,
-        body: { detail: "Ended.", type: "SessionEndedError", reason: "idle" },
+        body: { detail: "Ended.", code: "session_ended", reason: "idle" },
       },
     });
 
@@ -558,7 +558,7 @@ describe("Interface", () => {
       "GET /api/v1/sign-in/session": { status: 200, body: ADMIN_SESSION },
       "GET /api/v1/whoami": {
         status: 503,
-        body: { detail: "Busy.", type: "Busy" },
+        body: { detail: "Busy.", code: "storage_unavailable" },
       },
     });
 

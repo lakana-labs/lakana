@@ -23,7 +23,7 @@ const OKTA = { status: 200, body: { enabled: true, display_name: "Okta" } };
  */
 const refusal = (reason: string) => ({
   status: 403,
-  body: { detail: `The server's words for ${reason}.`, type: "OidcSignInRefused", reason },
+  body: { detail: `The server's words for ${reason}.`, code: "oidc_sign_in_refused", reason },
 });
 
 /**

@@ -142,7 +142,7 @@ describe("RollbackNote", () => {
 
   it("says why it cannot read the rollback, with Try again", async () => {
     renderNote([
-      { status: 503, body: { type: "Unavailable", detail: "The server is busy." } },
+      { status: 503, body: { code: "service_unavailable", detail: "The server is busy." } },
       { status: "succeeded" },
     ]);
 

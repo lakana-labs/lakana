@@ -129,7 +129,7 @@ describe("ProjectVersionPage", () => {
     const { server } = renderVersionPage({
       [`GET ${VERSION_API}`]: {
         status: 404,
-        body: { detail: "Project version not found.", type: "NotFoundError" },
+        body: { detail: "Project version not found.", code: "not_found" },
       },
     });
 
@@ -151,7 +151,7 @@ describe("ProjectVersionPage", () => {
     renderVersionPage({
       [`GET ${VERSION_API}`]: {
         status: 403,
-        body: { detail: "Missing READ_ENVIRONMENT on prod.", type: "PermissionDenied" },
+        body: { detail: "Missing READ_ENVIRONMENT on prod.", code: "permission_denied" },
       },
     });
 
@@ -168,7 +168,7 @@ describe("ProjectVersionPage", () => {
     const { server, user } = renderVersionPage({
       [`GET ${VERSION_API}`]: {
         status: 503,
-        body: { detail: "The database is not reachable.", type: "ServiceUnavailable" },
+        body: { detail: "The database is not reachable.", code: "service_unavailable" },
       },
     });
 

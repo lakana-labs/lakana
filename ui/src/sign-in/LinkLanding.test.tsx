@@ -78,7 +78,7 @@ describe("LinkLanding", () => {
       },
       "POST /api/v1/sign-in/links/redeem": {
         status: 410,
-        body: { detail: "Withdrawn.", type: "LinkUnusableError", state: "withdrawn" },
+        body: { detail: "Withdrawn.", code: "link_unusable", state: "withdrawn" },
       },
     });
     const { user } = renderLanding({ linkId: "pub-1", secret: "sec-1" });
@@ -98,7 +98,7 @@ describe("LinkLanding", () => {
       },
       "POST /api/v1/sign-in/links/redeem": {
         status: 429,
-        body: { detail: "Too many attempts; wait a minute.", type: "TooManyAttempts" },
+        body: { detail: "Too many attempts; wait a minute.", code: "too_many_attempts" },
       },
     });
     const { user } = renderLanding({ linkId: "pub-1", secret: "sec-1" });
@@ -113,7 +113,7 @@ describe("LinkLanding", () => {
     fakeServer({
       "POST /api/v1/sign-in/links/describe": {
         status: 410,
-        body: { detail: "Used.", type: "LinkUnusableError", state: "used" },
+        body: { detail: "Used.", code: "link_unusable", state: "used" },
       },
     });
     const { onDone, user } = renderLanding({ linkId: "pub-1", secret: "sec-1" }, signedIn());
@@ -129,7 +129,7 @@ describe("LinkLanding", () => {
       fakeServer({
         "POST /api/v1/sign-in/links/describe": {
           status: 410,
-          body: { detail: "?", type: "LinkUnusableError", ...extra },
+          body: { detail: "?", code: "link_unusable", ...extra },
         },
       });
       renderLanding({ linkId: "pub-1", secret: "sec-1" });
@@ -142,7 +142,7 @@ describe("LinkLanding", () => {
 
   it.each([
     [200, { kind: "local", name: "admin", display_name: null, state: "open" }],
-    [410, { detail: "Used.", type: "LinkUnusableError", state: "used" }],
+    [410, { detail: "Used.", code: "link_unusable", state: "used" }],
   ])("never acts on an answer (%s) that arrives after the page was left", async (status, body) => {
     let answer: (value: { status: number; body: unknown }) => void = () => undefined;
     const server = fakeServer({
@@ -179,7 +179,7 @@ describe("LinkLanding", () => {
       },
       "POST /api/v1/sign-in/links/redeem": {
         status: 409,
-        body: { detail, type: "ConflictError" },
+        body: { detail, code: "conflict" },
       },
     });
     const { user } = renderLanding({ linkId: "pub-1", secret: "sec-1" });
@@ -195,7 +195,7 @@ describe("LinkLanding", () => {
       "POST /api/v1/sign-in/links/describe": () => {
         calls += 1;
         return calls === 1
-          ? { status: 503, body: { detail: "Busy; try again.", type: "Busy" } }
+          ? { status: 503, body: { detail: "Busy; try again.", code: "storage_unavailable" } }
           : {
               status: 200,
               body: { kind: "recovery", name: "kim", display_name: null, state: "open" },
@@ -227,7 +227,7 @@ describe("LinkLanding", () => {
     await user.click(await screen.findByRole("button", { name: "Continue" }));
 
     expectPending(screen.getByRole("button", { name: /^Continue/ }));
-    request.release({ status: 503, body: { detail: "Busy.", type: "Busy" } });
+    request.release({ status: 503, body: { detail: "Busy.", code: "storage_unavailable" } });
     await screen.findByRole("alert");
   });
 
@@ -309,7 +309,10 @@ describe("LinkLanding", () => {
           provider_only: true,
         },
       },
-      "GET /api/v1/sign-in/oidc": { status: 503, body: { detail: "Busy.", type: "Busy" } },
+      "GET /api/v1/sign-in/oidc": {
+        status: 503,
+        body: { detail: "Busy.", code: "storage_unavailable" },
+      },
     });
     renderLanding({ linkId: "pub-1", secret: "sec-1" });
 
@@ -365,7 +368,7 @@ describe("LinkLanding", () => {
       "GET /api/v1/sign-in/oidc": OKTA,
       "POST /api/v1/sign-in/oidc/start": {
         status: 410,
-        body: { detail: "Used.", type: "LinkUnusableError", state: "used" },
+        body: { detail: "Used.", code: "link_unusable", state: "used" },
       },
     });
     const { user } = renderLanding({ linkId: "pub-1", secret: "sec-1" });

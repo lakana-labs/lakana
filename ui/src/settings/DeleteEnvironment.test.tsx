@@ -20,7 +20,7 @@ const DEV: EnvironmentOut = {
 };
 
 /**
- * dev as the server answers its deletion.
+ * dev as the list of deleted environments has it.
  *
  * @param purge - Whether the files go at the next clean-up.
  * @returns The environment.
@@ -30,6 +30,16 @@ const gone = (purge: boolean): EnvironmentOut => ({
   deleted_at: "2026-11-19T09:00:00Z",
   purge_after: purge ? "2026-11-19T09:00:00Z" : "2026-11-26T09:00:00Z",
 });
+
+/**
+ * The environments: no live one, and the given ones when the deleted ones are asked for.
+ *
+ * @param deleted - The deleted environments.
+ * @returns The route.
+ */
+const listed =
+  (...deleted: readonly EnvironmentOut[]): FakeRoute =>
+  (request) => ({ status: 200, body: request.path.endsWith("?deleted=true") ? deleted : [] });
 
 /**
  * dev's page for an administrator, with Delete environment open.
@@ -74,7 +84,8 @@ describe("Delete environment", () => {
 
   it("deletes and keeps the files without a touch", async () => {
     const shell = await openDelete({
-      "DELETE /api/v1/environments/dev": { status: 200, body: gone(false) },
+      "DELETE /api/v1/environments/dev": { status: 204 },
+      "GET /api/v1/environments": listed({ ...gone(false), name: "old" }, gone(false)),
     });
     const { dialog, user, server } = shell;
     expect(dialog).toHaveTextContent("its task tokens stop working");
@@ -95,12 +106,31 @@ describe("Delete environment", () => {
     expect(server.sent.some((request) => request.path === "/api/v1/sign-in/session")).toBe(false);
   });
 
+  it("says it is deleted when the deleted list cannot be read", async () => {
+    const { dialog, user, router } = await openDelete({
+      "DELETE /api/v1/environments/dev": { status: 204 },
+      "GET /api/v1/environments": (request) =>
+        request.path.endsWith("?deleted=true")
+          ? { status: 403, body: { detail: "No.", code: "permission_denied" } }
+          : { status: 200, body: [] },
+    });
+
+    await user.type(within(dialog).getByRole("textbox", { name: "Type dev to delete it" }), "dev");
+    await user.click(within(dialog).getByRole("button", { name: "Delete environment" }));
+
+    expect(
+      await screen.findByText("Deleted dev. It can be restored until its files are deleted."),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/settings/environments");
+  });
+
   it("purges after the touch", async () => {
     fakeWebAuthn();
     const shell = await openDelete({
       "GET /api/v1/sign-in/session": STALE_SESSION,
       ...STEP_UP_ROUTES,
-      "DELETE /api/v1/environments/dev": { status: 200, body: gone(true) },
+      "DELETE /api/v1/environments/dev": { status: 204 },
+      "GET /api/v1/environments": listed(gone(true)),
     });
     const { dialog, user, server } = shell;
 
@@ -129,11 +159,8 @@ describe("Delete environment", () => {
     const { dialog, user } = await openDelete({
       "GET /api/v1/sign-in/session": STALE_SESSION,
       ...STEP_UP_ROUTES,
-      "DELETE /api/v1/environments/dev": { status: 200, body: deleted },
-      "GET /api/v1/environments": (request) => ({
-        status: 200,
-        body: request.path.endsWith("?deleted=true") ? [deleted] : [],
-      }),
+      "DELETE /api/v1/environments/dev": { status: 204 },
+      "GET /api/v1/environments": listed(deleted),
     });
 
     await user.click(within(dialog).getByRole("radio", { name: /Delete the files at the next/ }));
@@ -204,7 +231,7 @@ describe("Delete environment and the reads of the page", () => {
       },
       "DELETE /api/v1/environments/dev": () => {
         abortedAtDelete = usage?.aborted;
-        return { status: 200, body: gone(false) };
+        return { status: 204 };
       },
     });
     const { dialog, user } = shell;
@@ -212,7 +239,9 @@ describe("Delete environment and the reads of the page", () => {
     await user.type(within(dialog).getByRole("textbox", { name: "Type dev to delete it" }), "dev");
     await user.click(within(dialog).getByRole("button", { name: "Delete environment" }));
 
-    expect(await screen.findByText(/Deleted dev\. It can be restored until/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Deleted dev\. It can be restored until its files are deleted/),
+    ).toBeInTheDocument();
     expect(abortedAtDelete).toBe(true);
   });
 
@@ -235,7 +264,7 @@ describe("Delete environment and the reads of the page", () => {
         "PATCH /api/v1/environments/dev": { status: 200, body: { ...DEV, is_protected: true } },
         "DELETE /api/v1/environments/dev": () => {
           abortedAtDelete = own?.aborted;
-          return { status: 200, body: gone(false) };
+          return { status: 204 };
         },
       },
     });
@@ -250,7 +279,9 @@ describe("Delete environment and the reads of the page", () => {
     await user.type(within(dialog).getByRole("textbox", { name: "Type dev to delete it" }), "dev");
     await user.click(within(dialog).getByRole("button", { name: "Delete environment" }));
 
-    expect(await screen.findByText(/Deleted dev\. It can be restored until/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Deleted dev\. It can be restored until its files are deleted/),
+    ).toBeInTheDocument();
     expect(abortedAtDelete).toBe(true);
   });
 

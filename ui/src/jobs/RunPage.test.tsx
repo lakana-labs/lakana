@@ -90,7 +90,7 @@ describe("RunPage", () => {
       routes: {
         [`GET ${RUN}`]: {
           status: 404,
-          body: { type: "NotFoundError", detail: `No run ${JOB_RUN_ID} in \u202Eprod.` },
+          body: { code: "not_found", detail: `No run ${JOB_RUN_ID} in \u202Eprod.` },
         },
       },
     });

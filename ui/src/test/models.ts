@@ -512,7 +512,7 @@ export function modelRoutes(over: Record<string, FakeRoute> = {}): Record<string
 export const REFUSED: FakeRoute = {
   status: 403,
   body: {
-    type: "PermissionDenied",
+    code: "permission_denied",
     detail: "You may not read gold.churn_model in prod. Ask an administrator for READ_TABLE on it.",
   },
 };
@@ -520,7 +520,7 @@ export const REFUSED: FakeRoute = {
 /** The 404 a route under a model answers a reader of the name when nothing has it. */
 export const MISSING: FakeRoute = {
   status: 404,
-  body: { type: "NotFoundError", detail: "No model gold.churn_model in prod." },
+  body: { code: "not_found", detail: "No model gold.churn_model in prod." },
 };
 
 /** The champion against the challenger, as `lakana.compare` wrote it by `model_pointer`. */

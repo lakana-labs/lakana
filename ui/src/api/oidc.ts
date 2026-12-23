@@ -96,7 +96,7 @@ export function goToProvider(url: string, trip?: ProviderTrip): ProviderRedirect
     scheme = "";
   }
   if (scheme !== "https:" && scheme !== "http:") {
-    throw new ApiError(502, "ProviderAddressRefused", PROVIDER_ADDRESS_REFUSED);
+    throw new ApiError(502, "provider_address_refused", PROVIDER_ADDRESS_REFUSED);
   }
   if (trip !== undefined) {
     try {

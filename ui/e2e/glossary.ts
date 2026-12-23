@@ -126,7 +126,7 @@ export async function stubGlossary(
       );
       const term = TERMS.find((candidate) => candidate.key === key);
       return term === undefined
-        ? answer(route, { type: "NotFoundError", detail: `No term ${key} in prod.` }, 404)
+        ? answer(route, { code: "not_found", detail: `No term ${key} in prod.` }, 404)
         : answer(route, term);
     },
   );

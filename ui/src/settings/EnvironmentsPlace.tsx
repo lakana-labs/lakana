@@ -303,7 +303,7 @@ export function EnvironmentsPlace(): JSX.Element {
   const [purged] = useState(
     () =>
       new Set(
-        arrived?.restorableUntil === null
+        arrived?.purged === true
           ? [deletionKey({ name: arrived.name, deleted_at: arrived.deletedAt })]
           : [],
       ),
@@ -321,9 +321,11 @@ export function EnvironmentsPlace(): JSX.Element {
   const [note, setNote] = useState<string | null>(() =>
     arrived === undefined
       ? null
-      : arrived.restorableUntil === null
+      : arrived.purged
         ? t(`${P}.deletedPurged`, { name: arrived.name })
-        : t(`${P}.deletedKept`, { name: arrived.name, when: when(arrived.restorableUntil) }),
+        : arrived.restorableUntil === null
+          ? t(`${P}.deletedForNow`, { name: arrived.name })
+          : t(`${P}.deletedKept`, { name: arrived.name, when: when(arrived.restorableUntil) }),
   );
   const focus = useRef<FocusTarget | null>(null);
   useEffect(() => {

@@ -823,7 +823,7 @@ describe("RunDetail", () => {
   });
 
   it("says the server's sentence when the run cannot be read", async () => {
-    renderRun({ status: 404, body: { type: "NotFoundError", detail: "No run r1 in prod." } });
+    renderRun({ status: 404, body: { code: "not_found", detail: "No run r1 in prod." } });
 
     expect(await screen.findByRole("alert")).toHaveTextContent("No run r1 in prod.");
   });

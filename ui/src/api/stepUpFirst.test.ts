@@ -7,7 +7,10 @@ import { confirmPresence, guarded, STEP_UP_MARGIN_MS } from "./stepUpFirst";
 import { fakeServer } from "../test/server";
 
 describe("guarded", () => {
-  const STEP_UP = { status: 403, body: { detail: "Touch your passkey.", type: "StepUpRequired" } };
+  const STEP_UP = {
+    status: 403,
+    body: { detail: "Touch your passkey.", code: "step_up_required" },
+  };
 
   /**
    * A session whose passkey touch lasts until `inMs` from now; null for no touch.
@@ -211,7 +214,7 @@ describe("guarded", () => {
       },
       "POST /api/v1/sign-in/step-up/options": {
         status: 409,
-        body: { detail: "Confirm at the provider.", type: "ProviderStepUpRequired" },
+        body: { detail: "Confirm at the provider.", code: "provider_step_up_required" },
       },
       "POST /api/v1/sign-in/oidc/step-up/start": {
         status: 200,
@@ -239,10 +242,10 @@ describe("guarded", () => {
     fakeServer({
       "POST /api/v1/sign-in/step-up/options": {
         status: 409,
-        body: { detail: "No passkey.", type: "NoPasskeyError" },
+        body: { detail: "No passkey.", code: "no_passkey" },
       },
     });
 
-    await expect(confirmPresence()).rejects.toMatchObject({ type: "NoPasskeyError" });
+    await expect(confirmPresence()).rejects.toMatchObject({ code: "no_passkey" });
   });
 });

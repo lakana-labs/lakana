@@ -218,7 +218,7 @@ describe("ProjectVersionSource", () => {
         status: 404,
         body: {
           detail: "No asset 'gold.sales.gone' in this project version.",
-          type: "NotFoundError",
+          code: "not_found",
         },
       },
       { path: `${VERSION_PAGE}?asset=gold.sales.gone` },
@@ -236,7 +236,7 @@ describe("ProjectVersionSource", () => {
 
   it("says the view could not be recorded, with Try again", async () => {
     const { server, user } = renderSource(
-      { status: 503, body: { detail: "Audit log unavailable.", type: "AuditUnavailableError" } },
+      { status: 503, body: { detail: "Audit log unavailable.", code: "audit_unavailable" } },
       { path: `${VERSION_PAGE}?asset=gold.sales.fact_sales` },
     );
 
@@ -257,7 +257,7 @@ describe("ProjectVersionSource", () => {
 
   it("shows any other failure with Try again", async () => {
     const { server, user } = renderSource(
-      { status: 500, body: { detail: "The server failed.", type: "InternalError" } },
+      { status: 500, body: { detail: "The server failed.", code: "internal_error" } },
       { path: `${VERSION_PAGE}?check=amount_positive` },
     );
 

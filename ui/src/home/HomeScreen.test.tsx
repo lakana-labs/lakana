@@ -82,7 +82,7 @@ describe("HomeScreen", () => {
         "GET /api/v1/home/get-started": { status: 200, body: OPEN },
         "GET /api/v1/principals/admin/interface-state": {
           status: 503,
-          body: { detail: "Busy.", type: "Busy" },
+          body: { detail: "Busy.", code: "storage_unavailable" },
         },
       },
     });
@@ -96,7 +96,10 @@ describe("HomeScreen", () => {
         "GET /api/v1/home/get-started": { status: 200, body: OPEN },
         "PATCH /api/v1/principals/admin/interface-state": {
           status: 503,
-          body: { detail: "The database is busy. Try again in a minute.", type: "Busy" },
+          body: {
+            detail: "The database is busy. Try again in a minute.",
+            code: "storage_unavailable",
+          },
         },
       },
     });
@@ -113,7 +116,10 @@ describe("HomeScreen", () => {
       routes: {
         "GET /api/v1/home/get-started": {
           status: 503,
-          body: { detail: "The database is busy. Try again in a minute.", type: "Busy" },
+          body: {
+            detail: "The database is busy. Try again in a minute.",
+            code: "storage_unavailable",
+          },
         },
       },
     });

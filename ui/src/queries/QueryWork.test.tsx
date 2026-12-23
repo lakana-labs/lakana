@@ -157,7 +157,7 @@ describe("the Queries screen's work", () => {
       routes: routes({
         "GET /api/v1/queries/environments": {
           status: 500,
-          body: { detail: "Something broke on the server.", type: "InternalError" },
+          body: { detail: "Something broke on the server.", code: "internal_error" },
         },
       }),
     });
@@ -382,7 +382,7 @@ describe("the Queries screen's work", () => {
       routes: routes({
         [`POST ${PROD_RUNS}`]: {
           status: 422,
-          body: { detail: "Only one statement may run at a time.", type: "QueryRefused" },
+          body: { detail: "Only one statement may run at a time.", code: "query_refused" },
         },
       }),
     });
@@ -456,7 +456,7 @@ describe("the Queries screen's work", () => {
         },
         [`POST ${STATUS}/cancel`]: {
           status: 503,
-          body: { detail: "The server is busy; try again.", type: "Busy" },
+          body: { detail: "The server is busy; try again.", code: "storage_unavailable" },
         },
       }),
     });
@@ -535,7 +535,7 @@ describe("the Queries screen's work", () => {
       routes: routes({
         [`GET ${STATUS}/result`]: {
           status: 409,
-          body: { detail: "The query has no stored result.", type: "ConflictError" },
+          body: { detail: "The query has no stored result.", code: "conflict" },
         },
       }),
     });
@@ -561,7 +561,7 @@ describe("the Queries screen's work", () => {
       routes: routes({
         [`GET ${STATUS}/result`]: () =>
           failing
-            ? { status: 500, body: { detail: "Something broke.", type: "InternalError" } }
+            ? { status: 500, body: { detail: "Something broke.", code: "internal_error" } }
             : { status: 200, body: aPage() },
       }),
     });
@@ -961,7 +961,7 @@ describe("the Queries screen's work", () => {
       routes: routes({
         [`GET ${SAVED_ONE}`]: {
           status: 404,
-          body: { type: "NotFoundError", detail: "There is no saved query with this id." },
+          body: { code: "not_found", detail: "There is no saved query with this id." },
         },
       }),
     });
@@ -977,7 +977,7 @@ describe("the Queries screen's work", () => {
       routes: routes({
         [`GET ${SAVED_ONE}`]: {
           status: 404,
-          body: { type: "NotFoundError", detail: "There is no saved query with this id." },
+          body: { code: "not_found", detail: "There is no saved query with this id." },
         },
       }),
     });
@@ -993,7 +993,7 @@ describe("the Queries screen's work", () => {
 
   it("a saved query whose read failed opens with Try again", async () => {
     const answers: FakeAnswer[] = [
-      { status: 503, body: { type: "Unavailable", detail: "The server is busy." } },
+      { status: 503, body: { code: "service_unavailable", detail: "The server is busy." } },
       { status: 200, body: aSavedQuery() },
     ];
     const { user } = renderShell(SAVED_PATH, {
@@ -1020,8 +1020,8 @@ describe("the Queries screen's work", () => {
 
   it("a saved query's Try again that fails again leaves the focus on Try again", async () => {
     const answers: FakeAnswer[] = [
-      { status: 503, body: { type: "Unavailable", detail: "The server is busy." } },
-      { status: 503, body: { type: "Unavailable", detail: "Still busy." } },
+      { status: 503, body: { code: "service_unavailable", detail: "The server is busy." } },
+      { status: 503, body: { code: "service_unavailable", detail: "Still busy." } },
     ];
     const { user } = renderShell(SAVED_PATH, {
       routes: routes({ [`GET ${SAVED_ONE}`]: () => answers.shift() as FakeAnswer }),
@@ -1038,8 +1038,8 @@ describe("the Queries screen's work", () => {
 
   it("a saved query's failed Try again moves no focus when the query opens later", async () => {
     const answers: FakeAnswer[] = [
-      { status: 503, body: { type: "Unavailable", detail: "The server is busy." } },
-      { status: 503, body: { type: "Unavailable", detail: "Still busy." } },
+      { status: 503, body: { code: "service_unavailable", detail: "The server is busy." } },
+      { status: 503, body: { code: "service_unavailable", detail: "Still busy." } },
       { status: 200, body: aSavedQuery() },
     ];
     const shell = renderShell(SAVED_PATH, {
@@ -1214,7 +1214,7 @@ describe("New query", () => {
       routes: routes({
         "POST /api/v1/environments/dev/queries": {
           status: 422,
-          body: { detail: "Only one statement may run at a time.", type: "QueryRefused" },
+          body: { detail: "Only one statement may run at a time.", code: "query_refused" },
         },
       }),
     });

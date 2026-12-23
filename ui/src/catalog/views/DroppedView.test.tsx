@@ -99,7 +99,7 @@ describe("DroppedView", () => {
         ...manageRoutes(),
         [ENVIRONMENT_LIST]: (request) =>
           request.path.includes("cursor=c1")
-            ? { status: 500, body: { type: "InternalError", detail: "Try again in a moment." } }
+            ? { status: 500, body: { code: "internal_error", detail: "Try again in a moment." } }
             : {
                 status: 200,
                 body: { items: [dropped({ name: "first", uuid: "u1" })], next_cursor: "c1" },
@@ -327,7 +327,7 @@ describe("DroppedView", () => {
         ...manageRoutes(),
         [`POST ${UNDROP}/fact_returns/undrop`]: (request) =>
           (request.body as { new_name: string | null }).new_name === null
-            ? { status: 409, body: { type: "AlreadyExistsError", detail: TAKEN } }
+            ? { status: 409, body: { code: "already_exists", detail: TAKEN } }
             : { status: 200, body: table({ name: "returns_old" }) },
       },
     });
@@ -354,7 +354,7 @@ describe("DroppedView", () => {
         [`POST ${UNDROP}/fact_returns/undrop`]: {
           status: 409,
           body: {
-            type: "ConflictError",
+            code: "conflict",
             detail: "The table is being rebuilt. Try again when the run has finished.",
           },
         },
@@ -442,7 +442,7 @@ describe("DroppedView", () => {
         [ENVIRONMENT_LIST]: {
           status: 403,
           body: {
-            type: "ForbiddenError",
+            code: "permission_denied",
             detail: "You may not read prod. Ask an administrator for access.",
           },
         },
@@ -532,7 +532,7 @@ describe("DroppedView", () => {
         [`POST ${UNDROP}/fact_returns/undrop`]: {
           status: 409,
           body: {
-            type: "AlreadyExistsError",
+            code: "already_exists",
             detail: "A table fact_\u202Ereturns already exists.",
           },
         },

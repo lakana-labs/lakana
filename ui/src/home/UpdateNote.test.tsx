@@ -93,7 +93,7 @@ describe("UpdateNote", () => {
   it("shows no note while the version is unknown", async () => {
     renderShell("/", {
       routes: {
-        "GET /api/v1/info": { status: 503, body: { detail: "Busy.", type: "Busy" } },
+        "GET /api/v1/info": { status: 503, body: { detail: "Busy.", code: "storage_unavailable" } },
         "GET /api/v1/principals/admin/interface-state": {
           status: 200,
           body: { ...STATE, update_note_seen: "0.22.0" },
@@ -114,7 +114,10 @@ describe("UpdateNote", () => {
         },
         "PATCH /api/v1/principals/admin/interface-state": {
           status: 503,
-          body: { detail: "The database is busy. Try again in a minute.", type: "Busy" },
+          body: {
+            detail: "The database is busy. Try again in a minute.",
+            code: "storage_unavailable",
+          },
         },
       },
     });

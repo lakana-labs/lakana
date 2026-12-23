@@ -174,7 +174,7 @@ describe("RunAsPanel", () => {
     answer.release({
       status: 404,
       body: {
-        type: "NotFoundError",
+        code: "not_found",
         detail: "Principal 'maria' not found or not a service account.",
       },
     });

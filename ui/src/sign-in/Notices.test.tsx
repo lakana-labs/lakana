@@ -141,7 +141,7 @@ describe("Notices", () => {
       },
       "DELETE /api/v1/sign-in/notices/1": {
         status: 404,
-        body: { detail: "No such notice.", type: "NotFoundError" },
+        body: { detail: "No such notice.", code: "not_found" },
       },
     });
     const user = renderNotices();
@@ -155,7 +155,10 @@ describe("Notices", () => {
 
   it("shows nothing without notices or when they cannot be read", async () => {
     const server = fakeServer({
-      "GET /api/v1/sign-in/notices": { status: 503, body: { detail: "Busy.", type: "Busy" } },
+      "GET /api/v1/sign-in/notices": {
+        status: 503,
+        body: { detail: "Busy.", code: "storage_unavailable" },
+      },
     });
     renderNotices();
 

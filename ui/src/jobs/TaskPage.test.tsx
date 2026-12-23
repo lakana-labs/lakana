@@ -233,7 +233,7 @@ describe("TaskPage", () => {
         [`GET ${RUN}`]: { status: 200, body: aJobRun() },
         [`GET ${LOG}`]: {
           status: 404,
-          body: { type: "NotFoundError", detail: "No task gold.‮sales in this run." },
+          body: { code: "not_found", detail: "No task gold.‮sales in this run." },
         },
       },
     });
@@ -251,11 +251,11 @@ describe("TaskPage", () => {
       routes: {
         [`GET ${RUN}`]: {
           status: 404,
-          body: { type: "NotFoundError", detail: `No run ${JOB_RUN_ID} in prod.` },
+          body: { code: "not_found", detail: `No run ${JOB_RUN_ID} in prod.` },
         },
         [`GET ${LOG}`]: {
           status: 404,
-          body: { type: "NotFoundError", detail: `No run ${JOB_RUN_ID} in prod.` },
+          body: { code: "not_found", detail: `No run ${JOB_RUN_ID} in prod.` },
         },
       },
     });
@@ -288,7 +288,7 @@ describe("TaskPage", () => {
       routes: {
         [`GET ${RUN}`]: {
           status: 500,
-          body: { type: "InternalError", detail: "The database is down." },
+          body: { code: "internal_error", detail: "The database is down." },
         },
         [`GET ${LOG}`]: { status: 200, body: aTaskLog() },
       },

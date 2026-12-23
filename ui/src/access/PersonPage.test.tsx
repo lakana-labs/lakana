@@ -171,7 +171,7 @@ describe("PersonPage", () => {
         "POST /api/v1/principals/kim/recovery-link": () => {
           tries += 1;
           return tries === 1
-            ? { status: 403, body: { type: "StepUpRequired", detail: "Touch." } }
+            ? { status: 403, body: { code: "step_up_required", detail: "Touch." } }
             : { status: 201, body: ISSUED_LINK };
         },
       },
@@ -205,7 +205,7 @@ describe("PersonPage", () => {
     expect(within(dialog).getByRole("button", { name: "Cancel" })).not.toHaveAttribute(
       "data-pending",
     );
-    request.release({ status: 403, body: { type: "PermissionDenied", detail: "No." } });
+    request.release({ status: 403, body: { code: "permission_denied", detail: "No." } });
     await within(dialog).findByRole("alert");
   });
 
@@ -803,7 +803,7 @@ describe("PersonPage's Deactivate", () => {
         {
           "DELETE /api/v1/principals/ada": {
             status: 409,
-            body: { type: "ConflictError", detail: LAST_ADMIN },
+            body: { code: "conflict", detail: LAST_ADMIN },
           },
         },
       ),
@@ -1033,7 +1033,7 @@ describe("PersonPage's Deactivate", () => {
         "GET /api/v1/sign-in/session": STALE_SESSION,
         "POST /api/v1/sign-in/step-up/options": {
           status: 409,
-          body: { type: "NoPasskeyError", detail: "Your account has no passkey at this address." },
+          body: { code: "no_passkey", detail: "Your account has no passkey at this address." },
         },
       }),
     });

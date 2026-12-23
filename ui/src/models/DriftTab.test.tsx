@@ -362,7 +362,6 @@ describe("a version's drift", () => {
           ? {
               status: 422,
               body: {
-                type: "ValidationError",
                 detail: "days must be between 1 and 90 (got 91).",
                 code: "drift_days_out_of_range",
               },

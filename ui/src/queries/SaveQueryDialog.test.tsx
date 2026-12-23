@@ -188,7 +188,7 @@ describe("SaveQueryDialog", () => {
       [CREATE]: {
         status: 409,
         body: {
-          type: "AlreadyExistsError",
+          code: "already_exists",
           detail: "You already have a saved query named Late trains in dev.",
         },
       },

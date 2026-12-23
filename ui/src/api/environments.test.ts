@@ -42,7 +42,7 @@ describe("the environments' calls", () => {
       "PATCH /api/v1/environments/dev": { status: 200, body: DEV },
       "PATCH /api/v1/environments/dev/storage": { status: 200, body: DEV },
       "POST /api/v1/environments/dev/purge-rows": { status: 204 },
-      "DELETE /api/v1/environments/dev": { status: 200, body: DEV },
+      "DELETE /api/v1/environments/dev": { status: 204 },
       "POST /api/v1/environments/dev/orphaned-locations/delete": { status: 200, body: ORPHANS },
     });
 
@@ -78,7 +78,7 @@ describe("the environments' calls", () => {
 
   it("deletes without purge, restores, sets retention and finds leftovers without a touch", async () => {
     const server = fakeServer({
-      "DELETE /api/v1/environments/dev": { status: 200, body: DEV },
+      "DELETE /api/v1/environments/dev": { status: 204 },
       "POST /api/v1/environments/dev/restore": { status: 200, body: DEV },
       "PUT /api/v1/environments/dev/retention": { status: 200, body: DEV },
       "GET /api/v1/environments/dev/orphaned-locations": { status: 200, body: ORPHANS },

@@ -184,7 +184,7 @@ describe("TextLanguageDialog", () => {
     const { user, dialog, server } = await open({
       "PATCH /api/v1/whoami": {
         status: 422,
-        body: { detail: "That is not a language tag.", type: "ValidationError" },
+        body: { detail: "That is not a language tag.", code: "invalid" },
       },
     });
 
@@ -204,7 +204,7 @@ describe("TextLanguageDialog", () => {
     const { user, dialog, server } = await open({
       "PATCH /api/v1/whoami": {
         status: 503,
-        body: { detail: "The server is busy; try again.", type: "ServiceUnavailable" },
+        body: { detail: "The server is busy; try again.", code: "service_unavailable" },
       },
     });
 
@@ -232,7 +232,7 @@ describe("TextLanguageDialog", () => {
     const { user, dialog, server } = await open({
       "GET /api/v1/tables/languages": {
         status: 503,
-        body: { detail: "The server is busy; try again.", type: "ServiceUnavailable" },
+        body: { detail: "The server is busy; try again.", code: "service_unavailable" },
       },
     });
 

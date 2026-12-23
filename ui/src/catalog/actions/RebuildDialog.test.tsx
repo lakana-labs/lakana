@@ -171,7 +171,10 @@ describe("RebuildDialog", () => {
       [REBUILD]: () => {
         tries += 1;
         return tries === 1
-          ? { status: 403, body: { type: "StepUpRequired", detail: "Confirm with your passkey." } }
+          ? {
+              status: 403,
+              body: { code: "step_up_required", detail: "Confirm with your passkey." },
+            }
           : { status: 202, body: REBUILT };
       },
       "POST /api/v1/sign-in/step-up/options": {
@@ -209,7 +212,10 @@ describe("RebuildDialog", () => {
       [REBUILD]: () => {
         tries += 1;
         return tries === 1
-          ? { status: 403, body: { type: "StepUpRequired", detail: "Confirm with your passkey." } }
+          ? {
+              status: 403,
+              body: { code: "step_up_required", detail: "Confirm with your passkey." },
+            }
           : { status: 202, body: REBUILT };
       },
       "POST /api/v1/sign-in/step-up/options": {
@@ -270,7 +276,7 @@ describe("RebuildDialog", () => {
     fakeServer({
       ...manageRoutes(),
       "GET /api/v1/environments/prod": { status: 200, body: { name: "prod", is_protected: true } },
-      [REBUILD]: { status: 422, body: { type: "ValidationError", detail: sentence } },
+      [REBUILD]: { status: 422, body: { code: "invalid", detail: sentence } },
     });
     const { user } = renderRebuild();
 
@@ -414,7 +420,7 @@ describe("RebuildDialog", () => {
       [REBUILD]: {
         status: 409,
         body: {
-          type: "ConflictError",
+          code: "conflict",
           detail: "Run 42 of analy\u202Etics is already active for gold.fact_\u2066sales.",
         },
       },

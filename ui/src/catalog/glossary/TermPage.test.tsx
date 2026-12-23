@@ -269,7 +269,7 @@ describe("TermPage", () => {
   it("says so for a term the environment does not have, with the way back", async () => {
     renderShell(ADDRESS, {
       routes: {
-        [TERM]: { status: 404, body: { type: "NotFoundError", detail: "No such term." } },
+        [TERM]: { status: 404, body: { code: "not_found", detail: "No such term." } },
       },
     });
 
@@ -284,7 +284,7 @@ describe("TermPage", () => {
   it("shows the server's sentence for a key it refuses", async () => {
     const refusal = "The term key may not hold control characters.";
     renderShell(ADDRESS, {
-      routes: { [TERM]: { status: 422, body: { type: "ValidationError", detail: refusal } } },
+      routes: { [TERM]: { status: 422, body: { code: "invalid", detail: refusal } } },
     });
 
     const alert = await screen.findByRole("alert");
@@ -300,7 +300,10 @@ describe("TermPage", () => {
         [TERM]: () => {
           answered += 1;
           return answered === 1
-            ? { status: 503, body: { type: "Unavailable", detail: "Try again in a moment." } }
+            ? {
+                status: 503,
+                body: { code: "service_unavailable", detail: "Try again in a moment." },
+              }
             : found();
         },
       },

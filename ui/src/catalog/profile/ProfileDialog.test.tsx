@@ -291,7 +291,6 @@ describe("ProfileDialog", () => {
       [`GET ${PROFILES_PATH}/4823`]: {
         status: 404,
         body: {
-          type: "NotFoundError",
           code: "table_profile_not_found",
           detail: "gold.sales.fact_sales has no profile of snapshot 4823 in prod.",
         },
@@ -315,7 +314,6 @@ describe("ProfileDialog", () => {
       [`GET ${PROFILES_PATH}/4823`]: {
         status: 404,
         body: {
-          type: "NotFoundError",
           code: "table_not_found",
           detail: "There is no table gold.sales.fact_sales in prod.",
         },
@@ -352,7 +350,7 @@ describe("ProfileDialog", () => {
       [`GET ${PROFILES_PATH}/4823`]: () => {
         calls += 1;
         return calls === 1
-          ? { status: 503, body: { type: "Unavailable", detail: "The catalog is busy." } }
+          ? { status: 503, body: { code: "service_unavailable", detail: "The catalog is busy." } }
           : { status: 200, body: tableProfile("4823", 42.1) };
       },
     });
@@ -443,7 +441,7 @@ describe("ProfileDialog", () => {
         }
         later += 1;
         return later === 1
-          ? { status: 503, body: { type: "Unavailable", detail: "The catalog is busy." } }
+          ? { status: 503, body: { code: "service_unavailable", detail: "The catalog is busy." } }
           : { status: 200, body: { items: [listedProfile("4700")], next_cursor: null } };
       },
     });
@@ -462,7 +460,7 @@ describe("ProfileDialog", () => {
       [`GET ${PROFILES_PATH}`]: () => {
         calls += 1;
         return calls === 1
-          ? { status: 503, body: { type: "Unavailable", detail: "The catalog is busy." } }
+          ? { status: 503, body: { code: "service_unavailable", detail: "The catalog is busy." } }
           : { status: 200, body: PROFILE_LIST };
       },
     });

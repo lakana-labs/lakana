@@ -135,7 +135,7 @@ describe("TableActions", () => {
           return tries === 1
             ? {
                 status: 403,
-                body: { type: "StepUpRequired", detail: "Confirm with your passkey." },
+                body: { code: "step_up_required", detail: "Confirm with your passkey." },
               }
             : { status: 204 };
         },
@@ -184,7 +184,7 @@ describe("TableActions", () => {
   it("shows the server's git-owned refusal word for word and stays", async () => {
     fakeServer({
       ...manageRoutes(),
-      [ARTIFACT_DROP]: { status: 409, body: { type: "ConflictError", detail: GIT_OWNED_ARTIFACT } },
+      [ARTIFACT_DROP]: { status: 409, body: { code: "conflict", detail: GIT_OWNED_ARTIFACT } },
     });
     const { router, user } = renderActions(table({ kind: "ARTIFACT", actions: [] }), artifact());
 

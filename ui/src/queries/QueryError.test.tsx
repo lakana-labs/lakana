@@ -28,7 +28,7 @@ describe("QueryError", () => {
     show({
       ...IDLE,
       phase: "refused",
-      error: new ApiError(422, "QueryRefused", "Only one statement may run."),
+      error: new ApiError(422, "query_refused", "Only one statement may run."),
     });
 
     expect(screen.getByRole("alert")).toHaveTextContent("Only one statement may run.");
@@ -73,7 +73,7 @@ describe("QueryError", () => {
     const { onRetry, user } = show({
       ...IDLE,
       phase: "failed",
-      error: new ApiError(503, "Busy", "The server is busy."),
+      error: new ApiError(503, "storage_unavailable", "The server is busy."),
     });
 
     expect(screen.getByRole("alert")).toHaveTextContent(
@@ -89,7 +89,7 @@ describe("QueryError", () => {
       phase: "failed",
       run: aRun(),
       failedRows: true,
-      error: new ApiError(500, "InternalError", "Something broke."),
+      error: new ApiError(500, "internal_error", "Something broke."),
     });
 
     expect(screen.getByRole("alert")).toHaveTextContent(

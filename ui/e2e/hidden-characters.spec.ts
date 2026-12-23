@@ -391,7 +391,7 @@ test("the answers carry the override in every text but each type's codes, ids an
       permissions: [{ action: "drop", allowed: false, via: [], reason: "Not the owner." }],
       nodes: [{ id: "table:a", kind: "table", name: "gold.a", distance: 0 }],
       edges: [{ kind: "reads", source: "table:a", target: "table:a" }],
-      error: { type: "StepUpRequired", detail: "Touch your passkey." },
+      error: { code: "step_up_required", detail: "Touch your passkey." },
     }),
   ).toEqual({
     permissions: [
@@ -399,7 +399,7 @@ test("the answers carry the override in every text but each type's codes, ids an
     ],
     nodes: [{ id: "table:a", kind: "table", name: `gold.a${RLO}`, distance: 0 }],
     edges: [{ kind: "reads", source: "table:a", target: "table:a" }],
-    error: { type: "StepUpRequired", detail: `Touch your passkey.${RLO}` },
+    error: { code: "step_up_required", detail: `Touch your passkey.${RLO}` },
   });
   expect(misread(takeReads(), SYNTHETIC_READ_AS)).toEqual([]);
 });
@@ -739,7 +739,7 @@ walk("the sign-in page marks hidden characters in the provider's name", async ({
   const paths = apiPaths(page);
   const stub = poisoned(page);
   await stub.route("**/api/v1/sign-in/session", (route) =>
-    route.fulfill({ status: 401, json: { detail: "Sign in.", type: "AuthenticationError" } }),
+    route.fulfill({ status: 401, json: { detail: "Sign in.", code: "not_authenticated" } }),
   );
   await stub.route("**/api/v1/sign-in/oidc", (route) =>
     route.fulfill({ json: { enabled: true, display_name: "Okta" } }),
@@ -752,7 +752,7 @@ walk("an invite link marks hidden characters in the name it signs in as", async 
   const paths = apiPaths(page);
   const stub = poisoned(page);
   await stub.route("**/api/v1/sign-in/session", (route) =>
-    route.fulfill({ status: 401, json: { detail: "Sign in.", type: "AuthenticationError" } }),
+    route.fulfill({ status: 401, json: { detail: "Sign in.", code: "not_authenticated" } }),
   );
   await stub.route("**/api/v1/sign-in/links/describe", (route) =>
     route.fulfill({

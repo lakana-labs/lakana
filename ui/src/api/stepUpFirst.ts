@@ -2,7 +2,7 @@
  * Actions the server guards with a passkey touch, asked for before the request.
  *
  * @remarks
- * The 403 `StepUpRequired` retry of {@link api}.request stays as the fallback, for a touch
+ * The 403 `step_up_required` retry of {@link api}.request stays as the fallback, for a touch
  * that ends between the check and the request; its ceremony is {@link confirmPresence}, which
  * sends a person linked to the identity provider there as `guarded` does.
  * @packageDocumentation
@@ -40,8 +40,8 @@ async function toProvider(): Promise<ProviderRedirect> {
 
 /**
  * The step-up ceremony: a passkey touch, or for a person linked to the identity provider (the
- * server answers the passkey's options with 409 `ProviderStepUpRequired`) the trip to the
- * provider. It is what {@link api}.request runs on a 403 `StepUpRequired`, so a write sent
+ * server answers the passkey's options with 409 `provider_step_up_required`) the trip to the
+ * provider. It is what {@link api}.request runs on a 403 `step_up_required`, so a write sent
  * without `guarded`, or whose touch ran out after `guarded`'s check, is not sent again: the
  * person presses it again after the provider.
  *
@@ -52,7 +52,7 @@ export async function confirmPresence(): Promise<void> {
   try {
     await stepUp();
   } catch (error) {
-    if (error instanceof ApiError && error.type === "ProviderStepUpRequired") {
+    if (error instanceof ApiError && error.code === "provider_step_up_required") {
       throw await toProvider();
     }
     throw error;

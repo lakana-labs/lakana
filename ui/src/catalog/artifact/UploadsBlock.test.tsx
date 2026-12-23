@@ -87,7 +87,7 @@ describe("UploadsBlock", () => {
     server.route({
       [UPLOADS]: {
         status: 403,
-        body: { type: "PermissionDeniedError", detail: "You may not read prod." },
+        body: { code: "permission_denied", detail: "You may not read prod." },
       },
     });
     const denied = renderUploads();
@@ -143,7 +143,7 @@ describe("UploadsBlock", () => {
       ...artifactRoutes(),
       [UPLOADS]: (request) =>
         request.path.includes("cursor=")
-          ? { status: 403, body: { type: "PermissionDeniedError", detail } }
+          ? { status: 403, body: { code: "permission_denied", detail } }
           : { status: 200, body: { items: [upload()], next_cursor: "c1" } },
     });
     const { user } = renderUploads();
@@ -178,7 +178,7 @@ describe("UploadsBlock", () => {
   it("shows the server's 409 for an expired upload word for word and reads the list again", async () => {
     const server = fakeServer({
       ...artifactRoutes(),
-      [WITHDRAW]: { status: 409, body: { type: "ConflictError", detail: GONE } },
+      [WITHDRAW]: { status: 409, body: { code: "conflict", detail: GONE } },
     });
     const { user } = renderUploads();
 
@@ -215,7 +215,7 @@ describe("UploadsBlock", () => {
     const detail = "You may not write ml.model; ask for WRITE_TABLE.";
     const server = fakeServer({
       ...artifactRoutes(),
-      [WITHDRAW]: { status: 403, body: { type: "PermissionDeniedError", detail } },
+      [WITHDRAW]: { status: 403, body: { code: "permission_denied", detail } },
     });
     const { user } = renderUploads();
 

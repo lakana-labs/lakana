@@ -248,7 +248,7 @@ describe("PreviewTab", () => {
       routes: {
         [`POST ${TABLE_PATH}/preview`]: {
           status: 403,
-          body: { detail: "You may not run queries here.", type: "PermissionDenied" },
+          body: { detail: "You may not run queries here.", code: "permission_denied" },
         },
       },
     });

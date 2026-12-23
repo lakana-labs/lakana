@@ -66,7 +66,7 @@ describe("audit", () => {
     fakeServer({
       "GET /api/v1/audit-events": {
         status: 403,
-        body: { type: "PermissionDenied", detail: "You need READ_AUDIT_LOG on the instance." },
+        body: { code: "permission_denied", detail: "You need READ_AUDIT_LOG on the instance." },
       },
     });
 

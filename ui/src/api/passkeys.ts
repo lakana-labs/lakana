@@ -82,7 +82,7 @@ export async function signInWithPasskey(): Promise<SignInOut> {
 
 /**
  * Confirms this browser's session with a touch of one of the person's passkeys. The server is
- * asked first, so an account without a passkey hears that (409 `NoPasskeyError`) rather than
+ * asked first, so an account without a passkey hears that (409 `no_passkey`) rather than
  * anything about the browser.
  */
 export async function stepUp(): Promise<void> {
@@ -99,7 +99,7 @@ export async function addPasskey(name: string): Promise<void> {
   const credentials = webAuthn();
   const base = `/api/v1/principals/${encodeURIComponent(name)}/passkeys`;
   // Adding one's first passkey needs no touch, so none is asked first; when the server asks for
-  // one (403 `StepUpRequired`), `api.request` runs the step-up ceremony and asks again.
+  // one (403 `step_up_required`), `api.request` runs the step-up ceremony and asks again.
   const options = await api.request<OptionsOut>("POST", `${base}/options`, {});
   const publicKey = credentials.parseCreationOptionsFromJSON(
     options.public_key as PublicKeyCredentialCreationOptionsJSON,

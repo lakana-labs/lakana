@@ -11,7 +11,7 @@ import { MemoryStorage } from "../test/storage";
 
 const SIGNED_OUT = {
   status: 401,
-  body: { detail: "Sign in.", type: "AuthenticationError" },
+  body: { detail: "Sign in.", code: "not_authenticated" },
 };
 
 /**
@@ -76,7 +76,7 @@ function renderProbe(
   return user;
 }
 
-const BUSY = { status: 503, body: { detail: "Busy.", type: "Busy" } };
+const BUSY = { status: 503, body: { detail: "Busy.", code: "storage_unavailable" } };
 
 /** An hour before {@link ADMIN_SESSION} reaches its absolute end. */
 const BEFORE_THE_END = new Date("2026-11-15T09:00:00Z");
@@ -171,7 +171,7 @@ describe("SessionProvider", () => {
     server.route({
       "GET /api/v1/sign-in/session": {
         status: 401,
-        body: { detail: "x", type: "SessionEndedError", reason: "idle" },
+        body: { detail: "x", code: "session_ended", reason: "idle" },
       },
     });
     await wait(SESSION_RETRY_FIRST_MS);
@@ -462,7 +462,7 @@ describe("SessionProvider", () => {
       "GET /api/v1/sign-in/session": { status: 200, body: ADMIN_SESSION },
       "DELETE /api/v1/sign-in/session": {
         status: 401,
-        body: { detail: "x", type: "SessionEndedError", reason: "ended_by_admin" },
+        body: { detail: "x", code: "session_ended", reason: "ended_by_admin" },
       },
     });
     const user = renderProbe();
@@ -505,7 +505,10 @@ describe("SessionProvider", () => {
   it("stays signed in when signing out fails, and passes the failure on", async () => {
     fakeServer({
       "GET /api/v1/sign-in/session": { status: 200, body: ADMIN_SESSION },
-      "DELETE /api/v1/sign-in/session": { status: 503, body: { detail: "Busy.", type: "Busy" } },
+      "DELETE /api/v1/sign-in/session": {
+        status: 503,
+        body: { detail: "Busy.", code: "storage_unavailable" },
+      },
     });
     const user = renderProbe();
     await screen.findByText("state: signed-in");

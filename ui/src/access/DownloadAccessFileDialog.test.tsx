@@ -148,7 +148,7 @@ describe("DownloadAccessFileDialog", () => {
     const { user, dialog } = await openDialog([], {
       "GET /api/v1/access/export": {
         status: 422,
-        body: { detail: UNWRITABLE, type: "ValidationError" },
+        body: { detail: UNWRITABLE, code: "invalid" },
       },
     });
 

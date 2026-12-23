@@ -141,12 +141,12 @@ describe("ciTrust", () => {
     const server = fakeServer({
       "GET /api/v1/sign-in/session": FRESH,
       [`PUT ${path}`]: { status: 200, body: deployment },
-      [`DELETE ${path}`]: { status: 200, body: { ...deployment, run_as: null } },
+      [`DELETE ${path}`]: { status: 204 },
     });
     setStepUp(() => Promise.resolve());
 
     expect(await setRunAs("pr od", "ana lytics", "etl-prod")).toEqual(deployment);
-    expect((await clearRunAs("pr od", "ana lytics")).run_as).toBeNull();
+    await clearRunAs("pr od", "ana lytics");
 
     expect(server.sent.map((request) => `${request.method} ${request.path}`)).toEqual([
       "GET /api/v1/sign-in/session",

@@ -279,7 +279,10 @@ describe("ConnectionList", () => {
     const stop = onUnauthorized(listener);
     fakeServer({
       ...connectionRoutes([aConnection()], MANAGER, ["prod"]),
-      [READABLE_ROUTE]: { status: 401, body: { detail: "Sign in again.", type: "Unauthorized" } },
+      [READABLE_ROUTE]: {
+        status: 401,
+        body: { detail: "Sign in again.", code: "unauthenticated" },
+      },
     });
     try {
       renderList();
@@ -297,7 +300,7 @@ describe("ConnectionList", () => {
       ...connectionRoutes([aConnection()], MANAGER, ["prod"]),
       [READABLE_ROUTE]: {
         status: 403,
-        body: { detail: "You may not read environments.", type: "Forbidden" },
+        body: { detail: "You may not read environments.", code: "permission_denied" },
       },
     });
     renderList();
@@ -538,7 +541,7 @@ describe("ConnectionList", () => {
     const server = fakeServer({
       [ENVIRONMENTS_ROUTE]: {
         status: 503,
-        body: { detail: "The server is busy; try again.", type: "Busy" },
+        body: { detail: "The server is busy; try again.", code: "storage_unavailable" },
       },
     });
     renderList();
@@ -553,7 +556,10 @@ describe("ConnectionList", () => {
     fakeServer({
       [ENVIRONMENTS_ROUTE]: { status: 200, body: MANAGER },
       [READABLE_ROUTE]: readableRoute(["dev", "prod"]),
-      [LIST]: { status: 503, body: { detail: "The list is busy; try again.", type: "Busy" } },
+      [LIST]: {
+        status: 503,
+        body: { detail: "The list is busy; try again.", code: "storage_unavailable" },
+      },
     });
     renderList();
 
@@ -636,7 +642,10 @@ describe("ConnectionList", () => {
           refuse
             ? {
                 status: 403,
-                body: { detail: "You may not test connections in prod.", type: "Forbidden" },
+                body: {
+                  detail: "You may not test connections in prod.",
+                  code: "permission_denied",
+                },
               }
             : {
                 status: 202,
@@ -680,7 +689,7 @@ describe("ConnectionList", () => {
         ...connectionRoutes([running], MANAGER),
         "GET /api/v1/environments/prod/connections/crm": {
           status: 404,
-          body: { detail: "No connection crm in prod.", type: "NotFound" },
+          body: { detail: "No connection crm in prod.", code: "not_found" },
         },
       });
       renderList();
@@ -956,7 +965,7 @@ describe("ConnectionList", () => {
         ...connectionRoutes([running], MANAGER),
         "GET /api/v1/environments/prod/connections/crm": {
           status: 503,
-          body: { detail: "busy", type: "Busy" },
+          body: { detail: "busy", code: "storage_unavailable" },
         },
       });
       const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });

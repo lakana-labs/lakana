@@ -156,7 +156,8 @@ function noteChange(name: string, etag: string | null): void {
  * @param name - One's own principal name.
  * @param file - A JPEG, PNG or WebP image of at most {@link PICTURE_MAX_BYTES}.
  * @returns The new picture's etag.
- * @throws {ApiError} 422 for a file the server cannot read, 503 while it is busy.
+ * @throws {ApiError} 422 for a file the server cannot read, 429 while another upload of the same person runs,
+ *   503 while the server is busy.
  */
 export async function setPicture(name: string, file: File): Promise<string> {
   const { etag } = await api.upload<{ etag: string }>("PUT", picturePath(name), file, file.type);

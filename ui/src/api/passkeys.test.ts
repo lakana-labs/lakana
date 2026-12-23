@@ -55,7 +55,7 @@ describe("passkeys", () => {
       "POST /api/v1/principals/kim/passkeys/options": () => {
         asked += 1;
         return asked === 1
-          ? { status: 403, body: { detail: "Touch your passkey.", type: "StepUpRequired" } }
+          ? { status: 403, body: { detail: "Touch your passkey.", code: "step_up_required" } }
           : { status: 200, body: OPTIONS };
       },
       "POST /api/v1/principals/kim/passkeys": { status: 201, body: { id: "p-1" } },

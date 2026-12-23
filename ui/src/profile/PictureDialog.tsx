@@ -25,10 +25,13 @@ export interface PictureDialogProps {
   readonly onClose: () => void;
 }
 
+/** The statuses of a busy answer: an upload of one's own still runs, or everybody's do. */
+const BUSY: ReadonlySet<number> = new Set([429, 503]);
+
 /**
  * Renders the dialog. A chosen file is checked before it is sent (a JPEG, PNG or WebP image of
  * at most 5 MB, as the server takes) and uploaded at once; the server's sentence shows when it
- * refuses, and while it is busy (503) the same file can be sent again with Try again.
+ * refuses, and while it is busy (429, 503) the same file can be sent again with Try again.
  *
  * @param props - The person, the etag and the close handler.
  * @param props.name - One's own principal name.
@@ -64,7 +67,7 @@ export function PictureDialog({
       try {
         await setPicture(name, file);
       } catch (error) {
-        setRetry(error instanceof ApiError && error.status === 503 ? file : null);
+        setRetry(error instanceof ApiError && BUSY.has(error.status) ? file : null);
         throw error;
       }
       setRetry(null);

@@ -122,7 +122,7 @@ describe("UndropDialog", () => {
       [UNDROP]: {
         status: 422,
         body: {
-          type: "ValidationError",
+          code: "invalid",
           detail: "The retention window has passed. Create it again.",
         },
       },
@@ -149,7 +149,7 @@ describe("UndropDialog", () => {
   it("asks for another name when the server says the name is taken", async () => {
     const server = fakeServer({
       "GET /api/v1/environments/prod": { status: 200, body: { name: "prod", is_protected: false } },
-      [UNDROP]: { status: 409, body: { type: "AlreadyExistsError", detail: TAKEN } },
+      [UNDROP]: { status: 409, body: { code: "already_exists", detail: TAKEN } },
     });
     const user = userEvent.setup();
     render(
@@ -203,7 +203,7 @@ describe("UndropDialog", () => {
       "GET /api/v1/environments/prod": { status: 200, body: { name: "prod", is_protected: false } },
       [UNDROP]: {
         status: 409,
-        body: { type: "AlreadyExistsError", detail: "A table fact_\u202Ereturns already exists." },
+        body: { code: "already_exists", detail: "A table fact_\u202Ereturns already exists." },
       },
     });
     const user = userEvent.setup();

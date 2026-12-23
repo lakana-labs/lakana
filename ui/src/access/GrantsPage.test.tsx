@@ -134,7 +134,7 @@ describe("GrantsPage", () => {
           request.path.includes("principal_name=nobody")
             ? {
                 status: 404,
-                body: { detail: "No principal named 'nobody'.", type: "NotFoundError" },
+                body: { detail: "No principal named 'nobody'.", code: "not_found" },
               }
             : anyone.route(),
       }),
@@ -337,7 +337,7 @@ describe("GrantsPage", () => {
       routes: grantRoutes({
         "DELETE /api/v1/grants/g-1": {
           status: 409,
-          body: { detail: LAST_ADMIN, type: "ConflictError" },
+          body: { detail: LAST_ADMIN, code: "conflict" },
         },
       }),
     });

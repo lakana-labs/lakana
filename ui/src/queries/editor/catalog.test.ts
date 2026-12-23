@@ -102,12 +102,12 @@ describe("catalogCache", () => {
 
     listCompletionTables
       .mockResolvedValueOnce(pageOf(["daily_sales"]))
-      .mockRejectedValueOnce(new ApiError(503, "Busy", "The server is busy."));
+      .mockRejectedValueOnce(new ApiError(503, "storage_unavailable", "The server is busy."));
     expect(await catalog.catalogCache("dev").tables("gold", "")).toEqual(["daily_sales"]);
   });
 
   it("answers without tables or namespaces when the tree cannot be read", async () => {
-    getTableTree.mockRejectedValue(new ApiError(503, "Busy", "The server is busy."));
+    getTableTree.mockRejectedValue(new ApiError(503, "storage_unavailable", "The server is busy."));
     listCompletionTables.mockResolvedValue(pageOf(["station_ranking"], null));
     const prod = catalog.catalogCache("prod");
 
@@ -234,7 +234,7 @@ describe("catalogCache", () => {
 
   it("a 403 on a table's read gives no columns and no error", async () => {
     getTable.mockRejectedValue(
-      new client.ApiError(403, "Forbidden", "You may not read this table."),
+      new client.ApiError(403, "permission_denied", "You may not read this table."),
     );
     const prod = catalog.catalogCache("prod");
 
@@ -246,9 +246,9 @@ describe("catalogCache", () => {
   it.each([
     [
       "a 404",
-      (): Error => new client.ApiError(404, "NotFound", "There is no table station_ranking."),
+      (): Error => new client.ApiError(404, "not_found", "There is no table station_ranking."),
     ],
-    ["a 400", (): Error => new client.ApiError(400, "Invalid", "The name is not valid.")],
+    ["a 400", (): Error => new client.ApiError(400, "bad_request", "The name is not valid.")],
   ])("keeps %s like a 403: another read would answer the same", async (_, refused) => {
     const refusal = refused();
     getTableTree.mockRejectedValue(refusal);
@@ -267,17 +267,21 @@ describe("catalogCache", () => {
   });
 
   it.each([
-    ["a 503", (): Error => new client.ApiError(503, "Busy", "The server is busy.")],
-    ["a 500", (): Error => new client.ApiError(500, "InternalError", "Something went wrong.")],
+    ["a 503", (): Error => new client.ApiError(503, "storage_unavailable", "The server is busy.")],
+    ["a 500", (): Error => new client.ApiError(500, "internal_error", "Something went wrong.")],
     [
       "no answer",
-      (): Error => new client.ApiError(0, "NetworkError", "The server could not be reached."),
+      (): Error => new client.ApiError(0, "network_error", "The server could not be reached."),
     ],
     [
       "a 429",
-      (): Error => new client.ApiError(429, "TooManyRequests", "Too many requests; wait a moment."),
+      (): Error =>
+        new client.ApiError(429, "too_many_attempts", "Too many requests; wait a moment."),
     ],
-    ["a 408", (): Error => new client.ApiError(408, "Timeout", "The request took too long.")],
+    [
+      "a 408",
+      (): Error => new client.ApiError(408, "request_timeout", "The request took too long."),
+    ],
     ["an error that is not the server's", (): Error => new TypeError("Failed to fetch")],
   ])("holds %s for 15 s, then reads again and keeps the answer", async (_, failed) => {
     let now = 1_000_000;
@@ -326,7 +330,7 @@ describe("catalogCache", () => {
 
   it("sends one read per table while the server is down, however often it is asked", async () => {
     let now = 1_000_000;
-    getTable.mockRejectedValue(new client.ApiError(0, "NetworkError", "No answer."));
+    getTable.mockRejectedValue(new client.ApiError(0, "network_error", "No answer."));
     const prod = catalog.catalogCache("prod", () => now);
 
     // Twenty keystrokes over ten seconds, each asking for the columns of two tables.
@@ -347,7 +351,7 @@ describe("catalogCache", () => {
     const failLater = <T>(): Promise<T> =>
       new Promise<T>((_, reject) => {
         failures.push(() => {
-          reject(new client.ApiError(503, "Busy", "The server is busy."));
+          reject(new client.ApiError(503, "storage_unavailable", "The server is busy."));
         });
       });
     getTableTree.mockImplementationOnce(failLater);
@@ -393,7 +397,7 @@ describe("catalogCache", () => {
     listCompletionTables.mockImplementation((_environment, q) =>
       q === ""
         ? Promise.resolve(pageOf([], null))
-        : Promise.reject(new client.ApiError(503, "Busy", "")),
+        : Promise.reject(new client.ApiError(503, "storage_unavailable", "")),
     );
     const prod = catalog.catalogCache("prod");
     const ask = async (): Promise<readonly string[]> => {
@@ -448,7 +452,9 @@ describe("catalogCache", () => {
       await end();
       getTableTree.mockResolvedValue({ count: 0, environments: [] });
       listCompletionTables.mockResolvedValue(pageOf([], null));
-      getTable.mockRejectedValue(new ApiError(403, "Forbidden", "You may not read this table."));
+      getTable.mockRejectedValue(
+        new ApiError(403, "permission_denied", "You may not read this table."),
+      );
       const next = catalog.catalogCache("prod");
 
       expect(next).not.toBe(first);
@@ -472,7 +478,9 @@ describe("catalogCache", () => {
     client.forgetSessionData();
     getTableTree.mockResolvedValue({ count: 0, environments: [] });
     listCompletionTables.mockResolvedValue(pageOf([], null));
-    getTable.mockRejectedValue(new ApiError(403, "Forbidden", "You may not read this table."));
+    getTable.mockRejectedValue(
+      new ApiError(403, "permission_denied", "You may not read this table."),
+    );
 
     expect(await held.namespaces()).toEqual([]);
     expect(await held.tables("gold", "")).toEqual([]);

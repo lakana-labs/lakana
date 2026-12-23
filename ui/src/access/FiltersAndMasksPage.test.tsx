@@ -98,7 +98,7 @@ describe("FiltersAndMasksPage", () => {
     const anyone = held();
     const nobody = {
       status: 404,
-      body: { detail: "No principal named 'nobody'.", type: "NotFoundError" },
+      body: { detail: "No principal named 'nobody'.", code: "not_found" },
     };
     const { user } = renderShell(`${PATH}?principal=nobody`, {
       routes: policyRoutes({

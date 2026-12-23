@@ -25,23 +25,23 @@ describe("problemText", () => {
   });
 
   it("names an unreachable server", () => {
-    expect(problemText(t, new ApiError(0, "NetworkError", "x"))).toMatch(
+    expect(problemText(t, new ApiError(0, "network_error", "x"))).toMatch(
       /^Lakana could not be reached/,
     );
   });
 
   it("says to add a passkey when the account has none to touch", () => {
-    expect(problemText(t, new ApiError(409, "NoPasskeyError", "x"))).toBe(
+    expect(problemText(t, new ApiError(409, "no_passkey", "x"))).toBe(
       "Your account has no passkey yet, and this action needs a passkey touch. Add one first " +
         "under Passkeys and sessions, in the menu under your name, then try again.",
     );
-    expect(needsPasskey(new ApiError(409, "NoPasskeyError", "x"))).toBe(true);
-    expect(needsPasskey(new ApiError(409, "ConflictError", "x"))).toBe(false);
+    expect(needsPasskey(new ApiError(409, "no_passkey", "x"))).toBe(true);
+    expect(needsPasskey(new ApiError(409, "conflict", "x"))).toBe(false);
     expect(needsPasskey(new DOMException("x", "NotAllowedError"))).toBe(false);
   });
 
   it("passes the server's own sentence on", () => {
-    expect(problemText(t, new ApiError(429, "TooManyAttempts", "Wait a minute."))).toBe(
+    expect(problemText(t, new ApiError(429, "too_many_attempts", "Wait a minute."))).toBe(
       "Wait a minute.",
     );
   });
@@ -59,27 +59,25 @@ describe("problemText", () => {
 
 describe("endedReason", () => {
   it("says why a session ended, in the interface's words", () => {
-    expect(endedReason(t, new ApiError(401, "SessionEndedError", "x", { reason: "idle" }))).toBe(
+    expect(endedReason(t, new ApiError(401, "session_ended", "x", { reason: "idle" }))).toBe(
       "Your session ended after a time without activity. Sign in again.",
     );
   });
 
   it("says that a deactivated account stays deactivated", () => {
-    expect(
-      endedReason(t, new ApiError(401, "SessionEndedError", "x", { reason: "deactivated" })),
-    ).toBe(
+    expect(endedReason(t, new ApiError(401, "session_ended", "x", { reason: "deactivated" }))).toBe(
       "Your Lakana account is deactivated, so your session ended and you can no longer sign in. If this is a mistake, ask an administrator for a new account.",
     );
   });
 
   it("says a token's session ended outside the token window, and after an unlink", () => {
     expect(
-      endedReason(t, new ApiError(401, "SessionEndedError", "x", { reason: "token_window" })),
+      endedReason(t, new ApiError(401, "session_ended", "x", { reason: "token_window" })),
     ).toMatch(
       /^This session began with an API token .* Sign in again through the identity provider\.$/,
     );
     expect(
-      endedReason(t, new ApiError(401, "SessionEndedError", "x", { reason: "oidc_unlinked" })),
+      endedReason(t, new ApiError(401, "session_ended", "x", { reason: "oidc_unlinked" })),
     ).toMatch(/^An administrator unlinked your account from the identity provider/);
   });
 
@@ -87,32 +85,29 @@ describe("endedReason", () => {
     expect(
       endedReason(
         t,
-        new ApiError(401, "SessionEndedError", "Ended for a new reason.", { reason: "new" }),
+        new ApiError(401, "session_ended", "Ended for a new reason.", { reason: "new" }),
       ),
     ).toBe("Ended for a new reason.");
   });
 
   it("says nothing when the browser simply was not signed in", () => {
-    expect(endedReason(t, new ApiError(401, "AuthenticationError", "Sign in."))).toBeUndefined();
+    expect(endedReason(t, new ApiError(401, "not_authenticated", "Sign in."))).toBeUndefined();
   });
 
   it("names other failures", () => {
-    expect(endedReason(t, new ApiError(409, "ConflictError", "The interface is off."))).toBe(
+    expect(endedReason(t, new ApiError(409, "conflict", "The interface is off."))).toBe(
       "The interface is off.",
     );
-    expect(endedReason(t, new ApiError(0, "NetworkError", "x"))).toMatch(
+    expect(endedReason(t, new ApiError(0, "network_error", "x"))).toMatch(
       /^Lakana could not be reached/,
     );
   });
 
   it("marks a hidden character in the server's sentence", () => {
     expect(
-      endedReason(
-        t,
-        new ApiError(401, "SessionEndedError", "Ended for k\u202Eim.", { reason: "new" }),
-      ),
+      endedReason(t, new ApiError(401, "session_ended", "Ended for k\u202Eim.", { reason: "new" })),
     ).toBe("Ended for kU+202Eim.");
-    expect(problemText(t, new ApiError(409, "ConflictError", "Run of analy\u202Etics."))).toBe(
+    expect(problemText(t, new ApiError(409, "conflict", "Run of analy\u202Etics."))).toBe(
       "Run of analyU+202Etics.",
     );
   });

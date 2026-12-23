@@ -66,7 +66,7 @@ describe("TestButton", () => {
 
   it("a 409 reads the connection again and follows its open test without a message", async () => {
     const server = fakeServer({
-      [TESTS]: { status: 409, body: { detail: "A test is open.", type: "Conflict" } },
+      [TESTS]: { status: 409, body: { detail: "A test is open.", code: "conflict" } },
       [CRM]: {
         status: 200,
         body: aConnection({ last_test: { ...QUEUED, state: "running" } as const }),
@@ -85,8 +85,8 @@ describe("TestButton", () => {
 
   it("says why when the connection cannot be read again after a 409", async () => {
     fakeServer({
-      [TESTS]: { status: 409, body: { detail: "A test is open.", type: "Conflict" } },
-      [CRM]: { status: 404, body: { detail: "No connection crm in prod.", type: "NotFound" } },
+      [TESTS]: { status: 409, body: { detail: "A test is open.", code: "conflict" } },
+      [CRM]: { status: 404, body: { detail: "No connection crm in prod.", code: "not_found" } },
     });
     const user = userEvent.setup();
     render(<Row start={aConnection()} />);
@@ -104,7 +104,7 @@ describe("TestButton", () => {
         refuse
           ? {
               status: 403,
-              body: { detail: "You may not test connections in prod.", type: "Forbidden" },
+              body: { detail: "You may not test connections in prod.", code: "permission_denied" },
             }
           : { status: 202, body: QUEUED },
     });

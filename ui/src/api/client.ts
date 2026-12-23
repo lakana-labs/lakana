@@ -90,54 +90,53 @@ export class WrongFileType extends Error {
 export class ApiError extends Error {
   /** The HTTP status; 0 when the server could not be reached. */
   readonly status: number;
-  /** The server's error type, such as `SessionEndedError` or `StepUpRequired`. */
-  readonly type: string;
+  /**
+   * The server's stable name of the refusal, such as `session_ended` or `step_up_required`: what
+   * the interface tells refusals apart by. `network_error` when the server could not be reached,
+   * `http_error` for an answer that names no code (a proxy's page) or is not JSON.
+   */
+  readonly code: string;
   /** The server's sentence: what went wrong and what to do next. */
   readonly detail: string;
   /**
    * Why a session ended (`idle`, `lifetime`, ...), on a 401 for an ended session; why a secret
-   * may not be named or moved (`url_moves_bound_secret`, ...), on a 403 `SecretBindingRefused`.
+   * may not be named or moved (`url_moves_bound_secret`, ...), on a 403 `secret_binding_refused`.
    */
   readonly reason: string | undefined;
   /** Why a link cannot be used (`used`, `expired`, `withdrawn`, `unknown`), on a 410. */
   readonly state: string | undefined;
   /** The request body's field the refusal concerns (such as `url`), where the server names one. */
   readonly field: string | undefined;
-  /** The server's code of the refusal, such as `table_profile_not_found`, where it sends one. */
-  readonly code: string | undefined;
 
   /**
    * Builds the error.
    *
    * @param status - The HTTP status, or 0 without an answer.
-   * @param type - The server's error type.
+   * @param code - The refusal's code.
    * @param detail - The server's sentence.
    * @param extra - `reason`, `state` and `field` when the server named them.
    * @param extra.reason - Why a session ended, or why a secret may not be named.
    * @param extra.state - Why a link cannot be used.
    * @param extra.field - The request body's field the refusal concerns.
-   * @param extra.code - The server's code of the refusal.
    */
   constructor(
     status: number,
-    type: string,
+    code: string,
     detail: string,
     extra: {
       reason?: string | undefined;
       state?: string | undefined;
       field?: string | undefined;
-      code?: string | undefined;
     } = {},
   ) {
     super(detail);
     this.name = "ApiError";
     this.status = status;
-    this.type = type;
+    this.code = code;
     this.detail = detail;
     this.reason = extra.reason;
     this.state = extra.state;
     this.field = extra.field;
-    this.code = extra.code;
   }
 }
 
@@ -307,10 +306,8 @@ export async function stepUpNow(): Promise<void> {
 
 /** The body of a refusal, as far as the interface reads it. */
 interface ErrorBody {
-  /** The sentence, or a validation error's problems. */
+  /** The sentence: what went wrong and what to do next. */
   readonly detail?: unknown;
-  /** The error type. */
-  readonly type?: unknown;
   /** Why a session ended. */
   readonly reason?: unknown;
   /** Why a link cannot be used. */
@@ -332,25 +329,6 @@ function text(value: unknown): string | undefined {
 }
 
 /**
- * The one sentence of a refusal's `detail`: a validation error lists its problems.
- *
- * @param detail - The body's `detail`.
- * @returns The sentence, or undefined.
- */
-function sentence(detail: unknown): string | undefined {
-  if (Array.isArray(detail)) {
-    return detail
-      .map((problem: unknown) =>
-        typeof problem === "object" && problem !== null && "msg" in problem
-          ? String(problem.msg)
-          : String(problem),
-      )
-      .join("; ");
-  }
-  return text(detail);
-}
-
-/**
  * Reads a refusal into an {@link ApiError}.
  *
  * @param response - The answer with a status of 400 or more.
@@ -364,14 +342,11 @@ async function refusal(response: Response): Promise<ApiError> {
     body = {};
   }
   const detail =
-    sentence(body.detail) ??
-    `The server answered ${String(response.status)} ${response.statusText}.`;
-  const fallbackType = response.status === 422 ? "ValidationError" : "HttpError";
-  return new ApiError(response.status, text(body.type) ?? fallbackType, detail, {
+    text(body.detail) ?? `The server answered ${String(response.status)} ${response.statusText}.`;
+  return new ApiError(response.status, text(body.code) ?? "http_error", detail, {
     reason: text(body.reason),
     state: text(body.state),
     field: text(body.field),
-    code: text(body.code),
   });
 }
 
@@ -426,7 +401,7 @@ async function exchangeWith(
       signal: options.signal ?? null,
     });
   } catch {
-    throw new ApiError(0, "NetworkError", "The server could not be reached.");
+    throw new ApiError(0, "network_error", "The server could not be reached.");
   }
   if (!response.ok) {
     const error = await refusal(response);
@@ -569,7 +544,7 @@ async function json<T>(
   } catch {
     throw new ApiError(
       response.status,
-      "HttpError",
+      "http_error",
       `The server answered ${String(response.status)} with something that is not JSON.`,
     );
   }
@@ -579,16 +554,16 @@ async function json<T>(
  * Whether an error is the server asking for a fresh passkey touch.
  *
  * @param error - What a request threw.
- * @returns True for 403 `StepUpRequired`.
+ * @returns True for 403 `step_up_required`.
  */
 function needsStepUp(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 403 && error.type === "StepUpRequired";
+  return error instanceof ApiError && error.status === 403 && error.code === "step_up_required";
 }
 
 /** The interface's way into the REST API. */
 export const api = {
   /**
-   * Sends a request. When the action needs a fresh passkey touch (403 `StepUpRequired`), runs
+   * Sends a request. When the action needs a fresh passkey touch (403 `step_up_required`), runs
    * the step-up ceremony (one for all requests waiting at once) and sends the request once
    * more; a background request never asks.
    *

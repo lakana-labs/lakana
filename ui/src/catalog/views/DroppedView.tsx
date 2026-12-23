@@ -137,7 +137,7 @@ export function DroppedView({ environment, namespace, onChanged }: DroppedViewPr
         ),
       );
     } catch (error) {
-      if (error instanceof ApiError && error.type === "AlreadyExistsError") {
+      if (error instanceof ApiError && error.code === "already_exists") {
         setDialog({ row, nameTaken: markedText(error.detail) });
       } else {
         const sentence = problemText(t, error);

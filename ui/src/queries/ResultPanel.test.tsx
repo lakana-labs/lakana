@@ -160,7 +160,7 @@ describe("ResultPanel", () => {
     const user = userEvent.setup();
     const onMore = vi
       .fn<() => Promise<void>>()
-      .mockRejectedValue(new ApiError(500, "InternalError", "Something broke."));
+      .mockRejectedValue(new ApiError(500, "internal_error", "Something broke."));
     show(rowsFrom(0, 100, 300), aRun(), onMore);
 
     await user.click(screen.getByRole("button", { name: "Show 100 more" }));

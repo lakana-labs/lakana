@@ -441,7 +441,7 @@ describe("AuditPage", () => {
         [ROUTE]: {
           status: 503,
           body: {
-            type: "AuditUnavailable",
+            code: "audit_unavailable",
             detail: "The read could not be recorded in the audit log. Try again in a moment.",
           },
         },

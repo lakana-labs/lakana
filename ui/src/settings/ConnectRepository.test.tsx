@@ -394,7 +394,7 @@ describe("ConnectRepository", () => {
         "POST /api/v1/repositories": () => {
           creates += 1;
           return creates === 1
-            ? { status: 403, body: { type: "StepUpRequired", detail: "Touch your passkey." } }
+            ? { status: 403, body: { code: "step_up_required", detail: "Touch your passkey." } }
             : { status: 201, body: { name: "analytics" } };
         },
       }),
@@ -451,7 +451,7 @@ describe("ConnectRepository", () => {
             ? {
                 status: 409,
                 body: {
-                  type: "ConflictError",
+                  code: "conflict",
                   detail: "A secret analytics-deploy-key in dev is not a key made for analytics.",
                 },
               }
@@ -482,7 +482,7 @@ describe("ConnectRepository", () => {
       flow({
         "POST /api/v1/repositories": {
           status: 422,
-          body: { type: "ValidationError", detail: "Repository name must not contain '$'." },
+          body: { code: "invalid", detail: "Repository name must not contain '$'." },
         },
       }),
     );
@@ -501,7 +501,7 @@ describe("ConnectRepository", () => {
         "POST /api/v1/repositories": {
           status: 409,
           body: {
-            type: "AlreadyExistsError",
+            code: "already_exists",
             detail: "A repository named 'analytics' already exists.",
           },
         },
@@ -539,7 +539,7 @@ describe("ConnectRepository", () => {
         "POST /api/v1/repositories": {
           status: 409,
           body: {
-            type: "AlreadyExistsError",
+            code: "already_exists",
             detail: "A repository named 'analytics' already exists.",
           },
         },
@@ -577,7 +577,7 @@ describe("ConnectRepository", () => {
 
   const TAKEN = {
     status: 409,
-    body: { type: "AlreadyExistsError", detail: "A repository named 'analytics' already exists." },
+    body: { code: "already_exists", detail: "A repository named 'analytics' already exists." },
   };
   it.each<[string, FakeRoute, FakeRoute, string[]]>([
     [
@@ -613,14 +613,14 @@ describe("ConnectRepository", () => {
     [
       "the repository cannot be read to compare",
       TAKEN,
-      { status: 500, body: { type: "HttpError", detail: "Internal error." } },
+      { status: 500, body: { code: "http_error", detail: "Internal error." } },
       ["already exists", "Lakana could not read it to compare.", "lakana repo show 'analytics'"],
     ],
     [
       "the write failed for another reason",
       {
         status: 409,
-        body: { type: "ConflictError", detail: "The repository could not be saved." },
+        body: { code: "conflict", detail: "The repository could not be saved." },
       },
       { status: 500, body: null },
       [
@@ -664,7 +664,7 @@ describe("ConnectRepository", () => {
     expect(ui.create()).toHaveFocus();
 
     await act(async () => {
-      answer({ status: 422, body: { type: "ValidationError", detail: "Not a valid name." } });
+      answer({ status: 422, body: { code: "invalid", detail: "Not a valid name." } });
       await Promise.resolve();
     });
 
@@ -733,7 +733,7 @@ describe("ConnectRepository", () => {
       flow({
         "POST /api/v1/repository-probes": {
           status: 503,
-          body: { type: "ServiceUnavailable", detail: "No worker is running. Start one." },
+          body: { code: "service_unavailable", detail: "No worker is running. Start one." },
         },
       }),
     );
@@ -986,7 +986,7 @@ describe("ConnectRepository", () => {
       flow({
         "POST /api/v1/repositories": {
           status: 409,
-          body: { type: "ConflictError", detail: "The repository analy\u202Etics is in use." },
+          body: { code: "conflict", detail: "The repository analy\u202Etics is in use." },
         },
       }),
     );

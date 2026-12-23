@@ -153,7 +153,7 @@ describe("SignInSettings", () => {
       routes: staleRoutes({
         "POST /api/v1/sign-in/step-up/options": {
           status: 409,
-          body: { type: "NoPasskeyError", detail: "Your account has no passkey at this address." },
+          body: { code: "no_passkey", detail: "Your account has no passkey at this address." },
         },
       }),
     });
@@ -325,7 +325,7 @@ describe("SignInSettings", () => {
         "GET /api/v1/sign-in/session": freshSession(),
         "PATCH /api/v1/settings/sign-in": {
           status: 403,
-          body: { type: "PermissionDenied", detail: "You need the ADMIN role." },
+          body: { code: "permission_denied", detail: "You need the ADMIN role." },
         },
       },
     });
@@ -345,7 +345,7 @@ describe("SignInSettings", () => {
       routes: {
         "GET /api/v1/settings/sign-in": {
           status: 403,
-          body: { type: "PermissionDenied", detail: "You need the ADMIN role." },
+          body: { code: "permission_denied", detail: "You need the ADMIN role." },
         },
       },
     });

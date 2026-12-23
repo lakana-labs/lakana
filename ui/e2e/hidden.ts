@@ -37,6 +37,7 @@ export const STRING_CODES: Readonly<Record<string, readonly string[]>> = {
   CheckHealthOut: ["outcome"],
   ColumnOut: ["description_source", "label_source"],
   DeliveryOut: ["event"],
+  ErrorBody: ["code"],
   FailureOut: ["code"],
   HealthSignalOut: ["signal"],
   HealthBandOut: ["reference"],
@@ -217,10 +218,8 @@ export const READ_AS: Readonly<Record<string, string>> = {
     "EnvironmentOut",
   '["description","description_language","description_source","label","label_language","label_source","name","nullable","terms","type"]':
     "ColumnOut",
-  '["detail","type"]': "ErrorBody",
-  // A refusal with its sentence only: InstanceStatusOut fits it with fewer fields than ErrorBody,
-  // and holds `detail` as free text alike, so the sentence is read the same.
-  '["detail"]': "InstanceStatusOut",
+  '["code","detail"]': "ErrorBody",
+  '["detail"]': "ErrorBody",
   '["display_name","kind","name","state"]': "LinkDescriptionOut",
   '["distance","id","kind","name","repository"]': "GraphNodeOut",
   '["distance","id","kind","name","table_type"]': "GraphNodeOut",
@@ -456,9 +455,6 @@ function codeFields(keys: readonly string[]): ReadonlySet<string> {
  */
 const CODE_VALUE = /^([A-Z][A-Z0-9_]*|\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?)$/;
 
-/** An error's type, such as `StepUpRequired`, which the interface compares. */
-const ERROR_TYPE = /^[A-Z][A-Za-z]+$/;
-
 /** A field that holds an id the server made: `id`, `grant_id`, `query_id`. */
 const ID_FIELD = /^(.+_)?id$/;
 
@@ -485,8 +481,7 @@ function isCode(
     ids.has(value) ||
     codes.has(field) ||
     ID_FIELD.test(field) ||
-    CODE_VALUE.test(value) ||
-    (field === "type" && ERROR_TYPE.test(value))
+    CODE_VALUE.test(value)
   );
 }
 

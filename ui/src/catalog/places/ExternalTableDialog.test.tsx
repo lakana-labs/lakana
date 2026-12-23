@@ -203,7 +203,7 @@ describe("ExternalTableDialog", () => {
     const detail = "Location pattern 'raw/orders/**/*.csv' must not contain '**'.";
     const { router, user } = renderRegister({
       ...manageRoutes(),
-      [REGISTER]: { status: 422, body: { type: "ValidationError", detail } },
+      [REGISTER]: { status: 422, body: { code: "invalid", detail } },
     });
 
     await screen.findByRole("button", { name: "Register" });
@@ -223,7 +223,7 @@ describe("ExternalTableDialog", () => {
     const detail = "No file matches 'raw/x/*.csv'.";
     const { router, onCancel, user } = renderRegister({
       ...manageRoutes(),
-      [REGISTER]: { status: 404, body: { type: "NotFoundError", detail } },
+      [REGISTER]: { status: 404, body: { code: "not_found", detail } },
     });
 
     await screen.findByRole("button", { name: "Register" });
@@ -241,7 +241,7 @@ describe("ExternalTableDialog", () => {
       "`bronze.orders` is declared by a deployed project. Defined in analytics/assets/bronze/orders.sql. Choose another name, or remove it there and deploy first.";
     const { router, user } = renderRegister({
       ...manageRoutes(),
-      [REGISTER]: { status: 409, body: { type: "ConflictError", detail } },
+      [REGISTER]: { status: 409, body: { code: "conflict", detail } },
     });
 
     await screen.findByRole("button", { name: "Register" });

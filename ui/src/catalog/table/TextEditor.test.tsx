@@ -161,7 +161,7 @@ describe("TextEditor", () => {
   });
 
   it("keeps the text and shows the refusal next to the field", async () => {
-    const refusal = new ApiError(422, "ValidationError", "The label may not span several lines.");
+    const refusal = new ApiError(422, "invalid", "The label may not span several lines.");
     const { onDone, user } = show({ onSave: vi.fn().mockRejectedValue(refusal) });
 
     await user.type(screen.getByRole("textbox", { name: "Label" }), "!");
@@ -241,11 +241,7 @@ describe("TextEditor", () => {
   });
 
   it("shows a refusal under the label when the server names the label, both fields changed", async () => {
-    const refusal = new ApiError(
-      422,
-      "ValidationError",
-      "The label has a character it may not hold.",
-    );
+    const refusal = new ApiError(422, "invalid", "The label has a character it may not hold.");
     const { user } = show({ onSave: vi.fn().mockRejectedValue(refusal) });
 
     await user.type(screen.getByRole("textbox", { name: "Label" }), "!");
@@ -262,7 +258,7 @@ describe("TextEditor", () => {
   });
 
   it("shows a refusal that names neither field above the buttons when both changed", async () => {
-    const refusal = new ApiError(422, "ValidationError", "A text has a character it may not hold.");
+    const refusal = new ApiError(422, "invalid", "A text has a character it may not hold.");
     const { user } = show({ onSave: vi.fn().mockRejectedValue(refusal) });
 
     await user.type(screen.getByRole("textbox", { name: "Label" }), "!");
@@ -279,11 +275,7 @@ describe("TextEditor", () => {
   });
 
   it("shows an unnamed refusal under the only field that was sent", async () => {
-    const refusal = new ApiError(
-      422,
-      "ValidationError",
-      "That text has a character it may not hold.",
-    );
+    const refusal = new ApiError(422, "invalid", "That text has a character it may not hold.");
     const { user } = show({ onSave: vi.fn().mockRejectedValue(refusal) });
 
     await user.type(screen.getByRole("textbox", { name: "Label" }), "!");

@@ -887,7 +887,7 @@ async function stubDeploys(page: Page): Promise<void> {
       }
       const found = DEPLOYS.find((one) => one.id === id);
       return found === undefined
-        ? route.fulfill({ status: 404, json: { type: "NotFoundError", detail: "No such deploy." } })
+        ? route.fulfill({ status: 404, json: { code: "not_found", detail: "No such deploy." } })
         : route.fulfill({ json: { ...found, jobs: DEPLOY_JOBS[id] ?? [] } });
     },
   );
@@ -1057,7 +1057,7 @@ function runAnswer(route: Route, state: JobsState): Promise<void> {
   if (found === undefined) {
     return route.fulfill({
       status: 404,
-      json: { type: "NotFoundError", detail: `Run ${id} does not exist in ${ENV}.` },
+      json: { code: "not_found", detail: `Run ${id} does not exist in ${ENV}.` },
     });
   }
   if (part === "cancel") {

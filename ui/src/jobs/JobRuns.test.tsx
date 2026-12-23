@@ -346,7 +346,7 @@ describe("JobRuns", () => {
           open = resolve;
         });
       }
-      return { status: 503, body: { type: "Unavailable", detail: "The server is busy." } };
+      return { status: 503, body: { code: "service_unavailable", detail: "The server is busy." } };
     });
     await settle();
     const link = screen.getByRole("link", { name: when(aJobRun().created_at) });
@@ -418,7 +418,7 @@ describe("JobRuns", () => {
   it("says why Show more failed under the rows and keeps them", async () => {
     renderRuns((request) =>
       request.path.includes("cursor=")
-        ? { status: 503, body: { type: "Unavailable", detail: "The server is busy." } }
+        ? { status: 503, body: { code: "service_unavailable", detail: "The server is busy." } }
         : {
             status: 200,
             body: [aJobRun({ id: "r2", tasks: [] })],
@@ -437,7 +437,7 @@ describe("JobRuns", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { server } = renderRuns((request) =>
       request.path.includes("cursor=")
-        ? { status: 503, body: { type: "Unavailable", detail: "The server is busy." } }
+        ? { status: 503, body: { code: "service_unavailable", detail: "The server is busy." } }
         : {
             status: 200,
             body: [aJobRun({ id: "r2", tasks: [] })],

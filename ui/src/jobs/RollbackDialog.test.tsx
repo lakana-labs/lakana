@@ -169,7 +169,7 @@ describe("RollbackDialog", () => {
       [JOBS]: CURRENT_JOBS,
       [DEPLOY]: () =>
         fail
-          ? { status: 500, body: { type: "InternalError", detail: "The server failed." } }
+          ? { status: 500, body: { code: "internal_error", detail: "The server failed." } }
           : { status: 200, body: aDeploy({ jobs: ["nightly_sales"] }) },
     });
 
@@ -240,7 +240,7 @@ describe("RollbackDialog", () => {
       [DEPLOY]: TARGET,
       [ROLL]: {
         status: 403,
-        body: { type: "PermissionDenied", detail: "You may not deploy to prod." },
+        body: { code: "permission_denied", detail: "You may not deploy to prod." },
       },
     });
 
@@ -264,7 +264,7 @@ describe("RollbackDialog", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onCancel).not.toHaveBeenCalled();
 
-    answer.release({ status: 403, body: { type: "PermissionDenied", detail: "No." } });
+    answer.release({ status: 403, body: { code: "permission_denied", detail: "No." } });
     await screen.findByRole("alert");
     await user.keyboard("{Escape}");
     expect(onCancel).toHaveBeenCalledTimes(1);

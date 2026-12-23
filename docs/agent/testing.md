@@ -1586,7 +1586,7 @@ all of them).
     The same name in another type carries the override (`PermissionOut.reason` does,
     `GraphNodeOut.kind` does not). Also left alone everywhere: ids (`id`, `*_id`) and any string
     equal to one of the answer's ids (a lineage edge's ends), upper-case constants (`USER`,
-    `READ_TABLE`), an error's `type` (`StepUpRequired`), times and the empty string. A test pins
+    `READ_TABLE`), an error's `code` (`ErrorBody` in `STRING_CODES`), times and the empty string. A test pins
     what `apiTypes()` finds; a change to `src/api` that changes it fails there, so read the type
     before accepting the new list. A new `string` code joins `STRING_CODES` only with what the
     interface does with it.

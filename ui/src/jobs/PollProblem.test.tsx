@@ -39,7 +39,7 @@ function renderProblem(poll: LivePoll<string>): void {
   );
 }
 
-const refused = (status: number): ApiError => new ApiError(status, "Refused", "Not for you.");
+const refused = (status: number): ApiError => new ApiError(status, "refused", "Not for you.");
 
 describe("PollProblem", () => {
   it("says nothing while all is well", () => {

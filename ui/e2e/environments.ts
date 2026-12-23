@@ -215,7 +215,7 @@ export async function stubEnvironments(page: Page): Promise<void> {
             purge_after: purge ? AT : "2099-11-25T08:00:00Z",
           };
           deleted.set(name, gone);
-          return answer(route, gone);
+          return route.fulfill({ status: 204 });
         }
         if (found === undefined) {
           return answer(route, { detail: `No environment named '${name}'.` }, 404);
@@ -257,7 +257,7 @@ export async function stubEnvironments(page: Page): Promise<void> {
           name,
           method === "PUT" ? (request.postDataJSON() as { principal: string }).principal : null,
         );
-        return answer(route, deployment(name));
+        return method === "PUT" ? answer(route, deployment(name)) : route.fulfill({ status: 204 });
       }
       if (part.startsWith("orphaned-locations")) {
         return answer(route, {

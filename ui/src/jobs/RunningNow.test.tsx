@@ -193,7 +193,7 @@ describe("RunningNow", () => {
       [RUNS]: page([running()]),
       "POST /api/v1/environments/prod/runs/r-running/cancel": {
         status: 409,
-        body: { type: "ConflictError", detail: "The run has already ended." },
+        body: { code: "conflict", detail: "The run has already ended." },
       },
     });
 
@@ -229,7 +229,7 @@ describe("RunningNow", () => {
       [RUNS]: page([running()]),
       "POST /api/v1/environments/prod/runs/r-running/cancel": {
         status: 409,
-        body: { type: "ConflictError", detail: "The run has already ended." },
+        body: { code: "conflict", detail: "The run has already ended." },
       },
     });
 

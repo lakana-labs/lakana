@@ -184,7 +184,7 @@ describe("RetentionDialog", () => {
     const sentence = "prod is protected: a table there cannot be given an expiry. Use never.";
     fakeServer({
       ...manageRoutes(),
-      [PUT]: { status: 422, body: { type: "ValidationError", detail: sentence } },
+      [PUT]: { status: 422, body: { code: "invalid", detail: sentence } },
     });
     const { onClose, user } = renderRetention();
     await screen.findByText(/30 days after/);
@@ -200,7 +200,7 @@ describe("RetentionDialog", () => {
     const sentence = "You may not read this table's retention.";
     fakeServer({
       ...manageRoutes(),
-      [GET]: { status: 403, body: { type: "PermissionDenied", detail: sentence } },
+      [GET]: { status: 403, body: { code: "permission_denied", detail: sentence } },
     });
     const { onClose, user } = renderRetention();
 
@@ -272,7 +272,7 @@ describe("RetentionDialog", () => {
     const sentence = "You may make a table expire sooner only with the right to drop it.";
     fakeServer({
       ...manageRoutes(),
-      [PUT]: { status: 403, body: { type: "PermissionDenied", detail: sentence } },
+      [PUT]: { status: 403, body: { code: "permission_denied", detail: sentence } },
     });
     const { onClose, user } = renderRetention();
     await screen.findByText(/30 days after/);
@@ -288,7 +288,7 @@ describe("RetentionDialog", () => {
     const sentence = "Days must be between 1 and 3650.";
     const server = fakeServer({
       ...manageRoutes(),
-      [PUT]: { status: 422, body: { type: "ValidationError", detail: sentence } },
+      [PUT]: { status: 422, body: { code: "invalid", detail: sentence } },
     });
     const { user } = renderRetention();
     await screen.findByText(/30 days after/);

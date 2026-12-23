@@ -180,7 +180,7 @@ describe("GlossaryView", () => {
     const refusal = "The search text may not hold control characters.";
     const { server } = renderShell(`${ADDRESS}&q=a%09b`, {
       routes: {
-        [TERMS]: { status: 422, body: { type: "ValidationError", detail: refusal } },
+        [TERMS]: { status: 422, body: { code: "invalid", detail: refusal } },
       },
     });
 
@@ -200,7 +200,7 @@ describe("GlossaryView", () => {
       routes: {
         [TERMS]: {
           status: 404,
-          body: { type: "NotFoundError", detail: "Environment `prod` does not exist." },
+          body: { code: "not_found", detail: "Environment `prod` does not exist." },
         },
       },
     });
@@ -224,7 +224,10 @@ describe("GlossaryView", () => {
         [TERMS]: () => {
           answered += 1;
           return answered === 1
-            ? { status: 503, body: { type: "Unavailable", detail: "Try again in a moment." } }
+            ? {
+                status: 503,
+                body: { code: "service_unavailable", detail: "Try again in a moment." },
+              }
             : page([NET]);
         },
       },

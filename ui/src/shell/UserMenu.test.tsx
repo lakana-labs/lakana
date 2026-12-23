@@ -252,7 +252,7 @@ describe("UserMenu", () => {
   it("says why signing out did not work", async () => {
     const session = signedIn({
       signOut: vi.fn(() =>
-        Promise.reject(new ApiError(503, "Unavailable", "The server is busy; try again.")),
+        Promise.reject(new ApiError(503, "service_unavailable", "The server is busy; try again.")),
       ),
     });
     const { user } = await openMenuWith(session);

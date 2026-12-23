@@ -248,12 +248,12 @@ export async function setEnvironmentRetention(
  *
  * @param name - Its name.
  * @param purge - Whether its files are deleted at the next clean-up.
- * @returns The deleted environment, with its `purge_after`.
+ * @returns When it is deleted; {@link listDeletedEnvironments} says until when it can be restored.
  */
-export async function deleteEnvironment(name: string, purge: boolean): Promise<EnvironmentOut> {
+export async function deleteEnvironment(name: string, purge: boolean): Promise<void> {
   return purge
-    ? guarded<EnvironmentOut>("DELETE", `${environmentApiPath(name)}?purge=true`)
-    : api.request<EnvironmentOut>("DELETE", environmentApiPath(name));
+    ? guarded<undefined>("DELETE", `${environmentApiPath(name)}?purge=true`)
+    : api.request<undefined>("DELETE", environmentApiPath(name));
 }
 
 /**

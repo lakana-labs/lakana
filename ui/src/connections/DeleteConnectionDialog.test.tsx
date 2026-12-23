@@ -136,7 +136,7 @@ describe("DeleteConnectionDialog", () => {
       [DELETE]: {
         status: 409,
         body: {
-          type: "ConflictError",
+          code: "conflict",
           detail: "The connection crm is declared by sales: orders.",
         },
       },

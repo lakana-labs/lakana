@@ -11,7 +11,7 @@ import { DeleteNamespaceDialog } from "./DeleteNamespaceDialog";
 const DELETE = "DELETE /api/v1/environments/prod/namespaces/silver";
 const STEP_UP_REQUIRED = {
   status: 403,
-  body: { type: "StepUpRequired", detail: "Confirm with your passkey." },
+  body: { code: "step_up_required", detail: "Confirm with your passkey." },
 };
 const STEP_UP_ROUTES = {
   "POST /api/v1/sign-in/step-up/options": {
@@ -186,7 +186,7 @@ describe("DeleteNamespaceDialog", () => {
       "POST /api/v1/sign-in/step-up/options": {
         status: 409,
         body: {
-          type: "ConflictError",
+          code: "conflict",
           detail: "You have no passkey. Add one under Account, then try again.",
         },
       },
@@ -216,7 +216,7 @@ describe("DeleteNamespaceDialog", () => {
     async (detail) => {
       fakeServer({
         ...manageRoutes(),
-        [DELETE]: { status: 409, body: { type: "ConflictError", detail } },
+        [DELETE]: { status: 409, body: { code: "conflict", detail } },
       });
       const { onDone, onCancel, user } = renderDelete();
 

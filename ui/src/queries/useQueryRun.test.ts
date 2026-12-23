@@ -179,7 +179,7 @@ describe("useQueryRun", () => {
     const server = serve(["SUCCEEDED"], {
       [`POST ${RUNS}`]: {
         status: 422,
-        body: { detail: "Only one statement may run.", type: "QueryRefused" },
+        body: { detail: "Only one statement may run.", code: "query_refused" },
       },
     });
     const { result } = render();
@@ -199,7 +199,7 @@ describe("useQueryRun", () => {
     const server = serve(["SUCCEEDED"], {
       [`GET ${STATUS}`]: () =>
         failing
-          ? { status: 503, body: { detail: "The server is busy.", type: "Busy" } }
+          ? { status: 503, body: { detail: "The server is busy.", code: "storage_unavailable" } }
           : { status: 200, body: aRun() },
     });
     const { result } = render();
@@ -243,7 +243,7 @@ describe("useQueryRun", () => {
         polls += 1;
         return status === 200
           ? { status, body: aRun({ status: polls < answers.length ? "QUEUED" : "SUCCEEDED" }) }
-          : { status, body: { detail: "The server is busy.", type: "Busy" } };
+          : { status, body: { detail: "The server is busy.", code: "storage_unavailable" } };
       },
     });
     const { result } = render();
@@ -309,7 +309,7 @@ describe("useQueryRun", () => {
       }),
       [`POST ${STATUS}/cancel`]: {
         status: 409,
-        body: { detail: "The query has ended.", type: "ConflictError" },
+        body: { detail: "The query has ended.", code: "conflict" },
       },
     });
     const { result } = render();
@@ -337,7 +337,10 @@ describe("useQueryRun", () => {
     const server = serve(["RUNNING"], {
       [`POST ${STATUS}/cancel`]: () =>
         busy
-          ? { status: 503, body: { detail: "The server is busy; try again.", type: "Busy" } }
+          ? {
+              status: 503,
+              body: { detail: "The server is busy; try again.", code: "storage_unavailable" },
+            }
           : { status: 200, body: aRun({ status: "CANCELLED" }) },
     });
     const { result } = render();
@@ -402,7 +405,7 @@ describe("useQueryRun", () => {
     serve(["SUCCEEDED"], {
       "POST /api/v1/principals/kim.lee/recent": {
         status: 500,
-        body: { detail: "Something broke.", type: "InternalError" },
+        body: { detail: "Something broke.", code: "internal_error" },
       },
     });
     const { result } = render();
@@ -419,7 +422,7 @@ describe("useQueryRun", () => {
     serve(["SUCCEEDED"], {
       [`GET ${STATUS}/result`]: {
         status: 409,
-        body: { detail: "The query has no stored result.", type: "ConflictError" },
+        body: { detail: "The query has no stored result.", code: "conflict" },
       },
     });
     const { result } = render();
@@ -438,7 +441,7 @@ describe("useQueryRun", () => {
     const server = serve(["SUCCEEDED"], {
       [`GET ${STATUS}/result`]: () =>
         failing
-          ? { status: 500, body: { detail: "Something broke.", type: "InternalError" } }
+          ? { status: 500, body: { detail: "Something broke.", code: "internal_error" } }
           : { status: 200, body: aPage() },
     });
     const { result } = render();
@@ -512,7 +515,7 @@ describe("useQueryRun", () => {
       [`GET ${STATUS}/result`]: (request) =>
         request.path.endsWith("offset=0")
           ? { status: 200, body: aPage({ next_offset: 1, row_count: 2 }) }
-          : { status: 500, body: { detail: "Something broke.", type: "InternalError" } },
+          : { status: 500, body: { detail: "Something broke.", code: "internal_error" } },
     });
     const { result } = render();
     act(() => {

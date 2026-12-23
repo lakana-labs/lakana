@@ -33,6 +33,7 @@ import {
   changeStorage,
   createEnvironment,
   deleteEnvironment,
+  listDeletedEnvironments,
   type EnvironmentOut,
   getStorage,
   purgeEnvironmentRows,
@@ -472,11 +473,31 @@ export interface DeletedState {
   readonly deleted: {
     /** The environment's name. */
     readonly name: string;
-    /** When it was deleted, which tells this deletion from a later one of the same name. */
+    /** Whether its files go at the next clean-up, so that it cannot be restored. */
+    readonly purged: boolean;
+    /**
+     * When it was deleted, which tells this deletion from a later one of the same name; null when
+     * it could not be read.
+     */
     readonly deletedAt: string | null;
-    /** Until when it can be restored; null when its files go at the next clean-up. */
+    /** Until when it can be restored; null when it was purged or this could not be read. */
     readonly restorableUntil: string | null;
   };
+}
+
+/**
+ * Reads what became of an environment that was just deleted. It is deleted whatever this read
+ * does, so a refusal (the deletion revoked the grants on it) or a failure answers nothing.
+ *
+ * @param name - The environment's name.
+ * @returns The deleted environment, or undefined when it could not be read.
+ */
+async function readBack(name: string): Promise<EnvironmentOut | undefined> {
+  try {
+    return (await listDeletedEnvironments()).find((environment) => environment.name === name);
+  } catch {
+    return undefined;
+  }
 }
 
 /** Properties of {@link DeleteEnvironmentDialog}. */
@@ -524,18 +545,19 @@ export function DeleteEnvironmentDialog({
         // The page stops its reads of the environment first: one that arrives after the
         // deletion is a 404 the browser logs.
         onDeleting(true);
-        let deleted: EnvironmentOut;
         try {
-          deleted = await deleteEnvironment(environment.name, purge);
+          await deleteEnvironment(environment.name, purge);
         } catch (failure) {
           onDeleting(false);
           throw failure;
         }
+        const deleted = await readBack(environment.name);
         const state: DeletedState = {
           deleted: {
             name: environment.name,
-            deletedAt: deleted.deleted_at,
-            restorableUntil: purge ? null : deleted.purge_after,
+            purged: purge,
+            deletedAt: deleted?.deleted_at ?? null,
+            restorableUntil: purge ? null : (deleted?.purge_after ?? null),
           },
         };
         onLeave(ENVIRONMENTS_PATH, { replace: true, state });

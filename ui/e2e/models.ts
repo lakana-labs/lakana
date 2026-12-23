@@ -195,7 +195,7 @@ export async function stubModels(page: Page): Promise<void> {
     (route) =>
       route.fulfill({
         status: 404,
-        json: { type: "NotFoundError", detail: "No such page of gold.churn_model in prod." },
+        json: { code: "not_found", detail: "No such page of gold.churn_model in prod." },
       }),
   );
 }

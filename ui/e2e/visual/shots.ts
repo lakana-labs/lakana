@@ -139,7 +139,7 @@ function failing(path: string): (page: Page) => Promise<void> {
     await page.route(path, (route) =>
       route.fulfill({
         status: 503,
-        json: { type: "ServiceUnavailable", detail: "The catalog database does not answer." },
+        json: { code: "service_unavailable", detail: "The catalog database does not answer." },
       }),
     );
   };
@@ -179,7 +179,7 @@ function pending(path: string): (page: Page) => Promise<void> {
  */
 async function signedOut(page: Page): Promise<void> {
   await page.route("**/api/v1/sign-in/session", (route) =>
-    route.fulfill({ status: 401, json: { detail: "Sign in.", type: "AuthenticationError" } }),
+    route.fulfill({ status: 401, json: { detail: "Sign in.", code: "not_authenticated" } }),
   );
   await page.route("**/api/v1/sign-in/oidc", (route) =>
     route.fulfill({ json: { enabled: true, display_name: "Okta" } }),
@@ -233,7 +233,7 @@ async function passkeysOnly(page: Page): Promise<void> {
 /** The identity provider's refusal, as the server answers it. */
 const REFUSED = {
   status: 403,
-  json: { detail: "Refused: not_linked.", type: "OidcSignInRefused", reason: "not_linked" },
+  json: { detail: "Refused: not_linked.", code: "oidc_sign_in_refused", reason: "not_linked" },
 };
 
 /**
@@ -348,7 +348,7 @@ export const SHOTS: readonly Shot[] = [
       await page.route("**/api/v1/sign-in/links/describe", (route) =>
         route.fulfill({
           status: 410,
-          json: { type: "LinkUnusable", detail: "This link was used.", state: "used" },
+          json: { code: "link_unusable", detail: "This link was used.", state: "used" },
         }),
       );
     },

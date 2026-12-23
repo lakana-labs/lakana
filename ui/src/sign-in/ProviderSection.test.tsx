@@ -81,7 +81,7 @@ describe("ProviderSection", () => {
   it("a linked person whose window cannot be read sees the section without it", async () => {
     renderAccount(true, {
       "GET /api/v1/sign-in/oidc": OKTA,
-      "GET /api/v1/whoami": { status: 503, body: { detail: "Busy.", type: "Busy" } },
+      "GET /api/v1/whoami": { status: 503, body: { detail: "Busy.", code: "storage_unavailable" } },
     });
 
     const section = await panel("Sign-in");
@@ -220,7 +220,7 @@ describe("ProviderSection", () => {
         status: 403,
         body: {
           detail: "You are the last administrator who signs in with a passkey.",
-          type: "OidcSignInRefused",
+          code: "oidc_sign_in_refused",
           reason: "last_unlinked_admin",
         },
       },

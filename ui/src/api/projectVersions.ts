@@ -162,7 +162,7 @@ export async function getVersionSource(
     // The server answers 404 for an entry it does not have; an answer without it says the same.
     throw new ApiError(
       404,
-      "NotFoundError",
+      "not_found",
       `No ${entry.kind} '${entry.name}' in this project version.`,
     );
   }
