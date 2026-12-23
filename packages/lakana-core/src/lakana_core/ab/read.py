@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.ab.assign import moved_share
 from lakana_core.ab.tests import AbTestChangeKind
-from lakana_core.errors import NotFoundError, ValidationError
+from lakana_core.errors import CursorInvalidError, NotFoundError
 from lakana_core.identifiers import NamespacePath, TableRef, shown
 from lakana_core.models import JobVersion, MlAbTest, MlAbTestRun, Namespace, Principal, Table
 from lakana_core.pagination import (
@@ -406,7 +406,6 @@ def list_ab_tests(
     status: AbTestStatus | None,
     limit: int,
     cursor: str | None,
-    limit_max: int,
 ) -> Page[AbTestView]:
     """List a model's A/B tests, the newest started first.
 
@@ -429,8 +428,6 @@ def list_ab_tests(
         Most tests returned.
     cursor
         The `next_cursor` of the previous page.
-    limit_max
-        The largest `limit`.
 
     Returns
     -------
@@ -457,7 +454,6 @@ def list_ab_tests(
         limit=limit,
         cursor=cursor,
         descending=True,
-        limit_max=limit_max,
     )
     return Page(
         [_view(session, ref.environment, periods, can_read) for periods in page.items],
@@ -691,7 +687,6 @@ def ab_test_history(
     *,
     limit: int,
     cursor: str | None,
-    limit_max: int,
 ) -> Page[AbTestHistoryEntry]:
     """List every change of one A/B test, newest first.
 
@@ -709,8 +704,6 @@ def ab_test_history(
         Most changes returned.
     cursor
         The `next_cursor` of the previous page.
-    limit_max
-        The largest `limit`.
 
     Returns
     -------
@@ -742,7 +735,6 @@ def ab_test_history(
         limit=limit,
         cursor=cursor,
         descending=True,
-        limit_max=limit_max,
     )
     return Page([entry for _, entry in page.items], page.next_cursor)
 
@@ -756,7 +748,6 @@ def ab_test_runs(
     *,
     limit: int,
     cursor: str | None,
-    limit_max: int,
 ) -> AbTestRunPage:
     """List the group sizes of every run of one A/B test, newest recorded first.
 
@@ -780,8 +771,6 @@ def ab_test_runs(
         Most items returned.
     cursor
         The `next_cursor` of the previous page.
-    limit_max
-        The largest `limit`.
 
     Returns
     -------
@@ -792,10 +781,10 @@ def ab_test_runs(
     ------
     NotFoundError
         If no test of that name stood on the model (`ab_test_not_found`).
-    ValidationError
+    CursorInvalidError
         If `limit` is out of range or `cursor` is not one this list issued.
     """
-    check_list_limit(limit, limit_max)
+    check_list_limit(limit)
     periods = _test_periods(session, ref, artifact_id, test)
     tables = _Tables(session, ref.environment, periods, can_read)
     query = select(MlAbTestRun).where(
@@ -807,7 +796,7 @@ def ab_test_runs(
             raw_seq, raw_task_run, raw_id = decode_tuple_cursor(RUNS_KIND, cursor)
             seq, task_run_id, row_id = int(raw_seq), uuid.UUID(raw_task_run), uuid.UUID(raw_id)
         except ValueError as exc:
-            raise ValidationError(BAD_CURSOR) from exc
+            raise CursorInvalidError(BAD_CURSOR) from exc
         query = query.where(
             or_(
                 MlAbTestRun.seq < seq,

@@ -59,7 +59,7 @@ The namespaces of one page; `list_page` also returns the cursor of the next one,
 | `environment` | `str` | required | The environment name. |
 | `parent` | `str | None` | `None` | Dot-joined path; only the namespaces below it, at every depth. |
 | `depth` | `int | None` | `None` | ``1`` keeps only the direct children of `parent` (the top level without one). |
-| `limit` | `int | None` | `None` | Most namespaces returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most namespaces returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `parent` and `depth`. |
 
 Returns: `list of Namespace`. The namespaces of this page.
@@ -79,7 +79,7 @@ List one page of the namespaces, with the cursor of the next page.
 | `environment` | `str` | required | The environment name. |
 | `parent` | `str | None` | `None` | Dot-joined path of a namespace: keep only what lies below it, at every depth. |
 | `depth` | `int | None` | `None` | ``1`` keeps the direct children of `parent` only (the top level when there is no `parent`). |
-| `limit` | `int | None` | `None` | Page size, 1 to 200; `None` takes the server's default of 100. |
+| `limit` | `int | None` | `None` | Page size, 1 to 1,000; `None` takes the server's default of 100. |
 | `cursor` | `str | None` | `None` | The `next_cursor` of the page before this one, with the same `parent` and `depth`. |
 
 Returns: `NamespacePage`. The namespaces, and the cursor for the next page (`None` on the last).
@@ -100,7 +100,7 @@ Yield every matching namespace, in path order, fetching pages as needed.
 | `environment` | `str` | required | The environment name. |
 | `parent` | `str | None` | `None` | Dot-joined path; only the namespaces below it, at every depth. |
 | `depth` | `int | None` | `None` | ``1`` keeps only the direct children of `parent` (the top level without one). |
-| `page_size` | `int` | `100` | Namespaces per request (1 to 200). |
+| `page_size` | `int` | `100` | Namespaces per request (1 to 1,000). |
 
 Returns: `Iterator of Namespace`. Each namespace, once.
 

@@ -375,7 +375,7 @@ def test_pages_follow_a_cursor_and_a_bad_cursor_or_limit_is_refused(
     rest = browser.list_raw(reader, "dev", cursor=first.next_cursor, limit=2)
     assert [e.name for e in rest.items] == ["orders", "stray.csv"]
     assert rest.next_cursor is None
-    with pytest.raises(ValidationError, match="limit must be between 1 and 200"):
+    with pytest.raises(ValidationError, match="limit must be between 1 and 1000"):
         browser.list_raw(reader, "dev", limit=0)
     with pytest.raises(ValidationError, match="cursor is not valid"):
         browser.list_raw(reader, "dev", cursor="nonsense")

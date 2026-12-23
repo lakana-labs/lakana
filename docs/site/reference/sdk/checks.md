@@ -63,7 +63,7 @@ The filter is not part of the cursor: pass the same `table` with every page. `it
 |---|---|---|---|
 | `environment` | `str` | required | Environment name. |
 | `table` | `str | None` | `None` | Only this table's results (dotted name). |
-| `limit` | `int` | `50` | Results per page, between 1 and 200 inclusive. |
+| `limit` | `int` | `50` | Results per page, between 1 and 1,000 inclusive. |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`, to fetch the page after it. |
 
 Returns: `CheckResultPage`. Up to `limit` results, and the cursor for the next page.
@@ -83,7 +83,7 @@ Yield every check result of an environment, newest first, fetching pages as need
 |---|---|---|---|
 | `environment` | `str` | required | Environment name. |
 | `table` | `str | None` | `None` | Only this table's results (dotted name). |
-| `page_size` | `int` | `50` | Results per request, between 1 and 200 inclusive. |
+| `page_size` | `int` | `50` | Results per request, between 1 and 1,000 inclusive. |
 
 Yields: `CheckResult`. Each result, once.
 

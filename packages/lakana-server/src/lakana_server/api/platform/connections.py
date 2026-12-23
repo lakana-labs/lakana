@@ -17,13 +17,20 @@ from __future__ import annotations
 import dataclasses
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import SecretStr
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.connections.service import TEST_ALL_MAX, ConnectionService, ConnectionView
 from lakana_core.models import ConnectionTest
-from lakana_server.api.platform.listing import CursorParam, OrderParam, SortParam
+from lakana_server.api.platform.listing import (
+    CursorParam,
+    OrderParam,
+    Page,
+    Paging,
+    SortParam,
+    get_paging,
+)
 from lakana_server.api.platform.schemas import (
     ConnectionCreate,
     ConnectionEnvironmentOut,
@@ -205,8 +212,7 @@ def create_connection(
 )
 def list_connections(
     environment_name: str,
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: CursorParam = None,
+    paging: Paging = Depends(get_paging),
     sort: SortParam = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
@@ -227,10 +233,8 @@ def list_connections(
     ----------
     environment_name
         The environment.
-    limit
-        Most connections returned (1 to 200).
-    cursor
-        The `next_cursor` of the previous page.
+    paging
+        The page size, and where in the list the page starts.
     sort
         What the list is sorted by: `created` (the default), `name` (in any letter case) or
         `status`, the last test: failed first, then queued or running, then passed, never
@@ -249,10 +253,15 @@ def list_connections(
         The connections of this page, and the cursor of the next.
     """
     page = service.list(
-        principal, environment_name, limit=limit, cursor=cursor, sort=sort, order=order
+        principal,
+        environment_name,
+        limit=paging.limit,
+        cursor=paging.cursor,
+        sort=sort,
+        order=order,
     )
     return ConnectionPage(
-        items=[_to_out(view) for view in page.items], next_cursor=page.next_cursor
+        items=[_to_out(view) for view in page.items], next_cursor=paging.next(page.next_cursor)
     )
 
 
@@ -456,8 +465,9 @@ def request_connection_test(
 )
 def request_connection_tests(
     environment_name: str,
+    request: Request,
     limit: int = Query(default=TEST_ALL_MAX, ge=1, le=TEST_ALL_MAX),
-    cursor: str | None = Query(default=None, max_length=512),
+    cursor: CursorParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: ConnectionService = Depends(get_connection_service),
 ) -> ConnectionQueuedTestPage:
@@ -469,8 +479,8 @@ def request_connection_tests(
     `queued: false`; an older open test is finished as failed first; every other connection
     gets a new test with `queued: true`. An open test is never a 409. Poll each test with
     `GET .../connections/{connection}/tests/{test_id}`, and send `next_cursor` back as
-    `cursor` for the next page; it takes the cursors of
-    `GET /api/v1/environments/{environment_name}/connections` and refuses others with 422.
+    `cursor` for the next page; the cursor of any other list, that of the connections among
+    them, is refused with 422.
     Needs `MANAGE_CONNECTION` in the environment, as a single test does. Answers 404 when the
     environment does not exist, and 409 when a connection changed at the same time: the
     connections before it stay queued, and sending the request again returns their tests with
@@ -480,6 +490,8 @@ def request_connection_tests(
     ----------
     environment_name
         The environment.
+    request
+        The request, for its cursor's seal.
     limit
         Most connections tested (1 to 200).
     cursor
@@ -494,7 +506,10 @@ def request_connection_tests(
     ConnectionQueuedTestPage
         A test for each connection of this page, and the cursor of the next.
     """
-    page = service.request_tests(principal, environment_name, limit=limit, cursor=cursor)
+    paging = Paging(request, principal, limit, cursor)
+    page = service.request_tests(
+        principal, environment_name, limit=paging.limit, cursor=paging.cursor
+    )
     return ConnectionQueuedTestPage(
         items=[
             ConnectionQueuedTestOut(
@@ -502,7 +517,7 @@ def request_connection_tests(
             )
             for item in page.items
         ],
-        next_cursor=page.next_cursor,
+        next_cursor=paging.next(page.next_cursor),
     )
 
 
@@ -549,8 +564,7 @@ def get_connection_test(
 )
 def list_all_connections(
     environment: str | None = Query(default=None, max_length=255),
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: CursorParam = None,
+    paging: Paging = Depends(get_paging),
     sort: SortParam = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
@@ -567,19 +581,17 @@ def list_all_connections(
     (`actions`), as in that list: the last test's `id`, `created_at`, `message` and
     `requested_by` only where you hold `MANAGE_CONNECTION`, and absent elsewhere. `sort` and
     `order` order the list as on the list of one environment. Send `next_cursor` back as
-    `cursor` with the same sort for the next page; a cursor of the list of one environment or
-    of another order is refused with 422 here.
+    `cursor` with the same sort for the next page. A cursor of another order, or of one
+    environment's list, is refused with 422.
 
     Parameters
     ----------
     environment
         Only this environment.
-    limit
-        Most connections returned (1 to 200).
-    cursor
-        The `next_cursor` of the previous page.
+    paging
+        The page size, and where in the list the page starts.
     sort
-        What the list is sorted by, with the fields of the list of one environment.
+        What the connections are sorted by: the fields of one environment's list.
     order
         `asc` or `desc`, each field's way by default, as on the list of one environment.
     principal
@@ -593,20 +605,26 @@ def list_all_connections(
         The connections of this page, and the cursor of the next.
     """
     page = service.list_all(
-        principal, environment=environment, limit=limit, cursor=cursor, sort=sort, order=order
+        principal,
+        environment=environment,
+        limit=paging.limit,
+        cursor=paging.cursor,
+        sort=sort,
+        order=order,
     )
     return ConnectionPage(
-        items=[_to_out(view) for view in page.items], next_cursor=page.next_cursor
+        items=[_to_out(view) for view in page.items], next_cursor=paging.next(page.next_cursor)
     )
 
 
 @all_router.get(
-    "/environments", response_model=list[ConnectionEnvironmentOut], responses=errors(403)
+    "/environments", response_model=Page[ConnectionEnvironmentOut], responses=errors(403)
 )
 def list_connection_environments(
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: ConnectionService = Depends(get_connection_service),
-) -> list[ConnectionEnvironmentOut]:
+) -> Page[ConnectionEnvironmentOut]:
     """List the environments whose connections you may read, and what you may do there.
 
     Every environment where you hold `READ_ENVIRONMENT`, sorted by name, with its `actions`:
@@ -616,6 +634,8 @@ def list_connection_environments(
 
     Parameters
     ----------
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -623,10 +643,13 @@ def list_connection_environments(
 
     Returns
     -------
-    list of ConnectionEnvironmentOut
+    Page of ConnectionEnvironmentOut
         The environments.
     """
-    return [
-        ConnectionEnvironmentOut(name=env.name, actions=list(env.actions))
-        for env in service.environments(principal)
-    ]
+    page = paging.cut(service.environments(principal), lambda env: (env.name,))
+    return Page(
+        items=[
+            ConnectionEnvironmentOut(name=env.name, actions=list(env.actions)) for env in page.items
+        ],
+        next_cursor=page.next_cursor,
+    )

@@ -12,7 +12,7 @@ from __future__ import annotations
 import contextlib
 import time
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
-from typing import Any, Protocol, TypeVar, cast
+from typing import Any, NamedTuple, Protocol, TypeVar, cast
 from urllib.parse import quote
 
 import httpx
@@ -156,10 +156,6 @@ def query_params(**params: object) -> dict[str, object]:
     return {key: value for key, value in params.items() if value is not None}
 
 
-NEXT_CURSOR_HEADER = "X-Next-Cursor"
-"""The response header of a paged list that carries the cursor of the next page."""
-
-
 _T_co = TypeVar("_T_co", covariant=True)
 
 
@@ -284,6 +280,109 @@ def every_page(fetch: Callable[[str | None], _Page[_T_co]]) -> Iterator[_T_co]:
         if page.next_cursor is None:
             return
         cursor = _next_cursor(page.next_cursor, seen)
+
+
+class JsonPage(NamedTuple):
+    """One page of a list, as the server sent it."""
+
+    items: list[Any]
+    """The entries of the page, decoded."""
+    next_cursor: str | None
+    """The cursor of the next page, or `None` on the last."""
+    body: dict[str, Any]
+    """The whole body, for a list that says more than its entries."""
+
+
+WHOLE_LIST_PAGE = 1000
+"""The most entries the server sends at once, for reading a list to its end."""
+
+
+def json_page(response: httpx.Response, what: str = "this request") -> JsonPage:
+    """Read one page of a list, or say that the server did not answer like a server.
+
+    Parameters
+    ----------
+    response
+        The answer of a list route.
+    what
+        What was asked, for the message.
+
+    Returns
+    -------
+    JsonPage
+        The entries and the cursor of the next page.
+
+    Raises
+    ------
+    InvalidResponse
+        If the body is not ``{"items": [...], "next_cursor": ...}``.
+    """
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        items, cursor = body.get("items"), body.get("next_cursor", 0)
+        if isinstance(items, list) and (cursor is None or isinstance(cursor, str)):
+            return JsonPage(items, cursor, body)
+    raise InvalidResponse(
+        f"The server's answer to {what} was not what a Lakana server sends. Check the URL, or "
+        "upgrade the server and the SDK to matching releases."
+    )
+
+
+def whole_list(
+    transport: HttpTransport,
+    route: Route,
+    *,
+    path_params: Mapping[str, str] | None = None,
+    params: Mapping[str, object] | None = None,
+    what: str = "this request",
+) -> JsonPage:
+    """Read a list to its end, however many pages it has.
+
+    Parameters
+    ----------
+    transport
+        The transport to send the requests through.
+    route
+        The list's route.
+    path_params
+        Values for the route's path template.
+    params
+        The list's filters and sort; not `limit` or `cursor`.
+    what
+        What was asked, for the message about an odd answer.
+
+    Returns
+    -------
+    JsonPage
+        Every entry; `body` is the first page's.
+    """
+    first: list[JsonPage] = []
+
+    def fetch(cursor: str | None) -> JsonPage:
+        """Read the page that starts at a cursor.
+
+        Parameters
+        ----------
+        cursor
+            The cursor, or `None` for the first page.
+
+        Returns
+        -------
+        JsonPage
+            The page.
+        """
+        asked = {**(params or {}), "limit": WHOLE_LIST_PAGE}
+        if cursor is not None:
+            asked["cursor"] = cursor
+        page = json_page(transport.request(route, path_params=path_params, params=asked), what)
+        first.append(page) if not first else None
+        return page
+
+    items = list(every_page(fetch))
+    return JsonPage(items, None, first[0].body)
 
 
 def csv_param(values: str | Sequence[str] | None) -> str | None:

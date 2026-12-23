@@ -21,7 +21,7 @@ _DROPPABLE = ["on_failure", "run"]
 """What `check list` leaves out first on a narrow terminal: the check, its outcome and when stay."""
 _ID_SHOWN = 8
 """How many characters of a run id the `run` column shows."""
-_MAX_PAGE = 200
+_MAX_PAGE = 1000
 """The most results the server sends in one page."""
 _ENV = Annotated[str | None, typer.Option("--env", help="Environment (default: the profile's).")]
 

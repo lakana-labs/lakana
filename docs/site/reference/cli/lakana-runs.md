@@ -26,7 +26,7 @@ List runs, newest first, or sorted by --sort and --order.
 | `--trigger` | text, repeatable | none | Only runs started this way: schedule, api, manual or deploy. Repeat the option or separate the values with commas. |
 | `--job` | text | none | Only runs of this job. |
 | `--since` | text | none | Only runs created at or after this date or time, such as 2026-10-18 or 2026-10-18T09:30:00Z. Without a time zone it is read in yours. |
-| `--limit` | whole number, 1 to 200 | none | Most runs to list (default 100). |
+| `--limit` | whole number, 1 to 1000 | none | Most runs to list (default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 | `--sort` | text | none | What to sort by: created (the default, newest first), name (the job's, else the repository's), status, environment, trigger, duration (longest first) or tasks (most first); runs of one value come newest first. |
 | `--order` | text | none | asc or desc; without it, the direction each --sort field has by default. |
@@ -88,4 +88,4 @@ The rule is Home's "Needs your attention": per job, or per repository for runs o
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `--env` | text | none | Only this environment (default: every environment you may read). |
-| `--limit` | whole number, 1 to 200 | none | Most failed runs to list (default 50). |
+| `--limit` | whole number, 1 to 1000 | none | Most failed runs to list (default 100). |

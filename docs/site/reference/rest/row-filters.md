@@ -68,7 +68,7 @@ Answer fields: `RowFilterOut`
 
 List row filters
 
-Lists the active row filters, newest first, or in the order `sort` and `order` ask for. Every filter is optional, and they combine: `principal_name` or `group_name` (not both) for whom a row filter is made to, and `environment`, with `namespace` and then `table`, for where it applies (`namespace` needs `environment`, and `table` needs `namespace`; 422 otherwise). Needs `MANAGE_POLICY` on the instance. Answers 404 when no principal or group has the name given. The cursor of the next page is in the `X-Next-Cursor` response header. Answers 422 for an unknown `sort` or `order`, or a cursor this list did not issue in this order; send the same sort with every page.
+Lists the active row filters, newest first, or in the order `sort` and `order` ask for. Every filter is optional, and they combine: `principal_name` or `group_name` (not both) for whom a row filter is made to, and `environment`, with `namespace` and then `table`, for where it applies (`namespace` needs `environment`, and `table` needs `namespace`; 422 otherwise). Needs `MANAGE_POLICY` on the instance. Answers 404 when no principal or group has the name given. `next_cursor` is the `cursor` of the next page and `null` on the last. Answers 422 for an unknown `sort` or `order`, or a cursor this list did not issue in this order; send the same sort with every page.
 
 Parameters:
 
@@ -79,21 +79,28 @@ Parameters:
 | `environment` | query | no | text or null | Only the row filters in this environment. |
 | `namespace` | query | no | text or null | Only the row filters on tables of this dot-joined namespace. |
 | `table` | query | no | text or null | Only the row filters on this table. |
-| `limit` | query | no | whole number | Most row filters returned (1 to 200). |
-| `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same filters. |
 | `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `who` or `on`. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created`, `asc` for the others. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The matching row filters. | list of `RowFilterOut` |
+| `200` | The matching row filters. | `Page_RowFilterOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_RowFilterOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `RowFilterOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `DELETE /api/v1/row-filters/{row_filter_id}`
 

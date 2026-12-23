@@ -838,7 +838,7 @@ def list_runs(
     ] = None,
     limit: Annotated[
         int | None,
-        typer.Option("--limit", min=1, max=200, help="Most runs to list (default 100)."),
+        typer.Option("--limit", min=1, max=1000, help="Most runs to list (default 100)."),
     ] = None,
     cursor: Annotated[
         str | None,
@@ -878,7 +878,7 @@ def list_runs(
     since
         Only runs created at or after this time.
     limit
-        Most runs returned (1 to 200); the server's default when omitted.
+        Most runs returned (1 to 1,000); the server's default when omitted.
     cursor
         The cursor of the page to show.
     sort
@@ -1351,7 +1351,7 @@ def failed_runs(
     env: _FAILED_ENV = None,
     limit: Annotated[
         int | None,
-        typer.Option("--limit", min=1, max=200, help="Most failed runs to list (default 50)."),
+        typer.Option("--limit", min=1, max=1000, help="Most failed runs to list (default 100)."),
     ] = None,
 ) -> None:
     """List the jobs whose newest finished run failed, with why.
@@ -1367,7 +1367,7 @@ def failed_runs(
     env
         Only this environment.
     limit
-        Most entries returned (1 to 200); the server's default when omitted.
+        Most entries returned (1 to 1,000); the server's default when omitted.
     """
     state = state_of(ctx)
     failed = state.client().runs.failed(environment=env, limit=limit)

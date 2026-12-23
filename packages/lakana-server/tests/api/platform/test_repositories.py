@@ -56,7 +56,7 @@ def test_register_list_show_update_delete(client: TestClient) -> None:
     assert created.json()["kind"] == "https"
     assert created.json()["credential_username"] is None
     listed = client.get("/api/v1/repositories", headers=AUTH_HEADER)
-    assert [r["name"] for r in listed.json()] == ["analytics"]
+    assert [r["name"] for r in listed.json()["items"]] == ["analytics"]
     shown = client.get("/api/v1/repositories/analytics", headers=AUTH_HEADER)
     assert shown.json()["default_ref"] == "main"
     patched = client.patch(
@@ -174,7 +174,7 @@ def test_the_repository_answers_its_host_keys(client: TestClient) -> None:
     https = client.post("/api/v1/repositories", headers=AUTH_HEADER, json=_HTTPS)
     assert https.status_code == 201, https.text
 
-    listed = client.get("/api/v1/repositories", headers=AUTH_HEADER).json()
+    listed = client.get("/api/v1/repositories", headers=AUTH_HEADER).json()["items"]
     assert {repo["name"]: repo["host_keys"] for repo in listed} == {
         "analytics": [],
         "infra": [
@@ -226,7 +226,7 @@ def test_a_line_with_a_non_ascii_character_still_lists(client: TestClient) -> No
 
     assert created.json()["host_keys"] == [key]
     assert listed.status_code == 200, listed.text
-    assert [repo["host_keys"] for repo in listed.json()] == [[key]]
+    assert [repo["host_keys"] for repo in listed.json()["items"]] == [[key]]
     assert shown.json()["host_keys"] == [key]
 
     patched = client.patch(
@@ -319,7 +319,7 @@ def test_a_read_environment_reader_can_list_and_show_but_not_register(
     assert granted.status_code in (200, 201), granted.text
     listed = client.get("/api/v1/repositories", headers=header)
     assert listed.status_code == 200, listed.text
-    assert [r["name"] for r in listed.json()] == ["analytics"]
+    assert [r["name"] for r in listed.json()["items"]] == ["analytics"]
     assert client.get("/api/v1/repositories/analytics", headers=header).status_code == 200
     assert (
         client.post(

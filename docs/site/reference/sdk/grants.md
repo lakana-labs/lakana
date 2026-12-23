@@ -47,7 +47,7 @@ The grants of one page; `list_page` also returns the cursor of the next one, and
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `limit` | `int | None` | `None` | Most grants returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most grants returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
 | `**filters` | `Unpack[GrantFilters]` | any number | The filters of `list_page`: `principal_name`, `group_name`, `action`, `role`, `environment`, `namespace`, `table`, `kind`. |
 
@@ -74,7 +74,7 @@ List one page of grants, newest first, with the cursor of the next page.
 | `namespace` | `str | None` | `None` | The dot-joined namespace of an object filter. |
 | `table` | `str | None` | `None` | The table of an object filter. |
 | `kind` | `str | None` | `None` | Only grants on objects of this kind, in any letter case: `INSTANCE` (the grants on the whole instance, which apply to everything in it), `ENVIRONMENT`, `NAMESPACE` or `TABLE`. With an object filter it must be that object's kind. |
-| `limit` | `int | None` | `None` | Most grants returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most grants returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
 
 Returns: `GrantPage`. The grants, and the cursor for the next page (`None` on the last).
@@ -87,7 +87,7 @@ Yield every matching grant, newest first, fetching pages as needed.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `page_size` | `int` | `100` | Grants per request (1 to 200). |
+| `page_size` | `int` | `100` | Grants per request (1 to 1,000). |
 | `**filters` | `Unpack[GrantFilters]` | any number | The filters of `list_page`: `principal_name`, `group_name`, `action`, `role`, `environment`, `namespace`, `table`, `kind`. |
 
 Returns: `Iterator of Grant`. Each grant, once.

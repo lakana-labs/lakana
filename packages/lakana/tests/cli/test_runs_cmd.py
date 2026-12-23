@@ -257,7 +257,11 @@ def test_no_wait_prints_only_the_id_and_sends_the_selection(tmp_path: Path) -> N
 def test_runs_list_show_cancel_resume(tmp_path: Path) -> None:
     """The read and control commands."""
     api = FakeApi()
-    api.on("GET", "/api/v1/environments/dev/runs", json=[_run("succeeded")])
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/runs",
+        json={"items": [_run("succeeded")], "next_cursor": None},
+    )
     api.on("GET", _RUN_PATH, json=_run("failed", _task("a.b", "failed")))
     api.on("POST", f"{_RUN_PATH}/cancel", json={**_run("running"), "cancel_requested": True})
     api.on("POST", f"{_RUN_PATH}/resume", status=202, json={**_run("queued"), "kind": "resume"})
@@ -559,14 +563,18 @@ def test_run_takes_the_repository_from_lakana_yaml(
 def test_runs_list_limit_is_sent_and_bounded(tmp_path: Path) -> None:
     """`--limit N` reaches the server; without it the server's default applies."""
     api = FakeApi()
-    api.on("GET", "/api/v1/environments/dev/runs", json=[_run("succeeded")])
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/runs",
+        json={"items": [_run("succeeded")], "next_cursor": None},
+    )
     state = make_state(tmp_path, api)
     assert invoke(state, "runs", "list", "--env", "dev", "--limit", "5", env=_CI).exit_code == 0
     assert api.requests[-1].url.params["limit"] == "5"
     assert invoke(state, "runs", "list", "--env", "dev", env=_CI).exit_code == 0
     assert "limit" not in api.requests[-1].url.params
     sent = len(api.requests)
-    for bad in ("0", "201"):
+    for bad in ("0", "1001"):
         refused = invoke(state, "runs", "list", "--env", "dev", "--limit", bad, env=_CI)
         assert refused.exit_code == 2
     assert len(api.requests) == sent
@@ -844,16 +852,19 @@ def test_worker_list_shows_alive_and_lost_workers(tmp_path: Path) -> None:
     api.on(
         "GET",
         _WORKERS,
-        json=[
-            _worker("a:1:x"),
-            _worker(
-                "b:2:y",
-                status="lost",
-                takes="pipeline",
-                heartbeat_at=(_WNOW - timedelta(minutes=7)).isoformat(),
-                query_run_id=_Q1,
-            ),
-        ],
+        json={
+            "items": [
+                _worker("a:1:x"),
+                _worker(
+                    "b:2:y",
+                    status="lost",
+                    takes="pipeline",
+                    heartbeat_at=(_WNOW - timedelta(minutes=7)).isoformat(),
+                    query_run_id=_Q1,
+                ),
+            ],
+            "next_cursor": None,
+        },
     )
     result = invoke(make_state(tmp_path, api), "worker", "list", env={"COLUMNS": "300"})
     assert result.exit_code == 0, result.stderr
@@ -869,7 +880,7 @@ def test_worker_list_shows_alive_and_lost_workers(tmp_path: Path) -> None:
 def test_worker_list_json_keeps_the_entries_as_they_are(tmp_path: Path) -> None:
     rows = [_worker(task_run_id=_T1)]
     api = FakeApi()
-    api.on("GET", _WORKERS, json=rows)
+    api.on("GET", _WORKERS, json={"items": rows, "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "--output", "json", "worker", "list")
     assert [set(row) for row in json.loads(result.stdout)] == [set(rows[0])]
     assert json.loads(result.stdout)[0]["takes"] == "all"
@@ -881,7 +892,12 @@ def test_takes_stays_at_80_columns(tmp_path: Path) -> None:
     api.on(
         "GET",
         _WORKERS,
-        json=[_worker("analytics-box:41233:3f2c9d1e", host="analytics-box", takes="interactive")],
+        json={
+            "items": [
+                _worker("analytics-box:41233:3f2c9d1e", host="analytics-box", takes="interactive")
+            ],
+            "next_cursor": None,
+        },
     )
     result = invoke(make_state(tmp_path, api), "worker", "list", env={"COLUMNS": "80"})
     assert result.exit_code == 0, result.stderr
@@ -897,7 +913,9 @@ def test_an_entry_without_takes_or_with_a_malformed_one_is_shown_as_all(tmp_path
     older = _worker("old:1:x")
     del older["takes"]
     api = FakeApi()
-    api.on("GET", _WORKERS, json=[older, _worker("bad:2:y", takes=7)])
+    api.on(
+        "GET", _WORKERS, json={"items": [older, _worker("bad:2:y", takes=7)], "next_cursor": None}
+    )
     result = invoke(make_state(tmp_path, api), "worker", "list", env={"COLUMNS": "300"})
     assert result.exit_code == 0, result.stderr
     lines = [line for line in result.stdout.splitlines() if line.startswith("│")]
@@ -911,13 +929,16 @@ def test_doing_folds_the_three_ids(tmp_path: Path) -> None:
     api.on(
         "GET",
         _WORKERS,
-        json=[
-            _worker("w1", query_run_id=_Q1),
-            _worker("w2", deploy_run_id=_D1),
-            _worker("w3", task_run_id=_T1),
-            _worker("w4", query_run_id=_Q1, task_run_id=_T1),
-            _worker("w5", query_run_id=_Q1, deploy_run_id=_D1, task_run_id=_T1),
-        ],
+        json={
+            "items": [
+                _worker("w1", query_run_id=_Q1),
+                _worker("w2", deploy_run_id=_D1),
+                _worker("w3", task_run_id=_T1),
+                _worker("w4", query_run_id=_Q1, task_run_id=_T1),
+                _worker("w5", query_run_id=_Q1, deploy_run_id=_D1, task_run_id=_T1),
+            ],
+            "next_cursor": None,
+        },
     )
     result = invoke(make_state(tmp_path, api), "worker", "list", env={"COLUMNS": "400"})
     rows = [line for line in result.stdout.splitlines() if line.startswith("│")]
@@ -936,7 +957,7 @@ def test_doing_folds_the_three_ids(tmp_path: Path) -> None:
 
 def test_no_worker_says_what_to_do(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _WORKERS, json=[])
+    api.on("GET", _WORKERS, json={"items": [], "next_cursor": None})
     state = make_state(tmp_path, api)
     result = invoke(state, "worker", "list")
     assert result.exit_code == 0, result.stderr
@@ -950,7 +971,14 @@ def test_no_worker_says_what_to_do(tmp_path: Path) -> None:
 @pytest.mark.usefixtures("_worker_clock")
 def test_a_worker_text_cannot_inject_terminal_controls(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _WORKERS, json=[_worker("w\x1b[2J", host="h\x07ost", takes="x\x1b[31m\x07y")])
+    api.on(
+        "GET",
+        _WORKERS,
+        json={
+            "items": [_worker("w\x1b[2J", host="h\x07ost", takes="x\x1b[31m\x07y")],
+            "next_cursor": None,
+        },
+    )
     result = invoke(make_state(tmp_path, api), "worker", "list", env={"COLUMNS": "300"})
     assert "\x1b" not in result.stdout
     assert "\x07" not in result.stdout
@@ -969,12 +997,15 @@ def test_worker_list_shows_the_size_of_the_caches(tmp_path: Path) -> None:
     api.on(
         "GET",
         _WORKERS,
-        json=[
-            _worker("a:1:x", caches=measured),
-            _worker("b:2:y", caches={**measured, "complete": False}),
-            _worker("c:3:z", caches=None),
-            {key: value for key, value in _worker("d:4:w").items() if key != "caches"},
-        ],
+        json={
+            "items": [
+                _worker("a:1:x", caches=measured),
+                _worker("b:2:y", caches={**measured, "complete": False}),
+                _worker("c:3:z", caches=None),
+                {key: value for key, value in _worker("d:4:w").items() if key != "caches"},
+            ],
+            "next_cursor": None,
+        },
     )
     result = invoke(make_state(tmp_path, api), "worker", "list", env={"COLUMNS": "300"})
     assert result.exit_code == 0, result.stderr
@@ -996,17 +1027,24 @@ def test_worker_list_shows_the_memory_of_each_worker(tmp_path: Path) -> None:
     api.on(
         "GET",
         _WORKERS,
-        json=[
-            _worker(
-                "a:1:x",
-                memory={"used_bytes": 1024**3, "limit_bytes": 4 * 1024**3, "measured_at": measured},
-            ),
-            _worker(
-                "b:2:y",
-                memory={"used_bytes": 1024**3, "limit_bytes": None, "measured_at": measured},
-            ),
-            _worker("c:3:z", memory=None),
-        ],
+        json={
+            "items": [
+                _worker(
+                    "a:1:x",
+                    memory={
+                        "used_bytes": 1024**3,
+                        "limit_bytes": 4 * 1024**3,
+                        "measured_at": measured,
+                    },
+                ),
+                _worker(
+                    "b:2:y",
+                    memory={"used_bytes": 1024**3, "limit_bytes": None, "measured_at": measured},
+                ),
+                _worker("c:3:z", memory=None),
+            ],
+            "next_cursor": None,
+        },
     )
     result = invoke(make_state(tmp_path, api), "worker", "list", env={"COLUMNS": "300"})
     rows = [line for line in result.stdout.splitlines() if line.startswith("│")]
@@ -2348,7 +2386,7 @@ def test_runs_failed_prints_rows_and_the_cause_and_next_step(tmp_path: Path) -> 
             _failed_row("nightly", "prod", "silver.clean", "timeout"),
             _failed_row(None, "test", "gold.daily", "memory"),
         ],
-        "truncated": False,
+        "next_cursor": None,
     }
     api.on("GET", "/api/v1/runs/failed", json=body)
     result = invoke(make_state(tmp_path, api), "runs", "failed", env=_CI)
@@ -2368,7 +2406,7 @@ def test_runs_failed_prints_rows_and_the_cause_and_next_step(tmp_path: Path) -> 
 
 def test_runs_failed_sends_env_and_limit(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", "/api/v1/runs/failed", json={"items": [], "truncated": False})
+    api.on("GET", "/api/v1/runs/failed", json={"items": [], "next_cursor": None})
     result = invoke(
         make_state(tmp_path, api), "runs", "failed", "--env", "prod", "--limit", "3", env=_CI
     )
@@ -2381,7 +2419,7 @@ def test_runs_failed_prints_the_run_message_when_no_task_failed(tmp_path: Path) 
     row = _failed_row(
         "nightly", "prod", None, None, error_message="The code changed after the deploy."
     )
-    api.on("GET", "/api/v1/runs/failed", json={"items": [row], "truncated": False})
+    api.on("GET", "/api/v1/runs/failed", json={"items": [row], "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "runs", "failed", env=_CI)
     assert result.exit_code == 0, result.stderr
     assert "nightly (prod): The code changed after the deploy." in _plain(result.stdout)
@@ -2390,7 +2428,7 @@ def test_runs_failed_prints_the_run_message_when_no_task_failed(tmp_path: Path) 
 def test_runs_failed_prints_no_colon_when_the_server_sent_no_why(tmp_path: Path) -> None:
     api = FakeApi()
     row = _failed_row("nightly", "prod", None, None, error_message=None)
-    api.on("GET", "/api/v1/runs/failed", json={"items": [row], "truncated": False})
+    api.on("GET", "/api/v1/runs/failed", json={"items": [row], "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "runs", "failed", env=_CI)
     assert result.exit_code == 0, result.stderr
     text = _plain(result.stdout)
@@ -2407,7 +2445,7 @@ def test_runs_failed_env_help_says_every_environment_is_the_default(tmp_path: Pa
 
 def test_runs_failed_json_keeps_the_items_and_the_truncated_flag(tmp_path: Path) -> None:
     api = FakeApi()
-    body = {"items": [_failed_row("nightly", "prod", "a.b", "timeout")], "truncated": True}
+    body = {"items": [_failed_row("nightly", "prod", "a.b", "timeout")], "next_cursor": "f1"}
     api.on("GET", "/api/v1/runs/failed", json=body)
     result = invoke(make_state(tmp_path, api), "--output", "json", "runs", "failed", env=_CI)
     assert result.exit_code == 0, result.stderr
@@ -2419,7 +2457,7 @@ def test_runs_failed_json_keeps_the_items_and_the_truncated_flag(tmp_path: Path)
 
 def test_runs_failed_says_when_more_were_cut(tmp_path: Path) -> None:
     api = FakeApi()
-    body = {"items": [_failed_row("nightly", "prod", "a.b", "timeout")], "truncated": True}
+    body = {"items": [_failed_row("nightly", "prod", "a.b", "timeout")], "next_cursor": "f1"}
     api.on("GET", "/api/v1/runs/failed", json=body)
     result = invoke(make_state(tmp_path, api), "runs", "failed", env=_CI)
     assert "More failed runs than shown; narrow with --env." in _plain(result.stdout)
@@ -2440,12 +2478,15 @@ def test_worker_list_reads_the_package_cache_limit_and_none_from_an_older_server
     api.on(
         "GET",
         _WORKERS,
-        json=[
-            _worker("a:1:x", caches={**measured, "packages_limit_bytes": 10 * 1024**3}),
-            _worker("b:2:y", caches={**measured, "packages_limit_bytes": 0}),
-            _worker("c:3:z", caches={**measured, "packages_limit_bytes": None}),
-            _worker("d:4:w", caches=measured),
-        ],
+        json={
+            "items": [
+                _worker("a:1:x", caches={**measured, "packages_limit_bytes": 10 * 1024**3}),
+                _worker("b:2:y", caches={**measured, "packages_limit_bytes": 0}),
+                _worker("c:3:z", caches={**measured, "packages_limit_bytes": None}),
+                _worker("d:4:w", caches=measured),
+            ],
+            "next_cursor": None,
+        },
     )
     whole = json.loads(
         invoke(make_state(tmp_path, api), "--output", "json", "worker", "list").stdout

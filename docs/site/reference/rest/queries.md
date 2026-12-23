@@ -11,7 +11,7 @@ Every route on this page takes the `authorization` header, which the parameter t
 
 List the queries of an environment
 
-Lists running queries first, then queued ones, then, when asked, ended ones. Needs `SUBMIT_QUERY` on the environment, or `MANAGE_ENVIRONMENT`. A holder of `MANAGE_ENVIRONMENT` sees every query of the environment; everyone else sees the queries they submitted. The list never shows SQL text, error messages or results. The cursor of the next page is in the `X-Next-Cursor` response header and is absent on the last page; send the same filters with every page. Answers 404 when the environment does not exist, and 422 for an unknown status or origin, a `since` without a time zone, an unknown `sort` or `order`, or a cursor of another order. Answers 503 when a manager's page shows someone else's queries and the audit entry for that could not be written; nothing is listed then.
+Lists running queries first, then queued ones, then, when asked, ended ones. Needs `SUBMIT_QUERY` on the environment, or `MANAGE_ENVIRONMENT`. A holder of `MANAGE_ENVIRONMENT` sees every query of the environment; everyone else sees the queries they submitted. The list never shows SQL text, error messages or results. `next_cursor` is the `cursor` of the next page and `null` on the last; send the same filters with every page. Answers 404 when the environment does not exist, and 422 for an unknown status or origin, a `since` without a time zone, an unknown `sort` or `order`, or a cursor of another order. Answers 503 when a manager's page shows someone else's queries and the audit entry for that could not be written; nothing is listed then.
 
 Parameters:
 
@@ -23,22 +23,29 @@ Parameters:
 | `submitter` | query | no | text or null | Only queries submitted by the principal with this name. |
 | `origin` | query | no | list of text | Only queries of these origins (`written`, `preview`, `check`, `write`, `maintenance`, `task`); repeat the parameter or separate the values with commas. |
 | `since` | query | no | text (date-time) or null | The ended queries listed are those that ended at or after this ISO 8601 time, with a time zone (`2026-10-18T00:00:00Z`), of any age, instead of those of the last 24 hours; given, they are listed with or without `include_ended`. |
-| `limit` | query | no | whole number | Most rows returned (1 to 200). |
-| `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page. |
 | `sort` | query | no | text or null | `created` (when submitted) or `status`, in one order for every state; without `sort` and `order`, the list's own order. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created`, `asc` for `status`. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Running first (longest running first), then queued in the order they will be taken, then ended ones, newest first. | list of `QueryListOut` |
+| `200` | Running first (longest running first), then queued in the order they will be taken, then ended ones, newest first. | `QueryListPageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `QueryListPageOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `QueryListOut` | yes | The rows of the page, in the order of the per-environment list. |
+| `next_cursor` | text or null | yes | Pass back as `cursor` with the same filters for the next page; `null` on the last. |
 
 ## `POST /api/v1/environments/{env}/queries`
 
@@ -247,14 +254,14 @@ Parameters:
 |---|---|---|---|---|
 | `environment` | query | no | text or null | Only this environment. |
 | `include_ended` | query | no | true or false | Also list the queries that ended in the last 24 hours (or since `since`). |
-| `status` | query | no | list of text | Only queries in these statuses (`queued`, `running`, `succeeded`, `failed`, `cancelled`; any letter case); repeat the parameter or separate the values with commas. |
+| `status` | query | no | list of text | Only queries in these statuses (`queued`, `running`, `succeeded`, `failed`, `cancelled`; any letter case); repeat the parameter or separate the values with commas. An ended status lists the ended queries of the last 24 hours (or since `since`), with or without `include_ended`. |
 | `submitter` | query | no | text or null | Only queries submitted by the principal with this name. |
 | `origin` | query | no | list of text | Only queries of these origins (`written`, `preview`, `check`, `write`, `maintenance`, `task`); repeat the parameter or separate the values with commas. |
-| `since` | query | no | text (date-time) or null | The ended queries listed are those that ended at or after this ISO 8601 time, with a time zone, of any age, instead of those of the last 24 hours; given, they are listed with or without `include_ended`. |
-| `limit` | query | no | whole number | Most rows returned (1 to 200). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
-| `sort` | query | no | text or null | What the list is sorted by, with the fields of the list of one environment. |
-| `order` | query | no | text or null | `asc` or `desc`, each field's way by default, as on the list of one environment. |
+| `since` | query | no | text (date-time) or null | The ended queries listed are those that ended at or after this ISO 8601 time, with a time zone (`2026-10-18T00:00:00Z`), of any age, instead of those of the last 24 hours; given, they are listed with or without `include_ended`. |
+| `sort` | query | no | text or null | `created` (when submitted) or `status`, in one order for every state; without `sort` and `order`, the list's own order. |
+| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created`, `asc` for `status`. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -281,11 +288,25 @@ List the environments where you may submit a query
 
 Every environment where you hold `SUBMIT_QUERY`, sorted by name, and whether it is protected. Empty when there is none; never a 403.
 
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
+
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The environments. | list of `QueryEnvironmentOut` |
+| `200` | The environments. | `Page_QueryEnvironmentOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_QueryEnvironmentOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `QueryEnvironmentOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |

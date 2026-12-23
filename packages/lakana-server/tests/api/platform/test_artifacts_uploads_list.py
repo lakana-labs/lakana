@@ -10,7 +10,7 @@ import uuid
 from fastapi.testclient import TestClient
 
 from tests.conftest import AUTH_HEADER
-from tests.server_test_helpers import create_environment, create_namespace
+from tests.server_test_helpers import create_environment, create_namespace, sealed_like
 
 _LIST = "/api/v1/environments/dev/artifacts/uploads"
 _BASE = "/api/v1/environments/dev/namespaces/models/artifacts"
@@ -137,22 +137,27 @@ def test_a_limit_out_of_range_and_a_cursor_nobody_issued_are_refused(client: Tes
         json.dumps({"c": "2026-10-07T12:00:00", "i": str(uuid.uuid4())}).encode()
     ).decode()
 
-    def cursor(content: object) -> str:
-        return base64.urlsafe_b64encode(json.dumps(content).encode()).decode().rstrip("=")
+    def forged(content: object) -> str:
+        position = base64.urlsafe_b64encode(json.dumps(content).encode()).decode().rstrip("=")
+        return sealed_like(issued, position)
 
+    create_namespace(client, "dev", "models")
+    for name in ("a", "b"):
+        _begin(client, name)
+    issued = client.get(_LIST, params={"limit": 1}, headers=AUTH_HEADER).json()["next_cursor"]
     zero = "00000000-0000-0000-0000-000000000000"
     for params in (
         {"limit": 0},
-        {"limit": 501},
+        {"limit": 1001},
         {"cursor": "not-a-cursor"},
-        {"cursor": "e30"},
-        {"cursor": naive},
-        {"cursor": cursor({"c": "2026-01-01T00:00:00+00:00", "i": 1})},  # a number as the id
-        {"cursor": cursor({"c": "2026-01-01T00:00:00+00:00", "i": ["a"]})},
-        {"cursor": cursor({"c": 5, "i": zero})},
-        {"cursor": cursor([1, 2])},  # not an object
-        {"cursor": cursor({"c": "0001-01-01T00:00:00+23:59", "i": zero})},  # overflows in UTC
-        {"cursor": cursor({"c": "9999-12-31T23:59:59-23:59", "i": zero})},
+        {"cursor": sealed_like(issued, "e30")},
+        {"cursor": sealed_like(issued, naive)},
+        {"cursor": forged({"c": "2026-01-01T00:00:00+00:00", "i": 1})},  # a number as the id
+        {"cursor": forged({"c": "2026-01-01T00:00:00+00:00", "i": ["a"]})},
+        {"cursor": forged({"c": 5, "i": zero})},
+        {"cursor": forged([1, 2])},  # not an object
+        {"cursor": forged({"c": "0001-01-01T00:00:00+23:59", "i": zero})},  # overflows in UTC
+        {"cursor": forged({"c": "9999-12-31T23:59:59-23:59", "i": zero})},
     ):
         refused = client.get(_LIST, params=params, headers=AUTH_HEADER)
         assert refused.status_code == 422, params

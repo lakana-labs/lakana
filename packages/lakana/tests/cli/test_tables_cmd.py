@@ -698,7 +698,7 @@ def test_table_append_names_a_bad_column_and_sends_nothing(tmp_path: Path) -> No
 def test_table_list_and_delete(tmp_path: Path) -> None:
     """`table list NS` lists; `table delete` asks first."""
     api = FakeApi()
-    api.on("GET", _BASE, json=[_TABLE])
+    api.on("GET", _BASE, json={"items": [_TABLE], "next_cursor": None})
     api.on("DELETE", f"{_BASE}/sales", status=204)
 
     listed = invoke(make_state(tmp_path, api), "table", "list", "bronze", "--env", "dev")
@@ -757,17 +757,20 @@ def test_table_list_dropped_shows_the_tombstones(tmp_path: Path) -> None:
     api.on(
         "GET",
         "/api/v1/environments/dev/namespaces/bronze/dropped-tables",
-        json=[
-            {
-                "name": "sales",
-                "namespace": "bronze",
-                "uuid": "u1",
-                "kind": "TABLE",
-                "dropped_at": "2026-10-19T12:00:00Z",
-                "purge_after": "2026-10-26T12:00:00Z",
-                "restorable": True,
-            }
-        ],
+        json={
+            "items": [
+                {
+                    "name": "sales",
+                    "namespace": "bronze",
+                    "uuid": "u1",
+                    "kind": "TABLE",
+                    "dropped_at": "2026-10-19T12:00:00Z",
+                    "purge_after": "2026-10-26T12:00:00Z",
+                    "restorable": True,
+                }
+            ],
+            "next_cursor": None,
+        },
     )
 
     result = invoke(
@@ -1202,7 +1205,11 @@ def test_table_append_passes_sources_through(tmp_path: Path) -> None:
 def test_table_list_shows_the_kind(tmp_path: Path) -> None:
     """`table list` gains a `kind` column."""
     api = FakeApi()
-    api.on("GET", _BASE, json=[_TABLE, {**_TABLE, "name": "v", "kind": "VIEW"}])
+    api.on(
+        "GET",
+        _BASE,
+        json={"items": [_TABLE, {**_TABLE, "name": "v", "kind": "VIEW"}], "next_cursor": None},
+    )
 
     result = invoke(make_state(tmp_path, api), "table", "list", "bronze", "--env", "dev")
 
@@ -1860,11 +1867,14 @@ def test_table_list_has_a_state_column(tmp_path: Path) -> None:
     api.on(
         "GET",
         _BASE,
-        json=[
-            _NOT_PUBLISHED,
-            {**_TABLE, "name": "fine", "state": "published", "state_message": None},
-            {**_TABLE, "name": "v", "kind": "VIEW", "state": "published"},
-        ],
+        json={
+            "items": [
+                _NOT_PUBLISHED,
+                {**_TABLE, "name": "fine", "state": "published", "state_message": None},
+                {**_TABLE, "name": "v", "kind": "VIEW", "state": "published"},
+            ],
+            "next_cursor": None,
+        },
     )
 
     result = invoke(make_state(tmp_path, api), "table", "list", "bronze", "--env", "dev")
@@ -2692,12 +2702,12 @@ def test_table_get_json_carries_the_model(tmp_path: Path) -> None:
 
 def test_table_list_passes_the_model_kind(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _FACT_BASE, json=[_FACT])
+    api.on("GET", _FACT_BASE, json={"items": [_FACT], "next_cursor": None})
     result = invoke(
         make_state(tmp_path, api), "table", "list", "gold", "--model-kind", "fact", "--env", "dev"
     )
     assert result.exit_code == 0, result.stderr
-    assert dict(api.requests[-1].url.params) == {"model_kind": "fact"}
+    assert dict(api.requests[-1].url.params) == {"model_kind": "fact", "limit": "1000"}
     assert "fact_sales" in result.stdout
 
 
@@ -2926,12 +2936,12 @@ def test_table_get_marks_each_text_in_another_language(tmp_path: Path) -> None:
 
 def test_table_list_passes_lang(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _FACT_BASE, json=[_FACT])
+    api.on("GET", _FACT_BASE, json={"items": [_FACT], "next_cursor": None})
     result = invoke(
         make_state(tmp_path, api), "table", "list", "gold", "--lang", "de", "--env", "dev"
     )
     assert result.exit_code == 0, result.stderr
-    assert dict(api.requests[-1].url.params) == {"lang": "de"}
+    assert dict(api.requests[-1].url.params) == {"lang": "de", "limit": "1000"}
 
 
 def _get_with_health(

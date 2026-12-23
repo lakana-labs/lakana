@@ -22,15 +22,17 @@ attempt to do anything. The list is a person's: a task or CI token is refused, s
 an administrator cannot read an administrator's list beyond its own scope.
 
 Each source reads at most `CANDIDATE_LIMIT` rows (failed runs: `FAILED_RUN_LIMIT`), newest
-first, in a few indexed statements; the rows are then filtered, merged and cut to
-`ATTENTION_LIMIT`. A row's title is a name (a job, a table, a check, a person, a host, or
-``Query`` and the first eight characters of its id), never a value, an error text or SQL.
+first, in a few indexed statements; the rows are then filtered, merged and paged. A row's title is
+a name (a job, a table, a check, a person, a host, or ``Query`` and the first eight characters of
+its id), never a value, an error text or SQL.
 """
 
 from __future__ import annotations
 
+import hashlib
 import uuid
-from collections.abc import Iterable, Iterator
+from collections import Counter
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal, cast
@@ -73,6 +75,7 @@ from lakana_core.models import (
     TableRead,
     Worker,
 )
+from lakana_core.pagination import LIST_LIMIT_DEFAULT, Page, instant_key, page_in_order
 from lakana_core.projects.stored_credentials import unrotated_groups
 from lakana_core.runs.failed import failed_runs, failure_streaks, run_environments
 from lakana_core.runs.hidden_checks import ReferenceCheckFilter
@@ -81,9 +84,6 @@ from lakana_core.runs.workers import alive_ids
 
 ATTENTION_WINDOW = timedelta(days=7)
 """How far back a failure, a check result or a read counts."""
-
-ATTENTION_LIMIT = 50
-"""The most rows the list holds; `AttentionService.for_caller` says when it cut more."""
 
 CANDIDATE_LIMIT = 200
 """The most rows read from one source before filtering."""
@@ -237,6 +237,44 @@ class _Table:
     ref: TableRef
 
 
+_NEWEST = "now"
+"""A time that sorts after every `instant_key`, for a row that is found anew on every read."""
+
+_NAME_BYTES = 64
+"""How much of a row's name its key spells out, for the order; a digest tells longer ones apart."""
+
+
+def _attention_keys(items: Sequence[AttentionItem]) -> list[tuple[str, ...]]:
+    """Give each row a key: its time, its kind and what it names.
+
+    The name is written as hexadecimal digits, which sort as its bytes do, because a row may name
+    an object by an old name with a character no cursor holds. A name to rename has the time of the
+    read, which the next page's read would move past the cursor: its key says "the newest" instead.
+
+    Parameters
+    ----------
+    items
+        The rows.
+
+    Returns
+    -------
+    list of tuple of str
+        One key a row, unique: rows alike in everything are numbered.
+    """
+    seen: Counter[tuple[str, ...]] = Counter()
+    keys = []
+    for item in items:
+        named = "\0".join((item.environment or "", item.title, item.ref)).encode(
+            "utf-8", "surrogatepass"
+        )
+        digest = hashlib.sha256(named).hexdigest()[:32]
+        at = _NEWEST if item.kind == "legacy_name" else instant_key(item.at)
+        key = (at, item.kind, named[:_NAME_BYTES].hex(), digest)
+        seen[key] += 1
+        keys.append((*key, f"{seen[key]:04d}"))
+    return keys
+
+
 class AttentionService:
     """Compose Needs your attention for the caller.
 
@@ -259,18 +297,25 @@ class AttentionService:
         self._lease_seconds = lease_seconds
         self._asked: dict[tuple[Action, str], bool] = {}
 
-    def for_caller(self, p: PrincipalRef) -> tuple[list[AttentionItem], bool]:
-        """List what needs the caller's attention.
+    def for_caller(
+        self, p: PrincipalRef, *, limit: int = LIST_LIMIT_DEFAULT, cursor: str | None = None
+    ) -> Page[AttentionItem]:
+        """List what needs the caller's attention, newest first, one page at a time.
 
         Parameters
         ----------
         p
             The caller.
+        limit
+            Most rows returned (1 to `LIST_LIMIT_MAX`).
+        cursor
+            The `next_cursor` of the previous page.
 
         Returns
         -------
-        tuple of (list of AttentionItem, bool)
-            At most `ATTENTION_LIMIT` rows, newest first, and whether more were cut.
+        Page of AttentionItem
+            The rows of the page. `ValidationError` for a `limit` out of range or a cursor this
+            list did not issue.
 
         Raises
         ------
@@ -304,8 +349,16 @@ class AttentionService:
                 *self._failed_checks(p, since, tables),
                 *self._failed_queries(p, since),
             ]
-        items.sort(key=lambda item: (item.at, item.kind, item.ref), reverse=True)
-        return items[:ATTENTION_LIMIT], len(items) > ATTENTION_LIMIT
+        keys = _attention_keys(items)
+        page = page_in_order(
+            list(zip(keys, items, strict=True)),
+            kind="attention",
+            key_of=lambda pair: pair[0],
+            limit=limit,
+            cursor=cursor,
+            descending=(True, True, False, False, False),
+        )
+        return Page([item for _, item in page.items], page.next_cursor)
 
     def _permits(self, p: PrincipalRef, action: Action, environment: str) -> bool:
         """Ask once per environment whether the caller holds an environment right.

@@ -198,10 +198,8 @@ _SEARCH_HITS: list[dict[str, str | None]] = [
 ]
 
 _SEARCH_BODY = {
-    "results": _SEARCH_HITS,
-    "limit": 20,
-    "offset": 0,
-    "has_more": True,
+    "items": _SEARCH_HITS,
+    "next_cursor": "c1",
 }
 
 
@@ -215,19 +213,18 @@ def test_search_gets_the_search_route_with_only_the_arguments_given_and_parses_i
 
     http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://x")
     with Client(url="http://x", token="lakana_pat_k_s", http_client=http) as client:
-        page = client.search("dev", "order")
-        client.search("dev", "order", kind="table", limit=5, offset=10)
+        page = client.search("dev", "order", limit=2)
+        client.search("dev", "order", kind="table", limit=1, offset=1)
 
     assert seen[0].method == "GET"
     assert seen[0].url.path == "/api/v1/environments/dev/search"
-    assert dict(seen[0].url.params) == {"q": "order", "limit": "20", "offset": "0"}
+    assert dict(seen[0].url.params) == {"q": "order", "limit": "2"}
     assert dict(seen[1].url.params) == {
         "q": "order",
         "kind": "table",
-        "limit": "5",
-        "offset": "10",
+        "limit": "2",
     }
-    assert (page.limit, page.offset, page.has_more) == (20, 0, True)
+    assert (page.limit, page.offset, page.has_more) == (2, 0, True)
     table, run = page.results
     assert (table.kind, table.name, table.matched, table.snippet) == (
         "table",
@@ -248,7 +245,7 @@ def test_search_ignores_a_field_of_a_hit_it_does_not_know() -> None:
     """The REST contract adds fields; a client ignores the ones it does not know."""
     body = {
         **_SEARCH_BODY,
-        "results": [{**hit, "added_later": "x"} for hit in _SEARCH_HITS],
+        "items": [{**hit, "added_later": "x"} for hit in _SEARCH_HITS],
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -256,7 +253,7 @@ def test_search_ignores_a_field_of_a_hit_it_does_not_know() -> None:
 
     http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://x")
     with Client(url="http://x", token="lakana_pat_k_s", http_client=http) as client:
-        page = client.search("dev", "order")
+        page = client.search("dev", "order", limit=2)
     assert [hit.name for hit in page.results] == [
         "silver.orders",
         "0b0e3c5e-6a7e-4f26-9d1e-0a3f0f5f6a11",
@@ -270,9 +267,9 @@ def test_search_reads_started_at_and_tolerates_its_absence() -> None:
     older = {key: value for key, value in _SEARCH_HITS[1].items() if key != "started_at"}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={**_SEARCH_BODY, "results": [run, older, _SEARCH_HITS[0]]})
+        return httpx.Response(200, json={**_SEARCH_BODY, "items": [run, older, _SEARCH_HITS[0]]})
 
-    page = _client(handler).search("dev", "order")
+    page = _client(handler).search("dev", "order", limit=3)
 
     assert [hit.started_at for hit in page.results] == ["2026-11-03T04:05:06Z", None, None]
 
@@ -295,7 +292,12 @@ def test_search_kinds_gets_the_route_and_parses_it() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
         return httpx.Response(
-            200, json={"kinds": [{**g, "added_later": 1} for g in groups], "added_later": 1}
+            200,
+            json={
+                "items": [{**g, "added_later": 1} for g in groups],
+                "next_cursor": None,
+                "added_later": 1,
+            },
         )
 
     client = _client(handler)
@@ -304,8 +306,13 @@ def test_search_kinds_gets_the_route_and_parses_it() -> None:
 
     assert seen[0].method == "GET"
     assert seen[0].url.path == "/api/v1/environments/dev/search/kinds"
-    assert dict(seen[0].url.params) == {"q": "order", "per_kind": "5"}
-    assert dict(seen[1].url.params) == {"q": "order", "per_kind": "3", "lang": "de"}
+    assert dict(seen[0].url.params) == {"q": "order", "per_kind": "5", "limit": "1000"}
+    assert dict(seen[1].url.params) == {
+        "q": "order",
+        "per_kind": "3",
+        "lang": "de",
+        "limit": "1000",
+    }
     assert [(g.kind, g.searched, g.count, g.capped) for g in found.kinds] == [
         ("table", True, 1, False),
         ("column", True, 100, True),
@@ -395,7 +402,7 @@ def test_search_sends_lang_and_reads_the_language() -> None:
         return httpx.Response(
             200,
             json={
-                "results": [
+                "items": [
                     {
                         "kind": "table",
                         "name": "gold.t",
@@ -417,9 +424,7 @@ def test_search_sends_lang_and_reads_the_language() -> None:
                         "translated": True,
                     }
                 ],
-                "limit": 20,
-                "offset": 0,
-                "has_more": False,
+                "next_cursor": None,
             },
         )
 

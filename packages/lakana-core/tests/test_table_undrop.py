@@ -1116,7 +1116,7 @@ def test_the_dropped_tables_of_a_namespace_are_listed_with_their_purge_date(
     )
     session.commit()
 
-    listed = catalog.list_dropped_tables(principal, "dev", _GOLD)
+    listed = catalog.list_dropped_tables(principal, "dev", _GOLD).items
 
     assert [(d.name, d.table_id, d.restorable) for d in listed] == [
         ("daily", second.table_id, False),
@@ -1171,7 +1171,7 @@ def test_the_listing_leaves_out_a_dropped_table_the_caller_could_not_read(
     _write(catalog, principal, "gold.daily", WriteMode.CREATE, _orders([1], ["eu"]))
     catalog.drop_table(principal, _ref("gold.daily"))
 
-    listed = _catalog(session, _HidesOneName()).list_dropped_tables(principal, "dev", _GOLD)
+    listed = _catalog(session, _HidesOneName()).list_dropped_tables(principal, "dev", _GOLD).items
 
     assert [d.name for d in listed] == ["orders"]
 
@@ -1211,7 +1211,7 @@ def test_a_dropped_record_without_a_snapshot_is_neither_listed_nor_restored(
     )
     session.commit()
 
-    assert catalog.list_dropped_tables(principal, "dev", _GOLD) == []
+    assert catalog.list_dropped_tables(principal, "dev", _GOLD).items == []
     with pytest.raises(NotFoundError):
         catalog.undrop_table(principal, _ref("gold.orders"))
 
@@ -1655,5 +1655,5 @@ def test_dropped_tables_sort_by_name_and_purge_one_a_page(
         catalog.list_environment_dropped_tables(principal, "dev", sort="kind")
     in_gold = catalog.list_dropped_tables(
         principal, "dev", NamespacePath.from_parts(["gold"]), sort="name", order="desc"
-    )
+    ).items
     assert [d.table_id for d in in_gold] == [t1, t3]

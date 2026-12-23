@@ -106,20 +106,26 @@ def test_invite_and_recovery_lists_show_no_link_and_withdraw_by_id(tmp_path: Pat
     api.on(
         "GET",
         "/api/v1/invites",
-        json=[
-            {
-                "id": _ID,
-                "name": "alice",
-                "display_name": None,
-                "created_at": _WHEN,
-                "expires_at": _WHEN,
-            }
-        ],
+        json={
+            "items": [
+                {
+                    "id": _ID,
+                    "name": "alice",
+                    "display_name": None,
+                    "created_at": _WHEN,
+                    "expires_at": _WHEN,
+                }
+            ],
+            "next_cursor": None,
+        },
     )
     api.on(
         "GET",
         "/api/v1/recovery-links",
-        json=[{"id": _ID, "name": "bob", "created_at": _WHEN, "expires_at": _WHEN}],
+        json={
+            "items": [{"id": _ID, "name": "bob", "created_at": _WHEN, "expires_at": _WHEN}],
+            "next_cursor": None,
+        },
     )
     api.on("DELETE", f"/api/v1/invites/{_ID}", status=204)
     api.on("DELETE", f"/api/v1/recovery-links/{_ID}", status=204)
@@ -146,19 +152,22 @@ def test_session_list_defaults_to_yourself_and_end_asks_first(tmp_path: Path) ->
     api.on(
         "GET",
         "/api/v1/principals/alice/sessions",
-        json=[
-            {
-                "id": _ID,
-                "via": "passkey",
-                "created_at": _WHEN,
-                "last_seen_at": _WHEN,
-                "absolute_expires_at": _WHEN,
-                "user_agent": "Mozilla/5.0 (X11; Linux x86_64; rv:158.0) Firefox/158.0",
-                "browser": "Firefox 158 on Linux",
-                "peer": "127.0.0.1",
-                "current": False,
-            }
-        ],
+        json={
+            "items": [
+                {
+                    "id": _ID,
+                    "via": "passkey",
+                    "created_at": _WHEN,
+                    "last_seen_at": _WHEN,
+                    "absolute_expires_at": _WHEN,
+                    "user_agent": "Mozilla/5.0 (X11; Linux x86_64; rv:158.0) Firefox/158.0",
+                    "browser": "Firefox 158 on Linux",
+                    "peer": "127.0.0.1",
+                    "current": False,
+                }
+            ],
+            "next_cursor": None,
+        },
     )
     api.on("DELETE", "/api/v1/principals/bob/sessions", status=204)
     state = make_state(tmp_path, api)
@@ -183,17 +192,20 @@ def test_passkey_list_of_another_person_and_remove(tmp_path: Path) -> None:
     api.on(
         "GET",
         "/api/v1/principals/bob/passkeys",
-        json=[
-            {
-                "id": _ID,
-                "name": "Laptop",
-                "created_at": _WHEN,
-                "last_used_at": None,
-                "backup_eligible": True,
-                "disabled_reason": None,
-                "usable_here": True,
-            }
-        ],
+        json={
+            "items": [
+                {
+                    "id": _ID,
+                    "name": "Laptop",
+                    "created_at": _WHEN,
+                    "last_used_at": None,
+                    "backup_eligible": True,
+                    "disabled_reason": None,
+                    "usable_here": True,
+                }
+            ],
+            "next_cursor": None,
+        },
     )
     api.on("DELETE", f"/api/v1/principals/bob/passkeys/{_ID}", status=204)
     state = make_state(tmp_path, api)

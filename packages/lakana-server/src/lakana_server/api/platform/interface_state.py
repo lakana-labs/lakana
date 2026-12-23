@@ -15,6 +15,8 @@ from fastapi import APIRouter, Depends, Path
 from lakana_core.auth import PrincipalRef
 from lakana_core.home.recent import RecentService
 from lakana_core.identity.interface_state import UNSET, InterfaceStateService, InterfaceStateView
+from lakana_core.pagination import instant_key
+from lakana_server.api.platform.listing import Page, Paging, get_paging
 from lakana_server.api.platform.schemas import (
     InterfaceStateIn,
     InterfaceStateOut,
@@ -126,12 +128,13 @@ def change_interface_state(
     )
 
 
-@router.get("/{name}/recent", response_model=list[RecentOut])
+@router.get("/{name}/recent", response_model=Page[RecentOut])
 def list_recent(
     name: _NAME,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: RecentService = Depends(get_recent_service),
-) -> list[RecentOut]:
+) -> Page[RecentOut]:
     """List what you opened recently, newest first.
 
     At most 20. Something you may no longer read, or that no longer exists, is left out. Only
@@ -141,6 +144,8 @@ def list_recent(
     ----------
     name
         Your principal name.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -148,13 +153,21 @@ def list_recent(
 
     Returns
     -------
-    list of RecentOut
+    Page of RecentOut
         The objects, newest first.
     """
-    return [
-        RecentOut(kind=v.kind, environment=v.environment, ref=v.ref, opened_at=v.opened_at)
-        for v in service.list(principal, name)
-    ]
+    page = paging.cut(
+        service.list(principal, name),
+        lambda v: (instant_key(v.opened_at), v.kind, v.environment, v.ref),
+        descending=True,
+    )
+    return Page(
+        items=[
+            RecentOut(kind=v.kind, environment=v.environment, ref=v.ref, opened_at=v.opened_at)
+            for v in page.items
+        ],
+        next_cursor=page.next_cursor,
+    )
 
 
 @router.post("/{name}/recent", status_code=204, responses=errors(404))

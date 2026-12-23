@@ -79,7 +79,7 @@ def test_list_returns_every_environment(client: TestClient, tmp_path: Path) -> N
     _create(client, tmp_path, "prd")
     response = client.get("/api/v1/environments", headers=AUTH_HEADER)
     assert response.status_code == 200
-    names = {env["name"] for env in response.json()}
+    names = {env["name"] for env in response.json()["items"]}
     assert names == {"dev", "prd"}
 
 
@@ -93,7 +93,7 @@ def test_delete_hides_the_environment_and_names_the_restore(
     missing = client.get("/api/v1/environments/dev", headers=AUTH_HEADER)
     assert missing.status_code == 404
     assert "lakana env restore dev" in missing.json()["detail"]
-    assert client.get("/api/v1/environments", headers=AUTH_HEADER).json() == []
+    assert client.get("/api/v1/environments", headers=AUTH_HEADER).json()["items"] == []
     assert client.get("/v1/dev/namespaces", headers=AUTH_HEADER).status_code == 404
     assert client.get("/v1/dev/namespaces/gold", headers=AUTH_HEADER).status_code == 404
 
@@ -104,7 +104,7 @@ def test_deleted_environments_are_listed_and_restored(client: TestClient, tmp_pa
     client.delete("/api/v1/environments/dev", headers=AUTH_HEADER)
     listed = client.get("/api/v1/environments?deleted=true", headers=AUTH_HEADER)
     assert listed.status_code == 200
-    (deleted,) = listed.json()
+    (deleted,) = listed.json()["items"]
     assert deleted["name"] == "dev"
     assert deleted["deleted_at"] < deleted["purge_after"]
 
@@ -143,7 +143,9 @@ def test_purge_makes_a_deletion_due_at_once(client: TestClient, tmp_path: Path) 
     _create(client, tmp_path)
     response = client.delete("/api/v1/environments/dev?purge=true", headers=AUTH_HEADER)
     assert response.status_code == 204, response.text
-    (deleted,) = client.get("/api/v1/environments?deleted=true", headers=AUTH_HEADER).json()
+    (deleted,) = client.get("/api/v1/environments?deleted=true", headers=AUTH_HEADER).json()[
+        "items"
+    ]
     assert deleted["purge_after"] == deleted["deleted_at"]
     again = client.delete("/api/v1/environments/dev?purge=true", headers=AUTH_HEADER)
     assert again.status_code == 204, again.text
@@ -159,7 +161,7 @@ def test_an_environment_admin_deletes_but_an_instance_admin_restores(
     _create(client, tmp_path, "sandbox")
     bob = _grant_environment_admin(client, "sandbox")
     assert client.delete("/api/v1/environments/sandbox", headers=bob).status_code == 204
-    assert client.get("/api/v1/environments?deleted=true", headers=bob).json() == []
+    assert client.get("/api/v1/environments?deleted=true", headers=bob).json()["items"] == []
     assert client.post("/api/v1/environments/sandbox/restore", headers=bob).status_code == 403
     restored = client.post("/api/v1/environments/sandbox/restore", headers=AUTH_HEADER)
     assert restored.status_code == 200, restored.text
@@ -196,7 +198,9 @@ def test_the_rows_of_an_unreachable_deleted_environment_are_purged(
     response = client.post("/api/v1/environments/dev/purge-rows", headers=AUTH_HEADER)
 
     assert response.status_code == 204, response.text
-    assert client.get("/api/v1/environments?deleted=true", headers=AUTH_HEADER).json() == []
+    assert (
+        client.get("/api/v1/environments?deleted=true", headers=AUTH_HEADER).json()["items"] == []
+    )
     _create(client, tmp_path)
 
 
@@ -229,7 +233,7 @@ def test_an_environment_admin_cannot_purge_its_rows(
     refused = client.post("/api/v1/environments/sandbox/purge-rows", headers=bob)
 
     assert refused.status_code == 403
-    listed = client.get("/api/v1/environments?deleted=true", headers=AUTH_HEADER).json()
+    listed = client.get("/api/v1/environments?deleted=true", headers=AUTH_HEADER).json()["items"]
     assert [e["name"] for e in listed] == ["sandbox"]
 
 
@@ -484,7 +488,7 @@ def test_protected_environment_cannot_be_deleted(client: TestClient, tmp_path: P
         "/api/v1/grants", headers=AUTH_HEADER, params={"environment": "sandbox"}
     )
     assert active_grants.status_code == 200
-    assert len(active_grants.json()) == 1
+    assert len(active_grants.json()["items"]) == 1
 
 
 def test_protected_environment_storage_is_frozen(
@@ -584,10 +588,10 @@ def test_list_is_filtered_by_grants(client: TestClient, settings: Settings, tmp_
     alice_list = client.get("/api/v1/environments", headers=alice)
     bob_list = client.get("/api/v1/environments", headers=bob)
 
-    assert {e["name"] for e in admin_list.json()} == {"dev", "prod"}
-    assert [e["name"] for e in alice_list.json()] == ["dev"]
+    assert {e["name"] for e in admin_list.json()["items"]} == {"dev", "prod"}
+    assert [e["name"] for e in alice_list.json()["items"]] == ["dev"]
     assert bob_list.status_code == 200
-    assert bob_list.json() == []
+    assert bob_list.json()["items"] == []
     with Session(engine) as session:
         denials_after = len(
             session.execute(
@@ -622,7 +626,7 @@ def test_task_token_lists_only_its_own_environment(client: TestClient, tmp_path:
     listed = client.get("/api/v1/environments", headers=task)
 
     assert listed.status_code == 200
-    assert [e["name"] for e in listed.json()] == ["dev"]
+    assert [e["name"] for e in listed.json()["items"]] == ["dev"]
 
 
 def test_list_still_requires_authentication(client: TestClient) -> None:

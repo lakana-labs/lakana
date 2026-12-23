@@ -156,7 +156,10 @@ def test_a_view_is_listed_with_its_kind_sql_and_references(client: TestClient) -
             "terms": [],
         }
     ]
-    assert {(t["name"], t["kind"]) for t in listed.json()} == {("daily", "TABLE"), ("v", "VIEW")}
+    assert {(t["name"], t["kind"]) for t in listed.json()["items"]} == {
+        ("daily", "TABLE"),
+        ("v", "VIEW"),
+    }
 
 
 def _reader_headers(client: TestClient) -> dict[str, str]:
@@ -219,7 +222,7 @@ def test_a_view_reader_who_cant_read_a_reference_gets_no_sql_or_references(
     assert body["references"] == []
     assert body["hidden_references"] == 1
     assert [c["name"] for c in body["schema"]] == ["id"]
-    assert listed.json()[0]["hidden_references"] == 1
+    assert listed.json()["items"][0]["hidden_references"] == 1
     assert "bronze.src" not in restricted.text
     assert full.json()["sql"] == "SELECT id FROM bronze.src"
     assert full.json()["hidden_references"] == 0
@@ -251,7 +254,7 @@ def test_a_view_reader_without_read_environment_gets_no_sql_and_a_read_is_audite
     path = "/api/v1/environments/dev/namespaces/gold/tables"
 
     restricted = client.get(f"{path}/v", headers=reader).json()
-    listed = client.get(path, headers=reader).json()
+    listed = client.get(path, headers=reader).json()["items"]
     full = client.get(f"{path}/v", headers=AUTH_HEADER).json()
 
     assert restricted["sql"] is None

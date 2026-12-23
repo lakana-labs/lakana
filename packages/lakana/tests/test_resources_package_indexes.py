@@ -41,7 +41,11 @@ def _indexes(body: Any) -> PackageIndexes:  # ruff: ignore[any-type]
     handler: Callable[[httpx.Request], httpx.Response] = (
         (lambda request: httpx.Response(200, content=body))
         if isinstance(body, bytes)
-        else (lambda request: httpx.Response(200, json=body))
+        else (
+            lambda request: httpx.Response(
+                200, json={"items": body, "next_cursor": None} if isinstance(body, list) else body
+            )
+        )
     )
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url=_CONFIG.url)
     return PackageIndexes(HttpTransport(_CONFIG, http_client=client))

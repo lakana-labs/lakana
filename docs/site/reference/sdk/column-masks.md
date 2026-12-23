@@ -68,7 +68,7 @@ List one page of column masks, newest first, with the cursor of the next page.
 | `environment` | `str | None` | `None` | Only the column masks in this environment. |
 | `namespace` | `str | None` | `None` | Only the column masks on tables of this dot-joined namespace; needs `environment`. |
 | `table` | `str | None` | `None` | Only the column masks on this table; needs `namespace`. |
-| `limit` | `int | None` | `None` | Most column masks returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most column masks returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
 
 Returns: `ColumnMaskPage`. The column masks, and the cursor for the next page (`None` on the last).
@@ -81,7 +81,7 @@ Yield every matching column mask, newest first, fetching pages as needed.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `page_size` | `int` | `100` | Column masks per request (1 to 200). |
+| `page_size` | `int` | `100` | Column masks per request (1 to 1,000). |
 | `**filters` | `Unpack[PolicyFilters]` | any number | The filters of `list_page`: `principal_name` or `group_name`, and `environment`, `namespace`, `table`. |
 
 Returns: `Iterator of ColumnMask`. Each column mask, once.

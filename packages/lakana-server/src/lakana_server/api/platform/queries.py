@@ -5,6 +5,7 @@ from __future__ import annotations
 import tempfile
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import IO, Any, Literal
 
@@ -15,7 +16,6 @@ from lakana_core.auth import PrincipalRef
 from lakana_core.batches import result_part_location
 from lakana_core.catalog.preview import PREVIEW_ROW_LIMIT, previewed_table
 from lakana_core.catalog.query_service import (
-    QUERY_LIST_MAX,
     QueryListItem,
     QueryService,
     WriteTarget,
@@ -30,8 +30,10 @@ from lakana_core.storage.base import Storage
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.api.platform.listing import (
     OrderParam,
+    Page,
+    Paging,
     SortParam,
-    set_next_cursor,
+    get_paging,
     split_values,
 )
 from lakana_server.api.platform.schemas import (
@@ -138,41 +140,35 @@ def _status_out(
     )
 
 
-@router.get("", response_model=list[QueryListOut], responses=errors(403, 404, 503))
-def list_queries(
-    env: str,
-    response: Response,
+@dataclass(frozen=True)
+class QueryFilters:
+    """What a list of queries is narrowed to and sorted by.
+
+    The two lists take the same ones: `get_query_filters` declares and documents them once.
+    """
+
+    include_ended: bool
+    status: list[str]
+    submitter: str | None
+    origin: list[str]
+    since: datetime | None
+    sort: str | None
+    order: str | None
+
+
+def get_query_filters(
     include_ended: bool = Query(default=False),
     status: list[str] = Query(default=[], max_length=16),
     submitter: str | None = Query(default=None, max_length=255),
     origin: list[str] = Query(default=[], max_length=16),
     since: datetime | None = None,
-    limit: int = Query(default=100, ge=1, le=QUERY_LIST_MAX),
-    cursor: str | None = Query(default=None, max_length=512),
     sort: SortParam = None,
     order: OrderParam = None,
-    principal: PrincipalRef = Depends(get_principal),
-    queries: QueryService = Depends(get_query_service),
-) -> list[QueryListOut]:
-    """List the queries of an environment.
-
-    Lists running queries first, then queued ones, then, when asked, ended ones. Needs
-    `SUBMIT_QUERY` on the environment, or `MANAGE_ENVIRONMENT`. A holder of
-    `MANAGE_ENVIRONMENT` sees every query of the environment; everyone else sees the queries
-    they submitted. The list never shows SQL text, error messages or results. The cursor of
-    the next page is in the `X-Next-Cursor` response header and is absent on the last page;
-    send the same filters with every page. Answers 404 when the environment does not exist,
-    and 422 for an unknown status or origin, a `since` without a time zone, an unknown `sort`
-    or `order`, or a cursor of another order. Answers 503
-    when a manager's page shows someone else's queries and the audit entry for that could not
-    be written; nothing is listed then.
+) -> QueryFilters:
+    """Read the filters and the sort of a list of queries.
 
     Parameters
     ----------
-    env
-        Environment name.
-    response
-        The response, to set the cursor header on.
     include_ended
         Also list the queries that ended in the last 24 hours (or since `since`).
     status
@@ -189,15 +185,101 @@ def list_queries(
         The ended queries listed are those that ended at or after this ISO 8601 time, with a
         time zone (`2026-10-18T00:00:00Z`), of any age, instead of those of the last 24 hours;
         given, they are listed with or without `include_ended`.
-    limit
-        Most rows returned (1 to 200).
-    cursor
-        The `X-Next-Cursor` of the previous page.
     sort
         `created` (when submitted) or `status`, in one order for every state; without `sort`
         and `order`, the list's own order.
     order
         `asc` or `desc`; by default `desc` for `created`, `asc` for `status`.
+
+    Returns
+    -------
+    QueryFilters
+        What the client asked for, its lists of values flattened.
+    """
+    return QueryFilters(
+        include_ended=include_ended,
+        status=split_values(status),
+        submitter=submitter,
+        origin=split_values(origin),
+        since=since,
+        sort=sort,
+        order=order,
+    )
+
+
+def _query_page(
+    environment: str | None,
+    filters: QueryFilters,
+    paging: Paging,
+    principal: PrincipalRef,
+    queries: QueryService,
+) -> QueryListPageOut:
+    """Answer one page of queries: of one environment, or of every one the caller may read.
+
+    Parameters
+    ----------
+    environment
+        Only this environment, refused when the caller may not read it; `None` for every one.
+    filters
+        The filters and the sort.
+    paging
+        The page size, and where in the list the page starts.
+    principal
+        The authenticated caller.
+    queries
+        The query service.
+
+    Returns
+    -------
+    QueryListPageOut
+        The rows and the cursor of the next page.
+    """
+    items, next_cursor = queries.list_all_queries_page(
+        principal,
+        environment=environment,
+        limit=paging.limit,
+        cursor=paging.cursor,
+        include_ended=filters.include_ended,
+        status=filters.status,
+        submitter=filters.submitter,
+        origin=filters.origin,
+        since=filters.since,
+        sort=filters.sort,
+        order=filters.order,
+    )
+    return QueryListPageOut(
+        items=[_list_out(item) for item in items], next_cursor=paging.next(next_cursor)
+    )
+
+
+@router.get("", response_model=QueryListPageOut, responses=errors(403, 404, 503))
+def list_queries(
+    env: str,
+    filters: QueryFilters = Depends(get_query_filters),
+    paging: Paging = Depends(get_paging),
+    principal: PrincipalRef = Depends(get_principal),
+    queries: QueryService = Depends(get_query_service),
+) -> QueryListPageOut:
+    """List the queries of an environment.
+
+    Lists running queries first, then queued ones, then, when asked, ended ones. Needs
+    `SUBMIT_QUERY` on the environment, or `MANAGE_ENVIRONMENT`. A holder of `MANAGE_ENVIRONMENT`
+    sees every query of the environment; everyone else sees the queries they submitted. The list
+    never shows SQL text, error messages or results. `next_cursor` is the `cursor` of the next page
+    and `null` on the last; send the same filters with every page. Answers 404 when the environment
+    does not exist, and 422 for an unknown status or origin, a `since` without a time zone, an
+    unknown `sort` or `order`, or a cursor of another order. Answers 503 when a manager's page shows
+    someone else's queries and the audit entry for that could not be written; nothing is listed
+    then.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    filters
+        The filters and the sort, the same for one environment and for every one.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     queries
@@ -205,7 +287,7 @@ def list_queries(
 
     Returns
     -------
-    list of QueryListOut
+    QueryListPageOut
         Running first (longest running first), then queued in the order they will be taken,
         then ended ones, newest first.
 
@@ -220,21 +302,7 @@ def list_queries(
         Mapped to 503 with `Retry-After`, if a manager's page shows or targets someone else's
         queries and its `ACTIVITY_VIEWED` audit row could not be written; nothing is listed.
     """
-    items, next_cursor = queries.list_queries_page(
-        principal,
-        env,
-        include_ended=include_ended,
-        status=split_values(status),
-        submitter=submitter,
-        origin=split_values(origin),
-        since=since,
-        limit=limit,
-        cursor=cursor,
-        sort=sort,
-        order=order,
-    )
-    set_next_cursor(response, next_cursor)
-    return [_list_out(item) for item in items]
+    return _query_page(env, filters, paging, principal, queries)
 
 
 def _list_out(item: QueryListItem) -> QueryListOut:
@@ -266,21 +334,11 @@ def _list_out(item: QueryListItem) -> QueryListOut:
     )
 
 
-# Each list route declares and documents its own query parameters, which the OpenAPI document and
-# the REST reference are built from; these repeat those of `list_queries`.
-# jscpd:ignore-start
 @all_router.get("", response_model=QueryListPageOut, responses=errors(403, 404, 503))
 def list_all_queries(
     environment: str | None = Query(default=None, max_length=255),
-    include_ended: bool = Query(default=False),
-    status: list[str] = Query(default=[], max_length=16),
-    submitter: str | None = Query(default=None, max_length=255),
-    origin: list[str] = Query(default=[], max_length=16),
-    since: datetime | None = None,
-    limit: int = Query(default=100, ge=1, le=QUERY_LIST_MAX),
-    cursor: str | None = Query(default=None, max_length=512),
-    sort: SortParam = None,
-    order: OrderParam = None,
+    filters: QueryFilters = Depends(get_query_filters),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     queries: QueryService = Depends(get_query_service),
 ) -> QueryListPageOut:
@@ -300,28 +358,10 @@ def list_all_queries(
     ----------
     environment
         Only this environment.
-    include_ended
-        Also list the queries that ended in the last 24 hours (or since `since`).
-    status
-        Only queries in these statuses (`queued`, `running`, `succeeded`, `failed`,
-        `cancelled`; any letter case); repeat the parameter or separate the values with commas.
-    submitter
-        Only queries submitted by the principal with this name.
-    origin
-        Only queries of these origins (`written`, `preview`, `check`, `write`, `maintenance`,
-        `task`); repeat the parameter or separate the values with commas.
-    since
-        The ended queries listed are those that ended at or after this ISO 8601 time, with a
-        time zone, of any age, instead of those of the last 24 hours; given, they are listed
-        with or without `include_ended`.
-    limit
-        Most rows returned (1 to 200).
-    cursor
-        The `next_cursor` of the previous page.
-    sort
-        What the list is sorted by, with the fields of the list of one environment.
-    order
-        `asc` or `desc`, each field's way by default, as on the list of one environment.
+    filters
+        The filters and the sort, the same for one environment and for every one.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     queries
@@ -342,28 +382,15 @@ def list_all_queries(
         Mapped to 503 with `Retry-After`, if a manager's page shows or targets someone else's
         queries and its `ACTIVITY_VIEWED` audit row could not be written; nothing is listed.
     """
-    # jscpd:ignore-end
-    items, next_cursor = queries.list_all_queries_page(
-        principal,
-        environment=environment,
-        include_ended=include_ended,
-        status=split_values(status),
-        submitter=submitter,
-        origin=split_values(origin),
-        since=since,
-        limit=limit,
-        cursor=cursor,
-        sort=sort,
-        order=order,
-    )
-    return QueryListPageOut(items=[_list_out(item) for item in items], next_cursor=next_cursor)
+    return _query_page(environment, filters, paging, principal, queries)
 
 
-@all_router.get("/environments", response_model=list[QueryEnvironmentOut])
+@all_router.get("/environments", response_model=Page[QueryEnvironmentOut])
 def list_query_environments(
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     queries: QueryService = Depends(get_query_service),
-) -> list[QueryEnvironmentOut]:
+) -> Page[QueryEnvironmentOut]:
     """List the environments where you may submit a query.
 
     Every environment where you hold `SUBMIT_QUERY`, sorted by name, and whether it is
@@ -371,6 +398,8 @@ def list_query_environments(
 
     Parameters
     ----------
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     queries
@@ -378,13 +407,14 @@ def list_query_environments(
 
     Returns
     -------
-    list of QueryEnvironmentOut
+    Page of QueryEnvironmentOut
         The environments.
     """
-    return [
-        QueryEnvironmentOut(name=env.name, protected=env.protected)
-        for env in queries.query_environments(principal)
-    ]
+    page = paging.cut(queries.query_environments(principal), lambda env: (env.name,))
+    return Page(
+        items=[QueryEnvironmentOut(name=env.name, protected=env.protected) for env in page.items],
+        next_cursor=page.next_cursor,
+    )
 
 
 @router.post("", response_model=QuerySubmitOut, status_code=202, responses=errors(403, 404))

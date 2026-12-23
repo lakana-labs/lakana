@@ -39,7 +39,13 @@ from lakana_core.audit.service import AuditService
 from lakana_core.audit.views import View, ViewDetail, record_view, sessions_like
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable, permits_each
 from lakana_core.config import ViewAuditConfig
-from lakana_core.errors import AlreadyExistsError, NotFoundError, PermissionDenied, ValidationError
+from lakana_core.errors import (
+    AlreadyExistsError,
+    CursorInvalidError,
+    NotFoundError,
+    PermissionDenied,
+    ValidationError,
+)
 from lakana_core.grants.admin import acts_as_instance_admin
 from lakana_core.identifiers import hidden_character
 from lakana_core.models import (
@@ -52,6 +58,7 @@ from lakana_core.models import (
 )
 from lakana_core.pagination import (
     BAD_CURSOR,
+    LIST_LIMIT_DEFAULT,
     Page,
     SortedPosition,
     SortField,
@@ -67,12 +74,6 @@ from lakana_core.pagination import (
 
 SAVED_QUERY_NAME_MAX = 200
 """The most characters of a saved query's name, after stripping."""
-
-SAVED_QUERY_LIST_DEFAULT = 50
-"""The page size of a saved-query list when the caller names none."""
-
-SAVED_QUERY_LIST_MAX = 200
-"""The largest page size of a saved-query list."""
 
 TASK_TOKEN_REFUSED = (  # nosec B105 -- a refusal sentence, not a credential
     "Saved queries belong to people and service accounts; a task's token cannot read or change "
@@ -455,16 +456,16 @@ def _position(kind: str, cursor: str) -> SortedPosition:
 
     Raises
     ------
-    ValidationError
+    CursorInvalidError
         If `cursor` is not one this server could have issued, or belongs to the other list.
     """
     key = decode_tuple_cursor(kind, cursor)
     if len(key) != 3:
-        raise ValidationError(BAD_CURSOR)
+        raise CursorInvalidError(BAD_CURSOR)
     try:
         row_id = uuid.UUID(key[2])
     except ValueError:
-        raise ValidationError(BAD_CURSOR) from None
+        raise CursorInvalidError(BAD_CURSOR) from None
     return SortedPosition((key[0], key[1]), row_id)
 
 
@@ -688,7 +689,7 @@ class SavedQueryService:
         p: PrincipalRef,
         *,
         environment: str | None = None,
-        limit: int = SAVED_QUERY_LIST_DEFAULT,
+        limit: int = LIST_LIMIT_DEFAULT,
         cursor: str | None = None,
         sort: str | None = None,
         order: str | None = None,
@@ -712,7 +713,7 @@ class SavedQueryService:
         environment
             The environment's name, or `None` for every environment.
         limit
-            The page size, 1 to `SAVED_QUERY_LIST_MAX`.
+            The page size, 1 to `LIST_LIMIT_MAX`.
         cursor
             The `next_cursor` of the previous page of the same list and sort, or `None` for the
             first.

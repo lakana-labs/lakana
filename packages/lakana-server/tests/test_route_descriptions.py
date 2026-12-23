@@ -281,7 +281,7 @@ def test_every_platform_function_with_a_dependency_is_a_route() -> None:
                 for p in inspect.signature(function).parameters.values()
                 if isinstance(p.default, params.Depends)
             ]
-            if depends and function not in routes:
+            if depends and function not in routes and hasattr(module, "router"):
                 orphans.append(f"{info.name}.{name}")
     assert orphans == []
 

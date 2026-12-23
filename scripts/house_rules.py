@@ -85,6 +85,18 @@ DELETES_WITH_AN_ANSWER = {
 """The deletes that keep 200 and a body, by route. An artifact version's answer says which files it
 freed and which it kept and why, facts no other route has once the version is deleted."""
 
+NOT_LISTS = {
+    "GET /api/v1/environments/{}/orphaned-locations": (
+        "a report over a walk of the storage: each request walks it again, so there is no order "
+        "to page through"
+    ),
+    "POST /api/v1/environments/{}/connection-tests": (
+        "an action that queues work: its limit is how many tests one request may start"
+    ),
+}
+"""The routes whose answer looks like a list and is none, each with its reason. They are outside the
+list rules; a ``limit`` they take still declares a maximum."""
+
 CLOSED_QUERY_PARAMETERS = {"sort", "order"}
 
 VERBS = {"list", "show", "create", "update", "delete"}
@@ -282,7 +294,7 @@ def _list_shape(
     holds an array under the collection's own name (``{"orphans": [...]}`` on ``/orphans``) or
     holds exactly one array beside a sign of paging (a ``limit`` or ``cursor`` parameter, a
     ``next_cursor`` or ``has_more`` field). One object with arrays among its fields (a table
-    with its columns, a status with its causes) is not a list.
+    with its columns, a status with its causes) is not a list, nor is a route in `NOT_LISTS`.
 
     Parameters
     ----------
@@ -301,7 +313,7 @@ def _list_shape(
         Whether it is a list, and whether it answers ``{items, next_cursor}``.
     """
     answer = _answer(document, operation)
-    if answer is None:
+    if answer is None or route in NOT_LISTS:
         return False, False
     if answer.get("type") == "array":
         return True, False

@@ -19,7 +19,7 @@ from lakana_core.pagination import encode_sorted_cursor
 from lakana_server.app import create_app
 from lakana_server.settings import ServerAuditConfig, Settings
 from tests.conftest import AUTH_HEADER
-from tests.server_test_helpers import create_environment, create_namespace
+from tests.server_test_helpers import create_environment, create_namespace, sealed_like
 
 
 def test_list_audit_events_requires_read_audit_log(client: TestClient, storage_root: str) -> None:
@@ -165,9 +165,9 @@ def test_list_audit_events_limit_is_honored(client: TestClient) -> None:
 
 
 def test_list_audit_events_rejects_out_of_range_limit(client: TestClient) -> None:
-    """A limit outside [1, 500] is a clean 422, not silently clamped or ignored."""
+    """A limit outside 1 to 1,000 is a clean 422, not silently clamped or ignored."""
     too_low = client.get("/api/v1/audit-events?limit=0", headers=AUTH_HEADER)
-    too_high = client.get("/api/v1/audit-events?limit=1000", headers=AUTH_HEADER)
+    too_high = client.get("/api/v1/audit-events?limit=1001", headers=AUTH_HEADER)
 
     assert too_low.status_code == 422
     assert too_high.status_code == 422
@@ -273,7 +273,7 @@ def test_list_audit_events_pages_oldest_first_and_keeps_the_order_in_the_cursor(
         params={**params, "cursor": first["next_cursor"]},
     )
     assert refused.status_code == 422
-    assert "came from the list sorted by `occurred:asc`" in refused.json()["detail"]
+    assert refused.json()["code"] == "cursor_mismatch"
 
 
 def test_list_audit_events_has_no_next_cursor_when_the_page_is_exactly_full(
@@ -368,7 +368,7 @@ def test_an_administrator_sees_other_peoples_sql_only_with_the_right(client: Tes
     _bobs_query(client)
     assert _sql_seen(client) == fingerprint(_SQL)
     explained = client.get("/api/v1/principals/admin/permissions", headers=AUTH_HEADER).json()
-    [right] = [p for p in explained["permissions"] if p["action"] == "READ_QUERY_TEXT"]
+    [right] = [p for p in explained["items"] if p["action"] == "READ_QUERY_TEXT"]
     assert right["allowed"] is False
     granted = client.post(
         "/api/v1/grants",
@@ -612,16 +612,22 @@ def test_list_audit_events_sorted_by_another_field_pages_by_its_own_cursor(
             params={**params, **other, "cursor": first["next_cursor"]},
         )
         assert refused.status_code == 422
-        assert "came from the list sorted by `who:asc`" in refused.json()["detail"]
+        assert refused.json()["code"] == "cursor_mismatch"
 
 
 def test_a_sorted_audit_cursor_of_no_sorted_field_is_refused(client: TestClient) -> None:
     forged = encode_sorted_cursor("audit-events", "occurred:desc", [], uuid.uuid4())
-    refused = client.get("/api/v1/audit-events", headers=AUTH_HEADER, params={"cursor": forged})
+    issued = client.get("/api/v1/audit-events", headers=AUTH_HEADER, params={"limit": 1}).json()
+    cursor = sealed_like(issued["next_cursor"], forged)
+    refused = client.get("/api/v1/audit-events", headers=AUTH_HEADER, params={"cursor": cursor})
     assert refused.status_code == 422
     assert refused.json()["detail"].startswith("The cursor is not valid.")
     no_sort = base64.urlsafe_b64encode(b'{"k": "audit-events", "s": 1}').decode().rstrip("=")
-    refused = client.get("/api/v1/audit-events", headers=AUTH_HEADER, params={"cursor": no_sort})
+    refused = client.get(
+        "/api/v1/audit-events",
+        headers=AUTH_HEADER,
+        params={"cursor": sealed_like(issued["next_cursor"], no_sort)},
+    )
     assert refused.status_code == 422
     odd = encode_sorted_cursor("audit-events", "who:asc", ["bob", "x"], uuid.uuid4())
     refused = client.get(

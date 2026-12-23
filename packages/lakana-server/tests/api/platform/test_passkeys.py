@@ -296,7 +296,7 @@ def test_list_and_remove_as_admin_ends_the_persons_sessions(
     _, stored = _register(client, "alice", alice)
     r = client.get("/api/v1/principals/alice/passkeys", headers=AUTH_HEADER)
     assert r.status_code == 200
-    [listed] = r.json()
+    [listed] = r.json()["items"]
     assert listed["id"] == stored["id"] and listed["name"] == "laptop"
     assert listed["usable_here"] is True and listed["disabled_reason"] is None
     assert set(listed) == {
@@ -330,7 +330,7 @@ def test_usable_here_is_false_after_the_public_url_changes(
     with TestClient(create_app(moved)) as other:
         r = other.get("/api/v1/principals/alice/passkeys", headers=AUTH_HEADER)
     assert r.status_code == 200, r.text
-    assert [p["usable_here"] for p in r.json()] == [False]
+    assert [p["usable_here"] for p in r.json()["items"]] == [False]
 
 
 @pytest.mark.parametrize(("method", "path"), PASSKEY_ROUTES)

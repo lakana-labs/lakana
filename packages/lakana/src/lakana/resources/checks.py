@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, query_params
+from lakana._http import HttpTransport, query_params, whole_list
 from lakana._models import CheckResult, CheckResultPage
 from lakana._routes import ROUTES
 from lakana.resources.queries import QueryRun
@@ -84,10 +84,12 @@ class Checks:
         lakana.errors.PermissionDenied
             If the caller may not read the run.
         """
-        response = self._transport.request(
-            ROUTES["checks.for_run"], path_params={"env": environment, "run_id": run_id}
+        found = whole_list(
+            self._transport,
+            ROUTES["checks.for_run"],
+            path_params={"env": environment, "run_id": run_id},
         )
-        return [check_result_from_json(item) for item in response.json()]
+        return [check_result_from_json(item) for item in found.items]
 
     def rows(self, run_id: str, check: str, *, environment: str) -> QueryRun:
         """Queue the query that shows the rows a check found in a run.
@@ -154,7 +156,7 @@ class Checks:
         table
             Only this table's results (dotted name).
         limit
-            Results per page, between 1 and 200 inclusive.
+            Results per page, between 1 and 1,000 inclusive.
         cursor
             A previous page's `next_cursor`, to fetch the page after it.
 
@@ -194,7 +196,7 @@ class Checks:
         table
             Only this table's results (dotted name).
         page_size
-            Results per request, between 1 and 200 inclusive.
+            Results per request, between 1 and 1,000 inclusive.
 
         Yields
         ------

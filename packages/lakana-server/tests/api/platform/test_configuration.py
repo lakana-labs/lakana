@@ -22,7 +22,7 @@ _MASTER = base64.b64encode(b"master-sentinel-0123456789abcdef").decode()
 
 
 def _entries(response: httpx.Response) -> dict[str, dict[str, Any]]:
-    return {item["name"]: item for item in response.json()}
+    return {item["name"]: item for item in response.json()["items"]}
 
 
 def test_no_secret_value_reaches_the_answer(
@@ -99,7 +99,7 @@ def test_configuration_from_a_browser_session(browser_client: TestClient) -> Non
     name, value, csrf = signed_in(browser_client, "admin", touched_at=datetime.now(UTC))
     response = browser_client.get(_URL, headers=session_headers(name, value, csrf))
     assert response.status_code == 200, response.text
-    assert response.json()[0]["name"] == "LAKANA_DATABASE__URL"
+    assert response.json()["items"][0]["name"] == "LAKANA_DATABASE__URL"
     browser_client.post(
         "/api/v1/principals", headers=AUTH_HEADER, json={"name": "bob", "type": "USER"}
     )

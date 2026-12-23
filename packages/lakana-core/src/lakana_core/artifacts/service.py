@@ -103,7 +103,7 @@ from dataclasses import dataclass, fields, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import Select, case, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
@@ -194,7 +194,17 @@ from lakana_core.models import (
     TaskRun,
 )
 from lakana_core.models.base import utcnow
-from lakana_core.pagination import LIST_LIMIT_DEFAULT, Page, page_in_order
+from lakana_core.pagination import (
+    INTEGER_KEY,
+    LIST_LIMIT_DEFAULT,
+    ListSort,
+    Page,
+    SortField,
+    SortKey,
+    check_list_limit,
+    page_in_order,
+    sorted_page,
+)
 from lakana_core.projects.definition import DefiningFile, deployed_entries, owned_by_git
 from lakana_core.projects.manifest import entry_keep_versions
 from lakana_core.runs.lockdown import (
@@ -261,6 +271,8 @@ VERSION_DELETED_MESSAGE = (
     "`lakana artifact versions list {name} --env {environment}` shows which."
 )
 NO_VERSION_YET = "{name} has no version yet; run the asset that produces it."
+_VERSIONS_SORT = ListSort("version", descending=True)
+"""The one order of an artifact's versions."""
 _KIND_WORDS = {"TABLE": "a table", "VIEW": "a view", "EXTERNAL": "an external table"}
 MAX_OPEN_UPLOADS = 16
 """Open uploads one artifact may have at once."""
@@ -1336,8 +1348,16 @@ class ArtifactService:
         self._authz.authorize(p, Action.READ_TABLE, self._securable(ref))
         return self._artifact(ref)
 
-    def list_versions(self, p: PrincipalRef, ref: TableRef) -> list[VersionView]:
-        """List an artifact's versions, newest first, deleted ones included.
+    def list_versions(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        *,
+        only: Select[int] | None = None,
+        limit: int = LIST_LIMIT_DEFAULT,
+        cursor: str | None = None,
+    ) -> Page[VersionView]:
+        """List one page of an artifact's versions, newest first, deleted ones included.
 
         Parameters
         ----------
@@ -1345,13 +1365,19 @@ class ArtifactService:
             The acting principal.
         ref
             The artifact.
+        only
+            Only the versions of these numbers (a model's trained versions); `None` for all.
+        limit
+            Most versions returned (1 to `LIST_LIMIT_MAX`).
+        cursor
+            The `next_cursor` of the previous page.
 
         Returns
         -------
-        list of VersionView
+        Page of VersionView
             The versions, without their files. A fixed number of statements however many
             there are, and no manifest is loaded: deleted versions keep their row for ever,
-            so the listing grows with every version ever stored.
+            so the list grows with every version ever stored.
 
         Raises
         ------
@@ -1364,13 +1390,25 @@ class ArtifactService:
         """
         self._authz.authorize(p, Action.READ_TABLE, self._securable(ref))
         row = self._artifact(ref)
-        mine = ArtifactVersion.artifact_id == row.id
-        rows = self._session.scalars(
+        check_list_limit(limit)
+        found = (
             select(ArtifactVersion)
             .options(defer(ArtifactVersion.manifest_json))
-            .where(mine)
-            .order_by(ArtifactVersion.version.desc())
-        ).all()
+            .where(ArtifactVersion.artifact_id == row.id)
+        )
+        if only is not None:
+            found = found.where(ArtifactVersion.version.in_(only))
+        page = sorted_page(
+            self._session,
+            found,
+            kind="artifact-versions",
+            sort=_VERSIONS_SORT,
+            field=SortField((SortKey(ArtifactVersion.version, INTEGER_KEY),), descending=True),
+            row_id=ArtifactVersion.id,
+            limit=limit,
+            cursor=cursor,
+        )
+        mine = ArtifactVersion.id.in_([version.id for version in page.items])
         names = {
             principal_id: name
             for principal_id, name in self._session.execute(
@@ -1389,15 +1427,16 @@ class ArtifactService:
             )
         }
         (may_delete,) = drop_actions_each(self._authz, p, [ref], VERSION_ACTIONS[0])
-        return [
+        versions = [
             replace(
                 self._version_view(
                     ref, version, with_files=False, principal_names=names, run_ids=run_ids
                 ),
                 actions=may_delete if version.deleted_at is None else (),
             )
-            for version in rows
+            for version in page.items
         ]
+        return Page(versions, page.next_cursor)
 
     def get_version(
         self, p: PrincipalRef, ref: TableRef, version: int | None = None

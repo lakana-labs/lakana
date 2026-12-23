@@ -57,27 +57,34 @@ Answer fields: `PrincipalOut`
 
 List principals
 
-Lists the principals, newest first, or in the order `sort` and `order` ask for. Needs `MANAGE_PRINCIPAL` on the instance. The cursor of the next page is in the `X-Next-Cursor` response header and is absent on the last page; send the same `q` and sort with every page. Answers 422 for an unknown `sort` or `order`, or a cursor this list did not issue in this order.
+Lists the principals, newest first, or in the order `sort` and `order` ask for. Needs `MANAGE_PRINCIPAL` on the instance. `next_cursor` is the `cursor` of the next page and `null` on the last; send the same `q` and sort with every page. Answers 422 for an unknown `sort` or `order`, or a cursor this list did not issue in this order.
 
 Parameters:
 
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `q` | query | no | text or null | Only principals whose name contains this text, in any letter case. |
-| `limit` | query | no | whole number | Most principals returned (1 to 200). |
-| `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same `q`. |
 | `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `name` (in any letter case) or `status`, the active first, each by name. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `asc` for the others. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The principals of this page. | list of `PrincipalOut` |
+| `200` | The principals of this page. | `Page_PrincipalOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_PrincipalOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `PrincipalOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `GET /api/v1/principals/{name}`
 
@@ -157,6 +164,8 @@ Parameters:
 | `environment` | query | no | text or null | The object's environment. |
 | `namespace` | query | no | text or null | The object's dot-joined namespace. |
 | `table` | query | no | text or null | The object's table. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -176,7 +185,8 @@ Answer fields: `PermissionsOut`
 | `principal` | text | yes | The principal's name. |
 | `active` | true or false | yes | Whether it may sign in. |
 | `scope` | `ScopeOut` | yes | The object asked about. |
-| `permissions` | list of `PermissionOut` | yes | One per action the routes ask for on an object of this kind. |
+| `items` | list of `PermissionOut` | yes | One per action the routes ask for on an object of this kind. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 | `note` | text or null | yes | Set for a deactivated principal: its tokens no longer work, whatever its grants allow. |
 
 ## `GET /api/v1/principals/{name}/grants`
@@ -190,17 +200,26 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The principal asked about. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The grants, not paged: one person's are few. | list of `HeldGrantOut` |
+| `200` | One page of the grants, the newest first. | `Page_HeldGrantOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_HeldGrantOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `HeldGrantOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `DELETE /api/v1/principals/{name}/oidc-link`
 
@@ -237,17 +256,26 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The person's principal name. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The open sessions, oldest first. | list of `BrowserSessionOut` |
+| `200` | The open sessions, oldest first. | `Page_BrowserSessionOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_BrowserSessionOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `BrowserSessionOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `DELETE /api/v1/principals/{name}/sessions`
 
@@ -283,18 +311,27 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The person's principal name. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The passkeys, oldest first. | list of `PasskeyOut` |
+| `200` | The passkeys, oldest first. | `Page_PasskeyOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_PasskeyOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `PasskeyOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `POST /api/v1/principals/{name}/passkeys`
 

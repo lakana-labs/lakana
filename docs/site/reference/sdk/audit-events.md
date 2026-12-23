@@ -50,7 +50,7 @@ Yield every matching audit event, newest first, fetching pages as needed.
 | `principal_id` | `str | None` | `None` | Only yield events attributed to this principal, if given. |
 | `since` | `datetime | None` | `None` | Only yield events at or after this time, if given. |
 | `until` | `datetime | None` | `None` | Only yield events at or before this time, if given. |
-| `page_size` | `int` | `100` | Events per request, between 1 and 500 inclusive. |
+| `page_size` | `int` | `100` | Events per request, between 1 and 1,000 inclusive. |
 | `kind` | `str | None` | `None` | Only yield events of this kind, if given: ``connection`` is every ``CONNECTION_*`` type. |
 | `sort` | `str | None` | `None` | The field, as `list` takes it. |
 | `order` | `str | None` | `None` | The direction, as `list` takes it. Every order lists the same events. |

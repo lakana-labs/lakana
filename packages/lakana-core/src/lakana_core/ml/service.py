@@ -130,7 +130,6 @@ from lakana_core.models import (
 from lakana_core.models.query_run import QueryOrigin, QueryRunStatus
 from lakana_core.pagination import (
     LIST_LIMIT_DEFAULT,
-    PAGE_LIMIT_MAX,
     Page,
     check_list_limit,
     page_in_order,
@@ -1440,7 +1439,7 @@ class MlModelService:
             Only models whose dotted name (``gold.churn_model``) contains this text, in any
             letter case; blank means every model.
         limit
-            Most models returned (1 to `PAGE_LIMIT_MAX`).
+            Most models returned (1 to `LIST_LIMIT_MAX`).
         cursor
             The `next_cursor` of the previous page. It holds the last name of that page, so
             send the same `namespace` and `q` with every page.
@@ -1503,7 +1502,6 @@ class MlModelService:
             key_of=lambda item: (*item[0].namespace.parts, "", item[0].name),
             limit=limit,
             cursor=cursor,
-            limit_max=PAGE_LIMIT_MAX,
         )
         return Page(self._infos(page.items, entries), page.next_cursor)
 
@@ -1630,7 +1628,7 @@ class MlModelService:
         ref
             The model.
         limit
-            Most versions returned (1 to `PAGE_LIMIT_MAX`).
+            Most versions returned (1 to `LIST_LIMIT_MAX`).
         cursor
             The `next_cursor` of the previous page.
 
@@ -1652,21 +1650,22 @@ class MlModelService:
             not one this list issued.
         """
         row = self._model_row(p, ref)
+        page = self._artifacts.list_versions(
+            p,
+            ref,
+            only=select(MlModelVersion.version).where(MlModelVersion.artifact_id == row.id),
+            limit=limit,
+            cursor=cursor,
+        )
         records = {
             record.version: record
             for record in self._session.scalars(
-                select(MlModelVersion).where(MlModelVersion.artifact_id == row.id)
+                select(MlModelVersion).where(
+                    MlModelVersion.artifact_id == row.id,
+                    MlModelVersion.version.in_([v.version for v in page.items]),
+                )
             )
         }
-        page = page_in_order(
-            [v for v in self._artifacts.list_versions(p, ref) if v.version in records],
-            kind="model-versions",
-            key_of=lambda version: (f"{version.version:020d}",),
-            limit=limit,
-            cursor=cursor,
-            descending=True,
-            limit_max=PAGE_LIMIT_MAX,
-        )
         shown_to = self._shown(p, ref.environment, [records[v.version] for v in page.items])
         named = self._named_versions(row.id)
         drift = drift_summaries(self._session, [records[v.version].id for v in page.items])
@@ -1856,7 +1855,7 @@ class MlModelService:
         which
             The results kept: since when, and the filters.
         limit
-            Most results returned (1 to `PAGE_LIMIT_MAX`).
+            Most results returned (1 to `LIST_LIMIT_MAX`).
         cursor
             The `next_cursor` of the previous page.
         withhold_run
@@ -1876,8 +1875,7 @@ class MlModelService:
             As `list_versions` does; so does `NotFoundError`.
         """
         row = self._model_row(p, ref)
-        if not 1 <= limit <= PAGE_LIMIT_MAX:
-            raise ValidationError(f"limit must be between 1 and {PAGE_LIMIT_MAX}; got {limit}.")
+        check_list_limit(limit)
         rows, next_cursor = list_model_drift(
             self._session, row.id, which, limit=limit, cursor=cursor
         )
@@ -1996,7 +1994,7 @@ class MlModelService:
         ref
             The model.
         limit
-            Most pointers returned (1 to `PAGE_LIMIT_MAX`).
+            Most pointers returned (1 to `LIST_LIMIT_MAX`).
         cursor
             The `next_cursor` of the previous page.
 
@@ -2023,7 +2021,6 @@ class MlModelService:
             key_of=lambda found: (found.pointer,),
             limit=limit,
             cursor=cursor,
-            limit_max=PAGE_LIMIT_MAX,
         )
         names = self._principal_names(found.deployed_by for found in page.items)
         return Page([pointer_view(found, names) for found in page.items], page.next_cursor)
@@ -2086,7 +2083,7 @@ class MlModelService:
         pointer
             The pointer's name.
         limit
-            Most moves returned (1 to `PAGE_LIMIT_MAX`).
+            Most moves returned (1 to `LIST_LIMIT_MAX`).
         cursor
             The `next_cursor` of the previous page.
 
@@ -2127,7 +2124,6 @@ class MlModelService:
             limit=limit,
             cursor=cursor,
             descending=True,
-            limit_max=PAGE_LIMIT_MAX,
         )
         return Page([move for _, move in page.items], page.next_cursor)
 
@@ -2179,7 +2175,7 @@ class MlModelService:
         status
             Only running or only ended tests; every test when `None`.
         limit
-            Most tests returned (1 to `PAGE_LIMIT_MAX`).
+            Most tests returned (1 to `LIST_LIMIT_MAX`).
         cursor
             The `next_cursor` of the previous page.
 
@@ -2207,7 +2203,6 @@ class MlModelService:
             status=status,
             limit=limit,
             cursor=cursor,
-            limit_max=PAGE_LIMIT_MAX,
         )
 
     # jscpd:ignore-end
@@ -2264,7 +2259,7 @@ class MlModelService:
         test
             The test's name.
         limit
-            Most changes returned (1 to `PAGE_LIMIT_MAX`).
+            Most changes returned (1 to `LIST_LIMIT_MAX`).
         cursor
             The `next_cursor` of the previous page.
 
@@ -2285,9 +2280,7 @@ class MlModelService:
             not one this list issued.
         """
         row = self._model_row(p, ref)
-        return ab_read.ab_test_history(
-            self._session, ref, row.id, test, limit=limit, cursor=cursor, limit_max=PAGE_LIMIT_MAX
-        )
+        return ab_read.ab_test_history(self._session, ref, row.id, test, limit=limit, cursor=cursor)
 
     # jscpd:ignore-start -- documented in the words of ab_test_history; the code differs
     def ab_test_runs(
@@ -2310,7 +2303,7 @@ class MlModelService:
         test
             The test's name.
         limit
-            Most items returned (1 to `PAGE_LIMIT_MAX`).
+            Most items returned (1 to `LIST_LIMIT_MAX`).
         cursor
             The `next_cursor` of the previous page.
 
@@ -2340,7 +2333,6 @@ class MlModelService:
             self._can_read(p, ref.environment),
             limit=limit,
             cursor=cursor,
-            limit_max=PAGE_LIMIT_MAX,
         )
 
     # jscpd:ignore-end
@@ -2368,7 +2360,7 @@ class MlModelService:
         graph
             The metadata graph on the same session.
         limit
-            Most tables returned (1 to `PAGE_LIMIT_MAX`).
+            Most tables returned (1 to `LIST_LIMIT_MAX`).
         cursor
             The `next_cursor` of the previous page.
 
@@ -2391,7 +2383,7 @@ class MlModelService:
             If the walk ran past the graph's time budget.
         """
         self._model_row(p, ref)
-        check_list_limit(limit, PAGE_LIMIT_MAX)
+        check_list_limit(limit)
         found, truncated = find_comparisons(graph, self._session, p, ref.environment, ref)
         page = page_in_order(
             found,
@@ -2399,7 +2391,6 @@ class MlModelService:
             key_of=lambda table: (table.table,),
             limit=limit,
             cursor=cursor,
-            limit_max=PAGE_LIMIT_MAX,
         )
         return ComparisonPage(page.items, page.next_cursor, truncated)
 

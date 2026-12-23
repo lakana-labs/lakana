@@ -129,7 +129,9 @@ def test_unknown_values_print_as_sent(tmp_path: Path, name: str) -> None:
     """A value this release does not know is printed whole, in table and in JSON mode."""
     argv, path, body, value = _LISTINGS[name]
     api = FakeApi()
-    api.on("GET", path, json=body)
+    api.on(
+        "GET", path, json={"items": body, "next_cursor": None} if isinstance(body, list) else body
+    )
     wide = {"COLUMNS": "200"}
 
     table = invoke(make_state(tmp_path, api), *argv, env=wide)
@@ -226,7 +228,7 @@ def test_a_search_kind_this_release_does_not_list_is_sent_to_the_server(tmp_path
     api.on(
         "GET",
         "/api/v1/environments/dev/search",
-        json={"results": [], "limit": 20, "offset": 0, "has_more": False},
+        json={"items": [], "next_cursor": None},
     )
 
     result = invoke(

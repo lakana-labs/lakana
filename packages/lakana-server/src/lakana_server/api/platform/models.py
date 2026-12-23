@@ -42,7 +42,7 @@ from lakana_server.api.platform.artifacts import (
     version_out,
 )
 from lakana_server.api.platform.catalog import _no_nul
-from lakana_server.api.platform.listing import TableCursorParam
+from lakana_server.api.platform.listing import Paging, get_paging
 from lakana_server.api.platform.schemas import (
     AbTestArmSizeOut,
     AbTestHistoryEntryOut,
@@ -440,8 +440,7 @@ def list_models(
     env: str,
     namespace: str | None = Query(default=None, max_length=1024),
     q: str | None = Query(default=None, max_length=255),
-    limit: int = Query(default=100, ge=1, le=1000),
-    cursor: TableCursorParam = None,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: MlModelService = Depends(get_model_service),
 ) -> ModelPage:
@@ -460,10 +459,8 @@ def list_models(
         Only this dot-joined namespace path.
     q
         Only models whose dotted name contains this text, in any letter case.
-    limit
-        Most models returned (1 to 1,000).
-    cursor
-        The `next_cursor` of the previous page; send the same `namespace` and `q`.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -486,11 +483,13 @@ def list_models(
     """
     _no_nul("q", q)
     parsed = None if namespace is None else NamespacePath.from_parts(namespace.split("."))
-    page = service.list_models(principal, env, parsed, q=q, limit=limit, cursor=cursor)
+    page = service.list_models(
+        principal, env, parsed, q=q, limit=paging.limit, cursor=paging.cursor
+    )
     withhold = is_task_caller(principal)
     return ModelPage(
         items=[model_out(info, withhold_run=withhold) for info in page.items],
-        next_cursor=page.next_cursor,
+        next_cursor=paging.next(page.next_cursor),
     )
 
 
@@ -547,8 +546,7 @@ def list_model_versions(
     env: str,
     path: str,
     name: str,
-    limit: int = Query(default=100, ge=1, le=1000),
-    cursor: TableCursorParam = None,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: MlModelService = Depends(get_model_service),
 ) -> ModelVersionPage:
@@ -568,10 +566,8 @@ def list_model_versions(
         Dot-joined namespace path.
     name
         Model name.
-    limit
-        Most versions returned (1 to 1,000).
-    cursor
-        The `next_cursor` of the previous page.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -593,11 +589,11 @@ def list_model_versions(
     """
     withhold = is_task_caller(principal)
     page = service.list_versions(
-        principal, artifact_ref(env, path, name), limit=limit, cursor=cursor
+        principal, artifact_ref(env, path, name), limit=paging.limit, cursor=paging.cursor
     )
     return ModelVersionPage(
         items=[model_version_out(view, withhold_producer=withhold) for view in page.items],
-        next_cursor=page.next_cursor,
+        next_cursor=paging.next(page.next_cursor),
     )
 
 
@@ -659,8 +655,7 @@ def list_model_pointers(
     env: str,
     path: str,
     name: str,
-    limit: int = Query(default=100, ge=1, le=1000),
-    cursor: TableCursorParam = None,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: MlModelService = Depends(get_model_service),
 ) -> ModelPointerPage:
@@ -681,10 +676,8 @@ def list_model_pointers(
         The model's namespace, dot-joined.
     name
         The model's name.
-    limit
-        Most pointers returned (1 to 1,000).
-    cursor
-        The `next_cursor` of the previous page.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -706,11 +699,11 @@ def list_model_pointers(
     """
     withhold = is_task_caller(principal)
     page = service.list_pointers(
-        principal, artifact_ref(env, path, name), limit=limit, cursor=cursor
+        principal, artifact_ref(env, path, name), limit=paging.limit, cursor=paging.cursor
     )
     return ModelPointerPage(
         items=[pointer_out(view, withhold=withhold) for view in page.items],
-        next_cursor=page.next_cursor,
+        next_cursor=paging.next(page.next_cursor),
     )
 
 
@@ -780,8 +773,7 @@ def list_model_pointer_history(
     path: str,
     name: str,
     pointer: str,
-    limit: int = Query(default=100, ge=1, le=1000),
-    cursor: TableCursorParam = None,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: MlModelService = Depends(get_model_service),
 ) -> ModelPointerMovePage:
@@ -805,10 +797,8 @@ def list_model_pointer_history(
         The model's name.
     pointer
         The pointer's name, such as `champion`.
-    limit
-        Most moves returned (1 to 1,000).
-    cursor
-        Where the previous page ended: its `next_cursor`.
+    paging
+        The page size, and where in the list the page starts.
     principal
         Who asks.
     service
@@ -830,11 +820,11 @@ def list_model_pointer_history(
     """
     withhold = is_task_caller(principal)
     page = service.pointer_history(
-        principal, artifact_ref(env, path, name), pointer, limit=limit, cursor=cursor
+        principal, artifact_ref(env, path, name), pointer, limit=paging.limit, cursor=paging.cursor
     )
     return ModelPointerMovePage(
         items=[pointer_move_out(move, withhold=withhold) for move in page.items],
-        next_cursor=page.next_cursor,
+        next_cursor=paging.next(page.next_cursor),
     )
 
 
@@ -909,8 +899,7 @@ def list_model_ab_tests(
     path: str,
     name: str,
     status: AbTestStatus | None = Query(default=None, description="Only tests in this state."),
-    limit: int = Query(default=100, ge=1, le=1000),
-    cursor: TableCursorParam = None,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: MlModelService = Depends(get_model_service),
 ) -> AbTestPage:
@@ -937,10 +926,8 @@ def list_model_ab_tests(
         The model's name.
     status
         Only `running` or only `ended` tests.
-    limit
-        Most tests returned (1 to 1,000).
-    cursor
-        The `next_cursor` of the previous page; send the same `status`.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -962,11 +949,15 @@ def list_model_ab_tests(
     """
     withhold = is_task_caller(principal)
     page = service.list_ab_tests(
-        principal, artifact_ref(env, path, name), status=status, limit=limit, cursor=cursor
+        principal,
+        artifact_ref(env, path, name),
+        status=status,
+        limit=paging.limit,
+        cursor=paging.cursor,
     )
     return AbTestPage(
         items=[ab_test_out(view, withhold=withhold) for view in page.items],
-        next_cursor=page.next_cursor,
+        next_cursor=paging.next(page.next_cursor),
     )
 
 
@@ -1030,8 +1021,7 @@ def list_model_ab_test_history(
     path: str,
     name: str,
     test: str,
-    limit: int = Query(default=100, ge=1, le=1000),
-    cursor: TableCursorParam = None,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: MlModelService = Depends(get_model_service),
 ) -> AbTestHistoryPage:
@@ -1054,10 +1044,8 @@ def list_model_ab_test_history(
         The model's name.
     test
         The test's name.
-    limit
-        Most changes returned (1 to 1,000).
-    cursor
-        The `next_cursor` of the previous page.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -1079,11 +1067,11 @@ def list_model_ab_test_history(
     """
     withhold = is_task_caller(principal)
     page = service.ab_test_history(
-        principal, artifact_ref(env, path, name), test, limit=limit, cursor=cursor
+        principal, artifact_ref(env, path, name), test, limit=paging.limit, cursor=paging.cursor
     )
     return AbTestHistoryPage(
         items=[ab_test_change_out(entry, withhold=withhold) for entry in page.items],
-        next_cursor=page.next_cursor,
+        next_cursor=paging.next(page.next_cursor),
     )
 
 
@@ -1098,8 +1086,7 @@ def list_model_ab_test_runs(
     path: str,
     name: str,
     test: str,
-    limit: int = Query(default=100, ge=1, le=1000),
-    cursor: TableCursorParam = None,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: MlModelService = Depends(get_model_service),
 ) -> AbTestRunPage:
@@ -1124,10 +1111,8 @@ def list_model_ab_test_runs(
         The model's name.
     test
         The test's name.
-    limit
-        Most items returned (1 to 1,000).
-    cursor
-        The `next_cursor` of the previous page.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -1149,7 +1134,7 @@ def list_model_ab_test_runs(
     """
     withhold = is_task_caller(principal)
     page = service.ab_test_runs(
-        principal, artifact_ref(env, path, name), test, limit=limit, cursor=cursor
+        principal, artifact_ref(env, path, name), test, limit=paging.limit, cursor=paging.cursor
     )
     return AbTestRunPage(
         items=[
@@ -1163,7 +1148,7 @@ def list_model_ab_test_runs(
             )
             for item in page.items
         ],
-        next_cursor=page.next_cursor,
+        next_cursor=paging.next(page.next_cursor),
         hidden_tables=page.hidden_tables,
     )
 
@@ -1193,8 +1178,7 @@ def list_model_drift(
     state: Literal["ok", "fired", "no_history", "no_metrics"] | None = Query(default=None),
     run_id: uuid.UUID | None = Query(default=None),
     days: int | None = Query(default=None),
-    limit: int = Query(default=100, ge=1, le=1000),
-    cursor: str | None = Query(default=None, max_length=256),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: MlModelService = Depends(get_model_service),
 ) -> ModelDriftPage:
@@ -1237,10 +1221,8 @@ def list_model_drift(
     days
         How far back, from 1 to `LAKANA_HEALTH__RETENTION_DAYS` (90 by default); 30 (or that
         period, if shorter) when absent.
-    limit
-        Most results returned (1 to 1,000).
-    cursor
-        The `next_cursor` of the previous page; send the same filters.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -1286,12 +1268,12 @@ def list_model_drift(
         principal,
         artifact_ref(env, path, name),
         which,
-        limit=limit,
-        cursor=cursor,
+        limit=paging.limit,
+        cursor=paging.cursor,
         withhold_run=withhold,
     )
     return ModelDriftPage(
-        items=[drift_out(view) for view in page.items], next_cursor=page.next_cursor
+        items=[drift_out(view) for view in page.items], next_cursor=paging.next(page.next_cursor)
     )
 
 
@@ -1357,8 +1339,7 @@ def list_model_comparisons(
     env: str,
     path: str,
     name: str,
-    limit: int = Query(default=100, ge=1, le=1000),
-    cursor: TableCursorParam = None,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: MlModelService = Depends(get_model_service),
     graph: GraphService = Depends(get_graph_service),
@@ -1385,10 +1366,8 @@ def list_model_comparisons(
         Dot-joined namespace path.
     name
         Model name.
-    limit
-        Most tables returned (1 to 1,000).
-    cursor
-        The `next_cursor` of the previous page.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -1413,7 +1392,7 @@ def list_model_comparisons(
         Mapped to 503 when the walk ran past the graph's time budget; try again later.
     """
     page = service.list_comparisons(
-        principal, artifact_ref(env, path, name), graph, limit=limit, cursor=cursor
+        principal, artifact_ref(env, path, name), graph, limit=paging.limit, cursor=paging.cursor
     )
     return ModelComparisonPage(
         items=[
@@ -1422,6 +1401,6 @@ def list_model_comparisons(
             )
             for item in page.items
         ],
-        next_cursor=page.next_cursor,
+        next_cursor=paging.next(page.next_cursor),
         truncated=page.truncated,
     )

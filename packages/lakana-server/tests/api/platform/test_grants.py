@@ -36,7 +36,7 @@ def test_grant_a_role_and_list_it_for_the_principal(client: TestClient) -> None:
 
     listed = client.get("/api/v1/grants", headers=AUTH_HEADER, params={"principal_name": "alice"})
     assert listed.status_code == 200
-    assert [g["id"] for g in listed.json()] == [body["id"]]
+    assert [g["id"] for g in listed.json()["items"]] == [body["id"]]
 
 
 def test_grant_requires_exactly_one_of_role_or_action(client: TestClient) -> None:
@@ -110,11 +110,11 @@ def test_list_for_securable_infers_kind_from_the_given_fields(client: TestClient
         headers=AUTH_HEADER,
         params={"environment": "dev", "namespace": "bronze", "table": "orders"},
     )
-    assert len(at_table.json()) == 1
+    assert len(at_table.json()["items"]) == 1
     at_namespace = client.get(
         "/api/v1/grants", headers=AUTH_HEADER, params={"environment": "dev", "namespace": "bronze"}
     )
-    assert at_namespace.json() == []
+    assert at_namespace.json()["items"] == []
 
 
 def test_revoke_a_grant(client: TestClient) -> None:
@@ -131,13 +131,13 @@ def test_revoke_a_grant(client: TestClient) -> None:
     assert revoked.status_code == 204
 
     listed = client.get("/api/v1/grants", headers=AUTH_HEADER, params={"principal_name": "alice"})
-    assert listed.json() == []
+    assert listed.json()["items"] == []
 
 
 def test_revoking_the_last_admin_grant_is_409(client: TestClient) -> None:
     """Revoking the bootstrap admin's own instance-admin grant is refused."""
     listed = client.get("/api/v1/grants", headers=AUTH_HEADER, params={"principal_name": "admin"})
-    admin_grant_id = next(g["id"] for g in listed.json() if g["role"] == "ADMIN")
+    admin_grant_id = next(g["id"] for g in listed.json()["items"] if g["role"] == "ADMIN")
 
     response = client.delete(f"/api/v1/grants/{admin_grant_id}", headers=AUTH_HEADER)
     assert response.status_code == 409
@@ -156,7 +156,7 @@ def test_grant_a_role_and_list_it_for_the_group(client: TestClient) -> None:
 
     listed = client.get("/api/v1/grants", headers=AUTH_HEADER, params={"group_name": "engineers"})
     assert listed.status_code == 200
-    assert [g["id"] for g in listed.json()] == [created.json()["id"]]
+    assert [g["id"] for g in listed.json()["items"]] == [created.json()["id"]]
 
 
 def test_list_for_securable_infers_environment_kind_when_only_environment_given(
@@ -173,14 +173,14 @@ def test_list_for_securable_infers_environment_kind_when_only_environment_given(
     assert created.status_code == 201, created.text
 
     listed = client.get("/api/v1/grants", headers=AUTH_HEADER, params={"environment": "dev"})
-    assert [g["id"] for g in listed.json()] == [created.json()["id"]]
+    assert [g["id"] for g in listed.json()["items"]] == [created.json()["id"]]
 
 
 def test_listing_without_a_filter_includes_the_instance_grants(client: TestClient) -> None:
     """Listing with no filters at all lists every grant, the bootstrap admin's among them."""
     listed = client.get("/api/v1/grants", headers=AUTH_HEADER)
     assert listed.status_code == 200
-    assert any(g["role"] == "ADMIN" for g in listed.json())
+    assert any(g["role"] == "ADMIN" for g in listed.json()["items"])
 
 
 def test_kind_instance_lists_only_the_grants_on_the_whole_instance(client: TestClient) -> None:
@@ -200,11 +200,11 @@ def test_kind_instance_lists_only_the_grants_on_the_whole_instance(client: TestC
     assert on_env.status_code == on_instance.status_code == 201
     listed = client.get("/api/v1/grants", headers=AUTH_HEADER, params={"kind": "instance"})
     assert listed.status_code == 200, listed.text
-    assert {g["kind"] for g in listed.json()} == {"INSTANCE"}
-    assert on_instance.json()["id"] in {g["id"] for g in listed.json()}
-    assert any(g["role"] == "ADMIN" for g in listed.json())
+    assert {g["kind"] for g in listed.json()["items"]} == {"INSTANCE"}
+    assert on_instance.json()["id"] in {g["id"] for g in listed.json()["items"]}
+    assert any(g["role"] == "ADMIN" for g in listed.json()["items"])
     by_env = client.get("/api/v1/grants", headers=AUTH_HEADER, params={"kind": "ENVIRONMENT"})
-    assert [g["id"] for g in by_env.json()] == [on_env.json()["id"]]
+    assert [g["id"] for g in by_env.json()["items"]] == [on_env.json()["id"]]
 
 
 def test_kind_that_disagrees_with_the_object_is_refused(client: TestClient) -> None:
@@ -258,7 +258,7 @@ def test_dropping_and_recreating_an_environment_revokes_its_stale_grant(
 
     deleted = client.delete("/api/v1/environments/prod?purge=true", headers=AUTH_HEADER)
     assert deleted.status_code == 204, deleted.text
-    (gone,) = client.get("/api/v1/environments?deleted=true", headers=AUTH_HEADER).json()
+    (gone,) = client.get("/api/v1/environments?deleted=true", headers=AUTH_HEADER).json()["items"]
     assert client.get("/api/v1/environments/prod", headers=bob_headers).status_code == 403
     engine = create_engine(settings.database)
     with Session(engine) as session:
@@ -359,12 +359,12 @@ def test_a_listed_single_action_grant_of_the_three_carries_a_note(client: TestCl
         session.commit()
     listed = client.get("/api/v1/grants", headers=AUTH_HEADER, params={"principal_name": "bob"})
     assert listed.status_code == 200, listed.text
-    notes = {(row["role"], row["action"]): row["note"] for row in listed.json()}
+    notes = {(row["role"], row["action"]): row["note"] for row in listed.json()["items"]}
     assert notes == {
         ("VIEWER", None): None,
         (None, "MANAGE_TOKEN"): "no effect: MANAGE_TOKEN needs the ADMIN role",
     }
-    stale = next(row["id"] for row in listed.json() if row["action"] == "MANAGE_TOKEN")
+    stale = next(row["id"] for row in listed.json()["items"] if row["action"] == "MANAGE_TOKEN")
     assert client.delete(f"/api/v1/grants/{stale}", headers=AUTH_HEADER).status_code == 204
 
 
@@ -415,7 +415,7 @@ def test_a_grant_names_its_principal_and_group(client: TestClient) -> None:
         g["id"]: g
         for g in client.get(
             "/api/v1/grants", headers=AUTH_HEADER, params={"environment": "dev"}
-        ).json()
+        ).json()["items"]
     }
     assert listed[person["id"]]["principal"]["name"] == "kim.schulz"
     assert listed[bot["id"]]["principal"]["principal_type"] == "service"
@@ -490,7 +490,7 @@ def test_listing_grants_resolves_names_in_one_query(client: TestClient) -> None:
     many = _statements_of(client, "/api/v1/grants?limit=200")
 
     assert many == few
-    page = client.get("/api/v1/grants?limit=200", headers=AUTH_HEADER).json()
+    page = client.get("/api/v1/grants?limit=200", headers=AUTH_HEADER).json()["items"]
     assert len(page) == 200
     assert {g["principal"]["name"] for g in page if g["principal"]} >= {"user1", "user199"}
     assert {g["group"] for g in page if g["group"]} >= {"team0", "team198"}
@@ -554,7 +554,7 @@ def test_an_identical_grant_is_409_naming_the_existing_one(
         "code": "already_exists",
     }
     params = {"principal_name": "alice"} if "principal" in subject else {"group_name": "eng"}
-    listed = client.get("/api/v1/grants", headers=AUTH_HEADER, params=params).json()
+    listed = client.get("/api/v1/grants", headers=AUTH_HEADER, params=params).json()["items"]
     assert [g["id"] for g in listed] == [first.json()["id"]]
 
 
@@ -590,7 +590,7 @@ def test_list_grants_by_role(client: TestClient) -> None:
     )
 
     assert by_role.status_code == 200, by_role.text
-    assert [g["id"] for g in by_role.json()] == [analyst["id"]]
+    assert [g["id"] for g in by_role.json()["items"]] == [analyst["id"]]
     assert unknown.status_code == 422, unknown.text
     assert both.status_code == 422, both.text
     assert "Give role or action, not both." in both.text

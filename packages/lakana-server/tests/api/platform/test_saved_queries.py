@@ -312,7 +312,7 @@ def test_the_cross_environment_list_answers_items_and_next_cursor_with_environme
     only_prod = client.get(_ALL_URL, params={"environment": "prod"}, headers=bob)
     assert [i["name"] for i in only_prod.json()["items"]] == ["c"]
     assert client.get(_ALL_URL, params={"limit": 0}, headers=bob).status_code == 422
-    assert client.get(_ALL_URL, params={"limit": 201}, headers=bob).status_code == 422
+    assert client.get(_ALL_URL, params={"limit": 1001}, headers=bob).status_code == 422
 
 
 def test_the_cross_environment_list_with_an_unknown_environment_is_404(

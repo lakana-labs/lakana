@@ -1656,13 +1656,16 @@ class CatalogLanguagesOut(BaseModel):
     ----------
     main_language
         The instance's main language.
-    languages
+    items
         The languages tables, columns and glossary terms you may read have texts in, sorted, the
         main language among them.
+    next_cursor
+        Pass back as `?cursor=` with the same parameters for the next page; `null` on the last.
     """
 
     main_language: str
-    languages: list[str]
+    items: list[str]
+    next_cursor: str | None
 
 
 class TableDriftOut(BaseModel):
@@ -3162,8 +3165,10 @@ class PermissionsOut(BaseModel):
         Whether it may sign in.
     scope
         The object asked about.
-    permissions
+    items
         One per action the routes ask for on an object of this kind.
+    next_cursor
+        Pass back as `?cursor=` with the same parameters for the next page; `null` on the last.
     note
         Set for a deactivated principal: its tokens no longer work, whatever its grants allow.
     """
@@ -3171,7 +3176,8 @@ class PermissionsOut(BaseModel):
     principal: str
     active: bool
     scope: ScopeOut
-    permissions: list[PermissionOut]
+    items: list[PermissionOut]
+    next_cursor: str | None
     note: str | None
 
 
@@ -3944,13 +3950,13 @@ class AttentionOut(BaseModel):
     Parameters
     ----------
     items
-        At most 50 rows, newest first; empty when nothing needs you.
-    truncated
-        Whether more rows were left out.
+        The rows, newest first; empty when nothing needs you.
+    next_cursor
+        Pass back as `?cursor=` with the same parameters for the next page; `null` on the last.
     """
 
     items: list[AttentionItemOut]
-    truncated: bool
+    next_cursor: str | None
 
 
 class WorkEnvironmentOut(BaseModel):
@@ -5557,17 +5563,17 @@ class OrphansOut(BaseModel):
 
     Parameters
     ----------
-    orphans
+    items
         Readable orphans.
     hidden
         Orphans the caller may not read.
     next_cursor
-        Pass back as ``cursor`` for the next page; `None` on the last.
+        Pass back as `?cursor=` with the same parameters for the next page; `null` on the last.
     """
 
-    orphans: list[OrphanOut]
+    items: list[OrphanOut]
     hidden: int
-    next_cursor: str | None = None
+    next_cursor: str | None
 
 
 class RunCreate(BaseModel):
@@ -5670,9 +5676,8 @@ class CheckResultPage(BaseModel):
     next_cursor
         Pass back as `?cursor=` to fetch the next page; `None` on the last page.
     hidden
-        How many results of this page were left out: generated reference checks whose target
-        the caller may not read. A page can hold fewer results than `limit` and still have a
-        next one.
+        How many results were left out between the first and the last of this page: generated
+        reference checks whose target the caller may not read. They never shorten a page.
     """
 
     items: list[CheckResultOut]
@@ -6135,12 +6140,12 @@ class FailedRunsOut(BaseModel):
     items
         One row per job (or per repository, for its runs of no job) whose newest finished run
         within seven days failed, newest end first.
-    truncated
-        Whether more rows were left out; narrow with `environment`.
+    next_cursor
+        Pass back as `?cursor=` with the same parameters for the next page; `null` on the last.
     """
 
     items: list[FailedRunOut]
-    truncated: bool
+    next_cursor: str | None
 
 
 class JobRunRequest(BaseModel):
@@ -6507,13 +6512,13 @@ class TaskHistoryPage(BaseModel):
 
     Parameters
     ----------
-    attempts
+    items
         The attempts on this page.
     next_cursor
         Pass back as `?cursor=` to fetch the next page; `null` on the last page.
     """
 
-    attempts: list[TaskHistoryEntryOut]
+    items: list[TaskHistoryEntryOut]
     next_cursor: str | None
 
 
@@ -8106,25 +8111,17 @@ class SearchOut(BaseModel):
 
     Parameters
     ----------
-    results
+    items
         The hits, best first: exact matches of a name or label, then prefix, then substring,
         then description matches; within each, tables before columns before runs before
         principals before terms. A table, column or term appears once, however many of its
         texts match.
-    limit
-        The page size asked for.
-    offset
-        How many hits were skipped.
-    has_more
-        Whether a hit follows this page.
+    next_cursor
+        Pass back as `?cursor=` with the same parameters for the next page; `null` on the last.
     """
 
-    model_config = ConfigDict(from_attributes=True)
-
-    results: list[SearchHitOut]
-    limit: int
-    offset: int
-    has_more: bool
+    items: list[SearchHitOut]
+    next_cursor: str | None
 
 
 class SearchKindOut(BaseModel):
@@ -8161,13 +8158,14 @@ class SearchKindsOut(BaseModel):
 
     Parameters
     ----------
-    kinds
+    items
         Every kind, in the order Tables, Columns, Runs, People, Terms.
+    next_cursor
+        Pass back as `?cursor=` with the same parameters for the next page; `null` on the last.
     """
 
-    model_config = ConfigDict(from_attributes=True)
-
-    kinds: list[SearchKindOut]
+    items: list[SearchKindOut]
+    next_cursor: str | None
 
 
 class CiTrustRuleCreate(BaseModel):

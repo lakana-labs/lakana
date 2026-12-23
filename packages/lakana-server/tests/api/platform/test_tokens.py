@@ -84,7 +84,7 @@ def test_issue_list_and_revoke_a_token(client: TestClient) -> None:
 
     listed = client.get("/api/v1/principals/ci-bot/tokens", headers=AUTH_HEADER)
     assert listed.status_code == 200
-    [row] = listed.json()
+    [row] = listed.json()["items"]
     assert {k: row[k] for k in ("key_id", "name", "owner", "last_used_at")} == {
         "key_id": key_id,
         "name": "ci",
@@ -141,7 +141,7 @@ def test_listing_a_used_token_succeeds_with_a_populated_last_used_at(
 
     listed = client.get("/api/v1/principals/ci-bot/tokens", headers=AUTH_HEADER)
     assert listed.status_code == 200, listed.text
-    [pat] = listed.json()
+    [pat] = listed.json()["items"]
     assert pat["last_used_at"] is not None
 
 
@@ -297,7 +297,7 @@ def test_get_and_delete_own_tokens_with_a_pat(client: TestClient) -> None:
         assert client.get(f"/api/v1/principals/{other}/tokens", headers=bob).status_code == 403
     listed = client.get("/api/v1/principals/bob/tokens", headers=bob)
     assert listed.status_code == 200, listed.text
-    [token] = listed.json()
+    [token] = listed.json()["items"]
     revoked = client.delete(f"/api/v1/principals/bob/tokens/{token['key_id']}", headers=bob)
     assert revoked.status_code == 204, revoked.text
 
@@ -321,7 +321,7 @@ def _listed(client: TestClient, headers: dict[str, str], path: str) -> list[dict
     """
     answer = client.get(path, headers=headers)
     assert answer.status_code == 200, answer.text
-    return answer.json()
+    return answer.json()["items"]
 
 
 def test_a_listed_token_says_owner_created_expires_and_revoked(client: TestClient) -> None:
@@ -348,18 +348,18 @@ def test_a_listed_token_says_owner_created_expires_and_revoked(client: TestClien
     assert after["revoked_at"] is not None
 
 
-def test_get_all_tokens_pages_with_the_cursor_header(client: TestClient) -> None:
+def test_get_all_tokens_pages_with_the_cursor(client: TestClient) -> None:
     """Every owner's live tokens, newest first, a page at a time."""
     _bob(client)
     first = client.get("/api/v1/tokens?limit=1", headers=AUTH_HEADER)
     assert first.status_code == 200, first.text
-    assert [row["owner"] for row in first.json()] == ["bob"]
-    cursor = first.headers["X-Next-Cursor"]
+    assert [row["owner"] for row in first.json()["items"]] == ["bob"]
+    cursor = first.json()["next_cursor"]
     second = client.get(f"/api/v1/tokens?limit=1&cursor={cursor}", headers=AUTH_HEADER)
-    assert [row["owner"] for row in second.json()] == ["admin"]
-    assert "X-Next-Cursor" not in second.headers
+    assert [row["owner"] for row in second.json()["items"]] == ["admin"]
+    assert second.json()["next_cursor"] is None
     only_bob = client.get("/api/v1/tokens?owner=bob", headers=AUTH_HEADER)
-    assert [row["owner"] for row in only_bob.json()] == ["bob"]
+    assert [row["owner"] for row in only_bob.json()["items"]] == ["bob"]
     assert client.get("/api/v1/tokens?owner=nobody", headers=AUTH_HEADER).status_code == 404
     assert client.get("/api/v1/tokens?limit=0", headers=AUTH_HEADER).status_code == 422
 
@@ -389,7 +389,7 @@ def test_get_all_tokens_never_holds_a_secret(client: TestClient) -> None:
     answer = client.get("/api/v1/tokens", headers=AUTH_HEADER)
     assert answer.status_code == 200
     assert "lakana_pat_" not in answer.text
-    for row in answer.json():
+    for row in answer.json()["items"]:
         assert set(row) == {
             "key_id",
             "name",

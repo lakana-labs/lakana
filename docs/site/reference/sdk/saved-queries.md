@@ -22,7 +22,7 @@ You see your own, the shared ones (``everyone``) of an environment where you may
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str | None` | `None` | Only this environment; `None` for every environment. |
-| `limit` | `int` | `50` | Most items returned (1 to 200). |
+| `limit` | `int` | `50` | Most items returned (1 to 1,000). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor` of the same list and sort. |
 | `sort` | `str | None` | `None` | What the list is sorted by: ``name`` (the default, in any letter case), ``updated`` or ``created``; every sort lists the same saved queries. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``asc`` for ``name``, ``desc`` for the times. |
@@ -33,7 +33,7 @@ Returns: `SavedQueryPage`. The saved queries, and the cursor of the next page (`
 |---|---|
 | `lakana.PermissionDenied` | With `environment`, if you may not query it and own no saved query there. |
 | `lakana.NotFound` | With `environment`, if it does not exist. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 200, `sort` or `order` is unknown, or `cursor` is not one the server issued for this list in this sort. |
+| `lakana.ValidationError` | If `limit` is outside 1 to 1,000, `sort` or `order` is unknown, or `cursor` is not one the server issued for this list in this sort. |
 
 ### `client.saved_queries.iter`
 

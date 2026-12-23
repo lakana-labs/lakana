@@ -13,12 +13,15 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.saved_queries import (
-    SAVED_QUERY_LIST_DEFAULT,
-    SAVED_QUERY_LIST_MAX,
     SavedQueryService,
     SavedQueryView,
 )
-from lakana_server.api.platform.listing import CursorParam, OrderParam, SortParam
+from lakana_server.api.platform.listing import (
+    OrderParam,
+    Paging,
+    SortParam,
+    get_paging,
+)
 from lakana_server.api.platform.schemas import (
     SavedQueryIn,
     SavedQueryOut,
@@ -83,8 +86,7 @@ def _out(view: SavedQueryView) -> SavedQueryOut:
 )
 def list_saved_queries(
     env: str,
-    limit: int = Query(default=SAVED_QUERY_LIST_DEFAULT, ge=1, le=SAVED_QUERY_LIST_MAX),
-    cursor: CursorParam = None,
+    paging: Paging = Depends(get_paging),
     sort: SortParam = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
@@ -108,10 +110,8 @@ def list_saved_queries(
     ----------
     env
         Environment name.
-    limit
-        Most items returned (1 to 200).
-    cursor
-        The `next_cursor` of the previous page.
+    paging
+        The page size, and where in the list the page starts.
     sort
         What the list is sorted by: `name` (the default, in any letter case), `updated` or
         `created`.
@@ -143,9 +143,11 @@ def list_saved_queries(
         recorded in the audit log.
     """
     page = service.list_page(
-        principal, environment=env, limit=limit, cursor=cursor, sort=sort, order=order
+        principal, environment=env, limit=paging.limit, cursor=paging.cursor, sort=sort, order=order
     )
-    return SavedQueryPageOut(items=[_out(v) for v in page.items], next_cursor=page.next_cursor)
+    return SavedQueryPageOut(
+        items=[_out(v) for v in page.items], next_cursor=paging.next(page.next_cursor)
+    )
 
 
 @environment_router.post(
@@ -381,8 +383,7 @@ def delete_saved_query(
 )
 def list_all_saved_queries(
     environment: str | None = Query(default=None, max_length=255),
-    limit: int = Query(default=SAVED_QUERY_LIST_DEFAULT, ge=1, le=SAVED_QUERY_LIST_MAX),
-    cursor: CursorParam = None,
+    paging: Paging = Depends(get_paging),
     sort: SortParam = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
@@ -408,10 +409,8 @@ def list_all_saved_queries(
     ----------
     environment
         Only this environment.
-    limit
-        Most items returned (1 to 200).
-    cursor
-        The `next_cursor` of the previous page.
+    paging
+        The page size, and where in the list the page starts.
     sort
         What the list is sorted by, with the fields of the list of one environment.
     order
@@ -441,6 +440,13 @@ def list_all_saved_queries(
         recorded in the audit log.
     """
     page = service.list_page(
-        principal, environment=environment, limit=limit, cursor=cursor, sort=sort, order=order
+        principal,
+        environment=environment,
+        limit=paging.limit,
+        cursor=paging.cursor,
+        sort=sort,
+        order=order,
     )
-    return SavedQueryPageOut(items=[_out(v) for v in page.items], next_cursor=page.next_cursor)
+    return SavedQueryPageOut(
+        items=[_out(v) for v in page.items], next_cursor=paging.next(page.next_cursor)
+    )

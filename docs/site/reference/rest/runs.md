@@ -76,7 +76,7 @@ Answer fields: `RunOut`
 
 List runs
 
-Lists runs, newest first, one page at a time, or in the order `sort` and `order` ask for: runs of one name or state come newest first. The cursor of the next page is in the `X-Next-Cursor` response header and is absent on the last page; send the same filters and sort with every page. Needs `READ_ENVIRONMENT`. Answers 404 when the environment or repository does not exist and 422 for a `limit` below 1, an unknown status, trigger, `sort` or `order`, a `since` without a time zone, or a `cursor` this server did not issue for this list in this order.
+Lists runs, newest first, one page at a time, or in the order `sort` and `order` ask for: runs of one name or state come newest first. `next_cursor` is the `cursor` of the next page and `null` on the last; send the same filters and sort with every page. Needs `READ_ENVIRONMENT`. Answers 404 when the environment or repository does not exist and 422 for a `limit` outside 1 to 1,000, an unknown status, trigger, `sort` or `order`, a `since` without a time zone, or a `cursor` this server did not issue for this list in this order.
 
 Parameters:
 
@@ -88,27 +88,34 @@ Parameters:
 | `trigger` | query | no | list of text | Only runs started this way (`schedule`, `api`, `manual`, `deploy`); repeat or separate with commas. |
 | `job` | query | no | text or null | Only runs of this job. |
 | `since` | query | no | text (date-time) or null | Only runs created at or after this ISO 8601 time, with a time zone (`2026-10-18T00:00:00Z`). |
-| `limit` | query | no | whole number | Most runs returned (1 to 200). |
-| `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `name` (the job's, else the repository's, in any letter case), `status`, `environment`, `trigger` (a run started with `lakana run`, which has none, last), `duration` (to now for one still going; one not started last) or `tasks` (how many); runs of one value come newest first. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `duration` (the longest first) and `tasks` (the most first), `asc` for the others. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Without tasks. | list of `RunOut` |
+| `200` | Without tasks. | `RunPageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
+Answer fields: `RunPageOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `RunOut` | yes | The runs of the page, without tasks; each names its `environment`. |
+| `next_cursor` | text or null | yes | Pass back as `cursor` with the same filters for the next page; `null` on the last. |
+
 ## `GET /api/v1/environments/{env}/jobs/{job}/tasks/{task}/attempts`
 
 List a task's attempts across runs
 
-Lists the attempts of one task of one job over all its runs, newest first, with what each used (peak memory, processor time, bytes read), to see which task needs the most memory or whether it grows from run to run. Needs `RUN` or `READ_ENVIRONMENT`. Answers an empty list for a task the project declares that has not run yet, 404 when the environment or repository does not exist or the job or task is unknown (no deployed project declares it and no run attempted it), 409 when several repositories ran a job of this name and none was named, and 422 for a `limit` outside 1 to 200 or a `cursor` this server did not issue.
+Lists the attempts of one task of one job over all its runs, newest first, with what each used (peak memory, processor time, bytes read), to see which task needs the most memory or whether it grows from run to run. Needs `RUN` or `READ_ENVIRONMENT`. Answers an empty list for a task the project declares that has not run yet, 404 when the environment or repository does not exist or the job or task is unknown (no deployed project declares it and no run attempted it), 409 when several repositories ran a job of this name and none was named, and 422 for a `limit` outside 1 to 1,000 or a `cursor` this server did not issue.
 
 Parameters:
 
@@ -118,8 +125,8 @@ Parameters:
 | `job` | path | yes | text | The job's name. |
 | `task` | path | yes | text | The task's name (its table, such as `silver.orders`). |
 | `repository` | query | no | text or null | The repository; needed only when several repositories ran a job of this name. |
-| `limit` | query | no | whole number | Most attempts returned (1 to 200). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -137,7 +144,7 @@ Answer fields: `TaskHistoryPage`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `attempts` | list of `TaskHistoryEntryOut` | yes | The attempts on this page. |
+| `items` | list of `TaskHistoryEntryOut` | yes | The attempts on this page. |
 | `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `null` on the last page. |
 
 ## `GET /api/v1/environments/{env}/runs/{run_id}`
@@ -208,17 +215,26 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `run_id` | path | yes | text (uuid) | The run's id. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | By task, then by check name. | list of `CheckResultOut` |
+| `200` | By task, then by check name. | `Page_CheckResultOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_CheckResultOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `CheckResultOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `POST /api/v1/environments/{env}/runs/{run_id}/checks/rows`
 
@@ -270,8 +286,8 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `table` | query | no | text or null | Only this table's results (dotted name). |
 | `check` | query | no | text or null | Only this check's results, named `<namespace>.<table>/<check>`. |
-| `limit` | query | no | whole number | Most results returned (1 to 200). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page; send the same `table` and `check` with every page. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -290,7 +306,7 @@ Answer fields: `CheckResultPage`
 |---|---|---|---|
 | `items` | list of `CheckResultOut` | yes | The results on this page. |
 | `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `None` on the last page. |
-| `hidden` | whole number | no | How many results of this page were left out: generated reference checks whose target the caller may not read. A page can hold fewer results than `limit` and still have a next one. |
+| `hidden` | whole number | no | How many results were left out between the first and the last of this page: generated reference checks whose target the caller may not read. They never shorten a page. |
 
 ## `POST /api/v1/environments/{env}/runs/{run_id}/cancel`
 
@@ -478,36 +494,50 @@ List the workers
 
 Lists the registered workers and what each is doing. Needs `MANAGE_ENVIRONMENT` on the instance.
 
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
+
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | By id. `status` is `alive` or `lost`; `takes` is `all`, `interactive` or `pipeline`; the three run ids say what it is doing; `caches` the sizes of its caches; `memory` the memory it last reported. | list of `WorkerOut` |
+| `200` | By id. `status` is `alive` or `lost`; `takes` is `all`, `interactive` or `pipeline`; the three run ids say what it is doing; `caches` the sizes of its caches; `memory` the memory it last reported. | `Page_WorkerOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
+Answer fields: `Page_WorkerOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `WorkerOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
+
 ## `GET /api/v1/runs`
 
 List the runs of every environment you may read
 
-Without `environment`, lists the runs of every environment where you hold `READ_ENVIRONMENT`, newest first, in one list. An environment you may not read is left out, so this is never a 403 or a 404. With `environment`, it answers exactly what `GET /api/v1/environments/{env}/runs` answers, with its 403 and 404, in this body. Each run names its `environment` and comes without tasks. `sort` and `order` order the list as on the list of one environment. Send `next_cursor` back as `cursor` with the same filters and sort for the next page; a cursor of the list of one environment is refused with 422 here. Answers 404 when `repository` does not exist and 422 for a `limit` outside 1 to 200, an unknown status, trigger, `sort` or `order`, a `since` without a time zone, or a `cursor` this server did not issue for this list in this order.
+Without `environment`, lists the runs of every environment where you hold `READ_ENVIRONMENT`, newest first, in one list. An environment you may not read is left out, so this is never a 403 or a 404. With `environment`, it answers exactly what `GET /api/v1/environments/{env}/runs` answers, with its 403 and 404, in this body. Each run names its `environment` and comes without tasks. `sort` and `order` order the list as on the list of one environment. Send `next_cursor` back as `cursor` with the same filters and sort for the next page; a cursor of the list of one environment is refused with 422 here. Answers 404 when `repository` does not exist and 422 for a `limit` outside 1 to 1,000, an unknown status, trigger, `sort` or `order`, a `since` without a time zone, or a `cursor` this server did not issue for this list in this order.
 
 Parameters:
 
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `environment` | query | no | text or null | Only this environment. |
-| `repository` | query | no | text or null | Narrow to this repository. |
-| `status` | query | no | list of text | Narrow to these statuses (`queued`, `running`, `succeeded`, `failed`, `cancelled`); repeat the parameter or write them comma-separated. |
-| `trigger` | query | no | list of text | Narrow to these triggers (`schedule`, `api`, `manual`, `deploy`), given as `status` is. |
-| `job` | query | no | text or null | Narrow to this job. |
-| `since` | query | no | text (date-time) or null | Narrow to runs created at or after this ISO 8601 time; a time zone is required. |
-| `limit` | query | no | whole number | Page size (1 to 200). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
-| `sort` | query | no | text or null | What the list is sorted by, with the fields of the list of one environment. |
-| `order` | query | no | text or null | `asc` or `desc`, each field's way by default, as on the list of one environment. |
+| `repository` | query | no | text or null | Only this repository's runs. |
+| `status` | query | no | list of text | Only runs in these statuses (`queued`, `running`, `succeeded`, `failed`, `cancelled`); repeat the parameter or separate the values with commas. |
+| `trigger` | query | no | list of text | Only runs started this way (`schedule`, `api`, `manual`, `deploy`); repeat or separate with commas. |
+| `job` | query | no | text or null | Only runs of this job. |
+| `since` | query | no | text (date-time) or null | Only runs created at or after this ISO 8601 time, with a time zone (`2026-10-18T00:00:00Z`). |
+| `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `name` (the job's, else the repository's, in any letter case), `status`, `environment`, `trigger` (a run started with `lakana run`, which has none, last), `duration` (to now for one still going; one not started last) or `tasks` (how many); runs of one value come newest first. |
+| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `duration` (the longest first) and `tasks` (the most first), `asc` for the others. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -531,14 +561,15 @@ Answer fields: `RunPageOut`
 
 List the jobs whose newest finished run failed
 
-Lists, for every environment you may read (`READ_ENVIRONMENT`), each job whose newest finished run within the last seven days failed (or, for runs outside a job, each repository's), newest end first: the same rule as Home's Needs your attention, so the two never disagree. A later success or a later cancelled run hides an earlier failure. Each row names the run's first failed task and why it failed; a run that failed without a failed task has `task` and `failure` null and says why in `run.error_message`. An environment you may not read is left out, never refused. With `environment`, only its runs: 403 without `READ_ENVIRONMENT` on it and 404 when it does not exist. Answers 422 for a `limit` outside 1 to 200. `truncated` says more rows were left out.
+Lists, for every environment you may read (`READ_ENVIRONMENT`), each job whose newest finished run within the last seven days failed (or, for runs outside a job, each repository's), newest end first: the same rule as Home's Needs your attention, so the two never disagree. A later success or a later cancelled run hides an earlier failure. Each row names the run's first failed task and why it failed; a run that failed without a failed task has `task` and `failure` null and says why in `run.error_message`. An environment you may not read is left out, never refused. With `environment`, only its runs: 403 without `READ_ENVIRONMENT` on it and 404 when it does not exist. `next_cursor` is the `cursor` of the next page and `null` on the last. Answers 422 for a `limit` outside 1 to 1,000 or a `cursor` this server did not issue for this list.
 
 Parameters:
 
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `environment` | query | no | text or null | Only this environment's runs. |
-| `limit` | query | no | whole number | Most rows returned (1 to 200). |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -556,4 +587,4 @@ Answer fields: `FailedRunsOut`
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `items` | list of `FailedRunOut` | yes | One row per job (or per repository, for its runs of no job) whose newest finished run within seven days failed, newest end first. |
-| `truncated` | true or false | yes | Whether more rows were left out; narrow with `environment`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |

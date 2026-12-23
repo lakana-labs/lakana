@@ -11,27 +11,34 @@ Every route on this page takes the `authorization` header, which the parameter t
 
 List the live task tokens
 
-Lists the task tokens that are neither revoked nor expired, newest first (or in the order `sort` and `order` ask for), each with the principal it signs in as, its environment and asset scope, its dates and, for a token a worker minted for a task, the run, job and asset. The token values are never included. Needs the `ADMIN` role on the instance; a task or CI token is refused. The cursor of the next page is in the `X-Next-Cursor` response header and is absent on the last page. An `environment` no token names gives an empty list, not a 404. Answers 422 for an unknown `sort` or `order`, or a cursor this list did not issue in this order; send the same sort with every page.
+Lists the task tokens that are neither revoked nor expired, newest first (or in the order `sort` and `order` ask for), each with the principal it signs in as, its environment and asset scope, its dates and, for a token a worker minted for a task, the run, job and asset. The token values are never included. Needs the `ADMIN` role on the instance; a task or CI token is refused. `next_cursor` is the `cursor` of the next page and `null` on the last. An `environment` no token names gives an empty list, not a 404. Answers 422 for an unknown `sort` or `order`, or a cursor this list did not issue in this order; send the same sort with every page.
 
 Parameters:
 
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `environment` | query | no | text or null | Only the tokens of this environment; every environment when left out. |
-| `limit` | query | no | whole number | Most tokens returned (1 to 200). |
-| `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same `environment`. |
 | `sort` | query | no | text or null | What the list is sorted by: `issued` (the default), `environment`, `purpose` (the job, else the asset; one minted by hand last), `acts_as` or `expires`. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `issued`, `asc` for the others. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The tokens of this page. | list of `TaskTokenOut` |
+| `200` | The tokens of this page. | `Page_TaskTokenOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_TaskTokenOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `TaskTokenOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `POST /api/v1/task-tokens`
 

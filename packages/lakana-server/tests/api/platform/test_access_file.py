@@ -254,7 +254,7 @@ def test_managed_scopes_tells_nothing_else(client: TestClient) -> None:
         json={"principal": "pat", "action": "MANAGE_POLICY", "kind": "INSTANCE"},
     )
     assert granted.status_code == 201, granted.text
-    assert client.get("/api/v1/access/managed-scopes", headers=header).json() == []
+    assert client.get("/api/v1/access/managed-scopes", headers=header).json()["items"] == []
     text = client.get("/api/v1/access/export", headers=AUTH_HEADER).json()["text"]
     applied = client.post(
         "/api/v1/access/apply",
@@ -266,7 +266,7 @@ def test_managed_scopes_tells_nothing_else(client: TestClient) -> None:
     response = client.get("/api/v1/access/managed-scopes", headers=header)
 
     assert response.status_code == 200, response.text
-    [scope] = response.json()
+    [scope] = response.json()["items"]
     assert (scope["scope"], scope["file_name"]) == ("instance", "access.yaml")
     assert (
         set(scope) == set(ManagedScopeBriefOut.model_fields) == {"scope", "file_name", "applied_at"}

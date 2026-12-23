@@ -164,7 +164,7 @@ def test_a_table_without_data_has_no_numbers(client: TestClient) -> None:
     _table(client)
     for body in (
         client.get(f"{_TABLES}/t", headers=AUTH_HEADER).json(),
-        client.get(_TABLES, headers=AUTH_HEADER).json()[0],
+        client.get(_TABLES, headers=AUTH_HEADER).json()["items"][0],
     ):
         assert (body["last_write_at"], body["row_count"], body["size_bytes"]) == (None, None, None)
         assert body["file_count"] is None
@@ -173,7 +173,7 @@ def test_a_table_without_data_has_no_numbers(client: TestClient) -> None:
 def test_a_table_with_data_shows_the_numbers_of_its_snapshot(client: TestClient) -> None:
     _table(client, rows=3)
     detail = client.get(f"{_TABLES}/t", headers=AUTH_HEADER).json()
-    (listed,) = client.get(_TABLES, headers=AUTH_HEADER).json()
+    (listed,) = client.get(_TABLES, headers=AUTH_HEADER).json()["items"]
     for body in (detail, listed):
         assert (body["row_count"], body["file_count"]) == (3, 1)
         assert body["size_bytes"] > 0

@@ -29,17 +29,18 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, TypeAlias, cast
 
-from sqlalchemy import ColumnElement, Subquery, case, func, select
+from sqlalchemy import ColumnElement, Subquery, and_, case, func, or_, select, true
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable, permits_each
 from lakana_core.models import LIVE_ENVIRONMENT, Environment, Repository, Run, RunStatus
+from lakana_core.pagination import Position
 
 FAILED_RUN_WINDOW = timedelta(days=7)
 """How far back a run's end counts."""
 
 FAILED_RUN_LIMIT = 200
-"""The most failed runs read at once."""
+"""The most failed runs Home reads."""
 
 _FINISHED = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
@@ -187,6 +188,7 @@ def failed_runs(
     since: datetime,
     environment_ids: Collection[uuid.UUID] | None = None,
     limit: int = FAILED_RUN_LIMIT,
+    after: Position | None = None,
 ) -> list[FailedRun]:
     """List the jobs whose newest finished run within the window failed, in one statement.
 
@@ -210,6 +212,8 @@ def failed_runs(
         environment the caller may read (`run_environments`).
     limit
         The most runs returned.
+    after
+        Only the runs that come after this end and id; `None` from the newest.
 
     Returns
     -------
@@ -226,6 +230,11 @@ def failed_runs(
         (Run.environment_id, Run.repository_id, Run.job),
         (Run.finished_at >= since, Run.status.in_(_FINISHED), Run.environment_id.in_(ids)),
     )
+    later = true()
+    if after is not None:
+        later = or_(
+            Run.finished_at < after.at, and_(Run.finished_at == after.at, Run.id < after.id)
+        )
     rows = session.execute(
         select(
             Run.id,
@@ -239,7 +248,7 @@ def failed_runs(
         .join(streaks, streaks.c.id == Run.id)
         .join(Repository, Repository.id == Run.repository_id)
         .join(Environment, Environment.id == Run.environment_id)
-        .where(LIVE_ENVIRONMENT)
+        .where(LIVE_ENVIRONMENT, later)
         .order_by(Run.finished_at.desc(), Run.id.desc())
         .limit(limit)
     ).all()

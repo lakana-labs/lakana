@@ -23,7 +23,7 @@ Needs `CREATE_TABLE` on some namespace of the environment; each folder read is r
 |---|---|---|---|
 | `environment` | `str` | required | The environment. |
 | `path` | `str` | `'raw'` | The folder: ``"raw"`` or a folder below it, such as ``"raw/orders"``. |
-| `limit` | `int | None` | `None` | Most entries returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most entries returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
 Returns: `RawPage`. The entries, and the cursor of the next page (`None` on the last).
@@ -44,6 +44,6 @@ Yield every entry of a folder of `raw/`, fetching pages as needed.
 |---|---|---|---|
 | `environment` | `str` | required | The environment. |
 | `path` | `str` | `'raw'` | The folder. |
-| `page_size` | `int` | `100` | Entries per request (1 to 200). |
+| `page_size` | `int` | `100` | Entries per request (1 to 1,000). |
 
 Returns: `Iterator of RawEntry`. Each entry, once.

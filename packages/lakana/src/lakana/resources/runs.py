@@ -8,12 +8,13 @@ from datetime import datetime
 from typing import Any, cast
 
 from lakana._http import (
-    NEXT_CURSOR_HEADER,
     HttpTransport,
     csv_param,
     every_page,
+    json_page,
     query_params,
     route_of_a_newer_server,
+    whole_list,
 )
 from lakana._models import (
     AttemptResources,
@@ -378,7 +379,7 @@ class Runs:
         order
             ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others.
         limit
-            Most runs returned (1 to 200); `None` leaves it to the server (100).
+            Most runs returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same filters with every page.
 
@@ -390,7 +391,7 @@ class Runs:
         Raises
         ------
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 200, a filter value is unknown, `since` has no time zone,
+            If `limit` is outside 1 to 1,000, a filter value is unknown, `since` has no time zone,
             or `cursor` is not one the server issued for the runs list.
         """
         return self.list_page(
@@ -446,7 +447,7 @@ class Runs:
         order
             ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others.
         limit
-            Most runs returned (1 to 200); `None` leaves it to the server (100).
+            Most runs returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same filters with every page.
 
@@ -458,7 +459,7 @@ class Runs:
         Raises
         ------
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 200, a filter value is unknown, `since` has no time zone,
+            If `limit` is outside 1 to 1,000, a filter value is unknown, `since` has no time zone,
             or `cursor` is not one the server issued for the runs list.
         """
         response = self._transport.request(
@@ -476,9 +477,10 @@ class Runs:
                 cursor=cursor,
             ),
         )
+        page = json_page(response)
         return RunPage(
-            items=[run_from_json(item) for item in response.json()],
-            next_cursor=response.headers.get(NEXT_CURSOR_HEADER),
+            items=[run_from_json(item) for item in page.items],
+            next_cursor=page.next_cursor,
         )
 
     def iter(
@@ -518,7 +520,7 @@ class Runs:
         order
             ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others.
         page_size
-            Runs per request (1 to 200).
+            Runs per request (1 to 1,000).
 
         Yields
         ------
@@ -589,7 +591,7 @@ class Runs:
         order
             ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others.
         limit
-            Most runs returned (1 to 200); `None` leaves it to the server (100).
+            Most runs returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor` of this list. Send the same filters with every page.
 
@@ -606,7 +608,7 @@ class Runs:
             If `environment` or `repository` does not exist; or, with a sentence saying so, if
             the server is older than this package and has no `GET /api/v1/runs`.
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 200, a filter value is unknown, `since` has no time zone,
+            If `limit` is outside 1 to 1,000, a filter value is unknown, `since` has no time zone,
             or `cursor` is not one the server issued for this list.
         """
         with route_of_a_newer_server("GET /api/v1/runs", _LIST_ALL_INSTEAD):
@@ -668,7 +670,7 @@ class Runs:
         order
             ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others.
         page_size
-            Runs per request (1 to 200).
+            Runs per request (1 to 1,000).
 
         Yields
         ------
@@ -711,7 +713,7 @@ class Runs:
         environment
             Only this environment; then a missing right or environment is refused as by `list`.
         limit
-            Most entries returned (1 to 200); `None` leaves it to the server (50).
+            Most entries returned (1 to 1,000); `None` leaves it to the server (100).
 
         Returns
         -------
@@ -726,7 +728,7 @@ class Runs:
             If `environment` does not exist; or, with a sentence saying so, if the server is
             older than this package and has no `GET /api/v1/runs/failed`.
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 200.
+            If `limit` is outside 1 to 1,000.
         """
         with route_of_a_newer_server("GET /api/v1/runs/failed", _FAILED_INSTEAD):
             response = self._transport.request(
@@ -742,7 +744,7 @@ class Runs:
                 )
                 for item in body["items"]
             ),
-            truncated=body["truncated"],
+            truncated=body["next_cursor"] is not None,
         )
 
     def get(self, environment: str, run_id: str) -> Run:
@@ -831,7 +833,7 @@ class Runs:
         repository
             The repository; needed only when several repositories ran a job of this name.
         limit
-            Most attempts returned (1 to 200); `None` leaves it to the server (20).
+            Most attempts returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`.
 
@@ -848,7 +850,7 @@ class Runs:
         lakana.errors.Conflict
             If several repositories ran the job and none was named.
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 200 or `cursor` is not one the server issued.
+            If `limit` is outside 1 to 1,000 or `cursor` is not one the server issued.
         """
         response = self._transport.request(
             ROUTES["runs.task_history"],
@@ -870,7 +872,7 @@ class Runs:
                     bytes_read=a.get("bytes_read"),
                     failure_code=a.get("failure_code"),
                 )
-                for a in data["attempts"]
+                for a in data["items"]
             ],
             next_cursor=data["next_cursor"],
         )
@@ -1140,5 +1142,5 @@ class Workers:
             Without `MANAGE_ENVIRONMENT` on the instance (as `scheduler.status`).
         """
         return [
-            worker_info(item) for item in self._transport.request(ROUTES["workers.list"]).json()
+            worker_info(item) for item in whole_list(self._transport, ROUTES["workers.list"]).items
         ]

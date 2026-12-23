@@ -510,21 +510,41 @@ a refactor.
 ### Lists
 
 Every list answers `{"items": [...], "next_cursor": str | null}` and accepts `?limit=` and
-`?cursor=`; `limit` defaults to 100 and is capped at 1,000 (`Query(default=100, ge=1, le=1000)`).
-No bare arrays, no cursor headers. *(ratchet: `rest-list-shape`, `rest-list-cursor`,
-`rest-list-limit`, `rest-limit-maximum`, `rest-next-cursor-header`)*
+`?cursor=`; `limit` defaults to 100 and is capped at 1,000. No bare arrays, no cursor headers. A
+list may carry a fact about the whole beside them (`hidden`, `capped`, `main_language`).
+*(ratchet: `rest-list-shape`, `rest-list-cursor`, `rest-list-limit`, `rest-limit-maximum`,
+`rest-next-cursor-header`)*
 
-The cursor is opaque: an unpadded base64url keyset position over the list's own sort key with a
-unique tiebreaker (`id`), never an offset. Filters are not encoded in it; the client resends them
-with every page. Its cursor carries the list kind, so a cursor from another list is refused.
-`GET /api/v1/audit-events` is the reference implementation (its cap is still 500, #968):
+A route takes both through one dependency, `paging: Paging = Depends(get_paging)`
+(`lakana_server/api/platform/listing.py`), and answers `Page[ItemOut]`, or a named page class when
+it carries more. It never declares its own `limit`. Two ways to cut the page:
+
+- a list that can grow without bound pages in the database by a keyset over its own sort key with
+  a unique tiebreaker (`lakana_core.pagination`), never an offset: the service takes
+  `limit=paging.limit, cursor=paging.cursor`, and the route answers
+  `paging.next(page.next_cursor)`;
+- a list that is always short, or read whole anyway, is cut by `paging.cut(items, key_of)`, whose
+  key is unique and the same from page to page.
+
+What the reader may not see is left out **before** the page is cut: a page is short only when it is
+the last, and a `next_cursor` says that something the reader may see follows. A cursor holds the
+key of the last item shown, never of one left out.
+
+The cursor is opaque. `Paging` seals the position with a digest of the route and one of the path
+parameters, the filters, the sort and who asks: a cursor of another list, or sent with another
+question, is 422 with `cursor_mismatch`, and a malformed one 422 with `cursor_invalid`. The seal is
+no signature and grants nothing; every page checks the reader's rights again.
 
 ```json
-{"items": [{"id": "…", "event_type": "GRANT_CREATED"}], "next_cursor": "eyJ0IjoiMjAyNi0xMi0wNiJ9"}
+{"items": [{"id": "…", "event_type": "GRANT_CREATED"}], "next_cursor": "qXw3Zk0b…eyJ0IjoiMjAyNi0xMi0wNiJ9"}
 ```
 
-The bare-array lists with an `X-Next-Cursor` header (runs, queries, deploys, grants,
-principals, groups, artifacts, row filters, column masks, …) predate this rule; #968 moves them.
+A route whose answer only looks like a list leaves these rules by its name and a reason, never by a
+pattern (`NOT_LISTS` in `scripts/house_rules.py`): the orphaned locations of an environment (a
+report over a walk of the storage) and the tests of all connections (an action that queues work).
+
+A reader that wants the whole list follows `next_cursor` to the end; it never takes one page for
+the list.
 
 ### Error bodies
 

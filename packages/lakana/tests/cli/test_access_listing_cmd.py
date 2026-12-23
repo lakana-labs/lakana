@@ -35,7 +35,7 @@ def _paged(path: str, rows: list[dict[str, Any]], cursor: str | None) -> FakeApi
     rows
         The rows of the page.
     cursor
-        The `X-Next-Cursor` header, or `None` for the last page.
+        The cursor of the next page, or `None` for the last page.
 
     Returns
     -------
@@ -45,8 +45,7 @@ def _paged(path: str, rows: list[dict[str, Any]], cursor: str | None) -> FakeApi
     api = FakeApi()
 
     def respond(request: httpx.Request) -> httpx.Response:
-        headers = {} if cursor is None else {"X-Next-Cursor": cursor}
-        return httpx.Response(200, json=rows, headers=headers)
+        return httpx.Response(200, json={"items": rows, "next_cursor": cursor})
 
     api.routes["GET", path] = respond
     return api
@@ -96,8 +95,8 @@ def test_grant_list_by_kind_lists_one_level_and_keeps_it_on_the_next_page(tmp_pa
 
 def test_grant_list_without_a_filter_sends_none(tmp_path: Path) -> None:
     api = _paged("/api/v1/grants", [_GRANT], None)
-    api.on("GET", "/api/v1/principals", json=[])
-    api.on("GET", "/api/v1/groups", json=[])
+    api.on("GET", "/api/v1/principals", json={"items": [], "next_cursor": None})
+    api.on("GET", "/api/v1/groups", json={"items": [], "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "grant", "list", "--cursor", "c1")
     assert result.exit_code == 0, result.stderr
     assert dict(api.requests[0].url.params) == {"cursor": "c1"}
@@ -150,7 +149,7 @@ def _explained(**more: object) -> dict[str, object]:
         "principal": "alice",
         "active": True,
         "scope": table,
-        "permissions": [
+        "items": [
             {
                 "action": "READ_TABLE",
                 "allowed": True,
@@ -179,6 +178,7 @@ def _explained(**more: object) -> dict[str, object]:
                 "reason": "'alice' may not DROP_TABLE this.",
             },
         ],
+        "next_cursor": None,
         "note": None,
         **more,
     }
@@ -195,6 +195,7 @@ def test_access_explain_prints_action_allowed_and_via(tmp_path: Path) -> None:
         "environment": "dev",
         "namespace": "gold",
         "table": "orders",
+        "limit": "1000",
     }
     out = result.stdout
     assert out.splitlines()[0] == "What alice may do on table gold.orders in environment dev:"
@@ -217,13 +218,17 @@ def test_access_explain_scopes(tmp_path: Path) -> None:
     )
     instance = invoke(make_state(tmp_path, api), "access", "explain", "alice")
     assert instance.exit_code == 0, instance.stderr
-    assert dict(api.requests[-1].url.params) == {}
+    assert dict(api.requests[-1].url.params) == {"limit": "1000"}
     assert instance.stdout.splitlines()[0] == "What alice may do on the instance:"
     assert "This principal is deactivated." in instance.stdout
     invoke(make_state(tmp_path, api), "access", "explain", "alice", "--scope", "dev")
-    assert dict(api.requests[-1].url.params) == {"environment": "dev"}
+    assert dict(api.requests[-1].url.params) == {"environment": "dev", "limit": "1000"}
     invoke(make_state(tmp_path, api), "access", "explain", "alice", "--scope", "dev/gold.eu")
-    assert dict(api.requests[-1].url.params) == {"environment": "dev", "namespace": "gold.eu"}
+    assert dict(api.requests[-1].url.params) == {
+        "environment": "dev",
+        "namespace": "gold.eu",
+        "limit": "1000",
+    }
     bad = invoke(make_state(tmp_path, api), "access", "explain", "alice", "--scope", "dev//x")
     assert bad.exit_code == 2
     assert "ENV/NAMESPACE/TABLE" in bad.stderr
@@ -234,7 +239,10 @@ def test_access_explain_json_is_the_answer(tmp_path: Path) -> None:
     api.on("GET", "/api/v1/principals/alice/permissions", json=_explained())
     result = invoke(make_state(tmp_path, api), "--output", "json", "access", "explain", "alice")
     assert result.exit_code == 0, result.stderr
-    assert json.loads(result.stdout) == _explained()
+    answer = _explained()
+    permissions = answer.pop("items")
+    del answer["next_cursor"]
+    assert json.loads(result.stdout) == {**answer, "permissions": permissions}
 
 
 def test_group_list_by_member_and_grant_list_by_role_send_them(tmp_path: Path) -> None:

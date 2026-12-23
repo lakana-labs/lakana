@@ -19,7 +19,7 @@ saved_app = typer.Typer(
 
 _ENV = Annotated[str | None, typer.Option("--env", help="Environment (default: the profile's).")]
 _YES = Annotated[bool, typer.Option("--yes", help="Don't ask for confirmation.")]
-_LIST_MOST = 200
+_LIST_MOST = 1000
 """The most rows the server returns; the `--limit` bound."""
 _LIST_COLUMNS = ["id", "name", "visibility", "owner"]
 _ALL_COLUMNS = ["id", "name", "visibility", "owner", "environment"]
@@ -169,7 +169,7 @@ def list_saved(
     all_environments
         List every environment instead of one; not with `--env`.
     limit
-        Most saved queries listed (1 to 200).
+        Most saved queries listed (1 to 1,000).
     cursor
         The cursor of the page to show.
     sort

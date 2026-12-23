@@ -103,18 +103,27 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `model_kind` | query | no | text or null | Only tables whose asset header declares this kind: fact, dimension, wide, staging or feature. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Every table, external table, view and artifact in the namespace that the caller may read, described in one batch. One the caller may not read is left out, as if it did not exist, so a token that declares one asset gets a listing of that one instead of a refusal that names another. | list of `TableOut` |
+| `200` | Every table, external table, view and artifact in the namespace that the caller may read, described in one batch. One the caller may not read is left out, as if it did not exist, so a token that declares one asset gets a listing of that one instead of a refusal that names another. | `Page_TableOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_TableOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `TableOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}`
 
@@ -361,8 +370,8 @@ Parameters:
 | `days` | query | no | whole number or null | How far back, from 1 to `LAKANA_HEALTH__RETENTION_DAYS` (90 by default); 30 (or that window, if shorter) when absent. |
 | `signal` | query | no | text or null | Only this signal. |
 | `column` | query | no | text or null | Only this column. |
-| `limit` | query | no | whole number | The most rows of the page (1 to 200, default 100). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -397,8 +406,8 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
-| `limit` | query | no | whole number | The most profiles of the page (1 to 1,000, default 100). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -1415,17 +1424,26 @@ Parameters:
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `sort` | query | no | text or null | What the list is sorted by: `dropped` (the default), `name` or `purge`. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `dropped`, `asc` for the others. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Newest drop first, with the time each one's files are deleted. | list of `DroppedTableOut` |
+| `200` | Newest drop first, with the time each one's files are deleted. | `Page_DroppedTableOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_DroppedTableOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `DroppedTableOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `GET /api/v1/environments/{env}/dropped-tables`
 
@@ -1438,10 +1456,10 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
-| `limit` | query | no | whole number | Most tables returned (1 to 200). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by: `dropped` (the default), `name` (the table's name, then its namespace) or `purge` (when its files are deleted). |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `dropped`, `asc` for the others. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -1465,7 +1483,7 @@ Answer fields: `DroppedTablePageOut`
 
 List the tables about to expire
 
-Lists the managed tables of the environment that expire within `within_days`, soonest first, or in the order `sort` and `order` ask for. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 when `within_days` is out of range, `sort` or `order` is unknown, or the cursor is not one this list issued in this order. The cursor of the next page is in the `X-Next-Cursor` response header and is absent on the last page.
+Lists the managed tables of the environment that expire within `within_days`, soonest first, or in the order `sort` and `order` ask for. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 when `within_days` is out of range, `sort` or `order` is unknown, or the cursor is not one this list issued in this order. `next_cursor` is the `cursor` of the next page and `null` on the last.
 
 Parameters:
 
@@ -1474,18 +1492,25 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `within_days` | query | no | whole number or null | The window, 1 to 3,650 days; the server's warning window (7 days by default), or 1 when that is 0, when absent. |
 | `namespace` | query | no | text or null | Only the tables of this dot-joined namespace and of the ones beneath it. |
-| `limit` | query | no | whole number | Most tables returned (1 to 200). |
-| `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same `within_days` and `namespace`. |
 | `sort` | query | no | text or null | What the list is sorted by: `expires` (the default) or `name` (the table's name, then its namespace). |
 | `order` | query | no | text or null | `asc` or `desc`; `asc` by default. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Each with its expiry, the rule and who set it; a table already due is listed too. | list of `TableRetentionOut` |
+| `200` | Each with its expiry, the rule and who set it; a table already due is listed too. | `Page_TableRetentionOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_TableRetentionOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `TableRetentionOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |

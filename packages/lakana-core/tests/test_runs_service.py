@@ -2413,11 +2413,11 @@ def test_a_cursor_that_was_not_issued_is_refused(
         _service(session).list_checks(principal, "dev", cursor=cursor)
 
 
-@pytest.mark.parametrize("limit", [0, -1])
-def test_list_checks_refuses_a_limit_below_one(
+@pytest.mark.parametrize("limit", [0, 1001])
+def test_list_checks_refuses_a_limit_out_of_range(
     session: Session, version: JobVersion, principal: PrincipalRef, limit: int
 ) -> None:
-    with pytest.raises(ValidationError, match="at least 1"):
+    with pytest.raises(ValidationError, match="between 1 and 1000"):
         _service(session).list_checks(principal, "dev", limit=limit)
 
 
@@ -3060,9 +3060,9 @@ def test_failed_page_names_the_first_failed_task_and_its_failure(
     _task(session, run, "gold.weekly", TaskStatus.FAILED, minutes_ago=90, code="timeout")
     _task(session, run, "silver.clean", TaskStatus.SUCCEEDED, minutes_ago=100)
 
-    (row,), truncated = _service(session).failed_page(principal)
+    (row,), next_cursor = _service(session).failed_page(principal)
 
-    assert truncated is False
+    assert next_cursor is None
     assert (row.run.id, row.run.job, row.task) == (run.id, "nightly", "gold.weekly")
     assert row.failure == failure_of(FailureCode.TIMEOUT)
     assert (row.run.total_tasks, row.run.ended_tasks, row.run.failed_tasks) == (3, 3, 2)
@@ -3098,22 +3098,22 @@ def test_failed_page_with_an_environment_you_may_not_read_is_refused(
     runner = _service(session, ActionAllowList(Action.RUN))
     with pytest.raises(PermissionDenied):
         runner.failed_page(principal, environment="dev")
-    assert runner.failed_page(principal) == ([], False)
+    assert runner.failed_page(principal) == ([], None)
     with pytest.raises(NotFoundError):
         _service(session).failed_page(principal, environment="ghost")
 
 
-def test_failed_page_says_truncated_past_the_limit(
+def test_failed_page_pages_by_its_cursor(
     session: Session, version: JobVersion, principal: PrincipalRef
 ) -> None:
     newer = _ended_run(session, version, job="nightly", hours_ago=1)
     older = _ended_run(session, version, job="hourly", hours_ago=2)
     service = _service(session)
 
-    page, truncated = service.failed_page(principal, limit=1)
-    assert ([row.run.id for row in page], truncated) == ([newer.id], True)
-    page, truncated = service.failed_page(principal, limit=2)
-    assert ([row.run.id for row in page], truncated) == ([newer.id, older.id], False)
+    page, cursor = service.failed_page(principal, limit=1)
+    assert [row.run.id for row in page] == [newer.id]
+    page, cursor = service.failed_page(principal, limit=1, cursor=cursor)
+    assert ([row.run.id for row in page], cursor) == ([older.id], None)
     with pytest.raises(ValidationError):
         service.failed_page(principal, limit=0)
 

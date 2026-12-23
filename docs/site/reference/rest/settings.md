@@ -83,12 +83,26 @@ Show the running server's configuration (administrator only)
 
 One entry per setting, in the order of the settings reference, with its environment variable, its value and whether the environment gave it (`set`) or it is the default. A secret (a key, a password, a database URL, a proxy or index URL that may carry a password) never carries a value: `value` is `null` and `has_value` says whether it is set. Only the server's own settings are shown. Needs the ADMIN role through a personal credential; a task or CI token is refused with 403. Reading it records nothing.
 
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
+
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The settings. | list of `ConfigurationSettingOut` |
+| `200` | The settings. | `Page_ConfigurationSettingOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_ConfigurationSettingOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `ConfigurationSettingOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |

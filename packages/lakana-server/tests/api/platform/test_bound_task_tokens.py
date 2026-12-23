@@ -861,7 +861,7 @@ def _only_actions(bound: Bound, actions: list[str]) -> None:
         "/api/v1/grants",
         headers=AUTH_HEADER,
         params={"principal_name": "etl", "environment": "dev"},
-    ).json()
+    ).json()["items"]
     for grant in grants:
         revoked = bound.client.delete(f"/api/v1/grants/{grant['id']}", headers=AUTH_HEADER)
         assert revoked.status_code == 204, revoked.text

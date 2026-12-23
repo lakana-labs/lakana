@@ -39,6 +39,13 @@ Show what needs your attention
 
 Everyone sees the jobs whose newest finished run failed in the last seven days, in every environment they may read (`READ_ENVIRONMENT`), by the rule of `GET /api/v1/runs/failed`, and there the repositories whose newest finished deploy or rollback failed (dry runs do not count). A job, deploy or check that failed several times in a row is one row: the newest failure, with `count` and `since` saying how many and since when. Everyone who may read an environment also sees there each line of a project version deployed before credentials were scanned that looks like a credential (`credential_stored`, with `credential` naming the file, line, rule and commit), until someone who may manage the environment marks it rotated (`credential.actions` holds `rotate` for them; `POST /api/v1/environments/{env}/stored-credentials/{id}/rotated`). An administrator also sees the late tables, the checks whose newest result failed or errored, the open recovery links, the lost workers, their own queries that failed in that time, and every namespace or table name with a dot inside one part, which no query can name until it is renamed (`legacy_name`, with the command that renames it in `command`). Anyone else also sees the late tables and failed checks among the tables they read in the last seven days or opened, and their own queries that failed in that time. A row you may no longer read is left out, never refused. At most 50 rows, newest first. A task or CI token is refused with 403: this is a person's list.
 
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
+
 Answers:
 
 | Status | Meaning | Body |
@@ -53,8 +60,8 @@ Answer fields: `AttentionOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | list of `AttentionItemOut` | yes | At most 50 rows, newest first; empty when nothing needs you. |
-| `truncated` | true or false | yes | Whether more rows were left out. |
+| `items` | list of `AttentionItemOut` | yes | The rows, newest first; empty when nothing needs you. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `GET /api/v1/home/work`
 

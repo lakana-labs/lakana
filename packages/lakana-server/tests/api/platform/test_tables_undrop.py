@@ -89,7 +89,7 @@ def test_a_drop_keeps_the_table_for_the_undo_period_and_undrop_restores_it(
     assert record.purge_after - record.dropped_at == timedelta(days=7)
     listed = client.get(_DROPPED, headers=AUTH_HEADER)
     assert listed.status_code == 200, listed.text
-    (entry,) = listed.json()
+    (entry,) = listed.json()["items"]
     assert entry["name"] == "sales"
     assert entry["namespace"] == "gold"
     assert entry["uuid"] == table["uuid"]
@@ -104,7 +104,7 @@ def test_a_drop_keeps_the_table_for_the_undo_period_and_undrop_restores_it(
     assert restored.json()["uuid"] == table["uuid"]
     assert restored.json()["metadata_location"] == table["metadata_location"]
     assert client.get(f"{_TABLES}/sales", headers=AUTH_HEADER).status_code == 200
-    assert client.get(_DROPPED, headers=AUTH_HEADER).json() == []
+    assert client.get(_DROPPED, headers=AUTH_HEADER).json()["items"] == []
 
 
 def test_purge_makes_the_drop_due_at_once_and_unrestorable(
@@ -120,7 +120,7 @@ def test_purge_makes_the_drop_due_at_once_and_unrestorable(
     assert record.purge_after == record.dropped_at
     (event,) = _dropped_events(settings)
     assert event.detail["reason"] == "purge"
-    assert client.get(_DROPPED, headers=AUTH_HEADER).json()[0]["restorable"] is False
+    assert client.get(_DROPPED, headers=AUTH_HEADER).json()["items"][0]["restorable"] is False
     refused = client.post(f"{_TABLES}/sales/undrop", headers=AUTH_HEADER, json={})
     assert refused.status_code == 409
     assert "undo period ended" in refused.json()["detail"]
@@ -191,7 +191,7 @@ def test_dropped_tables_across_the_environment_are_paged(client: TestClient) -> 
     seen = {(e["namespace"], e["name"]) for e in body["items"] + second["items"]}
     assert seen == {("gold", "sales"), ("silver", "sales")}
     assert client.get(f"{url}?cursor=forged", headers=AUTH_HEADER).status_code == 422
-    assert client.get(f"{url}?limit=201", headers=AUTH_HEADER).status_code == 422
+    assert client.get(f"{url}?limit=1001", headers=AUTH_HEADER).status_code == 422
     assert (
         client.get("/api/v1/environments/nope/dropped-tables", headers=AUTH_HEADER).status_code
         == 404

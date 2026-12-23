@@ -215,7 +215,11 @@ def test_github_without_the_id_token_permission_says_what_to_add() -> None:
         (httpx.Response(403, text=f"denied {ID_TOKEN}"), AuthenticationError, "HTTP 403"),
         (httpx.Response(200, text=f"not json {ID_TOKEN}"), InvalidResponse, "without an ID token"),
         (httpx.Response(200, json={"value": ""}), InvalidResponse, "without an ID token"),
-        (httpx.Response(200, json=[ID_TOKEN]), InvalidResponse, "without an ID token"),
+        (
+            httpx.Response(200, json={"items": [ID_TOKEN], "next_cursor": None}),
+            InvalidResponse,
+            "without an ID token",
+        ),
     ],
 )
 def test_a_refusal_or_an_odd_answer_from_the_runner_never_echoes_it(

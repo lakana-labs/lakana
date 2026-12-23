@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from lakana_core.audit.content import hidden_fields, shown_detail, warn_unclassified
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable, SecurableKind
 from lakana_core.config import ViewAuditConfig
-from lakana_core.errors import ValidationError
+from lakana_core.errors import CursorInvalidError, ValidationError
 from lakana_core.models import AuditEvent, AuditEventType, Principal
 from lakana_core.pagination import (
     CursorValue,
@@ -120,12 +120,12 @@ def audit_cursor_types(sort: str) -> list[KeyType]:
 
     Raises
     ------
-    ValidationError
+    CursorInvalidError
         If `sort` names no field of the log but ``occurred``, whose cursor holds no keys.
     """
     field = sort.partition(":")[0]
     if field not in AUDIT_SORTS or field == "occurred":
-        raise ValidationError(
+        raise CursorInvalidError(
             "The cursor is not valid. Start the listing again without `cursor`; pass the "
             "`next_cursor` of a page only to continue that listing."
         )

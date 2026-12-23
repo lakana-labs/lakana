@@ -7,7 +7,13 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, every_page, query_params, route_of_a_newer_server
+from lakana._http import (
+    HttpTransport,
+    every_page,
+    query_params,
+    route_of_a_newer_server,
+    whole_list,
+)
 from lakana._models import (
     Connection,
     ConnectionEnvironment,
@@ -239,14 +245,14 @@ def _page_from_json(data: dict[str, Any]) -> ConnectionPage:
 
 
 def _environments_from_json(data: object) -> list[ConnectionEnvironment]:
-    """Build the `ConnectionEnvironment` list from a `ConnectionEnvironmentOut` list body.
+    """Build the `ConnectionEnvironment` list from `ConnectionEnvironmentOut` entries.
 
     A field this SDK does not know is ignored.
 
     Parameters
     ----------
     data
-        The decoded body.
+        The decoded entries.
 
     Returns
     -------
@@ -483,7 +489,7 @@ class Connections:
         environment
             The environment.
         limit
-            Most connections returned (1 to 200); `None` leaves it to the server (100).
+            Most connections returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`.
         sort
@@ -525,7 +531,7 @@ class Connections:
         order
             ``asc`` or ``desc``, as `list` takes it.
         page_size
-            Connections per request (1 to 200).
+            Connections per request (1 to 1,000).
 
         Returns
         -------
@@ -558,7 +564,7 @@ class Connections:
         environment
             Only this environment; then a missing right or environment is refused as by `list`.
         limit
-            Most connections returned (1 to 200); `None` leaves it to the server (100).
+            Most connections returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor` of this list.
         sort
@@ -579,7 +585,7 @@ class Connections:
             With `environment`, if it does not exist; or, with a sentence saying so, if the
             server is older than this package and has no `GET /api/v1/connections`.
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 200 or `cursor` is not one the server issued for this
+            If `limit` is outside 1 to 1,000 or `cursor` is not one the server issued for this
             list.
         """
         with route_of_a_newer_server("GET /api/v1/connections", _LIST_ALL_INSTEAD):
@@ -610,7 +616,7 @@ class Connections:
         order
             ``asc`` or ``desc``, as `list` takes it.
         page_size
-            Connections per request (1 to 200).
+            Connections per request (1 to 1,000).
 
         Returns
         -------
@@ -642,12 +648,10 @@ class Connections:
             If the answer is not a list of environments.
         """
         with route_of_a_newer_server("GET /api/v1/connections/environments", _ENVIRONMENTS_INSTEAD):
-            response = self._transport.request(ROUTES["connections.environments"])
-        try:
-            body = response.json()
-        except ValueError:
-            raise InvalidResponse(_ODD_ANSWER.format(what="the environments")) from None
-        return _environments_from_json(body)
+            found = whole_list(
+                self._transport, ROUTES["connections.environments"], what="the environments"
+            )
+        return _environments_from_json(found.items)
 
     def get(self, environment: str, name: str) -> Connection:
         """Show a connection.
@@ -828,10 +832,10 @@ class Connections:
     ) -> QueuedConnectionTestPage:
         """Queue a test of every connection on one page of an environment's list (Test all).
 
-        Needs `MANAGE_CONNECTION` in the environment. The page is the one `list` gives for the
-        same `limit` and `cursor`, newest first. A connection whose test is queued or running and
-        under 10 minutes old is not queued again: its open test is named, with ``queued`` false,
-        so this is never refused for an open test. `test_all` walks every page and waits.
+        Needs `MANAGE_CONNECTION` in the environment. The pages go in the order of `list`, newest
+        first. A connection whose test is queued or running and under 10 minutes old is not queued
+        again: its open test is named, with ``queued`` false, so this is never refused for an
+        open test. `test_all` walks every page and waits.
 
         Parameters
         ----------
@@ -840,7 +844,7 @@ class Connections:
         limit
             Most connections tested (1 to 200); `None` leaves it to the server (200).
         cursor
-            A previous page's `next_cursor`, of this call or of `list`.
+            A previous page's `next_cursor` of this call; a cursor of `list` is refused.
 
         Returns
         -------
@@ -859,8 +863,8 @@ class Connections:
             If the environment does not exist; or, with a sentence saying so, if the server is
             older than this package and has no Test all.
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 200 or `cursor` is not one the server issued for the
-            environment's connection list.
+            If `limit` is outside 1 to 200 or `cursor` is not one the server issued for this
+            call.
         """
         with route_of_a_newer_server(
             "POST /api/v1/environments/{environment_name}/connection-tests", _TEST_ALL_INSTEAD

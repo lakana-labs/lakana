@@ -168,7 +168,7 @@ def list_tokens(
     all_owners
         `--all`: every owner's live tokens.
     limit
-        Most tokens returned (1 to 200) with `--all`; the server's default when omitted.
+        Most tokens returned (1 to 1,000) with `--all`; the server's default when omitted.
     cursor
         The cursor of the page to show with `--all`.
 
@@ -245,7 +245,7 @@ def list_task_tokens(
     env
         Only this environment's tokens.
     limit
-        Most tokens returned (1 to 200); the server's default when omitted.
+        Most tokens returned (1 to 1,000); the server's default when omitted.
     cursor
         The cursor of the page to show.
     """

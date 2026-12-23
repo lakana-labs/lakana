@@ -529,7 +529,11 @@ def _render(tmp_path: Path, listing: _Listing, width: int) -> str:
     """
     api = FakeApi()
     body = {"items": listing.items, "next_cursor": None} if listing.page else listing.items
-    api.on("GET", listing.path, json=body)
+    api.on(
+        "GET",
+        listing.path,
+        json={"items": body, "next_cursor": None} if isinstance(body, list) else body,
+    )
     result = invoke(make_state(tmp_path, api), *listing.argv, env={"COLUMNS": str(width)})
     assert result.exit_code == 0, result.stderr
     return result.stdout
@@ -720,7 +724,7 @@ def test_the_json_of_a_grant_or_policy_listing_keeps_both_id_fields(
     """Only the table has a `subject`; JSON still carries `principal_id` and `group_id`."""
     listing = _LISTINGS[name]
     api = FakeApi()
-    api.on("GET", listing.path, json=listing.items)
+    api.on("GET", listing.path, json={"items": listing.items, "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "--output", "json", *listing.argv)
     assert result.exit_code == 0, result.stderr
     rows = json.loads(result.stdout)

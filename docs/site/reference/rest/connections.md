@@ -73,10 +73,10 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment. |
-| `limit` | query | no | whole number | Most connections returned (1 to 200). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `name` (in any letter case) or `status`, the last test: failed first, then queued or running, then passed, never tested last; `kind` or `environment`; one state, kind or environment by name. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `asc` for the others. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -294,17 +294,17 @@ Answer fields: `ConnectionTestOut`
 
 List the connections of every environment you may read
 
-Without `environment`, lists one page of the connections of every environment where you hold `READ_ENVIRONMENT`, newest first over all of them; each names its `environment`. An environment where you do not hold it is left out, so this is never a 404, and never a 403 but for a task token, which is refused as every connection read is. With `environment`, it answers exactly what `GET /api/v1/environments/{environment_name}/connections` answers, with its 403 and 404. Each connection carries its last test and what you may do with it (`actions`), as in that list: the last test's `id`, `created_at`, `message` and `requested_by` only where you hold `MANAGE_CONNECTION`, and absent elsewhere. `sort` and `order` order the list as on the list of one environment. Send `next_cursor` back as `cursor` with the same sort for the next page; a cursor of the list of one environment or of another order is refused with 422 here.
+Without `environment`, lists one page of the connections of every environment where you hold `READ_ENVIRONMENT`, newest first over all of them; each names its `environment`. An environment where you do not hold it is left out, so this is never a 404, and never a 403 but for a task token, which is refused as every connection read is. With `environment`, it answers exactly what `GET /api/v1/environments/{environment_name}/connections` answers, with its 403 and 404. Each connection carries its last test and what you may do with it (`actions`), as in that list: the last test's `id`, `created_at`, `message` and `requested_by` only where you hold `MANAGE_CONNECTION`, and absent elsewhere. `sort` and `order` order the list as on the list of one environment. Send `next_cursor` back as `cursor` with the same sort for the next page. A cursor of another order, or of one environment's list, is refused with 422.
 
 Parameters:
 
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `environment` | query | no | text or null | Only this environment. |
-| `limit` | query | no | whole number | Most connections returned (1 to 200). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
-| `sort` | query | no | text or null | What the list is sorted by, with the fields of the list of one environment. |
+| `sort` | query | no | text or null | What the connections are sorted by: the fields of one environment's list. |
 | `order` | query | no | text or null | `asc` or `desc`, each field's way by default, as on the list of one environment. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -330,21 +330,35 @@ List the environments whose connections you may read, and what you may do there
 
 Every environment where you hold `READ_ENVIRONMENT`, sorted by name, with its `actions`: `create` and `test` where you hold `MANAGE_CONNECTION`, and `name_secret` (naming an existing secret for a connection) where you hold `MANAGE_SECRET` too. Empty when there is none. A task token is refused with 403, as every connection read is.
 
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
+
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The environments. | list of `ConnectionEnvironmentOut` |
+| `200` | The environments. | `Page_ConnectionEnvironmentOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
+Answer fields: `Page_ConnectionEnvironmentOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `ConnectionEnvironmentOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
+
 ## `POST /api/v1/environments/{environment_name}/connection-tests`
 
 Queue a test of every connection of an environment (Test all), a page at a time
 
-Takes one page of the environment's connection list, newest first (`limit` 1 to 200, default 200), and handles each connection in turn: a connection whose test is queued or running and under 10 minutes old is not queued again, and that test is returned with `queued: false`; an older open test is finished as failed first; every other connection gets a new test with `queued: true`. An open test is never a 409. Poll each test with `GET .../connections/{connection}/tests/{test_id}`, and send `next_cursor` back as `cursor` for the next page; it takes the cursors of `GET /api/v1/environments/{environment_name}/connections` and refuses others with 422. Needs `MANAGE_CONNECTION` in the environment, as a single test does. Answers 404 when the environment does not exist, and 409 when a connection changed at the same time: the connections before it stay queued, and sending the request again returns their tests with `queued: false`.
+Takes one page of the environment's connection list, newest first (`limit` 1 to 200, default 200), and handles each connection in turn: a connection whose test is queued or running and under 10 minutes old is not queued again, and that test is returned with `queued: false`; an older open test is finished as failed first; every other connection gets a new test with `queued: true`. An open test is never a 409. Poll each test with `GET .../connections/{connection}/tests/{test_id}`, and send `next_cursor` back as `cursor` for the next page; the cursor of any other list, that of the connections among them, is refused with 422. Needs `MANAGE_CONNECTION` in the environment, as a single test does. Answers 404 when the environment does not exist, and 409 when a connection changed at the same time: the connections before it stay queued, and sending the request again returns their tests with `queued: false`.
 
 Parameters:
 
@@ -352,7 +366,7 @@ Parameters:
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment. |
 | `limit` | query | no | whole number | Most connections tested (1 to 200). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 

@@ -165,7 +165,7 @@ def test_the_run_route_withholds_the_check_and_counts_it(client: TestClient) -> 
 def test_the_run_checks_route_withholds_the_check(client: TestClient) -> None:
     run_id = _run_with_checks(client)
     answer = client.get(f"{_ENV}/runs/{run_id}/checks", headers=_reader(client))
-    assert [c["check"] for c in answer.json()] == ["positive"]
+    assert [c["check"] for c in answer.json()["items"]] == ["positive"]
 
 
 def test_the_check_listing_withholds_the_check_and_counts_it(client: TestClient) -> None:

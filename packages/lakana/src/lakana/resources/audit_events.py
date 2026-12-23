@@ -161,7 +161,7 @@ class AuditEvents:
         until
             Only yield events at or before this time, if given.
         page_size
-            Events per request, between 1 and 500 inclusive.
+            Events per request, between 1 and 1,000 inclusive.
         kind
             Only yield events of this kind, if given: ``connection`` is every
             ``CONNECTION_*`` type.

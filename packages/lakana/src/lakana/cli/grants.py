@@ -376,7 +376,7 @@ def list_grants(
     kind
         Only grants on objects of this kind.
     limit
-        Most grants returned (1 to 200); the server's default when omitted.
+        Most grants returned (1 to 1,000); the server's default when omitted.
     cursor
         The cursor of the page to show.
     """

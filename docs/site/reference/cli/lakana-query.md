@@ -26,7 +26,7 @@ Running queries come first, then queued ones in the order they will be taken, wi
 | `--submitter` | text | none | Only the queries this principal submitted. |
 | `--origin` | text, repeatable | none | Only queries from here: written, preview, check, write, maintenance or task. Repeat the option or separate the values with commas. |
 | `--since` | text | none | List the queries that ended at or after this date or time (2026-10-18 or 2026-10-18T09:30:00Z, local time without a zone), of any age, instead of the last 24 hours; implies --all. |
-| `--limit` | whole number, 1 to 200 | `100` | Most queries to list. |
+| `--limit` | whole number, 1 to 1000 | `100` | Most queries to list. |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 
 ## `lakana query submit`
@@ -123,7 +123,7 @@ You see your own, and those shared with everyone who may run queries in the envi
 |---|---|---|---|
 | `--env` | text | none | Environment (default: the profile's). |
 | `--all-environments` | flag | off | The saved queries of every environment you may query, with an environment column. |
-| `--limit` | whole number, 1 to 200 | `50` | Most saved queries to list. |
+| `--limit` | whole number, 1 to 1000 | `50` | Most saved queries to list. |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 | `--sort` | text | none | What to sort by: name (the default), updated or created (the latest first). |
 | `--order` | text | none | asc or desc; without it, the direction each --sort field has by default. |

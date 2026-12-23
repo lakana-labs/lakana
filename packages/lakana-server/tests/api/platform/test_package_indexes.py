@@ -64,7 +64,9 @@ def test_register_list_show_update_delete(client: TestClient) -> None:
         "updated_at",
         "credential_environments",
     }
-    assert [row["name"] for row in client.get(_BASE, headers=AUTH_HEADER).json()] == ["team"]
+    assert [row["name"] for row in client.get(_BASE, headers=AUTH_HEADER).json()["items"]] == [
+        "team"
+    ]
     shown = client.get(f"{_BASE}/team", headers=AUTH_HEADER)
     assert shown.json()["credential_secret"] == "team-index"
     patched = client.patch(f"{_BASE}/team", headers=AUTH_HEADER, json={"credential_secret": None})
@@ -138,7 +140,9 @@ def test_a_reader_of_one_environment_lists_and_shows_but_does_not_change(
         },
     )
     assert granted.status_code in (200, 201), granted.text
-    assert [row["url"] for row in client.get(_BASE, headers=header).json()] == [_TEAM["url"]]
+    assert [row["url"] for row in client.get(_BASE, headers=header).json()["items"]] == [
+        _TEAM["url"]
+    ]
     assert client.get(f"{_BASE}/team", headers=header).status_code == 200
     assert client.get(f"{_BASE}/nope", headers=header).status_code == 404
     assert client.delete(f"{_BASE}/team", headers=header).status_code == 403
@@ -174,7 +178,9 @@ def test_a_task_token_is_refused_on_every_route(client: TestClient) -> None:
         }
         for route, response in calls.items():
             assert response.status_code == 403, (kind, route, response.text)
-    assert [row["name"] for row in client.get(_BASE, headers=AUTH_HEADER).json()] == ["team"]
+    assert [row["name"] for row in client.get(_BASE, headers=AUTH_HEADER).json()["items"]] == [
+        "team"
+    ]
 
 
 def test_a_nul_in_the_name_is_a_422_on_every_route_with_a_name(client: TestClient) -> None:
@@ -217,7 +223,7 @@ def test_a_task_token_refusal_is_audited_and_the_same_principals_pat_still_lists
     )
     pat = {"Authorization": f"Bearer {issued.json()['token']}"}
     listed = client.get(_BASE, headers=pat)
-    assert [row["name"] for row in listed.json()] == ["team"]
+    assert [row["name"] for row in listed.json()["items"]] == ["team"]
 
 
 _PASSWORD = "pw-Zq8vK2-never-shown"  # nosec B105 -- a test value that must not leave the server
@@ -281,7 +287,7 @@ def test_every_answer_with_an_index_carries_its_credential_states(client: TestCl
         "update": 200,
     }
     bodies = {route: answer.json() for route, answer in answers.items()}
-    bodies["list"] = bodies["list"][0]
+    bodies["list"] = bodies["list"]["items"][0]
     assert bodies["create"]["credential_environments"] == [
         {"environment": "dev", "state": "set"},
         {"environment": "prod", "state": "missing"},
@@ -349,7 +355,7 @@ def test_a_reader_is_told_only_about_the_environments_they_read(client: TestClie
             "environment": "dev",
         },
     )
-    listed = client.get(_BASE, headers=header).json()
+    listed = client.get(_BASE, headers=header).json()["items"]
     shown = client.get(f"{_BASE}/team", headers=header).json()
     assert listed[0]["credential_environments"] == [{"environment": "dev", "state": "set"}]
     assert shown["credential_environments"] == [{"environment": "dev", "state": "set"}]

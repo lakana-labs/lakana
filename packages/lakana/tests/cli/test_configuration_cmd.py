@@ -49,7 +49,7 @@ _ROWS = [
 
 def _api() -> FakeApi:
     api = FakeApi()
-    api.on("GET", "/api/v1/settings/configuration", json=_ROWS)
+    api.on("GET", "/api/v1/settings/configuration", json={"items": _ROWS, "next_cursor": None})
     return api
 
 

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from lakana._http import HttpTransport
+from lakana._http import HttpTransport, whole_list
 from lakana._models import PackageIndex, PackageIndexCredential
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse
-from lakana.resources.artifacts import _ODD_ANSWER, _array, _object
+from lakana.resources.artifacts import _ODD_ANSWER, _object
 
 UPDATABLE = frozenset({"url", "credential_secret"})
 """Fields `update` may change; mirrors the server."""
@@ -110,8 +110,10 @@ class PackageIndexes:
         list of PackageIndex
             Sorted by name.
         """
-        response = self._transport.request(ROUTES["package_indexes.list"])
-        return [_package_index_from_json(item) for item in _array(response, "the package indexes")]
+        found = whole_list(
+            self._transport, ROUTES["package_indexes.list"], what="the package indexes"
+        )
+        return [_package_index_from_json(item) for item in found.items]
 
     def get(self, name: str) -> PackageIndex:
         """Show a package index.

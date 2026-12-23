@@ -166,7 +166,7 @@ def _active_tokens(app: TestClient, name: str) -> list[object]:
     list
         The tokens whose `revoked_at` is empty.
     """
-    listed = app.get(f"/api/v1/principals/{name}/tokens", headers=AUTH_HEADER).json()
+    listed = app.get(f"/api/v1/principals/{name}/tokens", headers=AUTH_HEADER).json()["items"]
     return [t for t in listed if t["revoked_at"] is None]
 
 
@@ -292,7 +292,7 @@ def _saved_token_is_kims(app: TestClient, state: CliState) -> None:
     token = tomllib.loads(state.profile_path().read_text())["profiles"]["default"]["token"]
     who = app.get("/api/v1/whoami", headers={"Authorization": f"Bearer {token}"})
     assert who.json()["name"] == "kim", who.text
-    listed = app.get("/api/v1/principals/kim/tokens", headers=AUTH_HEADER).json()
+    listed = app.get("/api/v1/principals/kim/tokens", headers=AUTH_HEADER).json()["items"]
     assert "lakana login on laptop-7" in [row["name"] for row in listed]
 
 

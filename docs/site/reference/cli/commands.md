@@ -148,7 +148,7 @@ One page at a time; the last line names the command for the next page when there
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `--env` | text | none | Environment (default: the profile's). |
-| `--limit` | whole number, 1 to 200 | none | Most rows to list (default 100). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 
 ## `lakana run`
@@ -190,7 +190,7 @@ Matching ignores case and finds TEXT anywhere in a name, label or description. E
 | `TEXT` | text | required | What to find; 1 to 200 characters. |
 | `--kind` | text | none | Only this kind of result: table, column, run, principal or term, or a kind a newer server adds. |
 | `--model-kind` | text | none | Only tables whose asset header declares this kind (fact, dimension, wide, staging or feature); other results are left out. |
-| `--limit` | whole number, 1 to 100 | `20` | Most results to show (1 to 100). |
+| `--limit` | whole number, 1 to 1000 | `20` | Most results to show (1 to 1,000). |
 | `--offset` | whole number, 0 or more | `0` | Results to skip, to show the next page. |
 | `--lang` | text | none | Match translated labels and descriptions in this language, such as de or fr-CH. |
 | `--by-kind` | flag | off | Count the results of each kind and show the first of each; then use --kind to list one. |

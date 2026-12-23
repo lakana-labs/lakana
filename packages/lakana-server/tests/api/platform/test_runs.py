@@ -29,7 +29,9 @@ def test_start_show_list_and_log(client: TestClient) -> None:
     assert [t["asset"] for t in body["tasks"]] == ["silver.clean"]
     shown = client.get(f"{_RUNS}/{body['id']}", headers=AUTH_HEADER).json()
     assert shown["tasks"][0]["status"] == "pending"
-    listed = client.get(_RUNS, headers=AUTH_HEADER, params={"repository": "analytics"}).json()
+    listed = client.get(_RUNS, headers=AUTH_HEADER, params={"repository": "analytics"}).json()[
+        "items"
+    ]
     assert [r["id"] for r in listed] == [body["id"]]
     assert listed[0]["tasks"] == []
     log = client.get(f"{_RUNS}/{body['id']}/tasks/silver.clean/log", headers=AUTH_HEADER)
@@ -156,7 +158,7 @@ def test_the_worker_list_is_refused_like_the_scheduler_status(client: TestClient
         session.commit()
     listed = client.get("/api/v1/workers", headers=AUTH_HEADER)
     assert listed.status_code == 200, listed.text
-    (row,) = listed.json()
+    (row,) = listed.json()["items"]
     assert set(row) == {
         "id",
         "host",
@@ -207,7 +209,7 @@ def test_the_worker_list_has_takes(client: TestClient) -> None:
             )
         session.commit()
     listed = client.get("/api/v1/workers", headers=AUTH_HEADER)
-    assert {row["id"]: row["takes"] for row in listed.json()} == {
+    assert {row["id"]: row["takes"] for row in listed.json()["items"]} == {
         "w-1": "pipeline",
         "w-2": "interactive",
     }
@@ -239,7 +241,7 @@ def test_the_worker_list_has_the_sizes_of_the_caches(client: TestClient) -> None
             )
         )
         session.commit()
-    (row,) = client.get("/api/v1/workers", headers=AUTH_HEADER).json()
+    (row,) = client.get("/api/v1/workers", headers=AUTH_HEADER).json()["items"]
     caches = row["caches"]
     assert datetime.fromisoformat(caches.pop("measured_at")) == now
     assert caches == {
@@ -278,7 +280,7 @@ def test_the_worker_list_tells_no_limit_from_a_limit_of_zero(client: TestClient)
                 )
             )
         session.commit()
-    rows = {r["id"]: r for r in client.get("/api/v1/workers", headers=AUTH_HEADER).json()}
+    rows = {r["id"]: r for r in client.get("/api/v1/workers", headers=AUTH_HEADER).json()["items"]}
     assert rows["w-0"]["caches"]["packages_limit_bytes"] == 0
     assert rows["w-old"]["caches"]["packages_limit_bytes"] is None
 
@@ -286,10 +288,10 @@ def test_the_worker_list_tells_no_limit_from_a_limit_of_zero(client: TestClient)
 def test_list_limit_is_bounded_before_it_reaches_the_database(client: TestClient) -> None:
     """A zero, negative or oversized `limit` is 422 (never a Postgres 500); a valid one works."""
     _deploy(client)
-    for bad in ("0", "-1", "201", "x"):
+    for bad in ("0", "-1", "1001", "x"):
         response = client.get(_RUNS, headers=AUTH_HEADER, params={"limit": bad})
         assert response.status_code == 422, bad
-    assert client.get(_RUNS, headers=AUTH_HEADER, params={"limit": "200"}).status_code == 200
+    assert client.get(_RUNS, headers=AUTH_HEADER, params={"limit": "1000"}).status_code == 200
 
 
 def test_no_schema_accepts_run_context_or_break_glass(client: TestClient) -> None:
@@ -473,7 +475,7 @@ def test_the_run_checks_route(client: TestClient) -> None:
     _store_checks(client, run["id"], "a")
     answer = client.get(f"{_RUNS}/{run['id']}/checks", headers=AUTH_HEADER)
     assert answer.status_code == 200, answer.text
-    (result,) = answer.json()
+    (result,) = answer.json()["items"]
     assert set(result) == {
         "run_id",
         "task",
@@ -507,7 +509,7 @@ def test_the_check_routes_mark_a_check_generated_from_the_header(client: TestCli
     _deploy(client)
     run = client.post(_RUNS, headers=AUTH_HEADER, json={"repository": "analytics"}).json()
     _store_checks(client, run["id"], "key_unique", "a", generated=frozenset({"key_unique"}))
-    of_run = client.get(f"{_RUNS}/{run['id']}/checks", headers=AUTH_HEADER).json()
+    of_run = client.get(f"{_RUNS}/{run['id']}/checks", headers=AUTH_HEADER).json()["items"]
     assert {c["check"]: c["generated"] for c in of_run} == {"key_unique": True, "a": False}
     listed = client.get("/api/v1/environments/dev/checks", headers=AUTH_HEADER).json()
     assert {c["check"]: c["generated"] for c in listed["items"]} == {
@@ -542,7 +544,7 @@ def test_the_checks_route_pages_and_filters(client: TestClient) -> None:
     assert unknown["items"] == []
     assert client.get(url, headers=AUTH_HEADER, params={"cursor": "!!"}).status_code == 422
     assert client.get(url, headers=AUTH_HEADER, params={"limit": 0}).status_code == 422
-    assert client.get(url, headers=AUTH_HEADER, params={"limit": 201}).status_code == 422
+    assert client.get(url, headers=AUTH_HEADER, params={"limit": 1001}).status_code == 422
 
 
 def test_the_check_routes_refuse_like_the_run_route(client: TestClient) -> None:
@@ -868,7 +870,7 @@ def test_a_failed_task_carries_failure_with_the_detail_kept(client: TestClient) 
         **plain,
     }
     assert shown["failed_tasks"] == 1
-    listed = client.get(_RUNS, headers=AUTH_HEADER).json()
+    listed = client.get(_RUNS, headers=AUTH_HEADER).json()["items"]
     assert [(r["id"], r["failed_tasks"]) for r in listed] == [(started["id"], 1)]
     log = client.get(f"{_RUNS}/{started['id']}/tasks/silver.clean/log", headers=AUTH_HEADER).json()
     (attempt,) = log["attempts"]
@@ -1099,7 +1101,7 @@ def test_run_actions_follow_the_callers_rights(client: TestClient) -> None:
     assert started["actions"] == ["cancel", "resume"]
     reader = _reader(client)
     for header, words in ((AUTH_HEADER, ["cancel", "resume"]), (reader, [])):
-        listed = client.get(_RUNS, headers=header).json()
+        listed = client.get(_RUNS, headers=header).json()["items"]
         assert [r["actions"] for r in listed] == [words]
         assert client.get(f"{_RUNS}/{started['id']}", headers=header).json()["actions"] == words
     cancelled = client.post(f"{_RUNS}/{started['id']}/cancel", headers=AUTH_HEADER)
@@ -1151,7 +1153,7 @@ def test_get_failed_runs_answers_items_with_task_failure_and_actions(client: Tes
         answer = client.get(_FAILED, headers=header)
         assert answer.status_code == 200, answer.text
         body = answer.json()
-        assert body["truncated"] is False
+        assert body["next_cursor"] is None
         (row,) = body["items"]
         assert (row["run"]["id"], row["run"]["environment"], row["run"]["actions"]) == (
             run_id,
@@ -1178,7 +1180,7 @@ def test_get_failed_runs_without_any_right_is_an_empty_list(client: TestClient) 
     nobody = _token_for(client, "nobody")
     answer = client.get(_FAILED, headers=nobody)
     assert answer.status_code == 200, answer.text
-    assert answer.json() == {"items": [], "truncated": False}
+    assert answer.json() == {"items": [], "next_cursor": None}
     assert client.get(_FAILED, headers=nobody, params={"environment": "dev"}).status_code == 403
 
 
@@ -1188,7 +1190,7 @@ def test_get_failed_runs_with_an_unknown_environment_is_404(client: TestClient) 
 
 
 def test_get_failed_runs_limit_out_of_range_is_422(client: TestClient) -> None:
-    for limit in ("0", "201", "x"):
+    for limit in ("0", "1001", "x"):
         answer = client.get(_FAILED, headers=AUTH_HEADER, params={"limit": limit})
         assert answer.status_code == 422, (limit, answer.text)
 
@@ -1224,7 +1226,7 @@ def test_get_all_runs_answers_items_and_next_cursor(client: TestClient) -> None:
     refused = client.get(
         _ALL,
         headers=AUTH_HEADER,
-        params={"cursor": per_environment.headers["X-Next-Cursor"]},
+        params={"cursor": per_environment.json()["next_cursor"]},
     )
     assert refused.status_code == 422, refused.text
     assert client.get(_ALL).status_code == 401

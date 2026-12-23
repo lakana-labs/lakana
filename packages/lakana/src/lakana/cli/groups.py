@@ -71,7 +71,7 @@ def list_groups(
     member
         Only the groups this principal belongs to.
     limit
-        Most groups returned (1 to 200); the server's default when omitted.
+        Most groups returned (1 to 1,000); the server's default when omitted.
     cursor
         The cursor of the page to show.
     """

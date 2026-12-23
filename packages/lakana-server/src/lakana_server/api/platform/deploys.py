@@ -8,6 +8,7 @@ from __future__ import annotations
 import dataclasses
 import uuid
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -15,15 +16,16 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from lakana_core.auth import AuthorizationService, PrincipalRef
 from lakana_core.errors import ValidationError
 from lakana_core.models import DeployKind
+from lakana_core.pagination import instant_key
 from lakana_core.projects.deploys import DeploymentView, DeployRunView, DeployService
 from lakana_core.projects.stored_credentials import StoredCredentialService
 from lakana_core.runs.operator import deploy_actions, operator_rights_each
 from lakana_server.api.platform.listing import (
-    CursorParam,
     OrderParam,
+    Page,
+    Paging,
     SortParam,
-    TableCursorParam,
-    set_next_cursor,
+    get_paging,
 )
 from lakana_server.api.platform.schemas import (
     AbTestChangeOut,
@@ -198,40 +200,29 @@ def create_deploy(
     return DeployAccepted(id=view.id, status=view.status.value)
 
 
-@router.get("/deploys", response_model=list[DeployOut], responses=errors(403, 404))
-def list_deploys(
-    env: str,
-    response: Response,
+@dataclass(frozen=True)
+class DeployFilters:
+    """What a list of deploys is narrowed to and sorted by.
+
+    The two lists take the same ones: `get_deploy_filters` declares and documents them once.
+    """
+
+    repository: str | None
+    sort: str | None
+    order: str | None
+
+
+def get_deploy_filters(
     repository: str | None = Query(default=None, max_length=255),
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: CursorParam = None,
     sort: SortParam = None,
     order: OrderParam = None,
-    principal: PrincipalRef = Depends(get_principal),
-    service: DeployService = Depends(get_deploy_service),
-    authz: AuthorizationService = Depends(get_grant_authorization),
-) -> list[DeployOut]:
-    """List an environment's deploys.
-
-    Lists the deploy history, newest first, one page at a time, or in the order `sort` and
-    `order` ask for: deploys of one state come newest first. The cursor of the next page is in
-    the `X-Next-Cursor` response header and is absent on the last page; send the same
-    `repository` and sort with every page. Needs `READ_ENVIRONMENT`. Answers 404 when the
-    environment or repository does not exist and 422 for a `limit` below 1, an unknown `sort`
-    or `order`, or a `cursor` this server did not issue for this list in this order.
+) -> DeployFilters:
+    """Read the filters and the sort of a list of deploys.
 
     Parameters
     ----------
-    env
-        Environment name.
-    response
-        The response, to set the cursor header on.
     repository
         Only this repository's deploys.
-    limit
-        Most deploys returned (1 to 200).
-    cursor
-        The `X-Next-Cursor` of the previous page.
     sort
         What the list is sorted by: `created` (the default), `status`, `kind`, `repository`
         or `who` (whoever asked; a deploy whose submitter was deleted last); deploys of one
@@ -239,6 +230,91 @@ def list_deploys(
     order
         `asc` or `desc`; by default `desc` for `created` (the newest first), `asc` for
         `status`.
+
+    Returns
+    -------
+    DeployFilters
+        What the client asked for, its lists of values flattened.
+    """
+    return DeployFilters(
+        repository=repository,
+        sort=sort,
+        order=order,
+    )
+
+
+def _deploy_page(
+    environment: str | None,
+    filters: DeployFilters,
+    paging: Paging,
+    principal: PrincipalRef,
+    service: DeployService,
+    authz: AuthorizationService,
+) -> DeployPageOut:
+    """Answer one page of deploys: of one environment, or of every one the caller may read.
+
+    Parameters
+    ----------
+    environment
+        Only this environment, refused when the caller may not read it; `None` for every one.
+    filters
+        The filters and the sort.
+    paging
+        The page size, and where in the list the page starts.
+    principal
+        The authenticated caller.
+    service
+        The deploy service.
+    authz
+        The authorization service, asked what the caller may do on each row.
+
+    Returns
+    -------
+    DeployPageOut
+        The rows and the cursor of the next page.
+    """
+    views, next_cursor = service.list_all_deploys_page(
+        principal,
+        environment=environment,
+        limit=paging.limit,
+        cursor=paging.cursor,
+        repository=filters.repository,
+        sort=filters.sort,
+        order=filters.order,
+    )
+    words = deploy_words(authz, principal, [view.environment for view in views])
+    return DeployPageOut(
+        items=[_to_out(view, words[view.environment]) for view in views],
+        next_cursor=paging.next(next_cursor),
+    )
+
+
+@router.get("/deploys", response_model=DeployPageOut, responses=errors(403, 404))
+def list_deploys(
+    env: str,
+    filters: DeployFilters = Depends(get_deploy_filters),
+    paging: Paging = Depends(get_paging),
+    principal: PrincipalRef = Depends(get_principal),
+    service: DeployService = Depends(get_deploy_service),
+    authz: AuthorizationService = Depends(get_grant_authorization),
+) -> DeployPageOut:
+    """List an environment's deploys.
+
+    Lists the deploy history, newest first, one page at a time, or in the order `sort` and `order`
+    ask for: deploys of one state come newest first. `next_cursor` is the `cursor` of the next page
+    and `null` on the last; send the same `repository` and sort with every page. Needs
+    `READ_ENVIRONMENT`. Answers 404 when the environment or repository does not exist and 422 for a
+    `limit` outside 1 to 1,000, an unknown `sort` or `order`, or a `cursor` this server did not
+    issue for this list in this order.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    filters
+        Which repository's deploys, and the sort: the same for one environment and for every one.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -248,15 +324,10 @@ def list_deploys(
 
     Returns
     -------
-    list of DeployOut
+    DeployPageOut
         Newest first.
     """
-    views, next_cursor = service.history_page(
-        principal, env, repository=repository, limit=limit, cursor=cursor, sort=sort, order=order
-    )
-    set_next_cursor(response, next_cursor)
-    words = deploy_words(authz, principal, [env])[env]
-    return [_to_out(view, words) for view in views]
+    return _deploy_page(env, filters, paging, principal, service, authz)
 
 
 @router.get("/deploys/{deploy_id}", response_model=DeployOut, responses=errors(403, 404))
@@ -316,12 +387,13 @@ def _deployment_out(view: DeploymentView) -> DeploymentOut:
     )
 
 
-@router.get("/deployments", response_model=list[DeploymentOut], responses=errors(403, 404))
+@router.get("/deployments", response_model=Page[DeploymentOut], responses=errors(403, 404))
 def list_deployments(
     env: str,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: DeployService = Depends(get_deploy_service),
-) -> list[DeploymentOut]:
+) -> Page[DeploymentOut]:
     """List what is deployed in an environment.
 
     Lists, per repository, the project version that is currently deployed. Needs
@@ -331,6 +403,8 @@ def list_deployments(
     ----------
     env
         Environment name.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -338,10 +412,11 @@ def list_deployments(
 
     Returns
     -------
-    list of DeploymentOut
+    Page of DeploymentOut
         Sorted by repository.
     """
-    return [_deployment_out(row) for row in service.deployments(principal, env)]
+    page = paging.cut(service.deployments(principal, env), lambda row: (row.repository,))
+    return Page(items=[_deployment_out(row) for row in page.items], next_cursor=page.next_cursor)
 
 
 @router.put("/deployments/{repo}/run-as", response_model=DeploymentOut, responses=errors(403, 404))
@@ -575,8 +650,7 @@ def get_project_version(
 @router.get("/orphans", response_model=OrphansOut, responses=errors(403, 404))
 def list_orphans(
     env: str,
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: TableCursorParam = None,
+    paging: Paging = Depends(get_paging),
     sort: SortParam = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
@@ -594,10 +668,8 @@ def list_orphans(
     ----------
     env
         Environment name.
-    limit
-        Most orphans returned (1 to 200).
-    cursor
-        The `next_cursor` of the previous page.
+    paging
+        The page size, and where in the list the page starts.
     sort
         What the list is sorted by: `repository` (the default, then the table), `name` (the
         table's name) or `kind`.
@@ -613,9 +685,11 @@ def list_orphans(
     OrphansOut
         Readable orphans and a hidden count.
     """
-    report = service.orphans(principal, env, limit=limit, cursor=cursor, sort=sort, order=order)
+    report = service.orphans(
+        principal, env, limit=paging.limit, cursor=paging.cursor, sort=sort, order=order
+    )
     return OrphansOut(
-        orphans=[
+        items=[
             OrphanOut(
                 repository=o.repository,
                 table=o.table,
@@ -626,20 +700,21 @@ def list_orphans(
             for o in report.orphans
         ],
         hidden=report.hidden,
-        next_cursor=report.next_cursor,
+        next_cursor=paging.next(report.next_cursor),
     )
 
 
 @router.get(
     "/stored-credentials",
-    response_model=list[StoredCredentialListOut],
+    response_model=Page[StoredCredentialListOut],
     responses=errors(403, 404),
 )
 def list_stored_credentials(
     env: str,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: StoredCredentialService = Depends(get_stored_credential_service),
-) -> list[StoredCredentialListOut]:
+) -> Page[StoredCredentialListOut]:
     """List the lines of stored project versions that look like a credential, newest first.
 
     The scan of the versions deployed before credentials were scanned finds them; each is one
@@ -651,6 +726,8 @@ def list_stored_credentials(
     ----------
     env
         Environment name.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -658,23 +735,31 @@ def list_stored_credentials(
 
     Returns
     -------
-    list of StoredCredentialListOut
-        At most 200 stored versions' lines, grouped.
+    Page of StoredCredentialListOut
+        Stored versions' lines, grouped, the newest first.
     """
-    return [
-        StoredCredentialListOut(
-            id=str(group.id),
-            repository=group.repository,
-            path=group.path,
-            line=group.line,
-            rule=group.rule,
-            commit=group.commit,
-            project_version_id=group.project_version_id,
-            versions=group.versions,
-            found_at=group.found_at,
-        )
-        for group in service.groups(principal, env)
-    ]
+    page = paging.cut(
+        service.groups(principal, env),
+        lambda group: (instant_key(group.found_at), str(group.id)),
+        descending=True,
+    )
+    return Page(
+        items=[
+            StoredCredentialListOut(
+                id=str(group.id),
+                repository=group.repository,
+                path=group.path,
+                line=group.line,
+                rule=group.rule,
+                commit=group.commit,
+                project_version_id=group.project_version_id,
+                versions=group.versions,
+                found_at=group.found_at,
+            )
+            for group in page.items
+        ],
+        next_cursor=page.next_cursor,
+    )
 
 
 @router.post(
@@ -716,49 +801,35 @@ def mark_stored_credential_rotated(
     return StoredCredentialRotatedOut(marked=service.mark_rotated(principal, env, credential_id))
 
 
-# Each list route declares and documents its own query parameters, which the OpenAPI document and
-# the REST reference are built from; these repeat those of `list_deploys`, with `environment`.
-# jscpd:ignore-start
 @all_deploys_router.get("", response_model=DeployPageOut, responses=errors(403, 404))
 def list_all_deploys(
     environment: str | None = Query(default=None, max_length=255),
-    repository: str | None = Query(default=None, max_length=255),
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: CursorParam = None,
-    sort: SortParam = None,
-    order: OrderParam = None,
+    filters: DeployFilters = Depends(get_deploy_filters),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: DeployService = Depends(get_deploy_service),
     authz: AuthorizationService = Depends(get_grant_authorization),
 ) -> DeployPageOut:
-    # jscpd:ignore-end
     """List the deploys of every environment you may read.
 
-    Without `environment`, lists the deploys of every environment where you hold
-    `READ_ENVIRONMENT`, newest first, in one list. An environment you may not read is left
-    out, so this is never a 403 or a 404. With `environment`, it answers exactly what
-    `GET /api/v1/environments/{env}/deploys` answers, with its 403 and 404, in this body. Each
-    deploy names its `environment`; `jobs` is `null` here, read one deploy for it. Send
-    `next_cursor` back as `cursor` with the same `repository` and sort for the next page;
-    `sort` and `order` order the list as on the list of one environment, and a cursor of that
-    list is refused with 422 here. Answers 404 when `repository` does not exist and 422 for a
-    `limit` outside 1 to 200, an unknown `sort` or `order`, or a `cursor` this server did not
-    issue for this list in this order.
+    Without `environment`, lists the deploys of every environment where you hold `READ_ENVIRONMENT`,
+    newest first, in one list. An environment you may not read is left out, so this is never a 403
+    or a 404. With `environment`, it answers exactly what `GET /api/v1/environments/{env}/deploys`
+    answers, with its 403 and 404, in this body. Each deploy names its `environment`; `jobs` is
+    `null` here, read one deploy for it. Send `next_cursor` back as `cursor` with the same
+    `repository` and sort for the next page; `sort` and `order` order the list as on the list of one
+    environment, and a cursor of that list is refused with 422 here. Answers 404 when `repository`
+    does not exist and 422 for a `limit` outside 1 to 1,000, an unknown `sort` or `order`, or a
+    `cursor` this server did not issue for this list in this order.
 
     Parameters
     ----------
     environment
         Only this environment.
-    repository
-        Only this repository's deploys.
-    limit
-        Page size (1 to 200).
-    cursor
-        The `next_cursor` of the previous page.
-    sort
-        What the list is sorted by, with the fields of the list of one environment.
-    order
-        `asc` or `desc`, each field's way by default, as on the list of one environment.
+    filters
+        Which repository's deploys, and the sort: the same for one environment and for every one.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -771,16 +842,4 @@ def list_all_deploys(
     DeployPageOut
         The deploys and the cursor of the next page (`null` on the last).
     """
-    views, next_cursor = service.list_all_deploys_page(
-        principal,
-        environment=environment,
-        repository=repository,
-        limit=limit,
-        cursor=cursor,
-        sort=sort,
-        order=order,
-    )
-    words = deploy_words(authz, principal, [view.environment for view in views])
-    return DeployPageOut(
-        items=[_to_out(view, words[view.environment]) for view in views], next_cursor=next_cursor
-    )
+    return _deploy_page(environment, filters, paging, principal, service, authz)

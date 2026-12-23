@@ -382,14 +382,34 @@ def test_page_in_order_breaks_equal_primary_keys_by_the_tiebreak() -> None:
     assert second == ([("t1", "c")], None)
 
 
+def test_page_in_order_runs_each_part_of_the_key_its_own_way() -> None:
+    rows = [("t2", "b"), ("t1", "a"), ("t2", "a"), ("t1", "b")]
+    seen: list[tuple[str, str]] = []
+    cursor: str | None = None
+    while True:
+        page = page_in_order(
+            rows,
+            kind="k",
+            key_of=lambda r: r,
+            limit=1,
+            cursor=cursor,
+            descending=(True, False),
+        )
+        seen += page.items
+        cursor = page.next_cursor
+        if cursor is None:
+            break
+    assert seen == [("t2", "a"), ("t2", "b"), ("t1", "a"), ("t1", "b")]
+
+
 def test_page_in_order_refuses_a_key_that_is_not_unique() -> None:
     with pytest.raises(ValueError, match="unique"):
         _page(["a", "a"])
 
 
-@pytest.mark.parametrize("limit", [0, -1, 201])
+@pytest.mark.parametrize("limit", [0, -1, 1001])
 def test_page_in_order_refuses_a_limit_out_of_range(limit: int) -> None:
-    with pytest.raises(ValidationError, match=rf"limit must be between 1 and 200; got {limit}\."):
+    with pytest.raises(ValidationError, match=rf"limit must be between 1 and 1000; got {limit}\."):
         _page(["a"], limit=limit)
 
 

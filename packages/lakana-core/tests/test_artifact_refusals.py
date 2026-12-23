@@ -136,6 +136,7 @@ def test_the_iceberg_surface_never_sees_an_artifact(session: Session, tmp_path: 
     assert catalog.table_exists(p, _REF) is False
     assert catalog.list_tables(p, "dev", _REF.namespace, include_views=False) == []
     assert catalog.list_tables(p, "dev", _REF.namespace) == [_REF]
+    assert catalog.list_table_page(p, "dev", _REF.namespace).items == [_REF]
     not_exposed = (
         "gold.churn is an artifact; artifacts have no Iceberg metadata and are not exposed over "
         "the Iceberg REST catalog."
@@ -370,7 +371,9 @@ def test_an_undrop_cannot_take_an_artifacts_name_and_never_lists_one(
     assert "an artifact of that name exists in gold" in str(caught.value)
     with pytest.raises(NotFoundError):
         catalog.undrop_table(p, _REF)
-    assert [d.name for d in catalog.list_dropped_tables(p, "dev", _REF.namespace)] == ["other"]
+    assert [d.name for d in catalog.list_dropped_tables(p, "dev", _REF.namespace).items] == [
+        "other"
+    ]
     assert [d.name for d in catalog.list_environment_dropped_tables(p, "dev").items] == ["other"]
 
 
@@ -832,6 +835,7 @@ _ARTIFACT_HANDLING = {
         "set_column_description": "refuses",
         "can_read_table": "describes",
         "table_exists": "hides",
+        "list_table_page": "lists",
         "list_tables": "lists",
         "check_can_append": "refuses",
         "append": "refuses",

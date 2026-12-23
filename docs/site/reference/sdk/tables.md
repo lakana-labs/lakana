@@ -84,7 +84,7 @@ The values of a masked column, and every null rate and range under a row filter 
 | `days` | `int | None` | `None` | How far back, from 1 to the server's health signal window (``LAKANA_HEALTH__RETENTION_DAYS``, 90 by default); 30 when `None`. |
 | `signal` | `str | None` | `None` | Only this signal: ``freshness``, ``volume``, ``null_rate``, ``range``, ``schema`` or ``drift``. |
 | `column` | `str | None` | `None` | Only this column. |
-| `limit` | `int | None` | `None` | Most observations returned (1 to 200); the server's default (100) when `None`. |
+| `limit` | `int | None` | `None` | Most observations returned (1 to 1,000); the server's default (100) when `None`. |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
 Returns: `HealthSignalPage`. The observations and the cursor of the next page (`None` on the last).
@@ -259,7 +259,7 @@ The tables of one page; `expiring_page` also returns the cursor of the next one,
 | `environment` | `str` | required | The environment name. |
 | `within_days` | `int | None` | `None` | The window, 1 to 3,650 days; the server's warning window (7 days by default) when `None`. |
 | `namespace` | `str | None` | `None` | Only the tables of this dot-joined namespace and of the ones beneath it. |
-| `limit` | `int | None` | `None` | Most tables returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most tables returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `within_days` and `namespace`. |
 
 Returns: `list of TableRetention`. The tables you may read that expire within the window, with who set the retention.
@@ -280,7 +280,7 @@ List one page of the expiring tables, soonest first, with the next cursor.
 | `environment` | `str` | required | The environment name. |
 | `within_days` | `int | None` | `None` | The window, 1 to 3,650 days; the server's warning window when `None`. |
 | `namespace` | `str | None` | `None` | Only the tables of this dot-joined namespace and of the ones beneath it. |
-| `limit` | `int | None` | `None` | Most tables returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most tables returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `within_days` and `namespace`. |
 
 Returns: `TableRetentionPage`. The tables, and the cursor for the next page (`None` on the last).
@@ -301,7 +301,7 @@ Yield every expiring table, soonest first, fetching pages as needed.
 | `environment` | `str` | required | The environment name. |
 | `within_days` | `int | None` | `None` | The window, 1 to 3,650 days; the server's warning window when `None`. |
 | `namespace` | `str | None` | `None` | Only the tables of this dot-joined namespace and of the ones beneath it. |
-| `page_size` | `int` | `100` | Tables per request (1 to 200). |
+| `page_size` | `int` | `100` | Tables per request (1 to 1,000). |
 
 Returns: `Iterator of TableRetention`. Each table, once.
 
@@ -331,7 +331,7 @@ List one page of the dropped tables of every namespace of an environment.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
-| `limit` | `int | None` | `None` | Most tables returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most tables returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
 Returns: `DroppedTablePage`. Newest drop first, each with its namespace and the time its files are deleted, and the cursor for the next page (`None` on the last).
@@ -350,7 +350,7 @@ Yield every dropped table of an environment, newest drop first.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
-| `page_size` | `int` | `100` | Tables per request (1 to 200). |
+| `page_size` | `int` | `100` | Tables per request (1 to 1,000). |
 
 Returns: `Iterator of DroppedTable`. Each dropped table, once.
 

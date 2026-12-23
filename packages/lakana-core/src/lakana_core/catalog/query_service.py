@@ -51,6 +51,7 @@ from lakana_core.pagination import (
     ListSort,
     Position,
     SortKey,
+    check_list_limit,
     decode_cursor,
     encode_cursor,
     encode_sorted_cursor,
@@ -100,9 +101,6 @@ BATCH_ROWS_READ_ONLY = "batch_rows is for a read; a write run stores no result. 
 QUERY_LIST_ENDED_SECONDS = 86_400
 """How long a run stays in `list_queries(include_ended=True)` after it ended: 24 hours, unless the
 caller names an older `since`."""
-
-QUERY_LIST_MAX = 200
-"""The most rows `list_queries` returns."""
 
 _RUNNING, _QUEUED, _ENDED = 0, 1, 2
 """The parts a listing is read in, in order; a cursor names the part of its last row."""
@@ -303,12 +301,11 @@ class _ListFilters:
         Raises
         ------
         ValidationError
-            If `limit` is outside 1 to 200, a status or an origin is unknown, `since` has no
+            If `limit` is out of range, a status or an origin is unknown, `since` has no
             time zone, `sort` or `order` is unknown, or `cursor` is not one this server issued
             for the list `kind` in its own order (a sorted cursor is read later).
         """
-        if not 1 <= limit <= QUERY_LIST_MAX:
-            raise ValidationError(f"limit must be between 1 and {QUERY_LIST_MAX}, not {limit}.")
+        check_list_limit(limit)
         statuses = parse_choices("status", status, QueryRunStatus, any_case=True)
         origins = parse_choices("origin", origin, QueryOrigin)
         if since is not None and since.tzinfo is None:
@@ -795,7 +792,7 @@ class QueryService:
         NotFoundError
             If the environment does not exist.
         ValidationError
-            If `limit` is outside 1 to 200.
+            If `limit` is out of range.
         """
         return self.list_queries_page(p, environment, include_ended=include_ended, limit=limit)[0]
 
@@ -896,7 +893,7 @@ class QueryService:
         NotFoundError
             If the environment does not exist.
         ValidationError
-            If `limit` is outside 1 to 200, a status or an origin is unknown, `since` has no
+            If `limit` is out of range, a status or an origin is unknown, `since` has no
             time zone, or `cursor` is not one this server issued for the queries list.
         """
         scope = Securable.environment_scope(environment)
@@ -999,7 +996,7 @@ class QueryService:
         NotFoundError
             With `environment` only, if it does not exist.
         ValidationError
-            If `limit` is outside 1 to 200, a status or an origin is unknown, `since` has no
+            If `limit` is out of range, a status or an origin is unknown, `since` has no
             time zone, or `cursor` is not one this server issued for this list.
         AuditUnavailableError
             If a manager's page could not be audited; the page is not returned.

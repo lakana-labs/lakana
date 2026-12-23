@@ -102,8 +102,8 @@ def test_failures_in_a_row_are_counted_on_postgres(engine: Engine) -> None:
         )
         newest, deploy_id = str(runs[-1].id), str(deploy.id)
         service = AttentionService(session, GrantAuthorization(session), lease_seconds=60)
-        items, truncated = service.for_caller(admin)
-    assert truncated is False
+        items, next_cursor = service.for_caller(admin)
+    assert next_cursor is None
     assert items == [
         AttentionItem(
             "deploy_failed",

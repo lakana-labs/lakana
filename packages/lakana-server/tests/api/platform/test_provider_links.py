@@ -121,7 +121,7 @@ def test_token_outside_the_window_is_401_with_the_next_step(client: TestClient) 
     r = client.get("/api/v1/whoami", headers=_bearer(token))
     assert r.status_code == 401, r.text
     assert "Sign in to Lakana in the browser" in r.json()["detail"]
-    listed = client.get("/api/v1/principals/carol/tokens", headers=AUTH_HEADER).json()
+    listed = client.get("/api/v1/principals/carol/tokens", headers=AUTH_HEADER).json()["items"]
     assert [t["revoked_at"] for t in listed] == [None]
 
 
@@ -218,7 +218,7 @@ def test_person_page_shows_the_link_to_admins_only(client: TestClient) -> None:
     assert client.post("/api/v1/grants", headers=AUTH_HEADER, json=grant).status_code == 201
     r = client.get("/api/v1/principals/carol", headers=_bearer(dave))
     assert (r.status_code, r.json()["provider_link"]) == (200, None), r.text
-    listed = client.get("/api/v1/principals", headers=AUTH_HEADER).json()
+    listed = client.get("/api/v1/principals", headers=AUTH_HEADER).json()["items"]
     assert {p["name"]: p["provider_link"] is not None for p in listed}["carol"] is True
 
 

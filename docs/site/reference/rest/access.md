@@ -125,15 +125,29 @@ List the scopes access files manage, for whoever manages row filters and masks
 
 Each scope with the name of the file that manages it and when that file was applied, sorted by scope. A write of a row filter or column mask in a managed scope answers 409; this tells a policy manager so before the write. Needs `MANAGE_POLICY` on the instance (which the `ADMIN` role holds); `GET /api/v1/access/status` tells an administrator more.
 
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
+
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Each managed scope. | list of `ManagedScopeBriefOut` |
+| `200` | Each managed scope. | `Page_ManagedScopeBriefOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_ManagedScopeBriefOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `ManagedScopeBriefOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `GET /api/v1/access/status`
 

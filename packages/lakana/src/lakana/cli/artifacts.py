@@ -609,7 +609,7 @@ def list_uploads(
         typer.Argument(help="Only this artifact (namespace.name); every artifact by default."),
     ] = None,
     env: _ENV = None,
-    limit: Annotated[int, typer.Option("--limit", min=1, max=500, help="Uploads per page.")] = 100,
+    limit: Annotated[int, typer.Option("--limit", min=1, max=1000, help="Uploads per page.")] = 100,
     cursor: Annotated[
         str | None, typer.Option("--cursor", help="Continue from a previous page.")
     ] = None,

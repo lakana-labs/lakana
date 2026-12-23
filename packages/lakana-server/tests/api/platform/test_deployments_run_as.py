@@ -58,11 +58,13 @@ def test_bind_list_and_clear(client: TestClient) -> None:
     bound = client.put(f"{_BASE}/run-as", headers=AUTH_HEADER, json={"principal": "etl"})
     assert bound.status_code == 200, bound.text
     assert bound.json()["run_as"] == "etl"
-    listed = client.get("/api/v1/environments/dev/deployments", headers=AUTH_HEADER).json()
+    listed = client.get("/api/v1/environments/dev/deployments", headers=AUTH_HEADER).json()["items"]
     assert listed[0]["run_as"] == "etl"
     cleared = client.delete(f"{_BASE}/run-as", headers=AUTH_HEADER)
     assert (cleared.status_code, cleared.content) == (204, b"")
-    (listed,) = client.get("/api/v1/environments/dev/deployments", headers=AUTH_HEADER).json()
+    (listed,) = client.get("/api/v1/environments/dev/deployments", headers=AUTH_HEADER).json()[
+        "items"
+    ]
     assert listed["run_as"] is None
 
 
@@ -115,7 +117,10 @@ def test_undeploy_and_its_conflict(client: TestClient) -> None:
         stored.status = RunStatus.CANCELLED
         session.commit()
     assert client.delete(_BASE, headers=AUTH_HEADER).status_code == 204
-    assert client.get("/api/v1/environments/dev/deployments", headers=AUTH_HEADER).json() == []
+    assert (
+        client.get("/api/v1/environments/dev/deployments", headers=AUTH_HEADER).json()["items"]
+        == []
+    )
     assert client.delete(_BASE, headers=AUTH_HEADER).status_code == 404
     assert client.delete("/api/v1/repositories/analytics", headers=AUTH_HEADER).status_code == 204
 
@@ -166,12 +171,18 @@ def test_undeploy_takes_the_version_the_caller_saw(client: TestClient) -> None:
         _BASE, headers=AUTH_HEADER, params={"expected_project_version_id": "v1"}
     )
     assert malformed.status_code == 422
-    assert client.get("/api/v1/environments/dev/deployments", headers=AUTH_HEADER).json() != []
+    assert (
+        client.get("/api/v1/environments/dev/deployments", headers=AUTH_HEADER).json()["items"]
+        != []
+    )
     seen = client.delete(
         _BASE, headers=AUTH_HEADER, params={"expected_project_version_id": str(version_id)}
     )
     assert seen.status_code == 204
-    assert client.get("/api/v1/environments/dev/deployments", headers=AUTH_HEADER).json() == []
+    assert (
+        client.get("/api/v1/environments/dev/deployments", headers=AUTH_HEADER).json()["items"]
+        == []
+    )
 
 
 def test_undeploy_needs_deploy(client: TestClient) -> None:

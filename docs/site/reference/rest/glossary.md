@@ -22,8 +22,8 @@ Parameters:
 | `repository` | query | no | text or null | Only terms this repository defines. |
 | `q` | query | no | text or null | Only terms whose key, name, synonym or definition contains this text, in the main language or yours, ignoring case; 1 to 200 characters. Send the same q with each cursor. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
-| `limit` | query | no | whole number | Most terms returned (1 to 200). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 

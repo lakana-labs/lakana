@@ -193,7 +193,7 @@ def test_three_steps_store_version_one(
     shown = dataclasses.replace(version, actions=("delete",))
     assert service.get_version(principal, ARTIFACT_REF) == shown
     assert service.get_version(principal, ARTIFACT_REF, 1) == shown
-    listed = service.list_versions(principal, ARTIFACT_REF)
+    listed = service.list_versions(principal, ARTIFACT_REF).items
     assert [(v.version, v.files) for v in listed] == [(1, ())]
 
 
@@ -335,7 +335,7 @@ def test_a_second_version_uploads_only_what_the_store_lacks(
     )
     second = service.commit_upload(principal, ARTIFACT_REF, upload.upload_id)
     assert second.version.version == 2
-    assert [v.version for v in service.list_versions(principal, ARTIFACT_REF)] == [2, 1]
+    assert [v.version for v in service.list_versions(principal, ARTIFACT_REF).items] == [2, 1]
     assert service.get_artifact(principal, ARTIFACT_REF).current_version == 2
     assert _events(session).count("ARTIFACT_CREATED") == 1
 
@@ -542,7 +542,7 @@ def test_listing_versions_sends_a_fixed_number_of_statements_and_no_manifest(
     service.delete_version(principal, ARTIFACT_REF, 1)
     many: list[VersionView] = []
     statements = _statements_of(
-        session, lambda: many.extend(service.list_versions(principal, ARTIFACT_REF))
+        session, lambda: many.extend(service.list_versions(principal, ARTIFACT_REF).items)
     )
     assert len(statements) == len(few)
     assert not [text for text in statements if "manifest_json" in text]
@@ -863,7 +863,7 @@ def test_a_damaged_stored_manifest_is_reported_not_raised(
             "The stored manifest of version 1 of models.churn is damaged; delete the version and "
             "run the asset again."
         )
-    assert [v.version for v in service.list_versions(principal, ARTIFACT_REF)] == [1]
+    assert [v.version for v in service.list_versions(principal, ARTIFACT_REF).items] == [1]
 
 
 def test_a_commit_records_an_edge_from_every_source(

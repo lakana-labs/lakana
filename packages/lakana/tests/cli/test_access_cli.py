@@ -119,11 +119,20 @@ def _api() -> FakeApi:
         params = request.url.params
         if "principal_name" in params:
             owner = {"alice": _ALICE_ID, "ci-bot": _BOT_ID}.get(params["principal_name"])
-            return httpx.Response(200, json=[g for g in _GRANTS if g["principal_id"] == owner])
+            return httpx.Response(
+                200,
+                json={
+                    "items": [g for g in _GRANTS if g["principal_id"] == owner],
+                    "next_cursor": None,
+                },
+            )
         if "group_name" in params:
             same = params["group_name"] == "analysts"
-            return httpx.Response(200, json=[g for g in _GRANTS if same and g["group_id"]])
-        return httpx.Response(200, json=_GRANTS)
+            return httpx.Response(
+                200,
+                json={"items": [g for g in _GRANTS if same and g["group_id"]], "next_cursor": None},
+            )
+        return httpx.Response(200, json={"items": _GRANTS, "next_cursor": None})
 
     api.routes["GET", "/api/v1/grants"] = grants
     return api
@@ -349,7 +358,7 @@ def test_grant_list_shows_names_without_listing_principals(tmp_path: Path) -> No
 def test_grant_list_names_a_group_without_listing_groups(tmp_path: Path) -> None:
     """A group grant is named from the answer alone, even when no filter is given."""
     api = FakeApi()
-    api.on("GET", "/api/v1/grants", json=[_GRANTS[2]])
+    api.on("GET", "/api/v1/grants", json={"items": [_GRANTS[2]], "next_cursor": None})
 
     result = invoke(make_state(tmp_path, api), "grant", "list")
 
@@ -391,7 +400,9 @@ def test_grant_list_with_a_filter_reads_the_type_from_the_answer(tmp_path: Path)
 def test_grant_list_falls_back_to_ids_when_names_cannot_be_read(tmp_path: Path) -> None:
     """An older server that sends no names still gets its grants listed, by id."""
     api = FakeApi()
-    api.on("GET", "/api/v1/grants", json=[_without_names(_GRANTS[0])])
+    api.on(
+        "GET", "/api/v1/grants", json={"items": [_without_names(_GRANTS[0])], "next_cursor": None}
+    )
 
     result = invoke(make_state(tmp_path, api), "grant", "list")
 
@@ -473,11 +484,14 @@ def test_long_names_never_push_the_id_out_at_80_columns(tmp_path: Path) -> None:
     api.on(
         "GET",
         "/api/v1/grants",
-        json=[
-            _LONG,
-            _grant(_ANALYST_GRANT, principal_id=_ALICE_ID),
-            _grant(_GROUP_GRANT, principal_id=None, group_id=_GROUP_ID, role="VIEWER"),
-        ],
+        json={
+            "items": [
+                _LONG,
+                _grant(_ANALYST_GRANT, principal_id=_ALICE_ID),
+                _grant(_GROUP_GRANT, principal_id=None, group_id=_GROUP_ID, role="VIEWER"),
+            ],
+            "next_cursor": None,
+        },
     )
 
     result = invoke(make_state(tmp_path, api), "grant", "list", env={"COLUMNS": "80"})
@@ -491,7 +505,11 @@ def test_long_names_never_push_the_id_out_at_80_columns(tmp_path: Path) -> None:
 def test_unresolved_names_keep_the_id_and_say_why(tmp_path: Path) -> None:
     """The `principal <uuid>` fallback at 80 columns keeps ids whole and explains itself."""
     api = FakeApi()
-    api.on("GET", "/api/v1/grants", json=[_without_names(g) for g in _GRANTS])
+    api.on(
+        "GET",
+        "/api/v1/grants",
+        json={"items": [_without_names(g) for g in _GRANTS], "next_cursor": None},
+    )
 
     result = invoke(make_state(tmp_path, api), "grant", "list", env={"COLUMNS": "80"})
 
@@ -506,7 +524,11 @@ def test_resolved_names_print_no_warning_and_json_none(tmp_path: Path) -> None:
     """Nothing is said on stderr when every name is found, or in JSON mode."""
     assert invoke(make_state(tmp_path, _api()), "grant", "list").stderr == ""
     api = FakeApi()
-    api.on("GET", "/api/v1/grants", json=[_without_names(g) for g in _GRANTS])
+    api.on(
+        "GET",
+        "/api/v1/grants",
+        json={"items": [_without_names(g) for g in _GRANTS], "next_cursor": None},
+    )
     quiet = invoke(make_state(tmp_path, api), "--output", "json", "grant", "list")
     assert quiet.stderr == ""
 
@@ -519,12 +541,17 @@ def test_a_role_and_an_action_share_one_column_that_stays_whole_at_80_columns(
     api.on(
         "GET",
         "/api/v1/grants",
-        json=[
-            _without_names(
-                _grant(_ANALYST_GRANT, principal_id=_ALICE_ID, role=None, action="MANAGE_GRANT")
-            ),
-            _without_names(_grant(_ENGINEER_GRANT, principal_id=_ALICE_ID, role="DATA_ENGINEER")),
-        ],
+        json={
+            "items": [
+                _without_names(
+                    _grant(_ANALYST_GRANT, principal_id=_ALICE_ID, role=None, action="MANAGE_GRANT")
+                ),
+                _without_names(
+                    _grant(_ENGINEER_GRANT, principal_id=_ALICE_ID, role="DATA_ENGINEER")
+                ),
+            ],
+            "next_cursor": None,
+        },
     )
 
     result = invoke(make_state(tmp_path, api), "grant", "list", env={"COLUMNS": "80"})
@@ -578,7 +605,11 @@ def test_access_grants_without_a_name_asks_about_yourself(tmp_path: Path) -> Non
         "/api/v1/whoami",
         json={"name": "bob", "type": "USER", "task_token": None, "ci_token": None},
     )
-    api.on("GET", "/api/v1/principals/bob/grants", json=[_held(_ANALYST_GRANT, None)])
+    api.on(
+        "GET",
+        "/api/v1/principals/bob/grants",
+        json={"items": [_held(_ANALYST_GRANT, None)], "next_cursor": None},
+    )
 
     result = invoke(make_state(tmp_path, api), "access", "grants")
 
@@ -593,10 +624,13 @@ def test_access_grants_shows_the_group_column_empty_for_a_direct_grant(tmp_path:
     api.on(
         "GET",
         "/api/v1/principals/alice/grants",
-        json=[
-            _held(_GROUP_GRANT, "analysts", kind="NAMESPACE", namespace="sales.eu"),
-            _held(_ANALYST_GRANT, None),
-        ],
+        json={
+            "items": [
+                _held(_GROUP_GRANT, "analysts", kind="NAMESPACE", namespace="sales.eu"),
+                _held(_ANALYST_GRANT, None),
+            ],
+            "next_cursor": None,
+        },
     )
 
     result = invoke(make_state(tmp_path, api), "access", "grants", "alice", env={"COLUMNS": "200"})

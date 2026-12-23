@@ -159,7 +159,7 @@ def test_post_makes_a_key_per_environment(client: TestClient) -> None:
     assert shown["deploy_keys"] == [
         {k: key[k] for k in ("environment", "public_key", "fingerprint")} for key in body["keys"]
     ]
-    listed = client.get(_REPOS, headers=AUTH_HEADER).json()
+    listed = client.get(_REPOS, headers=AUTH_HEADER).json()["items"]
     assert listed[0]["deploy_keys"] == shown["deploy_keys"]
 
 

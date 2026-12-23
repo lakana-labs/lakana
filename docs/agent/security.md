@@ -1484,7 +1484,7 @@ without `detail`: it is asked with `permits(MANAGE_ENVIRONMENT)`, which applies 
 |---|---|---|
 | Needs your attention | administrator (`holds_instance_admin`: `ADMIN` on the instance, as `whoami`'s `admin` for a person's own token or session; a task or CI token is refused here and is never `admin`, #542) | `run_failed` as for anyone else, which here is every environment, `table_late` (every table whose newest freshness row, `newest_freshness`, fired; candidates are the newest 200 tables whose newest freshness row is fired, ranked in one statement, since the sweep records a row only on a change), `check_failed` (the newest result of each check within 7 days, when failed or errored), `recovery_link_open` (`open_links`, as `LinkService.list_open`), `worker_lost` (heartbeat older than the lease by `db_now`, not replaced by a restart on its host: `replaced_by_restart`, shared with the instance status), `query_failed` (their own, as for anyone else). The `ADMIN` role holds every right these need, so nothing more is asked. |
 | Needs your attention | anyone (every caller who is not an administrator; the administrator's row above lists the same `run_failed`) | `run_failed`: the newest finished run of each environment, repository and job (a run outside a job ranks with its repository's), when it failed within 7 days, so a later success or cancelled run hides an earlier failure; only in the environments where `READ_ENVIRONMENT` holds (everyone who may read the environment, as the runs list; `RUN` alone lists nothing), asked in one `permits_each` batch over the live environments (`lakana_core.runs.failed`: `run_environments`, `failed_runs`, shared with `GET /api/v1/runs/failed`, so the two never disagree; pins: `test_a_reader_of_the_environment_sees_its_failed_jobs`, `test_home_and_the_failed_list_agree_for_a_reader_of_one_environment`, `test_run_alone_does_not_list_the_environments_failures`, `test_the_environments_are_asked_in_one_batch`). The title is the job, or the repository for a run of no job. `deploy_failed`: the newest finished deploy or rollback (dry runs left out) of each environment and repository, when it failed within 7 days, in the same `run_environments` (the deploy history's right, `READ_ENVIRONMENT`; pin: `test_a_reader_sees_failed_deploys_only_where_they_may_read_the_environment`); titled with the repository, never the deploy's error message. A failed run, deploy or check carries `count` and `since`, its failures in a row within 7 days, from the same ranked rows (`failure_streaks`), so a count never reaches past the rows its reader may see. |
-| Failed runs (`GET /api/v1/runs/failed`, not a Home list: any caller, a task or CI token too, within its scope) | anyone | The same `failed_runs` rows as Home's `run_failed`, newest end first, at most `limit` (1 to 200) with `truncated`; an environment the caller may not read is left out, never a `403` or `404`. With `environment`, `authorize(READ_ENVIRONMENT)` first, as `list_runs_page` (`403` audited, `404` for an unknown environment). Each row adds the run's first failed task (`failed`, earliest `finished_at`, then asset) and its `failure` (codes and sentences only, `unknown` kept), or null for a run-level failure whose `run.error_message` is the why, and `run.actions` from one `permits_each` over the page's environments (pins: `test_get_failed_runs_answers_items_with_task_failure_and_actions`, `test_get_failed_runs_without_any_right_is_an_empty_list`, `test_failed_page_with_an_environment_you_may_not_read_is_refused`). |
+| Failed runs (`GET /api/v1/runs/failed`, not a Home list: any caller, a task or CI token too, within its scope) | anyone | The same `failed_runs` rows as Home's `run_failed`, newest end first, in pages of `limit` with `next_cursor`; an environment the caller may not read is left out, never a `403` or `404`. With `environment`, `authorize(READ_ENVIRONMENT)` first, as `list_runs_page` (`403` audited, `404` for an unknown environment). Each row adds the run's first failed task (`failed`, earliest `finished_at`, then asset) and its `failure` (codes and sentences only, `unknown` kept), or null for a run-level failure whose `run.error_message` is the why, and `run.actions` from one `permits_each` over the page's environments (pins: `test_get_failed_runs_answers_items_with_task_failure_and_actions`, `test_get_failed_runs_without_any_right_is_an_empty_list`, `test_failed_page_with_an_environment_you_may_not_read_is_refused`). |
 | Runs of every environment (`GET /api/v1/runs`; the per-environment `GET /api/v1/environments/{env}/runs` needs `READ_ENVIRONMENT` as well) | anyone | `list_all_runs_page` without `environment` reads the live environments once through `run_environments`, which asks `READ_ENVIRONMENT` on each in one `permits_each` batch, then pages the runs of those environments in one statement, `created_at desc, id desc`, with the `all-runs` cursor kind (a cursor of the per-environment list is a `422`, and the reverse). An environment the caller may not read is left out, so without `environment` it is never a `403` or `404`; with `environment` it is `list_runs_page`: `authorize(READ_ENVIRONMENT)` first (`403` audited, `404` for an unknown environment). |
 | Deploys of every environment (`GET /api/v1/deploys`; the per-environment `GET /api/v1/environments/{env}/deploys` needs `READ_ENVIRONMENT` as well) | anyone | `DeployService.list_all_deploys_page` without `environment` reads the live environments once and asks `READ_ENVIRONMENT` on each in one `permits_each` batch (`run_environments`, shared with the runs lists), then pages the deploys of those environments in one statement, `created_at desc, id desc`, with the `all-deploys` cursor kind (a cursor of the per-environment list is a `422`, and the reverse). An environment the caller may not read is left out, so without `environment` it is never a `403` or `404`; with `environment` it is `history_page`: `authorize(READ_ENVIRONMENT)` first (`403` audited, `404` for an unknown environment). Each item's `actions` come from one `operator_rights_each` batch over the page's environments; `jobs` is null in the listing (pins: `test_all_deploys_skips_environments_you_may_not_read`, `test_all_deploys_asks_the_environments_in_one_batch`, `test_get_all_deploys_without_any_right_is_an_empty_page`). |
 | Needs your attention | anyone else | `table_late` and `check_failed` only among the tables they read within 7 days (`table_reads`) or opened (`recent_opens`), each kept while `READ_TABLE` holds on it now (one `permits_each` for all of them: a fixed number of statements per environment, however many tables; pin: `test_a_readers_attention_costs_the_same_for_five_tables_or_forty`); a check also needs `READ_ENVIRONMENT` (the check list's right) and is left out when it is a generated reference check whose target they may not read (`ReferenceCheckFilter`, as `check list`). `query_failed`: their own failed ad-hoc queries within 7 days (`task_run_id IS NULL`; a pipeline's query is its run's failure), only where they still hold `SUBMIT_QUERY`, as the query's own page shows it only to its submitter. No links or workers. |
@@ -1495,8 +1495,8 @@ name, `Query` and the first eight characters of its id, the principal a recovery
 worker's host. Never a value, a check's error text, a run's error message or SQL (pin:
 `test_attention_titles_carry_no_values_or_sql`). Its `ref` is a run's id (a failed run or check), a
 deploy's id, a dotted table name, a query's id, a link's id or a worker's id, so a row never points at a page its
-reader cannot open. Each source reads at most 200 rows, newest first; the merged list is cut at 50
-(`truncated`), Your work at 20 repositories and 20 jobs.
+reader cannot open. Each source reads at most 200 rows, newest first; the merged list is
+paged by `limit` and `next_cursor`, Your work at 20 repositories and 20 jobs.
 
 ## Profile pictures (M7 part 2)
 
@@ -5966,8 +5966,8 @@ work.
   (`user` or `service`) only. A subject deleted since answers `null`, never an error.
 - **Every policy is listed, filters combined and paged (M7 parts 7 and 8).** `GET
   /api/v1/row-filters` and `/column-masks` take every filter as optional (`principal_name` or
-  `group_name`, `environment`, then `namespace`, then `table`) and page newest first with
-  `X-Next-Cursor`, as the grants list does (`PolicyShowing.list_page`). `MANAGE_POLICY` on the
+  `group_name`, `environment`, then `namespace`, then `table`) and page newest first, as the
+  grants list does (`PolicyShowing.list_page`). `MANAGE_POLICY` on the
   instance is still asked first, before any name is looked up, so an unknown name answers 403,
   not 404, to a caller without it (`test_list_page_needs_manage_policy_first`). The answer is
   shown with one metadata read per table per page, never per row
@@ -7041,9 +7041,17 @@ already allows.
   a fingerprint as "Hidden: SHA-256 …, N characters", a withheld value as "Hidden", every server
   string through `VisibleText`; it keeps nothing and polls nothing.
 - The read path is `GET /api/v1/audit-events`, gated by `Action.READ_AUDIT_LOG`. It returns
-  `{items, next_cursor}`, newest first, at most `limit` (1–500, default 100) per page. The
+  `{items, next_cursor}`, newest first, at most `limit` (1–1,000, default 100) per page. The
   cursor is an opaque keyset position on `(occurred_at, id)`: it grants nothing, since every
   page re-runs authorization and the caller's filters, and a malformed one is a 422.
+- **A list's cursor is sealed to its question, not secret (M12).** Every list takes `limit` and
+  `cursor` through one dependency (`api/platform/listing.py`, `get_paging`), which puts a digest of
+  the route, the path, the filters and the caller's id before the cursor and refuses another one
+  with `cursor_mismatch`. The digest is no key and grants nothing: anyone may forge it, so every
+  page authorizes, filters by read before the page is cut, and range-checks the position again
+  (pins: `test_every_list_answers_a_page_and_refuses_a_foreign_cursor`,
+  `test_a_cursor_of_another_person_or_environment_is_refused`). A page cut by a right gives a cursor
+  only when a readable row follows, so neither its length nor its cursor tells of a hidden row.
 - `GET /api/v1/whoami` requires authentication but performs **no authorization check**:
   it only describes the caller back to itself (name, type, task-token scope, and its own
   access flags `admin`, `has_access` and `may_deploy`, each about the caller only and asked with
@@ -7057,8 +7065,9 @@ already allows.
   numbers that an upload's refusal names anyway, sent so the CLI can scan a tree against them
   before it sends a byte). The version is deliberately not on `/healthz`. `lakana --version` asks it once (no retry) under one 3 s deadline for the whole lookup and never fails
   because of the answer.
-- The refusal of a client newer than the server (400 `client_newer_than_server`, #975) names the
-  server's version too, so it keeps the same rule: `refuse_newer_client`
+- The refusal of a client newer than the server (400 `client_newer_than_server`, #975), and of one
+  too old for it (400 `client_older_than_server`, #968), names the
+  server's version too, so it keeps the same rule: `refuse_unfit_client`
   (`lakana_server/client_version.py`) runs inside `get_principal`, after the credential is verified,
   never in a middleware before it. A request with no credential or a wrong one gets the 401 first and
   learns nothing of the version; a route that takes no credential (`/healthz`, the CI token exchange,

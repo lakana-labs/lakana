@@ -92,11 +92,14 @@ def test_create_returns_202_and_the_run_is_readable(client: TestClient) -> None:
         "deploy",
         "main",
     )
-    history = client.get("/api/v1/environments/dev/deploys", headers=AUTH_HEADER).json()
+    history = client.get("/api/v1/environments/dev/deploys", headers=AUTH_HEADER).json()["items"]
     assert [d["id"] for d in history] == [deploy_id]
-    assert client.get("/api/v1/environments/dev/deployments", headers=AUTH_HEADER).json() == []
+    assert (
+        client.get("/api/v1/environments/dev/deployments", headers=AUTH_HEADER).json()["items"]
+        == []
+    )
     assert client.get("/api/v1/environments/dev/orphans", headers=AUTH_HEADER).json() == {
-        "orphans": [],
+        "items": [],
         "hidden": 0,
         "next_cursor": None,
     }
@@ -226,7 +229,9 @@ def test_history_does_not_leak_across_environments(client: TestClient) -> None:
     accepted = client.post(
         "/api/v1/environments/dev/deploys", headers=AUTH_HEADER, json={"repository": "analytics"}
     ).json()
-    assert client.get("/api/v1/environments/prod/deploys", headers=AUTH_HEADER).json() == []
+    assert (
+        client.get("/api/v1/environments/prod/deploys", headers=AUTH_HEADER).json()["items"] == []
+    )
     leaked = client.get(f"/api/v1/environments/prod/deploys/{accepted['id']}", headers=AUTH_HEADER)
     assert leaked.status_code == 404
 
@@ -699,7 +704,7 @@ def test_adopted_tables_are_hidden_from_a_reader_over_rest(client: TestClient) -
     seen = client.get(f"/api/v1/environments/dev/deploys/{accepted['id']}", headers=header).json()
     assert seen["diff"]["adopted"] == []
     assert seen["hidden_adopted"] == 1
-    listed = client.get("/api/v1/environments/dev/deploys", headers=header).json()
+    listed = client.get("/api/v1/environments/dev/deploys", headers=header).json()["items"]
     assert listed[0]["hidden_adopted"] == 1
     full = client.get(
         f"/api/v1/environments/dev/deploys/{accepted['id']}", headers=AUTH_HEADER
@@ -748,7 +753,9 @@ def test_a_deploy_body_carries_warnings_for_a_removed_kept_table(client: TestCli
     assert len(warnings) == 1
     assert "`silver.clean`" in warnings[0]
     assert (
-        client.get("/api/v1/environments/dev/deploys", headers=AUTH_HEADER).json()[0]["warnings"]
+        client.get("/api/v1/environments/dev/deploys", headers=AUTH_HEADER).json()["items"][0][
+            "warnings"
+        ]
         == warnings
     )
 
@@ -772,7 +779,7 @@ def test_a_deploy_run_shows_its_checks(client: TestClient) -> None:
     assert shown.json()["checks"] == listing
     bare = client.get(f"/api/v1/environments/dev/deploys/{plain['id']}", headers=AUTH_HEADER)
     assert bare.json()["checks"] is None
-    listed = client.get("/api/v1/environments/dev/deploys", headers=AUTH_HEADER).json()
+    listed = client.get("/api/v1/environments/dev/deploys", headers=AUTH_HEADER).json()["items"]
     assert {item["id"]: item["checks"] for item in listed} == {
         checked["id"]: listing,
         plain["id"]: None,
@@ -909,7 +916,7 @@ def test_get_deploy_answers_jobs_and_submitted_by(client: TestClient) -> None:
     queued = client.get(
         f"/api/v1/environments/dev/deploys/{plain['id']}", headers=AUTH_HEADER
     ).json()
-    history = client.get("/api/v1/environments/dev/deploys", headers=AUTH_HEADER).json()
+    history = client.get("/api/v1/environments/dev/deploys", headers=AUTH_HEADER).json()["items"]
 
     assert (shown["jobs"], shown["submitted_by"]) == (["hourly", "nightly"], "admin")
     assert (queued["jobs"], queued["submitted_by"]) == (None, "admin")
@@ -973,7 +980,7 @@ def test_a_queued_deploy_says_why_it_waits_and_a_finished_one_says_nothing(
         ),
         "workers": 0,
     }
-    history = client.get("/api/v1/environments/dev/deploys", headers=AUTH_HEADER).json()
+    history = client.get("/api/v1/environments/dev/deploys", headers=AUTH_HEADER).json()["items"]
     assert history[0]["waiting_for"] is None
     with Session(client.app.state.engine) as session:
         run = session.get(DeployRun, uuid.UUID(deploy_id))
@@ -1040,13 +1047,13 @@ def test_orphans_say_what_they_are_and_page(client: TestClient) -> None:
     first = client.get(url, params={"limit": 1}, headers=AUTH_HEADER).json()
     assert first["next_cursor"] is not None
     assert [
-        {k: o[k] for k in ("repository", "table", "kind", "exists")} for o in first["orphans"]
+        {k: o[k] for k in ("repository", "table", "kind", "exists")} for o in first["items"]
     ] == [{"repository": "analytics", "table": "silver.a", "kind": "TABLE", "exists": True}]
-    assert first["orphans"][0]["actions"] == ["drop"]
+    assert first["items"][0]["actions"] == ["drop"]
     second = client.get(
         url, params={"limit": 1, "cursor": first["next_cursor"]}, headers=AUTH_HEADER
     ).json()
-    assert [o["table"] for o in second["orphans"]] == ["silver.b"]
+    assert [o["table"] for o in second["items"]] == ["silver.b"]
     assert second["next_cursor"] is None
     bad = client.get(url, params={"cursor": "nonsense"}, headers=AUTH_HEADER)
     assert bad.status_code == 422
@@ -1062,7 +1069,7 @@ def test_deploy_actions_offer_rollback_to_deployers_only(client: TestClient) -> 
     reader = _reader(client)
     for header, words in ((AUTH_HEADER, ["rollback", "undeploy"]), (reader, [])):
         assert client.get(path, headers=header).json()["actions"] == words
-        listed = client.get("/api/v1/environments/dev/deploys", headers=header).json()
+        listed = client.get("/api/v1/environments/dev/deploys", headers=header).json()["items"]
         assert [d["actions"] for d in listed] == [words]
 
 
@@ -1086,7 +1093,7 @@ def test_deploys_answer_the_commit_subject_and_null_without_one(client: TestClie
 
     shown = client.get(f"/api/v1/environments/dev/deploys/{done['id']}", headers=AUTH_HEADER)
     queued = client.get(f"/api/v1/environments/dev/deploys/{plain['id']}", headers=AUTH_HEADER)
-    history = client.get("/api/v1/environments/dev/deploys", headers=AUTH_HEADER).json()
+    history = client.get("/api/v1/environments/dev/deploys", headers=AUTH_HEADER).json()["items"]
     everywhere = client.get(_ALL, headers=AUTH_HEADER).json()["items"]
 
     assert shown.json()["commit_subject"] == "Review 4-6: four jobs"
@@ -1123,7 +1130,7 @@ def test_get_all_deploys_answers_items_next_cursor_actions_and_who(client: TestC
         "/api/v1/environments/dev/deploys", headers=AUTH_HEADER, params={"limit": 1}
     )
     refused = client.get(
-        _ALL, headers=AUTH_HEADER, params={"cursor": per_environment.headers["X-Next-Cursor"]}
+        _ALL, headers=AUTH_HEADER, params={"cursor": per_environment.json()["next_cursor"]}
     )
     assert refused.status_code == 422, refused.text
     assert client.get(_ALL).status_code == 401

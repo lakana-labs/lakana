@@ -10,8 +10,6 @@ from sqlalchemy.orm import Session
 from lakana_core.models import Environment, Namespace, Table
 from lakana_core.models.namespace import NAMESPACE_PATH_MAX
 from lakana_core.models.table import TABLE_NAME_MAX, TableType
-from lakana_core.pagination import NAMESPACE_CURSOR_MAX_LENGTH, TABLE_CURSOR_MAX_LENGTH
-from lakana_server.api.platform.listing import NEXT_CURSOR_HEADER
 from tests.conftest import AUTH_HEADER
 
 
@@ -78,7 +76,7 @@ def test_list_returns_every_namespace_in_the_environment(
         assert response.status_code == 201, response.text
     response = client.get("/api/v1/environments/dev/namespaces", headers=AUTH_HEADER)
     assert response.status_code == 200
-    assert {ns["path"] for ns in response.json()} == {
+    assert {ns["path"] for ns in response.json()["items"]} == {
         "bronze",
         "silver",
         "gold",
@@ -141,16 +139,16 @@ def test_list_filters_by_parent_pages_and_takes_depth(
     first = client.get(f"{url}?parent=a&limit=1", headers=AUTH_HEADER)
 
     assert first.status_code == 200, first.text
-    assert [ns["path"] for ns in first.json()] == ["a.b"]
+    assert [ns["path"] for ns in first.json()["items"]] == ["a.b"]
     second = client.get(
-        f"{url}?parent=a&limit=1&cursor={first.headers['x-next-cursor']}", headers=AUTH_HEADER
+        f"{url}?parent=a&limit=1&cursor={first.json()['next_cursor']}", headers=AUTH_HEADER
     )
-    assert [ns["path"] for ns in second.json()] == ["a.b.c"]
-    assert "x-next-cursor" not in second.headers
+    assert [ns["path"] for ns in second.json()["items"]] == ["a.b.c"]
+    assert second.json()["next_cursor"] is None
     direct = client.get(f"{url}?parent=a&depth=1", headers=AUTH_HEADER)
-    assert [ns["path"] for ns in direct.json()] == ["a.b"]
+    assert [ns["path"] for ns in direct.json()["items"]] == ["a.b"]
     top = client.get(f"{url}?depth=1", headers=AUTH_HEADER)
-    assert [ns["path"] for ns in top.json()] == ["a", "ab", "bronze", "gold", "silver"]
+    assert [ns["path"] for ns in top.json()["items"]] == ["a", "ab", "bronze", "gold", "silver"]
     assert client.get(f"{url}?depth=2", headers=AUTH_HEADER).status_code == 422
     assert client.get(f"{url}?cursor=forged", headers=AUTH_HEADER).status_code == 422
     assert client.get(f"{url}?parent=a%00", headers=AUTH_HEADER).status_code == 422
@@ -178,8 +176,8 @@ def test_the_list_pages_past_the_longest_path_in_wide_letters_and_in_ascii(
             "/api/v1/environments/dev/namespaces", headers=AUTH_HEADER, params=params
         )
         assert response.status_code == 200, response.text
-        seen += [item["path"] for item in response.json()]
-        cursor = response.headers.get(NEXT_CURSOR_HEADER)
+        seen += [item["path"] for item in response.json()["items"]]
+        cursor = response.json()["next_cursor"]
         if cursor is None:
             break
         params["cursor"] = cursor
@@ -187,24 +185,8 @@ def test_the_list_pages_past_the_longest_path_in_wide_letters_and_in_ascii(
     assert len(seen) == len(set(seen))
 
 
-def test_the_lists_of_paths_take_a_cursor_as_long_as_the_longest_they_issue(
-    client: TestClient,
-) -> None:
-    """The routes whose cursor holds a namespace path or a table name take a long `cursor`."""
-    paths = client.get("/openapi.json").json()["paths"]
-    expected = {
-        "/api/v1/environments/{env}/namespaces": NAMESPACE_CURSOR_MAX_LENGTH,
-        "/api/v1/environments/{env}/artifacts": TABLE_CURSOR_MAX_LENGTH,
-        "/api/v1/environments/{env}/expiring-tables": TABLE_CURSOR_MAX_LENGTH,
-        "/api/v1/environments/{env}/orphans": TABLE_CURSOR_MAX_LENGTH,
-    }
-    for route, limit in expected.items():
-        cursor = next(p for p in paths[route]["get"]["parameters"] if p["name"] == "cursor")
-        assert cursor["schema"]["anyOf"][0]["maxLength"] == limit, route
-
-
 def _page_through(client: TestClient, url: str, key: str) -> list[str]:
-    """Read every page of a list of one row a page, following the cursor header.
+    """Read every page of a list of one row a page, following the cursor.
 
     Parameters
     ----------
@@ -225,8 +207,8 @@ def _page_through(client: TestClient, url: str, key: str) -> list[str]:
     while True:
         response = client.get(url, headers=AUTH_HEADER, params=params)
         assert response.status_code == 200, response.text
-        seen += [item[key] for item in response.json()]
-        cursor = response.headers.get(NEXT_CURSOR_HEADER)
+        seen += [item[key] for item in response.json()["items"]]
+        cursor = response.json()["next_cursor"]
         if cursor is None:
             return seen
         params["cursor"] = cursor

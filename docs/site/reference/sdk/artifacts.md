@@ -72,7 +72,7 @@ An upload that was begun and never finished, for example after a killed process,
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
 | `qualified_name` | `str | None` | `None` | Only this artifact, dot-joined ``"namespace.name"``; every artifact when `None`. |
-| `limit` | `int` | `100` | Uploads per page, 1 to 500; the server refuses a value outside that with a 422. |
+| `limit` | `int` | `100` | Uploads per page, 1 to 1,000; the server refuses a value outside that with a 422. |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`, to fetch the page after it. Pass the same `qualified_name` with every page; `iter_uploads` does this for you. |
 
 Returns: `ArtifactUploadPage`. Up to `limit` uploads, each with `upload_id`, `artifact`, `created_at` and `expires_at`, and the cursor of the next page.
@@ -94,7 +94,7 @@ Yield every one of your open uploads, newest first, fetching pages as needed.
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
 | `qualified_name` | `str | None` | `None` | Only this artifact, dot-joined ``"namespace.name"``; every artifact when `None`. |
-| `page_size` | `int` | `100` | Uploads per request, 1 to 500. |
+| `page_size` | `int` | `100` | Uploads per request, 1 to 1,000. |
 
 Yields: `ArtifactUpload`. Each open upload, once.
 
@@ -261,7 +261,7 @@ List one page of the artifacts of an environment that you may read.
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
 | `namespace` | `str | None` | `None` | Only this dot-joined namespace path; every namespace when `None`. |
-| `limit` | `int | None` | `None` | Most artifacts returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most artifacts returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `namespace`. |
 
 Returns: `list of Artifact`. Ordered by namespace and name. An artifact you may not read is not listed.
@@ -283,7 +283,7 @@ List one page of the artifacts, with the cursor of the next page.
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
 | `namespace` | `str | None` | `None` | Only this dot-joined namespace path; every namespace when `None`. |
-| `limit` | `int | None` | `None` | Most artifacts returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most artifacts returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `namespace`. |
 
 Returns: `ArtifactPage`. The artifacts, and the cursor for the next page (`None` on the last).
@@ -305,6 +305,6 @@ Yield every artifact you may read, in namespace and name order, fetching pages a
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
 | `namespace` | `str | None` | `None` | Only this dot-joined namespace path; every namespace when `None`. |
-| `page_size` | `int` | `100` | Artifacts per request (1 to 200). |
+| `page_size` | `int` | `100` | Artifacts per request (1 to 1,000). |
 
 Returns: `Iterator of Artifact`. Each artifact, once.

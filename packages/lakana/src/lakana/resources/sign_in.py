@@ -19,7 +19,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport
+from lakana._http import HttpTransport, whole_list
 from lakana._models import (
     BrowserSession,
     DeviceSignIn,
@@ -338,7 +338,7 @@ class Invites:
                 created_at=_when(row["created_at"]),
                 expires_at=_when(row["expires_at"]),
             )
-            for row in self._transport.request(ROUTES["invites.list"]).json()
+            for row in whole_list(self._transport, ROUTES["invites.list"]).items
         ]
 
     def withdraw(self, invite_id: str) -> None:
@@ -426,7 +426,7 @@ class RecoveryLinks:
                 created_at=_when(row["created_at"]),
                 expires_at=_when(row["expires_at"]),
             )
-            for row in self._transport.request(ROUTES["recovery_links.list"]).json()
+            for row in whole_list(self._transport, ROUTES["recovery_links.list"]).items
         ]
 
     def withdraw(self, link_id: str) -> None:
@@ -495,9 +495,9 @@ class Sessions:
                 peer=row["peer"],
                 current=row["current"],
             )
-            for row in self._transport.request(
-                ROUTES["sessions.list"], path_params={"name": principal}
-            ).json()
+            for row in whole_list(
+                self._transport, ROUTES["sessions.list"], path_params={"name": principal}
+            ).items
         ]
 
     def end_all(self, principal: str) -> None:
@@ -564,9 +564,9 @@ class Passkeys:
                 disabled_reason=row["disabled_reason"],
                 usable_here=row["usable_here"],
             )
-            for row in self._transport.request(
-                ROUTES["passkeys.list"], path_params={"name": principal}
-            ).json()
+            for row in whole_list(
+                self._transport, ROUTES["passkeys.list"], path_params={"name": principal}
+            ).items
         ]
 
     def remove(self, principal: str, passkey_id: str) -> None:

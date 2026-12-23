@@ -92,7 +92,7 @@ def test_repo_add_local_makes_a_relative_path_absolute(
 def test_repo_list_and_show_render_tables(tmp_path: Path) -> None:
     """List shows the key columns; show shows one repository."""
     api = FakeApi()
-    api.on("GET", "/api/v1/repositories", json=[_REPO])
+    api.on("GET", "/api/v1/repositories", json={"items": [_REPO], "next_cursor": None})
     api.on("GET", "/api/v1/repositories/analytics", json=_REPO)
     state = make_state(tmp_path, api)
     listed = _plain(invoke(state, "repo", "list", env={"GITHUB_ACTIONS": "true"}).stdout)

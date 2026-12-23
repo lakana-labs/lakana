@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 
 from lakana._config import ResolvedConfig
-from lakana._http import NEXT_CURSOR_HEADER, HttpTransport
+from lakana._http import HttpTransport
 from lakana._models import (
     Group,
     HeldGrant,
@@ -81,8 +81,8 @@ def _pages(
         assert request.url.path == path
         params = dict(request.url.params)
         seen.append(params)
-        headers = {} if "cursor" in params else {NEXT_CURSOR_HEADER: "next"}
-        return httpx.Response(200, json=[item], headers=headers)
+        cursor = None if "cursor" in params else "next"
+        return httpx.Response(200, json={"items": [item], "next_cursor": cursor})
 
     return handler
 
@@ -167,7 +167,7 @@ def test_principals_permissions_parse_the_answer() -> None:
         "principal": "alice",
         "active": True,
         "scope": scope,
-        "permissions": [
+        "items": [
             {
                 "action": "READ_TABLE",
                 "allowed": True,
@@ -189,6 +189,7 @@ def test_principals_permissions_parse_the_answer() -> None:
             },
             {"action": "DROP_TABLE", "allowed": False, "via": [], "reason": "no"},
         ],
+        "next_cursor": None,
         "note": None,
     }
 
@@ -203,6 +204,7 @@ def test_principals_permissions_parse_the_answer() -> None:
         "environment": "dev",
         "namespace": "gold",
         "table": "orders",
+        "limit": "1000",
     }
     assert answer == Permissions(
         principal="alice",
@@ -228,7 +230,7 @@ def test_principals_permissions_parse_the_answer() -> None:
         note=None,
     )
     principals.permissions("alice")
-    assert dict(seen[1].url.params) == {}
+    assert dict(seen[1].url.params) == {"limit": "1000"}
 
 
 def test_principals_grants_reads_group_and_scope() -> None:
@@ -256,7 +258,9 @@ def test_principals_grants_reads_group_and_scope() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(200, json=body)
+        return httpx.Response(
+            200, json={"items": body, "next_cursor": None} if isinstance(body, list) else body
+        )
 
     held = Principals(_transport(handler)).grants("bob")
     assert seen[0].url.path == "/api/v1/principals/bob/grants"

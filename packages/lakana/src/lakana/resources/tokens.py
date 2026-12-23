@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import NEXT_CURSOR_HEADER, HttpTransport, every_page, query_params
+from lakana._http import HttpTransport, every_page, json_page, query_params, whole_list
 from lakana._models import IssuedToken, Token, TokenPage
 from lakana._routes import ROUTES
 
@@ -153,8 +153,8 @@ class Tokens:
             If the call is refused: anyone may list their own tokens, but only an
             administrator lists those of another principal.
         """
-        response = self._transport.request(ROUTES["tokens.list"], path_params={"name": principal})
-        return [_token_from_json(item) for item in response.json()]
+        found = whole_list(self._transport, ROUTES["tokens.list"], path_params={"name": principal})
+        return [_token_from_json(item) for item in found.items]
 
     def list_all(
         self, *, owner: str | None = None, limit: int | None = None, cursor: str | None = None
@@ -169,7 +169,7 @@ class Tokens:
         owner
             Only this principal's tokens.
         limit
-            Most tokens returned (1 to 200); `None` leaves it to the server (100).
+            Most tokens returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same `owner` with every page.
 
@@ -197,7 +197,7 @@ class Tokens:
         owner
             Only this principal's tokens.
         limit
-            Most tokens returned (1 to 200); `None` leaves it to the server (100).
+            Most tokens returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same `owner` with every page.
 
@@ -216,9 +216,10 @@ class Tokens:
         response = self._transport.request(
             ROUTES["tokens.list_all"], params=query_params(owner=owner, limit=limit, cursor=cursor)
         )
+        page = json_page(response)
         return TokenPage(
-            items=[_token_from_json(item) for item in response.json()],
-            next_cursor=response.headers.get(NEXT_CURSOR_HEADER),
+            items=[_token_from_json(item) for item in page.items],
+            next_cursor=page.next_cursor,
         )
 
     def iter_all(self, *, owner: str | None = None, page_size: int = 100) -> Iterator[Token]:
@@ -229,7 +230,7 @@ class Tokens:
         owner
             Only this principal's tokens.
         page_size
-            Tokens per request (1 to 200).
+            Tokens per request (1 to 1,000).
 
         Returns
         -------

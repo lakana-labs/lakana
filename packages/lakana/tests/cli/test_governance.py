@@ -82,7 +82,7 @@ def test_grant_create_needs_exactly_one_subject_and_one_privilege(tmp_path: Path
 def test_grant_list_and_revoke(tmp_path: Path) -> None:
     """Filters are forwarded; revoke asks first."""
     api = FakeApi()
-    api.on("GET", "/api/v1/grants", json=[_GRANT])
+    api.on("GET", "/api/v1/grants", json={"items": [_GRANT], "next_cursor": None})
     api.on("DELETE", "/api/v1/grants/g1", status=204)
 
     listed = invoke(make_state(tmp_path, api), "grant", "list", "--principal", "bob")
@@ -98,21 +98,29 @@ def test_grant_list_shows_the_note_only_when_a_grant_has_one(tmp_path: Path) -> 
     note = "no effect: MANAGE_GRANT needs the ADMIN role"
     stale = {**_GRANT, "id": "g2", "role": None, "action": "MANAGE_GRANT", "note": note}
     api = FakeApi()
-    api.on("GET", "/api/v1/grants", json=[{**_GRANT, "note": None}, stale])
+    api.on(
+        "GET",
+        "/api/v1/grants",
+        json={"items": [{**_GRANT, "note": None}, stale], "next_cursor": None},
+    )
     shown = invoke(make_state(tmp_path, api), "grant", "list").stdout
     assert "note" in shown and "no effect" in shown and "MANAGE_GRANT" in shown
 
     api = FakeApi()
-    api.on("GET", "/api/v1/grants", json=[{**_GRANT, "note": None}])
+    api.on("GET", "/api/v1/grants", json={"items": [{**_GRANT, "note": None}], "next_cursor": None})
     assert "note" not in invoke(make_state(tmp_path, api), "grant", "list").stdout
 
     api = FakeApi()
-    api.on("GET", "/api/v1/grants", json=[_GRANT])
+    api.on("GET", "/api/v1/grants", json={"items": [_GRANT], "next_cursor": None})
     older = invoke(make_state(tmp_path, api), "grant", "list")
     assert older.exit_code == 0 and "note" not in older.stdout
 
     api = FakeApi()
-    api.on("GET", "/api/v1/grants", json=[{**_GRANT, "note": None}, stale])
+    api.on(
+        "GET",
+        "/api/v1/grants",
+        json={"items": [{**_GRANT, "note": None}, stale], "next_cursor": None},
+    )
     rows = json.loads(invoke(make_state(tmp_path, api), "--output", "json", "grant", "list").stdout)
     assert [row["note"] for row in rows] == [None, note]
 
@@ -173,7 +181,7 @@ def test_row_filter_list_and_revoke(tmp_path: Path) -> None:
         "created_at": "2026-01-01T00:00:00+00:00",
     }
     api = FakeApi()
-    api.on("GET", "/api/v1/row-filters", json=[row_filter])
+    api.on("GET", "/api/v1/row-filters", json={"items": [row_filter], "next_cursor": None})
     api.on("DELETE", "/api/v1/row-filters/r1", status=204)
 
     listed = invoke(
@@ -240,8 +248,16 @@ def test_policy_lists_show_whether_each_policy_is_bound(tmp_path: Path) -> None:
         "created_at": "2026-01-01T00:00:00+00:00",
     }
     api = FakeApi()
-    api.on("GET", "/api/v1/row-filters", json=[{**row, "id": "r1", "bound": True}])
-    api.on("GET", "/api/v1/column-masks", json=[{**row, "id": "m1", "column": "c", "bound": False}])
+    api.on(
+        "GET",
+        "/api/v1/row-filters",
+        json={"items": [{**row, "id": "r1", "bound": True}], "next_cursor": None},
+    )
+    api.on(
+        "GET",
+        "/api/v1/column-masks",
+        json={"items": [{**row, "id": "m1", "column": "c", "bound": False}], "next_cursor": None},
+    )
 
     filters = invoke(make_state(tmp_path, api), "row-filter", "list")
     masks = invoke(make_state(tmp_path, api), "column-mask", "list")
@@ -270,23 +286,29 @@ def test_policy_lists_name_the_subject_from_the_answer(tmp_path: Path) -> None:
     api.on(
         "GET",
         "/api/v1/row-filters",
-        json=[
-            {**row, "id": "r1", "principal_id": "p2", "principal": bot, "group": None},
-            {**row, "id": "r2", "principal_id": None, "group_id": "g7", "group": "analysts"},
-        ],
+        json={
+            "items": [
+                {**row, "id": "r1", "principal_id": "p2", "principal": bot, "group": None},
+                {**row, "id": "r2", "principal_id": None, "group_id": "g7", "group": "analysts"},
+            ],
+            "next_cursor": None,
+        },
     )
     api.on(
         "GET",
         "/api/v1/column-masks",
-        json=[
-            {
-                **row,
-                "id": "m1",
-                "column": "c",
-                "principal_id": "p1",
-                "principal": {"id": "p1", "name": "kim.schulz", "principal_type": "user"},
-            }
-        ],
+        json={
+            "items": [
+                {
+                    **row,
+                    "id": "m1",
+                    "column": "c",
+                    "principal_id": "p1",
+                    "principal": {"id": "p1", "name": "kim.schulz", "principal_type": "user"},
+                }
+            ],
+            "next_cursor": None,
+        },
     )
 
     filters = invoke(make_state(tmp_path, api), "row-filter", "list")
@@ -321,9 +343,11 @@ def test_a_policy_list_without_a_flag_lists_every_page(
 
     def respond(request: httpx.Request) -> httpx.Response:
         if "cursor" in request.url.params:
-            return httpx.Response(200, json=[{**row, "id": "second-page"}])
+            return httpx.Response(
+                200, json={"items": [{**row, "id": "second-page"}], "next_cursor": None}
+            )
         return httpx.Response(
-            200, json=[{**row, "id": "first-page"}], headers={"X-Next-Cursor": "c2"}
+            200, json={"items": [{**row, "id": "first-page"}], "next_cursor": "c2"}
         )
 
     api = FakeApi()
@@ -354,7 +378,7 @@ def test_column_mask_list(tmp_path: Path) -> None:
         "created_at": "2026-01-01T00:00:00+00:00",
     }
     api = FakeApi()
-    api.on("GET", "/api/v1/column-masks", json=[mask])
+    api.on("GET", "/api/v1/column-masks", json={"items": [mask], "next_cursor": None})
 
     listed = invoke(
         make_state(tmp_path, api), "column-mask", "list", "--group", "eng", "--env", "dev"
@@ -470,7 +494,7 @@ def test_secret_list_rotate_and_revoke(tmp_path: Path) -> None:
         "key_id": "env",
     }
     api = FakeApi()
-    api.on("GET", "/api/v1/environments/dev/secrets", json=[secret])
+    api.on("GET", "/api/v1/environments/dev/secrets", json={"items": [secret], "next_cursor": None})
     api.on("PATCH", "/api/v1/environments/dev/secrets/s3", json=secret)
     api.on("DELETE", "/api/v1/environments/dev/secrets/s3", status=204)
 
@@ -612,7 +636,7 @@ def test_secret_list_shows_when_a_secret_was_rotated(tmp_path: Path) -> None:
         "rotated_at": "2026-02-01T00:00:00+00:00",
     }
     api = FakeApi()
-    api.on("GET", "/api/v1/environments/dev/secrets", json=[secret])
+    api.on("GET", "/api/v1/environments/dev/secrets", json={"items": [secret], "next_cursor": None})
 
     listing = invoke(
         make_state(tmp_path, api), "--output", "json", "secret", "list", "--env", "dev"
@@ -638,7 +662,7 @@ def test_secret_bind_sends_exactly_one_use(tmp_path: Path) -> None:
     }
     api = FakeApi()
     api.on("PUT", "/api/v1/environments/dev/secrets/pypi/use", json=secret)
-    api.on("GET", "/api/v1/environments/dev/secrets", json=[secret])
+    api.on("GET", "/api/v1/environments/dev/secrets", json={"items": [secret], "next_cursor": None})
 
     result = invoke(
         make_state(tmp_path, api), "secret", "bind", "pypi", "--env", "dev", "--index", "corp"

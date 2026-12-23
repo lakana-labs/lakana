@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session
 
 from lakana_core.config import ViewAuditConfig
 from lakana_core.models import AuditEvent, AuditEventType, Principal, Table, TableRead
-from lakana_server.api.platform.listing import NEXT_CURSOR_HEADER
 from lakana_server.app import create_app
 from lakana_server.settings import Settings
 from tests.api.platform.test_queries import _environment, _submit
@@ -85,7 +84,7 @@ def _list(client: TestClient, headers: dict[str, str] = AUTH_HEADER, **params: o
     """
     response = client.get(_QUERIES, headers=headers, params=params)
     assert response.status_code == 200, response.text
-    return response.json()
+    return response.json()["items"]
 
 
 def test_a_managers_list_of_someone_elses_query_is_recorded_once(client: TestClient) -> None:
@@ -95,7 +94,7 @@ def test_a_managers_list_of_someone_elses_query_is_recorded_once(client: TestCli
     _submit(client, bob)
     _submit(client, bob)
     first = client.get(_QUERIES, headers=AUTH_HEADER, params={"limit": 1})
-    cursor = first.headers[NEXT_CURSOR_HEADER]
+    cursor = first.json()["next_cursor"]
     _list(client, limit=1, cursor=cursor)
     _list(client, status="queued")
     _list(client, include_ended=True)

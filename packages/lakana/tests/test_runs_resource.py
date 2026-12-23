@@ -141,7 +141,7 @@ def test_task_history_asks_for_a_page_and_parses_the_entries() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(200, json={"attempts": [running, entry], "next_cursor": "abc"})
+        return httpx.Response(200, json={"items": [running, entry], "next_cursor": "abc"})
 
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url=_CONFIG.url)
     page = Runs(HttpTransport(_CONFIG, http_client=client)).task_history(
@@ -186,7 +186,7 @@ def test_failed_reads_items_task_failure_and_truncated() -> None:
                 "failure": None,
             },
         ],
-        "truncated": True,
+        "next_cursor": "f1",
     }
 
     def handler(request: httpx.Request) -> httpx.Response:

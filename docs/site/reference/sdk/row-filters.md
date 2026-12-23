@@ -67,7 +67,7 @@ List one page of row filters, newest first, with the cursor of the next page.
 | `environment` | `str | None` | `None` | Only the row filters in this environment. |
 | `namespace` | `str | None` | `None` | Only the row filters on tables of this dot-joined namespace; needs `environment`. |
 | `table` | `str | None` | `None` | Only the row filters on this table; needs `namespace`. |
-| `limit` | `int | None` | `None` | Most row filters returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most row filters returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
 
 Returns: `RowFilterPage`. The row filters, and the cursor for the next page (`None` on the last).
@@ -80,7 +80,7 @@ Yield every matching row filter, newest first, fetching pages as needed.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `page_size` | `int` | `100` | Row filters per request (1 to 200). |
+| `page_size` | `int` | `100` | Row filters per request (1 to 1,000). |
 | `**filters` | `Unpack[PolicyFilters]` | any number | The filters of `list_page`: `principal_name` or `group_name`, and `environment`, `namespace`, `table`. |
 
 Returns: `Iterator of RowFilter`. Each row filter, once.

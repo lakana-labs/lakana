@@ -148,7 +148,7 @@ def test_a_person_lists_their_own_sessions_without_secrets(client: TestClient) -
     _, other, _ = signed_in(client, "alice")
     r = client.get("/api/v1/principals/alice/sessions", headers=session_headers(name, value, csrf))
     assert r.status_code == 200, r.text
-    listed = r.json()
+    listed = r.json()["items"]
     assert [s["current"] for s in listed] == [True, False]
     assert set(listed[0]) == {
         "id",
@@ -173,7 +173,7 @@ def test_each_session_names_its_browser_in_plain_words(client: TestClient) -> No
     signed_in(client, "alice", user_agent="curl/8.5.0")
     r = client.get("/api/v1/principals/alice/sessions", headers=session_headers(name, value, csrf))
     assert r.status_code == 200, r.text
-    assert [(s["browser"], s["user_agent"]) for s in r.json()] == [
+    assert [(s["browser"], s["user_agent"]) for s in r.json()["items"]] == [
         ("Firefox 158 on Ubuntu", firefox),
         ("curl/8.5.0", "curl/8.5.0"),
     ]

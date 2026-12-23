@@ -64,7 +64,7 @@ def test_the_history_is_a_page_of_attempts_with_a_cursor(client: TestClient) -> 
     page = client.get(_URL, headers=AUTH_HEADER, params={"limit": 2})
     assert page.status_code == 200, page.text
     body = page.json()
-    first, second = body["attempts"]
+    first, second = body["items"]
     assert (first["run_id"], first["attempt"], first["status"]) == (run, 3, "succeeded")
     assert (first["duration_seconds"], first["peak_memory_bytes"]) == (12.0, 3000)
     assert (second["attempt"], second["status"], second["failure_code"]) == (
@@ -73,17 +73,17 @@ def test_the_history_is_a_page_of_attempts_with_a_cursor(client: TestClient) -> 
         "out_of_memory",
     )
     rest = client.get(_URL, headers=AUTH_HEADER, params={"cursor": body["next_cursor"]}).json()
-    assert [a["attempt"] for a in rest["attempts"]] == [1]
-    assert (rest["attempts"][0]["peak_memory_bytes"], rest["next_cursor"]) == (None, None)
+    assert [a["attempt"] for a in rest["items"]] == [1]
+    assert (rest["items"][0]["peak_memory_bytes"], rest["next_cursor"]) == (None, None)
 
 
-def test_a_limit_outside_1_to_200_is_422(client: TestClient) -> None:
+def test_a_limit_out_of_range_is_422(client: TestClient) -> None:
     """The message says the range and names no command-line flag."""
     _attempts(client, 1)
-    for limit in (0, 201):
+    for limit in (0, 1001):
         answer = client.get(_URL, headers=AUTH_HEADER, params={"limit": limit})
         assert answer.status_code == 422, answer.text
-        assert "between 1 and 200" in answer.text
+        assert "limit: Input should be" in answer.text
         assert "--" not in answer.text
 
 
@@ -107,7 +107,7 @@ def test_the_repository_parameter_narrows_the_history(client: TestClient) -> Non
     """An unknown repository is 404; the right one gives the attempts."""
     _attempts(client, 1)
     ok = client.get(_URL, headers=AUTH_HEADER, params={"repository": "analytics"})
-    assert [a["attempt"] for a in ok.json()["attempts"]] == [1]
+    assert [a["attempt"] for a in ok.json()["items"]] == [1]
     assert client.get(_URL, headers=AUTH_HEADER, params={"repository": "x"}).status_code == 404
 
 
@@ -122,5 +122,5 @@ def test_a_declared_task_that_never_ran_is_an_empty_page(client: TestClient) -> 
         session.commit()
     answer = client.get(_URL, headers=AUTH_HEADER)
     assert answer.status_code == 200, answer.text
-    assert answer.json() == {"attempts": [], "next_cursor": None}
+    assert answer.json() == {"items": [], "next_cursor": None}
     assert client.get(_URL.replace("silver.clean", "ghost"), headers=AUTH_HEADER).status_code == 404

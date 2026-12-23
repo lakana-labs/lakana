@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from lakana._config import ResolvedConfig
-from lakana._http import NEXT_CURSOR_HEADER, HttpTransport
+from lakana._http import HttpTransport
 from lakana._models import TaskToken, Token
 from lakana._tokens import mask_token
 from lakana.resources.task_tokens import TaskTokens
@@ -69,7 +69,7 @@ def _tokens(
     Parameters
     ----------
     pages
-        The body and the `X-Next-Cursor` header (or `None`) of each answer; the last repeats.
+        The items and the next cursor (or `None`) of each answer; the last repeats.
     seen
         Where to record the requests.
 
@@ -82,8 +82,7 @@ def _tokens(
     def handler(request: httpx.Request) -> httpx.Response:
         body, cursor = pages[min(len(seen), len(pages) - 1)]
         seen.append(request)
-        headers = {} if cursor is None else {NEXT_CURSOR_HEADER: cursor}
-        return httpx.Response(200, json=body, headers=headers)
+        return httpx.Response(200, json={"items": body, "next_cursor": cursor})
 
     config = ResolvedConfig(url="http://api.example", token="lakana_pat_abc_supersecret")
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url=config.url)
@@ -114,7 +113,7 @@ def test_an_older_servers_token_reads_them_as_none() -> None:
     )
 
 
-def test_list_all_sends_owner_and_reads_the_cursor_header() -> None:
+def test_list_all_sends_owner_and_reads_the_next_cursor() -> None:
     """`list_all_page` asks `GET /api/v1/tokens` with the filters and keeps the next cursor."""
     seen: list[httpx.Request] = []
     tokens = _tokens([([_ROW], "next-1")], seen)
@@ -159,7 +158,7 @@ def _task_tokens(
     Parameters
     ----------
     pages
-        The body and the `X-Next-Cursor` header (or `None`) of each answer; the last repeats.
+        The items and the next cursor (or `None`) of each answer; the last repeats.
     seen
         Where to record the requests.
 
@@ -172,15 +171,14 @@ def _task_tokens(
     def handler(request: httpx.Request) -> httpx.Response:
         body, cursor = pages[min(len(seen), len(pages) - 1)]
         seen.append(request)
-        headers = {} if cursor is None else {NEXT_CURSOR_HEADER: cursor}
-        return httpx.Response(200, json=body, headers=headers)
+        return httpx.Response(200, json={"items": body, "next_cursor": cursor})
 
     config = ResolvedConfig(url="http://api.example", token="lakana_pat_abc_supersecret")
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url=config.url)
     return TaskTokens(HttpTransport(config, http_client=client))
 
 
-def test_task_tokens_list_sends_environment_and_reads_the_cursor_header() -> None:
+def test_task_tokens_list_sends_environment_and_reads_the_next_cursor() -> None:
     """`list_page` asks `GET /api/v1/task-tokens` with the filters and keeps the next cursor."""
     seen: list[httpx.Request] = []
     tokens = _task_tokens([([_TASK_ROW, {**_TASK_ROW, "run_id": None}], "next-1")], seen)

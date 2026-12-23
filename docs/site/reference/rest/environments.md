@@ -59,15 +59,24 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `deleted` | query | no | true or false | `true` lists the deleted environments whose files are not deleted yet, oldest deletion first, each with its `purge_after`, instead. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Every environment the caller may read. | list of `EnvironmentOut` |
+| `200` | Every environment the caller may read. | `Page_EnvironmentOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_EnvironmentOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `EnvironmentOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `GET /api/v1/environments/{name}/storage`
 
@@ -479,8 +488,8 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `path` | query | no | text | The folder: raw, or a folder below it. |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
-| `limit` | query | no | whole number | Most entries returned (1 to 200). |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 

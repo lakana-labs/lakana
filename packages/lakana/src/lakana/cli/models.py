@@ -10,7 +10,7 @@ import typer
 
 from lakana._models import ModelInfo, ModelPointer, ModelPointerMove, ModelVersion
 from lakana.cli import _output
-from lakana.cli._paging import CURSOR, PAGE_LIMIT, SEARCH, more_results
+from lakana.cli._paging import CURSOR, LIMIT, SEARCH, more_results
 from lakana.cli._state import CliState, resolve_environment, state_of
 from lakana.cli.model_ab_tests import ab_test_app, running_line
 from lakana.cli.model_compare import compare
@@ -138,7 +138,7 @@ def list_models(
     ] = None,
     search: SEARCH = None,
     env: _ENV = None,
-    limit: PAGE_LIMIT = None,
+    limit: LIMIT = None,
     cursor: CURSOR = None,
 ) -> None:
     """List the models you may read, one page at a time.
@@ -284,7 +284,7 @@ def list_versions(
     ctx: typer.Context,
     name: _NAME,
     env: _ENV = None,
-    limit: PAGE_LIMIT = None,
+    limit: LIMIT = None,
     cursor: CURSOR = None,
 ) -> None:
     """List the versions of model NAME (namespace.name), newest first, deleted ones too.
@@ -497,7 +497,7 @@ def list_pointers(
     ctx: typer.Context,
     name: _NAME,
     env: _ENV = None,
-    limit: PAGE_LIMIT = None,
+    limit: LIMIT = None,
     cursor: CURSOR = None,
 ) -> None:
     """List the pointers of model NAME (namespace.name) in the environment, by name.
@@ -669,7 +669,7 @@ def pointer_history(
     name: _NAME,
     pointer: _POINTER,
     env: _ENV = None,
-    limit: PAGE_LIMIT = None,
+    limit: LIMIT = None,
     cursor: CURSOR = None,
 ) -> None:
     """List every move of pointer POINTER of model NAME (namespace.name), newest first.

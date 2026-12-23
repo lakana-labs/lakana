@@ -25,7 +25,7 @@ With `SUBMIT_QUERY` you see the queries you submitted (a task token: its own); w
 | `submitter` | `str | None` | `None` | Only the queries submitted by the principal with this name. |
 | `origin` | `str | Sequence[str] | None` | `None` | Only queries of this origin or one of these (``written``, ``preview``, ``check``, ``write``, ``maintenance``, ``task``). |
 | `since` | `datetime | None` | `None` | List the queries that ended at or after this time, of any age, instead of those of the last 24 hours, with or without `include_ended`. It needs a time zone. |
-| `limit` | `int` | `100` | Most entries returned (1 to 200). |
+| `limit` | `int` | `100` | Most entries returned (1 to 1,000). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
 
 Returns: `list of QueryListEntry`. The entries, in the order above.
@@ -34,7 +34,7 @@ Returns: `list of QueryListEntry`. The entries, in the order above.
 |---|---|
 | `lakana.PermissionDenied` | If you may not submit queries in this environment. |
 | `lakana.NotFound` | If the environment does not exist. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 200, a status or an origin is unknown, `since` has no time zone, or `cursor` is not one the server issued for the queries list. |
+| `lakana.ValidationError` | If `limit` is outside 1 to 1,000, a status or an origin is unknown, `since` has no time zone, or `cursor` is not one the server issued for the queries list. |
 
 ### `client.queries.list_page`
 
@@ -50,7 +50,7 @@ List one page of the queries of an environment, with the cursor of the next page
 | `submitter` | `str | None` | `None` | Only the queries submitted by the principal with this name. |
 | `origin` | `str | Sequence[str] | None` | `None` | Only queries of this origin or one of these (``written``, ``preview``, ``check``, ``write``, ``maintenance``, ``task``). |
 | `since` | `datetime | None` | `None` | List the queries that ended at or after this time, of any age, instead of those of the last 24 hours, with or without `include_ended`. It needs a time zone. |
-| `limit` | `int` | `100` | Most entries returned (1 to 200). |
+| `limit` | `int` | `100` | Most entries returned (1 to 1,000). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
 
 Returns: `QueryListPage`. The entries in the order of `list`, and the cursor for the next page (`None` on the last).
@@ -59,7 +59,7 @@ Returns: `QueryListPage`. The entries in the order of `list`, and the cursor for
 |---|---|
 | `lakana.PermissionDenied` | If you may not submit queries in this environment. |
 | `lakana.NotFound` | If the environment does not exist. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 200, a status or an origin is unknown, `since` has no time zone, or `cursor` is not one the server issued for the queries list. |
+| `lakana.ValidationError` | If `limit` is outside 1 to 1,000, a status or an origin is unknown, `since` has no time zone, or `cursor` is not one the server issued for the queries list. |
 
 ### `client.queries.list_all`
 
@@ -77,7 +77,7 @@ The environments are those where you hold `SUBMIT_QUERY` or `MANAGE_ENVIRONMENT`
 | `submitter` | `str | None` | `None` | Only the queries submitted by the principal with this name. |
 | `origin` | `str | Sequence[str] | None` | `None` | Only queries of this origin or one of these (``written``, ``preview``, ``check``, ``write``, ``maintenance``, ``task``). |
 | `since` | `datetime | None` | `None` | List the queries that ended at or after this time, of any age, instead of those of the last 24 hours, with or without `include_ended`. It needs a time zone. |
-| `limit` | `int` | `100` | Most entries returned (1 to 200). |
+| `limit` | `int` | `100` | Most entries returned (1 to 1,000). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor` of this list. Send the same filters with every page. |
 
 Returns: `QueryListPage`. The entries, and the cursor for the next page (`None` on the last).
@@ -86,7 +86,7 @@ Returns: `QueryListPage`. The entries, and the cursor for the next page (`None` 
 |---|---|
 | `lakana.PermissionDenied` | With `environment`, if you may not submit queries there. |
 | `lakana.NotFound` | With `environment`, if it does not exist; or, with a sentence saying so, if the server is older than this package and has no `GET /api/v1/queries`. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 200, a status or an origin is unknown, `since` has no time zone, or `cursor` is not one the server issued for this list. |
+| `lakana.ValidationError` | If `limit` is outside 1 to 1,000, a status or an origin is unknown, `since` has no time zone, or `cursor` is not one the server issued for this list. |
 
 ### `client.queries.iter_all`
 
@@ -102,7 +102,7 @@ Yield every query of every environment you may query, fetching pages as needed.
 | `submitter` | `str | None` | `None` | Only the queries submitted by the principal with this name. |
 | `origin` | `str | Sequence[str] | None` | `None` | Only queries of this origin or one of these. |
 | `since` | `datetime | None` | `None` | The queries that ended at or after this time, of any age, with or without `include_ended`. It needs a time zone. |
-| `page_size` | `int` | `100` | Entries per request (1 to 200). |
+| `page_size` | `int` | `100` | Entries per request (1 to 1,000). |
 
 Yields: `QueryListEntry`. Each entry, once, in the order of `list_all`.
 

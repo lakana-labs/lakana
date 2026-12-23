@@ -218,7 +218,7 @@ def test_rebuild_drops_the_table_and_queues_a_run_of_its_asset(
     tasks = session.scalars(select(TaskRun.asset).where(TaskRun.run_id == run.id)).all()
     assert list(tasks) == ["silver.clean"]
     assert session.get(Table, table_id) is None
-    (dropped,) = catalog.list_dropped_tables(principal, "dev", _SILVER)
+    (dropped,) = catalog.list_dropped_tables(principal, "dev", _SILVER).items
     assert (dropped.name, dropped.restorable) == ("clean", True)
     (drop,) = _events(session, AuditEventType.TABLE_DROPPED)
     assert drop.detail["reason"] == "rebuild"

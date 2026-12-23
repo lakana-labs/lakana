@@ -21,9 +21,9 @@ Parameters:
 | `q` | query | yes | text | The text to find; 1 to 200 characters, case-insensitive. |
 | `kind` | query | no | `SearchKind` or null | Only this kind of hit. |
 | `model_kind` | query | no | text or null | Only tables whose asset header declares this kind: fact, dimension, wide, staging or feature. |
-| `limit` | query | no | whole number | Hits per page, 1 to 100. |
-| `offset` | query | no | whole number | Hits to skip. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -40,10 +40,8 @@ Answer fields: `SearchOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `results` | list of `SearchHitOut` | yes | The hits, best first: exact matches of a name or label, then prefix, then substring, then description matches; within each, tables before columns before runs before principals before terms. A table, column or term appears once, however many of its texts match. |
-| `limit` | whole number | yes | The page size asked for. |
-| `offset` | whole number | yes | How many hits were skipped. |
-| `has_more` | true or false | yes | Whether a hit follows this page. |
+| `items` | list of `SearchHitOut` | yes | The hits, best first: exact matches of a name or label, then prefix, then substring, then description matches; within each, tables before columns before runs before principals before terms. A table, column or term appears once, however many of its texts match. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `GET /api/v1/environments/{env}/search/kinds`
 
@@ -59,6 +57,8 @@ Parameters:
 | `q` | query | yes | text | The text to find; 1 to 200 characters, case-insensitive. |
 | `per_kind` | query | no | whole number | Hits per kind, 1 to 20. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -75,4 +75,5 @@ Answer fields: `SearchKindsOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `kinds` | list of `SearchKindOut` | yes | Every kind, in the order Tables, Columns, Runs, People, Terms. |
+| `items` | list of `SearchKindOut` | yes | Every kind, in the order Tables, Columns, Runs, People, Terms. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |

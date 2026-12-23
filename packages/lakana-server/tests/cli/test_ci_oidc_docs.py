@@ -203,7 +203,7 @@ def test_the_gitlab_job_that_dry_runs_then_deploys_is_accepted(
     assert _verdict(app, "prod", claims).startswith("accepted")
     [rule] = [
         r
-        for r in app.get("/api/v1/ci-trust-rules", headers=AUTH_HEADER).json()
+        for r in app.get("/api/v1/ci-trust-rules", headers=AUTH_HEADER).json()["items"]
         if r["environment"] == "prod"
     ]
     [words] = _region_commands("both-kinds")
@@ -252,7 +252,7 @@ def test_disabling_a_rule_ends_its_ci_tokens(app: TestClient, tmp_path: Path) ->
     state = _create_the_documented_rules(app, tmp_path, ("accounts", "github"))
     [prod] = [
         r
-        for r in app.get("/api/v1/ci-trust-rules", headers=AUTH_HEADER).json()
+        for r in app.get("/api/v1/ci-trust-rules", headers=AUTH_HEADER).json()["items"]
         if r["environment"] == "prod"
     ]
     assert prod["start_on_deploy_jobs"] is False

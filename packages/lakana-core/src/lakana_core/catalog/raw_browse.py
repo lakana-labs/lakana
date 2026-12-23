@@ -31,7 +31,11 @@ from sqlalchemy.orm import Session
 
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable, permits_each
 from lakana_core.catalog.external_location import ExternalClaim, claim_covers
-from lakana_core.errors import StorageRefusedError, StorageUnavailableError, ValidationError
+from lakana_core.errors import (
+    CursorInvalidError,
+    StorageRefusedError,
+    StorageUnavailableError,
+)
 from lakana_core.identifiers import NamespacePath, shown
 from lakana_core.log_events import LogEvent, log_event
 from lakana_core.models import Environment, Namespace
@@ -96,7 +100,7 @@ def decode_raw_cursor(cursor: str, folder: str) -> str:
 
     Raises
     ------
-    ValidationError
+    CursorInvalidError
         If the cursor is not one this list issued, or the folder and the key together are longer
         than a storage key may be.
     """
@@ -104,9 +108,9 @@ def decode_raw_cursor(cursor: str, folder: str) -> str:
     try:
         raw = bytes.fromhex(body)
     except ValueError:
-        raise ValidationError(RAW_BAD_CURSOR) from None
+        raise CursorInvalidError(RAW_BAD_CURSOR) from None
     if len(folder.encode("utf-8")) + 1 + len(raw) > _MAX_KEY_BYTES:
-        raise ValidationError(RAW_BAD_CURSOR)
+        raise CursorInvalidError(RAW_BAD_CURSOR)
     return raw.decode("utf-8", "surrogateescape")
 
 

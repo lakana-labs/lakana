@@ -17,7 +17,7 @@ def test_ns_commands_use_the_profiles_default_environment(tmp_path: Path) -> Non
     api.on(
         "GET",
         "/api/v1/environments/dev/namespaces",
-        json=[{"path": "bronze", "properties": {}}],
+        json={"items": [{"path": "bronze", "properties": {}}], "next_cursor": None},
     )
     state = make_state(tmp_path, api)
     _profiles.set_profile(state.profile_path(), "p", url="u", token="t", default_environment="dev")

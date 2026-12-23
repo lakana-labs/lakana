@@ -1,4 +1,4 @@
-"""Tests for the version check: a client newer than the server is refused in words."""
+"""Tests for the version check: a client the server cannot serve is refused in words."""
 
 from collections.abc import Iterator
 
@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from lakana_server.app import create_app
-from lakana_server.client_version import CLIENT_VERSION_HEADER, client_too_new
+from lakana_server.client_version import CLIENT_VERSION_HEADER, client_too_new, client_too_old
 from lakana_server.settings import Settings
 from tests.conftest import AUTH_HEADER
 
@@ -113,8 +113,28 @@ def test_a_newer_patch_passes(versioned: TestClient) -> None:
 
 
 def test_an_older_client_passes(versioned: TestClient) -> None:
-    for version in ("1.4.0", "1.0.0", "0.25.3"):
+    for version in ("1.4.0", "1.0.0", "0.26.0"):
         assert _sent(versioned, version)[0] == 200, version
+
+
+@pytest.mark.parametrize("path", [ROUTE, "/api/v1/environments"])
+def test_an_older_client_gets_a_version_message(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """A 0.25 client reads a list as an array: it is told to upgrade before it reads one."""
+    monkeypatch.setattr("lakana_server.app.platform_version", lambda: "0.26.0")
+    with TestClient(create_app(settings)) as client:
+        assert _sent(client, "0.25.3", path) == (
+            400,
+            {
+                "detail": "This lakana 0.25.3 is too old for this server, which runs 0.26.0 and "
+                "answers lakana 0.26 or later. Install lakana 0.26 "
+                "(`uv tool install 'lakana==0.26.*'`).",
+                "code": "client_older_than_server",
+            },
+        )
+        assert _sent(client, "0.26.0", path)[0] == 200
+        assert _sent(client, "0.25.3", "/api/v1/info")[0] == 200
 
 
 def test_a_request_without_a_version_is_never_refused(versioned: TestClient) -> None:
@@ -173,3 +193,21 @@ def test_a_development_server_checks_no_client(
 )
 def test_client_too_new(client: str, server: str, expected: bool) -> None:
     assert client_too_new(client, server) is expected
+
+
+@pytest.mark.parametrize(
+    ("client", "server", "expected"),
+    [
+        ("0.25.9", "0.26.0", True),
+        ("0.25.9", "1.4.0", True),
+        ("0.26.0", "1.4.0", False),
+        ("0.25.0", "0.25.0", False),
+        ("0.24.0", "0.25.0", True),
+        ("0.25.0.dev1", "0.26.0", False),
+        ("0.25.0", "0.26.0.dev1", False),
+        ("0.25.0", "0+unknown", False),
+    ],
+)
+def test_client_too_old(client: str, server: str, expected: bool) -> None:
+    """A server released under a lower number than the oldest client still serves its own."""
+    assert client_too_old(client, server) is expected

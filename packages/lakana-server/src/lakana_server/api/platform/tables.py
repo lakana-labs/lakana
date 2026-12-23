@@ -27,7 +27,7 @@ from typing import Literal, TypeVar
 
 import pyarrow as pa
 import pyarrow.ipc
-from fastapi import APIRouter, Depends, Path, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
@@ -69,9 +69,10 @@ from lakana_server.api.platform.catalog import _no_nul
 from lakana_server.api.platform.languages import LANG_DESCRIPTION, reader_languages
 from lakana_server.api.platform.listing import (
     OrderParam,
+    Page,
+    Paging,
     SortParam,
-    TableCursorParam,
-    set_next_cursor,
+    get_paging,
 )
 from lakana_server.api.platform.schemas import (
     AppendOut,
@@ -1228,7 +1229,7 @@ def create_table(
     )
 
 
-@router.get("", response_model=list[TableOut], responses=errors(403, 404, 503))
+@router.get("", response_model=Page[TableOut], responses=errors(403, 404, 503))
 def list_tables(
     env: str,
     path: str,
@@ -1239,10 +1240,11 @@ def list_tables(
         "staging or feature.",
     ),
     lang: str | None = Query(default=None, description=LANG_DESCRIPTION),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     catalog: CatalogService = Depends(get_catalog),
     main_language: str = Depends(get_main_language),
-) -> list[TableOut]:
+) -> Page[TableOut]:
     """List the tables of a namespace.
 
     Lists the tables of the namespace that the caller may read, with their texts in the
@@ -1264,6 +1266,8 @@ def list_tables(
         absent.
     lang
         The language of the texts; see `reader_languages` for the order without it.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     catalog
@@ -1273,7 +1277,7 @@ def list_tables(
 
     Returns
     -------
-    list of TableOut
+    Page of TableOut
         Every table, external table, view and artifact in the namespace that
         the caller may read, described in one batch. One the
         caller may not read is left out, as if it did not exist, so a token
@@ -1284,20 +1288,21 @@ def list_tables(
         require_model_kind(model_kind)
     languages = reader_languages(request, lang, principal, main_language)
     ns = NamespacePath.from_parts(path.split("."))
-    refs = catalog.list_tables(principal, env, ns)
-    # One batch for every row: the rights, the deployed manifests and definitions, the texts
-    # and the facts are read once per request, not per row (#622).
+    page = catalog.list_table_page(
+        principal, env, ns, model_kind=model_kind, limit=paging.limit, cursor=paging.cursor
+    )
+    # One batch for every row of the page: the rights, the deployed manifests and definitions, the
+    # texts and the facts are read once per request, not per row (#622).
     described = catalog.describe_tables(
         principal,
-        refs,
+        page.items,
         languages=languages,
         view_sql_window_minutes=request.app.state.settings.view_audit.window_minutes,
     )
-    return [
-        _describe_out(path, d)
-        for d in described
-        if model_kind is None or (d.model is not None and d.model.kind == model_kind)
-    ]
+    return Page(
+        items=[_describe_out(path, d) for d in described],
+        next_cursor=paging.next(page.next_cursor),
+    )
 
 
 @router.get("/{name}", response_model=TableOut, responses=errors(403, 404, 503))
@@ -1456,8 +1461,7 @@ def list_table_health_signals(
     days: int | None = Query(default=None),
     signal: str | None = Query(default=None),
     column: str | None = Query(default=None),
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: str | None = Query(default=None),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     catalog: CatalogService = Depends(get_catalog),
 ) -> HealthSignalPageOut:
@@ -1484,10 +1488,8 @@ def list_table_health_signals(
         Only this signal.
     column
         Only this column.
-    limit
-        The most rows of the page (1 to 200, default 100).
-    cursor
-        The `next_cursor` of the previous page.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     catalog
@@ -1522,13 +1524,13 @@ def list_table_health_signals(
         days=days,
         signal=signal,
         column=column,
-        limit=limit,
-        cursor=cursor,
+        limit=paging.limit,
+        cursor=paging.cursor,
         now=datetime.now(UTC),
     )
     return HealthSignalPageOut(
         items=[HealthSignalOut.model_validate(v, from_attributes=True) for v in page.items],
-        next_cursor=page.next_cursor,
+        next_cursor=paging.next(page.next_cursor),
     )
 
 
@@ -1537,8 +1539,7 @@ def list_table_profiles(
     env: str,
     path: str,
     name: str,
-    limit: int = Query(default=100, ge=1, le=1000),
-    cursor: str | None = Query(default=None),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     catalog: CatalogService = Depends(get_catalog),
 ) -> TableProfilePageOut:
@@ -1559,10 +1560,8 @@ def list_table_profiles(
         Dot-joined namespace path.
     name
         Table name.
-    limit
-        The most profiles of the page (1 to 1,000, default 100).
-    cursor
-        The `next_cursor` of the previous page.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     catalog
@@ -1583,9 +1582,9 @@ def list_table_profiles(
         Mapped to 403 without READ_TABLE.
     """
     ref = TableRef(environment=env, namespace=NamespacePath.from_parts(path.split(".")), name=name)
-    page = catalog.table_profiles(principal, ref, limit=limit, cursor=cursor)
+    page = catalog.table_profiles(principal, ref, limit=paging.limit, cursor=paging.cursor)
     return TableProfilePageOut(
-        items=[_profile_out(view) for view in page.items], next_cursor=page.next_cursor
+        items=[_profile_out(view) for view in page.items], next_cursor=paging.next(page.next_cursor)
     )
 
 
@@ -2611,27 +2610,25 @@ def set_table_retention(
     return _retention_out(retention)
 
 
-@expiring_router.get("", response_model=list[TableRetentionOut], responses=errors(403, 404))
+@expiring_router.get("", response_model=Page[TableRetentionOut], responses=errors(403, 404))
 def list_expiring_tables(
     env: str,
     request: Request,
-    response: Response,
     within_days: int | None = Query(default=None),
     namespace: str | None = Query(default=None, max_length=255),
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: TableCursorParam = None,
+    paging: Paging = Depends(get_paging),
     sort: SortParam = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     catalog: CatalogService = Depends(get_catalog),
-) -> list[TableRetentionOut]:
+) -> Page[TableRetentionOut]:
     """List the tables about to expire.
 
-    Lists the managed tables of the environment that expire within `within_days`, soonest first,
-    or in the order `sort` and `order` ask for. Needs `READ_ENVIRONMENT`. Answers 404 when the
+    Lists the managed tables of the environment that expire within `within_days`, soonest first, or
+    in the order `sort` and `order` ask for. Needs `READ_ENVIRONMENT`. Answers 404 when the
     environment does not exist and 422 when `within_days` is out of range, `sort` or `order` is
-    unknown, or the cursor is not one this list issued in this order. The cursor of the next
-    page is in the `X-Next-Cursor` response header and is absent on the last page.
+    unknown, or the cursor is not one this list issued in this order. `next_cursor` is the `cursor`
+    of the next page and `null` on the last.
 
     Parameters
     ----------
@@ -2639,17 +2636,13 @@ def list_expiring_tables(
         Environment name.
     request
         The current request, for `LAKANA_TABLES__EXPIRY_WARNING_DAYS`.
-    response
-        The response, for the cursor header.
     within_days
         The window, 1 to 3,650 days; the server's warning window (7 days by default), or 1
         when that is 0, when absent.
     namespace
         Only the tables of this dot-joined namespace and of the ones beneath it.
-    limit
-        Most tables returned (1 to 200).
-    cursor
-        The `X-Next-Cursor` of the previous page; send the same `within_days` and `namespace`.
+    paging
+        The page size, and where in the list the page starts.
     sort
         What the list is sorted by: `expires` (the default) or `name` (the table's name,
         then its namespace).
@@ -2662,7 +2655,7 @@ def list_expiring_tables(
 
     Returns
     -------
-    list of TableRetentionOut
+    Page of TableRetentionOut
         Each with its expiry, the rule and who set it; a table already due is listed too.
 
     Raises
@@ -2680,20 +2673,21 @@ def list_expiring_tables(
         env,
         within_days=within_days,
         namespace=NamespacePath.from_parts(namespace.split(".")) if namespace else None,
-        limit=limit,
-        cursor=cursor,
+        limit=paging.limit,
+        cursor=paging.cursor,
         sort=sort,
         order=order,
     )
-    set_next_cursor(response, page.next_cursor)
-    return [_retention_out(entry) for entry in page.items]
+    return Page(
+        items=[_retention_out(entry) for entry in page.items],
+        next_cursor=paging.next(page.next_cursor),
+    )
 
 
 @environment_dropped_router.get("", response_model=DroppedTablePageOut, responses=errors(403, 404))
 def list_environment_dropped_tables(
     env: str,
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: TableCursorParam = None,
+    paging: Paging = Depends(get_paging),
     sort: SortParam = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
@@ -2711,10 +2705,8 @@ def list_environment_dropped_tables(
     ----------
     env
         Environment name.
-    limit
-        Most tables returned (1 to 200).
-    cursor
-        The `next_cursor` of the previous page.
+    paging
+        The page size, and where in the list the page starts.
     sort
         What the list is sorted by: `dropped` (the default), `name` (the table's name, then
         its namespace) or `purge` (when its files are deleted).
@@ -2738,7 +2730,7 @@ def list_environment_dropped_tables(
         Mapped to 422 for a cursor this list did not issue.
     """
     page = catalog.list_environment_dropped_tables(
-        principal, env, limit=limit, cursor=cursor, sort=sort, order=order
+        principal, env, limit=paging.limit, cursor=paging.cursor, sort=sort, order=order
     )
     return DroppedTablePageOut(
         items=[
@@ -2754,19 +2746,20 @@ def list_environment_dropped_tables(
             )
             for dropped in page.items
         ],
-        next_cursor=page.next_cursor,
+        next_cursor=paging.next(page.next_cursor),
     )
 
 
-@dropped_router.get("", response_model=list[DroppedTableOut], responses=errors(403, 404))
+@dropped_router.get("", response_model=Page[DroppedTableOut], responses=errors(403, 404))
 def list_dropped_tables(
     env: str,
     path: str,
     sort: SortParam = None,
     order: OrderParam = None,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     catalog: CatalogService = Depends(get_catalog),
-) -> list[DroppedTableOut]:
+) -> Page[DroppedTableOut]:
     """List the dropped tables of a namespace.
 
     Lists the tables dropped from the namespace whose files are not deleted yet and that can
@@ -2784,6 +2777,8 @@ def list_dropped_tables(
         What the list is sorted by: `dropped` (the default), `name` or `purge`.
     order
         `asc` or `desc`; by default `desc` for `dropped`, `asc` for the others.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller; needs `READ_TABLE` on the namespace.
     catalog
@@ -2791,7 +2786,7 @@ def list_dropped_tables(
 
     Returns
     -------
-    list of DroppedTableOut
+    Page of DroppedTableOut
         Newest drop first, with the time each one's files are deleted.
 
     Raises
@@ -2800,19 +2795,31 @@ def list_dropped_tables(
         Mapped to 404, if the namespace does not exist.
     """
     ns = NamespacePath.from_parts(path.split("."))
-    return [
-        DroppedTableOut(
-            name=dropped.name,
-            namespace=path,
-            uuid=str(dropped.table_id),
-            kind=dropped.kind,
-            dropped_at=dropped.dropped_at,
-            purge_after=dropped.purge_after,
-            restorable=dropped.restorable,
-            actions=list(dropped.actions),
-        )
-        for dropped in catalog.list_dropped_tables(principal, env, ns, sort=sort, order=order)
-    ]
+    page = catalog.list_dropped_tables(
+        principal,
+        env,
+        ns,
+        limit=paging.limit,
+        cursor=paging.cursor,
+        sort=sort,
+        order=order,
+    )
+    return Page(
+        items=[
+            DroppedTableOut(
+                name=dropped.name,
+                namespace=path,
+                uuid=str(dropped.table_id),
+                kind=dropped.kind,
+                dropped_at=dropped.dropped_at,
+                purge_after=dropped.purge_after,
+                restorable=dropped.restorable,
+                actions=list(dropped.actions),
+            )
+            for dropped in page.items
+        ],
+        next_cursor=paging.next(page.next_cursor),
+    )
 
 
 @router.post(

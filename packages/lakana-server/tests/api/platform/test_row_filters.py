@@ -46,7 +46,7 @@ def test_create_a_row_filter_and_list_it_for_the_principal(client: TestClient) -
         "/api/v1/row-filters", headers=AUTH_HEADER, params={"principal_name": "alice"}
     )
     assert listed.status_code == 200
-    assert [f["id"] for f in listed.json()] == [body["id"]]
+    assert [f["id"] for f in listed.json()["items"]] == [body["id"]]
 
 
 def test_create_requires_exactly_one_of_role_or_action(client: TestClient) -> None:
@@ -128,24 +128,24 @@ def test_list_without_a_filter_lists_every_policy(client: TestClient) -> None:
     listed = client.get("/api/v1/row-filters", headers=AUTH_HEADER)
 
     assert listed.status_code == 200, listed.text
-    assert [f["id"] for f in listed.json()] == list(reversed(ids))
-    assert "X-Next-Cursor" not in listed.headers
+    assert [f["id"] for f in listed.json()["items"]] == list(reversed(ids))
+    assert listed.json()["next_cursor"] is None
 
 
-def test_list_pages_with_the_next_cursor_header(client: TestClient) -> None:
-    """A page names the next one in `X-Next-Cursor`, and the last page names none."""
+def test_list_pages_with_the_next_cursor(client: TestClient) -> None:
+    """A page names the next one in `next_cursor`, and the last page names none."""
     ids = _three_row_filters(client)
 
     first = client.get("/api/v1/row-filters", headers=AUTH_HEADER, params={"limit": 2})
     rest = client.get(
         "/api/v1/row-filters",
         headers=AUTH_HEADER,
-        params={"limit": 2, "cursor": first.headers["X-Next-Cursor"]},
+        params={"limit": 2, "cursor": first.json()["next_cursor"]},
     )
 
-    assert [f["id"] for f in first.json()] == list(reversed(ids))[:2]
-    assert [f["id"] for f in rest.json()] == ids[:1]
-    assert "X-Next-Cursor" not in rest.headers
+    assert [f["id"] for f in first.json()["items"]] == list(reversed(ids))[:2]
+    assert [f["id"] for f in rest.json()["items"]] == ids[:1]
+    assert rest.json()["next_cursor"] is None
 
 
 def test_list_by_environment_alone(client: TestClient) -> None:
@@ -155,7 +155,7 @@ def test_list_by_environment_alone(client: TestClient) -> None:
     def listed(**params: str) -> list[str]:
         response = client.get("/api/v1/row-filters", headers=AUTH_HEADER, params=params)
         assert response.status_code == 200, response.text
-        return [f["id"] for f in response.json()]
+        return [f["id"] for f in response.json()["items"]]
 
     assert sorted(listed(environment="dev")) == sorted(ids)
     assert listed(environment="prod") == []
@@ -218,13 +218,13 @@ def test_list_by_table_is_an_exact_match(client: TestClient) -> None:
         headers=AUTH_HEADER,
         params={"environment": "dev", "namespace": "gold", "table": "customers"},
     )
-    assert len(matching.json()) == 1
+    assert len(matching.json()["items"]) == 1
     different_table = client.get(
         "/api/v1/row-filters",
         headers=AUTH_HEADER,
         params={"environment": "dev", "namespace": "gold", "table": "orders"},
     )
-    assert different_table.json() == []
+    assert different_table.json()["items"] == []
 
 
 def test_list_row_filters_for_a_group(client: TestClient) -> None:
@@ -244,7 +244,7 @@ def test_list_row_filters_for_a_group(client: TestClient) -> None:
         },
     )
     listed = client.get("/api/v1/row-filters", headers=AUTH_HEADER, params={"group_name": "admins"})
-    assert len(listed.json()) == 1
+    assert len(listed.json()["items"]) == 1
 
 
 def test_revoke_a_row_filter(client: TestClient) -> None:
@@ -271,7 +271,7 @@ def test_revoke_a_row_filter(client: TestClient) -> None:
     listed = client.get(
         "/api/v1/row-filters", headers=AUTH_HEADER, params={"principal_name": "alice"}
     )
-    assert listed.json() == []
+    assert listed.json()["items"] == []
 
 
 def test_create_refuses_a_comparison_across_types_with_the_fix(client: TestClient) -> None:
@@ -295,7 +295,7 @@ def test_create_refuses_a_comparison_across_types_with_the_fix(client: TestClien
     listed = client.get(
         "/api/v1/row-filters", headers=AUTH_HEADER, params={"principal_name": "alice"}
     )
-    assert listed.json() == []
+    assert listed.json()["items"] == []
 
 
 def test_a_listed_filter_shows_the_current_column_name_and_bound(
@@ -316,7 +316,7 @@ def test_a_listed_filter_shows_the_current_column_name_and_bound(
     assert created.json()["bound"] is True
     rename_fields(client, "people", fields, {1: "id", 2: "team"})
 
-    listed = client.get("/api/v1/row-filters", headers=AUTH_HEADER, params=where).json()
+    listed = client.get("/api/v1/row-filters", headers=AUTH_HEADER, params=where).json()["items"]
 
     assert [(f["expression"], f["bound"]) for f in listed] == [("\"team\" = 'a'", True)]
 
@@ -325,7 +325,7 @@ def test_a_listed_filter_shows_the_current_column_name_and_bound(
         session.execute(update(RowFilter).values(binding="unbound"))
         session.commit()
     engine.dispose()
-    listed = client.get("/api/v1/row-filters", headers=AUTH_HEADER, params=where).json()
+    listed = client.get("/api/v1/row-filters", headers=AUTH_HEADER, params=where).json()["items"]
 
     assert [(f["expression"], f["bound"]) for f in listed] == [("dept = 'a'", False)]
 
@@ -362,6 +362,6 @@ def test_a_row_filter_names_its_subject(client: TestClient) -> None:
     assert mine["group"] is None
     assert theirs["principal"] is None
     assert theirs["group"] == "analysts"
-    listed = client.get("/api/v1/row-filters", headers=AUTH_HEADER, params=where).json()
+    listed = client.get("/api/v1/row-filters", headers=AUTH_HEADER, params=where).json()["items"]
     names = {(row["principal"] or {}).get("name"): row["group"] for row in listed}
     assert names == {"ci-bot": None, None: "analysts"}

@@ -88,7 +88,9 @@ def _jobs(status: int, body: Any, seen: list[httpx.Request] | None = None) -> Jo
     def handler(request: httpx.Request) -> httpx.Response:
         if seen is not None:
             seen.append(request)
-        return httpx.Response(status, json=body)
+        return httpx.Response(
+            status, json={"items": body, "next_cursor": None} if isinstance(body, list) else body
+        )
 
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url=_CONFIG.url)
     return Jobs(HttpTransport(_CONFIG, http_client=client))

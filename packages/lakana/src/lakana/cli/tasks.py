@@ -20,7 +20,10 @@ _REPO = Annotated[
 ]
 _JOB = Annotated[str, typer.Argument(help="The job's name, as in lakana.yaml.")]
 _TASK = Annotated[str, typer.Argument(help="The task's table name, such as silver.orders.")]
-_LAST = Annotated[int, typer.Option("--last", help="How many of the newest attempts (1 to 200).")]
+_MOST_ATTEMPTS = 1000
+"""The most attempts one page of the server holds."""
+
+_LAST = Annotated[int, typer.Option("--last", help="How many of the newest attempts (1 to 1,000).")]
 _CURSOR = Annotated[
     str | None,
     typer.Option("--cursor", help="Continue after a page: the cursor the previous page printed."),
@@ -143,10 +146,10 @@ def history(
     Raises
     ------
     CliError
-        If `last` is outside 1 to 200.
+        If `last` is outside 1 to 1,000.
     """
-    if not 1 <= last <= 200:
-        raise CliError("--last must be between 1 and 200.")
+    if not 1 <= last <= _MOST_ATTEMPTS:
+        raise CliError(f"--last must be between 1 and {_MOST_ATTEMPTS}.")
     state = state_of(ctx)
     page = state.client().runs.task_history(
         resolve_environment(state, env), job, task, repository=repo, limit=last, cursor=cursor
@@ -175,7 +178,7 @@ def history(
     if page.next_cursor is not None:
         more = (
             f"continue with --cursor {page.next_cursor}"
-            if last >= 200
-            else "show more with a larger --last (at most 200)"
+            if last >= _MOST_ATTEMPTS
+            else f"show more with a larger --last (at most {_MOST_ATTEMPTS})"
         )
         typer.echo(f"Older attempts exist; {more}.")

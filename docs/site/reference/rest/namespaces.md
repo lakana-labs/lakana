@@ -50,7 +50,7 @@ Answer fields: `NamespaceOut`
 
 List the namespaces of an environment
 
-Lists the namespaces of the environment at every depth, not only the top level, in the order of their path parts. Needs `READ_NAMESPACE` on the environment. Answers 404 when the environment does not exist and 422 for a `depth` other than 1 or a cursor this list did not issue. The cursor of the next page is in the `X-Next-Cursor` response header and is absent on the last page.
+Lists the namespaces of the environment at every depth, not only the top level, in the order of their path parts. Needs `READ_NAMESPACE` on the environment. Answers 404 when the environment does not exist and 422 for a `depth` other than 1 or a cursor this list did not issue. `next_cursor` is the `cursor` of the next page and `null` on the last.
 
 Parameters:
 
@@ -59,19 +59,26 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `parent` | query | no | text or null | Dot-joined path; only the namespaces below it, at every depth (the parent itself is left out). |
 | `depth` | query | no | whole number or null | ``1`` keeps only the direct children of `parent`, or the top-level namespaces without one. |
-| `limit` | query | no | whole number | Most namespaces returned (1 to 200). |
-| `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same `parent` and `depth`. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The namespaces of this page, each with its own properties fetched individually. | list of `NamespaceOut` |
+| `200` | The namespaces of this page, each with its own properties fetched individually. | `Page_NamespaceOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_NamespaceOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `NamespaceOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}`
 

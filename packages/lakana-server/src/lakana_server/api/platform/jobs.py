@@ -14,11 +14,11 @@ from typing import Annotated, Literal, cast
 from fastapi import APIRouter, Depends, Path, Query, Response
 
 from lakana_core.auth import AuthorizationService, PrincipalRef
-from lakana_core.jobs.service import JobService, JobView, StartResult, WaitingStart
+from lakana_core.jobs.service import JobService, JobView, StartResult, WaitingStart, page_of_jobs
 from lakana_core.notifications.events import JOB_NOTIFY_EVENTS
 from lakana_core.notifications.views import DeliveryView
 from lakana_core.runs.operator import OperatorRights, job_actions, operator_rights_each, run_actions
-from lakana_server.api.platform.listing import OrderParam, SortParam
+from lakana_server.api.platform.listing import OrderParam, Page, Paging, SortParam, get_paging
 from lakana_server.api.platform.runs import run_out
 from lakana_server.api.platform.schemas import (
     DeliveryOut,
@@ -147,22 +147,23 @@ def _start_out(result: StartResult, rights: OperatorRights) -> JobStartOut:
     )
 
 
-@router.get("/jobs", response_model=list[JobOut], responses=errors(403, 404))
+@router.get("/jobs", response_model=Page[JobOut], responses=errors(403, 404))
 def list_jobs(
     env: str,
     repository: str | None = Query(default=None, max_length=255),
     sort: SortParam = None,
     order: OrderParam = None,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: JobService = Depends(get_job_service),
     authz: AuthorizationService = Depends(get_grant_authorization),
-) -> list[JobOut]:
+) -> Page[JobOut]:
     """List jobs.
 
-    Lists the jobs of the repositories deployed in the environment, by repository and then
-    name, or in the order `sort` and `order` ask for; the list is not paged. Needs
-    `READ_ENVIRONMENT`. Answers 404 when the environment or the repository asked for does
-    not exist, and 422 for an unknown `sort` or `order`.
+    Lists the jobs of the repositories deployed in the environment, by repository and then name, or
+    in the order `sort` and `order` ask for. Needs `READ_ENVIRONMENT`. Answers 404 when the
+    environment or the repository asked for does not exist, and 422 for an unknown `sort` or
+    `order`.
 
     Parameters
     ----------
@@ -176,6 +177,8 @@ def list_jobs(
     order
         `asc` or `desc`; by default `desc` for `last_run` (the latest first), `asc` for the
         others.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -185,12 +188,21 @@ def list_jobs(
 
     Returns
     -------
-    list of JobOut
+    Page of JobOut
         By repository, then job name, unless sorted otherwise.
     """
     rights = _rights_of(authz, principal, env)
-    views = service.list(principal, env, repository, sort=sort, order=order)
-    return [_job_out(view, rights) for view in views]
+    page = page_of_jobs(
+        service.list(principal, env, repository),
+        sort=sort,
+        order=order,
+        limit=paging.limit,
+        cursor=paging.cursor,
+    )
+    return Page(
+        items=[_job_out(view, rights) for view in page.items],
+        next_cursor=paging.next(page.next_cursor),
+    )
 
 
 @router.get("/jobs/{job}", response_model=JobOut, responses=errors(403, 404, 409))

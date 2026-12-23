@@ -81,7 +81,7 @@ def test_list_tables_is_empty_for_a_fresh_namespace(client: TestClient, storage_
     _create_env_and_namespace(client, storage_root)
     response = client.get("/api/v1/environments/dev/namespaces/gold/tables", headers=AUTH_HEADER)
     assert response.status_code == 200
-    assert response.json() == []
+    assert response.json()["items"] == []
 
 
 def test_get_unknown_table_is_404(client: TestClient, storage_root: str) -> None:
@@ -132,7 +132,7 @@ def test_a_table_created_through_the_iceberg_router_is_visible_on_the_platform_a
 
     listed = client.get("/api/v1/environments/dev/namespaces/gold/tables", headers=AUTH_HEADER)
     assert listed.status_code == 200
-    assert [t["name"] for t in listed.json()] == ["sales"]
+    assert [t["name"] for t in listed.json()["items"]] == ["sales"]
 
     fetched = client.get(
         "/api/v1/environments/dev/namespaces/gold/tables/sales", headers=AUTH_HEADER
@@ -571,7 +571,7 @@ def test_an_artifact_is_listed_and_described_with_its_kind(
     base = "/api/v1/environments/dev/namespaces/gold/tables"
     listed = client.get(base, headers=AUTH_HEADER)
     assert listed.status_code == 200
-    assert [(t["name"], t["kind"], t["schema"]) for t in listed.json()] == [
+    assert [(t["name"], t["kind"], t["schema"]) for t in listed.json()["items"]] == [
         ("churn", "ARTIFACT", [])
     ]
     one = client.get(f"{base}/churn", headers=AUTH_HEADER)
@@ -656,7 +656,7 @@ def test_table_list_shows_the_state(client: TestClient, settings: Settings) -> N
     response = client.get("/api/v1/environments/dev/namespaces/gold/tables", headers=AUTH_HEADER)
 
     assert response.status_code == 200, response.text
-    assert {t["name"]: (t["state"], t["state_message"]) for t in response.json()} == {
+    assert {t["name"]: (t["state"], t["state_message"]) for t in response.json()["items"]} == {
         "fine": ("published", None),
         "sales": ("not_published", _not_published_text("gold.sales", run_id)),
     }
@@ -723,7 +723,7 @@ def test_table_get_and_list_show_a_kept_table(client: TestClient, settings: Sett
 
     assert got.status_code == 200, got.text
     assert (got.json()["state"], got.json()["state_message"]) == ("kept", expected)
-    assert {t["name"]: (t["state"], t["state_message"]) for t in listed.json()} == {
+    assert {t["name"]: (t["state"], t["state_message"]) for t in listed.json()["items"]} == {
         "fine": ("published", None),
         "sales": ("kept", expected),
     }
@@ -808,8 +808,8 @@ def test_the_listing_filters_on_the_model_kind(client: TestClient) -> None:
     facts = client.get(_GOLD_TABLES, headers=AUTH_HEADER, params={"model_kind": "fact"})
     every = client.get(_GOLD_TABLES, headers=AUTH_HEADER)
     assert facts.status_code == 200, facts.text
-    assert [t["name"] for t in facts.json()] == ["fact_sales"]
-    assert sorted(t["name"] for t in every.json()) == ["dim_store", "fact_sales", "notes"]
+    assert [t["name"] for t in facts.json()["items"]] == ["fact_sales"]
+    assert sorted(t["name"] for t in every.json()["items"]) == ["dim_store", "fact_sales", "notes"]
 
 
 def test_an_unknown_model_kind_is_refused_naming_the_kinds(client: TestClient) -> None:
@@ -1174,7 +1174,7 @@ def test_a_table_says_which_file_owns_it_and_what_the_caller_may_do(client: Test
     assert body["actions"] == ["drop", "rebuild", "maintain", "set_retention"]
     (listed,) = client.get(
         "/api/v1/environments/dev/namespaces/silver/tables", headers=AUTH_HEADER
-    ).json()
+    ).json()["items"]
     assert (listed["defined_by"], listed["actions"]) == (body["defined_by"], body["actions"])
 
 
@@ -1186,7 +1186,7 @@ def test_both_dropped_table_lists_offer_undrop_to_an_administrator(client: TestC
 
     (in_namespace,) = client.get(
         "/api/v1/environments/dev/namespaces/gold/dropped-tables", headers=AUTH_HEADER
-    ).json()
+    ).json()["items"]
     (everywhere,) = client.get(
         "/api/v1/environments/dev/dropped-tables", headers=AUTH_HEADER
     ).json()["items"]
@@ -1227,7 +1227,7 @@ def test_the_namespace_list_reads_the_definitions_once_however_many_tables(
     try:
         listed = client.get(
             "/api/v1/environments/dev/namespaces/silver/tables", headers=AUTH_HEADER
-        ).json()
+        ).json()["items"]
     finally:
         event.remove(engine, "before_cursor_execute", record)
 

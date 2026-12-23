@@ -49,10 +49,10 @@ def test_create_a_secret_and_list_it(client: TestClient, storage_root: str) -> N
 
     listed = client.get("/api/v1/environments/dev/secrets", headers=AUTH_HEADER)
     assert listed.status_code == 200
-    assert [s["name"] for s in listed.json()] == ["s3-creds"]
-    assert "values" not in listed.json()[0]
-    assert listed.json()[0]["format_version"] == created.json()["format_version"]
-    assert listed.json()[0]["key_id"].startswith("env:")
+    assert [s["name"] for s in listed.json()["items"]] == ["s3-creds"]
+    assert "values" not in listed.json()["items"][0]
+    assert listed.json()["items"][0]["format_version"] == created.json()["format_version"]
+    assert listed.json()["items"][0]["key_id"].startswith("env:")
 
 
 def test_create_raises_not_found_for_an_unknown_environment(client: TestClient) -> None:
@@ -98,7 +98,7 @@ def test_list_shows_when_a_secret_was_rotated(client: TestClient, storage_root: 
         json={"values": {"k": "new"}},
     )
     assert rotated.json()["rotated_at"] is not None
-    listed = client.get("/api/v1/environments/dev/secrets", headers=AUTH_HEADER).json()
+    listed = client.get("/api/v1/environments/dev/secrets", headers=AUTH_HEADER).json()["items"]
     assert [(s["name"], s["rotated_at"]) for s in listed] == [
         ("s3-creds", rotated.json()["rotated_at"])
     ]
@@ -130,7 +130,7 @@ def test_revoke_a_secret(client: TestClient, storage_root: str) -> None:
     assert revoked.status_code == 204
 
     listed = client.get("/api/v1/environments/dev/secrets", headers=AUTH_HEADER)
-    assert listed.json() == []
+    assert listed.json()["items"] == []
 
 
 def test_revoke_raises_not_found_for_an_unknown_secret_name(
@@ -342,7 +342,7 @@ def test_a_secret_is_bound_through_the_api_and_shows_its_use(
     assert bound.status_code == 200, bound.text
     assert (bound.json()["use"], bound.json()["use_target"]) == ("package_index", "corp")
     assert bound.json()["use_target_url"] == "https://corp.example.org/simple"
-    listed = client.get("/api/v1/environments/dev/secrets", headers=AUTH_HEADER).json()
+    listed = client.get("/api/v1/environments/dev/secrets", headers=AUTH_HEADER).json()["items"]
     assert [(s["name"], s["use"], s["use_target"]) for s in listed] == [
         ("pypi", "package_index", "corp")
     ]
@@ -372,7 +372,7 @@ def test_naming_an_unbound_secret_as_an_administrator_binds_it_and_the_listing_s
     )
     assert updated.status_code == 200, updated.text
 
-    listed = client.get("/api/v1/environments/dev/secrets", headers=AUTH_HEADER).json()
+    listed = client.get("/api/v1/environments/dev/secrets", headers=AUTH_HEADER).json()["items"]
     assert [(s["use"], s["use_target"]) for s in listed] == [("package_index", "corp")]
 
 
@@ -500,7 +500,7 @@ def test_a_caller_without_the_right_gets_403_before_the_target_is_looked_at(
     assert statuses == [403, 403]
     assert created.status_code == 403
     assert _events(client, AuditEventType.AUTHORIZATION_DENIED)
-    unbound = client.get("/api/v1/environments/dev/secrets", headers=AUTH_HEADER).json()
+    unbound = client.get("/api/v1/environments/dev/secrets", headers=AUTH_HEADER).json()["items"]
     assert [(s["name"], s["use"]) for s in unbound] == [("s", None)]
 
 
@@ -549,7 +549,7 @@ def test_a_secret_is_created_with_its_use(client: TestClient, storage_root: str)
     assert created.status_code == 201, created.text
     assert (created.json()["use"], created.json()["use_target"]) == ("package_index", "corp")
     assert created.json()["use_target_url"] == "https://corp.example.org/simple"
-    listed = client.get("/api/v1/environments/dev/secrets", headers=AUTH_HEADER).json()
+    listed = client.get("/api/v1/environments/dev/secrets", headers=AUTH_HEADER).json()["items"]
     assert [(s["use"], s["use_target"]) for s in listed] == [("package_index", "corp")]
     assert len(_events(client, AuditEventType.SECRET_BOUND)) == 1
 
@@ -588,4 +588,4 @@ def test_a_create_with_a_use_that_cannot_be_bound_creates_nothing(
     )
 
     assert response.status_code == status
-    assert client.get("/api/v1/environments/dev/secrets", headers=AUTH_HEADER).json() == []
+    assert client.get("/api/v1/environments/dev/secrets", headers=AUTH_HEADER).json()["items"] == []

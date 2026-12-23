@@ -400,7 +400,7 @@ def list_tables(
     limit: Annotated[
         int | None,
         typer.Option(
-            "--limit", min=1, max=200, help="Most rows to list (default 50, at most 200)."
+            "--limit", min=1, max=1000, help="Most rows to list (default 100, at most 1,000)."
         ),
     ] = None,
     cursor: CURSOR = None,

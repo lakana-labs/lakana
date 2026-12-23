@@ -26,7 +26,7 @@ What you may not read is left out, not refused. Every table shows its owner, whe
 | `model_kind` | `str | None` | `None` | Only tables whose asset header declares this kind: fact, dimension, wide, staging or feature. |
 | `sort` | `str` | `'name'` | What the list is sorted by: ``name``, ``owner``, ``health``, ``rows``, ``size``, ``last_write``, ``last_read`` or ``created``. A table with no value comes last. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``asc`` for name, owner and health, ``desc`` for the rest. |
-| `limit` | `int | None` | `None` | Tables per page, 1 to 200; the server's default (50) without it. |
+| `limit` | `int | None` | `None` | Tables per page, 1 to 1,000; the server's default (100) without it. |
 | `cursor` | `str | None` | `None` | The ``next_cursor`` of the previous page, sent with the same filters and sort. |
 | `lang` | `str | None` | `None` | The language to match translated texts in; your profile's language without it. |
 
@@ -52,7 +52,7 @@ Yield every table you may read, fetching pages as needed.
 | `model_kind` | `str | None` | `None` | Only tables whose asset header declares this kind. |
 | `sort` | `str` | `'name'` | What the list is sorted by; see `list`. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``. |
-| `limit` | `int | None` | `None` | Tables per request, 1 to 200. |
+| `limit` | `int | None` | `None` | Tables per request, 1 to 1,000. |
 | `lang` | `str | None` | `None` | The language to match translated texts in. |
 
 Yields: `TableListItem`. Each table, once.

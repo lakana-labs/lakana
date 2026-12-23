@@ -106,7 +106,7 @@ def test_put_sets_days_a_day_or_never(client: TestClient) -> None:
     assert abs(expires - (datetime.now(UTC) + timedelta(days=3))) < timedelta(minutes=1)
     table = client.get(f"{_TABLES}/sales", headers=AUTH_HEADER).json()
     assert table["expires_soon"] is True
-    assert client.get(_TABLES, headers=AUTH_HEADER).json()[0]["expires_soon"] is True
+    assert client.get(_TABLES, headers=AUTH_HEADER).json()["items"][0]["expires_soon"] is True
 
     day = (datetime.now(UTC).date() + timedelta(days=30)).isoformat()
     on = client.put(url, headers=AUTH_HEADER, json={"on": day})
@@ -203,9 +203,12 @@ def test_the_expiring_listing(client: TestClient) -> None:
 
     listed = client.get(_EXPIRING, headers=AUTH_HEADER)
     assert listed.status_code == 200, listed.text
-    assert [(e["namespace"], e["name"]) for e in listed.json()] == [("gold", "b"), ("gold", "a")]
-    assert listed.json()[0]["set_by"] == "admin"
-    wide = client.get(f"{_EXPIRING}?within_days=30", headers=AUTH_HEADER).json()
+    assert [(e["namespace"], e["name"]) for e in listed.json()["items"]] == [
+        ("gold", "b"),
+        ("gold", "a"),
+    ]
+    assert listed.json()["items"][0]["set_by"] == "admin"
+    wide = client.get(f"{_EXPIRING}?within_days=30", headers=AUTH_HEADER).json()["items"]
     assert [e["name"] for e in wide] == ["b", "a", "c"]
     assert client.get(f"{_EXPIRING}?within_days=0", headers=AUTH_HEADER).status_code == 422
 
@@ -218,7 +221,7 @@ def test_the_warning_window_is_the_servers_setting(settings: Settings) -> None:
         create_table(client, "dev", "gold", "sales")
         client.put(f"{_TABLES}/sales/retention", headers=AUTH_HEADER, json={"days": 3})
         assert client.get(f"{_TABLES}/sales", headers=AUTH_HEADER).json()["expires_soon"] is False
-        assert client.get(_EXPIRING, headers=AUTH_HEADER).json() == []
+        assert client.get(_EXPIRING, headers=AUTH_HEADER).json()["items"] == []
 
 
 def test_the_expiring_listing_filters_by_namespace_and_pages(client: TestClient) -> None:
@@ -231,13 +234,13 @@ def test_the_expiring_listing_filters_by_namespace_and_pages(client: TestClient)
 
     only = client.get(f"{_EXPIRING}?namespace=silver&limit=1", headers=AUTH_HEADER)
     assert only.status_code == 200, only.text
-    assert [(e["namespace"], e["name"]) for e in only.json()] == [("silver", "t")]
-    assert "x-next-cursor" not in only.headers
+    assert [(e["namespace"], e["name"]) for e in only.json()["items"]] == [("silver", "t")]
+    assert only.json()["next_cursor"] is None
 
     both = client.get(f"{_EXPIRING}?limit=1", headers=AUTH_HEADER)
-    assert len(both.json()) == 1
-    cursor = both.headers["x-next-cursor"]
+    assert len(both.json()["items"]) == 1
+    cursor = both.json()["next_cursor"]
     rest = client.get(f"{_EXPIRING}?limit=1&cursor={cursor}", headers=AUTH_HEADER)
-    assert len(rest.json()) == 1 and "x-next-cursor" not in rest.headers
+    assert len(rest.json()["items"]) == 1 and rest.json()["next_cursor"] is None
     assert client.get(f"{_EXPIRING}?cursor=forged", headers=AUTH_HEADER).status_code == 422
     assert client.get(f"{_EXPIRING}?namespace=a%00b", headers=AUTH_HEADER).status_code == 422

@@ -61,6 +61,7 @@ from lakana_core.models import (
 )
 from lakana_core.policy.column_masks import ColumnMaskService
 from lakana_core.policy.row_filters import RowFilterService
+from lakana_core.storage.resolver import StorageResolver
 
 
 def _schema() -> Schema:
@@ -536,6 +537,59 @@ def test_list_tables_returns_the_namespace_contents_in_order(
     listed = catalog.list_tables(principal, "dev", ns)
 
     assert [r.name for r in listed] == ["a_table", "b_table", "c_table"]
+
+
+class _HidesNames(AllowAllAuthorization):
+    """Allows everything but reading the tables whose name starts with ``secret``."""
+
+    def permits(self, principal: PrincipalRef, action: Action, securable: Securable) -> bool:
+        """Say whether the caller may do something.
+
+        Parameters
+        ----------
+        principal
+            The caller.
+        action
+            The action.
+        securable
+            The object.
+
+        Returns
+        -------
+        bool
+            `False` only for reading a table named ``secret...``.
+        """
+        return not (action is Action.READ_TABLE and (securable.table or "").startswith("secret"))
+
+
+@pytest.mark.parametrize("at_once", [2, 500])
+def test_a_page_of_a_namespaces_tables_leaves_hidden_ones_out_before_it_is_cut(
+    session: Session,
+    tmp_path: Path,
+    principal: PrincipalRef,
+    monkeypatch: pytest.MonkeyPatch,
+    at_once: int,
+) -> None:
+    """Hidden tables shorten no page, and a cursor never says that only they follow."""
+    monkeypatch.setattr(service_module, "_NAMES_AT_ONCE", at_once)
+    ns = NamespacePath.from_parts(["gold"])
+    names = ("a", "b", "secret_1", "secret_2", "secret_3", "z", "secret_4")
+    _prepared_catalog(
+        session,
+        tmp_path,
+        AllowAllAuthorization(),
+        namespaces=[ns],
+        tables=[TableRef("dev", ns, name) for name in names],
+    )
+    reader = CatalogService(session, StorageResolver(session), _HidesNames())
+
+    first = reader.list_table_page(principal, "dev", ns, limit=2)
+    second = reader.list_table_page(principal, "dev", ns, limit=2, cursor=first.next_cursor)
+    full = reader.list_table_page(principal, "dev", ns, limit=3)
+
+    assert [ref.name for ref in first.items] == ["a", "b"]
+    assert ([ref.name for ref in second.items], second.next_cursor) == (["z"], None)
+    assert ([ref.name for ref in full.items], full.next_cursor) == (["a", "b", "z"], None)
 
 
 def test_each_table_operation_authorizes_its_own_action(

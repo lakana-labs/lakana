@@ -50,7 +50,7 @@ A grant of `MANAGE_GRANT`, `MANAGE_GROUP` or `MANAGE_TOKEN` as a single action h
 | `--ns` | text | none | Namespace (dotted). |
 | `--table` | text | none | Table name. |
 | `--kind` | text | none | Only grants on objects of this kind: INSTANCE (the whole instance), ENVIRONMENT, NAMESPACE or TABLE. |
-| `--limit` | whole number, 1 to 200 | none | Most rows to list (default 100). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 
 ## `lakana grant revoke`

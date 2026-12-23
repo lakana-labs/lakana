@@ -117,12 +117,12 @@ def test_a_search_returns_the_documented_shape_with_tables_before_columns(
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert (body["limit"], body["offset"], body["has_more"]) == (5, 0, False)
-    assert [(h["kind"], h["name"], h["matched"]) for h in body["results"]] == [
+    assert body["next_cursor"] is None
+    assert [(h["kind"], h["name"], h["matched"]) for h in body["items"]] == [
         ("table", "silver.orders", "name"),
         ("column", "silver.orders.order_id", "name"),
     ]
-    table, column = body["results"]
+    table, column = body["items"]
     assert (table["namespace"], table["table"], table["table_kind"]) == (
         "silver",
         "orders",
@@ -139,7 +139,7 @@ def test_a_description_match_carries_a_snippet(client: TestClient) -> None:
     _setup(client)
 
     hits = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "stuff", "kind": "table"}).json()[
-        "results"
+        "items"
     ]
 
     assert [(h["name"], h["matched"], h["snippet"]) for h in hits] == [
@@ -155,8 +155,8 @@ def test_a_caller_sees_only_what_they_may_read_and_nothing_leaks_through_a_snipp
     alice = _person(client, "alice", table="orders")
     bob = _person(client, "bob", table=None)
 
-    narrow = client.get(_SEARCH, headers=alice, params={"q": "salary"}).json()["results"]
-    wide = client.get(_SEARCH, headers=bob, params={"q": "salary"}).json()["results"]
+    narrow = client.get(_SEARCH, headers=alice, params={"q": "salary"}).json()["items"]
+    wide = client.get(_SEARCH, headers=bob, params={"q": "salary"}).json()["items"]
 
     assert [h["name"] for h in narrow] == ["silver.orders"]
     assert narrow[0]["snippet"] == "About orders: salary and stuff"
@@ -166,28 +166,30 @@ def test_a_caller_sees_only_what_they_may_read_and_nothing_leaks_through_a_snipp
         "silver.payroll",
     ]
     for query in ("payroll", "employee"):
-        assert client.get(_SEARCH, headers=alice, params={"q": query}).json()["results"] == []
+        assert client.get(_SEARCH, headers=alice, params={"q": query}).json()["items"] == []
 
 
-def test_paging_reports_has_more(client: TestClient) -> None:
+def test_the_hits_are_paged_by_a_cursor(client: TestClient) -> None:
     _setup(client)
 
     first = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "o", "limit": 2}).json()
     rest = client.get(
-        _SEARCH, headers=AUTH_HEADER, params={"q": "o", "limit": 2, "offset": 2}
+        _SEARCH,
+        headers=AUTH_HEADER,
+        params={"q": "o", "limit": 2, "cursor": first["next_cursor"]},
     ).json()
 
-    assert first["has_more"] is True and len(first["results"]) == 2
-    assert rest["offset"] == 2 and len(rest["results"]) == 2
-    assert {h["name"] for h in first["results"]}.isdisjoint(h["name"] for h in rest["results"])
+    assert len(first["items"]) == 2 and len(rest["items"]) == 2
+    assert rest["next_cursor"] is None
+    assert {h["name"] for h in first["items"]}.isdisjoint(h["name"] for h in rest["items"])
 
 
 def test_principals_appear_for_an_admin_and_not_for_a_viewer(client: TestClient) -> None:
     _setup(client)
     bob = _person(client, "bob", table=None)
 
-    admin = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "bob"}).json()["results"]
-    viewer = client.get(_SEARCH, headers=bob, params={"q": "bob"}).json()["results"]
+    admin = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "bob"}).json()["items"]
+    viewer = client.get(_SEARCH, headers=bob, params={"q": "bob"}).json()["items"]
 
     assert [(h["kind"], h["principal"], h["principal_type"]) for h in admin] == [
         ("principal", "bob", "USER")
@@ -201,9 +203,9 @@ def test_a_bad_query_page_or_kind_is_422_with_the_next_step(client: TestClient) 
     for params, words in (
         ({"q": "   "}, "between 1 and 200 characters"),
         ({"q": "x" * 201}, "between 1 and 200 characters"),
-        ({"q": "o", "limit": 0}, "limit must be between 1 and 100"),
-        ({"q": "o", "limit": 101}, "limit must be between 1 and 100"),
-        ({"q": "o", "offset": -1}, "offset must be 0 or more"),
+        ({"q": "o", "limit": 0}, "limit: Input should be greater than or equal to 1"),
+        ({"q": "o", "limit": 1001}, "limit: Input should be less than or equal to 1000"),
+        ({"q": "o", "cursor": "nonsense"}, "The cursor is not valid"),
         ({"q": "o", "kind": "nope"}, "table"),
         ({}, "q"),
     ):
@@ -250,9 +252,9 @@ def test_model_kind_filters_and_each_hit_carries_its_kind(client: TestClient) ->
 
     hits = client.get(
         _SEARCH, headers=AUTH_HEADER, params={"q": "order", "model_kind": "dimension"}
-    ).json()["results"]
+    ).json()["items"]
     assert [(h["name"], h["model_kind"]) for h in hits] == [("silver.orders", "dimension")]
-    columns = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "order_id"}).json()["results"]
+    columns = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "order_id"}).json()["items"]
     assert [h["model_kind"] for h in columns] == [None]
     refused = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "x", "model_kind": "cube"})
     assert refused.status_code == 422
@@ -263,8 +265,8 @@ def test_a_grain_of_a_table_the_caller_may_not_read_is_not_found(client: TestCli
     _declare(client, "payroll", "fact", "One row per secret bonus.")
     alice = _person(client, "alice", table="orders")
 
-    assert client.get(_SEARCH, headers=alice, params={"q": "secret bonus"}).json()["results"] == []
-    hits = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "secret bonus"}).json()["results"]
+    assert client.get(_SEARCH, headers=alice, params={"q": "secret bonus"}).json()["items"] == []
+    hits = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "secret bonus"}).json()["items"]
     assert [(h["name"], h["matched"], h["snippet"]) for h in hits] == [
         ("silver.payroll", "grain", "One row per secret bonus.")
     ]
@@ -293,11 +295,11 @@ def test_a_measure_label_matches_through_rest_and_only_for_a_reader(client: Test
         session.commit()
     alice = _person(client, "alice", table="orders")
 
-    hits = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "gross pay"}).json()["results"]
+    hits = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "gross pay"}).json()["items"]
     assert [(h["name"], h["matched"], h["snippet"]) for h in hits] == [
         ("silver.payroll.salary", "measure", "Gross pay")
     ]
-    assert client.get(_SEARCH, headers=alice, params={"q": "gross pay"}).json()["results"] == []
+    assert client.get(_SEARCH, headers=alice, params={"q": "gross pay"}).json()["items"] == []
 
 
 def _translated(client: TestClient, translations: dict | None = None) -> None:
@@ -344,12 +346,12 @@ def test_a_label_hit_through_rest_says_its_language(client: TestClient) -> None:
     _translated(client)
     response = client.get(_SEARCH, params={"q": "ventes", "lang": "fr"}, headers=AUTH_HEADER)
     assert response.status_code == 200, response.text
-    (hit,) = response.json()["results"]
+    (hit,) = response.json()["items"]
     assert (hit["name"], hit["matched"], hit["language"]) == ("gold.t", "label", "fr")
     assert hit["translated"] is True
     plain = client.get(_SEARCH, params={"q": "ventes"}, headers=AUTH_HEADER)
-    assert plain.json()["results"] == []
-    (english,) = client.get(_SEARCH, params={"q": "sales"}, headers=AUTH_HEADER).json()["results"]
+    assert plain.json()["items"] == []
+    (english,) = client.get(_SEARCH, params={"q": "sales"}, headers=AUTH_HEADER).json()["items"]
     assert (english["matched"], english["language"], english["translated"]) == (
         "label",
         "en",
@@ -362,12 +364,12 @@ def test_search_reads_the_profile_and_accept_language_like_table_get(client: Tes
     by_header = client.get(
         _SEARCH, params={"q": "ventes"}, headers={**AUTH_HEADER, "Accept-Language": "fr-CH"}
     )
-    assert [h["language"] for h in by_header.json()["results"]] == ["fr"]
+    assert [h["language"] for h in by_header.json()["items"]] == ["fr"]
     with Session(client.app.state.engine) as session:
         session.execute(update(Principal).values(language="fr"))
         session.commit()
     by_profile = client.get(_SEARCH, params={"q": "ventes"}, headers=AUTH_HEADER)
-    assert [h["language"] for h in by_profile.json()["results"]] == ["fr"]
+    assert [h["language"] for h in by_profile.json()["items"]] == ["fr"]
 
 
 def test_an_invalid_lang_on_search_is_422_with_the_tag_text(client: TestClient) -> None:
@@ -387,7 +389,7 @@ def test_of_two_accepted_languages_that_match_the_first_is_reported(client: Test
         response = client.get(
             _SEARCH, params={"q": "ventes"}, headers={**AUTH_HEADER, "Accept-Language": header}
         )
-        assert [h["language"] for h in response.json()["results"]] == [expected], header
+        assert [h["language"] for h in response.json()["items"]] == [expected], header
 
 
 def test_a_translation_of_a_table_the_caller_may_not_read_matches_nothing(
@@ -398,9 +400,9 @@ def test_a_translation_of_a_table_the_caller_may_not_read_matches_nothing(
     viewer = _person(client, "vic", table="orders")
     hidden = client.get(_SEARCH, params={"q": "ventes", "lang": "fr"}, headers=viewer)
     assert hidden.status_code == 200, hidden.text
-    assert hidden.json()["results"] == [] and hidden.json()["has_more"] is False
+    assert hidden.json() == {"items": [], "next_cursor": None}
     shown = client.get(_SEARCH, params={"q": "ventes", "lang": "fr"}, headers=AUTH_HEADER)
-    assert [h["name"] for h in shown.json()["results"]] == ["gold.t"]
+    assert [h["name"] for h in shown.json()["items"]] == ["gold.t"]
 
 
 _TERM = {"definition": "Where an order stands.", "owner": "ops"}
@@ -492,12 +494,12 @@ def test_a_run_hit_through_rest_carries_started_at(client: TestClient) -> None:
     response = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "nightly", "kind": "run"})
 
     assert response.status_code == 200, response.text
-    assert {h["job"]: h["started_at"] for h in response.json()["results"]} == {
+    assert {h["job"]: h["started_at"] for h in response.json()["items"]} == {
         "nightly-a": "2026-11-03T04:05:06Z",
         "nightly-b": None,
     }
     tables = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "orders", "kind": "table"})
-    assert tables.json()["results"][0]["started_at"] is None
+    assert tables.json()["items"][0]["started_at"] is None
 
 
 def _environment_reader(client: TestClient, name: str) -> dict[str, str]:
@@ -540,7 +542,7 @@ def test_a_term_search_returns_the_documented_shape(client: TestClient) -> None:
     every = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "fulfilment"})
 
     assert terms.status_code == 200, terms.text
-    first = terms.json()["results"][0]
+    first = terms.json()["items"][0]
     assert (first["kind"], first["name"], first["matched"], first["term"]) == (
         "term",
         "order_state",
@@ -552,7 +554,7 @@ def test_a_term_search_returns_the_documented_shape(client: TestClient) -> None:
         "fulfilment",
         None,
     )
-    assert [(h["kind"], h["name"], h["matched"], h["term"]) for h in every.json()["results"]] == [
+    assert [(h["kind"], h["name"], h["matched"], h["term"]) for h in every.json()["items"]] == [
         ("column", "silver.orders.status", "term", "order_state"),
         ("term", "order_state", "synonym", "order_state"),
         ("table", "silver.payroll", "term", "progress"),
@@ -567,23 +569,18 @@ def test_a_term_search_without_read_table_hides_the_linked_tables_without_a_trac
     outsider = _environment_reader(client, "olga")
     viewer = _person(client, "vera", table="orders")
 
-    pages = [
-        client.get(
-            _SEARCH, headers=outsider, params={"q": "fulfilment", "limit": 1, "offset": offset}
-        ).json()
-        for offset in range(3)
-    ]
+    asked = {"q": "fulfilment", "limit": 1}
+    first = client.get(_SEARCH, headers=outsider, params=asked).json()
+    last = client.get(
+        _SEARCH, headers=outsider, params={**asked, "cursor": first["next_cursor"]}
+    ).json()
+    pages = [first, last]
 
-    assert [[h["name"] for h in page["results"]] for page in pages] == [
+    assert [[h["name"] for h in page["items"]] for page in pages] == [
         ["order_state"],
         ["progress"],
-        [],
     ]
-    assert [(page["limit"], page["has_more"]) for page in pages] == [
-        (1, True),
-        (1, False),
-        (1, False),
-    ]
+    assert last["next_cursor"] is None
     assert "orders" not in str(pages) and "payroll" not in str(pages)
     whole = client.get(_SEARCH, headers=outsider, params={"q": "fulfilment"}).json()
     term_only = client.get(
@@ -592,8 +589,8 @@ def test_a_term_search_without_read_table_hides_the_linked_tables_without_a_trac
     assert whole == term_only
     for kind in ("table", "column"):
         found = client.get(_SEARCH, headers=outsider, params={"q": "fulfilment", "kind": kind})
-        assert found.json() == {"results": [], "limit": 20, "offset": 0, "has_more": False}
-    assert client.get(_SEARCH, headers=viewer, params={"q": "fulfilment"}).json()["results"] == []
+        assert found.json() == {"items": [], "next_cursor": None}
+    assert client.get(_SEARCH, headers=viewer, params={"q": "fulfilment"}).json()["items"] == []
 
 
 def test_a_word_only_a_definition_holds_finds_the_term(client: TestClient) -> None:
@@ -602,7 +599,7 @@ def test_a_word_only_a_definition_holds_finds_the_term(client: TestClient) -> No
     found = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "stands", "kind": "term"})
 
     assert found.status_code == 200, found.text
-    assert [(h["name"], h["matched"]) for h in found.json()["results"]] == [
+    assert [(h["name"], h["matched"]) for h in found.json()["items"]] == [
         ("order_state", "definition"),
         ("progress", "definition"),
     ]
@@ -631,7 +628,7 @@ def test_a_word_only_a_translated_definition_holds_finds_the_term(client: TestCl
     found = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "bestellung", "lang": "de"})
 
     assert found.status_code == 200, found.text
-    (hit,) = found.json()["results"]
+    (hit,) = found.json()["items"]
     assert (hit["name"], hit["matched"], hit["language"], hit["translated"]) == (
         "progress",
         "definition",
@@ -647,18 +644,18 @@ def test_search_kinds_returns_the_documented_shape(client: TestClient) -> None:
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert list(body) == ["kinds"]
-    assert [(g["kind"], g["searched"], g["count"], g["capped"]) for g in body["kinds"]] == [
+    assert list(body) == ["items", "next_cursor"]
+    assert [(g["kind"], g["searched"], g["count"], g["capped"]) for g in body["items"]] == [
         ("table", True, 1, False),
         ("column", True, 1, False),
         ("run", True, 0, False),
         ("principal", True, 0, False),
         ("term", True, 0, False),
     ]
-    assert [h["name"] for h in body["kinds"][0]["results"]] == ["silver.orders"]
-    assert body["kinds"][1]["results"][0]["column"] == "order_id"
-    assert body["kinds"][1]["results"][0]["started_at"] is None
-    assert body["kinds"][0]["results"][0].keys() == body["kinds"][1]["results"][0].keys()
+    assert [h["name"] for h in body["items"][0]["results"]] == ["silver.orders"]
+    assert body["items"][1]["results"][0]["column"] == "order_id"
+    assert body["items"][1]["results"][0]["started_at"] is None
+    assert body["items"][0]["results"][0].keys() == body["items"][1]["results"][0].keys()
 
 
 def test_search_kinds_counts_only_what_the_caller_may_read(client: TestClient) -> None:
@@ -668,9 +665,9 @@ def test_search_kinds_counts_only_what_the_caller_may_read(client: TestClient) -
     body = client.get(_KINDS, headers=alice, params={"q": "o"}).json()
     admin = client.get(_KINDS, headers=AUTH_HEADER, params={"q": "o"}).json()
 
-    assert [(g["kind"], g["count"]) for g in body["kinds"][:2]] == [("table", 1), ("column", 1)]
-    assert [(g["kind"], g["count"]) for g in admin["kinds"][:2]] == [("table", 2), ("column", 2)]
-    assert [g["searched"] for g in body["kinds"]] == [True, True, False, False, False]
+    assert [(g["kind"], g["count"]) for g in body["items"][:2]] == [("table", 1), ("column", 1)]
+    assert [(g["kind"], g["count"]) for g in admin["items"][:2]] == [("table", 2), ("column", 2)]
+    assert [g["searched"] for g in body["items"]] == [True, True, False, False, False]
     assert "payroll" not in str(body)
 
 

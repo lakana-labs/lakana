@@ -16,6 +16,8 @@ from sqlalchemy.orm import Session
 from lakana_core.auth import PrincipalRef
 from lakana_core.identity.notices import NoticeService
 from lakana_core.models import Principal
+from lakana_core.pagination import instant_key
+from lakana_server.api.platform.listing import Page, Paging, get_paging
 from lakana_server.api.platform.schemas import SignInNoticeOut
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
@@ -31,12 +33,13 @@ router = APIRouter(
 )
 
 
-@router.get("", response_model=list[SignInNoticeOut])
+@router.get("", response_model=Page[SignInNoticeOut])
 def list_notices(
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     notices: NoticeService = Depends(get_notice_service),
     session: Session = Depends(get_session),
-) -> list[SignInNoticeOut]:
+) -> Page[SignInNoticeOut]:
     """List your sign-in notices that you have not dismissed, newest first.
 
     A notice tells you about a sign-in event: `recovery_used` when a recovery link was used on
@@ -45,6 +48,8 @@ def list_notices(
 
     Parameters
     ----------
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     notices
@@ -54,22 +59,29 @@ def list_notices(
 
     Returns
     -------
-    list of SignInNoticeOut
+    Page of SignInNoticeOut
         Your open notices.
     """
-    rows = notices.list_for(principal)
-    ids = {row.subject_id for row in rows if row.subject_id is not None}
+    page = paging.cut(
+        notices.list_for(principal),
+        lambda row: (instant_key(row.created_at), str(row.id)),
+        descending=True,
+    )
+    ids = {row.subject_id for row in page.items if row.subject_id is not None}
     found = session.execute(select(Principal.id, Principal.name).where(Principal.id.in_(ids)))
     names = {principal_id: name for principal_id, name in found}
-    return [
-        SignInNoticeOut(
-            id=row.id,
-            kind=row.kind,
-            subject=names.get(row.subject_id) if row.subject_id is not None else None,
-            created_at=row.created_at,
-        )
-        for row in rows
-    ]
+    return Page(
+        items=[
+            SignInNoticeOut(
+                id=row.id,
+                kind=row.kind,
+                subject=names.get(row.subject_id) if row.subject_id is not None else None,
+                created_at=row.created_at,
+            )
+            for row in page.items
+        ],
+        next_cursor=page.next_cursor,
+    )
 
 
 @router.delete("/{notice_id}", status_code=204, response_class=Response, responses=errors(404))

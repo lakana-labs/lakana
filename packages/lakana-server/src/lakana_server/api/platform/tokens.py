@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.identity.pats import ListedPat, PatService
-from lakana_server.api.platform.listing import CursorParam, OrderParam, SortParam, set_next_cursor
+from lakana_core.pagination import instant_key
+from lakana_server.api.platform.listing import (
+    OrderParam,
+    Page,
+    Paging,
+    SortParam,
+    get_paging,
+)
 from lakana_server.api.platform.schemas import TokenIssueIn, TokenIssueOut, TokenOut
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
@@ -114,12 +121,13 @@ def issue_token(
     )
 
 
-@router.get("", response_model=list[TokenOut], responses=errors(403, 404))
+@router.get("", response_model=Page[TokenOut], responses=errors(403, 404))
 def list_tokens(
     name: str,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: PatService = Depends(get_pat_service),
-) -> list[TokenOut]:
+) -> Page[TokenOut]:
     """List the tokens of a principal.
 
     Lists the principal's personal access tokens, revoked and expired ones too, each with its
@@ -133,6 +141,8 @@ def list_tokens(
     ----------
     name
         The principal whose PATs to list.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -140,7 +150,7 @@ def list_tokens(
 
     Returns
     -------
-    list of TokenOut
+    Page of TokenOut
         Every PAT for that principal.
 
     Raises
@@ -148,41 +158,38 @@ def list_tokens(
     lakana_core.errors.NotFoundError
         Mapped to 404 by `install_exception_handlers`.
     """
-    return [_token_out(listed) for listed in service.list(principal, name)]
+    page = paging.cut(
+        service.list(principal, name),
+        lambda listed: (instant_key(listed.token.created_at), listed.token.key_id),
+    )
+    return Page(items=[_token_out(listed) for listed in page.items], next_cursor=page.next_cursor)
 
 
-@all_router.get("", response_model=list[TokenOut], responses=errors(403, 404))
+@all_router.get("", response_model=Page[TokenOut], responses=errors(403, 404))
 def list_all_tokens(
-    response: Response,
     owner: str | None = Query(default=None, max_length=255),
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: CursorParam = None,
+    paging: Paging = Depends(get_paging),
     sort: SortParam = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: PatService = Depends(get_pat_service),
-) -> list[TokenOut]:
+) -> Page[TokenOut]:
     """List every owner's live tokens.
 
-    Lists the personal access tokens that are neither revoked nor expired, newest first (or in
-    the order `sort` and `order` ask for), each with its owner, its expiry and
-    `exceeds_policy` for a token that lives longer than the instance's token policy would let a
-    new one. The token values are never included. Needs the `ADMIN` role on the instance; a task
-    or CI token is refused. The cursor of the next page is in the `X-Next-Cursor` response header
-    and is absent on the last page.
-    Answers 404 when `owner` names no principal. Answers 422 for an unknown `sort` or `order`,
-    or a cursor this list did not issue in this order; send the same sort with every page.
+    Lists the personal access tokens that are neither revoked nor expired, newest first (or in the
+    order `sort` and `order` ask for), each with its owner, its expiry and `exceeds_policy` for a
+    token that lives longer than the instance's token policy would let a new one. The token values
+    are never included. Needs the `ADMIN` role on the instance; a task or CI token is refused.
+    `next_cursor` is the `cursor` of the next page and `null` on the last. Answers 404 when `owner`
+    names no principal. Answers 422 for an unknown `sort` or `order`, or a cursor this list did not
+    issue in this order; send the same sort with every page.
 
     Parameters
     ----------
-    response
-        The response, for the cursor header.
     owner
         Only this principal's tokens.
-    limit
-        Most tokens returned (1 to 200).
-    cursor
-        The `X-Next-Cursor` of the previous page; send the same `owner`.
+    paging
+        The page size, and where in the list the page starts.
     sort
         What the list is sorted by: `created` (the default), `owner`, `name`, `last_used` or
         `expires`; a token never used or that never ends comes last.
@@ -195,7 +202,7 @@ def list_all_tokens(
 
     Returns
     -------
-    list of TokenOut
+    Page of TokenOut
         The tokens of this page.
 
     Raises
@@ -204,10 +211,12 @@ def list_all_tokens(
         Mapped to 404 by `install_exception_handlers`.
     """
     page = service.list_all(
-        principal, owner=owner, limit=limit, cursor=cursor, sort=sort, order=order
+        principal, owner=owner, limit=paging.limit, cursor=paging.cursor, sort=sort, order=order
     )
-    set_next_cursor(response, page.next_cursor)
-    return [_token_out(listed) for listed in page.items]
+    return Page(
+        items=[_token_out(listed) for listed in page.items],
+        next_cursor=paging.next(page.next_cursor),
+    )
 
 
 @router.delete("/{key_id}", status_code=204, responses=errors(403, 404))

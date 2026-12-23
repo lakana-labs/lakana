@@ -687,7 +687,7 @@ def test_token_stops_after_the_window_for_a_disabled_person(
         assert refused.status_code == 401, refused.text
         assert "Sign in to Lakana in the browser once" in refused.json()["detail"]
         listed = client.get("/api/v1/principals/leaver/tokens", headers=AUTH_HEADER).json()
-        assert [row["revoked_at"] for row in listed] == [None]
+        assert [row["revoked_at"] for row in listed["items"]] == [None]
     finally:
         _set_enabled(admin_browser, "leaver", enabled=True)
         admin_browser.close()

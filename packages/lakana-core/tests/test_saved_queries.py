@@ -15,8 +15,6 @@ from sqlalchemy.orm import Session
 from lakana_core.auth import Action, PrincipalRef, Securable, TaskScope
 from lakana_core.catalog.location_sweep import sweep_table_locations
 from lakana_core.catalog.saved_queries import (
-    SAVED_QUERY_LIST_DEFAULT,
-    SAVED_QUERY_LIST_MAX,
     SAVED_QUERY_NAME_MAX,
     SavedQueryService,
     SavedQueryView,
@@ -40,6 +38,7 @@ from lakana_core.models import (
     SavedQuery,
     SavedQueryVisibility,
 )
+from lakana_core.pagination import LIST_LIMIT_MAX
 from lakana_core.storage.resolver import StorageResolver
 
 _SAVED_EVENTS = (
@@ -112,7 +111,7 @@ def dev(catalog: CatalogService, principal: PrincipalRef, tmp_path: Path) -> str
 
 
 def test_the_limits_are_the_rulings(session: Session) -> None:
-    assert (SAVED_QUERY_NAME_MAX, SAVED_QUERY_LIST_DEFAULT, SAVED_QUERY_LIST_MAX) == (200, 50, 200)
+    assert SAVED_QUERY_NAME_MAX == 200
     assert [v.value for v in SavedQueryVisibility] == ["private", "everyone"]
 
 
@@ -632,7 +631,7 @@ def test_a_cursor_of_one_list_is_refused_by_the_other(session: Session, dev: str
     with pytest.raises(ValidationError):
         service.list_page(bob, cursor=one)
     with pytest.raises(ValidationError):
-        service.list_page(bob, limit=SAVED_QUERY_LIST_MAX + 1)
+        service.list_page(bob, limit=LIST_LIMIT_MAX + 1)
 
 
 class _CountingAuthorization:

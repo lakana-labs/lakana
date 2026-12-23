@@ -51,7 +51,7 @@ Answer fields: `DeployAccepted`
 
 List an environment's deploys
 
-Lists the deploy history, newest first, one page at a time, or in the order `sort` and `order` ask for: deploys of one state come newest first. The cursor of the next page is in the `X-Next-Cursor` response header and is absent on the last page; send the same `repository` and sort with every page. Needs `READ_ENVIRONMENT`. Answers 404 when the environment or repository does not exist and 422 for a `limit` below 1, an unknown `sort` or `order`, or a `cursor` this server did not issue for this list in this order.
+Lists the deploy history, newest first, one page at a time, or in the order `sort` and `order` ask for: deploys of one state come newest first. `next_cursor` is the `cursor` of the next page and `null` on the last; send the same `repository` and sort with every page. Needs `READ_ENVIRONMENT`. Answers 404 when the environment or repository does not exist and 422 for a `limit` outside 1 to 1,000, an unknown `sort` or `order`, or a `cursor` this server did not issue for this list in this order.
 
 Parameters:
 
@@ -59,21 +59,28 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `repository` | query | no | text or null | Only this repository's deploys. |
-| `limit` | query | no | whole number | Most deploys returned (1 to 200). |
-| `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `status`, `kind`, `repository` or `who` (whoever asked; a deploy whose submitter was deleted last); deploys of one value come newest first. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `asc` for `status`. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Newest first. | list of `DeployOut` |
+| `200` | Newest first. | `DeployPageOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `DeployPageOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `DeployOut` | yes | The deploys of the page; each names its `environment`, and `jobs` is `null`. |
+| `next_cursor` | text or null | yes | Pass back as `cursor` with the same `repository` for the next page; `null` on the last. |
 
 ## `GET /api/v1/environments/{env}/deploys/{deploy_id}`
 
@@ -142,17 +149,26 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Sorted by repository. | list of `DeploymentOut` |
+| `200` | Sorted by repository. | `Page_DeploymentOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_DeploymentOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `DeploymentOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `PUT /api/v1/environments/{env}/deployments/{repo}/run-as`
 
@@ -306,10 +322,10 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
-| `limit` | query | no | whole number | Most orphans returned (1 to 200). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
 | `sort` | query | no | text or null | What the list is sorted by: `repository` (the default, then the table), `name` (the table's name) or `kind`. |
 | `order` | query | no | text or null | `asc` or `desc`; `asc` by default. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -326,9 +342,9 @@ Answer fields: `OrphansOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `orphans` | list of `OrphanOut` | yes | Readable orphans. |
+| `items` | list of `OrphanOut` | yes | Readable orphans. |
 | `hidden` | whole number | yes | Orphans the caller may not read. |
-| `next_cursor` | text or null | no | Pass back as ``cursor`` for the next page; `None` on the last. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `GET /api/v1/environments/{env}/stored-credentials`
 
@@ -341,17 +357,26 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | At most 200 stored versions' lines, grouped. | list of `StoredCredentialListOut` |
+| `200` | Stored versions' lines, grouped, the newest first. | `Page_StoredCredentialListOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_StoredCredentialListOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `StoredCredentialListOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `POST /api/v1/environments/{env}/stored-credentials/{credential_id}/rotated`
 
@@ -387,7 +412,7 @@ Answer fields: `StoredCredentialRotatedOut`
 
 List the deploys of every environment you may read
 
-Without `environment`, lists the deploys of every environment where you hold `READ_ENVIRONMENT`, newest first, in one list. An environment you may not read is left out, so this is never a 403 or a 404. With `environment`, it answers exactly what `GET /api/v1/environments/{env}/deploys` answers, with its 403 and 404, in this body. Each deploy names its `environment`; `jobs` is `null` here, read one deploy for it. Send `next_cursor` back as `cursor` with the same `repository` and sort for the next page; `sort` and `order` order the list as on the list of one environment, and a cursor of that list is refused with 422 here. Answers 404 when `repository` does not exist and 422 for a `limit` outside 1 to 200, an unknown `sort` or `order`, or a `cursor` this server did not issue for this list in this order.
+Without `environment`, lists the deploys of every environment where you hold `READ_ENVIRONMENT`, newest first, in one list. An environment you may not read is left out, so this is never a 403 or a 404. With `environment`, it answers exactly what `GET /api/v1/environments/{env}/deploys` answers, with its 403 and 404, in this body. Each deploy names its `environment`; `jobs` is `null` here, read one deploy for it. Send `next_cursor` back as `cursor` with the same `repository` and sort for the next page; `sort` and `order` order the list as on the list of one environment, and a cursor of that list is refused with 422 here. Answers 404 when `repository` does not exist and 422 for a `limit` outside 1 to 1,000, an unknown `sort` or `order`, or a `cursor` this server did not issue for this list in this order.
 
 Parameters:
 
@@ -395,10 +420,10 @@ Parameters:
 |---|---|---|---|---|
 | `environment` | query | no | text or null | Only this environment. |
 | `repository` | query | no | text or null | Only this repository's deploys. |
-| `limit` | query | no | whole number | Page size (1 to 200). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
-| `sort` | query | no | text or null | What the list is sorted by, with the fields of the list of one environment. |
-| `order` | query | no | text or null | `asc` or `desc`, each field's way by default, as on the list of one environment. |
+| `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `status`, `kind`, `repository` or `who` (whoever asked; a deploy whose submitter was deleted last); deploys of one value come newest first. |
+| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `asc` for `status`. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 

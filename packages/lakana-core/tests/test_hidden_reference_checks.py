@@ -297,6 +297,20 @@ def test_check_list_withholds_the_reference_check_and_counts_it(star: Star) -> N
     assert hidden == 1
 
 
+def test_a_withheld_check_never_shortens_a_page_nor_hides_behind_a_cursor(star: Star) -> None:
+    results = {r.check_name.split("/")[1]: r for r in star.session.scalars(select(CheckResult))}
+    # Newest first: positive, the withheld one, key_unique.
+    for age, check in enumerate(("positive", "ref_store_id", "key_unique")):
+        results[check].finished_at = _NOW - timedelta(minutes=age)
+    star.session.commit()
+    reader = star.person(tables=("fact_sales",))
+
+    first, cursor, hidden = star.runs().list_checks(reader, "dev", limit=1)
+    assert ([c.check for c in first], hidden) == (["positive"], 0)
+    second, cursor, hidden = star.runs().list_checks(reader, "dev", limit=1, cursor=cursor)
+    assert ([c.check for c in second], cursor, hidden) == (["key_unique"], None, 1)
+
+
 def test_the_rows_of_a_withheld_check_are_refused_as_a_missing_check(star: Star) -> None:
     reader = star.person(tables=("fact_sales",))
     with pytest.raises(CheckNotInRunError) as withheld:

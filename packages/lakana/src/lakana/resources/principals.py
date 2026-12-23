@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import NEXT_CURSOR_HEADER, HttpTransport, every_page, query_params
+from lakana._http import HttpTransport, every_page, json_page, query_params, whole_list
 from lakana._models import (
     HeldGrant,
     Permission,
@@ -104,13 +104,15 @@ def _scope_from_json(data: dict[str, Any]) -> Scope:
     )
 
 
-def _permissions_from_json(data: dict[str, Any]) -> Permissions:
+def _permissions_from_json(data: dict[str, Any], entries: list[Any]) -> Permissions:
     """Build `Permissions` from the platform API's JSON response body.
 
     Parameters
     ----------
     data
         The decoded `PermissionsOut` JSON body.
+    entries
+        Its entries, of every page.
 
     Returns
     -------
@@ -137,7 +139,7 @@ def _permissions_from_json(data: dict[str, Any]) -> Permissions:
                 ],
                 reason=entry["reason"],
             )
-            for entry in data["permissions"]
+            for entry in entries
         ],
         note=data["note"],
     )
@@ -264,7 +266,7 @@ class Principals:
         search
             Only principals whose name contains this text, in any letter case.
         limit
-            Most principals returned (1 to 200); `None` leaves it to the server (100).
+            Most principals returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same `search` and sort with every page.
         sort
@@ -297,7 +299,7 @@ class Principals:
         search
             Only principals whose name contains this text, in any letter case.
         limit
-            Most principals returned (1 to 200); `None` leaves it to the server (100).
+            Most principals returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same `search` and sort with every page.
         sort
@@ -315,9 +317,10 @@ class Principals:
             ROUTES["principals.list"],
             params=query_params(q=search, limit=limit, cursor=cursor, sort=sort, order=order),
         )
+        page = json_page(response)
         return PrincipalPage(
-            items=[_principal_from_json(item) for item in response.json()],
-            next_cursor=response.headers.get(NEXT_CURSOR_HEADER),
+            items=[_principal_from_json(item) for item in page.items],
+            next_cursor=page.next_cursor,
         )
 
     def iter(
@@ -339,7 +342,7 @@ class Principals:
         order
             ``asc`` or ``desc``, as `list_page` takes it.
         page_size
-            Principals per request (1 to 200).
+            Principals per request (1 to 1,000).
 
         Returns
         -------
@@ -389,12 +392,13 @@ class Principals:
         lakana.errors.NotFound
             For an administrator: no such principal, environment, namespace or table.
         """
-        response = self._transport.request(
+        found = whole_list(
+            self._transport,
             ROUTES["principals.permissions"],
             path_params={"name": name},
             params=query_params(environment=environment, namespace=namespace, table=table),
         )
-        return _permissions_from_json(response.json())
+        return _permissions_from_json(found.body, found.items)
 
     def grants(self, name: str) -> _HeldGrantList:
         """List the live grants a principal holds, directly and through its groups.
@@ -421,8 +425,8 @@ class Principals:
         lakana.errors.NotFound
             For an administrator: no such principal.
         """
-        response = self._transport.request(ROUTES["principals.grants"], path_params={"name": name})
-        return [_held_grant_from_json(item) for item in response.json()]
+        found = whole_list(self._transport, ROUTES["principals.grants"], path_params={"name": name})
+        return [_held_grant_from_json(item) for item in found.items]
 
     def deactivate(self, name: str, *, override_reason: str | None = None) -> None:
         """Deactivate a principal.

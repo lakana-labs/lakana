@@ -84,7 +84,7 @@ class Raw:
         path
             The folder: ``"raw"`` or a folder below it, such as ``"raw/orders"``.
         limit
-            Most entries returned (1 to 200); `None` leaves it to the server (100).
+            Most entries returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`.
 
@@ -121,7 +121,7 @@ class Raw:
         path
             The folder.
         page_size
-            Entries per request (1 to 200).
+            Entries per request (1 to 1,000).
 
         Returns
         -------

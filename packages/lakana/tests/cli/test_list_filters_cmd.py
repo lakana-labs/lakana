@@ -30,7 +30,7 @@ def _paged(path: str, body: Sequence[Mapping[str, object]], cursor: str | None) 
     body
         The rows.
     cursor
-        The `X-Next-Cursor` header, or `None` for none.
+        The cursor of the next page, or `None` for none.
 
     Returns
     -------
@@ -38,8 +38,8 @@ def _paged(path: str, body: Sequence[Mapping[str, object]], cursor: str | None) 
         The fake.
     """
     api = FakeApi()
-    headers = {} if cursor is None else {"X-Next-Cursor": cursor}
-    api.routes["GET", path] = lambda request: httpx.Response(200, json=body, headers=headers)
+    page = {"items": body, "next_cursor": cursor}
+    api.routes["GET", path] = lambda request: httpx.Response(200, json=page)
     return api
 
 
@@ -257,7 +257,9 @@ def test_the_other_sortable_lists_send_the_sort(
     tmp_path: Path, args: list[str], path: str, body: object
 ) -> None:
     api = FakeApi()
-    api.routes["GET", path] = lambda request: httpx.Response(200, json=body)
+    api.routes["GET", path] = lambda request: httpx.Response(
+        200, json={"items": body, "next_cursor": None} if isinstance(body, list) else body
+    )
     result = invoke(make_state(tmp_path, api), *args, "--sort", "name", "--order", "desc")
     assert result.exit_code == 0, result.stderr
     assert (api.requests[-1].url.params["sort"], api.requests[-1].url.params["order"]) == (
@@ -274,3 +276,11 @@ def test_audit_list_sends_the_order(tmp_path: Path) -> None:
     result = invoke(make_state(tmp_path, api), "audit", "list", "--order", "asc")
     assert result.exit_code == 0, result.stderr
     assert api.requests[-1].url.params["order"] == "asc"
+
+
+def test_the_next_page_line_gives_a_long_cursor_whole(tmp_path: Path) -> None:
+    """A cursor cut short would be refused, so the line to copy never shortens it."""
+    cursor = "c" * 700
+    api = _paged(_RUNS, [_run("failed")], cursor)
+    result = invoke(make_state(tmp_path, api), "runs", "list", "--env", "dev")
+    assert cursor in result.stdout.replace("\n", "")

@@ -130,7 +130,7 @@ def test_an_invalid_lang_is_422_with_the_tag_text(client: TestClient) -> None:
 
 def test_the_listing_takes_lang_too(client: TestClient) -> None:
     _setup(client)
-    (body,) = client.get(_TABLES, params={"lang": "fr"}, headers=AUTH_HEADER).json()
+    (body,) = client.get(_TABLES, params={"lang": "fr"}, headers=AUTH_HEADER).json()["items"]
     assert body["label"] == "Ventes"
 
 

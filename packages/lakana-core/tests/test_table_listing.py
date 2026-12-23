@@ -27,7 +27,6 @@ from lakana_core.catalog.health import readers
 from lakana_core.catalog.health_summary import HEALTH_ITEMS, HealthSummary
 from lakana_core.catalog.table_listing import (
     DEFAULT_ORDER,
-    MAX_LIMIT,
     CatalogLanguages,
     SortOrder,
     TableListing,
@@ -58,7 +57,7 @@ from lakana_core.models import (
     TableType,
     TextTranslation,
 )
-from lakana_core.pagination import encode_sorted_cursor
+from lakana_core.pagination import LIST_LIMIT_MAX, encode_sorted_cursor
 
 _T0 = datetime(2026, 10, 1, tzinfo=UTC)
 
@@ -930,8 +929,8 @@ def test_a_table_found_by_its_name_and_its_column_is_one_item(world: ListingWorl
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
-        ({"limit": 0}, "limit must be between 1 and 200"),
-        ({"limit": MAX_LIMIT + 1}, "limit must be between 1 and 200"),
+        ({"limit": 0}, "limit must be between 1 and 1000"),
+        ({"limit": LIST_LIMIT_MAX + 1}, "limit must be between 1 and 1000"),
         ({"q": "  "}, "between 1 and 200 characters"),
         ({"name": "  "}, "The name to look for must be between 1 and 255 characters"),
         ({"name": "x" * 256}, "The name to look for must be between 1 and 255 characters"),
@@ -1507,7 +1506,7 @@ def test_an_integer_cursor_at_the_edge_of_its_column_is_read(
 def test_list_rows_carry_defined_by_and_actions(world: ListingWorld) -> None:
     deploy_assets(world.session, "dev", "analytics", {"silver.orders": {}})
 
-    admin_page = world.listing.list(world.admin, environment="dev", limit=MAX_LIMIT)
+    admin_page = world.listing.list(world.admin, environment="dev", limit=LIST_LIMIT_MAX)
     orders = _item(admin_page, "dev:silver.orders")
     assert orders.defined_by is not None
     assert (orders.defined_by.repository, orders.defined_by.path) == (

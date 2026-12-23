@@ -37,7 +37,7 @@ Shows the current version, the size, how many versions a deployed project keeps 
 |---|---|---|---|
 | `--namespace` | text | none | Only this namespace, e.g. models. |
 | `--env` | text | none | Environment (default: the profile's). |
-| `--limit` | whole number, 1 to 200 | none | Most rows to list (default 100). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 
 ## `lakana artifact drop`
@@ -129,7 +129,7 @@ Only your own: another person's uploads are never listed. An upload that was beg
 |---|---|---|---|
 | `NAME` | text | none | Only this artifact (namespace.name); every artifact by default. |
 | `--env` | text | none | Environment (default: the profile's). |
-| `--limit` | whole number, 1 to 500 | `100` | Uploads per page. |
+| `--limit` | whole number, 1 to 1000 | `100` | Uploads per page. |
 | `--cursor` | text | none | Continue from a previous page. |
 | `--all` | flag | off | Follow every page. |
 

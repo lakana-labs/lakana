@@ -143,7 +143,11 @@ def test_a_result_from_an_older_server_is_not_marked_generated(tmp_path: Path) -
 
 def test_check_list_of_one_run(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _RUN_CHECKS, json=[result_body("a"), result_body("b")])
+    api.on(
+        "GET",
+        _RUN_CHECKS,
+        json={"items": [result_body("a"), result_body("b")], "next_cursor": None},
+    )
     _fake_run(api)
     result = invoke(
         make_state(tmp_path, api),
@@ -169,7 +173,10 @@ def test_check_list_filters_by_table(tmp_path: Path) -> None:
     api.on(
         "GET",
         _RUN_CHECKS,
-        json=[result_body("a"), result_body("b", table="gold.other")],
+        json={
+            "items": [result_body("a"), result_body("b", table="gold.other")],
+            "next_cursor": None,
+        },
     )
     _fake_run(api)
     result = invoke(
@@ -213,7 +220,7 @@ def test_check_list_follows_pages_up_to_the_limit(tmp_path: Path) -> None:
 def test_check_list_says_when_there_is_nothing(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", _CHECKS, json=_page())
-    api.on("GET", _RUN_CHECKS, json=[])
+    api.on("GET", _RUN_CHECKS, json={"items": [], "next_cursor": None})
     _fake_run(api)
     state = make_state(tmp_path, api)
     listed = invoke(state, "check", "list", "--env", "dev")
@@ -481,7 +488,7 @@ def test_check_list_counts_the_checks_it_does_not_show(tmp_path: Path) -> None:
 
 def test_check_list_of_one_run_counts_the_checks_it_does_not_show(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _RUN_CHECKS, json=[result_body("positive")])
+    api.on("GET", _RUN_CHECKS, json={"items": [result_body("positive")], "next_cursor": None})
     _fake_run(api, hidden=1)
     result = invoke(
         make_state(tmp_path, api),
@@ -508,7 +515,7 @@ def test_check_list_says_nothing_about_withheld_checks_when_there_are_none(
 
 def test_a_run_whose_every_check_is_withheld_says_so(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _RUN_CHECKS, json=[])
+    api.on("GET", _RUN_CHECKS, json={"items": [], "next_cursor": None})
     _fake_run(api, hidden=2)
     result = invoke(make_state(tmp_path, api), "check", "list", "--env", "dev", "--run", _RUN)
     assert result.stdout.splitlines() == [

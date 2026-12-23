@@ -214,19 +214,26 @@ def test_rollback_to_sha_and_to_previous(tmp_path: Path) -> None:
 def test_read_commands(tmp_path: Path) -> None:
     """Deploys list/show, deployments, project-version show (with the DAG), orphans."""
     api = FakeApi()
-    api.on("GET", "/api/v1/environments/dev/deploys", json=[_deploy("succeeded")])
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/deploys",
+        json={"items": [_deploy("succeeded")], "next_cursor": None},
+    )
     api.on("GET", f"/api/v1/environments/dev/deploys/{_ID}", json=_deploy("succeeded"))
     api.on(
         "GET",
         "/api/v1/environments/dev/deployments",
-        json=[
-            {
-                "repository": "analytics",
-                "project_version_id": "jv1",
-                "commit_sha": _SHA,
-                "updated_at": "2026-10-01T12:00:00+00:00",
-            }
-        ],
+        json={
+            "items": [
+                {
+                    "repository": "analytics",
+                    "project_version_id": "jv1",
+                    "commit_sha": _SHA,
+                    "updated_at": "2026-10-01T12:00:00+00:00",
+                }
+            ],
+            "next_cursor": None,
+        },
     )
     api.on(
         "GET",
@@ -266,7 +273,7 @@ def test_read_commands(tmp_path: Path) -> None:
         "GET",
         "/api/v1/environments/dev/orphans",
         json={
-            "orphans": [
+            "items": [
                 {"repository": "analytics", "table": "silver.old", "kind": "TABLE", "exists": True},
                 {
                     "repository": "analytics",
@@ -753,7 +760,11 @@ def test_dag_lines_empty_manifest() -> None:
 def test_orphans_json_and_empty(tmp_path: Path) -> None:
     """JSON prints the report; no orphans prints no hidden note."""
     api = FakeApi()
-    api.on("GET", "/api/v1/environments/dev/orphans", json={"orphans": [], "hidden": 0})
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/orphans",
+        json={"items": [], "hidden": 0, "next_cursor": None},
+    )
     state = make_state(tmp_path, api)
     assert json.loads(invoke(state, "--output", "json", "orphans", "--env", "dev").stdout) == {
         "orphans": [],
@@ -834,7 +845,11 @@ _DEPLOYMENT = {
 def test_deployments_group_lists_with_and_without_the_subcommand(tmp_path: Path) -> None:
     """`lakana deployments --env E` still lists; so does `deployments list`."""
     api = FakeApi()
-    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/deployments",
+        json={"items": [_DEPLOYMENT], "next_cursor": None},
+    )
     state = make_state(tmp_path, api)
     for args in (("deployments", "--env", "dev"), ("deployments", "list", "--env", "dev")):
         result = invoke(state, *args, env=_CI)
@@ -851,7 +866,10 @@ def test_set_run_as_and_clear(tmp_path: Path) -> None:
     api.on(
         "GET",
         "/api/v1/environments/prod/deployments",
-        json=[{**_DEPLOYMENT, "repository": "analytics", "run_as": None}],
+        json={
+            "items": [{**_DEPLOYMENT, "repository": "analytics", "run_as": None}],
+            "next_cursor": None,
+        },
     )
     state = make_state(tmp_path, api)
     set_result = invoke(
@@ -978,7 +996,11 @@ def test_undeploy_names_the_model_pointers_it_removes(
     if deployments is None:
         api.on("GET", "/api/v1/environments/dev/deployments", status=404, json={"detail": "No env"})
     else:
-        api.on("GET", "/api/v1/environments/dev/deployments", json=deployments)
+        api.on(
+            "GET",
+            "/api/v1/environments/dev/deployments",
+            json={"items": deployments, "next_cursor": None},
+        )
     api.on(
         "GET",
         f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
@@ -1034,7 +1056,11 @@ def test_undeploy_counts_the_pointers_of_models_you_may_not_read(
     """
     api = FakeApi()
     api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
-    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/deployments",
+        json={"items": [_DEPLOYMENT], "next_cursor": None},
+    )
     api.on(
         "GET",
         f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
@@ -1063,7 +1089,11 @@ def test_undeploy_counts_no_pointers_for_a_count_that_is_none(
     """
     api = FakeApi()
     api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
-    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/deployments",
+        json={"items": [_DEPLOYMENT], "next_cursor": None},
+    )
     api.on(
         "GET",
         f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
@@ -1081,7 +1111,11 @@ def test_undeploy_counts_hidden_pointers_on_no_stream_with_json_output(tmp_path:
     """``--output json`` keeps stderr empty, the count of hidden pointers included."""
     api = FakeApi()
     api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
-    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/deployments",
+        json={"items": [_DEPLOYMENT], "next_cursor": None},
+    )
     api.on(
         "GET",
         f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
@@ -1146,7 +1180,11 @@ def test_undeploy_names_the_ab_tests_it_ends(
     """
     api = FakeApi()
     api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
-    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/deployments",
+        json={"items": [_DEPLOYMENT], "next_cursor": None},
+    )
     api.on(
         "GET",
         f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
@@ -1194,7 +1232,11 @@ def test_undeploy_names_no_ab_test_it_cannot_read(tmp_path: Path, manifest: dict
     """
     api = FakeApi()
     api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
-    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/deployments",
+        json={"items": [_DEPLOYMENT], "next_cursor": None},
+    )
     api.on(
         "GET",
         f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
@@ -1226,7 +1268,11 @@ def test_undeploy_names_a_test_without_a_readable_split_by_its_name(
         test["split"] = split
     api = FakeApi()
     api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
-    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/deployments",
+        json={"items": [_DEPLOYMENT], "next_cursor": None},
+    )
     api.on(
         "GET",
         f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
@@ -1244,7 +1290,11 @@ def test_undeploy_names_pointers_and_ab_tests_together(tmp_path: Path) -> None:
     """Both in one question, pointers first, and one report line each."""
     api = FakeApi()
     api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
-    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/deployments",
+        json={"items": [_DEPLOYMENT], "next_cursor": None},
+    )
     manifest = {
         "models": {"pointers": {"gold.m": {"challenger": 5}}, "ab_tests": {"gold.m": _TEST}}
     }
@@ -1273,7 +1323,11 @@ def test_undeploy_names_no_pointers_when_the_version_cannot_be_read_but_still_se
     """A project version you may not read lists nothing; the undeploy still names what it saw."""
     api = FakeApi()
     api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
-    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/deployments",
+        json={"items": [_DEPLOYMENT], "next_cursor": None},
+    )
     api.on(
         "GET",
         f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
@@ -2144,7 +2198,13 @@ def test_deploys_list_shows_who(tmp_path: Path) -> None:
     api.on(
         "GET",
         "/api/v1/environments/dev/deploys",
-        json=[_deploy("succeeded", submitted_by="ada"), _deploy("failed", submitted_by=None)],
+        json={
+            "items": [
+                _deploy("succeeded", submitted_by="ada"),
+                _deploy("failed", submitted_by=None),
+            ],
+            "next_cursor": None,
+        },
     )
     result = invoke(make_state(tmp_path, api), "deploys", "list", "--env", "dev", env=_CI)
     assert result.exit_code == 0, result.output
@@ -2159,7 +2219,13 @@ def test_deploys_list_shows_the_commit_subject_after_the_commit(tmp_path: Path) 
     api.on(
         "GET",
         "/api/v1/environments/dev/deploys",
-        json=[_deploy("succeeded", commit_subject="Review 4-6: four jobs"), _deploy("failed")],
+        json={
+            "items": [
+                _deploy("succeeded", commit_subject="Review 4-6: four jobs"),
+                _deploy("failed"),
+            ],
+            "next_cursor": None,
+        },
     )
     state = make_state(tmp_path, api)
     result = invoke(state, "deploys", "list", "--env", "dev", env=_CI)
@@ -2224,7 +2290,11 @@ _STORED: dict[str, str | int] = {
 def test_stored_credential_list_prints_each_line(tmp_path: Path) -> None:
     """The id to mark, the file, line and rule; as JSON every field."""
     api = FakeApi()
-    api.on("GET", "/api/v1/environments/dev/stored-credentials", json=[_STORED])
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/stored-credentials",
+        json={"items": [_STORED], "next_cursor": None},
+    )
     state = make_state(tmp_path, api)
     shown = _plain(invoke(state, "stored-credential", "list", "--env", "dev", env=_CI).stdout)
     assert "assets/gold/station_ranking.sql" in shown
