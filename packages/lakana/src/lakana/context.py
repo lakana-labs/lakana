@@ -76,6 +76,44 @@ def decode_watermark(text: str) -> WatermarkValue:
         raise ValueError(f"not a watermark: the value of a {tag} watermark is malformed") from None
 
 
+RUN_NOT_SENT = (
+    "ctx.run is not available: the worker that runs this task is older than this lakana; "
+    "upgrade the server and its workers"
+)
+"""Why `ctx.run` cannot be read under a worker that does not send it."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class RunInfo:
+    """What a task may know of its own run, read as `ctx.run`.
+
+    Parameters
+    ----------
+    id
+        The run's id, as `lakana runs list` shows it.
+    commit
+        The commit of the project version the run executes.
+    environment
+        The environment's name.
+    asset
+        The asset's dotted table name.
+    started_at
+        When the run started, UTC; the same for every task and attempt of the run.
+    scheduled_for
+        The time the job's schedule named, UTC; `None` for a run no schedule started.
+    attempt
+        The number of this attempt of the task, from 1.
+    """
+
+    id: str
+    commit: str
+    environment: str
+    asset: str
+    started_at: dt.datetime
+    scheduled_for: dt.datetime | None
+    attempt: int
+
+
 @dataclass(frozen=True)
 class AssetContext:
     """The context of one run of an asset, passed as `ctx`.
@@ -85,9 +123,30 @@ class AssetContext:
     watermark_value
         The decoded watermark, or `None` when the table has none yet or the asset has no
         `watermark`.
+    run_info
+        What `run` returns; `None` under a worker that does not send it.
     """
 
     watermark_value: WatermarkValue | None = None
+    run_info: RunInfo | None = None
+
+    @property
+    def run(self) -> RunInfo:
+        """The run this task belongs to.
+
+        Returns
+        -------
+        RunInfo
+            Its id, commit, environment, asset, times and the attempt's number.
+
+        Raises
+        ------
+        RuntimeError
+            With `RUN_NOT_SENT` under a worker older than this package.
+        """
+        if self.run_info is None:
+            raise RuntimeError(RUN_NOT_SENT)
+        return self.run_info
 
     def watermark(self, default: WatermarkValue | None = None) -> WatermarkValue | None:
         """Return the largest value of the asset's `watermark` column that its table holds.

@@ -3533,6 +3533,14 @@ def _document(world: _World, **overrides: object) -> dict[str, object]:
     return json.loads(world.description(**overrides))
 
 
+_RUN = {
+    "id": "5f0c2b1e-0000-4000-8000-000000000001",
+    "commit": "a" * 40,
+    "started_at": "2026-03-02T09:15:00+01:00",
+    "scheduled_for": "2026-03-02T08:00:00+00:00",
+    "attempt": 2,
+}
+
 _ARTIFACT_INPUT = {
     "inputs": {"model": "models.churn"},
     "input_kinds": {"model": "artifact"},
@@ -3553,6 +3561,10 @@ _ARTIFACT_INPUT = {
         ({"scoring_sets": {}}, "scoring_sets is for a version 7 document only"),
         ({"outcome_sets": {}}, "outcome_sets is for a version 7 document only"),
         ({"load_pickle": []}, "load_pickle is for a version 7 document only"),
+        ({"run": "x"}, "run is malformed"),
+        ({"run": {}}, "run is malformed"),
+        ({"run": {**_RUN, "attempt": True}}, "run is malformed"),
+        ({"run": {**_RUN, "started_at": "soon"}}, "run is malformed"),
         ({"output": "models"}, "output must be 'table', 'artifact' or 'model'"),
         ({"output": None}, "output must be 'table', 'artifact' or 'model'"),
         ({"output": ["table"]}, "output must be 'table', 'artifact' or 'model'"),
@@ -4535,6 +4547,45 @@ def test_ctx_gives_the_default_on_a_first_run(world: _World) -> None:
     overrides = _v3(watermark={"column": "d", "value": None}, expected="none")
     assert world.run(**overrides) == 0
     assert _uploaded(world).to_pydict() == {"d": [datetime.date(2020, 1, 1)]}
+
+
+def test_ctx_run_tells_the_asset_of_its_own_run(world: _World) -> None:
+    """Every field reaches the function, the times in UTC."""
+    fields = ("id", "commit", "environment", "asset", "started_at", "scheduled_for", "attempt")
+    _write_asset(
+        world,
+        f"return pl.DataFrame({{'seen': [str(getattr(ctx.run, n)) for n in {fields!r}]}})",
+        signature="obs, ctx",
+    )
+    assert world.run(run=_RUN) == 0
+    assert _uploaded(world).to_pydict() == {
+        "seen": [
+            _RUN["id"],
+            "a" * 40,
+            _document(world)["environment"],
+            _document(world)["table"],
+            "2026-03-02 08:15:00+00:00",
+            "2026-03-02 08:00:00+00:00",
+            "2",
+        ]
+    }
+
+
+def test_ctx_run_says_none_for_a_run_no_schedule_started(world: _World) -> None:
+    _write_asset(
+        world,
+        "return pl.DataFrame({'manual': [ctx.run.scheduled_for is None]})",
+        signature="obs, ctx",
+    )
+    assert world.run(run={**_RUN, "scheduled_for": None}) == 0
+    assert _uploaded(world).to_pydict() == {"manual": [True]}
+
+
+def test_ctx_run_under_an_older_worker_says_what_to_upgrade(world: _World) -> None:
+    """Only an asset that reads `ctx.run` fails: `ctx` itself is still given."""
+    _write_asset(world, "return pl.DataFrame({'id': [ctx.run.id]})", signature="obs, ctx")
+    assert world.run() != 0
+    assert "the worker that runs this task is older than this lakana" in str(world.record())
 
 
 def _record_file(world: _World, files: list[dict[str, object]]) -> str:

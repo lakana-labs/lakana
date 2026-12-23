@@ -149,6 +149,12 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### An asset can read its own run
+
+`ctx.run` gives a Python asset the id, commit, environment, start time, scheduled time and attempt
+number of its run ([The run](../reference/python-assets.md#the-run)). It needs a server and workers of
+this release and a project locked with the `lakana` of this release. Nothing else changes.
+
 ### A model whose run principal may not write its tables fails once
 
 A model asset whose run principal may not create or write the model's `<model>__params` and
