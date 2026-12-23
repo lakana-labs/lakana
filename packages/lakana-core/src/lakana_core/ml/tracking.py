@@ -150,7 +150,7 @@ DROPPED_UNREADABLE = (
 missing or broken, for those who may read that name; anyone else is told that the name is
 reserved."""
 
-STORAGE_SECRET_UNUSABLE = (
+STORAGE_SECRET_UNUSABLE = (  # nosec B105 -- an error message, not a credential
     "The storage credentials of environment '{environment}' could not be loaded, so no table was "
     "read: the secret they come from is missing or revoked, or no secrets master key is "
     "configured. Ask the operator to set the storage secret again, then deploy again."
