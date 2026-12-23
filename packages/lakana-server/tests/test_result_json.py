@@ -554,3 +554,91 @@ def test_a_page_of_long_enum_lists_decodes_only_the_head_of_each_list() -> None:
         len(rows) == 5 and rows[0][0][100] == {"cut": True} and rows[0][0][1] == "0001" + "x" * 596
     )
     assert pool.max_memory() < 20 * 1024 * 1024
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda column: column,
+        lambda column: pa.ListArray.from_arrays(pa.array(range(301), pa.int32()), column),
+        lambda column: pa.StructArray.from_arrays([column], names=["f"]),
+        lambda column: pa.UnionArray.from_sparse(pa.array([0] * 300, pa.int8()), [column]),
+    ],
+    ids=["column", "list", "struct", "union"],
+)
+def test_a_dictionary_column_is_cut_once_per_value_and_reads_as_its_text(
+    wrap: Callable[[pa.Array], pa.Array],
+) -> None:
+    """The page of an ENUM is the page of its text, and preparing it holds each value once."""
+    text = pa.array(["x" * 20_000, "short", None] * 100, pa.string())
+    named = pa.table({"c": wrap(text.dictionary_encode())})
+    _, as_enum = page(named, offset=1, limit=50)
+    _, as_text = page(pa.table({"c": wrap(text)}), offset=1, limit=50)
+    assert as_enum["rows"] == as_text["rows"]
+    assert result_json.precut(named).nbytes < 5 * result_json.MAX_STRING_CHARS
+
+
+def test_a_page_reads_only_the_dictionary_values_it_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A large dictionary does not slow a small page: the values other rows name are left alone."""
+    table = pa.table({"c": pa.array([f"label {n}" for n in range(1_000)]).dictionary_encode()})
+    seen: list[int] = []
+    cut = result_json._cut_array
+
+    def counting(arr: pa.Array, original: pa.DataType | None = None) -> pa.Array:
+        """Note how many values are cut, then cut them.
+
+        Parameters
+        ----------
+        arr : pyarrow.Array
+            The array.
+        original : pyarrow.DataType, optional
+            Its type before any cast.
+
+        Returns
+        -------
+        pyarrow.Array
+            What `_cut_array` returns.
+        """
+        seen.append(len(arr))
+        return cut(arr, original)
+
+    monkeypatch.setattr(result_json, "_cut_array", counting)
+    _, parsed = page(table, offset=500, limit=3)
+    assert parsed["rows"] == [["label 500"], ["label 501"], ["label 502"]]
+    assert max(seen) == 3
+
+
+def test_a_page_builds_only_the_columns_whose_types_fit_their_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Long field names bound a page too: the cells past the budget are cut, the header stays."""
+    structs = pa.array([{"f" * 1_000: n} for n in range(3)])
+    table = pa.table({f"c{n}": structs for n in range(10)})
+    monkeypatch.setattr(result_json, "TYPES_BUDGET", 3 * len(str(structs.type)))
+    built: list[int] = []
+    cut = result_json.precut
+
+    def counting(rows: pa.Table) -> pa.Table:
+        """Note how many columns are built.
+
+        Parameters
+        ----------
+        rows : pyarrow.Table
+            The rows of the page.
+
+        Returns
+        -------
+        pyarrow.Table
+            What `precut` returns.
+        """
+        built.append(rows.num_columns)
+        return cut(rows)
+
+    monkeypatch.setattr(result_json, "precut", counting)
+    _, first = page(table)
+    assert built == [3]
+    assert len(first["columns"]) == 10 and first["columns_cut"] == 0
+    assert first["rows"] == [[{"f" * 1_000: "0"}] * 3 + [{"cut": True}] * 7]
+    assert (first["row_cut"], first["next_offset"]) == ([0], 1)
+    monkeypatch.setattr(result_json, "TYPES_BUDGET", 0)
+    assert page(table, offset=2)[1]["rows"] == [[{"cut": True}] * 10]

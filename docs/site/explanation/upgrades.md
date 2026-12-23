@@ -149,6 +149,51 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### Query results are bounded at their decoded size
+
+`LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES` (256 MiB by default) and
+`LAKANA_QUERY_LIMITS__MAX_BATCHED_RESULT_BYTES` now count a result at the size a reader gets it: the
+label of an `ENUM` column counts in every row, as the same text in a `VARCHAR` column does. A result
+with `ENUM` columns can count several times what it did and can now be refused, with the message you
+know from other large results; select fewer rows or columns, or raise the limit.
+
+A CSV or xlsx file of a result holds at most 8 times `LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES`; an
+xlsx file counts at the size of its sheet before it is compressed. One row may take at most 64 MiB
+of memory to write, whatever that setting is: about 64 MiB of text, 32 MiB of binary data, 21 MiB of
+text inside a list or a struct, 1,600,000 whole numbers in one list, or 250,000 small structs in one
+list. A larger one is refused with a message that names the Arrow download, which has no such
+limits. Files within the limits are the same as before.
+
+The names and types of a result's columns, the field names inside structs included, may take at most
+64 MiB. They count once for a result, not in every row; 2,000 columns with ten fields each take
+about a tenth of it. A query with more fails, a write as well; select fewer columns or give them
+shorter names. The columns of a view or an external table may take at most 1 MiB, as the catalog
+stores them; 2,000 columns with ten fields each take about 0.7 MB. An external table that exists
+keeps working, and a view until it is replaced, as a project's run does. For a result that a Python
+asset reads in batches, the bytes of the stored files now count towards
+`LAKANA_QUERY_LIMITS__MAX_BATCHED_RESULT_BYTES` (64 GiB by default) too.
+
+### `lakana table append`, `replace` and `merge` check a file's size while they read it
+
+A Parquet or Arrow file whose rows take more than one upload may (`LAKANA_APPEND__MAX_BYTES`, 256 MiB
+by default) is now refused while it is read, before anything is sent, as `lakana load` refuses it.
+Before, the server refused it after the upload. The message names the limit. A directory of Parquet
+files is still read as one table; the rows of all its files count together.
+
+### Registering an external table reads the start of a large file
+
+Registering an external table reads the first file that matches, to learn the columns: the first
+4 MiB of a CSV file, a JSON file up to its first 256 MiB, and only the footer of a Parquet file. A
+column or a type that first appears later in the file is not in the columns that Lakana shows; a
+query still reads the whole files. Tables registered already are not affected.
+
+### A merge reads at most 512 MiB of the table's matching rows
+
+`LAKANA_RUN__MAX_HISTORY_OPEN_BYTES` (512 MiB by default) now also bounds a merge: the rows of the
+table whose key the merge matches, as Arrow data. A merge that matches more is refused, and nothing
+is written; the message names the setting. Merge fewer rows at a time, or raise it on the server
+(Python assets, the SDK and the CLI) and the workers (SQL assets) if their memory allows it.
+
 ### An asset can read its own run
 
 `ctx.run` gives a Python asset the id, commit, environment, start time, scheduled time and attempt

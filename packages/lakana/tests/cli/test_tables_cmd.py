@@ -11,6 +11,7 @@ from typing import Any
 
 import pyarrow as pa
 import pyarrow.ipc
+import pyarrow.parquet as pq
 import pytest
 from conftest import FakeApi, invoke, make_state
 from typer.testing import Result
@@ -642,6 +643,40 @@ def test_table_append_conforms_a_csv_and_streams_it(tmp_path: Path) -> None:
         [pa.field("id", pa.int64(), nullable=False), pa.field("region", pa.string())]
     )
     assert sent.column("region").to_pylist() == ["eu", None]
+
+
+@pytest.mark.parametrize(
+    ("command", "extra"),
+    [("append", []), ("replace", []), ("replace", ["--evolve-schema"]), ("merge", ["--key", "id"])],
+)
+def test_a_parquet_file_over_the_upload_limit_is_refused_before_anything_is_sent(
+    tmp_path: Path, command: str, extra: list[str]
+) -> None:
+    """The limit comes from the server, as for `lakana load`."""
+    api = FakeApi()
+    api.on(
+        "GET",
+        "/api/v1/info",
+        json={"version": "1", "upload_max_bytes": 1_000, "artifact_limits": {}},
+    )
+    api.on("GET", f"{_BASE}/sales", json=_TABLE)
+    path = tmp_path / "data.parquet"
+    pq.write_table(pa.table({"id": range(1_000), "region": ["eu"] * 1_000}), path)
+
+    result = invoke(
+        make_state(tmp_path, api),
+        "table",
+        command,
+        "bronze.sales",
+        str(path),
+        "--env",
+        "dev",
+        *extra,
+    )
+
+    assert result.exit_code == 2, result.output
+    assert "larger than one upload may be (1000 bytes)" in _plain(result.stderr)
+    assert all(r.method == "GET" for r in api.requests)
 
 
 def test_table_append_names_a_bad_column_and_sends_nothing(tmp_path: Path) -> None:

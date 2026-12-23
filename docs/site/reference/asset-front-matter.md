@@ -166,7 +166,8 @@ SELECT, …``); make the `SELECT` return one row per key, for example with
 A key of several columns (`key: [id, region]`) takes at most 5,000 rows per run; on one column
 there is no such cap. A merge holds its whole result in the worker's memory while it compares it
 with the table (at most `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS` rows), so a large one counts against
-the worker's memory limit (`LAKANA_WORKER__MEMORY_LIMIT`). A merge compares the rows with the table's, so the run's principal needs
+the worker's memory limit (`LAKANA_WORKER__MEMORY_LIMIT`). The rows of the table that it matches
+may take at most `LAKANA_RUN__MAX_HISTORY_OPEN_BYTES` (512 MiB by default). A merge compares the rows with the table's, so the run's principal needs
 `READ_TABLE` on the table as well as the right to write it, and a merge is refused while a row
 filter or column mask on the table applies to that principal. The details, the counts and the
 audit event are in [Merging rows into a table](merge.md).

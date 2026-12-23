@@ -296,7 +296,7 @@ from lakana_core.catalog.schema_compat import (
     arrow_to_iceberg_schema,
     plan_schema,
 )
-from lakana_core.catalog.schema_inference import infer_schema
+from lakana_core.catalog.schema_inference import infer_schema, read_sample
 from lakana_core.catalog.table_listing import TableFacts, TableOwner, table_facts
 from lakana_core.catalog.texts import (
     LanguageCoverage,
@@ -1491,6 +1491,36 @@ def _reserved_property_in_commit(updates: Sequence[TableUpdate]) -> str | None:
 
 _MAX_LONG = 2**63 - 1
 """The largest snapshot id or sequence number: Iceberg stores both as a signed 64-bit long."""
+
+MAX_STORED_COLUMNS_BYTES = 1024 * 1024
+"""The most bytes the column list of a view or an external table takes, as stored (JSON).
+
+The list is a value in the table's row, and describing a namespace's tables reads the row of each.
+"""
+
+
+def _check_stored_columns(ref: TableRef, stored: object, advice: str) -> None:
+    """Refuse a column list that is too large for the row of its view or external table.
+
+    Parameters
+    ----------
+    ref
+        The view or external table.
+    stored
+        The column list, as the row stores it.
+    advice
+        What the caller can do about it: a sentence.
+
+    Raises
+    ------
+    ValidationError
+        If the list takes more than `MAX_STORED_COLUMNS_BYTES` as JSON.
+    """
+    if len(json.dumps(stored)) > MAX_STORED_COLUMNS_BYTES:
+        raise ValidationError(
+            f"The names and types of the columns of {ref.dotted()} take more than "
+            f"{MAX_STORED_COLUMNS_BYTES:,} bytes. {advice}"
+        )
 
 
 def _snapshot_numbers_checked(
@@ -3914,13 +3944,14 @@ class CatalogService:
             If a table, view or artifact of that name already exists in the
             namespace (an artifact gets its own message naming how to drop it).
         ValidationError
-            If `ref.name` contains a ``.``, if `location_pattern` is not
-            shaped `"raw/<dir...>/<basename-glob>"`, if its claim overlaps another
-            active external table's claim in this environment, if it
-            escapes the environment's storage root, if `format` is
-            unsupported, or if a column name of the sample file holds an invisible or
-            line-breaking character, starts or ends with a space, holds a look-alike character
-            or is not in NFC (`check_new_column_name`).
+            If `ref.name` contains a ``.``, if `location_pattern` is not shaped
+            `"raw/<dir...>/<basename-glob>"`, if its claim overlaps another active external
+            table's claim in this environment, if it escapes the environment's storage root,
+            if `format` is unsupported, if the sample file is too large to read
+            (`lakana_core.catalog.schema_inference.read_sample`), or if a column name of the
+            sample file holds an invisible or line-breaking character, starts or ends with a
+            space, holds a look-alike character or is not in NFC (`check_new_column_name`),
+            or if the names and types of its columns take more than `MAX_STORED_COLUMNS_BYTES`.
         ConflictError
             If a deployed project declares the name, whatever it declares there
             (`lakana_core.catalog.git_owned.GIT_OWNED_CREATE`); checked before any storage
@@ -3959,11 +3990,17 @@ class CatalogService:
         check_claim_free(self._session, env.id, loc.claim)
         resolved = self._storage.for_environment(ref.environment)
         resolved.confine_to_root(f"{resolved.config.root.rstrip('/')}/{loc.claim}")
-        matches = sorted(path for path in resolved.storage.list(loc.claim) if loc.matches(path))
+        matches = [
+            found for found in resolved.storage.list_objects(loc.claim) if loc.matches(found.path)
+        ]
         if not matches:
             raise NotFoundError(f"No file matches {location_pattern!r}.")
-        sample_bytes = resolved.storage.read(matches[0])
-        schema = infer_schema(sample_bytes, format)
+        sample = min(matches, key=lambda found: found.path)
+        schema = infer_schema(read_sample(resolved.storage, sample, format), format)
+        # First, because checking a long name's characters is slow.
+        _check_stored_columns(
+            ref, schema, "Store the files with fewer columns, or with shorter names."
+        )
         # The column names come from the caller's own files: new names, under the same rule.
         for column in schema:
             check_new_column_name(column)
@@ -8922,6 +8959,7 @@ class CatalogService:
         watermark: str | None = None,
         advice: MergeAdvice = SDK_ADVICE,
         files_read: FilesReadReport | None = None,
+        max_matching_bytes: int = DEFAULT_MAX_HISTORY_OPEN_BYTES,
     ) -> MergeResult:
         """Update the rows whose key matches, insert the rest, in one commit (`tables.merge`).
 
@@ -8971,6 +9009,10 @@ class CatalogService:
         files_read
             The files a run of a deployed asset read for these rows (#344), recorded with the
             commit's snapshot in its transaction; nothing when no snapshot is committed.
+        max_matching_bytes
+            Most bytes of Arrow data to read the table's matching rows into
+            (`RunConfig.max_history_open_bytes`), counted batch by batch while they are read;
+            past it the read stops and nothing is written.
 
         Returns
         -------
@@ -8986,11 +9028,11 @@ class CatalogService:
         NotFoundError
             If the table or a source does not exist.
         ValidationError
-            For a key the batch or the table cannot merge on, a null or repeated key in the
-            batch, a key of several columns with more than `COMPOSITE_KEY_MAX_ROWS` rows, a key
-            of the batch matching two rows of the table, data that does not fit the table, a
-            table that is not managed, or a row filter or column mask on it that applies to
-            `p` (see `check_can_merge`).
+            For a key the batch or the table cannot merge on, a null or repeated key in the batch,
+            a key of several columns with more than `COMPOSITE_KEY_MAX_ROWS` rows, a key of the
+            batch matching two rows of the table, matching rows of more than `max_matching_bytes`,
+            data that does not fit the table, a table that is not managed, or a row filter or
+            column mask on it that applies to `p` (see `check_can_merge`).
         ConflictError
             If another writer committed first, or `expected_snapshot_id` or `pin` no longer
             matches.
@@ -9050,7 +9092,14 @@ class CatalogService:
             return nothing
         resolved = self._storage.for_environment(ref.environment)
         staged = stage_upsert(
-            current, loaded.metadata_location, resolved.file_io, data, key, table_name=ref.dotted()
+            current,
+            loaded.metadata_location,
+            resolved.file_io,
+            data,
+            key,
+            table_name=ref.dotted(),
+            max_matching_bytes=max_matching_bytes,
+            holder=advice.holder,
         )
         counts = staged.counts
         snapshot_id = self._commit_one_snapshot(
@@ -10447,8 +10496,9 @@ class CatalogService:
         UnsupportedTableError
             If a reference is an artifact: SQL cannot read one.
         ValidationError
-            If the namespace is not under bronze, silver or gold, or a new
-            view's name contains a ``.``.
+            If the namespace is not under bronze, silver or gold, a new
+            view's name contains a ``.``, or the names and types of the columns take more than
+            `MAX_STORED_COLUMNS_BYTES`.
         ConflictError
             If `p` acts for no run and a deployed project declares the name of a new view
             (`GIT_OWNED_CREATE`), or builds the view being replaced (`GIT_OWNED_REPLACE`);
@@ -10506,6 +10556,13 @@ class CatalogService:
                 refuse_declared_name(self._session, self._authz, p, ref, env.id)
             else:
                 refuse_owned_replace(self._session, self._authz, p, ref, env.id, existing.kind)
+        column_list = [{"name": c.name, "type": c.type, "nullable": c.nullable} for c in columns]
+        # Before the names, because checking a long name's characters is slow.
+        _check_stored_columns(
+            ref,
+            column_list,
+            "Select fewer columns, or give them and the fields inside them shorter names.",
+        )
         stored_columns = (
             {c.get("name") for c in (existing.view_definition or {}).get("columns", [])}
             if existing is not None
@@ -10523,7 +10580,7 @@ class CatalogService:
         definition = {
             "sql": sql,
             "references": [{"id": str(s.table_id), "name": s.name} for s in references],
-            "columns": [{"name": c.name, "type": c.type, "nullable": c.nullable} for c in columns],
+            "columns": column_list,
         }
         if existing is None:
             row = Table(
@@ -12304,10 +12361,8 @@ class CatalogService:
         )
         env = self._find_environment(environment, p)
         ns = self._find_namespace(env, namespace)
-        query = select(Table).where(Table.namespace_id == ns.id)
+        query = select(Table.name).where(Table.namespace_id == ns.id)
         if not include_views:
             query = query.where(Table.table_type.not_in([TableType.VIEW, TableType.ARTIFACT]))
-        rows = self._session.execute(query.order_by(Table.name)).scalars().all()
-        return [
-            TableRef(environment=environment, namespace=namespace, name=row.name) for row in rows
-        ]
+        names = self._session.execute(query.order_by(Table.name)).scalars().all()
+        return [TableRef(environment=environment, namespace=namespace, name=name) for name in names]

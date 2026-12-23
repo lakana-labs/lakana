@@ -2542,7 +2542,8 @@ _MAX_HISTORY_OPEN_VERSIONS: int = DEFAULT_MAX_HISTORY_OPEN_VERSIONS
 """Most open versions a history write takes on; set once by `install_history_cap`."""
 
 _MAX_HISTORY_OPEN_BYTES: int = DEFAULT_MAX_HISTORY_OPEN_BYTES
-"""Most bytes a history write reads its open versions into; set once by `install_history_cap`."""
+"""Most bytes a history write reads its open versions into, and a merge its table's matching rows;
+set once by `install_history_cap`."""
 
 
 def install_history_cap(count: int, *, open_bytes: int = DEFAULT_MAX_HISTORY_OPEN_BYTES) -> None:
@@ -2898,6 +2899,7 @@ def _merge_result(
         query_run_id=run.id,
         watermark=watermark,
         advice=SQL_ADVICE,
+        max_matching_bytes=_MAX_HISTORY_OPEN_BYTES,
     )
     if merged.table_id is None:  # pragma: no cover - `merge` always names the table
         raise LakanaError("A merge returned no table.")

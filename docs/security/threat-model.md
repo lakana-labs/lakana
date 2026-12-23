@@ -687,8 +687,12 @@ What it does not protect against. Each is accepted.
     multipart upload (dated by its start) are taken for files already read.
     `docs/site/reference/ingest.md`, "Reading only new files", says what to do instead; a
     look-back window that would catch them is [#344](https://github.com/lakana-labs/lakana/issues/344).
-13. **A merge holds its target's matching rows in the server process**, bounded by the append
-    concurrency limit and, for a key of several columns, by 5,000 rows per batch.
+13. **A merge holds its target's matching rows in the server process**, at most
+    `LAKANA_RUN__MAX_HISTORY_OPEN_BYTES` of Arrow data (512 MiB by default) for each merge, counted
+    while the rows are read; past it the merge is refused and nothing is written. The append
+    concurrency limit bounds how many run at once, and a key of several columns takes at most
+    5,000 rows per batch. What remains: rewriting the data files that hold the matched rows reads
+    those files whole, one after another, and that is not counted.
 
 ## Browser sessions (M7 1b)
 

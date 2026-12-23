@@ -6,13 +6,17 @@ module keeps that one answer bounded in three layers.
 1. `precut` shortens every value in pyarrow, before any Python object exists:
    strings to `MAX_STRING_CHARS` plus one, lists to `MAX_LIST_ITEMS` plus one
    elements at every level, binary to its length, and temporal and decimal
-   values to their text form.
+   values to their text form. The values of a dictionary column are cut once
+   each and stay in the dictionary.
 2. A cell is written into a local buffer that counts the bytes of the escaped
    text. Past `CELL_BUDGET` the buffer is dropped and the cell becomes
    ``{"cut": true}``.
 3. The page counts the `columns` header, the `masked_columns` list and every
    row against `PAGE_BUDGET`, inside a row as well, so the first row can never
    push the answer past the budget either.
+
+The columns of a page are cut and written while their types' texts, field names included, take
+at most `TYPES_BUDGET` together; past it the cells are ``{"cut": true}``.
 
 The page is UTF-8, never ASCII-escaped: a character costs at most six bytes
 (a control character as ``\u0001``), which is why a string is cut to 10,922
@@ -29,6 +33,7 @@ import pyarrow.compute as pc
 
 CELL_BUDGET = 65_536
 PAGE_BUDGET = 4 * 1024 * 1024
+TYPES_BUDGET = 4 * 1024 * 1024
 MAX_STRING_CHARS = 10_922
 MAX_LIST_ITEMS = 100
 MAX_TYPE_CHARS = 256
@@ -168,7 +173,10 @@ def _cut_array(arr: pa.Array, original: pa.DataType | None = None) -> pa.Array:
     if isinstance(original, pa.UuidType):
         return arr
     if pa.types.is_dictionary(arr.type):
-        return _cut_array(arr.dictionary_decode(), original.value_type)
+        # Only the values this page names are cut, each once; the rows keep their indices.
+        named = arr.indices.dictionary_encode()
+        values = _cut_array(arr.dictionary.take(named.dictionary), original.value_type)
+        return pa.DictionaryArray.from_arrays(named.indices, values)
     if pa.types.is_string_view(arr.type):
         arr = arr.cast(pa.large_string())
     if pa.types.is_string(arr.type) or pa.types.is_large_string(arr.type):
@@ -362,7 +370,7 @@ def _leaf(scalar: pa.Scalar, original: pa.DataType) -> object:
 
 
 def _plain(original: pa.DataType) -> pa.DataType:
-    """Return the type a value has once `precut` decoded it.
+    """Return the type a value has once it is taken out of its dictionary.
 
     Parameters
     ----------
@@ -429,6 +437,30 @@ def _cut_string(text: str, room: int) -> str:
     return json.dumps({"cut": True, "text": head[:low]}, ensure_ascii=False, separators=(",", ":"))
 
 
+def _held(scalar: pa.Scalar, original: pa.DataType) -> tuple[pa.Scalar | None, pa.DataType]:
+    """Take a value out of the dictionaries and unions around it.
+
+    Parameters
+    ----------
+    scalar : pyarrow.Scalar
+        The pre-cut value.
+    original : pyarrow.DataType
+        Its type before `precut`, already `_plain`.
+
+    Returns
+    -------
+    tuple
+        The value itself (``None`` or a null scalar for SQL NULL) and its type before `precut`.
+    """
+    while scalar is not None and scalar.is_valid:
+        if isinstance(scalar, pa.UnionScalar):
+            original = _plain(original[original.type_codes.index(scalar.type_code)].type)
+        elif not isinstance(scalar, pa.DictionaryScalar):
+            break
+        scalar = scalar.value
+    return scalar, original
+
+
 def _emit(scalar: pa.Scalar, original: pa.DataType, buf: _CellBuffer, *, top: bool) -> None:
     """Write one value into a cell buffer, walking nested values scalar by scalar.
 
@@ -450,9 +482,8 @@ def _emit(scalar: pa.Scalar, original: pa.DataType, buf: _CellBuffer, *, top: bo
         When the cell outgrows its budget.
     """
     original = _plain(original)
-    if isinstance(scalar, pa.UnionScalar) and scalar.is_valid:
-        original = original[original.type_codes.index(scalar.type_code)].type
-        scalar = scalar.value
+    if isinstance(scalar, (pa.UnionScalar, pa.DictionaryScalar)):
+        scalar, original = _held(scalar, original)
     if scalar is None or not scalar.is_valid:
         buf.add("null")
     elif pa.types.is_struct(scalar.type):
@@ -560,7 +591,7 @@ def _write_row(
     Parameters
     ----------
     columns : list of pyarrow.ChunkedArray
-        The pre-cut columns.
+        The pre-cut columns; the cells of a column past the last of them are placeholders.
     originals : list of pyarrow.DataType
         The column types before `precut`.
     k : int
@@ -585,17 +616,17 @@ def _write_row(
     if used > page_budget:
         return None
     cells: list[str] = []
-    for j, (column, original) in enumerate(zip(columns, originals, strict=True)):
-        fits = work[0] < 2 * page_budget
+    for j, original in enumerate(originals):
+        fits = j < len(columns) and work[0] < 2 * page_budget
         if fits:
-            text, attempted = _cell(column[k], original, cell_budget)
+            text, attempted = _cell(columns[j][k], original, cell_budget)
             work[0] += attempted
             cost = _size(text) + (1 if cells else 0)
             fits = used + cost <= page_budget
         if not fits:
             if j == 0 and k:
                 return None
-            return _placeholders(cells, used, len(columns) - j, page_budget)
+            return _placeholders(cells, used, len(originals) - j, page_budget)
         cells.append(text)
         used += cost
     return cells, used, 0, False
@@ -653,8 +684,11 @@ def _write_rows(
         The rows as JSON text, the indexes of the cut rows, how many cells of
         the cut row were left out, and the next offset.
     """
-    table = precut(result.slice(offset, count))
     originals = [field.type for field in result.schema]
+    built, room = 0, TYPES_BUDGET
+    while built < len(originals) and (room := room - len(str(originals[built]))) >= 0:
+        built += 1
+    table = precut(result.slice(offset, count).select(range(built)))
     rows: list[str] = []
     work = [0]
     for k in range(count):

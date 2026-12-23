@@ -97,6 +97,10 @@ value that the spreadsheet would change without saying so, and never cuts one:
 - **A column no file can hold is refused.** For a column of a type that neither CSV nor a
   spreadsheet can write, the answer is a refusal that offers the result as Arrow
   (`--format arrow`) instead.
+- **A very large file is refused.** A CSV or a spreadsheet holds at most 8 times
+  `LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES`, 2 GiB unless the operator changed it, and one row about
+  64 MiB of text or 32 MiB of binary data. Past that the answer is a refusal that offers the result
+  as Arrow.
 - **A nested value is its JSON text.** A list, a struct, a map and a union become compact JSON in
   one cell. Binary data is `\x` and two hex digits per byte. NULL is an empty cell.
 

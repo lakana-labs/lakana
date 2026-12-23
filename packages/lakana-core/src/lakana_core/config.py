@@ -499,7 +499,8 @@ class RunConfig(BaseModel):
         versions are read; as soon as they pass it, the read stops and the run is refused, and
         nothing is written, so at most this plus one data file is held (a file holds one write's
         new versions: one request body over REST, `LAKANA_APPEND__MAX_BYTES`, or one SQL run's).
-        It also bounds the latest ends of the keys that return. Raise it if that memory allows
+        It also bounds the latest ends of the keys that return, and the rows of a table that one
+        merge matches (`write: merge`, `lakana table merge`). Raise it if that memory allows
         it, or narrow the dimension's columns (wide text such as descriptions in a table of its
         own, joined by the key).
     index_url
@@ -1205,9 +1206,11 @@ class QueryLimitsConfig(BaseModel):
         Most rows a query may return. Exceeding it fails the query; the
         result is never truncated.
     max_result_bytes
-        Most bytes a query result may take in memory. A result over the limit fails the query. It
-        protects the worker from running out of memory; the check happens between batches of rows,
-        so a result can pass the limit by a little before it is stopped.
+        Most bytes a query result may take in memory, counted at its decoded size: the label of an
+        `ENUM` column counts in every row. A result over the limit fails the query. It protects the
+        worker from running out of memory; the check happens between batches of rows, so a result
+        can pass the limit by a little before it is stopped. The server reads it too: a CSV or xlsx
+        file of a result holds at most 8 times as much. Set the same value for both.
     memory_limit
         Memory one query may use, written as DuckDB writes sizes, for example `1GB` or `512MiB`.
         Some operations go beyond it. Keep it well below the memory limit of the worker.
@@ -1216,7 +1219,8 @@ class QueryLimitsConfig(BaseModel):
         wrote. It also bounds a table write sent in parts: a part that would pass it is refused.
     max_batched_result_bytes
         Most bytes a result stored in parts may take in all, for a Python asset that reads its
-        input in batches. The parts are stored, not held in memory;
+        input in batches: the rows once decoded, and the files stored for them. The parts are
+        stored, not held in memory;
         `LAKANA_QUERY_LIMITS__MAX_WRITE_ROWS` bounds their rows. A result over the limit fails
         the read and removes the parts it stored.
     timeout_seconds
