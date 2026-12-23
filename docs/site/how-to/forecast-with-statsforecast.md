@@ -6,12 +6,13 @@ the next six months of every shop into a table. Use it when a table holds a numb
 or day and you want to know how it goes on.
 
 [statsforecast](https://nixtlaverse.nixtla.io/statsforecast/) is a Python library of statistical
-forecasting models. Lakana stores its models without pickle, so loading one runs no code from the
-file. The last section does the same with [sktime](https://www.sktime.net/), another forecasting
-library. The example on this page is in `docs/examples/forecast-with-statsforecast`, and is tested.
+forecasting models. Lakana stores its models without pickle: it loads only the types it trusts, and
+step 2 is about which those are. The last section does the same with
+[sktime](https://www.sktime.net/), another forecasting library. The example on this page is in
+`docs/examples/forecast-with-statsforecast`, and is tested.
 
 You need a project that deploys ([Projects and deploys](projects.md)). The example starts from an
-empty one, made with `lakana init`.
+empty one: `lakana init sales --no-sample`, then `git init` in the new directory.
 
 ## 1. Add the libraries
 
@@ -50,14 +51,14 @@ models:
 YAML
 ```
 
-If `lakana.yaml` already has a `models:` key, add the line under it instead. List a type only for
-models that your own project trains: the setting trusts everyone who can store a version of such a
-model.
+If `lakana.yaml` already has a `models:` key, add the line under it instead. For a type you list,
+Lakana relies on whoever stored the file, as it would for pickle. So list it only if you trust
+everyone who may write the model, here `gold.sales_forecaster`.
 
 Without the setting the training run fails, stores nothing, and its message names what to list:
 `the model holds types that skops loads only when trusted: statsforecast.models.AutoETS. If you
 trust them, add them to models.skops_trusted in lakana.yaml and deploy; ...`. For another model,
-such as `AutoARIMA`, copy the names from that message.
+such as `AutoARIMA`, check the names in that message, then add those you trust.
 
 ## 3. Bring the history into one table
 
@@ -229,7 +230,7 @@ lakana model version show gold.sales_forecaster --env dev
 ```
 
 `skops-arrow` is Lakana's format for forecasting models, and `runs_code` is `False` because loading
-it runs no code from the file. `features` and `training_sets` are empty: this model learns from the
+it runs no code from the file, as long as you can trust the types you listed. `features` and `training_sets` are empty: this model learns from the
 past values alone, not from feature columns. `drift` stays at `not scored yet` although the model has
 made a forecast: Lakana watches the drift of feature and prediction columns, and this example has
 neither.
@@ -334,7 +335,8 @@ lakana sql "SELECT * FROM gold.total_forecast ORDER BY month LIMIT 3" --env dev
 - **`the model holds types that skops loads only when trusted: ...`** The model holds a type that is
   not in `models.skops_trusted`. If the message names a type of a project you know and your own
   project trains the model, add it, commit and deploy. When another project loads the model, its
-  `lakana.yaml` needs the same names.
+  `lakana.yaml` needs the same names; add them there only if that project trusts everyone who can
+  store a version of the model.
 - **The message also says `Lakana trusts ... by itself only with ...`.** The project locked a
   version of statsforecast or pandas that was not reviewed. Go back to the ranges of step 1 and run
   `uv lock`.
