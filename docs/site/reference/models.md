@@ -136,6 +136,8 @@ models:
   skops_trusted: [statsforecast.models.AutoETS]
 ```
 
+[Forecast with statsforecast](../how-to/forecast-with-statsforecast.md) is a complete example.
+
 The review holds for the versions it read: statsforecast 2.1, pandas 2.3 and 3.1. With another
 version in your project even the types Lakana trusts have to be listed; the message names them and
 the versions.
