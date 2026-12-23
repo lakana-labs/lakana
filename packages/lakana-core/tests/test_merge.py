@@ -14,9 +14,9 @@ import pytest
 from core_test_helpers import ActionAllowList, _config
 from pyiceberg.catalog.noop import NoopCatalog
 from pyiceberg.schema import Schema
-from pyiceberg.table import StaticTable
+from pyiceberg.table import DataScan, StaticTable
 from pyiceberg.table.metadata import TableMetadata
-from pyiceberg.table.update import AddSnapshotUpdate
+from pyiceberg.table.update import AddSnapshotUpdate, update_table_metadata
 from pyiceberg.types import LongType, NestedField, StringType, TimestampType
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -33,7 +33,9 @@ from lakana_core.catalog import merge as merge_module
 from lakana_core.catalog import service as service_module
 from lakana_core.catalog.merge import (
     COMPOSITE_KEY_MAX_ROWS,
+    SDK_ADVICE,
     SQL_ADVICE,
+    MergeAdvice,
     MergeResult,
     check_merge_batch,
 )
@@ -441,6 +443,104 @@ def _nothing_written(cat: Cat, location: str, parquet: set[str]) -> None:
     """
     assert cat.metadata_location("bronze.customers") == location
     assert cat.files(".parquet") == parquet
+
+
+@pytest.mark.parametrize("key", [["id"], ["name", "id"]])
+def test_a_merge_stages_what_pyicebergs_upsert_stages(cat: Cat, key: list[str]) -> None:
+    """The steps are pyiceberg's own: a release that changes them shows here."""
+    cat.append("bronze.customers", [(1, "a", T0), (2, "b", None), (3, "c", T0)])
+    cat.append("bronze.customers", [(4, "d", T0), (5, None, T1), (6, "f", T1)])
+    batch = cat.arrow([(6, "f", T0), (2, "b", T1), (3, "c", T0), (4, "D", T0), (7, "g", None)])
+    loaded = cat.service.load_table(cat.admin, cat.ref("bronze.customers"))
+    storage = StorageResolver(cat.session).for_environment("dev")
+
+    theirs = merge_module._static(
+        loaded.metadata, loaded.metadata_location, storage.file_io
+    ).transaction()
+    counts = theirs.upsert(batch, join_cols=key)
+    ours = merge_module.stage_upsert(
+        loaded.metadata,
+        loaded.metadata_location,
+        storage.file_io,
+        batch,
+        key,
+        table_name="bronze.customers",
+        max_matching_bytes=1_000_000,
+        holder="server",
+    )
+
+    assert ours.counts == merge_module.MergeCounts(counts.rows_inserted, counts.rows_updated)
+    after = [
+        DataScan(update_table_metadata(loaded.metadata, tuple(updates)), storage.file_io).to_arrow()
+        for updates in (theirs._updates, ours.updates)
+    ]
+    expected, got = [
+        rows.sort_by([("id", "ascending"), ("name", "ascending")]).to_pylist() for rows in after
+    ]
+    assert got == expected
+    assert len(got) == (7 if key == ["id"] else 8)
+
+
+@pytest.mark.parametrize("key", [["id"], ["id", "name"]])
+@pytest.mark.parametrize(
+    ("advice", "memory"),
+    [
+        (SQL_ADVICE, "the worker's memory limit (LAKANA_WORKER__MEMORY_LIMIT) allows it."),
+        (SDK_ADVICE, "the memory the server has allows it."),
+    ],
+)
+def test_matching_rows_past_the_byte_cap_are_refused_and_nothing_is_written(
+    cat: Cat, key: list[str], advice: MergeAdvice, memory: str
+) -> None:
+    """The rows of all files count together: neither file is over the cap alone."""
+    rows: list[Row] = [(1, "a", T0), (2, "b", T0)]
+    for row in rows:
+        cat.append("bronze.customers", [row])
+    location, parquet = cat.metadata_location("bronze.customers"), cat.files(".parquet")
+    one_row = cat.arrow(rows[:1]).nbytes
+
+    def merge(cap: int) -> MergeResult:
+        """Merge both rows, changed, under a cap.
+
+        Parameters
+        ----------
+        cap
+            `LAKANA_RUN__MAX_HISTORY_OPEN_BYTES`.
+
+        Returns
+        -------
+        MergeResult
+            The outcome.
+        """
+        batch = cat.arrow([(1, "a", T1), (2, "b", T1)])
+        ref = cat.ref("bronze.customers")
+        return cat.service.merge(
+            cat.admin, ref, batch, key=key, advice=advice, max_matching_bytes=cap
+        )
+
+    with pytest.raises(ValidationError) as refused:
+        merge(one_row + 1)
+    message = str(refused.value)
+    assert message.startswith("Reading the rows of bronze.customers that this merge matches passed")
+    assert f"more than LAKANA_RUN__MAX_HISTORY_OPEN_BYTES ({one_row + 1} bytes" in message
+    assert "nothing was written" in message
+    assert message.endswith(memory)
+    _nothing_written(cat, location, parquet)
+
+    assert merge(4 * one_row).rows_updated == 2
+
+
+def test_only_the_rows_a_merge_matches_count_against_the_byte_cap(cat: Cat) -> None:
+    """A large table takes a small merge: the rows it does not match are not counted."""
+    cat.append("bronze.customers", [(n, "x" * 100, T0) for n in range(200)])
+    result = cat.service.merge(
+        cat.admin,
+        cat.ref("bronze.customers"),
+        cat.arrow([(7, "new", T1), (900, "more", T1)]),
+        key=["id"],
+        max_matching_bytes=1_000,
+    )
+    assert (result.rows_updated, result.rows_inserted) == (1, 1)
 
 
 def test_a_null_key_is_refused_with_a_count(cat: Cat) -> None:

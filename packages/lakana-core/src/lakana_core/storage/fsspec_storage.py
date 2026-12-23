@@ -482,6 +482,42 @@ class FsspecStorage:
         except (FileNotFoundError, IsADirectoryError) as exc:
             raise NotFoundError(f"No object at {path!r}.") from exc
 
+    def read_end(self, path: str, count: int) -> bytes:
+        """Read the last bytes of an object; see `Storage.read_end`.
+
+        Parameters
+        ----------
+        path
+            Root-relative path.
+        count
+            How many bytes, 1 or more.
+
+        Returns
+        -------
+        bytes
+            The object's last `count` bytes, or all of it when it holds fewer.
+
+        Raises
+        ------
+        NotFoundError
+            As for `read`.
+        ValidationError
+            As for `read`.
+        """
+        full = self._full(path)
+        if isinstance(self._fs, LocalFileSystem):
+            with os.fdopen(self._open_local(full, path), "rb") as handle:
+                handle.seek(max(0, os.fstat(handle.fileno()).st_size - count))
+                return handle.read(count)
+        try:
+            info = self._fs.info(full)
+            if info.get("type") == "directory":
+                raise NotFoundError(f"No object at {path!r}.")
+            size = int(info.get("size") or 0)
+            return self._fs.cat_file(full, start=max(0, size - count), end=size) if size else b""
+        except (FileNotFoundError, IsADirectoryError) as exc:
+            raise NotFoundError(f"No object at {path!r}.") from exc
+
     def _open_local(self, full: str, path: str) -> int:
         """Open a local object for reading, refusing what `open_write` refuses.
 

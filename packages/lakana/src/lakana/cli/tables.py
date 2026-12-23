@@ -1905,11 +1905,12 @@ def _read_upload(
     glass = break_glass_reason(break_glass, reason, environment)
     fmt = _files.infer_format(file, file_format)
     client = state.client()
+    limit = None if fmt == "csv" else client.tables.upload_limit()
     if conform:
         columns = _table_columns(client, environment, name)
-        data = _files.conform(_files.read_table(file, fmt, columns), columns)
+        data = _files.conform(_files.read_table(file, fmt, columns, limit=limit), columns)
     else:
-        data = _files.read_table(file, fmt)
+        data = _files.read_table(file, fmt, limit=limit)
     return _Upload(state=state, environment=environment, glass=glass, client=client, data=data)
 
 

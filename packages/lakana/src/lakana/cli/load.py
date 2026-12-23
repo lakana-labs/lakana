@@ -19,6 +19,7 @@ from typing import Annotated
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.csv as pacsv
+import pyarrow.dataset as pads
 import pyarrow.ipc as ipc
 import pyarrow.json as pajson
 import pyarrow.parquet as pq
@@ -472,8 +473,8 @@ def _arrow_compressed(path: Path) -> bool:
     return False
 
 
-def _arrow(path: Path, limit: int | None) -> pa.Table:
-    """Read an uncompressed Arrow IPC file or stream batch by batch.
+def _arrow(path: Path, limit: int | None, *, compressed: bool) -> pa.Table:
+    """Read an Arrow IPC file or stream batch by batch.
 
     Parameters
     ----------
@@ -481,6 +482,9 @@ def _arrow(path: Path, limit: int | None) -> pa.Table:
         The file.
     limit
         The upload limit the batches must stay within, or `None`.
+    compressed
+        Read a compressed file too. What one batch then takes is bounded by the cap on the
+        process that reads it (`_capped`), as for a Parquet file.
 
     Returns
     -------
@@ -490,9 +494,9 @@ def _arrow(path: Path, limit: int | None) -> pa.Table:
     Raises
     ------
     CliError
-        For a compressed file (exit 8).
+        For a compressed file (exit 8), unless `compressed`.
     """
-    if _arrow_compressed(path):
+    if not compressed and _arrow_compressed(path):
         raise CliError(
             f"{_output.inline(path.name)} is compressed, which Lakana does not read: write it "
             "uncompressed (or as Parquet) and load it again",
@@ -564,6 +568,31 @@ def _parquet(path: Path, limit: int | None) -> pa.Table:
         return budget.table(parquet.schema_arrow)
 
 
+def _parquet_directory(path: Path, limit: int | None) -> pa.Table:
+    """Read a directory of Parquet files as one table, a few rows at a time.
+
+    Parameters
+    ----------
+    path
+        The directory. A directory below it named ``column=value`` adds that column.
+    limit
+        The upload limit the rows of all files must stay within, or `None`.
+
+    Returns
+    -------
+    pa.Table
+        The rows, file by file in the order of their names.
+    """
+    partitions = pads.HivePartitioning.discover(infer_dictionary=True)
+    files = pads.dataset(path, format="parquet", partitioning=partitions)
+    budget = _Budget(path, limit)
+    for batch in files.to_batches(
+        batch_size=_BATCH_ROWS, batch_readahead=1, fragment_readahead=1, use_threads=False
+    ):
+        budget.add(batch)
+    return budget.table(files.schema)
+
+
 def _group_size(group: pq.RowGroupMetaData) -> int:
     """Give the bytes a row group's metadata says its rows take once read.
 
@@ -601,7 +630,13 @@ def _width(field: pa.Field) -> int:
 
 
 def read_file(
-    path: Path, fmt: str, *, sheet: str | None, header_row: int, limit: int | None = None
+    path: Path,
+    fmt: str,
+    *,
+    sheet: str | None,
+    header_row: int,
+    limit: int | None = None,
+    as_read: bool = False,
 ) -> pa.Table:
     """Read a local file into an Arrow table the platform can store.
 
@@ -619,6 +654,10 @@ def read_file(
         The server's upload limit: a Parquet or Arrow file is read in pieces and refused as soon
         as its decoded rows pass it (a Parquet file is first estimated from its metadata); a
         text file, whose size was checked before, is measured once read, by the caller.
+    as_read
+        Return the columns as the file has them, dictionaries decoded, without the checks and
+        conversions of a table made from the file (a compressed Arrow file is read too): the
+        caller fits them to an existing table's columns.
 
     Returns
     -------
@@ -647,9 +686,10 @@ def read_file(
         if fmt == "csv":
             table = _csv(path, header_row)
         elif fmt == "parquet":
-            table = _parquet(path, limit)
+            directory = as_read and path.is_dir()
+            table = _parquet_directory(path, limit) if directory else _parquet(path, limit)
         elif fmt == "arrow":
-            table = _arrow(path, limit)
+            table = _arrow(path, limit, compressed=as_read)
         elif fmt == "ndjson":
             table = _ndjson(path, path.read_bytes())
         else:
@@ -662,6 +702,8 @@ def read_file(
             8,
             kind="FileError",
         ) from None
+    if as_read:
+        return table
     if not table.num_columns:
         raise CliError(
             f"{_output.inline(path.name)} has no columns; a load needs at least one column and "

@@ -2831,8 +2831,11 @@ def create_external_table(
     `CREATE_TABLE`. Answers 404 when the environment or namespace does not exist, 409 when
     the name is taken or a deployed project declares it (only git may take it), and 422
     when `location_pattern` is not shaped `raw/<directory>/<file-glob>`, claims files
-    another external table in the environment claims, leaves the storage root, or the
-    `format` is not supported.
+    another external table in the environment claims, leaves the storage root, the
+    `format` is not supported, or the first matching file is a JSON file without a line end in its
+    first 256 MiB or a Parquet file with a footer too large to read. The columns come from that
+    file: from the first 4 MiB of a CSV file, the first 256 MiB of a JSON file, or the footer of
+    a Parquet file.
 
     Parameters
     ----------
@@ -3459,7 +3462,8 @@ async def merge_table_data(
     over the server's limit, 408 when the body arrives too slowly, 503 when the server is busy
     with other uploads (try again after `Retry-After`) and 422 for a key column the table or
     the rows do not have, a null key, a key that repeats in the rows or matches two rows of the
-    table (counts only, never values), a key of several columns with more than 5,000 rows, or
+    table (counts only, never values), a key of several columns with more than 5,000 rows, matching
+    rows of the table that take more memory than `LAKANA_RUN__MAX_HISTORY_OPEN_BYTES` allows, or
     rows that do not fit the table.
 
     Parameters
@@ -3536,6 +3540,7 @@ async def merge_table_data(
                 source_versions=versions,
                 expected_snapshot_id=expected,
                 files_read=files_read,
+                max_matching_bytes=request.app.state.settings.run.max_history_open_bytes,
             ),
         ),
     )

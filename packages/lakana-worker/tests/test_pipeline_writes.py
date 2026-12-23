@@ -1917,6 +1917,28 @@ def test_a_merge_of_more_rows_than_max_write_rows_writes_nothing(
     assert after.metadata_location == before.metadata_location
 
 
+def test_a_merge_whose_matching_rows_pass_the_byte_cap_writes_nothing(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`LAKANA_RUN__MAX_HISTORY_OPEN_BYTES`, installed at start, bounds a SQL asset's merge."""
+    monkeypatch.setattr(pipeline_module, "_MAX_HISTORY_OPEN_BYTES", 1)
+    _seed(catalog, principal, "gold.customers", _customers([1], ["a"], [1]), WriteMode.CREATE)
+    _seed(catalog, principal, "bronze.customers", _customers([1], ["b"], [2]), WriteMode.CREATE)
+
+    run = _merge_run(
+        session, principal, "SELECT id, name, updated_at FROM bronze.customers", "gold.customers"
+    )
+
+    assert run.status == QueryRunStatus.FAILED
+    assert run.error_message is not None
+    assert "LAKANA_RUN__MAX_HISTORY_OPEN_BYTES (1 bytes, 0.0 MiB) allows" in run.error_message
+    assert "LAKANA_WORKER__MEMORY_LIMIT" in run.error_message
+    assert _by_id(catalog, principal, "gold.customers") == [(1, "a")]
+
+
 def test_a_merge_that_reads_its_own_target_commits_against_the_snapshot_it_read(
     session: Session,
     principal: PrincipalRef,

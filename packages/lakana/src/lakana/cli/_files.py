@@ -17,6 +17,7 @@ import pyarrow.parquet as pq
 
 from lakana._arrow import json_to_arrow_type
 from lakana._models import Column
+from lakana.cli import _capped
 from lakana.cli._output import inline
 from lakana.cli._state import CliError
 from lakana.errors import ValidationError
@@ -214,8 +215,17 @@ def strict_utf8(path: Path, data: bytes) -> None:
             ) from None
 
 
-def read_table(path: Path, fmt: str, csv_columns: Sequence[Column] | None = None) -> pa.Table:
+def read_table(
+    path: Path,
+    fmt: str,
+    csv_columns: Sequence[Column] | None = None,
+    *,
+    limit: int | None = None,
+) -> pa.Table:
     """Read a Parquet, CSV or Arrow IPC file.
+
+    A Parquet or Arrow file is read as `lakana load` reads it (`lakana.cli._capped`), in a child
+    process with capped memory where the system enforces it, and keeps its columns' types.
 
     Parameters
     ----------
@@ -228,6 +238,9 @@ def read_table(path: Path, fmt: str, csv_columns: Sequence[Column] | None = None
         into their types rather than inferred, so nothing inference would
         change (leading zeros, wide decimals, timestamp-like text) is lost.
         Ignored for Parquet and Arrow, which carry their own types.
+    limit
+        The server's upload limit; a Parquet or Arrow file whose rows pass it is refused while
+        it is read. `None` when the server does not say.
 
     Returns
     -------
@@ -237,32 +250,27 @@ def read_table(path: Path, fmt: str, csv_columns: Sequence[Column] | None = None
     Raises
     ------
     CliError
-        If the file is missing or can't be read in that format, or a CSV
-        value doesn't parse as its column's type (exit 8, naming the column
-        where it can be identified).
+        If the file is missing or can't be read in that format, a Parquet
+        or Arrow file is over `limit` (exit 2), or a CSV value doesn't parse as
+        its column's type (exit 8, naming the column where it can be identified).
     """
+    if fmt != "csv":
+        if not path.exists():
+            raise CliError(f"No such file: {path}", 8, kind="FileError")
+        return _capped.read(path, fmt, sheet=None, header_row=1, limit=limit, as_read=True)
     try:
-        if fmt == "parquet":
-            return pq.read_table(path)
-        if fmt == "csv":
-            convert_options = pacsv.ConvertOptions(
-                column_types=_csv_column_types(csv_columns or []),
-                strings_can_be_null=True,
-                null_values=[""],
-            )
-            data = path.read_bytes()
-            strict_utf8(path, data)
-            try:
-                return pacsv.read_csv(pa.BufferReader(data), convert_options=convert_options)
-            except pa.ArrowInvalid as exc:
-                error = _csv_error(path, exc, csv_columns or [])
-                raise error from exc
-        with pa.memory_map(str(path)) as source:
-            try:
-                return ipc.open_file(source).read_all()
-            except pa.ArrowInvalid:
-                source.seek(0)
-                return ipc.open_stream(source).read_all()
+        convert_options = pacsv.ConvertOptions(
+            column_types=_csv_column_types(csv_columns or []),
+            strings_can_be_null=True,
+            null_values=[""],
+        )
+        data = path.read_bytes()
+        strict_utf8(path, data)
+        try:
+            return pacsv.read_csv(pa.BufferReader(data), convert_options=convert_options)
+        except pa.ArrowInvalid as exc:
+            error = _csv_error(path, exc, csv_columns or [])
+            raise error from exc
     except FileNotFoundError as exc:
         raise CliError(f"No such file: {path}", 8, kind="FileError") from exc
     except (pa.ArrowException, OSError) as exc:

@@ -7,6 +7,7 @@ from collections.abc import Generator, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
+from unittest import mock
 
 import pyarrow as pa
 import pytest
@@ -14,9 +15,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from lakana_core.catalog.query_service import BATCH_ROWS_TASK_ONLY
+from lakana_core.config import QueryLimitsConfig
 from lakana_core.errors import LakanaError
 from lakana_core.models import QueryOrigin, QueryRun, QueryRunStatus, WriteMode
+from lakana_core.storage.fsspec_storage import FsspecStorage
 from lakana_core.storage.resolver import StorageResolver
+from lakana_server import result_files
 from lakana_server.api.platform import queries as queries_module
 from lakana_server.api.platform.schemas import (
     MaskedColumnOut,
@@ -24,7 +28,9 @@ from lakana_server.api.platform.schemas import (
     ResultColumnOut,
     ResultPageOut,
 )
+from lakana_server.app import create_app
 from lakana_server.result_json import json_page
+from lakana_server.settings import Settings
 from tests.conftest import AUTH_HEADER
 from tests.server_test_helpers import create_environment, person, query_run_columns
 
@@ -1879,7 +1885,7 @@ def test_a_csv_larger_than_one_piece_downloads_whole_through_the_route(
     table = pa.table(
         {"i": pa.array(range(rows), pa.int64()), "s": [f"value {n:08d}" for n in range(rows)]}
     )
-    expected = b"".join(csv_pieces(table))
+    expected = b"".join(csv_pieces(table, query_id="q", environment="dev", max_result_bytes=2**28))
     assert len(expected) > 2 * FILE_PIECE_BYTES
     qid = _sized(client, table)
     response = client.get(result_url(qid, "format=csv"), headers=AUTH_HEADER)
@@ -2413,7 +2419,7 @@ def test_a_column_no_file_holds_is_422_before_any_export_or_byte(
         b'"big"\r\n"\\x05"\r\n'
     )
     exported = len(_exports(client))
-    monkeypatch.setattr(result_files, "_cell_column", lambda column: column)
+    monkeypatch.setattr(result_files, "_cell_column", lambda column, _: column)
     for result_format in ("csv", "xlsx"):
         refused = client.get(result_url(qid, f"format={result_format}"), headers=AUTH_HEADER)
         assert refused.status_code == 422, (result_format, refused.text)
@@ -2421,6 +2427,44 @@ def test_a_column_no_file_holds_is_422_before_any_export_or_byte(
         assert f"--format arrow --out query-{qid}.arrow" in refused.json()["detail"]
     assert len(_exports(client)) == exported
     assert client.app.state.result_file_limiter.try_acquire(admin) is None
+
+
+def test_a_stored_result_past_the_files_limit_is_422_without_an_export(settings: Settings) -> None:
+    """The limit holds when a result is read, whenever it was stored; Arrow and JSON still serve."""
+    limited = settings.model_copy(update={"query_limits": QueryLimitsConfig(max_result_bytes=500)})
+    table = pa.table({"label": pa.array(["a label"] * 1_000).dictionary_encode()})
+    with TestClient(create_app(limited)) as client:
+        _environment(client)
+        qid = stored_result(client, "dev", table)
+        for result_format in ("csv", "xlsx"):
+            refused = client.get(result_url(qid, f"format={result_format}"), headers=AUTH_HEADER)
+            assert refused.status_code == 422, refused.text
+            assert refused.json()["type"] == "ResultFileRefused"
+            assert "LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES (500)" in refused.json()["detail"]
+        assert _exports(client) == []
+        page = client.get(result_url(qid, "format=json&limit=1"), headers=AUTH_HEADER)
+        assert page.json()["rows"] == [["a label"]]
+        assert client.get(result_url(qid), headers=AUTH_HEADER).status_code == 200
+
+
+@pytest.mark.parametrize("recorded", [True, False], ids=["size recorded", "older run"])
+def test_a_stored_result_with_too_large_a_schema_is_422_before_it_is_read(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, recorded: bool
+) -> None:
+    """Only the end of the file is read, whenever it was stored; Arrow still serves it."""
+    _environment(client)
+    table = pa.table({"s": [{"f" * 5_000: 1}]})
+    size = _arrow_size(table) if recorded else None
+    qid = stored_result(client, "dev", table, result_bytes=size)
+    monkeypatch.setattr(queries_module, "MAX_SCHEMA_BYTES", 5_000)
+    monkeypatch.setattr(result_files, "MAX_FOOTER_BYTES", 5_000)
+    with mock.patch.object(FsspecStorage, "read", side_effect=AssertionError("was read")):
+        for result_format in ("json", "csv", "xlsx"):
+            refused = client.get(result_url(qid, f"format={result_format}"), headers=AUTH_HEADER)
+            assert refused.status_code == 422, refused.text
+            assert refused.json()["type"] == "ResultFileRefused"
+            assert "names and types of this result's columns" in refused.json()["detail"]
+    assert client.get(result_url(qid), headers=AUTH_HEADER).status_code == 200
 
 
 # --- A task's result in parts (#22) --------------------------------------------------------------

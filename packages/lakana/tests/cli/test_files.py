@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pyarrow as pa
+import pyarrow.feather as feather
 import pyarrow.ipc as ipc
 import pyarrow.parquet as pq
 import pytest
@@ -81,6 +82,54 @@ def test_read_table_reports_a_corrupt_file_with_exit_8(tmp_path: Path) -> None:
         _files.read_table(path, "parquet")
 
     assert caught.value.exit_code == 8
+
+
+@pytest.mark.parametrize("fmt", ["parquet", "arrow"])
+def test_read_table_keeps_the_types_of_a_file_within_the_limit(tmp_path: Path, fmt: str) -> None:
+    """A column `lakana load` converts or refuses reaches `conform` as the file has it."""
+    table = pa.table(
+        {
+            "empty": pa.nulls(2),
+            "unsigned": pa.array([1, 2], pa.uint64()),
+            "nanos": pa.array([1, 1_500], pa.timestamp("ns")),
+            "label": pa.array(["a", None]),
+        }
+    )
+    path = tmp_path / f"t.{fmt}"
+    encoded = table.set_column(3, "label", table["label"].dictionary_encode())
+    if fmt == "parquet":
+        pq.write_table(encoded, path)
+    else:
+        feather.write_feather(encoded, path, compression="lz4")
+
+    assert _files.read_table(path, fmt, limit=1_000_000).equals(table)
+
+
+@pytest.mark.parametrize("fmt", ["parquet", "arrow"])
+def test_read_table_refuses_a_file_whose_rows_pass_the_limit(tmp_path: Path, fmt: str) -> None:
+    """Rows are counted at their decoded size, whatever the file's own size."""
+    table = pa.table({"label": pa.array(["the same label"] * 1_000).dictionary_encode()})
+    path = tmp_path / f"t.{fmt}"
+    _files.write_table(table, path, fmt)
+
+    with pytest.raises(CliError, match="larger than one upload may be") as refused:
+        _files.read_table(path, fmt, limit=10_000)
+    assert refused.value.exit_code == 2
+
+
+def test_read_table_reads_a_directory_of_parquet_files_within_the_limit(tmp_path: Path) -> None:
+    """The files are one table, in the order of their names, with a column per directory name."""
+    directory = tmp_path / "t.parquet"
+    for year in (2025, 2026):
+        part = directory / f"year={year}"
+        part.mkdir(parents=True)
+        pq.write_table(pa.table({"id": pa.array([year, None], pa.int64())}), part / "a.parquet")
+
+    table = _files.read_table(directory, "parquet", limit=1_000_000)
+
+    assert table.to_pydict() == {"id": [2025, None, 2026, None], "year": [2025, 2025, 2026, 2026]}
+    with pytest.raises(CliError, match="larger than one upload may be"):
+        _files.read_table(directory, "parquet", limit=20)
 
 
 def test_read_table_falls_back_to_the_stream_format_for_arrow(tmp_path: Path) -> None:

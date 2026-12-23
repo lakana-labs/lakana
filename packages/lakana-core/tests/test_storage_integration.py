@@ -62,6 +62,7 @@ def test_a_small_stream_is_invisible_until_commit_and_discarded_by_abort(
     writer.commit()
     assert storage.read("small/a") == b"hello"
     assert list(storage.read_chunks("small/a", chunk_bytes=2)) == [b"he", b"ll", b"o"]
+    assert (storage.read_end("small/a", 2), storage.read_end("small/a", 9)) == (b"lo", b"hello")
 
     dropped = storage.open_write("small/b")
     dropped.write(b"x")
@@ -73,8 +74,12 @@ def test_a_small_stream_is_invisible_until_commit_and_discarded_by_abort(
     empty.commit()
     assert storage.read("small/empty") == b""
     assert list(storage.read_chunks("small/empty")) == []
+    assert storage.read_end("small/empty", 2) == b""
     with pytest.raises(NotFoundError):
         storage.read_chunks("small/none")
+    for missing in ("small/none", "small"):
+        with pytest.raises(NotFoundError):
+            storage.read_end(missing, 2)
     assert _open_uploads(storage) == []
 
 
