@@ -35,6 +35,7 @@ from lakana_core.query_rewrite import (
     extract_table_refs,
     rewrite_query,
 )
+from lakana_core.sql_dialect import SqlTooComplexError
 from lakana_core.sql_syntax import SQL_SYNTAX_ERRORS
 
 FAIL_CLOSED_PASSES: tuple[type[BaseException], ...] = (LakanaError, MemoryError, *SQL_SYNTAX_ERRORS)
@@ -183,7 +184,8 @@ def query_guard(data: bytes) -> None:
     Exception
         Any exception outside `GUARD_REFUSALS`, unchanged: that is the finding.
     RecursionError
-        Unless parsing the text alone raises it too (`parse_alone_recurses`).
+        Unless it is a `SqlTooComplexError` or parsing the text alone raises it too
+        (`parse_alone_recurses`).
     """
     sql = decode(data)
     if sql is None:
@@ -194,7 +196,7 @@ def query_guard(data: bytes) -> None:
         _extract_lineage(sql)
         sources = {ref: _SOURCES[index % len(_SOURCES)] for index, ref in enumerate(refs)}
         _rewrite_query(sql, sources)
-    except GUARD_REFUSALS:
+    except (*GUARD_REFUSALS, SqlTooComplexError):  # the step limit is a refusal wherever it hits
         return
     except RecursionError:
         if not parse_alone_recurses(sql):

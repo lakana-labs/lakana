@@ -24,7 +24,6 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-import sqlglot.errors
 from pyiceberg.schema import Schema
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -33,6 +32,7 @@ from lakana_core.identifiers import shown
 from lakana_core.models import ColumnMask, RowFilter
 from lakana_core.policy.expressions import columns_of
 from lakana_core.policy.field_binding import FIELD_IDS, UnreadablePolicyError, bound_field_ids
+from lakana_core.sql_syntax import SQL_SYNTAX_ERRORS
 
 ROW_FILTER = "row_filter"
 """The kind of a row filter."""
@@ -215,7 +215,7 @@ def _read_columns(expression: str) -> set[str]:
     """
     try:
         return columns_of(expression)
-    except sqlglot.errors.SqlglotError:
+    except SQL_SYNTAX_ERRORS:
         return set()
 
 
