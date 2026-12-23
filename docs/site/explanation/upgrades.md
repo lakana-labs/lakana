@@ -216,6 +216,24 @@ warning in its log at start, with what to do:
   in git and run it, or `lakana artifact upload`), then drop the old one with
   `lakana artifact drop models.churn__v2 --env prod`.
 
+### SQL that takes too many steps to process is refused
+
+Reading a SQL statement now has a limit on its work. Ordinary SQL is not affected, wide queries
+included. A statement past the limit is refused at once, with `The query takes too many steps to
+process` or a similar message. That happens to:
+
+- a statement with thousands of `WITH` clauses or `LATERAL` items (from about 2,800) or of
+  `UNION ALL` branches (from about 3,300);
+- a `PIVOT` whose lists combine into more than about 30,000 columns;
+- a query whose views together hold more than about 200,000 characters of SQL;
+- function calls, subqueries or column aliases that build on each other very many times.
+
+An asset whose column lineage is too long to trace, for example a sum of about 5,000 columns or a
+statement with about 2,000 `LATERAL` items, stays deployed, but its project's next deploy is refused
+until you split it. A query like that still runs, and its lineage is not recorded.
+
+Upgrade the server and every worker together, so that both apply the same limit.
+
 ### Building a project's environment is stricter about broken packages
 
 The images now carry uv 0.14, which refuses packages that uv 0.13 still installed. With the

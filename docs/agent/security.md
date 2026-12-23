@@ -90,7 +90,8 @@ parse sites under `packages/*/src` are:
   (`policy/expressions.py`): text the deployer or administrator wrote themselves.
 
 A `RecursionError` from the parser is the query's nesting depth: cause `invalid_query`, "nested too
-deeply", permanent for a SQL task. Every string from sqlglot is cut to 2,000 characters before it
+deeply", permanent for a SQL task. `SqlTooComplexError` (see "The work of one parse is bounded")
+is a `RecursionError` and is handled the same, with a message of its own (`nesting_reason`). Every string from sqlglot is cut to 2,000 characters before it
 is processed and the module uses no regular expression, because a running pattern is not
 interrupted by the query timeout; the message is at most 300 printable characters.
 
@@ -5561,7 +5562,13 @@ calls `sqlglot.parse_one` directly gets the other reading; use the module. sqlgl
 `lineage` is handed the parsed tree, never the text (`lineage.extract_lineage`).
 
 `scripts/tests/test_one_sql_parser.py` scans every file under `packages/*/src` except
-`sql_dialect.py`. It resolves each name a file binds to sqlglot (any alias, any import form) and
+`sql_dialect.py`. For writing it finds any call of a method named `sql`, any use of sqlglot's
+generators or of `exp.Expr.sql`, and, on a tree the same file took directly from
+`sql_dialect.parse_one`, an uncalled `.sql`, `str()`, `repr()`, `format()` and an
+f-string. It does not find the last group on a tree that came another way (a parameter, an
+attribute, a loop over a tree's nodes, the list `parse` returns), nor `"%s" % tree`, `"".format(tree)`
+or `print`, nor a tree handed to a function of sqlglot that writes it. A reviewer checks those. For
+reading it resolves each name a file binds to sqlglot (any alias, any import form) and
 finds: an import of `parse`, `parse_one`, `parse_into`, `transpile` or `maybe_parse` from sqlglot; a
 call of one of them on anything rooted in sqlglot, through attributes and calls
 (`sqlglot.Dialect.get_or_raise("duckdb").parse_one(...)`); any use of sqlglot's `Dialect`,
@@ -5578,6 +5585,58 @@ those builders nodes or no SQL of a user: the generated read alias is built as
 `exp.Table(this=exp.to_identifier(alias))`, a column's declared type is read by
 `sql_dialect.parse_type`, and `checks.count_query` and the empty
 relation pass only expressions and identifiers. A reviewer checks a new builder call by hand.
+
+**The work of one parse is bounded, and so is the work of writing a tree.** `sql_dialect` counts
+steps:
+
+- *Reading:* every token move of a parser (`Parser._advance`) is a step. So is every node made past
+  three per move (`exp.Expr.__init__`), every node a function's builder adds (`validate_expression`)
+  and every 100 characters of text read again. The limit is 20,000 steps plus 50 per token
+  (`read_limit`).
+- *Writing:* `sql_dialect.render` is the only way the packages write a tree. Every node written is a
+  step, and so are every 100 characters. The limit is 20,000 steps plus 800 per node, and from a
+  million steps on 20 per node (`write_limit`): sqlglot writes some functions as a long text, so a
+  wide query needs more. While it writes, sqlglot can parse text with its own parsers. Those moves
+  count too, which is why the count is hooked into sqlglot's base parser and not into Lakana's
+  subclass; outside work that `sql_dialect` bounds, the hooks do nothing.
+- *Lineage:* qualifying columns replaces names by what they stand for, so the statement grows. Every
+  node made meanwhile is a step (`sql_dialect.bounded_growth`). The limit is 20,000 steps plus 100
+  per node of the statement as written, and from 500,000 steps on 10 per node (`growth_limit`).
+  `lineage._require_bounded_names` first adds up the size with each alias, position and joined
+  column replaced and holds it to the same limit; a name that a source supplies is that source's
+  column and does not count. `lineage._require_bounded_patterns` bounds `* ILIKE`. Writing the
+  qualified statement has the limit of the statement as written. The statement is qualified once for
+  all its columns.
+- *Looking through a statement for lineage:* sqlglot walks a tree again for each name, without making
+  a node. `lineage._resolved` adds this up before anything is qualified (`_MOST_WORK`), and
+  `lineage._Tracing` counts while all output columns are traced in one call (`_MOST_TRACING`). An alias
+  that is searched too often refuses the statement like the limits above. Otherwise the statement is
+  fine and `LineageTooLargeError` is raised: a query runs and stores no lineage (`null`, not an empty
+  one; `pipeline._lineage_of`). An asset is refused at the deploy, because a manifest cannot say that
+  its lineage is unknown, and a missing source would silently drop a breakage warning. No access
+  decision, row filter or mask reads column lineage.
+- *What queries pass on to each other:* sqlglot copies the `WITH` names into every scope and the
+  sources before it into every `LATERAL`, `unnest` or `VALUES` item, looks for a free name for each
+  source whose name is taken, and lists the columns of all branches again per `UNION` in a chain.
+  `sql_dialect.require_bounded_scopes` adds this up in one pass and refuses the statement past
+  `_MOST_SHARED`. `query_rewrite._parse_checked` (so `extract_table_refs`, `rewrite_query` and
+  `expand_views`) and `extract_lineage` call it before they build a scope. It refuses, always: a list
+  of table references or a rewritten statement is complete or not given at all.
+- *Listing a scope's columns:* sqlglot looks upwards from each column (`Scope.columns`). While one
+  list is made nothing changes the tree, so a hook on `exp.Column.find_ancestor` goes each way up
+  only once. The result is the same, node by node.
+- *Views:* those one query expands may hold 200,000 characters of SQL together, next to the longest
+  one (`query_rewrite.MAX_EXPANDED_VIEW_CHARS`), because the expanded statement has no other limit on
+  its length.
+
+Nothing is timed, so the same SQL always gets the same answer. Past a limit `SqlTooComplexError` is
+raised. It is a `RecursionError`, not a `ParseError`, so sqlglot does not take it for a failed try.
+Stored text past a limit is handled as text that cannot be read: a policy stops the read, a view's or
+a check's SQL is shown to nobody. A row filter, a mask or a check is also written once when it is
+created, so one that could not be written at a read is refused there. Only DuckDB SQL is bounded; the
+packages read no other dialect. The count relies on `Parser._advance` and `exp.Expr.__init__`, and the columns on
+`exp.Column.find_ancestor` and `Scope.columns`: a sqlglot release that no longer goes through one of
+them breaks it, and `test_sql_step_limit.py` fails then.
 
 **The ambiguity gate qualifies tables, not columns.** `_require_unambiguous_references` runs
 `qualify(..., qualify_columns=False)`: from 30.25 the column step refuses every unqualified
@@ -7683,7 +7742,8 @@ Core: `lakana_core.identity.token_policy`, applied in `PatService.issue`; settin
   expander can't carry over faithfully is refused rather than silently altered (only joins,
   pivots and samples carry over; a `LATERAL VIEW` is refused). A view's stored SQL may hold no
   placeholder either, as for submitted SQL. A query expands at
-  most 100 view references. `table get` shows a view's SQL and references only to a caller who can
+  most 100 view references, and a bounded amount of view SQL ("The work of one parse is bounded").
+  `table get` shows a view's SQL and references only to a caller who can
   `READ_TABLE` every referenced table; otherwise it returns `hidden_references`, a count. The SQL
   also needs the content gate (#587, "Preview and Defined in"). A stale
   view's message names a renamed table only if the reader may read it; otherwise it is word for
@@ -9157,7 +9217,7 @@ What each checks is in `fuzz/targets.py`: the parser accepts the text or refuses
 expected exception, and nothing else. `_fail_closed` turns any exception but its own list into a
 refusal, which would hide a bug, so the harness calls the functions under it. Its refusals are
 narrower than that list (`GUARD_REFUSALS`): `LakanaError`, `ParseError` and `TokenError`; a
-`RecursionError` only when parsing the text alone raises it too (the parser's nesting limit, not a
+`SqlTooComplexError` (the step limit); any other `RecursionError` only when parsing the text alone raises it too (the parser's nesting limit, not a
 walker's; that parse runs `PARSE_HEADROOM` frames short of the limit, since the target's own parses
 sit a few frames deeper and a text at the edge once read as a crash, #733), and a `MemoryError` never. For the two file parsers it is `ValidationError`. A test
 (`scripts/tests/test_fuzz.py`) reads `_fail_closed`'s list from its source and compares it with

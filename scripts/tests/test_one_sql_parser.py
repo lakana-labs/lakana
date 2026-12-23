@@ -18,12 +18,17 @@ ALLOWED = PACKAGES / "lakana-core" / "src" / "lakana_core" / "sql_dialect.py"
 PARSERS = frozenset({"parse", "parse_one", "parse_into", "transpile", "maybe_parse"})
 """sqlglot's functions and methods that read SQL text; a call of one rooted in sqlglot is found."""
 
-DIALECT_PARTS = frozenset({"Dialect", "Dialects", "dialects", "Parser", "parser", "parsers"})
-"""Names in sqlglot that reach a dialect's own parser; any use of one outside `sql_dialect.py`
-is a finding, so a dialect object kept in a variable cannot parse past the scan."""
+DIALECT_PARTS = frozenset(
+    {
+        *("Dialect", "Dialects", "dialects", "Parser", "parser", "parsers"),
+        *("Generator", "generator", "generators"),
+    }
+)
+"""Names in sqlglot that reach a dialect's own parser or generator; any use of one outside
+`sql_dialect.py` is a finding, so a dialect object kept in a variable cannot parse past the scan."""
 
 LINEAGE_ALLOWED = {
-    "lakana-core/src/lakana_core/lineage.py:extract_lineage": (
+    "lakana-core/src/lakana_core/lineage.py:_trace": (
         "hands sqlglot's lineage the tree sql_dialect.parse_one returned; lineage copies a tree "
         "and parses only text (#415)"
     ),
@@ -118,6 +123,54 @@ def _is_text(node: ast.expr) -> bool:
     )
 
 
+def _is_tree(node: ast.expr, trees: set[str]) -> bool:
+    """Say whether an expression is plainly a tree that `sql_dialect` returned.
+
+    Parameters
+    ----------
+    node
+        The expression.
+    trees
+        The names already known to hold one.
+
+    Returns
+    -------
+    bool
+        Whether it is such a name or a call of `sql_dialect.parse_one`.
+    """
+    if isinstance(node, ast.Name):
+        return node.id in trees
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "parse_one"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "sql_dialect"
+    )
+
+
+def _renders(call: ast.Call) -> bool:
+    """Say whether a call writes a sqlglot tree as SQL with its `sql` method.
+
+    A single quoted name (`exp.to_identifier(...).sql(...)`) is left out: it holds no other node.
+
+    Parameters
+    ----------
+    call
+        The call.
+
+    Returns
+    -------
+    bool
+        Whether it does.
+    """
+    method = call.func
+    if not isinstance(method, ast.Attribute) or method.attr != "sql":
+        return False
+    of = method.value.func if isinstance(method.value, ast.Call) else None
+    return not (isinstance(of, ast.Attribute) and of.attr == "to_identifier")
+
+
 class _Scan(ast.NodeVisitor):
     """Collect the findings of one file, knowing the function each call sits in."""
 
@@ -126,6 +179,18 @@ class _Scan(ast.NodeVisitor):
         self.lineage_allowed = lineage_allowed
         self.functions: list[str] = []
         self.found: list[str] = []
+        self.trees: set[str] = set()
+        """The names bound to a tree `sql_dialect` returned, anywhere in the file."""
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        if _is_tree(node.value, self.trees):
+            self.trees |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+        self.generic_visit(node)
+
+    def visit_FormattedValue(self, node: ast.FormattedValue) -> None:
+        if _is_tree(node.value, self.trees):
+            self.found.append(f"line {node.lineno}: writes a tree into an f-string")
+        self.generic_visit(node)
 
     def _function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         self.functions.append(node.name)
@@ -146,6 +211,12 @@ class _Scan(ast.NodeVisitor):
         self._reference(node)
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
+        dotted = _dotted(node, self.names) or ""
+        if node.attr == "sql" and (
+            _is_tree(node.value, self.trees)
+            or (dotted.startswith("sqlglot") and "to_identifier()" not in dotted)
+        ):
+            self.found.append(f"line {node.lineno}: takes a tree's sql method")
         if not self._reference(node):
             self.generic_visit(node)
 
@@ -179,6 +250,14 @@ class _Scan(ast.NodeVisitor):
         return True
 
     def visit_Call(self, node: ast.Call) -> None:
+        if _renders(node):
+            self.found.append(f"line {node.lineno}: renders a tree without sql_dialect.render")
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id in {"str", "repr", "format"}
+            and any(_is_tree(argument, self.trees) for argument in node.args)
+        ):
+            self.found.append(f"line {node.lineno}: writes a tree with {node.func.id}()")
         if _dotted(node.func, self.names) == "sqlglot.lineage.lineage":
             self._lineage(node)
         self.generic_visit(node)
@@ -204,7 +283,7 @@ class _Scan(ast.NodeVisitor):
 
 
 def second_parsers(source: str, lineage_allowed: set[str] | None = None) -> list[str]:
-    """List every place in `source` that may parse SQL text without `lakana_core.sql_dialect`.
+    """List every place in `source` that may parse or write SQL without `lakana_core.sql_dialect`.
 
     Parameters
     ----------
@@ -235,13 +314,13 @@ def _sources() -> list[Path]:
     return sorted(p for p in PACKAGES.glob("*/src/**/*.py") if p != ALLOWED)
 
 
-def _mentions_sqlglot(text: str) -> bool:
-    """Say whether a source file can bind a sqlglot name, so a file that cannot is not parsed.
+def _may_hold_a_tree(text: str) -> bool:
+    """Say whether a source file can bind a sqlglot name or a tree, else it is not parsed.
 
     Every way the scan recognises sqlglot is an `import sqlglot...` or `from sqlglot... import`
     statement, and both spell the module name in the file text. Python reads an identifier in
     NFKC form (a fullwidth "s" in the name still binds sqlglot), so the text is normalised the
-    same way first.
+    same way first. A file that takes its trees from `sql_dialect` alone names only that module.
 
     Parameters
     ----------
@@ -251,9 +330,10 @@ def _mentions_sqlglot(text: str) -> bool:
     Returns
     -------
     bool
-        Whether `sqlglot` appears in the text after NFKC normalisation.
+        Whether `sqlglot` or `sql_dialect` appears in the text after NFKC normalisation.
     """
-    return "sqlglot" in unicodedata.normalize("NFKC", text)
+    plain = unicodedata.normalize("NFKC", text)
+    return "sqlglot" in plain or "sql_dialect" in plain
 
 
 def test_the_scan_covers_the_package_sources() -> None:
@@ -271,11 +351,12 @@ def test_no_package_parses_sql_text_outside_sql_dialect() -> None:
         relative = path.relative_to(PACKAGES).as_posix()
         allowed = {e.split(":")[1] for e in LINEAGE_ALLOWED if e.split(":")[0] == relative}
         text = path.read_text(encoding="utf-8")
-        if _mentions_sqlglot(text) and (hits := second_parsers(text, allowed)):
+        if _may_hold_a_tree(text) and (hits := second_parsers(text, allowed)):
             findings[relative] = hits
 
     assert findings == {}, (
-        "Parse SQL with lakana_core.sql_dialect.parse_one / parse; hand sqlglot's lineage the "
+        "Parse SQL with lakana_core.sql_dialect.parse_one / parse and write it with render; hand "
+        "sqlglot's lineage the "
         f"parsed tree from a function LINEAGE_ALLOWED names, with why: {findings}"
     )
 
@@ -314,6 +395,14 @@ def test_no_package_parses_sql_text_outside_sql_dialect() -> None:
         "from sqlglot.dialects.duckdb import DuckDB\nDuckDB().parse(sql)\n",
         "import sqlglot\nsqlglot.parser.Parser().parse(tokens)\n",
         "import sqlglot\nread = sqlglot.parse_one\nread(sql)\n",
+        "def f(tree: object) -> str:\n    return tree.sql(dialect='duckdb')\n",
+        "from lakana_core import sql_dialect\nsql_dialect.parse_one(x).sql('duckdb')\n",
+        "from lakana_core import sql_dialect\ntree = sql_dialect.parse_one(x)\nstr(tree)\n",
+        "from lakana_core import sql_dialect\ntree = sql_dialect.parse_one(x)\nf'{tree}'\n",
+        "from lakana_core import sql_dialect\ntree = sql_dialect.parse_one(x)\nw = tree.sql\n",
+        "from sqlglot import exp\nwrite = exp.Expr.sql\n",
+        "from sqlglot.generators.duckdb import DuckDBGenerator\nDuckDBGenerator().generate(t)\n",
+        "import sqlglot\nsqlglot.generator.Generator().generate(tree)\n",
         "import sqlglot.lineage\n"
         "trace = sqlglot.lineage.lineage\n"
         "def f(tree: object) -> None:\n"
@@ -340,6 +429,7 @@ def test_the_scan_finds_a_second_parser(source: str) -> None:
         "import argparse\nargparse.ArgumentParser().parse_args()\n",
         "def f(client: object, name: str) -> None:\n    client.tables.lineage('dev', name)\n",
         "def parse(text: str) -> str:\n    return text\nparse('x')\n",
+        "from sqlglot import exp\nexp.to_identifier('a', quoted=True).sql('duckdb')\n",
     ],
 )
 def test_the_scan_leaves_lakanas_own_parsing_alone(source: str) -> None:
@@ -399,7 +489,8 @@ def test_every_allowed_lineage_call_exists() -> None:
 
 def test_the_text_check_keeps_every_form_of_the_import() -> None:
     """A file that binds sqlglot under another name, or spells it oddly, is still parsed."""
-    assert _mentions_sqlglot("from sqlglot import parse_one as p\n")
-    assert _mentions_sqlglot("import sqlglot as s\n")
-    assert _mentions_sqlglot("import \uff53qlglot\n")
-    assert not _mentions_sqlglot("import argparse\n")
+    assert _may_hold_a_tree("from sqlglot import parse_one as p\n")
+    assert _may_hold_a_tree("import sqlglot as s\n")
+    assert _may_hold_a_tree("import \uff53qlglot\n")
+    assert _may_hold_a_tree("from lakana_core import sql_dialect\n")
+    assert not _may_hold_a_tree("import argparse\n")
