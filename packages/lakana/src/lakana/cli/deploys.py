@@ -860,32 +860,96 @@ def undeploy(ctx: typer.Context, repo: _REPO = None, env: _ENV = None, yes: _YES
     state = state_of(ctx)
     repository = resolve_repository(repo)
     environment = resolve_environment(state, env)
-    seen, pointers = _pointer_lines(state, environment, repository)
-    removes = (
-        f" This removes its model pointers ({', '.join(pointers)}); a scoring asset that reads one "
-        "of them by name fails until a deploy sets it again."
-        if pointers
-        else ""
+    seen, manifest = _current_manifest(state, environment, repository)
+    # The server removes the pointers and ends the A/B tests of models you may not read as
+    # well: those are counted, not named.
+    pointers = _named(
+        "its model pointers",
+        "model pointers",
+        ("the pointers", "the pointers"),
+        _pointer_lines(manifest),
+        _hidden(manifest, "hidden_pointer_models"),
     )
-    confirm(state, f"Undeploy {repository} from {environment}?{removes}", yes)
+    tests = _named(
+        "its A/B tests",
+        "A/B tests",
+        # A model has at most one open test.
+        ("the A/B test", "the A/B tests"),
+        _ab_test_lines(manifest),
+        _hidden(manifest, "hidden_ab_test_models"),
+    )
+    question = f"Undeploy {repository} from {environment}?"
+    if pointers is not None:
+        question += (
+            f" This removes {pointers[0]}; a scoring asset that reads one of them by name fails "
+            "until a deploy sets it again."
+        )
+    if tests is not None:
+        question += (
+            f" It ends {tests[0]}; their history stays, and a deploy that names a test again "
+            "resumes it with the same groups."
+        )
+    confirm(state, question, yes)
     # The version the question was asked about: a deploy or rollback landing meanwhile is
-    # refused (409) rather than undeployed under a stale list of pointers.
+    # refused (409) rather than undeployed under a stale list of pointers and tests.
     state.client().deployments.undeploy(environment, repository, expected_project_version_id=seen)
     _output.done(
         state, f"Undeployed {_output.inline(repository)} from {_output.inline(environment)}"
     )
-    if pointers and state.output != "json":
-        typer.echo(f"Removed model pointers: {', '.join(pointers)}", err=True)
+    if state.output != "json":
+        if pointers is not None:
+            typer.echo(f"Removed {pointers[1]}", err=True)
+        if tests is not None:
+            typer.echo(f"Ended {tests[1]}", err=True)
 
 
-def _pointer_lines(
+def _named(
+    its: str, listed: str, theirs: tuple[str, str], lines: list[str], hidden: int
+) -> tuple[str, str] | None:
+    """Word what an undeploy takes away, for its question and its report.
+
+    Parameters
+    ----------
+    its
+        What the question calls the named ones (``its model pointers``).
+    listed
+        What the report calls them (``model pointers``).
+    theirs
+        What both call those of models you may not read, of one model and of several
+        (``the A/B test``, ``the A/B tests``).
+    lines
+        One line per named one, in order.
+    hidden
+        How many models you may not read have some.
+
+    Returns
+    -------
+    tuple of str or None
+        The question's words and the report's, or `None` when there is nothing to say.
+    """
+    unread = (
+        f"{theirs[0]} of 1 model you may not read"
+        if hidden == 1
+        else f"{theirs[1]} of {hidden} models you may not read"
+        if hidden
+        else ""
+    )
+    if not lines:
+        return (unread, unread) if unread else None
+    asked, removed = f"{its} ({', '.join(lines)})", f"{listed}: {', '.join(lines)}"
+    if unread:
+        return f"{asked} and {unread}", f"{removed}, and {unread}"
+    return asked, removed
+
+
+def _current_manifest(
     state: CliState, environment: str, repository: str
-) -> tuple[str | None, list[str]]:
-    """Name the model pointers an undeploy removes: those of the current project version.
+) -> tuple[str | None, dict[str, Any]]:
+    """Read the manifest of the project version an undeploy takes away.
 
-    The undeploy answers 204 without a body, so the pointers are read before it, from the
-    `models.pointers` its project version recorded, as far as you may read the models. Anything
-    that cannot be read names none.
+    The undeploy answers 204 without a body, so what it removes is read before it, from the
+    manifest the current project version recorded, as far as you may read it. Anything that
+    cannot be read names nothing.
 
     Parameters
     ----------
@@ -899,8 +963,8 @@ def _pointer_lines(
     Returns
     -------
     tuple
-        The current project version's id (`None` when it could not be read), and
-        ``gold.churn_model champion (3)`` per pointer, sorted; empty when there are none.
+        The current project version's id (`None` when it could not be read), and its manifest
+        (empty when it could not be read).
     """
     client = state.client()
     try:
@@ -908,24 +972,106 @@ def _pointer_lines(
             (d for d in client.deployments.list(environment) if d.repository == repository), None
         )
     except LakanaError:
-        return None, []
+        return None, {}
     if current is None:
-        return None, []
+        return None, {}
     seen = current.project_version_id
     try:
-        manifest = client.project_versions.get(environment, seen).manifest
+        return seen, client.project_versions.get(environment, seen).manifest
     except LakanaError:
-        return seen, []
+        return seen, {}
+
+
+def _hidden(manifest: dict[str, Any], key: str) -> int:
+    """Read how many models you may not read the server left out of a list.
+
+    Parameters
+    ----------
+    manifest
+        The current project version's manifest.
+    key
+        ``hidden_pointer_models`` or ``hidden_ab_test_models``.
+
+    Returns
+    -------
+    int
+        The count; 0 for anything that is not a positive int.
+    """
+    count = manifest.get(key)
+    return count if type(count) is int and count > 0 else 0
+
+
+def _models_entry(manifest: dict[str, Any], key: str) -> dict[Any, Any]:
+    """Read `models.pointers` or `models.ab_tests` of a manifest.
+
+    Parameters
+    ----------
+    manifest
+        The current project version's manifest.
+    key
+        ``pointers`` or ``ab_tests``.
+
+    Returns
+    -------
+    dict
+        The entry; empty when it is missing or no mapping.
+    """
     models = manifest.get("models")
-    pointers = models.get("pointers") if isinstance(models, dict) else None
-    if not isinstance(pointers, dict):
-        return seen, []
-    return seen, sorted(
+    entry = models.get(key) if isinstance(models, dict) else None
+    return entry if isinstance(entry, dict) else {}
+
+
+def _pointer_lines(manifest: dict[str, Any]) -> list[str]:
+    """Name the model pointers an undeploy removes, as far as you may read their models.
+
+    Parameters
+    ----------
+    manifest
+        The current project version's manifest.
+
+    Returns
+    -------
+    list of str
+        ``gold.churn_model champion (3)`` per pointer, sorted.
+    """
+    return sorted(
         f"{_output.inline(str(model))} {_output.inline(str(name))} ({version})"
-        for model, named in pointers.items()
+        for model, named in _models_entry(manifest, "pointers").items()
         if isinstance(named, dict)
         for name, version in named.items()
     )
+
+
+def _ab_test_lines(manifest: dict[str, Any]) -> list[str]:
+    """Name the A/B tests an undeploy ends, as far as you may read their models.
+
+    Parameters
+    ----------
+    manifest
+        The current project version's manifest.
+
+    Returns
+    -------
+    list of str
+        ``gold.churn_model retention_jan (challenger 10%)`` per test, sorted.
+    """
+    lines = []
+    for model, test in _models_entry(manifest, "ab_tests").items():
+        name = test.get("name") if isinstance(test, dict) else None
+        if not isinstance(name, str):
+            continue
+        split = test.get("split")
+        arms = (
+            ", ".join(
+                f"{_output.inline(str(p))} {_output.inline(str(share))}"
+                for p, share in split.items()
+            )
+            if isinstance(split, dict)
+            else ""
+        )
+        line = f"{_output.inline(str(model))} {_output.inline(name)}"
+        lines.append(f"{line} ({arms})" if arms else line)
+    return sorted(lines)
 
 
 def dag_lines(manifest: dict) -> list[str]:

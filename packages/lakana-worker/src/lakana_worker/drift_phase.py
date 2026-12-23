@@ -400,6 +400,51 @@ def _fail(
         record_drift(session, table, rows, now=now)
 
 
+def _fail_for_good(session: Session, row: DriftProfile, attempt: int, reason: str = ERROR) -> None:
+    """Fail a marker for good and commit; one whose failure cannot be recorded still finishes.
+
+    When writing its ``no_metrics`` rows (or anything `_fail` does) raises, the marker is
+    finished as failed without results, and the error is logged once with its traceback, so it
+    is not claimed again every claim period (#1086). Every `Exception` is caught, a transient
+    database error too: the attempts are spent, and a marker that fails with no results is
+    better than one claimed again for ever. Should finishing it fail as well, that error leaves.
+
+    Parameters
+    ----------
+    session
+        Database session; committed here.
+    row
+        The marker.
+    attempt
+        The marker's attempts when it was claimed.
+    reason
+        As `_fail`.
+    """
+    marker = row.id
+    try:
+        _fail(session, row, db_now(session), attempt, reason)
+        session.commit()
+    except Exception as exc:
+        session.rollback()
+        again = session.get(DriftProfile, marker)
+        finished = again is not None and finish_profile(
+            session, again, None, failed=True, now=db_now(session), attempt=attempt
+        )
+        session.commit()
+        outcome = (
+            "finished it as failed without results"
+            if finished
+            else "left it as it was: it is gone, or another worker took its claim over"
+        )
+        logger.warning(
+            "The drift profile %s could not record its failure (%s); the worker %s.",
+            marker,
+            type(exc).__name__,
+            outcome,
+            exc_info=exc,
+        )
+
+
 def handle_marker(session: Session, engine: RunEngine, row: DriftProfile) -> bool:
     """Profile one claimed marker and record what it says, committing the outcome.
 
@@ -425,8 +470,7 @@ def handle_marker(session: Session, engine: RunEngine, row: DriftProfile) -> boo
     marker, attempt = row.id, row.attempts
     if attempt > MAX_ATTEMPTS:
         # The worker of the last attempt died during it.
-        _fail(session, row, db_now(session), attempt)
-        session.commit()
+        _fail_for_good(session, row, attempt)
         return True
     try:
         if row.subject != TABLE:
@@ -457,8 +501,7 @@ def handle_marker(session: Session, engine: RunEngine, row: DriftProfile) -> boo
     if again is None:
         return True
     if attempt >= MAX_ATTEMPTS:
-        _fail(session, again, db_now(session), attempt, reason)
-        session.commit()
+        _fail_for_good(session, again, attempt, reason)
         return True
     # The claim stays: the sweep tries again once it is old.
     return False

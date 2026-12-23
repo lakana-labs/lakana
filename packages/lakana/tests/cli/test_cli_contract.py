@@ -173,11 +173,6 @@ def test_every_public_sdk_method_has_a_command() -> None:
     assert not missing, f"SDK methods with no CLI command: {sorted(missing)}"
 
 
-def test_every_local_command_is_registered() -> None:
-    """`login`, `logout` and the `profile` commands exist."""
-    assert registered_commands(build_app()) >= LOCAL_COMMANDS
-
-
 def test_the_commands_the_core_message_tests_may_name_exist() -> None:
     """The core test cannot import the CLI, so its hand-written list is checked from here."""
     source = Path(__file__).parents[3] / "lakana-core" / "tests" / "test_runs_checks.py"

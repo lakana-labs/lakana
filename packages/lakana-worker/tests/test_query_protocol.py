@@ -251,15 +251,6 @@ def test_the_document_is_the_last_line_behind_whatever_else_was_printed() -> Non
         b'{"lakana_query_error": 1, "kind": "made_up", "message": "x"}\n',
         b'{"lakana_query_error": 1, "kind": "invalid", "message": 5}\n',
         b'{"lakana_query_error": 1, "kind": "invalid", "message": "x"}\nand a line after it\n',
-    ],
-)
-def test_anything_else_on_standard_error_is_not_an_error_document(stderr: bytes) -> None:
-    assert decode_error(stderr) is None
-
-
-@pytest.mark.parametrize(
-    "stderr",
-    [
         b'{"lakana_query_error": 1, "kind": [], "message": "x"}\n',
         b'{"lakana_query_error": 1, "kind": {}, "message": "x"}\n',
         b'{"lakana_query_error": 1, "kind": 5, "message": "x"}\n',
@@ -273,7 +264,7 @@ def test_anything_else_on_standard_error_is_not_an_error_document(stderr: bytes)
         b"x" * 500_000,
     ],
 )
-def test_decode_error_answers_none_for_any_last_line_that_is_not_a_document(
+def test_anything_else_on_standard_error_is_not_an_error_document(
     stderr: bytes,
 ) -> None:
     assert decode_error(stderr) is None

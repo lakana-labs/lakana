@@ -8,7 +8,12 @@ updates:
     groups:
       python:                       # one pull request per week, not one per package
         patterns: ["*"]
-        exclude-patterns: ["ruff", "ty"]   # pinned exactly; each upgrades in its own pull request
+        exclude-patterns: ["ruff", "ty"]   # pinned exactly; proposed apart, so each is a commit of its own
+    ignore:
+      # sqlglot is held below 30.40 until Lakana is adapted to it; without this the group raises
+      # the bound itself (docs/agent/conventions.md, "Upper bounds").
+      - dependency-name: "sqlglot"
+        versions: [">=30.40"]
     commit-message:
       prefix: "deps"          # "Dependencies" section of the changelog
 
@@ -91,8 +96,9 @@ updates:
       ui-runtime:                     # what ships: one pull request per week
         dependency-type: "production"
         patterns: ["*"]
-      # Development tools upgrade one per pull request (the pinned-tool rule), except these exact
-      # pins, which only work together. typescript and typescript-eslint stay apart on purpose:
+      # Development tools are proposed one by one, so that each is a commit of its own when they land
+      # together (docs/agent/conventions.md, "Dependency updates"), except these exact pins, which
+      # only work together. typescript and typescript-eslint stay apart on purpose:
       # TypeScript 7 is held back until typescript-eslint supports it.
       ui-vitest:
         dependency-type: "development"

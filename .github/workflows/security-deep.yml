@@ -14,7 +14,7 @@ jobs:
   semgrep:
     permissions:
       contents: read
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     container:
       # Pinned by version and digest. Dependabot does not read a workflow's `container:` image:
       # bump both by hand (`docker buildx imagetools inspect semgrep/semgrep:<version>`).
@@ -41,13 +41,13 @@ jobs:
     if: ${{ !cancelled() }}
     permissions:
       security-events: write   # the SARIF upload to code scanning
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: semgrep-sarif
           path: sarif
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           sarif_file: sarif/semgrep.sarif
           category: semgrep
@@ -58,7 +58,7 @@ jobs:
   base-digests:
     permissions:
       contents: read
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -68,11 +68,11 @@ jobs:
         run: python3 scripts/check_base_digests.py
 
   trivy:
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       - name: Build wheels
         run: uv build --all-packages -o dist
       - name: Generate the pinned requirements file (with hashes) for the image build
@@ -92,7 +92,7 @@ jobs:
   # The task images (one per supported Python), built as the release builds them and scanned
   # with the same rules as the server image above.
   trivy-task:
-    runs-on: ${{ (github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -100,7 +100,7 @@ jobs:
         python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       - name: Generate the check environment's pinned requirements (with hashes) for the image build
         run: uv export --frozen --only-group check --no-emit-workspace -o dist/check-requirements.txt
       - name: Build the task image to scan

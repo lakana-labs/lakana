@@ -138,6 +138,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("at least 24 px between the content of every two neighbouring cells", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await page.setViewportSize({ width: 1280, height: 800 });
       await openCatalog(page);
       const body = page.locator("tbody tr");

@@ -5,14 +5,11 @@ import sys
 
 
 def test_importing_schemas_emits_no_warnings() -> None:
-    """`ExternalTableOut.schema` used to shadow `BaseModel.schema` and warn on every start.
+    """A field named ``schema`` on `TableCreate` or `ExternalTableOut` used to warn on every start.
 
-    Runs the import in a subprocess rather than popping and
-    reimporting `lakana_server.api.platform.schemas` in this process: that
-    approach permanently swapped the module object in `sys.modules` with no
-    restore, which broke `test_tables_append.py`'s own `importlib.reload` of
-    the same module whenever it ran after this test. A subprocess needs no
-    such global-state mutation and no restoration to get right.
+    It shadows `BaseModel.schema`. The import runs in a child process: replacing the module in
+    this one leaves later tests with other classes than the app has, which broke
+    `test_model_drift.py` (#1124).
     """
     result = subprocess.run(
         [sys.executable, "-W", "error", "-c", "import lakana_server.api.platform.schemas"],
@@ -20,11 +17,3 @@ def test_importing_schemas_emits_no_warnings() -> None:
         text=True,
     )
     assert result.returncode == 0, result.stderr
-
-
-def test_external_table_out_still_serializes_schema_key() -> None:
-    """The wire format keeps the `schema` key."""
-    from lakana_server.api.platform.schemas import ExternalTableOut
-
-    fields = ExternalTableOut.model_json_schema()["properties"]
-    assert "schema" in fields

@@ -67,6 +67,12 @@ _NO_WHEELHOUSE = (
 UNREACHABLE_PROXY = "http://127.0.0.1:9"
 """The discard port: a venv build that reached for a package index would fail."""
 
+SHARED_PROJECT_NAME = "lakana-asset-tests"
+"""The name in the `pyproject.toml` of every project without a private index. The worker's venv is
+keyed by the lock and `pyproject.toml`, so projects of one name and one set of packages share one
+venv instead of installing 100 MB of wheels again for each; a project with a private index keeps a
+name of its own, because its tests are about what a venv build does with a credential."""
+
 RUN_SECONDS = 240
 """Longest a run may take in these tests; every asset's own timeout is far below it."""
 
@@ -562,7 +568,7 @@ def deploy_project(
     marker = f"sys_platform == '{sys.platform}' and platform_machine == '{platform.machine()}'"
     (path / "pyproject.toml").write_text(
         "[project]\n"
-        f'name = "{repo}"\n'
+        f'name = "{repo if private_index else SHARED_PROJECT_NAME}"\n'
         'version = "0.1.0"\n'
         f'requires-python = "=={python}.*"\n'
         f'dependencies = ["lakana[assets]=={version}"'

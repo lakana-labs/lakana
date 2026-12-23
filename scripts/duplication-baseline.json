@@ -1,162 +1,170 @@
 {
-  "duplicated_lines": 917,
-  "clones": 54,
+  "duplicated_lines": 928,
+  "clones": 56,
   "pairs": {
-    "lakana/_artifact_manifest.py ↔ lakana_core/artifacts/manifest.py": {
+    "lakana-core/src/lakana_core/artifacts/manifest.py ↔ lakana/src/lakana/_artifact_manifest.py": {
       "clones": 1,
       "lines": 159
     },
-    "lakana/_http.py ↔ lakana/_http.py": {
-      "clones": 1,
-      "lines": 22
-    },
-    "lakana/_models.py ↔ lakana_core/jobs/service.py": {
-      "clones": 1,
-      "lines": 20
-    },
-    "lakana/_models.py ↔ lakana_server/api/platform/schemas.py": {
-      "clones": 8,
-      "lines": 121
-    },
-    "lakana/cli/indexes.py ↔ lakana/cli/repos.py": {
-      "clones": 1,
-      "lines": 14
-    },
-    "lakana/cli/tables.py ↔ lakana/cli/tables.py": {
-      "clones": 1,
-      "lines": 23
-    },
-    "lakana/resources/column_masks.py ↔ lakana/resources/row_filters.py": {
-      "clones": 3,
-      "lines": 54
-    },
-    "lakana/resources/column_masks.py ↔ lakana_server/api/platform/schemas.py": {
-      "clones": 1,
-      "lines": 14
-    },
-    "lakana/resources/grants.py ↔ lakana_server/api/platform/schemas.py": {
-      "clones": 1,
-      "lines": 14
-    },
-    "lakana/resources/package_indexes.py ↔ lakana_server/api/platform/schemas.py": {
-      "clones": 1,
-      "lines": 9
-    },
-    "lakana/resources/row_filters.py ↔ lakana_server/api/platform/schemas.py": {
-      "clones": 1,
-      "lines": 14
-    },
-    "lakana_core/artifacts/store.py ↔ lakana_core/artifacts/store.py": {
+    "lakana-core/src/lakana_core/artifacts/store.py ↔ lakana-core/src/lakana_core/artifacts/store.py": {
       "clones": 1,
       "lines": 12
     },
-    "lakana_core/catalog/graph_model.py ↔ lakana_server/api/platform/schemas.py": {
+    "lakana-core/src/lakana_core/catalog/graph_model.py ↔ lakana-server/src/lakana_server/api/platform/schemas.py": {
       "clones": 1,
       "lines": 12
     },
-    "lakana_core/config.py ↔ lakana_core/config.py": {
+    "lakana-core/src/lakana_core/config.py ↔ lakana-core/src/lakana_core/config.py": {
       "clones": 2,
       "lines": 38
     },
-    "lakana_core/identity/groups.py ↔ lakana_core/identity/pats.py": {
+    "lakana-core/src/lakana_core/identity/groups.py ↔ lakana-core/src/lakana_core/identity/pats.py": {
       "clones": 1,
       "lines": 23
     },
-    "lakana_core/migrations/versions/0008_row_filters_and_column_masks.py ↔ lakana_core/migrations/versions/0008_row_filters_and_column_masks.py": {
-      "clones": 2,
-      "lines": 17
-    },
-    "lakana_core/migrations/versions/0008_row_filters_and_column_masks.py ↔ lakana_core/migrations/versions/0009_secrets.py": {
-      "clones": 1,
-      "lines": 6
-    },
-    "lakana_core/migrations/versions/0011_m3f_security.py ↔ lakana_core/migrations/versions/0011_m3f_security.py": {
-      "clones": 1,
-      "lines": 8
-    },
-    "lakana_core/migrations/versions/0013_m5b_projects_deploy.py ↔ lakana_core/migrations/versions/0014_m5c1_run_engine.py": {
-      "clones": 1,
-      "lines": 8
-    },
-    "lakana_core/migrations/versions/0013_m5b_projects_deploy.py ↔ lakana_core/migrations/versions/0020_package_indexes.py": {
-      "clones": 1,
-      "lines": 8
-    },
-    "lakana_core/models/grant.py ↔ lakana_core/models/policy_record.py": {
-      "clones": 1,
-      "lines": 10
-    },
-    "lakana_core/notifications/views.py ↔ lakana_server/api/platform/schemas.py": {
-      "clones": 1,
-      "lines": 11
-    },
-    "lakana_core/policy/column_masks.py ↔ lakana_core/policy/row_filters.py": {
-      "clones": 3,
-      "lines": 51
-    },
-    "lakana_core/projects/checks.py ↔ lakana_core/projects/discovery.py": {
-      "clones": 1,
-      "lines": 14
-    },
-    "lakana_core/projects/package_indexes.py ↔ lakana_core/projects/repositories.py": {
-      "clones": 1,
-      "lines": 12
-    },
-    "lakana_core/runs/checks.py ↔ lakana_core/runs/kept.py": {
-      "clones": 1,
-      "lines": 11
-    },
-    "lakana_core/runs/checks.py ↔ lakana_server/api/platform/schemas.py": {
-      "clones": 1,
-      "lines": 22
-    },
-    "lakana_core/runs/service.py ↔ lakana_core/runs/service.py": {
-      "clones": 2,
-      "lines": 48
-    },
-    "lakana_core/secrets/keys.py ↔ lakana_core/secrets/keys.py": {
+    "lakana-core/src/lakana_core/jobs/service.py ↔ lakana/src/lakana/_models.py": {
       "clones": 1,
       "lines": 20
     },
-    "lakana_core/secrets/service.py ↔ lakana_core/secrets/service.py": {
+    "lakana-core/src/lakana_core/migrations/versions/0001_initial.py ↔ lakana-core/src/lakana_core/migrations/versions/0005_groups.py": {
       "clones": 1,
-      "lines": 9
+      "lines": 5
     },
-    "lakana_server/api/platform/grants.py ↔ lakana_server/api/platform/row_filters.py": {
-      "clones": 1,
-      "lines": 11
-    },
-    "lakana_server/api/platform/tables.py ↔ lakana_server/api/platform/tables.py": {
+    "lakana-core/src/lakana_core/migrations/versions/0008_row_filters_and_column_masks.py ↔ lakana-core/src/lakana_core/migrations/versions/0008_row_filters_and_column_masks.py": {
       "clones": 2,
       "lines": 17
     },
-    "lakana_worker/git.py ↔ lakana_worker/processes.py": {
+    "lakana-core/src/lakana_core/migrations/versions/0008_row_filters_and_column_masks.py ↔ lakana-core/src/lakana_core/migrations/versions/0009_secrets.py": {
       "clones": 1,
-      "lines": 19
+      "lines": 6
     },
-    "lakana_worker/launcher/engine.py ↔ lakana_worker/launcher/engine.py": {
-      "clones": 1,
-      "lines": 17
-    },
-    "lakana_worker/pipeline.py ↔ lakana_worker/pipeline.py": {
-      "clones": 1,
-      "lines": 13
-    },
-    "lakana_worker/poller.py ↔ lakana_worker/poller.py": {
-      "clones": 1,
-      "lines": 13
-    },
-    "lakana_worker/python_tasks.py ↔ lakana_worker/task_checks.py": {
+    "lakana-core/src/lakana_core/migrations/versions/0011_m3f_security.py ↔ lakana-core/src/lakana_core/migrations/versions/0011_m3f_security.py": {
       "clones": 1,
       "lines": 8
     },
-    "lakana_worker/python_tasks.py ↔ lakana_worker/tasks.py": {
+    "lakana-core/src/lakana_core/migrations/versions/0013_m5b_projects_deploy.py ↔ lakana-core/src/lakana_core/migrations/versions/0014_m5c1_run_engine.py": {
+      "clones": 1,
+      "lines": 8
+    },
+    "lakana-core/src/lakana_core/migrations/versions/0013_m5b_projects_deploy.py ↔ lakana-core/src/lakana_core/migrations/versions/0020_package_indexes.py": {
+      "clones": 1,
+      "lines": 8
+    },
+    "lakana-core/src/lakana_core/migrations/versions/0069_sign_in.py ↔ lakana-core/src/lakana_core/migrations/versions/0069_sign_in.py": {
+      "clones": 1,
+      "lines": 5
+    },
+    "lakana-core/src/lakana_core/models/grant.py ↔ lakana-core/src/lakana_core/models/policy_record.py": {
+      "clones": 1,
+      "lines": 10
+    },
+    "lakana-core/src/lakana_core/notifications/views.py ↔ lakana-server/src/lakana_server/api/platform/schemas.py": {
+      "clones": 1,
+      "lines": 11
+    },
+    "lakana-core/src/lakana_core/policy/column_masks.py ↔ lakana-core/src/lakana_core/policy/row_filters.py": {
+      "clones": 3,
+      "lines": 51
+    },
+    "lakana-core/src/lakana_core/projects/checks.py ↔ lakana-core/src/lakana_core/projects/discovery.py": {
+      "clones": 1,
+      "lines": 14
+    },
+    "lakana-core/src/lakana_core/projects/package_indexes.py ↔ lakana-core/src/lakana_core/projects/repositories.py": {
+      "clones": 1,
+      "lines": 12
+    },
+    "lakana-core/src/lakana_core/runs/checks.py ↔ lakana-core/src/lakana_core/runs/kept.py": {
+      "clones": 1,
+      "lines": 11
+    },
+    "lakana-core/src/lakana_core/runs/checks.py ↔ lakana-server/src/lakana_server/api/platform/schemas.py": {
+      "clones": 1,
+      "lines": 22
+    },
+    "lakana-core/src/lakana_core/runs/service.py ↔ lakana-core/src/lakana_core/runs/service.py": {
+      "clones": 2,
+      "lines": 48
+    },
+    "lakana-core/src/lakana_core/secrets/keys.py ↔ lakana-core/src/lakana_core/secrets/keys.py": {
+      "clones": 1,
+      "lines": 20
+    },
+    "lakana-core/src/lakana_core/secrets/service.py ↔ lakana-core/src/lakana_core/secrets/service.py": {
       "clones": 1,
       "lines": 9
     },
-    "lakana_worker/task_checks.py ↔ lakana_worker/tasks.py": {
+    "lakana-server/src/lakana_server/api/platform/grants.py ↔ lakana-server/src/lakana_server/api/platform/row_filters.py": {
       "clones": 1,
-      "lines": 6
+      "lines": 11
+    },
+    "lakana-server/src/lakana_server/api/platform/schemas.py ↔ lakana/src/lakana/_models.py": {
+      "clones": 8,
+      "lines": 121
+    },
+    "lakana-server/src/lakana_server/api/platform/schemas.py ↔ lakana/src/lakana/resources/column_masks.py": {
+      "clones": 1,
+      "lines": 14
+    },
+    "lakana-server/src/lakana_server/api/platform/schemas.py ↔ lakana/src/lakana/resources/grants.py": {
+      "clones": 1,
+      "lines": 14
+    },
+    "lakana-server/src/lakana_server/api/platform/schemas.py ↔ lakana/src/lakana/resources/package_indexes.py": {
+      "clones": 1,
+      "lines": 9
+    },
+    "lakana-server/src/lakana_server/api/platform/schemas.py ↔ lakana/src/lakana/resources/row_filters.py": {
+      "clones": 1,
+      "lines": 14
+    },
+    "lakana-server/src/lakana_server/api/platform/tables.py ↔ lakana-server/src/lakana_server/api/platform/tables.py": {
+      "clones": 2,
+      "lines": 17
+    },
+    "lakana-worker/src/lakana_worker/git.py ↔ lakana-worker/src/lakana_worker/processes.py": {
+      "clones": 1,
+      "lines": 19
+    },
+    "lakana-worker/src/lakana_worker/launcher/engine.py ↔ lakana-worker/src/lakana_worker/launcher/engine.py": {
+      "clones": 1,
+      "lines": 17
+    },
+    "lakana-worker/src/lakana_worker/pipeline.py ↔ lakana-worker/src/lakana_worker/pipeline.py": {
+      "clones": 1,
+      "lines": 13
+    },
+    "lakana-worker/src/lakana_worker/poller.py ↔ lakana-worker/src/lakana_worker/poller.py": {
+      "clones": 1,
+      "lines": 13
+    },
+    "lakana-worker/src/lakana_worker/python_tasks.py ↔ lakana-worker/src/lakana_worker/task_checks.py": {
+      "clones": 1,
+      "lines": 8
+    },
+    "lakana-worker/src/lakana_worker/python_tasks.py ↔ lakana-worker/src/lakana_worker/tasks.py": {
+      "clones": 1,
+      "lines": 9
+    },
+    "lakana-worker/src/lakana_worker/task_checks.py ↔ lakana-worker/src/lakana_worker/tasks.py": {
+      "clones": 1,
+      "lines": 7
+    },
+    "lakana/src/lakana/_http.py ↔ lakana/src/lakana/_http.py": {
+      "clones": 1,
+      "lines": 22
+    },
+    "lakana/src/lakana/cli/indexes.py ↔ lakana/src/lakana/cli/repos.py": {
+      "clones": 1,
+      "lines": 14
+    },
+    "lakana/src/lakana/cli/tables.py ↔ lakana/src/lakana/cli/tables.py": {
+      "clones": 1,
+      "lines": 23
+    },
+    "lakana/src/lakana/resources/column_masks.py ↔ lakana/src/lakana/resources/row_filters.py": {
+      "clones": 3,
+      "lines": 54
     }
   }
 }

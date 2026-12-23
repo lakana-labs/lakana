@@ -7,7 +7,7 @@ its ``conftest.py`` chain, or through a local helper module it imports (``tests.
 is cached. ``lakana-core``, the shared fixtures (``packages/conftest.py``, everything under
 ``scripts/``), ``pyproject.toml``, ``uv.lock`` and any file not named here select everything; a
 test file that cannot be parsed is always selected. A change to documentation alone selects the
-documentation checks. The coverage ratchet and Python 3.11, 3.13 and macOS are CI's, never printed
+documentation checks. The coverage gate and Python 3.11, 3.13 and macOS are CI's, never printed
 here.
 
     uv run python -m scripts.select_tests                 # git diff --name-only origin/main...HEAD
@@ -421,8 +421,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     for line in commands(select(paths)):
         print(line)
     print(
-        "# The coverage ratchet and Python 3.11, 3.13 and macOS run in CI only; a local "
-        "pytest is not a ratchet result."
+        "# The coverage gate and Python 3.11, 3.13 and macOS run in CI only; a local "
+        "pytest is not a gate result."
     )
     return 0
 

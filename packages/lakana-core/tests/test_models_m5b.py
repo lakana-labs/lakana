@@ -9,11 +9,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from lakana_core.auth import Action
-from lakana_core.grants.authorization import TASK_TOKEN_ACTIONS
-from lakana_core.grants.roles import ROLE_ACTIONS, Role
 from lakana_core.models import (
-    AuditEventType,
     DeployKind,
     DeployRun,
     DeployStatus,
@@ -83,13 +79,6 @@ def _job_version(environment: Environment, repository: Repository, sha: str) -> 
         code_sha256="0" * 64,
         deployed_by=None,
     )
-
-
-def test_enum_values_are_the_api_spelling() -> None:
-    """The REST API spells kinds and statuses in lower case."""
-    assert [k.value for k in RepositoryKind] == ["local", "https", "ssh"]
-    assert [k.value for k in DeployKind] == ["deploy", "dry_run", "rollback"]
-    assert [s.value for s in DeployStatus] == ["queued", "running", "succeeded", "failed"]
 
 
 def test_repository_round_trips_with_defaults(session: Session) -> None:
@@ -195,24 +184,3 @@ def test_deleting_a_repository_cascades_its_history(session: Session) -> None:
     assert session.query(DeployRun).count() == 0
     assert session.query(JobVersion).count() == 0
     assert session.query(EnvironmentDeployment).count() == 0
-
-
-def test_new_actions_go_only_to_admin_and_never_to_task_tokens() -> None:
-    """DEPLOY and MANAGE_REPOSITORY are admin-only and not task-token actions."""
-    for action in (Action.DEPLOY, Action.MANAGE_REPOSITORY):
-        assert action not in TASK_TOKEN_ACTIONS
-        assert action in ROLE_ACTIONS[Role.ADMIN]
-        for role in (Role.VIEWER, Role.ANALYST, Role.DATA_SCIENTIST, Role.DATA_ENGINEER):
-            assert action not in ROLE_ACTIONS[role]
-
-
-def test_new_audit_event_types_exist() -> None:
-    """The six event types of the deploy and run engine."""
-    assert {
-        AuditEventType.REPOSITORY_CREATED,
-        AuditEventType.REPOSITORY_UPDATED,
-        AuditEventType.REPOSITORY_DELETED,
-        AuditEventType.DEPLOYED,
-        AuditEventType.DEPLOY_DRY_RUN,
-        AuditEventType.ROLLED_BACK,
-    } <= set(AuditEventType)

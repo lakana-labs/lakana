@@ -35,12 +35,13 @@ import-linter enforces these boundaries; `uv run lint-imports` checks them.
    plus every test that imports a changed package (`scripts/select_tests.py` reads the imports
    and prints them; `lakana-core`, shared fixtures, `pyproject.toml`, `uv.lock` or `scripts/`
    select everything). In CI only:
-   `pytest --cov --cov-report=json` with `scripts/coverage_ratchet.py`, and Python 3.11, 3.13
-   and macOS. A local pytest is not a ratchet result and must never be presented as one — the
-   ratchet refuses a report older than the code rather than lie
+   `pytest --cov --cov-report=json` with `scripts/coverage_gate.py` (80 % floor, 90 % of the
+   changed lines), and Python 3.11, 3.13
+   and macOS. A local pytest is not a gate result and must never be presented as one — the
+   gate refuses a report older than the code rather than lie
    (`docs/agent/testing.md`, "Local gates"). For `ui/`: `npm --prefix ui run check` and
    `npm --prefix ui run e2e:smoke` (Node 26; `docs/agent/testing.md`, "The `ui/` gates"); the UI
-   coverage ratchet, npm audit and osv-scanner run in CI.
+   coverage gate, npm audit and osv-scanner run in CI.
 6. **When you change a rule, a config, or a licence, grep the docs for what asserted the
    old behaviour and fix it in the same commit.**
 7. **Conventional everything** — CI's `conventional` check enforces all of it:
@@ -148,7 +149,10 @@ against, and "The `ui/` project" in `docs/agent/conventions.md`.
 
 <important if="you are writing or changing tests">
 Read `docs/agent/testing.md` for the unit/integration split, fixtures, and the coverage
-ratchet. Integration tests use testcontainers against real Postgres and SeaweedFS (S3), never mocks.
+gate (80 % floor, 90 % of the changed lines). Integration tests use testcontainers against real
+Postgres and SeaweedFS (S3), never mocks.
+A new test checks a behaviour, not lines: ask which behaviour fails if it breaks, and never write
+a test only to reach a coverage number ("What a test must earn" in `docs/agent/testing.md`).
 </important>
 
 <important if="you are touching authorization, policy, secrets, or the query path">
@@ -168,8 +172,9 @@ answers confidently, and agents' own greps returned less text than its answers.
 No strong copyleft (GPL, LGPL, AGPL, SSPL, BUSL) — ever, no allowlist. Weak/file-level
 copyleft (MPL, EPL, CDDL, EUPL) is permitted only unmodified and only with a new,
 justified entry in `scripts/check_licenses.py`'s `ALLOWLIST`; unlisted, it fails CI the
-same as strong copyleft. `ty` and `ruff` are pinned exactly and upgrade only in their own
-PR. See `docs/agent/conventions.md`.
+same as strong copyleft. `ty` and `ruff` are pinned exactly. Routine updates land together in one
+PR, one commit each; a major version, or one that needs a change to Lakana's code, gets its own.
+See `docs/agent/conventions.md`, "Dependency updates".
 </important>
 
 <important if="you are cutting a release">

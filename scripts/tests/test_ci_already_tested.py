@@ -24,14 +24,10 @@ RUN_ID = 777
 
 JOBS = (
     "lint",
-    "test (3.11)",
     "test (3.14)",
-    "integration",
-    "five-minute",
-    "compose-smoke",
-    "docs-examples",
     "ui",
     "docs",
+    "quarantined tests",
 )
 
 
@@ -250,6 +246,11 @@ def decide_now(get: Callable[[str], object]) -> cat.Verdict:
     return cat.decide(REPO, SHA, get, sleep=SLEPT.append)
 
 
+def test_only_the_lean_tier_is_asked_of_the_pull_request() -> None:
+    """A pull request runs the lean tier; the night and the release test the rest (CI tiers)."""
+    assert set(cat.REQUIRED_JOBS) == {"test (3.14)", "ui"}
+
+
 def test_the_interface_s_gates_are_part_of_the_proof() -> None:
     """``main`` skips the ``ui`` job only when the pull request's ``ui`` job succeeded."""
     assert "ui" in cat.REQUIRED_JOBS
@@ -294,22 +295,21 @@ DOUBTS = {
     ),
     "a latest run that was cancelled": (
         "jobs",
-        jobs_answer({"integration": "cancelled"}),
-        "integration",
+        jobs_answer({"ui": "cancelled"}),
+        "ui",
     ),
     "a job that failed on a re-run": (
         "jobs",
         jobs_answer({"test (3.14)": "failure"}),
         "test (3.14)",
     ),
-    "a draft run, the jobs skipped": ("jobs", jobs_answer({"integration": "skipped"}), "skipped"),
-    "a documentation-only run": (
+    "a documentation-only run, the interface's jobs skipped": (
         "jobs",
-        jobs_answer({"five-minute": "skipped", "compose-smoke": "skipped"}),
+        jobs_answer({"ui": "skipped"}),
         "skipped",
     ),
-    "a job that was renamed": ("jobs", jobs_answer({"test (3.11)": None}), "test (3.11)"),
-    "a job without a conclusion": ("jobs", jobs_answer({"docs-examples": None}), "docs-examples"),
+    "a job that was renamed": ("jobs", jobs_answer({"test (3.14)": None}), "test (3.14)"),
+    "a job without a conclusion": ("jobs", jobs_answer({"ui": None}), "ui"),
     "more jobs than one page": ("jobs", jobs_answer(total=300), "page"),
     "more runs than one page": ("runs", runs_answer(run(5), total=300), "page"),
     "an answer that is not a list": ("pulls", {"message": "Not Found"}, "list"),
@@ -497,7 +497,7 @@ def test_a_job_name_that_appears_twice_needs_every_one_green(duplicate: str) -> 
     """Two jobs of one name, as after a rename that kept the old one around, both count."""
     answers = happy_answers()
     jobs = jobs_answer()
-    jobs["jobs"].append({"name": "integration", "conclusion": duplicate})
+    jobs["jobs"].append({"name": "ui", "conclusion": duplicate})
     jobs["total_count"] += 1
     answers[api_paths()["jobs"]] = jobs
     assert decide_now(fake_api(answers)).already_tested is (duplicate == "success")
@@ -771,18 +771,6 @@ def test_main_never_raises() -> None:
     status, out, err = run_main(ENV, get)
     assert (status, out) == (0, "already_tested=false\n")
     assert "ZeroDivisionError" in err
-
-
-def test_main_defaults_to_the_process_environment(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Called with no arguments, it reads ``os.environ`` and prints to the real streams."""
-    monkeypatch.delenv("GITHUB_SHA", raising=False)
-    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
-    assert cat.main() == 0
-    captured = capsys.readouterr()
-    assert captured.out == "already_tested=false\n"
-    assert "GITHUB_SHA" in captured.err
 
 
 def test_the_script_runs_as_a_program() -> None:

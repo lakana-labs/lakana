@@ -3369,10 +3369,6 @@ def test_maintain_also_starts_the_measurement_of_the_caches(py: PyWorld) -> None
     keeper.maybe_start.assert_called_once_with()
 
 
-def test_maintain_without_a_sweeper_does_nothing(py: PyWorld) -> None:
-    py.runtime(_forged).maintain()
-
-
 def test_the_attempt_lock_is_released_when_the_attempt_fails(py: PyWorld) -> None:
     """Review R5: no descriptor leaks across tasks, also on a failure path."""
     py.deploy(_lock("999.0.0"))
@@ -3857,7 +3853,13 @@ def test_an_artifact_entry_is_never_run_as_a_table_write(py: PyWorld) -> None:
         assert session.scalars(select(Table).where(Table.name == "scores")).all() == []
 
 
-@pytest.mark.parametrize("version", list(range(1, MANIFEST_VERSION + 1)))
+# The worker reads a manifest's version in two places: `check_manifest_version` (the range) and the
+# checks reader (`LISTS_CHECKS`, `CHECKS_VERSION`), which tells a manifest before checks (versions
+# 1 to 3, no `checks`) from one with checks (4 and later). One full task run each for the oldest,
+# the last without checks, the first with checks, the first of the later ones and the current one;
+# `test_a_sql_task_of_a_manifest_of_a_version_up_to_the_current_one_still_runs` in `test_tasks.py`
+# runs every one of the 17, and the refusals above the current one are tested there too.
+@pytest.mark.parametrize("version", [1, 3, 4, 5, MANIFEST_VERSION])
 def test_a_python_task_of_a_manifest_of_a_version_up_to_the_current_one_still_runs(
     py: PyWorld, version: int
 ) -> None:
@@ -8951,10 +8953,6 @@ def test_a_task_and_a_connection_test_get_the_same_routes_for_one_connection(
     ]
     assert request["roots"] == list(task.roots)
     assert json.loads(request["stdin"])["routing"] == task.connections["src"]
-
-
-def test_a_history_write_is_logged_as_history() -> None:
-    assert python_tasks_module._LOGGED_MODES["history"] is WriteMode.HISTORY
 
 
 def test_a_history_python_asset_gets_its_history(py: PyWorld) -> None:

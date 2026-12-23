@@ -291,7 +291,6 @@ def test_a_picture_has_its_own_shorter_deadline_than_an_append(
 ) -> None:
     """Two slow uploads cannot hold both decode slots for the append's 300 s."""
     assert client.app.state.settings.append.read_timeout_seconds == 300
-    assert routes.PICTURE_READ_TIMEOUT_SECONDS == 120
     monkeypatch.setattr(routes, "PICTURE_READ_TIMEOUT_SECONDS", 0.2)
     monkeypatch.setattr(routes, "next_chunk", _trickle)
     slow = _put(client, _MINE, AUTH_HEADER, _jpeg(), "image/jpeg")

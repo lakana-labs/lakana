@@ -376,6 +376,27 @@ def plan_moves(
     return sorted(moves, key=lambda move: (move.model, move.pointer))
 
 
+def model_issue(model: str, message: str) -> ProjectIssue:
+    """Make a refusal of `lakana.yaml` that names a model, shown only to the model's readers.
+
+    A reader of the failed deploy who may not read the model is shown no line for it
+    (`lakana_core.projects.issues.error_for_reader`), as for any other withheld target (#1049).
+
+    Parameters
+    ----------
+    model
+        The model's dotted name.
+    message
+        The refusal.
+
+    Returns
+    -------
+    ProjectIssue
+        The issue on `lakana.yaml`, with the model as its target.
+    """
+    return ProjectIssue(_CONFIG, None, message, targets=(model,), withheld="")
+
+
 def version_issues(
     session: Session,
     environment: str,
@@ -403,7 +424,8 @@ def version_issues(
     Returns
     -------
     list of ProjectIssue
-        One per refused pointer, in model and pointer order.
+        One per refused pointer, in model and pointer order, each with the model as its target
+        (`model_issue`).
     """
     issues: list[ProjectIssue] = []
     for model in sorted(wanted):
@@ -411,17 +433,15 @@ def version_issues(
         for pointer, version in sorted(wanted[model].items()):
             said = {"pointer": pointer, "model": model, "version": version}
             if model not in trained:
-                issues.append(ProjectIssue(_CONFIG, None, POINTER_NOT_TRAINED_HERE.format(**said)))
+                issues.append(model_issue(model, POINTER_NOT_TRAINED_HERE.format(**said)))
             elif (
                 artifact_id is None
                 or (readable is not None and model not in readable)
                 or not live_model_version(session, artifact_id, version)
             ):
                 issues.append(
-                    ProjectIssue(
-                        _CONFIG,
-                        None,
-                        POINTER_VERSION_MISSING.format(**said, environment=environment),
+                    model_issue(
+                        model, POINTER_VERSION_MISSING.format(**said, environment=environment)
                     )
                 )
     return issues

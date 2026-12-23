@@ -311,6 +311,7 @@ for (const theme of ["light", "dark"] as const) {
     // Since the flat panels (decided 2026-11-14) Overview needs about 130 px more than 800, and a
     // 1280 × 800 window may scroll it; it must still fit a 1920 × 1080 window.
     test("Overview fits 1920 × 1080 without scrolling for the typical table", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await page.setViewportSize({ width: 1920, height: 1080 });
       await openTable(page);
       await expect(

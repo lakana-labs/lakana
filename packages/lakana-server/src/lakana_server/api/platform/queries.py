@@ -847,7 +847,7 @@ def _whole_result(
         refuse_unwritable(table, result_format, query_id=query_id, environment=env)
         # A route defined with `def` already runs in the threadpool, so the file is written
         # off the event loop; the temporary file follows TMPDIR.
-        target = tempfile.TemporaryFile()  # ruff: ignore[open-file-with-context-handler] -- the response closes it
+        target = tempfile.TemporaryFile()  # ruff: ignore[open-file-without-context-manager] -- the response closes it
         if result_format == "csv":
             write_csv(table, target)
             media_type = CSV_MEDIA_TYPE

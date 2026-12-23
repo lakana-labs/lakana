@@ -70,6 +70,7 @@ import sqlglot.expressions as exp
 from sqlalchemy import ColumnElement, and_, or_, select, update
 from sqlalchemy.orm import Session
 
+from lakana_core import sql_dialect
 from lakana_core.audit.service import AuditService
 from lakana_core.auth import (
     Action,
@@ -129,7 +130,7 @@ from lakana_core.errors import (
 from lakana_core.heap import trim_heap
 from lakana_core.identifiers import NamespacePath, TableRef, shown
 from lakana_core.identity.task_tokens import resolve_task_token_scope
-from lakana_core.lineage import extract_lineage
+from lakana_core.lineage import LineageTooLargeError, extract_lineage
 from lakana_core.log_events import LogEvent, log_event
 from lakana_core.models import (
     AuditEventType,
@@ -1845,7 +1846,7 @@ def _bind_sources(sources: Mapping[str, TableSource]) -> dict[str, TableSource] 
             file_format=source.file_format,
             columns={
                 column: (
-                    source.mask_types[column].sql(dialect="duckdb")
+                    sql_dialect.render(source.mask_types[column])
                     if column in source.column_masks
                     else type_name
                 )
@@ -3099,9 +3100,30 @@ def _watching_for_cancel(
         thread.join(_CANCEL_WATCH_JOIN_SECONDS)
 
 
+def _lineage_of(sql: str) -> dict[str, list[dict[str, str]]] | None:
+    """Trace a statement's columns, unless that takes too long.
+
+    Lineage is only shown, so a query that is fine otherwise runs without it.
+
+    Parameters
+    ----------
+    sql
+        The statement.
+
+    Returns
+    -------
+    dict or None
+        What `extract_lineage` returns; `None`, stored as no lineage, if it is unknown.
+    """
+    try:
+        return extract_lineage(sql)
+    except LineageTooLargeError:
+        return None
+
+
 def _statement_of(
     session: Session, run: QueryRun
-) -> tuple[str, list[str], dict[str, list[dict[str, str]]]]:
+) -> tuple[str, list[str], dict[str, list[dict[str, str]]] | None]:
     """Give the statement a read or write run executes, with its table names and its lineage.
 
     A run bound to a check result stores a placeholder (`check_rows_sql_text`) instead of the
@@ -3120,7 +3142,7 @@ def _statement_of(
     -------
     tuple
         The SQL, the dotted names it reads (`extract_table_refs`) and its lineage
-        (`extract_lineage`).
+        (`_lineage_of`).
 
     Raises
     ------
@@ -3133,11 +3155,11 @@ def _statement_of(
     """
     if run.check_result_id is None:
         check_blacklist(run.sql_text)
-        return run.sql_text, extract_table_refs(run.sql_text), extract_lineage(run.sql_text)
+        return run.sql_text, extract_table_refs(run.sql_text), _lineage_of(run.sql_text)
     sql = check_rows_sql(session, run.check_result_id, run.environment_id)
     try:
         check_blacklist(sql)
-        return sql, extract_table_refs(sql), extract_lineage(sql)
+        return sql, extract_table_refs(sql), _lineage_of(sql)
     except (LakanaError, *SQL_SYNTAX_ERRORS) as exc:
         raise ValidationError(CHECK_ROWS_SQL_REFUSED) from exc
 

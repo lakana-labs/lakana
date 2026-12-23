@@ -22,17 +22,16 @@ from pyiceberg.exceptions import CommitFailedException, NamespaceNotEmptyError
 from pyiceberg.schema import Schema
 from pyiceberg.table.update import AssertTableUUID
 from pyiceberg.types import LongType, NestedField, StringType
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import shared_seaweedfs
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.catalog.location_sweep import sweep_table_locations
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine, db_now
-from lakana_core.models import Base
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
 from lakana_server.settings import Settings
-from tests.server_test_helpers import SeaweedFsContainer
 
 pytestmark = pytest.mark.integration
 
@@ -55,8 +54,8 @@ def _free_port() -> int:
 def test_an_external_pyiceberg_client_creates_and_reads_a_table() -> None:
     """The full lifecycle, driven by an unmodified pyiceberg RestCatalog."""
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres(schema="orm") as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         bucket_client = seaweedfs.get_client()
         bucket_client.make_bucket("lakana")
@@ -69,16 +68,8 @@ def test_an_external_pyiceberg_client_creates_and_reads_a_table() -> None:
         )
 
         # The app's lifespan bootstraps the admin principal but does not run
-        # migrations (that is a separate deploy step in production); create
-        # the schema directly, matching the pattern in
-        # `packages/lakana-server/tests/conftest.py`'s `settings` fixture.
-        # Its own `try/finally` keeps this engine from leaking if anything
-        # below raises before the server is even started.
-        schema_engine = create_engine(settings.database)
-        try:
-            Base.metadata.create_all(schema_engine)
-        finally:
-            schema_engine.dispose()
+        # migrations (that is a separate deploy step in production); the database
+        # comes with the schema of `Base.metadata` already created (`schema="orm"`).
 
         app = create_app(settings)
         port = _free_port()

@@ -245,12 +245,12 @@ def _random(
 def test_a_file_dense_with_findings_is_scanned_in_bounded_time(
     line: Callable[[random.Random], str],
 ) -> None:
-    """Thousands of findings in 64 KiB: linear (the 1 MiB case is below, marked slow)."""
+    """Hundreds of findings in 16 KiB (growth with the size is the slow test below)."""
     draw = random.Random(1)
-    text = "".join(line(draw) for _ in range(4_000))[: 64 * 1024]
+    text = "".join(line(draw) for _ in range(1_000))[: 16 * 1024]
     started = time.perf_counter()
     found = scan_text("assets/a.sql", text)
-    assert len(found) > 1_000
+    assert len(found) > 300
     assert time.perf_counter() - started < 5.0
 
 
@@ -299,9 +299,9 @@ def test_the_scan_time_grows_linearly_with_the_findings() -> None:
 def test_one_long_line_dense_with_findings_is_scanned_in_bounded_time() -> None:
     """A line's allowlists and excuse are checked once, however many findings it holds."""
     draw = random.Random(2)
-    text = " ".join(f"key={_random(draw, 14)}" for _ in range(4_000))[: 64 * 1024]
+    text = " ".join(f"key={_random(draw, 14)}" for _ in range(1_000))[: 16 * 1024]
     started = time.perf_counter()
-    assert len(scan_text("assets/a.sql", text)) > 1_000
+    assert len(scan_text("assets/a.sql", text)) > 300
     assert time.perf_counter() - started < 5.0
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
 import re
 from collections.abc import Callable, Coroutine, Iterable
@@ -364,22 +365,42 @@ def describe_openapi(app: FastAPI, routers: Iterable[APIRouter]) -> None:
         The routers whose routes the document describes; their functions' ``Parameters``
         sections (`parameter_docs`) are the source.
     """
-    endpoints = {
-        (route.path, method.lower()): inspect.getdoc(route.endpoint)
-        for router in routers
-        for route in router.routes
-        if isinstance(route, APIRoute)
-        for method in route.methods or ()
-    }
-    docs = {key: parameter_docs(doc) for key, doc in endpoints.items()}
-    returns = {
-        key: " ".join(text for text in section_docs(doc, "Returns").values() if text) or None
-        for key, doc in endpoints.items()
-    }
-    models = _models(
-        route for router in routers for route in router.routes if isinstance(route, APIRoute)
-    )
+    routers = tuple(routers)
     original = app.openapi
+
+    @functools.cache
+    def documented() -> tuple[
+        dict[tuple[str, str], dict[str, str]],
+        dict[tuple[str, str], str | None],
+        dict[str, type[BaseModel]],
+    ]:
+        """Read the routes' and models' documented text, once, when the document is first built.
+
+        Reading it costs about 10 ms, which an app that never builds its document (a test,
+        a server nobody asks for `/openapi.json`) does not pay.
+
+        Returns
+        -------
+        tuple
+            The ``Parameters`` entries and the ``Returns`` text of each operation, by
+            ``(path, method)``, and each model by its class name (`_models`).
+        """
+        endpoints = {
+            (route.path, method.lower()): inspect.getdoc(route.endpoint)
+            for router in routers
+            for route in router.routes
+            if isinstance(route, APIRoute)
+            for method in route.methods or ()
+        }
+        docs = {key: parameter_docs(doc) for key, doc in endpoints.items()}
+        returns = {
+            key: " ".join(text for text in section_docs(doc, "Returns").values() if text) or None
+            for key, doc in endpoints.items()
+        }
+        models = _models(
+            route for router in routers for route in router.routes if isinstance(route, APIRoute)
+        )
+        return docs, returns, models
 
     def openapi() -> dict[str, Any]:
         """Build the document, then describe the parameters that have no text yet.
@@ -389,6 +410,7 @@ def describe_openapi(app: FastAPI, routers: Iterable[APIRouter]) -> None:
         dict
             The OpenAPI document.
         """
+        docs, returns, models = documented()
         document = original()
         for path, item in document["paths"].items():
             for method, operation in item.items():

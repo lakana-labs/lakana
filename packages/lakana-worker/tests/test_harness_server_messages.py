@@ -12,9 +12,15 @@ A SQL asset's message is reworded by the worker the same way (`sql_asset_mismatc
 The SDK's artifact client compares the server's answers with three more texts, and this file
 pins two of them: `_UPLOAD_GONE` and `_NOT_STORED`. The third, `_BUSY_TYPE`, names a server
 class, which this package may not import; `test_artifacts_read.py` of `lakana-server` pins it.
+
+The harness also tells the worker's refusals of a whole query run (`pipeline._refuse`) from a
+refused table by their words, to give each its own hint; this file keeps the two in step.
 """
 
 from __future__ import annotations
+
+import ast
+import inspect
 
 from lakana import runner
 from lakana.errors import ValidationError
@@ -27,6 +33,7 @@ from lakana_core.catalog.schema_compat import (
     SchemaDiff,
     SchemaMismatchError,
 )
+from lakana_worker import pipeline
 from lakana_worker.task_outcome import sql_asset_mismatch_message
 
 
@@ -72,3 +79,41 @@ def test_the_worker_rewords_the_advice_the_server_gives_and_keeps_any_other_text
         "new schema, add `evolve_schema: true` to the asset's front matter"
     )
     assert sql_asset_mismatch_message("other words", "gold.t") == "other words"
+
+
+def _refusals_of_a_whole_run() -> set[str]:
+    """Read the messages the worker passes to `_refuse`, from its source.
+
+    Returns
+    -------
+    set of str
+        Each message constant's value.
+    """
+    tree = ast.parse(inspect.getsource(pipeline))
+    names = {
+        node.args[2].id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_refuse"
+        and isinstance(node.args[2], ast.Name)
+    }
+    calls = sum(
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_refuse"
+        for node in ast.walk(tree)
+    )
+    assert calls == len(names), "every refusal of a whole run is a named message constant"
+    return {getattr(pipeline, name) for name in names}
+
+
+def test_the_harness_has_a_hint_for_each_refusal_of_a_whole_run() -> None:
+    """A new or reworded refusal would otherwise fall back to the READ_TABLE hint (#956)."""
+    assert (
+        set(runner._RUN_REFUSED_HINTS)
+        == _refusals_of_a_whole_run()
+        == {
+            pipeline._DELETED_PRINCIPAL_MESSAGE,
+            pipeline._INACTIVE_PRINCIPAL_MESSAGE,
+            pipeline._INVALID_TASK_TOKEN_MESSAGE,
+        }
+    )

@@ -24,6 +24,7 @@ import importlib.util
 import json
 import os
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -116,8 +117,13 @@ def slow():
     time.sleep(300)
 '''
 
+_RACY_OTHER_WROTE = Path(tempfile.gettempdir()) / f"lakana-racy-{uuid.uuid4().hex}"
+"""The file the test creates once the other writer's append has landed (and before the project's
+first run, which has no other writer): the asset waits for it instead of sleeping a fixed time."""
+
 _RACY = '''\
 import time
+from pathlib import Path
 
 import polars as pl
 from lakana import asset
@@ -125,10 +131,12 @@ from lakana import asset
 
 @asset(retries=0)
 def racy() -> pl.DataFrame:
-    """Slow enough for another writer to get in first."""
-    time.sleep(6)
+    """Slow enough for another writer to get in first: it waits until that writer has written."""
+    deadline = time.monotonic() + 60
+    while not Path("@MARKER@").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
     return pl.DataFrame({"id": [42]})
-'''
+'''.replace("@MARKER@", str(_RACY_OTHER_WROTE))
 
 _NESTED = '''\
 import polars as pl
@@ -332,7 +340,9 @@ def test_a_concurrent_write_fails_the_attempt_with_a_conflict(
     """Exit criterion: the 409. The one uncounted conflict retry then succeeds on fresh state."""
     admin, env = stack.admin, project.environment
     # The project's own first run creates the table: a person may not create a declared name.
+    _RACY_OTHER_WROTE.touch()  # no other writer in this run: the asset need not wait
     stack.succeed(env, admin.runs.start(env, project.repository, select=["gold.racy"]).id)
+    _RACY_OTHER_WROTE.unlink()
     run = admin.runs.start(env, project.repository, select=["gold.racy"])
     wrote = threading.Event()
     errors: list[BaseException] = []
@@ -346,14 +356,18 @@ def test_a_concurrent_write_fails_the_attempt_with_a_conflict(
                 time.sleep(0.1)
             with lakana.Client(stack.url, TOKEN, timeout=60.0) as other:
                 other.tables.append(env, "gold.racy", pa.table({"id": pa.array([7], pa.int64())}))
+            _RACY_OTHER_WROTE.touch()
             wrote.set()
         except BaseException as error:
             errors.append(error)
 
     thread = threading.Thread(target=interfere, daemon=True)
     thread.start()
-    finished = stack.finish(env, run.id)
-    thread.join(timeout=30)
+    try:
+        finished = stack.finish(env, run.id)
+        thread.join(timeout=30)
+    finally:
+        _RACY_OTHER_WROTE.unlink(missing_ok=True)
     assert wrote.is_set(), errors
     attempts = task_attempts(stack, run.id, "gold.racy")
     assert [attempt.outcome for attempt in attempts] == [

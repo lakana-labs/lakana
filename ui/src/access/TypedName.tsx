@@ -43,6 +43,11 @@ export interface TypedNameProps {
   readonly busy: boolean;
   /** Closes the dialog. */
   readonly onCancel: () => void;
+  /**
+   * Whether the dialog has what it needs to offer the delete; yes by default. Until then only
+   * Cancel shows, and it stays the same button, with its focus, when the rest joins it.
+   */
+  readonly ready?: boolean;
 }
 
 /**
@@ -58,6 +63,7 @@ export interface TypedNameProps {
  * @param props.held - Why the button is held.
  * @param props.busy - Whether the delete is on its way.
  * @param props.onCancel - Closes the dialog.
+ * @param props.ready - Whether the delete is offered yet.
  * @returns The field and the buttons.
  */
 export function TypedName({
@@ -69,30 +75,35 @@ export function TypedName({
   held,
   busy,
   onCancel,
+  ready = true,
 }: TypedNameProps): JSX.Element {
   const { t } = useTranslation();
   const heldId = useId();
   return (
     <>
-      <TextField className="field" value={typed} onChange={onTyped}>
-        <Label>{label}</Label>
-        <Input autoComplete="off" spellCheck={false} />
-      </TextField>
+      {ready && (
+        <TextField className="field" value={typed} onChange={onTyped}>
+          <Label>{label}</Label>
+          <Input autoComplete="off" spellCheck={false} />
+        </TextField>
+      )}
       <div className="step-actions">
-        <PendingButton
-          type="submit"
-          className="button button-primary"
-          pending={busy}
-          isDisabled={!matches}
-          {...(matches ? {} : { "aria-describedby": heldId })}
-        >
-          {submit}
-        </PendingButton>
+        {ready && (
+          <PendingButton
+            type="submit"
+            className="button button-primary"
+            pending={busy}
+            isDisabled={!matches}
+            {...(matches ? {} : { "aria-describedby": heldId })}
+          >
+            {submit}
+          </PendingButton>
+        )}
         <Button className="button" onPress={onCancel}>
           {t("dialog.cancel")}
         </Button>
       </div>
-      {!matches && (
+      {ready && !matches && (
         <p className="step-status" id={heldId}>
           {held}
         </p>

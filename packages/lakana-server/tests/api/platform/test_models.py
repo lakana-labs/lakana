@@ -13,6 +13,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+import lakana_core.ml.tracking as tracking
+from lakana_core.auth import Action, Securable
+from lakana_core.catalog.service import CatalogService
+from lakana_core.catalog.writes import SnapshotPin
+from lakana_core.errors import PermissionDenied
+from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.models import (
     Environment,
     EnvironmentDeployment,
@@ -1224,3 +1230,94 @@ def test_comparisons_of_a_table_or_a_plain_artifact_are_refused_as_for_the_model
         assert (listed.status_code, listed.json()) == (model.status_code, model.json()), name
     notes = compared.get(f"{_ENV}/namespaces/models/models/notes/comparisons", headers=AUTH_HEADER)
     assert notes.json()["code"] == "not_a_model"
+
+
+def _commit_answer(client: TestClient) -> Any:  # ruff: ignore[any-type]
+    """Send a new attempt's commit of `models.churn` and answer what the server said.
+
+    Parameters
+    ----------
+    client
+        The test client.
+
+    Returns
+    -------
+    httpx.Response
+        The commit's answer.
+    """
+    trainer = _trainer(client)
+    upload_id = _begin(client, trainer.headers)
+    return client.post(
+        f"{_MODELS}/uploads/{upload_id}/commit",
+        headers=trainer.headers,
+        json={"record": _record(client, trainer)},
+    )
+
+
+def _stored(client: TestClient) -> list[int]:
+    """List the stored versions of `models.churn`.
+
+    Parameters
+    ----------
+    client
+        The test client.
+
+    Returns
+    -------
+    list of int
+        Their numbers.
+    """
+    page = client.get(f"{_MODELS}/versions", headers=AUTH_HEADER).json()
+    return sorted(v["version"] for v in page["items"])
+
+
+def test_a_commit_its_run_may_not_track_answers_403_and_stores_nothing(
+    trained: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`model_tracking_not_granted`: no version is stored (#991)."""
+    real = GrantAuthorization.authorize
+
+    def no_create(
+        self: GrantAuthorization, principal: object, action: Action, securable: Securable
+    ) -> None:
+        if action is Action.CREATE_TABLE and securable.table == "churn__params":
+            raise PermissionDenied("no grant")
+        real(self, principal, action, securable)  # ty: ignore[invalid-argument-type]
+
+    monkeypatch.setattr(GrantAuthorization, "authorize", no_create)
+    answer = _commit_answer(trained)
+    assert answer.status_code == 403, answer.text
+    assert answer.json()["code"] == "model_tracking_not_granted"
+    assert "so no version was stored" in answer.json()["detail"]
+    assert _stored(trained) == [1]
+
+
+def test_a_table_not_the_models_answers_422_and_stores_nothing(
+    trained: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`model_tracking_not_own`: a table someone else made holds the name (#991)."""
+    foreign = uuid.uuid4()
+    monkeypatch.setattr(tracking, "resolve_table_id", lambda *args: foreign)
+    monkeypatch.setattr(
+        CatalogService, "_tracking_state", lambda self, ref: (SnapshotPin(foreign, 1), {})
+    )
+    answer = _commit_answer(trained)
+    assert answer.status_code == 422, answer.text
+    assert answer.json()["code"] == "model_tracking_not_own"
+    assert _stored(trained) == [1]
+
+
+def test_a_tracking_write_refused_after_the_version_answers_403_with_its_own_code(
+    trained: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`model_tracking_refused`: unlike the other two, a version is stored (#991)."""
+
+    def locked(*args: object, **kwargs: object) -> object:
+        raise PermissionDenied("the environment is locked down", code="protected_write_denied")
+
+    monkeypatch.setattr(CatalogService, "write_batches", locked)
+    answer = _commit_answer(trained)
+    assert answer.status_code == 403, answer.text
+    assert answer.json()["code"] == "model_tracking_refused"
+    assert answer.json()["detail"].startswith("Version 2 of the model `models.churn` is stored")
+    assert _stored(trained) == [1, 2]
