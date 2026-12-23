@@ -1152,7 +1152,7 @@ UI_LOCKSTEP = {
 
 
 def test_dependabot_watches_ui_and_keeps_the_gate_tools_apart() -> None:
-    """Runtime packages move together; each gate tool moves alone, except exact lockstep pins.
+    """Runtime packages move together; each gate tool is proposed alone, except exact lockstep pins.
 
     ``typescript`` and ``typescript-eslint`` stay apart on purpose: TypeScript 7 is held back
     until typescript-eslint supports it.

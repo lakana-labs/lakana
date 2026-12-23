@@ -234,6 +234,12 @@ until you split it. A query like that still runs, and its lineage is not recorde
 
 Upgrade the server and every worker together, so that both apply the same limit.
 
+### New passkeys may use ES384
+
+The server now also accepts passkeys that sign with ES384, and a browser or security key may choose
+it for a new one. Existing passkeys keep working. If you go back to an earlier release, a person who
+added such a passkey cannot sign in with it there.
+
 ### Building a project's environment is stricter about broken packages
 
 The images now carry uv 0.14, which refuses packages that uv 0.13 still installed. With the

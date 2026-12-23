@@ -167,9 +167,11 @@ Dependabot opens its pull requests per tool or group. They land together, to run
 
 - **Routine updates share one pull request**, `ruff`, `ty` and the interface's tools included. Each
   Dependabot pull request is one commit on the branch (`git cherry-pick`), and the description lists
-  every version, because the squash merge leaves one commit on `main`.
+  every version, because the squash merge leaves one commit on `main`. Its title starts with `deps:`
+  as soon as one of them ships, so that the changelog shows it.
 - **An update gets a pull request of its own** when it is a new major version, or when Lakana's code
-  has to change for it. A test that only has to follow the new version stays in the shared one.
+  has to change for it. A new `0.x` counts as major only if its release notes name a breaking change
+  that reaches Lakana. A test that only has to follow the new version stays in the shared one.
 - **Nothing else goes in.** No feature or fix shares a pull request with an update.
 
 Read the release notes of what ships before it lands. Close what Dependabot leaves open afterwards.
