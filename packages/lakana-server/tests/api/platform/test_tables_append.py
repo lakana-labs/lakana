@@ -1388,28 +1388,30 @@ def test_append_stalled_uploads_do_not_exhaust_the_connection_pool(
     pool (5 + 10 overflow = 15 connections), 16 uploads whose
     `check_can_append` connection was never released would exhaust it,
     exactly the reviewer's reproduction.
+
+    A request that finds the pool exhausted waits 30 s for a connection, so it runs into the
+    20 s timeout here. How long a good answer takes says nothing: a busy machine once took
+    3.5 s.
     """
-    capped = settings.model_copy(update={"append": AppendConfig(max_concurrent=20)})
+    capped = settings.model_copy(
+        update={"append": AppendConfig(max_concurrent=20, read_timeout_seconds=60)}
+    )
     with _running_app(capped) as (base_url, port):
         _setup_dev_sales_table(base_url, tmp_path)
 
         stalled = [_open_stalled_append_connection(port, _APPEND_PATH) for _ in range(16)]
         try:
             time.sleep(0.5)  # let every upload's pre-check and rollback complete
-
-            start = time.monotonic()
             response = requests.get(
                 f"{base_url}/api/v1/environments/dev/namespaces/gold/tables",
                 headers=AUTH_HEADER,
-                timeout=5,
+                timeout=20,
             )
-            elapsed = time.monotonic() - start
         finally:
             for sock in stalled:
                 sock.close()
 
     assert response.status_code == 200, response.text
-    assert elapsed < 3.0, f"an unrelated request took {elapsed:.1f}s -- the pool was exhausted"
 
 
 def test_append_over_the_concurrency_cap_is_503_with_retry_after(
