@@ -53,6 +53,7 @@ HEAVY_ONLY = "!cancelled() && needs.changes.outputs.docs_only != 'true'"
         ["packages/lakana/README.md"],
         ["mkdocs.yml"],
         ["mkdocs.yml", "docs/site/how-to/new-page.md"],
+        [".release-please-manifest.json", "CHANGELOG.md"],
         ["docs/agent/architecture.md"],
     ],
 )
@@ -93,6 +94,9 @@ def test_documentation_changes_are_docs_only(paths: list[str]) -> None:
         ["mkdocs.yml", "pyproject.toml"],
         ["MKDOCS.YML"],
         ["sub/mkdocs.yml"],
+        ["sub/.release-please-manifest.json"],
+        ["release-please-config.json"],
+        [".release-please-manifest.json", "CHANGELOG.md", "uv.lock"],
         ["mkdocs.yml", "docs/examples/getting-started/run.sh"],
         ["mkdocs.yml", "docs/examples/README.md"],
     ],
@@ -1006,9 +1010,11 @@ def test_jobs_that_guard_every_change_have_no_condition(workflow: str, name: str
         # It waits for the other jobs and must still run after one of them failed.
         assert _jobs(workflow)[name]["if"] == "${{ !cancelled() }}"
     elif name == "docs":
-        # Only a scheduled or manual run, which comes after the pull request's own, skips it.
+        # A scheduled or manual run comes after the pull request's own, and a run that Dependabot
+        # started tests nothing (`test (3.14)` fails there): only these two skip it.
         assert _jobs(workflow)[name]["if"] == (
-            "${{ !cancelled() && needs.changes.outputs.nightly != 'true' }}"
+            "${{ !cancelled() && needs.changes.outputs.nightly != 'true'"
+            " && needs.changes.outputs.deferred != 'true' }}"
         )
     elif name == "release-gate":
         assert _jobs(workflow)[name]["if"] == (

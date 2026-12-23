@@ -1206,7 +1206,7 @@ def test_the_3_14_run_uploads_its_coverage_report_also_when_the_gate_fails() -> 
     steps = _test_steps()
     names = list(steps)
     upload = steps["Upload the coverage report"]
-    assert upload["if"] == "always() && " + MEASURED
+    assert upload["if"] == ("always() && needs.changes.outputs.deferred != 'true' && " + MEASURED)
     assert upload["uses"].startswith("actions/upload-artifact@")
     assert upload["with"]["name"] == "coverage-report"
     assert upload["with"]["path"] == "coverage.json"
@@ -1337,7 +1337,7 @@ def test_the_required_test_checks_pass_only_when_every_shard_did() -> None:
     """``test (3.14)``, and the full run's ``test (3.11)``, fail on a shard that did not succeed."""
     job = _jobs("ci.yml")["test"]
     assert job["needs"] == ["changes", "unit"]
-    first = job["steps"][0]
+    first = job["steps"][1]  # after "Not tested yet", which can only fail
     assert first["name"] == "Unit test shards"
     assert first["if"] == (
         "needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'"
@@ -1544,7 +1544,7 @@ def test_each_event_has_its_own_concurrency_group() -> None:
 def test_the_changes_job_reports_the_tier_and_the_version_to_test() -> None:
     """The tier is an output of ``changes``; 3.11 is tested only in the full run."""
     outputs = _jobs("ci.yml")["changes"]["outputs"]
-    for name in ("nightly", "full", "integration"):
+    for name in ("nightly", "full", "integration", "deferred"):
         assert outputs[name] == f"${{{{ steps.tier.outputs.{name} }}}}"
     assert outputs["python_versions"] == (
         "${{ steps.tier.outputs.full == 'true' && '[\"3.11\"]' || '[\"3.14\"]' }}"
@@ -1581,6 +1581,7 @@ def _tier(
     last_sha: str = "",
     sha: str = "a" * 40,
     gh_fails: bool = False,
+    triggered_by: str = "octocat",
 ) -> dict[str, str]:
     """Run the ``tier`` step the way Actions does and read what it outputs.
 
@@ -1600,6 +1601,8 @@ def _tier(
         ``GITHUB_SHA``.
     gh_fails
         Whether the lookup of the last scheduled run fails.
+    triggered_by
+        ``github.triggering_actor``: who started this attempt of the run.
 
     Returns
     -------
@@ -1623,10 +1626,12 @@ def _tier(
         "EVENT": event,
         "ACTION": action,
         "LABELS": labels,
+        "TRIGGERED_BY": triggered_by,
         "FAKE_LAST_SHA": last_sha,
         "FAKE_GH_FAIL": "1" if gh_fails else "0",
     }
-    assert set(step["env"]) == {"GH_TOKEN", "EVENT", "ACTION", "LABELS"}
+    assert set(step["env"]) == {"GH_TOKEN", "EVENT", "ACTION", "LABELS", "TRIGGERED_BY"}
+    assert step["env"]["TRIGGERED_BY"] == "${{ github.triggering_actor }}"
     assert step["env"]["ACTION"] == "${{ github.event.action }}"
     shell = step["shell"].replace("{0}", "").split()
     script = tmp_path / "tier.sh"
@@ -1643,6 +1648,7 @@ def test_a_pull_request_gets_the_lean_tier(tmp_path: Path) -> None:
         "full": "false",
         "idle": "false",
         "integration": "false",
+        "deferred": "false",
     }
 
 
@@ -1662,6 +1668,27 @@ def test_a_label_that_only_looks_like_it_adds_nothing(tmp_path: Path, labels: st
     assert _tier(tmp_path, "pull_request", labels=labels)["integration"] == "false"
 
 
+def test_a_run_that_dependabot_started_is_deferred(tmp_path: Path) -> None:
+    """Also with the label: its updates are tested in the pull request they land in."""
+    outputs = _tier(
+        tmp_path, "pull_request", labels='["ci:integration"]', triggered_by="dependabot[bot]"
+    )
+    assert outputs["deferred"] == "true"
+    assert outputs["integration"] == "false"
+
+
+@pytest.mark.parametrize("triggered_by", ["octocat", "dependabot", ""])
+def test_a_run_anyone_else_started_is_tested(tmp_path: Path, triggered_by: str) -> None:
+    """A maintainer's push or re-run on a Dependabot branch, and an actor nobody can read."""
+    assert _tier(tmp_path, "pull_request", triggered_by=triggered_by)["deferred"] == "false"
+
+
+@pytest.mark.parametrize("event", ["push", "schedule", "workflow_dispatch"])
+def test_only_a_pull_request_run_is_deferred(tmp_path: Path, event: str) -> None:
+    """Whoever started it: ``main`` and a full run are always tested."""
+    assert _tier(tmp_path, event, triggered_by="dependabot[bot]")["deferred"] == "false"
+
+
 def test_a_push_to_main_gets_the_lean_tier(tmp_path: Path) -> None:
     """The night covers what a push to ``main`` does not run; a label means nothing there."""
     outputs = _tier(tmp_path, "push", labels='["ci:integration"]')
@@ -1673,7 +1700,13 @@ def test_a_push_to_main_gets_the_lean_tier(tmp_path: Path) -> None:
 def test_a_manual_run_is_the_full_tier_without_asking_the_api(tmp_path: Path) -> None:
     """It runs on the chosen branch whatever the last night did, even if ``gh`` is broken."""
     outputs = _tier(tmp_path, "workflow_dispatch", last_sha="a" * 40, gh_fails=True)
-    assert outputs == {"nightly": "true", "full": "true", "idle": "false", "integration": "true"}
+    assert outputs == {
+        "nightly": "true",
+        "full": "true",
+        "idle": "false",
+        "integration": "true",
+        "deferred": "false",
+    }
 
 
 def test_a_scheduled_run_tests_main_when_it_has_a_commit_the_last_good_night_did_not(
@@ -1681,13 +1714,25 @@ def test_a_scheduled_run_tests_main_when_it_has_a_commit_the_last_good_night_did
 ) -> None:
     """The head of ``main`` differs from the last successful scheduled run's: the full tier."""
     outputs = _tier(tmp_path, "schedule", last_sha="b" * 40, sha="a" * 40)
-    assert outputs == {"nightly": "true", "full": "true", "idle": "false", "integration": "true"}
+    assert outputs == {
+        "nightly": "true",
+        "full": "true",
+        "idle": "false",
+        "integration": "true",
+        "deferred": "false",
+    }
 
 
 def test_a_scheduled_run_with_nothing_new_is_idle(tmp_path: Path) -> None:
     """The same commit was tested by the last successful scheduled run: no job tests anything."""
     outputs = _tier(tmp_path, "schedule", last_sha="a" * 40, sha="a" * 40)
-    assert outputs == {"nightly": "true", "full": "false", "idle": "true", "integration": "false"}
+    assert outputs == {
+        "nightly": "true",
+        "full": "false",
+        "idle": "true",
+        "integration": "false",
+        "deferred": "false",
+    }
 
 
 @pytest.mark.parametrize("last_sha", ["", "not-a-sha"])
@@ -1814,6 +1859,20 @@ def test_a_ui_only_pull_request_skips_the_python_unit_jobs(
     """The ``unit`` shards and ``quarantined tests`` skip; every required check still runs."""
     started = {name for name, job in _jobs("ci.yml").items() if runs(job, outputs)}
     assert started == expected
+
+
+def test_a_deferred_pull_request_runs_no_test_and_cannot_merge() -> None:
+    """Skipped required checks count as passing, so ``test (3.14)`` reports, and fails first."""
+    outputs = {**UI_ONLY, "ui_only": "false", "deferred": "true"}
+    started = {name for name, job in _jobs("ci.yml").items() if runs(job, outputs)}
+    assert started == {"changes", "test", "release-gate", "budgets"}
+    first = _jobs("ci.yml")["test"]["steps"][0]
+    assert first["if"] == "needs.changes.outputs.deferred == 'true'"
+    done = subprocess.run(["bash", "-e", "-c", first["run"]], capture_output=True, text=True)
+    assert done.returncode == 1
+    assert "Re-run all jobs" in done.stdout
+    later = [s for s in _jobs("ci.yml")["test"]["steps"][1:] if "always()" in s.get("if", "")]
+    assert not [s["name"] for s in later if _step_runs(s, outputs)]
 
 
 _STEP_TERM = re.compile(

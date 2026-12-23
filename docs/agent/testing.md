@@ -372,7 +372,8 @@ is listed in a pull request that is not docs-only. The same file refuses a Markd
 it proves the content was tested (below).
 
 "Documentation" is defined in one place, `scripts/docs_only.py`: a file under `docs/`, the root
-`mkdocs.yml` (the site's navigation: a new page needs an entry), or a
+`mkdocs.yml` (the site's navigation: a new page needs an entry), the root
+`.release-please-manifest.json` (with `CHANGELOG.md` all that a release pull request changes), or a
 Markdown file that is not inside a package's `src` tree. **`docs/examples/` counts as code**,
 Markdown files included, so that editing an example runs it. Anything else, including a workflow
 file, `LICENSE`, `NOTICE` and an `mkdocs.yml` anywhere but the root, runs the whole pipeline. So does every doubt: an empty or very
@@ -434,11 +435,12 @@ every missing output of it means "the lean tier".
 
 | Event | Runs |
 |---|---|
-| Pull request (draft or not, Dependabot's too) | the lean tier: `lint`, `ui`, `docs`, the 3.14 `unit` shards (four) and `test (3.14)` (the coverage gate and the ratchets), `quarantined tests`, `release gate`, `time budgets` |
+| Pull request (draft or not) | the lean tier: `lint`, `ui`, `docs`, the 3.14 `unit` shards (four) and `test (3.14)` (the coverage gate and the ratchets), `quarantined tests`, `release gate`, `time budgets` |
 | Pull request with the label `ci:integration` | the lean tier plus `integration / ...` (`integration (services)`, `(python assets)`, `(docker)` and `docs-examples`) on a push or a reopening; adding the label, at opening too, starts only the latter, as `integration-label / ...` |
 | Documentation-only pull request into `main` | see the section above: `test (3.14)` (the documentation tests), `docs`, `release gate`, `time budgets` |
 | UI-only pull request into `main` (`ui/`, and documentation, only) | the lean tier without the `unit` shards and `quarantined tests`: `test (3.14)` runs only the Python tests that read files under `ui/`, without the Python coverage gate, and the documentation tests when documentation changed too (see the section above) |
-| Release pull request (branch `release-please--*`) | the lean tier; `release gate` fails until a full run succeeded on its head commit (below) |
+| Dependabot's pull request, as long as only Dependabot pushed to it | nothing: `test (3.14)` fails at once, so it cannot merge (see "CI tiers") |
+| Release pull request (branch `release-please--*`) | as for a documentation-only one; `release gate` fails until a full run succeeded on its head commit (below) |
 | Push to `main`: the squash merge of an up-to-date pull request whose last run was green | `lint`, `docs`, `time budgets` (the rest was just tested on the same tree) |
 | Push to `main`: anything else (a direct push, a re-run that failed, any doubt) | the lean tier |
 | Nightly (02:30 UTC), when `main` changed since the last successful nightly | the full tier (below), and `time budgets` |
@@ -644,6 +646,23 @@ breaks: another Python version, another OS, the services, the examples. So (22 D
    minutes of tests, the examples 29 minutes in `scripts/docs-example-durations.json`). A job
    that nears 50 minutes gets two shards again. `scripts/pytest_selection.py` stays: the 3.14
    shards of the lean tier use it, and the job names are not the matrix's (`unit (3.11)`).
+
+**Dependabot's own runs test nothing** (23 December 2026). Its updates land together in one pull
+request (conventions.md, "Dependency updates"), so a run per proposal tested the same thing twice:
+27 runs and about 1,700 job-minutes in 27 hours. When `github.triggering_actor` is
+`dependabot[bot]`, the `tier` step says `deferred=true`: every lean job skips, and `test (3.14)`
+runs only to fail, because a skipped required check counts as passing. The pull request part of
+`fuzz.yml` skips too. The other workflows (`static`, `secrets`, CodeQL, `conventional`) run as
+always. To land such a pull request alone, choose "Re-run all jobs" or push to its branch
+("Update branch" is enough): the run is then a maintainer's, and the lean tier runs. "Re-run failed
+jobs" is not enough, since it keeps the answer of `changes`.
+
+**The release pull request runs what a documentation-only one does.** It changes only
+`CHANGELOG.md` and `.release-please-manifest.json`, and release-please pushes to it after nearly
+every merge. The code it releases was tested on `main`'s pull requests, `release gate` asks for the
+full tier on its head commit, and the push to `main` after its merge runs the whole lean tier,
+since nothing proves that commit tested. A release pull request that changes anything else gets the
+lean tier.
 
 **The release gate.** `release gate` is a required check. On every pull request but the release
 PR (the head branch `release-please--*`, which `release.yml` opens) it passes at once. On the

@@ -174,6 +174,10 @@ Dependabot opens its pull requests per tool or group. They land together, to run
   that reaches Lakana. A test that only has to follow the new version stays in the shared one.
 - **Nothing else goes in.** No feature or fix shares a pull request with an update.
 
+Dependabot's own pull requests are not tested, and their `test (3.14)` fails on purpose
+(docs/agent/testing.md, "CI tiers"). To land one alone, choose "Re-run all jobs" or push to its
+branch.
+
 Read the release notes of what ships before it lands. Close what Dependabot leaves open afterwards.
 
 ## Duplicated code
