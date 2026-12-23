@@ -1312,6 +1312,21 @@ def test_two_arms_are_refused_in_m8() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("entry", "code"),
+    [
+        ("{name: t, split: {challenger: 60%}}", "ab_test_share_invalid"),
+        ("{name: t, split: {challenger: 10}}", "ab_test_share_invalid"),
+        ("{name: t, split: {}}", "ab_test_config_invalid"),
+        ("{name: Bad Name, split: {challenger: 10%}}", "ab_test_config_invalid"),
+        ("{name: t, shares: 1, split: {challenger: 10%}}", "ab_test_config_invalid"),
+    ],
+)
+def test_a_refused_ab_test_entry_has_its_code(entry: str, code: str) -> None:
+    (issue,) = _issues(_AB % entry)
+    assert issue.code == code
+
+
 @pytest.mark.parametrize("name", ["Retention", "'1st'", "a-b", "a" * 64, "''"])
 def test_a_test_name_is_checked(name: str) -> None:
     """`[a-z][a-z0-9_]{0,62}`: the name salts the assignment and appears in every row.

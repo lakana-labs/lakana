@@ -699,6 +699,10 @@ TOP_LEVEL_AB_TESTS = (
     "between; move it under `environments.<env>.models.ab_tests`."
 )
 """Why `models.ab_tests` is refused at the top level of `lakana.yaml`."""
+AB_TEST_CONFIG_INVALID = "ab_test_config_invalid"
+"""The code of an `ab_tests:` entry that does not parse."""
+AB_TEST_SHARE_INVALID = "ab_test_share_invalid"
+"""The code of an arm's share that is not a percentage from 0.01% to 50%."""
 
 
 def _test_name(value: str) -> str:
@@ -1614,6 +1618,8 @@ def pydantic_issues(
             where = key_line(text, parts)
         # A validator's refusal may carry a stable code (`lakana_core.projects.drift.DriftRefusal`).
         code = getattr(error.get("ctx", {}).get("error"), "code", None)
+        if code is None:
+            code = _ab_test_code(parts)
         model = _model_of(parts)
         issues.append(
             ProjectIssue(
@@ -1626,6 +1632,27 @@ def pydantic_issues(
             )
         )
     return issues
+
+
+def _ab_test_code(parts: Sequence[object]) -> str | None:
+    """Name the code of a refusal of an entry under ``[environments.<env>.]models.ab_tests``.
+
+    Parameters
+    ----------
+    parts
+        The refusal's location, without pydantic's ``[key]``.
+
+    Returns
+    -------
+    str or None
+        `AB_TEST_SHARE_INVALID` for an arm's share (``….<model>.split.<pointer>``),
+        `AB_TEST_CONFIG_INVALID` for anything else of an entry; `None` elsewhere.
+    """
+    names = parts[2:] if parts[:1] == ["environments"] else parts
+    if list(names[:2]) != ["models", "ab_tests"]:
+        return None
+    share = len(names) == 5 and names[3] == "split"
+    return AB_TEST_SHARE_INVALID if share else AB_TEST_CONFIG_INVALID
 
 
 def _model_of(parts: Sequence[object]) -> str | None:

@@ -47,6 +47,17 @@ from lakana_core.models import (
 from lakana_core.projects.issues import ProjectIssue
 from lakana_core.projects.project_config import AbTestConfig
 
+NOT_TRAINED_HERE_CODE = "ab_test_not_trained_here"
+"""The code of `AB_TEST_NOT_TRAINED_HERE`."""
+POINTER_NOT_SET_CODE = "ab_test_pointer_not_set"
+"""The code of `AB_TEST_POINTER_NOT_SET`."""
+POINTER_MOVED_CODE = "ab_test_pointer_moved"
+"""The code of `AB_TEST_POINTER_MOVED` and `AB_TEST_OTHER_POINTER_MOVED`."""
+ARMS_CHANGED_CODE = "ab_test_arms_changed"
+"""The code of `AB_TEST_ARMS_CHANGED`."""
+SAME_VERSION_CODE = "ab_test_same_version"
+"""The code of the warning `AB_TEST_SAME_VERSION`."""
+
 AB_TEST_NOT_TRAINED_HERE = (
     "A/B test `{test}` names `{model}`, which no asset of this repository trains; start A/B "
     "tests in the repository that trains it."
@@ -447,19 +458,19 @@ def ab_test_issues(
         test = configured[model]
         said = {"test": test.name, "model": model, "environment": environment}
         if model not in trained:
-            issues.append(model_issue(model, AB_TEST_NOT_TRAINED_HERE.format(**said)))
+            text = AB_TEST_NOT_TRAINED_HERE.format(**said)
+            issues.append(model_issue(model, text, code=NOT_TRAINED_HERE_CODE))
             continue
         for pointer in sorted(test.split):
             if pointer not in pointers.get(model, {}):
-                issues.append(
-                    model_issue(model, AB_TEST_POINTER_NOT_SET.format(**said, pointer=pointer))
-                )
+                text = AB_TEST_POINTER_NOT_SET.format(**said, pointer=pointer)
+                issues.append(model_issue(model, text, code=POINTER_NOT_SET_CODE))
         before = set(standing_arms.get(model, ()))
         if standing.get(model) == test.name and before != set(test.split):
             text = AB_TEST_ARMS_CHANGED.format(
                 **said, before=_arm_names(before), after=_arm_names(test.split)
             )
-            issues.append(model_issue(model, text))
+            issues.append(model_issue(model, text, code=ARMS_CHANGED_CODE))
     issues.extend(pointer_moved_issues(environment, configured, standing, moves))
     return issues
 
@@ -520,6 +531,7 @@ def pointer_moved_issues(
                 text.format(
                     pointer=move.pointer, model=move.model, test=test.name, environment=environment
                 ),
+                code=POINTER_MOVED_CODE,
             )
         )
     return issues
@@ -544,8 +556,8 @@ def same_version_warnings(
     Returns
     -------
     list of dict
-        One ``{"warning", "tables": [model]}`` per such arm: stored on the run, it is shown only
-        to a reader who may read the model.
+        One ``{"warning", "tables": [model], "code"}`` per such arm: stored on the run, it is
+        shown only to a reader who may read the model.
     """
     warnings: list[dict[str, object]] = []
     for model in sorted(configured):
@@ -564,7 +576,7 @@ def same_version_warnings(
                 others=", ".join(f"`{p}`" for p in others),
                 environment=environment,
             )
-            warnings.append({"warning": text, "tables": [model]})
+            warnings.append({"warning": text, "tables": [model], "code": SAME_VERSION_CODE})
     return warnings
 
 
