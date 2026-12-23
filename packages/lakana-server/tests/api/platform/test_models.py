@@ -1160,6 +1160,7 @@ def test_the_page_is_items_and_next_cursor(compared: TestClient) -> None:
         None,
     )
     # Another list's real cursor is refused, as is one that is no cursor at all.
+    _commit_version(compared, _trainer(compared))
     versions = compared.get(f"{_MODELS}/versions?limit=1", headers=AUTH_HEADER).json()
     assert versions["next_cursor"] is not None
     for cursor in (versions["next_cursor"], "bm90LWEtY3Vyc29y"):
