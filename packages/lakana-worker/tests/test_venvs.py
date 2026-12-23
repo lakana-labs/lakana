@@ -503,12 +503,12 @@ def _leftovers(fake: Fake) -> list[str]:
 def test_a_stop_during_the_build_kills_it_and_caches_nothing(fake: Fake) -> None:
     """#291: a cancel, a lost lease or a drain ends the build within a second or so."""
     fake.behave(sleep=30)
-    stop = threading.Event()
-    threading.Timer(0.3, stop.set).start()
     started = time.monotonic()
 
+    # Stops as soon as uv has recorded its call: a fixed delay sometimes ended before uv had
+    # started on a busy machine, and no call was there to look at (#1023).
     with pytest.raises(VenvBuildStopped, match="stopped"):
-        fake.acquire(stop=stop.is_set)
+        fake.acquire(stop=lambda: bool(fake.calls()))
 
     assert time.monotonic() - started < 5
     assert not _alive(fake.calls()[0]["pid"])
