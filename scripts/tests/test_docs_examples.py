@@ -244,8 +244,12 @@ _START_STUB = """#!/usr/bin/env python3
 # server it answers ^C (SIGINT) by exiting; a background job of a shell starts with SIGINT ignored,
 # so the handler is installed explicitly, and the runner's polite stop ends it at once.
 import signal
+import sys
 import time
 
+if 'runs' in sys.argv:  # after a failed example: no runs, at once
+    print('[]')
+    sys.exit(0)
 signal.signal(signal.SIGINT, signal.default_int_handler)
 print("Lakana is running", flush=True)
 time.sleep(60)
@@ -327,7 +331,6 @@ def test_a_budget_file_sets_the_budget_of_its_example(tmp_path: Path) -> None:
     assert "budget 300 s" in result.stdout
 
 
-@pytest.mark.slow
 def test_the_longer_of_the_file_and_the_environment_applies(tmp_path: Path) -> None:
     """A shorter file does not lower `LAKANA_DOCS_EXAMPLE_BUDGET`; a longer one raises it."""
     shorter = _run_with_budget_file(tmp_path / "a", "200", LAKANA_DOCS_EXAMPLE_BUDGET="240")
@@ -338,7 +341,7 @@ def test_the_longer_of_the_file_and_the_environment_applies(tmp_path: Path) -> N
 
 _RECORDING_STUB = _START_STUB.replace(
     'print("Lakana is running"',
-    "import os, sys\n"
+    "import os\n"
     "with open(os.environ['STUB_RECORD'], 'w') as f:\n"
     "    f.write(os.environ.get('LAKANA_RUN__INGESTION_ROOTS', '-') + '\\n')\n"
     "    f.write(' '.join(sys.argv[1:]) + '\\n')\n"
@@ -414,7 +417,6 @@ def test_without_a_capture_directory_the_runner_captures_nothing(tmp_path: Path)
     assert not list(tmp_path.rglob("first.txt"))
 
 
-@pytest.mark.slow
 def test_a_region_in_a_failing_example_is_shown_and_its_capture_kept(tmp_path: Path) -> None:
     """A command that fails inside a region must not swallow what the region printed."""
     script = "set -euo pipefail\n# docs:start boom\necho partial-output\nfalse\n# docs:end boom\n"
@@ -450,7 +452,6 @@ def test_a_region_inside_an_existing_capture_nests(tmp_path: Path) -> None:
     assert (capture / "demo" / "nested.txt").read_text() == "inner\n"
 
 
-@pytest.mark.slow
 def test_the_failure_trace_still_names_the_line_of_the_original_script(tmp_path: Path) -> None:
     """The runner runs a copy with the markers replaced; line numbers must not move."""
     script = "set -euo pipefail\n# docs:start a\n# docs:end a\nfalse\n"
@@ -473,7 +474,6 @@ exit "$status"
 
 
 @pytest.mark.parametrize("command", ["true", "(exit 3)", "false"])
-@pytest.mark.slow
 def test_a_region_leaves_the_status_of_its_last_command_for_the_next_line(
     tmp_path: Path, command: str
 ) -> None:
@@ -498,7 +498,6 @@ def test_the_status_before_a_region_is_still_there_inside_it(tmp_path: Path) -> 
     assert "status=4" in result.stdout
 
 
-@pytest.mark.slow
 def test_a_failing_region_under_set_e_stops_with_the_same_status(tmp_path: Path) -> None:
     """The capture neither hides a failure nor lets the script go on."""
     script = "set -euo pipefail\n# docs:start r\n(exit 3)\n# docs:end r\necho NOT-REACHED\n"
@@ -553,3 +552,19 @@ def test_the_docs_examples_jobs_restore_no_uv_cache(name: str) -> None:
 
     assert not [s for s in job["steps"] if "actions/cache@" in str(s.get("uses", ""))]
     assert "DOCS_UV_CACHE" not in str(job)
+
+
+# The spec's exit criteria for machine learning: the ML tutorial's example checks each one, with a
+# comment `# exit criterion N: <what it proves>` above the check. Part 1 of the tutorial checks 1,
+# 2, 3, 6 and 7, part 2 checks 4, 5 and 6 again; the set shrinks only when the maintainer cuts a
+# section.
+EXIT_CRITERIA = {1, 2, 3, 4, 5, 6, 7}
+
+
+def test_the_ml_tutorial_checks_every_exit_criterion() -> None:
+    """Each exit criterion has its check in the tutorial's example, and no other number does."""
+    text = (EXAMPLES / "predict-churn" / "run.sh").read_text(encoding="utf-8")
+
+    found = {int(n) for n in re.findall(r"^# exit criterion (\d): \S", text, re.MULTILINE)}
+
+    assert found == EXIT_CRITERIA

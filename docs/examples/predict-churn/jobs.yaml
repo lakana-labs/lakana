@@ -1,0 +1,5 @@
+jobs:
+  score_churn:
+    select: ["silver.*", "gold.fact_orders", "gold.dim_customer", "gold.customer_*", "gold.churn_scores"]
+    upstream: false
+    schedule: { cron: "* * * * *" }

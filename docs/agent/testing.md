@@ -1042,7 +1042,7 @@ time there.
 
 The runner needs `git` and a free port, and takes at most `LAKANA_DOCS_EXAMPLE_BUDGET` seconds
 (default 120) per example; an example that needs longer holds a number of seconds in a file `budget` next to its
-`run.sh` (`train-and-predict` waits for a cron schedule and has 300), and the longer of the two applies. When an example fails, the runner prints the instance's log and then,
+`run.sh` (`train-and-predict` waits for a cron schedule and has 300; `predict-churn`, the ML tutorial, waits for one and then for a further minute, and has 600), and the longer of the two applies. When an example fails, the runner prints the instance's log and then,
 under the heading `logs of the runs that did not succeed`, the output of every run of that instance
 that did not succeed (`lakana --output json runs list`, then `lakana runs logs RUN_ID`, for the
 environment `dev`, which every example uses). That is where `uv`'s build output is: it is a task's
@@ -1061,7 +1061,23 @@ for the worker's first build. Run it locally the same way: build the wheel into 
 `~/.cache` (not `/tmp`, which is held in RAM), set the variable, and run the runner inside the
 memory scope. The runner's private `HOME` hides uv's cache and the Pythons uv downloaded; the
 example sets `UV_PYTHON` to the interpreter that runs it, and the worker builds with its own cache.
-`docs-examples` is a required check; `docs` is not.
+The ML tutorial's example `predict-churn` (the pages `tutorials/train-a-model.md` and
+`tutorials/compare-test-and-watch-a-model.md`) is the machine-learning exit test. Part 1 builds
+feature tables from a gold fact and a history dimension, trains a model by hand, scores on a
+`* * * * *` schedule as a service account (polled for up to 150 s, as above), checks an analyst's
+refusals, and pauses the job, then waits 65 s to prove that a paused job starts nothing. Part 2
+runs everything by hand from the paused job on: a challenger in shadow, compared and promoted; a
+shift injected into `silver.orders` and reverted; an A/B test with outcomes from bronze; and at the
+end it checks that the job still started no run. Each check that proves an exit
+criterion of the ML spec carries a comment `# exit criterion N: ...`;
+`test_the_ml_tutorial_checks_every_exit_criterion` in `scripts/tests/test_docs_examples.py` fails
+when one is missing or a number is not in `EXIT_CRITERIA` (shrink that set only when the
+maintainer cuts a section). Its data is generated from `range` with fixed arithmetic, and every
+float or time from SQL the page quotes is rounded or formatted in SQL (times as UTC days), so the
+tied blocks hold from run to run and in any time zone. `train-and-predict` stays for the artifact
+how-tos and references that cite its regions.
+`docs` is a required check. `docs-examples` is not: it runs at night, by hand, before a release and
+on a pull request with the label `ci:integration`.
 
 **Shards (#363).** The examples used to run in four jobs side by side. They are one job now,
 `docs-examples (examples)` (the full tier has time, and each job costs set-up; they take about

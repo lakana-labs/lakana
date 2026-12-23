@@ -239,8 +239,8 @@ back with them. Delete the folder `~/weather` when you no longer need it.
 
 ## Where next
 
-- [Train a model and score with it](train-a-model.md) adds a package of your own,
-  scikit-learn, to a project, trains a model and stores it as an artifact.
+- [Train a model and score with it](train-a-model.md) builds feature tables from a fact and a
+  dimension, trains a scikit-learn model on them and scores every customer on a schedule.
 - [Python assets](../how-to/projects.md#python-assets) in "Projects and deploys" shows how to add a
   Python asset to a project of your own.
 - [Python assets, the reference](../reference/python-assets.md) lists the rules of a Python asset,

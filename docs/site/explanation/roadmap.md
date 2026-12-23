@@ -203,7 +203,7 @@ interface.
    by default (`LAKANA_UI__ENABLED`).
 7. **M8, ML (under way).** Experiment tracking, the model registry, and the offline feature store, all
     queryable and tied to commits. The registry is the artifact store of M5c2b. It adds named
-    pointers such as `production`, pinned versions that a consumer can name, and metrics on a
+    pointers such as `champion`, pinned versions that a consumer can name, and metrics on a
     version. All its parts come before v1.0.0, with two additions: a safe model format for
     forecasting libraries (#978) and public run metadata on `ctx` for task code (#979). Done when
     a model can be traced to the exact code, data and parameters that produced it. Built so far:
@@ -220,7 +220,12 @@ interface.
     later by `lakana.outcome_set` and the groups compared with intervals by
     `lakana.compare_groups`; and the Models area of the web interface, which shows the models,
     their versions, pointers, drift and A/B tests, and compares versions on their metrics and on
-    the outcome tables those two functions write.
+    the outcome tables those two functions write; `lakana model compare`, which does the same on
+    the command line; and a tutorial in two parts that walks the whole path, from features in gold
+    to an A/B test, and runs end to end as M8's exit test. Still to come before M8 is done: the
+    safe format for forecasting libraries (#978), run metadata on `ctx` (#979) and the open
+    follow-up fixes. See [Machine learning in Lakana](machine-learning.md) for why it is built
+    this way.
 8. **M12, stable contract.** The written stability promise for every public surface (#966), and
     every surface brought to it before v1.0.0. The first phase runs beside M8: the rules, reserved
     names, open value lists, the rule for a client and a server of different versions, and room

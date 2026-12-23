@@ -20,7 +20,7 @@ EXEMPT = (
     "scripts/tests/test_docs_only.py",
 )
 NOT_TESTED_CEILING = 62
-UNCHECKED_OUTPUT_CEILING = 42
+UNCHECKED_OUTPUT_CEILING = 41
 """Blocks marked as not tested; it only goes down, apart from the rises below.
 
 The artifact pages left six when they were written: the `artifact uploads abort` command,
@@ -582,7 +582,7 @@ LEVELS = ("Beginner", "Intermediate", "Advanced")
 LEARN_NOW = {
     "Beginner": ["../tutorials/getting-started.md"],
     "Intermediate": ["../tutorials/python-sample.md"],
-    "Advanced": ["../tutorials/train-a-model.md"],
+    "Advanced": ["../tutorials/train-a-model.md", "../tutorials/compare-test-and-watch-a-model.md"],
 }
 """Today's tutorials stand under their levels until the lessons that fold them in land."""
 

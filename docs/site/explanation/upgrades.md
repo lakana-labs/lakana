@@ -337,6 +337,18 @@ version 17 and its tasks get task description version 7, as other model assets d
 server and every worker first, and lock the project with the `lakana` of this release. A bound
 task token also reads the two tables of an outcome set. A project without one is unchanged.
 
+### The ML tutorial
+
+Learn › Advanced now teaches machine learning in two parts that build on one project:
+[Train a model and score with it](../tutorials/train-a-model.md) (features from gold facts and
+dimensions, a training set, a model in a safe format, a champion, scheduled scores in gold, who
+sees what, and lineage) and [Compare, test and watch a model](../tutorials/compare-test-and-watch-a-model.md)
+(a challenger in shadow, `lakana model compare`, drift and an A/B test). The first part keeps its
+address, but no longer stores a model with `output="artifact"` and `joblib`; that path is in
+[Train a scikit-learn model and score with it](../how-to/models-with-scikit-learn.md) and
+[Artifacts](../reference/artifacts.md). [Machine learning in Lakana](machine-learning.md) explains
+the choices behind both parts. Nothing changes in Lakana itself.
+
 ### Compare a model's versions from the command line
 
 `lakana model compare NAME` puts versions of a model side by side on their metrics, champion and

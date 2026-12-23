@@ -39,8 +39,9 @@ run where the producer comes first, the consumer reads what that producer just m
 reads only (the producer is not part of it) reads the current version, whoever stored it. The
 version a task read is recorded in the lineage of what it wrote.
 
-There are no named pointers yet, such as `production`. A plain artifact input cannot pin a
-version; a [model](#models) input can (`"gold.churn_model@7"`).
+A plain artifact has no named pointers, such as `champion`, and a plain artifact input cannot pin
+a version. A [model](#models) input can do both: pin a number (`"gold.churn_model@7"`) or read a
+pointer that the project sets per environment ([Pointers](../reference/models.md#pointers)).
 
 ## Who can produce an artifact you read
 
@@ -191,11 +192,11 @@ storage, as it leaves the data of tables.
 
 ## What is not there yet
 
-- **Named pointers.** There is no `production` alias. A plain artifact input cannot name the
-  version it reads: it gets its own run's version or the current one, and a person can still
-  download any live version with `--version`. A model input may pin a version number
-  (`"gold.churn_model@7"`), which belongs to one environment. Named pointers that a project sets
-  per environment arrive in a later release.
+- **Named pointers for plain artifacts.** A plain artifact input cannot name the version it
+  reads: it gets its own run's version or the current one, and a person can still download any
+  live version with `--version`. A [model](../reference/models.md) has pointers such as
+  `champion`, set per environment, and a model input may pin a version number
+  (`"gold.churn_model@7"`), which belongs to one environment.
 - **Experiment tracking for plain artifacts.** A [model](../reference/models.md) asset records
   its params and metrics with each version (`lakana.log_metrics`, `lakana.log_params`); a plain
   artifact's version carries none.
@@ -205,5 +206,5 @@ storage, as it leaves the data of tables.
   artifact that reads its own earlier version.
 - **Artifacts in the BI endpoint and in the Iceberg REST catalog.**
 
-The [roadmap](roadmap.md) plans the first two (named pointers, and tracking for models as tables).
-The others are not scheduled.
+None of these is scheduled for plain artifacts. Models have the first two: store a model with
+`output="model"` when you need them ([Machine learning in Lakana](machine-learning.md)).

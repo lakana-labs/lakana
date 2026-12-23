@@ -37,6 +37,12 @@ start with [The catalog and the web interface](../how-to/index.md#the-catalog-an
 
     <span class="lakana-level">Advanced</span>
 
-    Store a trained model as an artifact, make predictions with it, and look at and download the model.
+    Build features from your star schema, train a model, and score on a schedule into gold.
+
+-   **[Compare, test and watch a model](../tutorials/compare-test-and-watch-a-model.md)**
+
+    <span class="lakana-level">Advanced</span>
+
+    Score a challenger in shadow and promote it, catch a shift in the data, and run an A/B test.
 
 </div>

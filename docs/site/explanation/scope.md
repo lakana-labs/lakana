@@ -46,7 +46,7 @@ PostgreSQL, so that a small team gets them in one install instead of assembling 
 | Analytics | SQL assets, incremental tables, lineage, governed queries |
 | Data modelling | Medallion layers and Kimball-lite star schemas, the history write mode (`merge` shipped with ingestion in M6), translated metadata, measures as metadata, a metadata graph and a business glossary (milestone M8d, built after ingestion and before the web interface, #249) |
 | Data science | Python assets, reproducible environments, exploration through the SDK (including from your own notebook) |
-| ML | Training and batch scoring as assets, versioned model artifacts, experiment tracking, a feature store |
+| ML | Training and batch scoring as assets, a model registry in the artifact store with pointers per environment, experiment tracking as tables, feature tables with point-in-time joins, A/B tests and drift (M8; see [Machine learning in Lakana](machine-learning.md)) |
 | Operations | Runs, schedules, retries, audit, secrets, access policies, table and environment retention (0.17.0, #87), deploys from CI without a stored secret (0.18.0, #15), health checks and stable log codes (0.18.0, #205, #207), queries on DuckDB 2.0 with a hardened sandbox (0.19.0, #96), each Python task in a container of its own (0.20.0, #38), scheduled and incremental ingestion from files, SQL databases and REST APIs through named connections, each task reaching only the sources its asset declares (M6, #1) |
 
 How the larger pieces are meant to work:
@@ -91,11 +91,16 @@ How the larger pieces are meant to work:
   cannot apply to a file, so a model reveals what it was trained on to everyone who may read it.
   A version comes from a run; a person can also upload one, for testing, repair or a model that
   exists already, but Lakana is not a general file store. See
-  [Artifacts: what they are and what they are not](artifacts.md). This is built (M5c2b).
+  [Artifacts: what they are and what they are not](artifacts.md). This is built (M5c2b). A
+  **model** (M8) is an artifact whose versions record what they were trained on. Only a run of
+  the asset that trains it stores a version, in a safe format by default (pickle only when the
+  asset asks for it), and pointers such as `champion` name the version that scores in each
+  environment. See [Machine learning in Lakana](machine-learning.md).
 - **Experiment tracking.** Parameters, metrics and artifacts of each run are stored as ordinary
   tables and artifact versions, queryable in SQL and tied to the commit of the run. The model
-  registry is the artifact store; M8 adds named pointers such as `production`, pinned versions and
-  metrics on a version.
+  registry is the artifact store, with pointers such as `champion` set per environment in git,
+  pinned versions, and params and metrics on each version (M8). Versions are compared in SQL, with
+  `lakana model compare` and in the web interface's Models area.
 - **Feature store.** Feature definitions are assets in git, stored as tables, with point-in-time
   correct joins for training. This is the offline half; a low-latency online store is not planned
   until a user needs one.

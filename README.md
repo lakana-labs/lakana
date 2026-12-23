@@ -50,8 +50,9 @@ you would change, or why Apache Iceberg, see
 `lakana-core`, `lakana-server`, and `lakana-worker` are
 substantially built — catalog, storage, authorization, policy, secrets, audit, the query
 executor, and the platform REST API are all real. `lakana` is the SDK and CLI on top of them,
-covering every platform route. There is no web interface yet: you work with Lakana through the
-CLI, the SDK or the REST API, and the interface is under way. See
+covering every platform route. The web interface (off by default, `LAKANA_UI__ENABLED`) adds
+sign-in, the catalog and lineage, runs, deploys, administration and a Models area; the CLI, the
+SDK and the REST API work with or without it. See
 [Scope and philosophy](docs/site/explanation/scope.md) and
 the [Roadmap](docs/site/explanation/roadmap.md) for where this is going.
 
@@ -98,8 +99,12 @@ DataFrames and returns a polars DataFrame or an Arrow table, which replaces its 
 appended or merged into it; see
 [Projects and deploys](docs/site/how-to/projects.md#python-assets). With `output="artifact"` it
 instead stores a file such as a trained model as a numbered version that another asset reads; see
-[Artifacts](docs/site/reference/artifacts.md). `lakana init --template python` writes the sample
-with one Python asset and its lock, ready to deploy; see
+[Artifacts](docs/site/reference/artifacts.md). With `output="model"` it trains a model that is
+stored in a safe format with what it was trained on, scored by pointer and watched for drift; see
+[Train a model and score with it](docs/site/tutorials/train-a-model.md) and
+[Machine learning in Lakana](docs/site/explanation/machine-learning.md).
+`lakana init --template python` writes the sample with one Python asset and its lock, ready to
+deploy; see
 [Build a table with Python](docs/site/tutorials/python-sample.md).
 
 ```python
