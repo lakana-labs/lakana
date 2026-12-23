@@ -212,12 +212,11 @@ def test_the_uv_image_is_a_from_line_so_dependabot_can_read_it() -> None:
     )
 
 
-MACOS_JOB = "unit-macos"
-GITHUB_HOSTED = {"ubuntu-latest", "macos-latest"}
+GITHUB_HOSTED = "ubuntu-latest"
 
 
 def test_every_job_of_every_workflow_runs_on_a_github_hosted_runner() -> None:
-    """`ubuntu-latest`, or the pinned macOS image: there is no switch to a runner of our own.
+    """`ubuntu-latest`: no macOS job, and no switch to a runner of our own.
 
     A called workflow's jobs are checked in its own file; a call (`uses`) names no runner.
     """
@@ -225,8 +224,7 @@ def test_every_job_of_every_workflow_runs_on_a_github_hosted_runner() -> None:
         for name, job in yaml.safe_load(path.read_text())["jobs"].items():
             if "uses" in job:
                 continue
-            assert job["runs-on"] in GITHUB_HOSTED, f"{path.name}: job `{name}`"
-    assert _jobs("ci.yml")[MACOS_JOB]["runs-on"] == "macos-latest"
+            assert job["runs-on"] == GITHUB_HOSTED, f"{path.name}: job `{name}`"
     assert "CI_RUNNER" not in "".join(p.read_text() for p in WORKFLOWS.glob("*.yml"))
 
 
@@ -1677,7 +1675,7 @@ def test_the_python_versions_come_from_the_changes_job() -> None:
         assert matrix["fail-fast"] is False
 
 
-FULL_ONLY = ("unit-macos", "test-macos", "five-minute", "compose-smoke")
+FULL_ONLY = ("five-minute", "compose-smoke")
 INTEGRATION = ("integration",)
 """The caller of integration.yml: its jobs have no conditions of their own."""
 LEAN = (
@@ -1697,13 +1695,13 @@ LEAN = (
 
 @pytest.mark.parametrize("name", FULL_ONLY)
 def test_the_jobs_of_the_full_tier_wait_for_it(name: str) -> None:
-    """The 3.11 shards, macOS, ``five-minute`` and ``compose-smoke``: nothing else starts them."""
+    """``five-minute`` and ``compose-smoke``: nothing else starts them."""
     assert "needs.changes.outputs.full == 'true'" in _terms(_jobs("ci.yml")[name]["if"])
 
 
 @pytest.mark.parametrize("name", INTEGRATION)
 def test_the_integration_jobs_wait_for_the_full_tier_or_the_label(name: str) -> None:
-    """The ``integration`` output is true for both; the 3.11 and macOS jobs do not read it."""
+    """The ``integration`` output is true for both; the 3.11 job does not read it."""
     assert "needs.changes.outputs.integration == 'true'" in _terms(_jobs("ci.yml")[name]["if"])
 
 
@@ -3244,79 +3242,6 @@ def test_every_published_artefact_gets_a_build_provenance_attestation() -> None:
                 assert perms.get("id-token") != "write", name
 
 
-def test_the_macos_job_runs_the_unit_suite_and_the_getting_started_example() -> None:
-    """`test (macos)`: GitHub's runner, Python 3.14, no integration tests, no coverage, 2 workers.
-
-    macOS users run local mode, so the job runs what they use: the unit suite, and the tutorial's
-    example (which ends with ``lakana server reset --local``). It is pinned to GitHub's runner,
-    not a runner of ours, and it is not a required check yet. Since the suite passes on
-    macOS (#153) a failure fails the run like any other job's. One job, no shards: it is the
-    full tier's job (the night, a manual run before a release), which has time, and every job
-    costs set-up (five shards took 37 job-minutes).
-    """
-    job = _jobs("ci.yml")[MACOS_JOB]
-    assert job["name"] == "unit (macos)"
-    assert "strategy" not in job
-    assert "continue-on-error" not in job
-    assert job["runs-on"] == "macos-latest"
-    assert job["timeout-minutes"] == 90  # one job: the full tier has time
-    commands = [c for step in job["steps"] for c in _commands(step)]
-    pytest_command = next(c for c in commands if c.startswith("uv run pytest"))
-    assert pytest_command.startswith("uv run pytest packages ")  # scripts/ is Linux tooling
-    assert '-m "not integration"' in pytest_command
-    assert "-n 2" in pytest_command
-    assert "--cov" not in pytest_command
-    setup = next(s for s in job["steps"] if "setup-uv" in str(s.get("uses")))
-    assert setup["with"]["python-version"] == "3.14"
-    assert any("run_docs_examples.sh getting-started" in c for c in commands)
-    example = next(s for s in job["steps"] if "getting-started" in s.get("run", ""))
-    assert example["if"] == "steps.scope.outputs.run == 'true'"
-    tests = next(s for s in job["steps"] if s.get("name") == "Unit tests")
-    assert "env" not in tests  # one job, the whole suite
-    assert (
-        (ROOT / "docs/examples/getting-started/run.sh")
-        .read_text()
-        .count("lakana server reset --local")
-    )
-    assert (
-        next(s for s in job["steps"] if "checkout" in str(s.get("uses")))["with"]["fetch-depth"]
-        == 0
-    )
-    assert unlocked_environment_commands(job) == []
-
-
-def test_the_macos_job_belongs_to_the_full_tier_and_skips_documentation() -> None:
-    """Only the night and a manual run start it, and a documentation-only change never does."""
-    terms = _terms(_jobs("ci.yml")[MACOS_JOB]["if"])
-    assert "needs.changes.outputs.docs_only != 'true'" in terms
-    assert "needs.changes.outputs.full == 'true'" in terms
-    assert not any("already_tested" in term for term in terms)
-
-
-def test_the_macos_job_skips_a_pull_request_that_leaves_packages_alone() -> None:
-    """The scope step lets any other event through; a pull request must change `packages/`."""
-    job = _jobs("ci.yml")[MACOS_JOB]
-    scope = next(s for s in job["steps"] if s.get("id") == "scope")
-    assert "packages/" in scope["run"]
-    guarded = [
-        s for s in job["steps"] if s.get("id") != "scope" and "checkout" not in str(s.get("uses"))
-    ]
-    assert guarded
-    for step in guarded:
-        assert step["if"].startswith("steps.scope.outputs.run == 'true'"), step
-
-
-def test_the_macos_check_collects_the_job() -> None:
-    """``test (macos)`` is the check the maintainer will make required (#148)."""
-    job = _jobs("ci.yml")["test-macos"]
-    assert job["name"] == "test (macos)"
-    assert job["needs"] == ["changes", "unit-macos"]
-    assert job["if"] == _jobs("ci.yml")[MACOS_JOB]["if"]
-    (step,) = job["steps"]
-    assert step["env"] == {"RESULT": "${{ needs.unit-macos.result }}"}
-    assert '[ "$RESULT" != "success" ]' in step["run"]
-
-
 def test_the_five_minute_script_installs_uv_by_hash_and_dependabot_keeps_it_current() -> None:
     """The tool `uv` is hash-pinned; the product install stays unpinned on purpose."""
     script = (ROOT / "scripts" / "five_minute_test.sh").read_text()
@@ -3816,7 +3741,6 @@ def test_every_ci_job_has_a_time_budget() -> None:
     assert not any(n.startswith("unit (3.11,") for n in names)
     assert "unit (3.14, 1/4)" in names
     assert not any("${{" in name for name in names)
-    assert "unit (macos)" in names
     assert "release gate" in names
     assert "test (3.11)" in names
     assert "integration / integration (services)" in names

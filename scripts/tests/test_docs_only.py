@@ -31,8 +31,6 @@ SKIPPED_JOBS = {
         "integration",
         "five-minute",
         "compose-smoke",
-        "unit-macos",
-        "test-macos",
         "quarantine",
     ),
     "security.yml": ("static", "npm-audit"),
@@ -962,7 +960,7 @@ def test_the_changes_job_cannot_skip_the_pipeline_by_failing(workflow: str) -> N
 def test_heavy_jobs_are_skipped_only_for_a_docs_only_change(workflow: str, name: str) -> None:
     """A heavy job runs unless the detection said "docs only", also when detection failed."""
     job = _jobs(workflow)[name]
-    # A job that collects others (`integration`, `test (macos)`) waits for `changes` first.
+    # A job that collects others (`integration`) waits for `changes` first.
     needs = job["needs"] if isinstance(job["needs"], list) else [job["needs"]]
     assert needs[0] == "changes"
     if workflow == "ci.yml":
