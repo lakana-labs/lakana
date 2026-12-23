@@ -61,8 +61,8 @@ jobs:
       # The integration jobs and `docs-examples`: the full run, or a pull request with the label
       # `ci:integration`.
       integration: ${{ steps.tier.outputs.integration }}
-      # Dependabot itself started this run: nothing is tested, and `test (3.14)` fails, so the pull
-      # request cannot merge on it.
+      # Dependabot itself started this run: nothing is tested, and the required checks `test (3.14)`
+      # and `ui` fail, so the pull request cannot merge on it.
       deferred: ${{ steps.tier.outputs.deferred }}
       # The version `test` runs on: 3.11 in the full run, 3.14 (with the coverage) otherwise.
       python_versions: ${{ steps.tier.outputs.full == 'true' && '["3.11"]' || '["3.14"]' }}
@@ -575,10 +575,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The required check `ui`: green only when every interface job above was.
+  # The required check `ui`: green only when every interface job above was. On a `deferred` run they
+  # skip and this check fails, rather than skip with them: on "Re-run all jobs" it is created only
+  # once they have ended, and until then a skipped one from before would count as passing.
   ui:
     needs: [changes, ui-gates, ui-unit, ui-gate-proofs, ui-e2e-smoke, ui-e2e-server, ui-visual]
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' && needs.changes.outputs.deferred != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

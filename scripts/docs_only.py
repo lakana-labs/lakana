@@ -79,8 +79,8 @@ def _is_documentation(path: str) -> bool:
         ``True`` for a file under ``docs/`` other than one under ``docs/examples/``,
         for ``mkdocs.yml`` at the repository root (the site's navigation: a new page
         needs an entry), for ``.release-please-manifest.json`` at the root (the released version,
-        which no package reads: with ``CHANGELOG.md`` it is all a release pull request changes,
-        and ``release gate`` asks for the full run), and for a Markdown file that is not
+        which no package reads: with ``CHANGELOG.md`` it is all a release pull request
+        changes), and for a Markdown file that is not
         inside a package's ``src`` tree, where it ships as package data. A Markdown file under
         ``docs/examples/`` is not documentation either.
     """

@@ -888,7 +888,9 @@ def test_each_ui_job_waits_only_for_changes_and_has_a_timeout(name: str) -> None
     job = _jobs("ci.yml")[name]
     assert job["needs"] == "changes"
     assert job["timeout-minutes"] == 15
-    assert job["if"] == _jobs("ci.yml")["ui"]["if"]
+    # `ui` itself runs, and fails, when Dependabot started the run and these skip.
+    deferred = " && needs.changes.outputs.deferred != 'true' }}"
+    assert job["if"] == _jobs("ci.yml")["ui"]["if"].removesuffix(" }}") + deferred
     assert job["name"].startswith("ui (")
 
 
@@ -1862,15 +1864,19 @@ def test_a_ui_only_pull_request_skips_the_python_unit_jobs(
 
 
 def test_a_deferred_pull_request_runs_no_test_and_cannot_merge() -> None:
-    """Skipped required checks count as passing, so ``test (3.14)`` reports, and fails first."""
+    """Skipped required checks count as passing, so ``test (3.14)`` and ``ui`` fail.
+
+    ``ui`` too: on "Re-run all jobs" it is created only after the interface's jobs, and until then
+    a skipped one of the deferred run would stand.
+    """
     outputs = {**UI_ONLY, "ui_only": "false", "deferred": "true"}
     started = {name for name, job in _jobs("ci.yml").items() if runs(job, outputs)}
-    assert started == {"changes", "test", "release-gate", "budgets"}
+    assert started == {"changes", "test", "ui", "release-gate", "budgets"}
     first = _jobs("ci.yml")["test"]["steps"][0]
     assert first["if"] == "needs.changes.outputs.deferred == 'true'"
-    done = subprocess.run(["bash", "-e", "-c", first["run"]], capture_output=True, text=True)
+    done = subprocess.run(["bash", "-e", "-c", first["run"]], capture_output=True)
     assert done.returncode == 1
-    assert "Re-run all jobs" in done.stdout
+    assert _run_the_ui_check(dict.fromkeys(UI_WORK_JOBS, "skipped")).returncode == 1
     later = [s for s in _jobs("ci.yml")["test"]["steps"][1:] if "always()" in s.get("if", "")]
     assert not [s["name"] for s in later if _step_runs(s, outputs)]
 

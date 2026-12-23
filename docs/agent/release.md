@@ -273,6 +273,8 @@ a full run succeeded on the PR's head commit. To start it:
    run the full tier again, once, when the release is ready.
 
 Merging the release PR still runs `release.yml`'s own gates (the approval job and the browsers).
+The same push runs the lean tier on `main` (`CI`), which the approval does not wait for: see it
+green before you approve.
 
 ## The release-please PR flow
 
