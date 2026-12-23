@@ -187,8 +187,8 @@ def _import_failures(
     started = clock()
     failures: dict[str, str] = {}
     for start in range(0, len(modules), _MODULES_PER_CHILD):
-        left = _ALL_CHILDREN_SECONDS - (clock() - started)
-        if left <= 0:
+        # Between children, so that a slow run is not reported as one child that hangs.
+        if clock() - started >= _ALL_CHILDREN_SECONDS:
             raise AssertionError(
                 f"the imports took longer than {_ALL_CHILDREN_SECONDS:.0f} s together: only "
                 f"{start} of {len(modules)} modules were imported; has importing become slower?"
@@ -196,7 +196,7 @@ def _import_failures(
         chunk = modules[start : start + _MODULES_PER_CHILD]
         result = run(
             [sys.executable, "-c", _EVERY_MODULE_SCRIPT, json.dumps(chunk)],
-            min(_CHILD_SECONDS, left),
+            _CHILD_SECONDS,
         )
         assert result.returncode == 0, result.stderr[-2000:]
         failures.update(json.loads(result.stdout.strip().splitlines()[-1]))
@@ -246,17 +246,14 @@ def test_every_module_imports_alone() -> None:
 def test_children_that_are_all_slow_but_never_hang_still_fail() -> None:
     """Each child stays inside its own limit; together they pass the overall one and are cut."""
     now = 0.0
-    limits: list[float] = []
 
     def slow_child(argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
         nonlocal now
-        limits.append(timeout)
-        now += 100.0
+        now += timeout - 20
         return subprocess.CompletedProcess(argv, 0, "{}\n", "")
 
     with pytest.raises(AssertionError, match=r"longer than 480 s together: only 50 of 200"):
         _import_failures([f"m{n}" for n in range(200)], run=slow_child, clock=lambda: now)
-    assert limits == [120, 120, 120, 120, 80], "the last child gets only the time that is left"
 
 
 @pytest.mark.slow
