@@ -1896,10 +1896,46 @@ interface RecordedArmSize {
   readonly rows: number;
 }
 
+/** What the newest version of a model was trained on, as {@link recordModel} records it. */
+interface RecordedTraining {
+  /** The features, in the model's order: name and type. */
+  readonly features: readonly { readonly name: string; readonly type: string }[];
+  /** The training sets: `[{parameter, spine, time, tables: [{table, key, time, columns}]}]`. */
+  readonly training: readonly unknown[];
+  /** The inputs by parameter: `{name, kind, snapshots: {table: snapshot}, version}`. */
+  readonly inputs: Readonly<Record<string, unknown>>;
+  /** The training set's profile, as the worker stores it (`Profile.to_json`); none when left out. */
+  readonly profile?: { readonly parameter: string; readonly profile: unknown };
+}
+
+/** One drift result of the newest version, as a scoring run's worker writes it. */
+interface RecordedDrift {
+  /** The scoring run, 32 hex digits; results of one run share it. */
+  readonly run: string;
+  /** `feature` or `prediction`. */
+  readonly kind: string;
+  /** The feature or the prediction column. */
+  readonly column: string;
+  /** `ok`, `fired`, `no_history` or `no_metrics`. */
+  readonly state: string;
+  /** The dotted table the scoring asset writes; it must exist. */
+  readonly table: string;
+  /** The pointer the run scored the version through. */
+  readonly pointer: string | null;
+  /** The new values. */
+  readonly observed: Readonly<Record<string, unknown>>;
+  /** The usual values. */
+  readonly band: Readonly<Record<string, unknown>>;
+}
+
 /** What {@link recordModel} records beside the versions. */
 export interface RecordedModel {
   /** Where each pointer stands: the version by the pointer's name. */
   readonly pointers?: Readonly<Record<string, number>>;
+  /** What the newest version was trained on, with its training profile. */
+  readonly trained?: RecordedTraining;
+  /** The newest version's drift results. */
+  readonly drift?: readonly RecordedDrift[];
   /** A running A/B test: its name, its arms' shares in basis points, and one run's sizes. */
   readonly abTest?: {
     readonly name: string;
@@ -1910,13 +1946,14 @@ export interface RecordedModel {
 
 /**
  * Stores a model: uploads `versions` versions of the artifact through the API (as
- * {@link uploadArtifact}), then records each as a trained model's version, the pointers where
- * they stand and a running A/B test with the sizes of one scoring run. Only a training run, a
- * deploy and a scoring run write those rows, and this suite has no worker and no git host, so
+ * {@link uploadArtifact}), then records each as a trained model's version, what the newest was
+ * trained on with its training profile and its drift results, the pointers where they stand and
+ * a running A/B test with the sizes of one scoring run. Only a training run, a deploy, a scoring
+ * run and the worker's drift write those rows, and this suite has no worker and no git host, so
  * they are written straight into the server's SQLite file, the columns those of
- * `MlModelVersion`, `MlModelPointer` (`models/ml_model.py`), `MlAbTest` and `MlAbTestRun`; the
- * API reads them back as it would a trained model's. Each table of the run's sizes is written
- * by a task of its own, in one run.
+ * `MlModelVersion`, `MlModelPointer` (`models/ml_model.py`), `MlAbTest`, `MlAbTestRun`,
+ * `DriftProfile` and `MlDriftResult`; the API reads them back as it would a trained model's.
+ * Each table of the run's sizes is written by a task of its own, in one run.
  *
  * @param request - The request context.
  * @param environment - The environment.
@@ -1947,19 +1984,78 @@ export async function recordModel(
       }
     ).id;
     const now = sqliteTime(new Date());
+    const trained = recorded.trained;
+    let newest = "";
     for (let version = 1; version <= versions; version += 1) {
       const stored = database
         .prepare("SELECT id FROM artifact_versions WHERE artifact_id = ? AND version = ?")
         .get(artifact, version) as { id: string };
+      const record = version === versions ? trained : undefined;
+      newest = id();
       database
         .prepare(
           `INSERT INTO ml_model_versions (id, artifact_version_id, artifact_id, version, format,
              runs_code, library, library_version, model_class, features_json, training_json,
              inputs_json, restricted_json, params_json, metrics_json, created_at, tracking_due)
            VALUES (?, ?, ?, ?, 'skops', 0, 'scikit-learn', '1.7.2',
-             'sklearn.linear_model.LogisticRegression', '[]', '[]', '{}', '[]', '{}', ?, ?, 0)`,
+             'sklearn.linear_model.LogisticRegression', ?, ?, ?, '[]', '{}', ?, ?, 0)`,
         )
-        .run(id(), stored.id, artifact, version, JSON.stringify({ auc: 0.8 + version / 100 }), now);
+        .run(
+          newest,
+          stored.id,
+          artifact,
+          version,
+          JSON.stringify(record?.features ?? []),
+          JSON.stringify(record?.training ?? []),
+          JSON.stringify(record?.inputs ?? {}),
+          JSON.stringify({ auc: 0.8 + version / 100 }),
+          now,
+        );
+    }
+    if (trained?.profile !== undefined) {
+      database
+        .prepare(
+          `INSERT INTO drift_profiles (id, environment_id, subject, table_id, model_version_id,
+             parameter, state, attempts, reference, profile, created_at, done_at)
+           VALUES (?, ?, 'training', ?, ?, ?, 'done', 1, 0, ?, ?, ?)`,
+        )
+        .run(
+          id(),
+          environmentId,
+          artifact,
+          newest,
+          trained.profile.parameter,
+          JSON.stringify(trained.profile.profile),
+          now,
+          now,
+        );
+    }
+    for (const result of recorded.drift ?? []) {
+      database
+        .prepare(
+          `INSERT INTO ml_drift_results (id, environment_id, artifact_id, model_version_id,
+             version, pointer, run_id, task_run_id, table_id, scoring_set, kind, column_name,
+             state, observed, band, snapshots, observed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?)`,
+        )
+        .run(
+          id(),
+          environmentId,
+          artifact,
+          newest,
+          versions,
+          result.pointer,
+          result.run,
+          id(),
+          tableId(database, environment, result.table),
+          result.kind === "feature" ? "customers" : null,
+          result.kind,
+          result.column,
+          result.state,
+          JSON.stringify(result.observed),
+          JSON.stringify({ ...result.band, reference: "training" }),
+          now,
+        );
     }
     for (const [pointer, version] of Object.entries(recorded.pointers ?? {})) {
       database

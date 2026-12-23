@@ -26,7 +26,7 @@ import {
   VERSIONS,
 } from "../jobs";
 import { stubManagement } from "../manage";
-import { AB_TEST, MODEL_PAGE, stubModels } from "../models";
+import { AB_TEST, MODEL_PAGE, stubModels, VERSION_PAGE } from "../models";
 import { CORP, stubPackageIndexes } from "../packageIndexes";
 import { stubPlaces } from "../places";
 import { SALES_SQL, stubQueries, WEEKLY } from "../queries";
@@ -958,6 +958,31 @@ export const SHOTS: readonly Shot[] = [
     stub: stubModels,
     path: `${MODEL_PAGE}/ab-tests/${AB_TEST}`,
     ready: text("2 changes"),
+  },
+  {
+    name: "model-version",
+    stub: stubModels,
+    path: VERSION_PAGE,
+    ready: text("model.skops"),
+    phone: true,
+  },
+  {
+    name: "model-version-training",
+    stub: stubModels,
+    path: `${VERSION_PAGE}/training`,
+    ready: text("120,000 rows profiled."),
+  },
+  {
+    name: "model-version-lineage",
+    stub: stubModels,
+    path: `${VERSION_PAGE}/lineage`,
+    ready: text("Showing 1 step downstream."),
+  },
+  {
+    name: "model-version-drift",
+    stub: stubModels,
+    path: `${VERSION_PAGE}/drift`,
+    ready: text("3 results of the newest run"),
   },
 
   // Settings.

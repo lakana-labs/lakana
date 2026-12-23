@@ -32,6 +32,8 @@ export interface LineageListProps {
    * be read, and the list then shows no times.
    */
   readonly lastWrites: ReadonlyMap<string, LastWrite> | null;
+  /** What follows the drawing's own node, "(this table)" by default; a model's says "(this model)". */
+  readonly self?: string;
 }
 
 /** Properties of {@link TableName}. */
@@ -231,6 +233,7 @@ function Builder({ box, reads, uses, environment, writes }: BuilderProps): JSX.E
  * @param props.edges - The edges of both answers, merged.
  * @param props.environment - The environment.
  * @param props.lastWrites - When each input last fed the table, or null.
+ * @param props.self - What follows the drawing's own node.
  * @returns The list.
  */
 export function LineageList({
@@ -238,6 +241,7 @@ export function LineageList({
   edges,
   environment,
   lastWrites,
+  self,
 }: LineageListProps): JSX.Element {
   const { t } = useTranslation();
   const { order, bySource } = useMemo(() => {
@@ -296,7 +300,7 @@ export function LineageList({
           return (
             <li key={box.node.id}>
               <TableName node={box.node} environment={environment} />
-              {box.node.distance === 0 && <> {t("table.lineage.thisTable")}</>}
+              {box.node.distance === 0 && <> {self ?? t("table.lineage.thisTable")}</>}
               {built.length > 0 && <ul>{built.map((one) => builder(one, box.node))}</ul>}
             </li>
           );

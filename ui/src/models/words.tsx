@@ -85,9 +85,32 @@ export function RunsCodePill(): JSX.Element {
 }
 
 /**
- * How a model or a version drifts, as a pill: Needs a look warns, Steady is well, a run not
- * judged is quiet with its reason, and a model never scored says so. A state a newer server
- * sends is shown as sent.
+ * A drift state as a pill: Needs a look warns, Steady is well, a result not judged is quiet with
+ * its reason, and a state a newer server sends is shown as sent.
+ *
+ * @param props - The state.
+ * @param props.state - The state as the server sent it.
+ * @returns The pill.
+ */
+export function DriftResultState({ state }: { readonly state: string }): JSX.Element {
+  const { t } = useTranslation();
+  switch (state) {
+    case "fired":
+      return <StatusLabel kind="warning" label={t("models.words.drift.fired")} />;
+    case "ok":
+      return <StatusLabel kind="succeeded" label={t("models.words.drift.ok")} />;
+    case "no_history":
+      return <span className="pill pill-neutral">{t("models.words.drift.no_history")}</span>;
+    case "no_metrics":
+      return <span className="pill pill-neutral">{t("models.words.drift.no_metrics")}</span>;
+    default:
+      return <StatusLabel kind="other" value={state} />;
+  }
+}
+
+/**
+ * How a model or a version drifts, as a pill: the state of its newest scoring run's results that
+ * most needs a look, or Not scored for a model never scored.
  *
  * @param props - The summary.
  * @param props.summary - The newest scoring run's summary; null when none was scored.
@@ -102,29 +125,82 @@ export function DriftState({
   if (summary == null) {
     return <span className="pill pill-neutral">{t("models.words.drift.none")}</span>;
   }
-  switch (summary.state as string) {
-    case "fired":
-      return <StatusLabel kind="warning" label={t("models.words.drift.fired")} />;
-    case "ok":
-      return <StatusLabel kind="succeeded" label={t("models.words.drift.ok")} />;
-    case "no_history":
-      return <span className="pill pill-neutral">{t("models.words.drift.no_history")}</span>;
-    case "no_metrics":
-      return <span className="pill pill-neutral">{t("models.words.drift.no_metrics")}</span>;
-    default:
-      return <StatusLabel kind="other" value={summary.state} />;
-  }
+  return <DriftResultState state={summary.state} />;
+}
+
+/**
+ * A server value's word, or, for a value a newer server sends that has none, the value as sent
+ * with the glyph of a state the interface does not know.
+ *
+ * @param props - The word's key and the value.
+ * @param props.wordKey - The translation key of the value's word.
+ * @param props.value - The value as the server sent it.
+ * @returns The word, or the pill of an unknown value.
+ */
+function OpenWord({
+  wordKey,
+  value,
+}: {
+  readonly wordKey: string;
+  readonly value: string;
+}): JSX.Element {
+  const { t } = useTranslation();
+  return i18next.exists(wordKey) ? <>{t(wordKey)}</> : <StatusLabel kind="other" value={value} />;
 }
 
 /**
  * A model format in words: the library's own spelling, or the format as sent.
  *
- * @param t - The translation function.
- * @param format - The format.
+ * @param props - The format.
+ * @param props.format - The format as the server sent it.
  * @returns The word.
  */
-export function formatWord(t: TFunction, format: string): string {
-  return wordFor(t, `models.words.format.${format}`, format);
+export function FormatWord({ format }: { readonly format: string }): JSX.Element {
+  return <OpenWord wordKey={`models.words.format.${format}`} value={format} />;
+}
+
+/**
+ * A drift result's kind in words (Feature, Prediction), or the kind as sent.
+ *
+ * @param t - The translation function.
+ * @param kind - The kind.
+ * @returns The word, as text for a menu's choice.
+ */
+export function driftKindWord(t: TFunction, kind: string): string {
+  return wordFor(t, `models.words.driftKind.${kind}`, kind);
+}
+
+/**
+ * A drift result's kind in words (Feature, Prediction), or the kind as sent.
+ *
+ * @param props - The kind.
+ * @param props.kind - The kind as the server sent it.
+ * @returns The word.
+ */
+export function DriftKindWord({ kind }: { readonly kind: string }): JSX.Element {
+  return <OpenWord wordKey={`models.words.driftKind.${kind}`} value={kind} />;
+}
+
+/**
+ * The measure a drift result judged, in words (PSI, Empty share), or the measure as sent.
+ *
+ * @param props - The measure.
+ * @param props.measure - The measure as the server sent it.
+ * @returns The word.
+ */
+export function MeasureWord({ measure }: { readonly measure: string }): JSX.Element {
+  return <OpenWord wordKey={`models.words.measure.${measure}`} value={measure} />;
+}
+
+/**
+ * What a drift result was compared with, in words, or the reference as sent.
+ *
+ * @param props - The reference.
+ * @param props.reference - `training`, `first_run` or `previous`, as the server sent it.
+ * @returns The words.
+ */
+export function ReferenceWord({ reference }: { readonly reference: string }): JSX.Element {
+  return <OpenWord wordKey={`models.words.reference.${reference}`} value={reference} />;
 }
 
 /**

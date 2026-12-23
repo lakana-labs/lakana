@@ -7,7 +7,7 @@ import { PROD, stubConnections, WAREHOUSE } from "./connections";
 import { stubEnvironments } from "./environments";
 import { stubGlossary } from "./glossary";
 import { FAILED_ID, stubJobs, TIMED_OUT, VERSION_ASSET, VERSIONS } from "./jobs";
-import { MODEL_PAGE, stubModels } from "./models";
+import { MODEL_PAGE, stubModels, VERSION_PAGE } from "./models";
 import { stubProvider } from "./oidc";
 import { CORP, stubPackageIndexes } from "./packageIndexes";
 import { SALES_SQL, stubQueries } from "./queries";
@@ -85,6 +85,12 @@ const SCREENS: readonly Screen[] = [
     stub: stubModels,
     path: `${MODEL_PAGE}/versions`,
     loaded: (page) => page.getByRole("link", { name: "7", exact: true }),
+  },
+  {
+    name: "Models › a version's drift",
+    stub: stubModels,
+    path: `${VERSION_PAGE}/drift`,
+    loaded: (page) => page.getByRole("button", { name: "History of tenure_months" }),
   },
   {
     name: "Settings › Environments",

@@ -26,7 +26,7 @@ import { useTypedText } from "../shell/useTypedText";
 import { useResource } from "../shell/useResource";
 import { markedText, VisibleText } from "../shell/VisibleText";
 import { modelPath, modelsPath } from "./paths";
-import { DriftState, formatWord, RunsCodePill } from "./words";
+import { DriftState, FormatWord, RunsCodePill } from "./words";
 import "./modelStrings";
 
 /** How long typing must pause before the list is read again. */
@@ -132,7 +132,7 @@ function ModelRow({
           {model.latest_format === null ? (
             <Unknown words={t("models.list.noFormat")} />
           ) : (
-            formatWord(t, model.latest_format)
+            <FormatWord format={model.latest_format} />
           )}
           {model.runs_code_versions > 0 && <RunsCodePill />}
         </span>

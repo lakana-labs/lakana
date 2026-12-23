@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import i18next from "i18next";
+import type { JSX } from "react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 
@@ -28,7 +29,47 @@ import { InstanceState } from "./instanceStatus";
 import { ServerState } from "./ServerState";
 import { statusOf } from "./status";
 import type { DriftState as DriftStateValue } from "../api/models";
-import { ChangeWord, DriftState, formatWord, PointerPill, TestStatus } from "../models/words";
+import { DriftReason } from "../models/DriftTab";
+import { ProfileState } from "../models/TrainingTab";
+import {
+  ChangeWord,
+  DriftResultState,
+  DriftKindWord,
+  DriftState,
+  FormatWord,
+  MeasureWord,
+  PointerPill,
+  ReferenceWord,
+  TestStatus,
+} from "../models/words";
+
+/**
+ * The text of a word a known value renders: plain, without the glyph of an unknown state.
+ *
+ * @param word - The word's element.
+ * @returns Its text.
+ */
+function knownWord(word: JSX.Element): string | null {
+  const { container, unmount } = render(word);
+  expect(container.querySelector(".status-glyph-other")).toBeNull();
+  const text = container.textContent;
+  unmount();
+  return text;
+}
+
+/**
+ * The text of a word an unknown value renders, which must carry the `other` glyph.
+ *
+ * @param word - The word's element.
+ * @returns Its text.
+ */
+function otherWord(word: JSX.Element): string | null {
+  const { container, unmount } = render(word);
+  expect(container.querySelector(".status-label .status-glyph-other")).not.toBeNull();
+  const text = container.textContent;
+  unmount();
+  return text;
+}
 
 // A list of values that will grow is open (#964): a newer server may send a status, kind or word
 // the interface does not know. It is shown by its code, beside the neutral glyph of a state the
@@ -291,14 +332,13 @@ describe("values the interface does not know", () => {
   });
 
   it("names a model format and a pointer it does not know as sent", () => {
-    const t = i18next.t.bind(i18next);
     const { container } = render(<PointerPill pointer="shadow" />);
 
     expect(container.querySelector(".status-glyph-other")).not.toBeNull();
     expect(container).toHaveTextContent("shadow");
-    expect(formatWord(t, "onnx")).toBe("onnx");
-    expect(formatWord(t, "on\u202enx")).toBe("onU+202Enx");
-    expect(formatWord(t, "xgboost")).toBe("XGBoost");
+    expect(otherWord(<FormatWord format="onnx" />)).toBe("onnx");
+    expect(otherWord(<FormatWord format={"on\u202enx"} />)).toBe("onU+202Enx");
+    expect(knownWord(<FormatWord format="xgboost" />)).toBe("XGBoost");
   });
 
   it("shows a model drift state it does not know as sent", () => {
@@ -312,5 +352,40 @@ describe("values the interface does not know", () => {
     expect(pill).toHaveClass("pill-neutral");
     expect(pill?.querySelector(".status-glyph-other")).not.toBeNull();
     expect(screen.queryByText(/models\./)).toBeNull();
+  });
+
+  it("shows a model drift state, kind, measure or reason it does not know as sent", () => {
+    const { container } = render(
+      <>
+        <DriftResultState state="drifting" />
+        <DriftResultState state="no_metrics" />
+      </>,
+    );
+
+    const pill = container.querySelector(".status-label");
+    expect(pill).toHaveTextContent("drifting");
+    expect(pill?.querySelector(".status-glyph-other")).not.toBeNull();
+    expect(screen.getByText("Not judged: no figures recorded")).toBeInTheDocument();
+    expect(otherWord(<DriftKindWord kind="label" />)).toBe("label");
+    expect(knownWord(<DriftKindWord kind="prediction" />)).toBe("Prediction");
+    expect(otherWord(<MeasureWord measure="wasserstein" />)).toBe("wasserstein");
+    expect(knownWord(<MeasureWord measure="psi" />)).toBe("PSI");
+    expect(otherWord(<ReferenceWord reference="baseline" />)).toBe("baseline");
+    expect(knownWord(<ReferenceWord reference="training" />)).toBe("against the training data");
+    expect(knownWord(<DriftReason reason="too_many_segments" />)).toBe(
+      "Too many segments to profile",
+    );
+    expect(knownWord(<DriftReason reason="retyped" />)).toBe("The column changed type");
+    expect(otherWord(<DriftReason reason="sampled_out" />)).toBe("sampled_out");
+    expect(otherWord(<DriftReason reason={"sa\u202empled"} />)).toBe("saU+202Empled");
+    expect(screen.queryByText(/models\./)).toBeNull();
+  });
+
+  it("shows a training profile state it does not know as sent", () => {
+    const { container } = render(<ProfileState state="stale" />);
+
+    const pill = container.querySelector(".status-label");
+    expect(pill).toHaveTextContent("stale");
+    expect(pill?.querySelector(".status-glyph-other")).not.toBeNull();
   });
 });

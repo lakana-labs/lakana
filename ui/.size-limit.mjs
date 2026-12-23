@@ -135,7 +135,14 @@ const NAMED_LIMITS = [
   // Connections is: the list with its filters, a model's page (Overview with the pointers, the
   // running test, drift and facts; the Versions and A/B tests tabs; a pointer's history), a
   // version's page and a test's page, with their strings.
+  // #13 slice 7 PR D: 9.38 kB measured (2026-12-12), within it: a version's page moved to a chunk
+  // of its own (VersionPage-), and only the loader and the tabs' names stay here.
   { name: "Models", prefix: "ModelsScreen-", limit: "9.58 kB" },
+  // Measured 4.55 kB (2026-12-12, #13 slice 7 PR D) + 10 %: a model version's page, loaded when
+  // one is first opened: its tabs, its Overview (facts, metrics, params, the files as the
+  // Catalog lists them) and the strings of every tab; Training data, Lineage and Drift load on
+  // their own when opened (on the shared limit).
+  { name: "a model version's page", prefix: "VersionPage-", limit: "5.01 kB" },
   // Measured 4.71 kB (2026-11-17) + 10 %: Add a connection, loaded on demand by its route: the
   // environment and the nine kinds, the name checked on blur, each kind's fields (http's after
   // its auth, the CA certificate read from a file), the secret as password fields or an existing
@@ -529,6 +536,10 @@ const NAMED_LIMITS = [
   // table (the run lineage, read beside the graph) and If this table changes, what depends on it
   // with why, page by page.
   { name: "the Lineage tab", prefix: "LineageTab-", limit: "6.55 kB" },
+  // Measured 4.52 kB (2026-12-12, #13 slice 7 PR D) + 10 %: the lineage drawing and its list
+  // (LineageGraph, LineageList, the layout and the box text), split from the Lineage tab's chunk
+  // into one it shares with a model version's Lineage tab, which draws what the model feeds.
+  { name: "the lineage drawing", prefix: "LineageList-", limit: "4.97 kB" },
   // Measured 2.4 kB (2026-11-13, with the read again without names when the audit fails) + 10 %:
   // the Health tab, its checks, signals, last maintenance
   // and readers (the names for an administrator, the count for everyone else) and the focus on

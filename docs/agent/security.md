@@ -3447,6 +3447,25 @@ its own. What each part reads, and why it reveals nothing the routes do not:
   without read on the model is refused alike for every page`, `a reader sees sizes only for
   prediction tables they may read`), `ModelList.test.tsx` (the cursor restart),
   `unknownValues.test.tsx`, and the area's walk in `hidden-characters.spec.ts`.
+- **A version's page** (`ui/src/models/VersionPage.tsx` and its tabs, PR D of slice 7). It reads
+  the version once (`GET …/models/{name}/versions/{version}`), whose training sets, inputs and
+  snapshots the server already cut to the tables the person may read, and shows exactly that: it
+  never infers a table that was left out, and `restricted` (names a policy viewer may see) is shown
+  only when the route sends it. The Training data tab reads the version's profile (`…/profile`),
+  which belongs to the model: a reader of the model sees every feature's profile, as the CLI
+  shows it. The Lineage tab builds "Trained on" from the version record alone; "Feeds" reads the
+  declared lineage downstream of the model's dotted name, which keeps only what the person may
+  read; "Scored by" groups the version's feature drift results (`GET …/models/{name}/drift`,
+  `kind=feature`) by run and prediction table, so a run that wrote a readable and an unreadable
+  table shows two rows and never lends one table's name to the other's results; a result whose
+  `table` is null (unreadable or none) says "No table you may read" without telling the two
+  apart. The Drift tab reads the newest run's results, as far back as the run (`days` past the
+  route's 30), and, on demand, one column's last 30 days. Snapshot ids are 64-bit and kept as text
+  (`exactIntegerMaps`), so no digit is lost. A model drift state, kind, measure, reason or profile
+  state the interface does not know is shown as sent. Pins: `ui/e2e-server/models.spec.ts` (`a
+  reader without the feature table sees the version without it`, `a version's drift and profile
+  show for a reader of the model`), `scoredBy.test.ts`, `unknownValues.test.tsx` and the
+  version's tabs in the walk of `hidden-characters.spec.ts`.
 
 ## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)

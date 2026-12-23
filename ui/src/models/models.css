@@ -102,3 +102,46 @@
 .models-area .one-line {
   white-space: nowrap;
 }
+
+/* An input's snapshots and the restricted tables: one per line, no bullets. */
+.models-snapshots,
+.models-restricted {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A table and the snapshot read: side by side on one baseline, wrapping when narrow. */
+.models-snapshots li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+}
+
+/* A training set after another in its panel: a set's facts, then its tables. */
+.models-training-set + .models-training-set {
+  margin-top: var(--space-4);
+}
+
+/* A version's drift results: seven columns, the table scrolling inside its own region when
+   narrower. */
+.list-scroll.models-drift-scroll .list {
+  min-width: 960px;
+}
+
+/* A fired result's alert, under its row: the row above it and the alert read as one. */
+.models-alert-row td {
+  color: var(--color-text-muted);
+}
+
+/* A usual value and what it was taken from: one above the other. */
+.models-usual {
+  display: flex;
+  flex-direction: column;
+}
+
+/* A column's history under its row: its own list, the width of the row. */
+.models-history .list {
+  min-width: 0;
+}

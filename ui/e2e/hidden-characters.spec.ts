@@ -136,8 +136,10 @@ const LITERAL_CODES: Record<string, string> = {
   LinkDescriptionOut: "kind state",
   ListSortChoice: "order",
   ListTablesQuery: "order sort",
+  ModelDriftOut: "kind state",
   ModelDriftSummaryOut: "state",
   ModelPointerMoveOut: "change",
+  ModelProfileOut: "state",
   NotificationOut: "state",
   NotifyOut: "format",
   OnDemandTriggerOut: "kind",
@@ -1102,6 +1104,30 @@ walk(
     ]);
     // The test names its prediction table and who changed it.
     await visit(page, `${model}/ab-tests/${n("retention_jan")}`, ["churn_scores", "ana.nowak"]);
+    // Version 7 names its file (metric and param names are keys, which carry no override).
+    const version = `${model}/versions/7`;
+    await visit(page, version, ["model.skops"]);
+    // Its training data names its features, tables, parameters and the profile's values.
+    await visit(page, `${version}/training`, [
+      "tenure_months",
+      "customer_features",
+      "churn_labels",
+      "customer_id",
+      "as_of",
+    ]);
+    await page.getByRole("button", { name: /^Show profile of plan/ }).click();
+    await expectMarked(page, "a feature's profile", ["monthly", "yearly"]);
+    // Its lineage names the tables it was trained on, what it feeds and its scoring runs.
+    await visit(page, `${version}/lineage`, ["churn_labels", "churn_scores", "plans"]);
+    // Its drift names each column and a fired result's alert (a segment's key carries no override).
+    await visit(page, `${version}/drift`, [
+      "tenure_months",
+      "churn_probability",
+      "scoring set customers.",
+    ]);
+    await page.getByRole("button", { name: /^History of tenure_months/ }).click();
+    await expect(page.getByRole("table", { name: /^History of tenure_months/ })).toBeVisible();
+    await expectMarked(page, "a column's history", ["tenure_months"]);
     expectOnlyStubbed(paths, MODELS_STUBBED);
   },
 );

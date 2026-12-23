@@ -214,7 +214,8 @@
     "drift": "Drift",
     "deleted": "Deleted",
     "deletedLine": "by {{by}}",
-    "notKnown": "Not known"
+    "notKnown": "Not known",
+    "loadingPage": "Opening the version…"
   },
   "history": {
     "title": "History of {{pointer}}",

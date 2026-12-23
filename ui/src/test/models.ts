@@ -6,22 +6,29 @@
  *
  * @packageDocumentation
  */
+import type { ColumnProfileOut } from "../api/profiles";
 import type {
   AbTestHistoryEntryOut,
   AbTestOut,
   AbTestRunOut,
   ModelOut,
   ModelPointerMoveOut,
+  ModelDriftOut,
   ModelPointerOut,
+  ModelProfileOut,
   ModelVersionOut,
 } from "../api/models";
 
+import { version as artifactVersionOf } from "./artifacts";
 import { readableRoute } from "./connections";
 import { TREE } from "./catalog";
 import type { FakeAnswer, FakeRoute } from "./server";
 
 /** The model's path on the server. */
 export const MODEL_API = "/api/v1/environments/prod/namespaces/gold/models/churn_model";
+
+/** The model's path as an artifact, where its files are read. */
+export const ARTIFACT_API = "/api/v1/environments/prod/namespaces/gold/artifacts/churn_model";
 
 /**
  * The model `gold.churn_model`: seven versions, a champion and a challenger, one pickle, the
@@ -94,9 +101,135 @@ export function aVersion(version: number, over: Partial<ModelVersionOut> = {}): 
   };
 }
 
+/**
+ * What version 7 was trained on, as a reader of `gold` sees it, and its newest scoring run, in
+ * which one feature fired: the training set `train` on the
+ * spine `gold.churn_labels` with the feature table `gold.customer_features`, the input
+ * `gold.plans`, and three features. The third, `monthly_spend`, comes from a table the reader may
+ * not read, so the record names no table for it.
+ */
+export const TRAINED: Partial<ModelVersionOut> = {
+  drift: {
+    state: "fired",
+    fired: 1,
+    checked_at: "2026-12-11T05:00:00Z",
+    run_id: "9c8b7a6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+    version: 7,
+  },
+  features: [
+    { name: "tenure_months", type: "int" },
+    { name: "plan", type: "string" },
+    { name: "monthly_spend", type: "double" },
+  ],
+  training_sets: [
+    {
+      parameter: "train",
+      spine: "gold.churn_labels",
+      time: "as_of",
+      tables: [
+        {
+          table: "gold.customer_features",
+          key: ["customer_id"],
+          time: "updated_at",
+          columns: ["tenure_months", "plan"],
+        },
+      ],
+    },
+  ],
+  inputs: [
+    {
+      parameter: "train",
+      name: "gold.churn_labels",
+      kind: "training_set",
+      snapshots: {
+        "gold.churn_labels": "4589123456789012345",
+        "gold.customer_features": "4589123456789012346",
+      },
+      version: null,
+    },
+    {
+      parameter: "plans",
+      name: "gold.plans",
+      kind: "table",
+      snapshots: { "gold.plans": null },
+      version: null,
+    },
+  ],
+};
+
+/**
+ * A feature's training profile.
+ *
+ * @param name - The feature.
+ * @param over - The fields that differ.
+ * @returns The column's profile: a number of 120,000 rows with 1,200 empty.
+ */
+export function aColumnProfile(
+  name: string,
+  over: Partial<ColumnProfileOut> = {},
+): ColumnProfileOut {
+  return {
+    name,
+    kind: "number",
+    rows: 120_000,
+    nulls: 1_200,
+    counts_only: false,
+    quantiles: Array.from({ length: 101 }, (_, index) => index),
+    mean: 31.4,
+    top: null,
+    other: null,
+    distinct: 101,
+    values_hidden: false,
+    ...over,
+  };
+}
+
+/**
+ * Version 7's training profile: ready, one training set of 120,000 rows; `monthly_spend` was
+ * profiled as counts only.
+ *
+ * @param over - The fields that differ.
+ * @returns The profile.
+ */
+export function aProfile(over: Partial<ModelProfileOut> = {}): ModelProfileOut {
+  return {
+    version: 7,
+    state: "ready",
+    profiled_at: "2026-12-10T06:10:00Z",
+    training_sets: [
+      {
+        parameter: "train",
+        rows: 120_000,
+        sampled: null,
+        columns: [
+          aColumnProfile("tenure_months"),
+          aColumnProfile("plan", {
+            kind: "category",
+            quantiles: null,
+            mean: null,
+            top: [
+              { value: "monthly", count: 84_000 },
+              { value: "yearly", count: 34_800 },
+            ],
+            other: 0,
+            distinct: 2,
+          }),
+          aColumnProfile("monthly_spend", {
+            counts_only: true,
+            quantiles: null,
+            mean: null,
+            distinct: null,
+          }),
+        ],
+      },
+    ],
+    ...over,
+  };
+}
+
 /** The model's seven versions, newest first: 6 a pickle, 5 the challenger, 3 the champion, 2 deleted. */
 export const VERSIONS: readonly ModelVersionOut[] = [
-  aVersion(7),
+  aVersion(7, TRAINED),
   aVersion(6, { format: "pickle", runs_code: true, library: "scikit-learn" }),
   aVersion(5, {
     pointers: ["challenger"],
@@ -122,6 +255,55 @@ export const VERSIONS: readonly ModelVersionOut[] = [
   aVersion(2, { deleted_at: "2026-12-05T09:00:00Z", deleted_by: "ana.nowak" }),
   aVersion(1),
 ];
+
+/** The newest scoring run of version 7, the champion's. */
+export const NEWEST_RUN = "9c8b7a6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d";
+
+/** The scoring run before it. */
+export const EARLIER_RUN = "8b7a6d5c-4f3e-4a2b-1c0d-9e8f7a6b5c4d";
+
+/**
+ * A drift result of version 7: the feature `tenure_months` of the scoring set `customers` in
+ * the newest run, steady, judged against the training data.
+ *
+ * @param over - The fields that differ.
+ * @returns The result.
+ */
+export function aDriftResult(over: Partial<ModelDriftOut> = {}): ModelDriftOut {
+  return {
+    id: "d1e2f3a4-b5c6-4d7e-8f9a-0b1c2d3e4f5a",
+    version: 7,
+    pointer: "champion",
+    run_id: NEWEST_RUN,
+    kind: "feature",
+    column: "tenure_months",
+    segment: null,
+    state: "ok",
+    measure: "psi",
+    observed: {
+      measure: "psi",
+      psi: 0.04,
+      null_rate: 0.01,
+      rows: 48_000,
+      nulls: 480,
+      median: 24,
+      kind: "number",
+    },
+    band: {
+      threshold: 0.2,
+      null_rate: 0.01,
+      null_rate_shift: 0.1,
+      median: 23,
+      reference: "training",
+    },
+    alert: null,
+    table: "gold.churn_scores",
+    scoring_set: "customers",
+    snapshots: { "gold.customers": "4589123456789012399" },
+    observed_at: "2026-12-11T05:00:00Z",
+    ...over,
+  };
+}
 
 /**
  * A pointer as it stands.
@@ -236,6 +418,37 @@ const AB_RUNS: readonly AbTestRunOut[] = [
 ];
 
 /**
+ * A version's files, as the artifact's version route answers them: one file, `model.skops`.
+ *
+ * @param version - The number.
+ * @returns The answer.
+ */
+export function artifactVersion(version: number): FakeAnswer {
+  return {
+    status: 200,
+    body: {
+      ...artifactVersionOf({
+        version,
+        manifest_sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        size_bytes: 48_213,
+        file_count: 1,
+        is_directory: false,
+        created_by: "deploy-bot",
+      }),
+      files: [
+        {
+          path: "model.skops",
+          size: 48_213,
+          sha256: "5d41402abc4b2a76b9719d911017c592b1c5e8f0a3d2e4c6b8a0f1e2d3c4b5a6",
+        },
+      ],
+      deleted_versions: [],
+      actions: [],
+    },
+  };
+}
+
+/**
  * A page of a list, as the model routes answer it.
  *
  * @param items - The rows.
@@ -261,6 +474,10 @@ export function modelRoutes(over: Record<string, FakeRoute> = {}): Record<string
     [`GET ${MODEL_API}`]: { status: 200, body: aModel() },
     [`GET ${MODEL_API}/versions`]: pageOf(VERSIONS),
     [`GET ${MODEL_API}/versions/5`]: { status: 200, body: VERSIONS[2] },
+    [`GET ${MODEL_API}/versions/7`]: { status: 200, body: VERSIONS[0] },
+    [`GET ${MODEL_API}/versions/7/profile`]: { status: 200, body: aProfile() },
+    [`GET ${ARTIFACT_API}/versions/5`]: artifactVersion(5),
+    [`GET ${ARTIFACT_API}/versions/7`]: artifactVersion(7),
     [`GET ${MODEL_API}/pointers`]: pageOf([aPointer("challenger", 5), aPointer("champion", 3)]),
     [`GET ${MODEL_API}/pointers/champion/history`]: pageOf(CHAMPION_MOVES),
     [`GET ${MODEL_API}/ab-tests`]: pageOf([
