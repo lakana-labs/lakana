@@ -61,8 +61,8 @@ run.download("orders.xlsx", format="xlsx")  # returns the bytes written
 The SDK reads no spreadsheet and needs no library for one: it only moves the bytes the server sends.
 
 A refusal (see the next section) is raised as `lakana.ValidationError` with the server's sentence.
-If the server is busy preparing other files, the answer is a `lakana.ServerError` with status 503;
-ask again a moment later.
+If another file of yours is being prepared, or the server is busy with other people's, it is raised
+as `lakana.RateLimited`; wait `retry_after` seconds and ask again.
 
 ## What a spreadsheet cannot hold
 

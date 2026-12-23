@@ -17,6 +17,12 @@ Subclass of `lakana.LakanaError`.
 
 The server rejected the request's credentials (HTTP 401).
 
+## `lakana.BadRequest`
+
+Subclass of `lakana.LakanaError`.
+
+The server could not make sense of the request (HTTP 400).
+
 ## `lakana.ConfigError`
 
 Subclass of `lakana.LakanaError`.
@@ -42,6 +48,12 @@ Signature: `lakana.DeployFailed(message: str, deploy: Deploy)`
 | `message` | `str` | required | The run's `error_message`. |
 | `deploy` | `Deploy` | required | The failed run. |
 
+## `lakana.Gone`
+
+Subclass of `lakana.LakanaError`.
+
+The resource existed and is no longer available, such as an expired result (HTTP 410).
+
 ## `lakana.InvalidResponse`
 
 Subclass of `lakana.LakanaError`.
@@ -50,11 +62,11 @@ The server answered with a body that is not the JSON the SDK expects (a wrong UR
 
 ## `lakana.JobStartsNotRecorded`
 
-Subclass of `TimeoutError`.
+Subclass of `lakana.LakanaError`.
 
 A deploy succeeded, but the jobs it starts were not all recorded before the timeout.
 
-A `TimeoutError`, so code that catches the timeout of `Deploys.wait` still catches it. The deploy itself is done; the worker records each start of an ``on_deploy`` job right after it, so reading the deploy again later shows what came of each.
+Also a `TimeoutError`, so code that catches the timeout of `Deploys.wait` still catches it. The deploy itself is done; the worker records each start of an ``on_deploy`` job right after it, so reading the deploy again later shows what came of each.
 
 Signature: `lakana.JobStartsNotRecorded(message: str, deploy: Deploy)`
 
@@ -75,15 +87,18 @@ Subclass of `Exception`.
 
 Base class for every error raised by the Lakana SDK.
 
-Signature: `lakana.LakanaError(message: str, *, status: int | None = None, error_type: str | None = None, retry_after: str | None = None, code: str | None = None)`
+Signature: `lakana.LakanaError(message: str, *, status: int | None = None, retry_after: float | None = None, code: str | None = None, field: str | None = None, reason: str | None = None, state: str | None = None, problems: Sequence[Problem] = ())`
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `message` | `str` | required | A human-readable description of the failure. |
+| `message` | `str` | required | A human-readable description of the failure; also the `detail` attribute. |
 | `status` | `int | None` | `None` | The HTTP status code that produced this error, if any. |
-| `error_type` | `str | None` | `None` | The server's own `type` field from the error body, if any. |
-| `retry_after` | `str | None` | `None` | The response's `Retry-After` header as it was sent (text, not parsed), if any. |
-| `code` | `str | None` | `None` | The server's stable name of the error from the body's `code` field, in lower snake case (``not_found``, ``model_commit_task_only``), if any: what a program tells refusals apart by. New codes may appear, and one this SDK does not know is kept as the server sent it; `None` for an error of the SDK itself or an older server. |
+| `retry_after` | `float | None` | `None` | The seconds after which asking again may help, when the server's answer named them in its `Retry-After` header as whole seconds, else `None`. |
+| `code` | `str | None` | `None` | The server's stable name of the error from the body's `code` field, in lower snake case (``not_found``, ``model_commit_task_only``), if any: what a program tells refusals apart by. New codes may appear, and one this SDK does not know is kept as the server sent it; `None` for an error of the SDK itself or an answer without one. |
+| `field` | `str | None` | `None` | The field of the request the error is about, if the server named one. |
+| `reason` | `str | None` | `None` | Which of several reasons a code stands for, if the server named one. |
+| `state` | `str | None` | `None` | The state of the resource that made the server refuse, if it named one. |
+| `problems` | `Sequence[Problem]` | `()` | Everything that is wrong with the request, one `Problem` each, when the server listed them (a 422 of a request that does not have the route's shape), else empty. |
 
 ## `lakana.NotFound`
 
@@ -116,6 +131,20 @@ Signature: `lakana.QueryFailed(message: str, *, cause: str | None = None)`
 | `message` | `str` | required | The run's `error_message`. |
 | `cause` | `str | None` | `None` | The server's machine-readable cause (`not_found`, `permission_denied`, `result_too_large`, `invalid_query`, `out_of_memory`, `timeout`, `cancelled`, `worker_lost` or `internal`; a value this SDK does not know is possible), or `None` when the server did not send one: an older server, or a run that failed without one. |
 
+## `lakana.RateLimited`
+
+Subclass of `lakana.LakanaError`.
+
+The server asks to wait: too many requests, or no room for this one right now.
+
+HTTP 429 when the caller reached a limit of its own (as a principal, a token or an address), and HTTP 503 with a `Retry-After` when the server is busy for everyone (then it is a `ServerBusy`). `retry_after` says how many seconds to wait. The SDK never sends a request that changes something again after a 429: whether to ask again is the caller's to decide.
+
+## `lakana.RequestTimeout`
+
+Subclass of `lakana.LakanaError`.
+
+The request did not arrive at the server in time (HTTP 408).
+
 ## `lakana.RunFailed`
 
 Subclass of `lakana.LakanaError`.
@@ -128,6 +157,14 @@ Signature: `lakana.RunFailed(message: str, run: Run)`
 |---|---|---|---|
 | `message` | `str` | required | What happened. |
 | `run` | `Run` | required | The finished run. |
+
+## `lakana.ServerBusy`
+
+Subclass of `lakana.RateLimited`.
+
+The server cannot take the request right now and says when to try again.
+
+HTTP 503 with a `Retry-After`. Both a `RateLimited` (wait, then ask again) and a `ServerError` (a 5xx), so code that catches either sees it.
 
 ## `lakana.ServerError`
 

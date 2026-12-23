@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -9,7 +10,14 @@ from typing import Annotated, Any
 
 import typer
 
-from lakana._models import AbTestChange, Deploy, DeployJobStart, PointerMove, ProjectVersion
+from lakana._models import (
+    AbTestChange,
+    Deploy,
+    DeployJobStart,
+    Deployment,
+    PointerMove,
+    ProjectVersion,
+)
 from lakana.cli import _output
 from lakana.cli._paging import CURSOR, LIMIT, ORDER, more_results, sort_option
 from lakana.cli._project import find_project_root, is_dirty, project_repo
@@ -370,7 +378,7 @@ def _wait(
     Raises
     ------
     typer.Exit
-        With code 1 if `timeout` elapses before the run ends; the run keeps going server-side.
+        With code 14 if `timeout` elapses before the run ends; the run keeps going server-side.
     """
     try:
         return client.deploys.wait(
@@ -384,7 +392,7 @@ def _wait(
             f"'lakana deploys show {deploy_id} --env {environment}'.",
             err=True,
         )
-        raise typer.Exit(1) from exc
+        raise typer.Exit(14) from exc
 
 
 def register(app: typer.Typer) -> None:
@@ -474,7 +482,7 @@ def deploy(
     ] = False,
     timeout: _TIMEOUT = None,
 ) -> None:
-    """Deploy REPO to an environment; exit 1 if the deploy fails.
+    """Deploy REPO to an environment; exit 13 if the deploy fails.
 
     In a CI job, LAKANA_OIDC=github or LAKANA_OIDC=gitlab (or LAKANA_OIDC_TOKEN) exchanges the
     job's OIDC ID token for a one-deploy CI token instead of reading a stored token.
@@ -519,9 +527,9 @@ def deploy(
             raise
         # `lakana deploy init` used to generate the Compose bundle.
         if isinstance(exc, NotFound):
-            raise CliError(str(exc), 6, hint=_MOVED_HINT, kind="NotFound") from exc
+            raise CliError(str(exc), 6, hint=_MOVED_HINT, kind="NotFound", code=exc.code) from exc
         hint = "; ".join(part for part in (exc.hint, _MOVED_HINT) if part)
-        raise CliError(str(exc), exc.exit_code, hint=hint, kind=exc.kind) from exc
+        raise CliError(str(exc), exc.exit_code, hint=hint, kind=exc.kind, code=exc.code) from exc
     if not no_wait:
         typer.echo(
             f"Queued {'dry run' if dry_run else 'deploy'} {_output.inline(accepted.id)}", err=True
@@ -840,7 +848,15 @@ def set_run_as(
     if principal is not None:
         view = client.deployments.set_run_as(environment, repository, principal)
     else:
-        view = client.deployments.clear_run_as(environment, repository)
+        client.deployments.clear_run_as(environment, repository)
+        # The binding is gone; not being able to show what is left must not fail the command.
+        view = None
+        with contextlib.suppress(LakanaError):
+            view = _deployment(client, environment, repository)
+        if view is None:
+            message = f"{_output.inline(repository)} has no service account of its own any more."
+            _output.done(state, message, None)
+            return
     _output.emit(state, view)
 
 
@@ -943,6 +959,27 @@ def _named(
     return asked, removed
 
 
+def _deployment(client: Client, environment: str, repository: str) -> Deployment | None:
+    """Find a repository's deployment among the environment's.
+
+    Parameters
+    ----------
+    client
+        The API client.
+    environment
+        Environment name.
+    repository
+        Repository name.
+
+    Returns
+    -------
+    Deployment or None
+        The deployment, or `None` when the repository is not deployed.
+    """
+    listed = client.deployments.list(environment)
+    return next((found for found in listed if found.repository == repository), None)
+
+
 def _current_manifest(
     state: CliState, environment: str, repository: str
 ) -> tuple[str | None, dict[str, Any]]:
@@ -969,9 +1006,7 @@ def _current_manifest(
     """
     client = state.client()
     try:
-        current = next(
-            (d for d in client.deployments.list(environment) if d.repository == repository), None
-        )
+        current = _deployment(client, environment, repository)
     except LakanaError:
         return None, {}
     if current is None:

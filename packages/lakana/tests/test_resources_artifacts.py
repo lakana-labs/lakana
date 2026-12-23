@@ -226,7 +226,7 @@ class _Api:
                     503,
                     json={
                         "detail": "Too many concurrent uploads; retry shortly.",
-                        "type": "AppendConcurrencyLimitError",
+                        "code": "append_concurrency_limit",
                     },
                 )
             document = json.loads(request.content)
@@ -249,12 +249,12 @@ class _Api:
                     503,
                     json={
                         "detail": "Too many concurrent uploads; retry shortly.",
-                        "type": "AppendConcurrencyLimitError",
+                        "code": "append_concurrency_limit",
                     },
                 )
             if self.gone_on_put:
                 self.gone_on_put -= 1
-                return httpx.Response(409, json={"detail": _GONE, "type": "ConflictError"})
+                return httpx.Response(409, json={"detail": _GONE, "code": "conflict"})
             self.pieces.append(pieces)
             return httpx.Response(200, json={"sha256": "x", "stored": True})
         self.bodies.append(json.loads(request.content))
@@ -453,7 +453,7 @@ def _flaky_put_api(tmp_path: Path, headers: dict[str, str], failures: int) -> Ar
             if len(puts) <= failures:
                 return httpx.Response(
                     503,
-                    json={"detail": "storage is down", "type": "StorageUnavailableError"},
+                    json={"detail": "storage is down", "code": "storage_unavailable"},
                     headers=headers,
                 )
             return httpx.Response(204)
@@ -474,21 +474,6 @@ def test_a_file_upload_waits_the_whole_seconds_the_server_asked_up_to_ten(
     api = _flaky_put_api(tmp_path, {"Retry-After": header}, failures=2)
     assert api.upload("dev", "models.churn", tmp_path).version == 3
     assert waits == [waited, waited]
-
-
-def test_a_retry_after_of_five_thousand_digits_is_the_cap_and_does_not_raise() -> None:
-    """Python refuses `int()` of a string past 4,300 digits; the wait never gets that far."""
-    exc = LakanaError("busy", status=503, retry_after="9" * 5000)
-    assert _http.retry_wait(exc) == pytest.approx(10.0)
-
-
-@pytest.mark.parametrize(("header", "waited"), [("0" * 12, 0.0), ("0" * 4999 + "3", 3.0)])
-def test_a_long_retry_after_of_leading_zeros_is_read_as_its_value(
-    header: str, waited: float
-) -> None:
-    """Only the significant digits count: ten zeros are no wait, not the cap (#71)."""
-    exc = LakanaError("busy", status=503, retry_after=header)
-    assert _http.retry_wait(exc) == pytest.approx(waited)
 
 
 @pytest.mark.parametrize(
@@ -706,8 +691,8 @@ def test_every_503_on_a_file_is_sent_again_because_a_resend_is_harmless(
     (tmp_path / "m.json").write_bytes(b"m")
     for body in (
         {"detail": "upstream connect error"},
-        {"detail": "storage is down", "type": "StorageUnavailableError"},
-        {"detail": "Too many concurrent uploads", "type": "AppendConcurrencyLimitError"},
+        {"detail": "storage is down", "code": "storage_unavailable"},
+        {"detail": "Too many concurrent uploads", "code": "append_concurrency_limit"},
     ):
         waits.clear()
         puts: list[str] = []
@@ -783,7 +768,7 @@ def test_a_413_on_an_upload_is_raised_at_once_and_never_sent_again(
     def too_large(request: httpx.Request) -> httpx.Response:
         if request.method != "GET":  # the limits lookup before the upload
             seen.append(request.method)
-        return httpx.Response(413, json={"detail": text, "type": "PayloadTooLargeError"})
+        return httpx.Response(413, json={"detail": text, "code": "payload_too_large"})
 
     http = httpx.Client(transport=_Streaming(too_large), base_url=_CONFIG.url)
     with pytest.raises(PayloadTooLarge, match=text):
@@ -860,7 +845,7 @@ def test_a_503_that_is_not_the_servers_busy_answer_does_not_begin_a_second_uploa
         if request.url.path.endswith("/uploads"):
             posts.append(request.url.path)
         return httpx.Response(
-            503, json={"detail": "storage is down", "type": "StorageUnavailableError"}
+            503, json={"detail": "storage is down", "code": "storage_unavailable"}
         )
 
     http = httpx.Client(transport=_Streaming(typed_elsewhere), base_url=_CONFIG.url)
@@ -1811,7 +1796,7 @@ def test_a_busy_server_is_asked_again_for_the_same_file_to_download(
     def busy_twice(request: httpx.Request) -> httpx.Response:
         asked.append(1)
         if len(asked) <= 2:
-            return httpx.Response(503, json={**_BUSY, "type": "DownloadConcurrencyLimitError"})
+            return httpx.Response(503, json={**_BUSY, "code": "download_concurrency_limit"})
         return httpx.Response(200, content=_FILE)
 
     artifacts, _ = _download_api(_served(files, is_directory=True), busy_twice)
@@ -1830,7 +1815,7 @@ def test_a_server_that_stays_busy_ends_the_download_saying_so(
 
     def busy(request: httpx.Request) -> httpx.Response:
         asked.append(1)
-        return httpx.Response(503, json={**_BUSY, "type": "DownloadConcurrencyLimitError"})
+        return httpx.Response(503, json={**_BUSY, "code": "download_concurrency_limit"})
 
     artifacts, _ = _download_api(_served(files, is_directory=True), busy)
     with pytest.raises(ServerError) as caught:
@@ -1854,7 +1839,7 @@ def test_a_storage_that_stays_unavailable_is_not_called_a_busy_server(
     detail = "The file could not be read from storage right now; try again shortly."
 
     def unavailable(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(503, json={"detail": detail, "type": "StorageUnavailableError"})
+        return httpx.Response(503, json={"detail": detail, "code": "storage_unavailable"})
 
     artifacts, _ = _download_api(_served(files, is_directory=True), unavailable)
     with pytest.raises(ServerError) as caught:
@@ -1865,7 +1850,7 @@ def test_a_storage_that_stays_unavailable_is_not_called_a_busy_server(
     assert "busy" not in text
     assert "6 tries" in text
     assert caught.value.status == 503
-    assert caught.value.error_type == "StorageUnavailableError"
+    assert caught.value.code == "storage_unavailable"
     assert waits == [1.0, 2.0, 4.0, 8.0, 16.0]
 
 
@@ -2343,7 +2328,7 @@ def test_abort_upload_sends_one_delete_and_returns_nothing() -> None:
 
 def test_abort_upload_says_when_the_upload_is_gone() -> None:
     artifacts, _ = _delete_api(
-        lambda request: httpx.Response(409, json={"detail": _GONE, "type": "ConflictError"})
+        lambda request: httpx.Response(409, json={"detail": _GONE, "code": "conflict"})
     )
     with pytest.raises(Conflict, match="expired or does not exist"):
         artifacts.abort_upload("dev", "models.churn", _UPLOAD_ID)

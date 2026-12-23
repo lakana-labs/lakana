@@ -130,7 +130,7 @@ def test_a_server_refusal_of_a_filter_is_printed(tmp_path: Path) -> None:
         status=422,
         json={
             "detail": "Unknown status 'done': `status` must be one of queued, running.",
-            "type": "ValidationError",
+            "code": "invalid",
         },
     )
     result = invoke(make_state(tmp_path, api), "runs", "list", "--env", "dev", "--status", "done")
@@ -195,7 +195,7 @@ def test_since_is_read_in_the_local_time_zone_unless_it_has_one() -> None:
 
 def test_a_refused_filter_in_the_sdk_is_a_validation_error(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _RUNS, status=422, json={"detail": "bad", "type": "ValidationError"})
+    api.on("GET", _RUNS, status=422, json={"detail": "bad", "code": "invalid"})
     with pytest.raises(ValidationError):
         api.client().runs.list("dev", status="done")
 

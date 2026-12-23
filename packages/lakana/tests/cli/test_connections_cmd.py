@@ -781,7 +781,7 @@ def test_a_test_that_never_finishes_is_an_error_with_its_id(
 
     result = invoke(make_state(tmp_path, api), "connection", "test", "crm-db", "--env", "prod")
 
-    assert result.exit_code == 1
+    assert result.exit_code == 14
     assert "still queued after 120s" in result.stderr
     assert "check it later with lakana query status" not in result.stderr
 
@@ -1145,7 +1145,7 @@ def test_test_all_no_wait_prints_queued_and_already_open_ids(tmp_path: Path) -> 
     assert [r.method for r in api.requests] == ["POST"]
 
 
-def test_test_all_times_out_naming_the_open_ones_and_exits_1(
+def test_test_all_times_out_naming_the_open_ones_and_exits_14(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("lakana.resources.connections.time.sleep", lambda _s: None)
@@ -1161,7 +1161,7 @@ def test_test_all_times_out_naming_the_open_ones_and_exits_1(
 
     result = invoke(make_state(tmp_path, api), "connection", "test", "--all", "--env", "prod")
 
-    assert result.exit_code == 1
+    assert result.exit_code == 14
     error = " ".join(result.stderr.split())
     assert "2 connection tests are not done after 120s" in error
     for name in ("crm-db", "files"):

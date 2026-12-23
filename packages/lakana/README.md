@@ -172,7 +172,7 @@ print(run.wait().maintenance["report"])
   maximum 87600). Set it longer than your longest external write to the table.
 - Expiry commits only against the metadata it selected from: if the table changed meanwhile,
   nothing is deleted and the report sets `conflict: True` (note "table changed during
-  maintenance, retry"); the CLI exits 1. Check `report["conflict"]`, not the note's wording.
+  maintenance, retry"); the CLI exits 7. Check `report["conflict"]`, not the note's wording.
 - If the table changes after the expiry but before orphans are deleted, orphan removal is
   skipped and the report's note says so.
 - If any file the table references lies outside its location, orphan removal is skipped and
@@ -239,10 +239,29 @@ method — so this list can't silently drift from what the server actually expos
 The Iceberg REST Catalog routes (`/v1/...`) are a separate protocol for external Iceberg
 clients (e.g. `pyiceberg`) and are out of scope for this SDK.
 
-Errors raise typed exceptions from `lakana.errors` (`AuthenticationError`,
-`PermissionDenied`, `NotFound`, `Conflict`, `PayloadTooLarge`, `ValidationError`,
-`ServerError`, `LakanaConnectionError`, `QueryFailed`, `DeployFailed`, `ConfigError`), all subclasses of
-`lakana.LakanaError`.
+Errors raise typed exceptions from `lakana.errors`, all subclasses of `lakana.LakanaError` and
+importable from `lakana`. An error the server answered has the class of its status:
+
+| Class | Status |
+|---|---|
+| `BadRequest` | 400 (`ServerTooOld` when the server is older than this SDK) |
+| `AuthenticationError` | 401 |
+| `PermissionDenied` | 403 |
+| `NotFound` | 404 |
+| `RequestTimeout` | 408 |
+| `Conflict` | 409 |
+| `Gone` | 410 |
+| `PayloadTooLarge` | 413 |
+| `ValidationError` | 422 |
+| `RateLimited` | 429, and 503 with a `Retry-After` (then a `ServerBusy`, also a `ServerError`) |
+| `ServerError` | any other 5xx |
+
+Each has `status`, `detail` (the text), `code` (the error's stable name: branch on it, never on the
+text), and, where the server sends them, `field`, `reason`, `state`, `problems` (a request that does
+not fit its route, one `Problem(field, message)` each) and `retry_after` (seconds). Without an
+answer of the server there are `LakanaConnectionError`, `InvalidResponse`, `ArtifactCorrupt`,
+`ConfigError`, `QueryFailed`, `DeployFailed`, `RunFailed` and `JobStartsNotRecorded` (also a
+`TimeoutError`). The SDK never repeats a request that changes something after a 429.
 
 `client.info().version` is the platform version the instance runs (the same value `lakana --version` shows).
 
@@ -316,20 +335,24 @@ lakana search orders --kind column --limit 10 [--offset N]  # tables, columns, d
 | Exit code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Unexpected error (`--verbose` for a traceback); a deploy or rollback that failed or outlived its `--timeout`; maintenance not applied because the table changed (retry); a downloaded artifact that did not match its manifest (`ArtifactCorrupt`, nothing of it is kept: download it again); or an answer from the server that is not the JSON the CLI expects (`InvalidResponse`: check the profile's URL) |
+| 1 | Unexpected error (`--verbose` for a traceback), or a command whose own check says no: a connection or repository test that is not `ok`, an access file with problems |
 | 2 | Usage error: bad arguments, no environment, confirmation refused |
 | 3 | Configuration: no credentials, or an unsafe profile file |
 | 4 | Authentication failed (401) |
 | 5 | Permission denied (403) |
-| 6 | Not found (404) |
-| 7 | Conflict (409) |
-| 8 | Invalid input (422), or a local file/schema problem |
-| 9 | Query failed or was cancelled by someone else, or a query's or maintenance run's `--timeout` elapsed |
+| 6 | Not found (404), or gone (410) |
+| 7 | Conflict (409), also maintenance that was not applied because the table changed (run it again) |
+| 8 | Invalid input (400, 422), or a local file/schema problem |
+| 9 | Query failed or was cancelled by someone else |
 | 130 | Ctrl-C in `lakana sql` or `lakana query wait`; the query was cancelled if the server could be reached |
 | 10 | Payload too large (413) |
-| 11 | Server error (5xx), connection failure, or a server too old for the command: one that does not have the command's route, so the CLI could only tell from its 404 (a development build, or a server that differs only in the patch version). A server whose minor version is older than the CLI's refuses it in words first, with 16 |
+| 11 | Server error (5xx), connection failure, an answer that is not the JSON the CLI expects (`InvalidResponse`: check the profile's URL), or a server too old for the command: one that does not have the command's route, so the CLI could only tell from its 404 (a development build, or a server that differs only in the patch version). A server whose minor version is older than the CLI's refuses it in words first, with 16 |
 | 12 | `lakana status`: the instance is Down (the command itself worked; Healthy and Degraded exit 0) |
+| 13 | A deploy, rollback or run that failed (a cancelled run too) |
+| 14 | A `--timeout` or a fixed wait elapsed before a query, maintenance, a deploy, a run or a test ended (it may still go on), or the request took too long to arrive (408) |
+| 15 | Busy or rate-limited: wait and try again (429, or 503 with a `Retry-After`) |
 | 16 | The server is older than this CLI and refused it: upgrade the server, or install the `lakana` of the server's minor version |
+| 17 | A downloaded artifact did not match its manifest (`ArtifactCorrupt`); nothing of it is kept, download it again |
 
 ### Repositories
 
@@ -364,8 +387,8 @@ time: key `token` for `https`, `private_key` for `ssh`. Secret values never leav
 
 `REPO` defaults to `repo:` in the `lakana.yaml` found by walking up from the current directory
 to the git root (outside a git repository only the current directory is checked). A deploy is fetched and validated by a worker, never by the CLI;
-`lakana deploy` waits and prints the resolved SHA and the diff, exiting 1 if the deploy fails
-(including losing a race to another deploy) or `--timeout` elapses (the run keeps going; the
+`lakana deploy` waits and prints the resolved SHA and the diff, exiting 13 if the deploy fails
+(including losing a race to another deploy) and 14 if `--timeout` elapses (the run keeps going; the
 message names the id for `lakana deploys show`). After a successful deploy it prints a hint on
 stderr naming `lakana run [REPO] --env ENV` (REPO only when you named it on the command
 line); there is none for `--dry-run`, `--no-wait`, a failed deploy,
@@ -389,8 +412,8 @@ refused while a run is active); tables and project versions stay.
 `lakana run` prints the run id (stderr), then a line per task each time its state changes
 (`a.b  running  attempt 1/3`: the attempt in use out of the allowed attempts; no count before the
 first attempt, and `retrying after attempt 1/3` while a failed task waits to try again), and
-waits. Exit codes: 0 success; 1 failed,
-cancelled or timed out; 7 a run is already active. `--select` globs match dotted table names and
+waits. Exit codes: 0 success; 13 failed
+or cancelled; 14 timed out; 7 a run is already active. `--select` globs match dotted table names and
 `*` crosses namespace dots (see <https://lakana-labs.github.io/lakana/how-to/projects/>). SDK: `client.runs.*`, `client.scheduler.status()`. `lakana worker list` (admin) shows the registered
 workers, `alive` or `lost`, the work each takes (`takes`: `all`, `interactive` or `pipeline`) and what
 each is doing; SDK: `client.workers.list()` returns `WorkerInfo` objects, with `WorkerInfo.takes`.

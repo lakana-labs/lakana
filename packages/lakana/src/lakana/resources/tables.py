@@ -960,13 +960,9 @@ def _resend_wait(exc: LakanaError) -> float:
     Returns
     -------
     float
-        The seconds of its `Retry-After` header, between 0 and 60, or `_RESEND_WAIT_SECONDS`.
+        The seconds its `Retry-After` named, at most 60, or `_RESEND_WAIT_SECONDS`.
     """
-    try:
-        wait = float(exc.retry_after) if exc.retry_after else _RESEND_WAIT_SECONDS
-    except ValueError:
-        wait = _RESEND_WAIT_SECONDS
-    return min(max(wait, 0.0), 60.0)
+    return _RESEND_WAIT_SECONDS if exc.retry_after is None else min(exc.retry_after, 60.0)
 
 
 def _answer_lost(exc: LakanaError) -> bool:

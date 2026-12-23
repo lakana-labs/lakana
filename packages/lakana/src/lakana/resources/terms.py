@@ -5,10 +5,10 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
-from lakana._http import HttpTransport, every_page, query_params
+from lakana._http import HttpTransport, every_page, is_missing_route, query_params
 from lakana._models import RelatedTerm, Term, TermLink, TermPage, known_fields
 from lakana._routes import ROUTES
-from lakana.errors import InvalidResponse, NotFound
+from lakana.errors import InvalidResponse, NotFound, reworded
 from lakana.resources.artifacts import _ODD_ANSWER, _object
 
 
@@ -89,17 +89,15 @@ def _no_routes(error: NotFound, what: str, issue: int) -> NotFound:
     Returns
     -------
     NotFound
-        An error that says to upgrade the server when the 404 is the framework's bare
-        `Not Found` (the route does not exist), else `error` itself.
+        An error that says to upgrade the server when the server does not have
+        the route, else `error` itself.
     """
-    if error.detail != "Not Found":
+    if not is_missing_route(error):
         return error
-    return NotFound(
+    return reworded(
+        error,
         f"This server has no {what} routes. Upgrade the server to a release with the "
         f"{what} (lakana-labs/lakana#{issue}), or use an SDK that matches the server.",
-        status=error.status,
-        error_type=error.error_type,
-        code=error.code,
     )
 
 

@@ -366,7 +366,8 @@ def test_task_tokens_mint_for_another_principal_surfaces_permission_denied() -> 
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
-            403, json={"detail": "may mint task tokens only for itself", "type": "PermissionDenied"}
+            403,
+            json={"detail": "mints tokens only for itself", "code": "permission_denied"},
         )
 
     with pytest.raises(PermissionDenied, match="only for itself"):

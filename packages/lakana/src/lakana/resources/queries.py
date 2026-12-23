@@ -36,8 +36,8 @@ from lakana._models import (
 from lakana._routes import ROUTES
 from lakana.errors import (
     InvalidResponse,
+    LakanaError,
     QueryFailed,
-    ServerError,
     ValidationError,
 )
 
@@ -299,8 +299,9 @@ _ENVIRONMENTS_INSTEAD = "see the environments with `lakana env list`"
 """What to do instead of `Queries.environments` against a server without that route."""
 
 
-_PAGE_BUSY_TYPE = "ResultPageLimitError"
-"""The `type` of the server's busy answer for a result page (503 with `Retry-After`)."""
+_PAGE_BUSY_CODE = "result_page_limit"
+"""The code of the server's busy answer for a result page: 429 while another page of the same
+principal is prepared, 503 while the server prepares as many as it can."""
 
 
 def _page_from_json(data: dict[str, Any]) -> ResultPage:
@@ -556,8 +557,9 @@ class QueryRun:
         lakana.errors.ValidationError
             If the result cannot be a file of this format; the message says why and, for a
             spreadsheet, names the command that saves a CSV instead.
-        lakana.errors.ServerError
-            If the server is preparing other result files (status 503, `Retry-After`).
+        lakana.errors.RateLimited
+            If another result file of yours is prepared (status 429), or the server prepares as
+            many as it can (status 503).
         lakana.errors.LakanaConnectionError
             If the server could not be reached, or the body broke before its end; what was
             written is then incomplete.
@@ -623,9 +625,9 @@ class QueryRun:
     def page(self, *, limit: int = 100, offset: int = 0) -> ResultPage:
         """Fetch one page of this query's result as JSON, cells bounded in size.
 
-        This is the page the web UI shows. When the server is busy converting other pages it
-        answers 503 with `Retry-After`; this method waits that long and asks again, up to five
-        attempts in all, then raises the last 503.
+        This is the page the web UI shows. When the server is busy converting other pages, yours
+        or anybody's, it says how long to wait; this method waits that long and asks again, up
+        to five attempts in all, then raises the last answer.
 
         Parameters
         ----------
@@ -649,8 +651,10 @@ class QueryRun:
             If `limit` or `offset` is out of range.
         lakana.errors.InvalidResponse
             If the answer is not a result page (a proxy's page, or a wrong URL).
-        lakana.errors.ServerError
-            If the server is still busy after the attempts (status 503).
+        lakana.errors.RateLimited
+            If the server is still busy after the attempts.
+        lakana.errors.LakanaError
+            For any other answer that is not a page.
         """
 
         def fetch() -> ResultPage:
@@ -671,8 +675,8 @@ class QueryRun:
         for _ in range(BUSY_ATTEMPTS - 1):
             try:
                 return fetch()
-            except ServerError as exc:
-                if exc.status != 503 or exc.error_type != _PAGE_BUSY_TYPE:
+            except LakanaError as exc:
+                if exc.status not in {429, 503} or exc.code != _PAGE_BUSY_CODE:
                     raise
                 _http.wait(retry_wait(exc))
         return fetch()

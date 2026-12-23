@@ -300,7 +300,7 @@ def test_expire_after_that_fails_says_the_table_exists_and_how_to_retry(tmp_path
 def test_expire_after_that_fails_keeps_the_server_code_in_json(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("POST", _BASE, status=201, json=_TABLE)
-    refusal = {"detail": "may not", "type": "PermissionDenied", "code": "permission_denied"}
+    refusal = {"detail": "may not", "code": "permission_denied"}
     api.on("PUT", f"{_BASE}/orders/retention", status=403, json=refusal)
     result = invoke(
         make_state(tmp_path, api),
@@ -318,7 +318,7 @@ def test_expire_after_that_fails_keeps_the_server_code_in_json(tmp_path: Path) -
     )
     assert result.exit_code == 1
     error = json.loads(result.stderr.strip().splitlines()[-1])["error"]
-    assert (error["type"], error["code"]) == ("PermissionDenied", "permission_denied")
+    assert (error["code"], error["code"]) == ("permission_denied", "permission_denied")
 
 
 def test_expire_after_refuses_break_glass(tmp_path: Path) -> None:

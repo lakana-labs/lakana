@@ -703,7 +703,7 @@ def run(
     no_wait: Annotated[bool, typer.Option("--no-wait", help="Print the run id and exit.")] = False,
     timeout: Annotated[float | None, typer.Option("--timeout", help="Seconds to wait.")] = None,
 ) -> None:
-    """Run REPO's deployed project version; exit 0 on success, 1 otherwise, 7 if one is active.
+    """Run REPO's deployed project version; exit 0 on success, 13 if it fails, 7 if one is active.
 
     Parameters
     ----------
@@ -781,7 +781,7 @@ def follow_run(
         )
     except RunFailed as exc:
         _summary(state, exc.run)
-        raise typer.Exit(1) from exc
+        raise typer.Exit(13) from exc
     except KeyboardInterrupt as exc:
         typer.echo(
             "Interrupted. The run keeps going; follow it with "
@@ -795,7 +795,7 @@ def follow_run(
             f"'lakana runs show {_output.inline(started.id)} --env {environment}'.",
             err=True,
         )
-        raise typer.Exit(1) from exc
+        raise typer.Exit(14) from exc
     _summary(state, finished)
 
 

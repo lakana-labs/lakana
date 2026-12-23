@@ -13,11 +13,13 @@ Every set of values in an answer is open, unless the stability promise names it 
 |---|---|---|
 | `lakana.ArtifactCorrupt` | error | [Errors](errors.md) |
 | `lakana.AuthenticationError` | error | [Errors](errors.md) |
+| `lakana.BadRequest` | error | [Errors](errors.md) |
 | `lakana.Client` | class | [The client](client.md) |
 | `lakana.ConfigError` | error | [Errors](errors.md) |
 | `lakana.Conflict` | error | [Errors](errors.md) |
 | `lakana.DeployFailed` | error | [Errors](errors.md) |
 | `lakana.Feature` | class | [Data classes](data-classes.md) |
+| `lakana.Gone` | error | [Errors](errors.md) |
 | `lakana.InvalidResponse` | error | [Errors](errors.md) |
 | `lakana.JobStartsNotRecorded` | error | [Errors](errors.md) |
 | `lakana.LakanaConnectionError` | error | [Errors](errors.md) |
@@ -26,10 +28,14 @@ Every set of values in an answer is open, unless the stability promise names it 
 | `lakana.NotFound` | error | [Errors](errors.md) |
 | `lakana.PayloadTooLarge` | error | [Errors](errors.md) |
 | `lakana.PermissionDenied` | error | [Errors](errors.md) |
+| `lakana.Problem` | class | [Data classes](data-classes.md) |
 | `lakana.QueryFailed` | error | [Errors](errors.md) |
+| `lakana.RateLimited` | error | [Errors](errors.md) |
+| `lakana.RequestTimeout` | error | [Errors](errors.md) |
 | `lakana.ResultFileFormat` | type alias | `Literal['csv', 'xlsx']` |
 | `lakana.RunFailed` | error | [Errors](errors.md) |
 | `lakana.SavedQuery` | class | [Data classes](data-classes.md) |
+| `lakana.ServerBusy` | error | [Errors](errors.md) |
 | `lakana.ServerError` | error | [Errors](errors.md) |
 | `lakana.ServerTooOld` | error | [Errors](errors.md) |
 | `lakana.ValidationError` | error | [Errors](errors.md) |
@@ -125,4 +131,4 @@ Every set of values in an answer is open, unless the stability promise names it 
 
 ## Data classes
 
-[Data classes](data-classes.md): the 247 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 248 classes the methods return or take besides plain values, with their fields.

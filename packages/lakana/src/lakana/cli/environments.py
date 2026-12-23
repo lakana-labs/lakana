@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 from urllib.parse import urlsplit
 
 import typer
 
 from lakana._models import (
+    Environment,
     EnvironmentUsage,
     OrphanedLocation,
     OrphanedLocations,
@@ -19,7 +20,10 @@ from lakana.cli import _output
 from lakana.cli._retention import parse_within
 from lakana.cli._state import CliError, CliState, confirm, parse_key_values, state_of
 from lakana.cli.artifacts import human_size
-from lakana.errors import PermissionDenied
+from lakana.errors import LakanaError, PermissionDenied
+
+if TYPE_CHECKING:
+    from lakana.resources.environments import Environments
 
 env_app = typer.Typer(help="Manage environments.", no_args_is_help=True)
 
@@ -158,6 +162,31 @@ def get(ctx: typer.Context, name: str) -> None:
     _output.emit(state, state.client().environments.get(name))
 
 
+def _deleted(environments: Environments, name: str) -> Environment | None:
+    """Read an environment that was just deleted, to say until when it can be restored.
+
+    The deletion is done, so nothing that goes wrong here may fail the command.
+
+    Parameters
+    ----------
+    environments
+        The SDK's environments.
+    name
+        The environment.
+
+    Returns
+    -------
+    Environment or None
+        The deleted environment; `None` when it could not be read, or the caller may not see it
+        any more (the deletion revoked the grants on it).
+    """
+    try:
+        listed = environments.list(deleted=True)
+    except LakanaError:
+        return None
+    return next((environment for environment in listed if environment.name == name), None)
+
+
 @env_app.command("delete")
 def delete(
     ctx: typer.Context,
@@ -209,7 +238,9 @@ def delete(
             "period."
         )
     confirm(state, question, yes)
-    deleted = state.client().environments.delete(name, purge=purge)
+    environments = state.client().environments
+    environments.delete(name, purge=purge)
+    deleted = _deleted(environments, name)
     shown = _output.inline(name)
     if deleted is None or deleted.purge_after is None:
         _output.done(state, f"Deleted environment {shown}", deleted)

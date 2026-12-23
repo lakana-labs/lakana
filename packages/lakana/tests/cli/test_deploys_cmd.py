@@ -130,11 +130,11 @@ def test_dry_run_sends_dry_run(tmp_path: Path) -> None:
     assert json.loads(api.requests[0].content)["kind"] == "dry_run"
 
 
-def test_failed_deploy_exits_1_with_the_message(tmp_path: Path) -> None:
-    """A failed run (including a lost race) exits 1 and shows the error."""
+def test_failed_deploy_exits_13_with_the_message(tmp_path: Path) -> None:
+    """A failed run (including a lost race) exits 13 and shows the error."""
     api = _api("failed", error_message="assets/x.sql:1: table 'bronze.ghost' not found")
     result = invoke(make_state(tmp_path, api), "deploy", "analytics", "--env", "dev", env=_CI)
-    assert result.exit_code == 1
+    assert result.exit_code == 13
     assert "table 'bronze.ghost' not found" in _plain(result.stderr)
 
 
@@ -333,19 +333,19 @@ def test_json_output(tmp_path: Path) -> None:
     assert json.loads(result.stdout)["resolved_sha"] == _SHA
 
 
-def test_timeout_prints_the_deploy_id_and_exits_1(tmp_path: Path) -> None:
+def test_timeout_prints_the_deploy_id_and_exits_14(tmp_path: Path) -> None:
     """`--timeout` that elapses is a clear message with the id, no traceback."""
     api = _api("queued")
     result = invoke(
         make_state(tmp_path, api), "deploy", "analytics", "--env", "dev", "--timeout", "0", env=_CI
     )
-    assert result.exit_code == 1
+    assert result.exit_code == 14
     assert isinstance(result.exception, SystemExit)
     err = _plain(result.stderr)
     assert _ID in err and "still queued" in err and "deploys show" in err
 
 
-def test_rollback_timeout_exits_1(tmp_path: Path) -> None:
+def test_rollback_timeout_exits_14(tmp_path: Path) -> None:
     """A rollback that times out behaves the same."""
     api = _api("running", kind="rollback")
     result = invoke(
@@ -359,7 +359,7 @@ def test_rollback_timeout_exits_1(tmp_path: Path) -> None:
         "0",
         env=_CI,
     )
-    assert result.exit_code == 1
+    assert result.exit_code == 14
     assert _ID in _plain(result.stderr)
 
 
@@ -773,7 +773,7 @@ def test_the_id_is_printed_before_polling(tmp_path: Path) -> None:
         "GET",
         f"/api/v1/environments/dev/deploys/{_ID}",
         status=403,
-        json={"detail": "nope", "type": "PermissionDenied"},
+        json={"detail": "nope", "code": "permission_denied"},
     )
     result = invoke(make_state(tmp_path, api), "deploy", "analytics", "--env", "dev", env=_CI)
     assert result.exit_code != 0
@@ -847,7 +847,12 @@ def test_set_run_as_and_clear(tmp_path: Path) -> None:
     api = FakeApi()
     path = "/api/v1/environments/prod/deployments/analytics/run-as"
     api.on("PUT", path, json=_DEPLOYMENT)
-    api.on("DELETE", path, json={**_DEPLOYMENT, "run_as": None})
+    api.on("DELETE", path, status=204)
+    api.on(
+        "GET",
+        "/api/v1/environments/prod/deployments",
+        json=[{**_DEPLOYMENT, "repository": "analytics", "run_as": None}],
+    )
     state = make_state(tmp_path, api)
     set_result = invoke(
         state, "deployments", "set-run-as", "analytics", "--env", "prod", "--principal", "etl"
@@ -856,10 +861,37 @@ def test_set_run_as_and_clear(tmp_path: Path) -> None:
     assert json.loads(api.requests[-1].content) == {"principal": "etl"}
     clear = invoke(state, "deployments", "set-run-as", "analytics", "--env", "prod", "--clear")
     assert clear.exit_code == 0, clear.output
-    assert api.requests[-1].method == "DELETE"
+    assert [request.method for request in api.requests[-2:]] == ["DELETE", "GET"]
+    assert "analytics" in _plain(clear.stdout)
     for extra in ((), ("--clear", "--principal", "etl")):
         bad = invoke(state, "deployments", "set-run-as", "analytics", "--env", "prod", *extra)
         assert bad.exit_code == 2
+
+
+def test_clear_run_as_succeeds_when_the_deployment_cannot_be_read_after_it(
+    tmp_path: Path,
+) -> None:
+    """The binding is gone by then, so a refused or failed read is no failure of the command."""
+    api = FakeApi()
+    base = "/api/v1/environments/prod/deployments"
+    api.on("DELETE", f"{base}/analytics/run-as", status=204)
+    api.on("GET", base, status=403, json={"detail": "no", "code": "permission_denied"})
+    args = ("deployments", "set-run-as", "analytics", "--env", "prod", "--clear")
+    result = invoke(make_state(tmp_path, api), *args)
+    assert result.exit_code == 0, result.output
+    assert "analytics has no service account of its own any more" in _plain(result.stdout)
+
+
+@pytest.mark.parametrize("code", ["repository_unknown", None])
+def test_deploy_init_keeps_the_servers_code(tmp_path: Path, code: str | None) -> None:
+    """The error that says where `deploy init` went still carries the server's code (#995)."""
+    api = FakeApi()
+    body = {"detail": "no such repository", **({"code": code} if code else {})}
+    api.on("POST", "/api/v1/environments/dev/deploys", status=404, json=body)
+    state = make_state(tmp_path, api)
+    result = invoke(state, "--output", "json", "deploy", "init", "--env", "dev")
+    assert result.exit_code == 6
+    assert json.loads(result.stderr)["error"].get("code") == code
 
 
 def test_undeploy_confirms_and_reports_conflict(tmp_path: Path) -> None:
@@ -1720,7 +1752,7 @@ def test_the_next_command_hint_is_only_for_a_finished_deploy(tmp_path: Path) -> 
     )
     for result in (json_run, failed, dry, rollback, no_wait):
         assert hint not in result.stdout + result.stderr
-    assert failed.exit_code == 1
+    assert failed.exit_code == 13
 
 
 _CHECKS = {

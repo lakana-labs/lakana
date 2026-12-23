@@ -137,7 +137,7 @@ class _Api:
             if self.commit != 201:
                 return httpx.Response(
                     self.commit,
-                    json={"detail": "refused", "type": "PermissionDenied", "code": self.code},
+                    json={"detail": "refused", "code": self.code},
                 )
             if self.tracked is None:
                 return httpx.Response(201, json=_VERSION)
@@ -405,7 +405,6 @@ class _Pointers:
                 404,
                 json={
                     "detail": "models.churn has no pointer `shadow` in dev.",
-                    "type": "NotFoundError",
                     "code": "model_pointer_not_found",
                 },
             )

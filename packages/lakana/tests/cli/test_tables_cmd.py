@@ -1750,7 +1750,7 @@ def test_table_maintain_fails_when_the_table_changed_during_maintenance(tmp_path
         "dev",
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 7
     assert (
         "Maintenance of dev/bronze.sales not applied: table changed during maintenance; retry"
         in result.stderr

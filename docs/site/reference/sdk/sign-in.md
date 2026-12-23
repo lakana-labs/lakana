@@ -104,7 +104,8 @@ Returns: `DeviceSignInPoll`. The state, with the token once approved; ``slow_dow
 
 | Error | When |
 |---|---|
-| `lakana.LakanaError` | With status 400 for a device code the server does not know. |
+| `lakana.LakanaError` | `lakana.errors.BadRequest` for a device code the server does not know. |
+| `lakana.RateLimited` | If the server is too busy to answer (status 503); a 429 is ``slow_down`` instead. |
 
 ## `client.invites`
 

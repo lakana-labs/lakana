@@ -2095,6 +2095,17 @@ One page of principals, newest first.
 | `items` | `list[Principal]` | The principals on this page. |
 | `next_cursor` | `str | None` | Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page. |
 
+## `Problem`
+
+Import: `lakana.Problem`
+
+One thing that is wrong with a request, as a 422 lists them.
+
+| Field | Type | Description |
+|---|---|---|
+| `field` | `str` | Where in the request: a dotted path such as ``body.name``. |
+| `message` | `str` | What is wrong with it. |
+
 ## `ProjectVersion`
 
 An immutable, validated commit for one environment.
@@ -2269,7 +2280,7 @@ Returns: `int`. The bytes written.
 | `lakana.NotFound` | If the query does not exist, or was submitted by another principal. |
 | `lakana.Conflict` | If the query has not succeeded yet, or is not a read. |
 | `lakana.ValidationError` | If the result cannot be a file of this format; the message says why and, for a spreadsheet, names the command that saves a CSV instead. |
-| `lakana.ServerError` | If the server is preparing other result files (status 503, `Retry-After`). |
+| `lakana.RateLimited` | If another result file of yours is prepared (status 429), or the server prepares as many as it can (status 503). |
 | `lakana.LakanaConnectionError` | If the server could not be reached, or the body broke before its end; what was written is then incomplete. |
 
 ### `QueryRun.download`
@@ -2302,7 +2313,7 @@ Signature: `QueryRun.page(*, limit: int = 100, offset: int = 0) -> ResultPage`
 
 Fetch one page of this query's result as JSON, cells bounded in size.
 
-This is the page the web UI shows. When the server is busy converting other pages it answers 503 with `Retry-After`; this method waits that long and asks again, up to five attempts in all, then raises the last 503.
+This is the page the web UI shows. When the server is busy converting other pages, yours or anybody's, it says how long to wait; this method waits that long and asks again, up to five attempts in all, then raises the last answer.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -2317,7 +2328,8 @@ Returns: `ResultPage`. The page.
 | `lakana.Conflict` | If the query has not succeeded yet, or is not a read. |
 | `lakana.ValidationError` | If `limit` or `offset` is out of range. |
 | `lakana.InvalidResponse` | If the answer is not a result page (a proxy's page, or a wrong URL). |
-| `lakana.ServerError` | If the server is still busy after the attempts (status 503). |
+| `lakana.RateLimited` | If the server is still busy after the attempts. |
+| `lakana.LakanaError` | For any other answer that is not a page. |
 
 ## `QueryStatus`
 

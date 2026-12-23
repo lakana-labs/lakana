@@ -181,7 +181,7 @@ A launcher that
 refuses the check or cannot be reached makes the test `failed` with the reason and the launcher's
 log to read (`docker compose logs launcher`). A connection with a secret needs the worker's secrets master
 key (`LAKANA_SECRETS__MASTER_KEY_FILE`, as on the server). The command waits
-up to 120 seconds, prints the outcome and exits 1 unless it is `ok`. Only one test of a connection
+up to 120 seconds (then it exits 14), prints the outcome and exits 1 unless it is `ok`. Only one test of a connection
 runs at a time; asking again meanwhile is refused (409), naming the open test and the command
 that shows it (`lakana connection test NAME --env ENV --id ID`). Test all (below) never answers
 409 for an open test. A test still queued or running after 10 minutes is stuck: the next request finishes it as

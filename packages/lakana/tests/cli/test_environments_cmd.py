@@ -84,7 +84,8 @@ _DELETED = {
 def test_env_delete_requires_confirmation(tmp_path: Path) -> None:
     """Without a TTY, `env delete` refuses unless `--yes` is given."""
     api = FakeApi()
-    api.on("DELETE", "/api/v1/environments/dev", json=_DELETED)
+    api.on("DELETE", "/api/v1/environments/dev", status=204)
+    api.on("GET", "/api/v1/environments", json=[{**_DELETED, "name": "other"}, _DELETED])
 
     refused = invoke(make_state(tmp_path, api), "env", "delete", "dev")
     deleted = invoke(make_state(tmp_path, api), "env", "delete", "dev", "--yes")
@@ -93,13 +94,15 @@ def test_env_delete_requires_confirmation(tmp_path: Path) -> None:
     assert deleted.exit_code == 0, deleted.stderr
     assert "lakana env restore dev" in deleted.stdout
     assert "2026-10-27" in deleted.stdout
-    assert [r.method for r in api.requests] == ["DELETE"]
+    assert [r.method for r in api.requests] == ["DELETE", "GET"]
+    assert api.requests[-1].url.params["deleted"] == "true"
 
 
 def test_env_delete_purge_asks_differently_and_sends_purge(tmp_path: Path) -> None:
     """`--purge` says it cannot be undone, and sends `purge=true`."""
     api = FakeApi()
-    api.on("DELETE", "/api/v1/environments/dev", json=_DELETED)
+    api.on("DELETE", "/api/v1/environments/dev", status=204)
+    api.on("GET", "/api/v1/environments", json=[{**_DELETED, "name": "other"}, _DELETED])
 
     asked = invoke(make_state(tmp_path, api), "env", "delete", "dev", "--purge")
     deleted = invoke(make_state(tmp_path, api), "env", "delete", "dev", "--purge", "--yes")
@@ -107,14 +110,16 @@ def test_env_delete_purge_asks_differently_and_sends_purge(tmp_path: Path) -> No
     assert asked.exit_code == 2
     assert "cannot be undone" in asked.stderr
     assert deleted.exit_code == 0, deleted.stderr
-    assert api.requests[-1].url.params["purge"] == "true"
+    assert api.requests[0].url.params["purge"] == "true"
     assert "cannot be restored" in deleted.stdout
 
 
-def test_env_delete_against_an_older_server_still_succeeds(tmp_path: Path) -> None:
-    """A 204 without a body: the message says nothing about an undo period."""
+def test_env_delete_succeeds_when_the_deleted_list_cannot_be_read(tmp_path: Path) -> None:
+    """The deletion is done: the message then says nothing about until when."""
     api = FakeApi()
     api.on("DELETE", "/api/v1/environments/dev", status=204)
+    refusal = {"detail": "may not", "code": "permission_denied"}
+    api.on("GET", "/api/v1/environments", status=403, json=refusal)
 
     deleted = invoke(make_state(tmp_path, api), "env", "delete", "dev", "--yes")
 

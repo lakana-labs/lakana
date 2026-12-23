@@ -101,4 +101,4 @@ prints what it knows, and a warning for each start not recorded yet:
 Do not start such a job by hand before you have looked: the worker may still start it. In Python,
 `client.deploys.wait(..., timeout=...)` raises `lakana.JobStartsNotRecorded` then, a
 `TimeoutError` whose `deploy` is the succeeded deploy with those starts `pending`. A deploy that
-has not finished by the timeout still exits 1 (`TimeoutError` in Python).
+has not finished by the timeout exits 14 (`TimeoutError` in Python).

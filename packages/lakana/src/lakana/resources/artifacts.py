@@ -15,7 +15,7 @@ What an upload does when something goes wrong:
   says to run the upload again;
 - a file the server answers 503 is sent again a few times (the route is addressed by hash, so a
   second copy is answered "already had it"); opening an upload is asked again only after the
-  server's own busy answer (`AppendConcurrencyLimitError`), as a proxy's 503 may follow a
+  server's own busy answer (``append_concurrency_limit``), as a proxy's 503 may follow a
   request the server processed and a second upload would be opened;
 - an upload that expired, or whose files were swept before the commit, starts again from the
   manifest, at most `_UPLOAD_ROUNDS` times;
@@ -95,6 +95,7 @@ from lakana.errors import (
     NotFound,
     ServerError,
     ValidationError,
+    reworded,
 )
 from lakana.resources.tables import (
     _split_namespace_table,
@@ -150,12 +151,12 @@ storage could not be opened). A download can hold a slot for minutes, so the wai
 _DOWNLOAD_BACKOFF_SECONDS = 1.0
 """Seconds waited after the first 503 of a file; each further wait doubles."""
 
-_BUSY_TYPE = "DownloadConcurrencyLimitError"
-"""The `type` of the server's 503 for a full set of download slots (storage that could not be
+_BUSY_CODE = "download_concurrency_limit"
+"""The code of the server's 503 for a full set of download slots (storage that could not be
 opened has another)."""
 
-_UPLOAD_BUSY_TYPE = "AppendConcurrencyLimitError"
-"""The `type` of the server's 503 when every upload slot is taken: it answers a manifest request
+_UPLOAD_BUSY_CODE = "append_concurrency_limit"
+"""The code of the server's 503 when every upload slot is taken: it answers a manifest request
 before reading it, so nothing was created. Only that answer lets `begin` ask again; a proxy's 503
 may follow a request the server processed, and asking again could open a second upload. A file
 is different: its route is addressed by hash, a second copy is answered "already had it" and
@@ -695,12 +696,7 @@ def _lost_or_unsent(
             return LakanaConnectionError(not_sent.format(cause=exc, **fields))
         return LakanaConnectionError(lost.format(cause=exc, **fields))
     if isinstance(exc, ServerError) and exc.status in _GATEWAY_STATUSES:
-        return ServerError(
-            lost.format(cause=exc, **fields),
-            status=exc.status,
-            error_type=exc.error_type,
-            code=exc.code,
-        )
+        return reworded(exc, lost.format(cause=exc, **fields))
     return None
 
 
@@ -945,12 +941,10 @@ class Artifacts:
         except Conflict as exc:
             if not _restartable(exc):
                 raise
-            raise Conflict(
-                _GIVE_UP.format(name=qualified_name, rounds=_UPLOAD_ROUNDS, cause=exc),
-                status=exc.status,
-                error_type=exc.error_type,
-                code=exc.code,
-            ) from exc
+            problem = reworded(
+                exc, _GIVE_UP.format(name=qualified_name, rounds=_UPLOAD_ROUNDS, cause=exc)
+            )
+            raise problem from exc
 
     def _upload_once(
         self,
@@ -1037,7 +1031,7 @@ class Artifacts:
     ) -> Any:  # ruff: ignore[any-type]
         """Ask the server to open an upload, again a few times while it is busy.
 
-        The server's own busy answer (a 503 of type `AppendConcurrencyLimitError`) comes before
+        The server's own busy answer (a 503 with the code ``append_concurrency_limit``) comes before
         it read the manifest, so nothing was created and asking again is safe. Any other 503 is
         raised: a proxy's may follow a request the server processed.
 
@@ -1073,7 +1067,7 @@ class Artifacts:
             try:
                 return begin()
             except ServerError as exc:
-                if exc.status != 503 or exc.error_type != _UPLOAD_BUSY_TYPE:
+                if exc.status != 503 or exc.code != _UPLOAD_BUSY_CODE:
                     raise
                 _wait(BUSY_BACKOFF_SECONDS)
         return begin()
@@ -1223,9 +1217,7 @@ class Artifacts:
             cause=lost,
         )
         if isinstance(lost, ServerError):
-            return ServerError(
-                message, status=lost.status, error_type=lost.error_type, code=lost.code
-            )
+            return reworded(lost, message)
         return LakanaConnectionError(message)
 
     def _send(
@@ -1842,13 +1834,11 @@ class Artifacts:
                 if exc.status != 503:
                     raise
                 if attempt == _DOWNLOAD_ATTEMPTS:
-                    text = _BUSY_DOWNLOAD if exc.error_type == _BUSY_TYPE else _NOT_SERVED
-                    raise ServerError(
-                        text.format(path=shown(file.path), attempts=attempt, cause=exc),
-                        status=exc.status,
-                        error_type=exc.error_type,
-                        code=exc.code,
-                    ) from exc
+                    text = _BUSY_DOWNLOAD if exc.code == _BUSY_CODE else _NOT_SERVED
+                    problem = reworded(
+                        exc, text.format(path=shown(file.path), attempts=attempt, cause=exc)
+                    )
+                    raise problem from exc
                 _wait(_DOWNLOAD_BACKOFF_SECONDS * 2 ** (attempt - 1))
 
     @staticmethod

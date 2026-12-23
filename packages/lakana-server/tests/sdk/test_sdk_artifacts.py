@@ -187,7 +187,7 @@ def test_an_upload_that_fails_withdraws_itself_on_the_real_server(
     target.write_bytes(b"one")
 
     def broken(*_args: object, **_kwargs: object) -> None:
-        raise lakana.ServerError("the network went away", status=503, error_type="x")
+        raise lakana.ServerError("the network went away", status=503)
 
     monkeypatch.setattr(Artifacts, "_send", broken)
     with pytest.raises(lakana.ServerError, match="network went away"):

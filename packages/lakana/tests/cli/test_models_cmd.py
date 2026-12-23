@@ -370,7 +370,6 @@ def test_cli_pointer_get_prints_version_and_commit(tmp_path: Path) -> None:
         status=404,
         json={
             "detail": "gold.churn_model has no pointer `shadow` in dev.",
-            "type": "NotFoundError",
             "code": "model_pointer_not_found",
         },
     )

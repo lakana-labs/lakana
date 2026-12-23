@@ -141,7 +141,6 @@ class _AbTests:
                 404,
                 json={
                     "detail": "gold.churn_model has no A/B test `spring` in dev.",
-                    "type": "NotFoundError",
                     "code": "ab_test_not_found",
                 },
             )

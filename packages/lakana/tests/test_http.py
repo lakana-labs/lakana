@@ -11,7 +11,13 @@ import lakana
 from lakana._config import ResolvedConfig
 from lakana._http import HttpTransport, query_params
 from lakana._routes import Route
-from lakana.errors import InvalidResponse, LakanaConnectionError, NotFound, ValidationError
+from lakana.errors import (
+    InvalidResponse,
+    LakanaConnectionError,
+    NotFound,
+    RateLimited,
+    ValidationError,
+)
 
 _CONFIG = ResolvedConfig(url="http://api.example", token="lakana_pat_abc_supersecret")
 
@@ -63,6 +69,22 @@ def test_get_fails_after_three_attempts(monkeypatch: pytest.MonkeyPatch) -> None
     with pytest.raises(LakanaConnectionError) as excinfo:
         transport.request(Route("GET", "/x"))
     assert "supersecret" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_a_rate_limited_mutation_is_not_retried_by_the_client(method: str) -> None:
+    """A 429 of a request that changes something reaches the caller at once, with the wait."""
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.method)
+        body = {"detail": "Too many checks are open.", "code": "repository_checks_open"}
+        return httpx.Response(429, json=body, headers={"Retry-After": "10"})
+
+    with pytest.raises(RateLimited) as caught:
+        _transport_with_transport(handler).request(Route(method, "/x"))
+    assert sent == [method]
+    assert (caught.value.retry_after, caught.value.code) == (10.0, "repository_checks_open")
 
 
 def test_post_is_not_retried_on_connect_error() -> None:
@@ -126,7 +148,7 @@ def test_error_response_is_mapped() -> None:
     """A non-2xx response is mapped to the matching SDK exception."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(404, json={"detail": "gone", "type": "NotFoundError"})
+        return httpx.Response(404, json={"detail": "gone", "code": "not_found"})
 
     transport = _transport_with_transport(handler)
     with pytest.raises(NotFound):
@@ -284,7 +306,7 @@ def test_query_params_drops_unset_values_but_keeps_falsy_ones() -> None:
 def test_stream_yields_the_body_and_raises_for_an_error_with_its_detail() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/missing"):
-            return httpx.Response(404, json={"detail": "no such file", "type": "NotFoundError"})
+            return httpx.Response(404, json={"detail": "no such file", "code": "not_found"})
         assert request.headers["Authorization"].startswith("Bearer ")
         assert request.url.params["x"] == "1"
         return httpx.Response(200, content=b"abcdef")

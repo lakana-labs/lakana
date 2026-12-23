@@ -101,7 +101,6 @@ def test_cli_show_prints_the_newest_sizes(tmp_path: Path) -> None:
         status=404,
         json={
             "detail": "gold.churn_model has no A/B test `spring` in dev.",
-            "type": "NotFoundError",
             "code": "ab_test_not_found",
         },
     )

@@ -344,17 +344,17 @@ _ENVIRONMENTS_TOO_OLD = (
         (lambda queries: queries.environments(), _ENVIRONMENTS_TOO_OLD),
     ],
 )
-def test_an_older_server_without_the_route_is_named_as_too_old(
-    call: Callable[[Queries], object], message: str
+@pytest.mark.parametrize("code", ["route_not_found", "not_found", None])
+def test_a_missing_route_keeps_the_servers_code(
+    call: Callable[[Queries], object], message: str, code: str | None
 ) -> None:
-    """The router's bare 404 has no Lakana error type: the route is missing, not the object."""
+    """The router's 404 means the route is missing, not the object, from any server's release.
+
+    A server of an earlier release sent no code; any other code beside the bare text means the same.
+    """
     with pytest.raises(NotFound) as caught:
-        call(_answering(404, {"detail": "Not Found"}))
-    assert (str(caught.value), caught.value.status, caught.value.error_type) == (
-        message,
-        404,
-        None,
-    )
+        call(_answering(404, {"detail": "Not Found", **({"code": code} if code else {})}))
+    assert (str(caught.value), caught.value.status, caught.value.code) == (message, 404, code)
 
 
 @pytest.mark.parametrize(
@@ -395,13 +395,10 @@ def test_an_older_server_without_a_cross_environment_route_is_named_as_too_old(
 
 
 def test_a_lakana_404_of_an_unknown_environment_stays_as_it_is() -> None:
-    unknown = {"detail": "Environment 'nope' not found.", "type": "NotFoundError"}
+    unknown = {"detail": "Environment 'nope' not found.", "code": "not_found"}
     with pytest.raises(NotFound) as caught:
         _answering(404, unknown).list_all(environment="nope")
-    assert (str(caught.value), caught.value.error_type) == (
-        "Environment 'nope' not found.",
-        "NotFoundError",
-    )
+    assert (str(caught.value), caught.value.code) == ("Environment 'nope' not found.", "not_found")
 
 
 def test_deploys_list_sends_the_filter_and_page_returns_the_cursor() -> None:

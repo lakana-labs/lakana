@@ -390,7 +390,7 @@ def test_a_second_exchange_of_one_gitlab_token_says_how_to_get_two(
         httpx.Response
             The refusal.
         """
-        return httpx.Response(401, json={"detail": _REPLAYED, "type": "AuthenticationError"})
+        return httpx.Response(401, json={"detail": _REPLAYED, "code": "not_authenticated"})
 
     with pytest.raises(AuthenticationError) as caught:
         Client.from_ci_oidc(
