@@ -137,7 +137,7 @@ test("a local administrator without a passkey cannot drop: the dialog says why a
   await page.getByRole("menuitem", { name: "Drop…" }).click();
   const dialog = page.getByRole("dialog", { name: "Drop gold.sales.fact_sales?" });
   await dialog.getByRole("button", { name: "Drop the table" }).click();
-  // The session has no passkey, so there is nothing to touch: the server's 409 NoPasskeyError,
+  // The session has no passkey, so there is nothing to touch: the server's 409 `no_passkey`,
   // in the interface's words for it.
   await expect(dialog.getByRole("alert")).toContainText(NO_PASSKEY);
   await expect(dialog).toBeVisible();
