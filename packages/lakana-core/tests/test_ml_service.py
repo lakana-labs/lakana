@@ -21,7 +21,7 @@ from core_test_helpers import (
     store_version,
     stored_model_version,
 )
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from lakana_core.artifacts.service import ArtifactService, ArtifactSource
@@ -46,6 +46,7 @@ from lakana_core.errors import (
     ValidationError,
 )
 from lakana_core.identifiers import TableRef
+from lakana_core.ml import identity
 from lakana_core.ml.identity import IS_A_MODEL, IS_A_MODEL_HIDDEN, MODEL_NEEDS_RECORD
 from lakana_core.ml.record import ModelRecord, TrainingRecord, TrainingTable, parse_model_record
 from lakana_core.ml.service import (
@@ -72,10 +73,13 @@ from lakana_core.models import (
     AuditEventType,
     DriftProfile,
     Environment,
+    EnvironmentDeployment,
+    JobVersion,
     LineageEdge,
     MlModelPointer,
     MlModelVersion,
     QueryRun,
+    Run,
     TaskRun,
     TaskToken,
 )
@@ -1459,15 +1463,16 @@ def test_an_older_runs_artifact_task_cannot_store_a_plain_version_of_a_model(
 ) -> None:
     """An older run's artifact task is refused once a newer deployment makes the name a model.
 
-    Its run's project version still says output="artifact"; the current deployment decides.
+    Its run's project version still says output="artifact"; the current deployment decides. The
+    upload is complete, so nothing but the model check stops its commit.
     """
     artifacts, _ = _services(session, tmp_path)
     trainer = _trainer(session, principal, output="artifact")
     artifact_task = _as_task(trainer, output="artifact")
-    upload = artifacts.begin_upload(artifact_task, ARTIFACT_REF, artifact_document(_FILES))
+    upload_id = _upload(artifacts, artifact_task)
     deploy_assets(session, "dev", "repo", {"models.churn": {"kind": "python", "output": "model"}})
     with pytest.raises(ConflictError) as caught:
-        artifacts.commit_upload(artifact_task, ARTIFACT_REF, upload.upload_id)
+        artifacts.commit_upload(artifact_task, ARTIFACT_REF, upload_id)
     assert str(caught.value) == IS_A_MODEL.format(name="models.churn")
     assert caught.value.code == "is_a_model"
     with pytest.raises(ConflictError) as caught:
@@ -1475,6 +1480,77 @@ def test_an_older_runs_artifact_task_cannot_store_a_plain_version_of_a_model(
     assert str(caught.value) == IS_A_MODEL.format(name="models.churn")
     assert caught.value.code == "is_a_model"
     assert session.scalars(select(ArtifactVersion)).all() == []
+
+
+def test_an_artifact_task_of_the_only_deployment_stores_without_reading_the_manifests(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its token already says what the one current manifest declares; a second project's is read."""
+    artifacts, _ = _services(session, tmp_path)
+    trainer = _trainer(session, principal, output="artifact")
+    task = _as_task(trainer, output="artifact")
+    run = session.scalars(select(Run).where(Run.id == trainer.task.run_id)).one()
+    version = session.scalars(select(JobVersion).where(JobVersion.id == run.job_version_id)).one()
+    session.add(
+        EnvironmentDeployment(
+            environment_id=run.environment_id,
+            repository_id=version.repository_id,
+            current_job_version_id=version.id,
+        )
+    )
+    session.commit()
+    with monkeypatch.context() as unread:
+        unread.setattr(identity, "deployed_entries", lambda *_: pytest.fail("read the manifests"))
+        artifacts.commit_upload(task, ARTIFACT_REF, _upload(artifacts, task))
+    deploy_assets(session, "dev", "other", {"models.churn": {"kind": "python", "output": "model"}})
+    with pytest.raises(ConflictError) as caught:
+        artifacts.begin_upload(task, ARTIFACT_REF, artifact_document(_FILES))
+    assert caught.value.code == "is_a_model"
+
+
+def test_a_page_of_models_costs_the_same_statements_however_long_it_is(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """Each model of the page still shows its own versions: live, deleted or none."""
+    _, models = _services(session, tmp_path)
+    stored_model_version(session, "dev", "models.churn", 1)
+    statements: list[str] = []
+
+    def record_statement(_c: object, _k: object, statement: str, *_rest: object) -> None:
+        statements.append(statement)
+
+    engine = session.get_bind()
+    event.listen(engine, "before_cursor_execute", record_statement)
+    try:
+        models.list_models(principal, "dev")
+        one = len(statements)
+        for version, stored_format in ((2, "pickle"), (3, "skops")):
+            stored_model_version(
+                session, "dev", "models.churn", version, format=stored_format, deleted=version == 3
+            )
+        stored_model_version(session, "dev", "models.gone", 1, deleted=True)
+        stored_model_version(session, "dev", "models.next", 7, format="skops")
+        stored_model_version(session, "dev", "models.plain", 1, record=False)
+        deploy_assets(
+            session, "dev", "repo", {"models.plain": {"kind": "python", "output": "model"}}
+        )
+        statements.clear()
+        page = models.list_models(principal, "dev")
+        assert len(statements) == one
+    finally:
+        event.remove(engine, "before_cursor_execute", record_statement)
+    shown = {
+        m.ref.name: (m.current_version, m.versions, m.latest_format, m.runs_code_versions)
+        for m in page.items
+    }
+    assert shown == {
+        "churn": (2, 3, "skops", 2),
+        "gone": (None, 1, "pickle", 0),
+        "next": (7, 1, "skops", 0),
+        "plain": (None, 0, None, 0),
+    }
+    created = {v.version: v.created_at for v in session.scalars(select(ArtifactVersion))}
+    assert [m.trained_at for m in page.items] == [created[2], None, created[7], None]
 
 
 def _view_over_x(session: Session, tmp_path: Path, principal: PrincipalRef) -> None:
@@ -1529,6 +1605,8 @@ def test_reads_through_a_view_are_filed_by_the_tables_behind_it(
     row = session.scalars(select(MlModelVersion)).one()
     assert row.inputs_json["v"]["snapshots"] == {"gold.x": 7}
     assert row.inputs_json["u"]["snapshots"] == {}
+    # Not the join's 9: it is not filed under the input of its first table.
+    assert row.inputs_json["rows"]["snapshots"] == {"silver.rows": 44}
     assert row.inputs_json["train"]["snapshots"] == {
         "silver.customers": 11,
         "gold.usage": 22,

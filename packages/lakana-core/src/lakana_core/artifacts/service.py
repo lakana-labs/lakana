@@ -174,6 +174,7 @@ from lakana_core.ml.identity import (
     is_declared_model,
     model_task,
     pointed_versions,
+    runs_the_only_deployment,
 )
 from lakana_core.models import (
     LIVE_ENVIRONMENT,
@@ -1642,10 +1643,14 @@ class ArtifactService:
         if model_task(p, ref) is not None:
             return
         # The cheap question first; the current deployments are read only when it says no. A task
-        # of the asset's artifact output is asked like everyone else: its run may be of an older
-        # project version than the deployment that made the name a model.
+        # of the asset's artifact output is asked like everyone else, unless its run is of the one
+        # version deployed now: it may be of an older project version than the deployment that
+        # made the name a model.
         recorded = row is not None and has_model_versions(self._session, row.id)
-        if not recorded and not is_declared_model(self._session, ref):
+        if not recorded and (
+            runs_the_only_deployment(self._session, p, ref)
+            or not is_declared_model(self._session, ref)
+        ):
             return
         if not self._authz.permits(p, Action.READ_TABLE, self._securable(ref)):
             raise ConflictError(IS_A_MODEL_HIDDEN)

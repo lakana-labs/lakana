@@ -3039,7 +3039,11 @@ on the name (it does not say "model"). The only exception is the model task itse
 (`model_task`: a bound token whose own manifest entry says `output="model"`); every other caller
 is asked both questions, an artifact task of the same asset included, because its run may be of
 an older project version than the deployment that made the name a model
-(`test_an_older_runs_artifact_task_cannot_store_a_plain_version_of_a_model`). A model task's plain `commit_upload` is refused with
+(`test_an_older_runs_artifact_task_cannot_store_a_plain_version_of_a_model`). Only when that run's
+project version is the one version deployed in the environment are the manifests not read again:
+the token's output came from the same manifest, so the answer is the same
+(`runs_the_only_deployment`; with a second project deployed they are read,
+`test_an_artifact_task_of_the_only_deployment_stores_without_reading_the_manifests`). A model task's plain `commit_upload` is refused with
 `MODEL_NEEDS_RECORD`, so no model version exists without its record. A model task is judged by
 the lockdown guard as an artifact task (`VERSIONED_OUTPUTS`): it adds versions to its own asset
 and writes no table. Pins: `test_a_person_cannot_store_a_model_version`,

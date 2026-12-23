@@ -40,8 +40,9 @@ import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from lakana_core.ab import read as ab_read
@@ -1305,72 +1306,78 @@ class MlModelService:
             raise NotFoundError(NOT_A_MODEL.format(name=ref.dotted()), code="not_a_model")
         return row
 
-    def _info(
+    def _infos(
         self,
-        ref: TableRef,
-        row: Table,
+        items: Sequence[tuple[TableRef, Table]],
         entries: Mapping[str, tuple[DefiningFile, Mapping[str, object]]],
-        pointers: Mapping[str, int],
-    ) -> ModelInfo:
-        """Present a model.
+    ) -> list[ModelInfo]:
+        """Present some models, in a fixed number of statements however many there are.
 
         Parameters
         ----------
-        ref
-            Its name.
-        row
-            Its artifact's row.
+        items
+            Each model's name and its artifact's row.
         entries
             `deployed_entries` of the environment.
-        pointers
-            Its pointers that stand, by name.
 
         Returns
         -------
-        ModelInfo
-            The model.
+        list of ModelInfo
+            The models in the same order, each with its pointers and its drift summary.
         """
+        ids = [row.id for _, row in items]
         live = ArtifactVersion.deleted_at.is_(None)
-        mine = MlModelVersion.artifact_id == row.id
-        joined = select(MlModelVersion).join(
-            ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id
-        )
-        current = self._session.execute(
-            select(MlModelVersion.version, ArtifactVersion.created_at)
-            .join(ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id)
-            .where(mine, live)
-            .order_by(MlModelVersion.version.desc())
-            .limit(1)
-        ).first()
-        count = self._session.scalar(select(func.count(MlModelVersion.id)).where(mine)) or 0
-        latest = self._session.scalars(
-            joined.where(mine).order_by(MlModelVersion.version.desc()).limit(1)
-        ).first()
-        runs_code = (
-            self._session.scalar(
-                select(func.count(MlModelVersion.id))
-                .join(ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id)
-                .where(mine, live, MlModelVersion.runs_code.is_(True))
+        counted = (
+            select(
+                MlModelVersion.artifact_id.label("artifact_id"),
+                func.count(MlModelVersion.id).label("versions"),
+                func.max(MlModelVersion.version).label("latest"),
+                func.max(case((live, MlModelVersion.version))).label("current"),
+                func.count(case((live & MlModelVersion.runs_code.is_(True), 1))).label("runs_code"),
             )
-            or 0
+            .join(ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id)
+            .where(MlModelVersion.artifact_id.in_(ids))
+            .group_by(MlModelVersion.artifact_id)
+            .subquery()
         )
-        declared = entries.get(ref.dotted())
-        found = (
-            declared[0]
-            if declared and TableRef.from_dotted(ref.environment, ref.dotted()) == ref
-            else None
-        )
-        return ModelInfo(
-            ref=ref,
-            id=row.id,
-            current_version=None if current is None else current[0],
-            versions=int(count),
-            latest_format=None if latest is None else latest.format,
-            runs_code_versions=int(runs_code),
-            defined_by=found if owned_by_git(found, "ARTIFACT") else None,
-            pointers=dict(pointers),
-            trained_at=None if current is None else current[1],
-        )
+        # One statement for the counts and the versions they name, so a version stored or deleted
+        # meanwhile cannot make the two disagree.
+        stored: dict[uuid.UUID, dict[int, Any]] = {}
+        for found_version in self._session.execute(
+            select(
+                counted, MlModelVersion.version, MlModelVersion.format, ArtifactVersion.created_at
+            )
+            .join(MlModelVersion, MlModelVersion.artifact_id == counted.c.artifact_id)
+            .join(ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id)
+            .where(MlModelVersion.version.in_([counted.c.latest, counted.c.current]))
+        ):
+            stored.setdefault(found_version.artifact_id, {})[found_version.version] = found_version
+        standing = standing_by_artifact(self._session, ids)
+        infos = []
+        for ref, row in items:
+            versions = stored.get(row.id, {})
+            latest = versions[max(versions)] if versions else None
+            current = versions.get(latest.current) if latest is not None else None
+            declared = entries.get(ref.dotted())
+            found = (
+                declared[0]
+                if declared and TableRef.from_dotted(ref.environment, ref.dotted()) == ref
+                else None
+            )
+            infos.append(
+                ModelInfo(
+                    ref=ref,
+                    id=row.id,
+                    current_version=None if current is None else current.version,
+                    versions=0 if latest is None else latest.versions,
+                    latest_format=None if latest is None else latest.format,
+                    runs_code_versions=0 if latest is None else latest.runs_code,
+                    defined_by=found if owned_by_git(found, "ARTIFACT") else None,
+                    pointers=standing.get(row.id, {}),
+                    trained_at=None if current is None else current.created_at,
+                )
+            )
+        return self._with_drift(infos)
 
     def _with_drift(self, infos: Sequence[ModelInfo]) -> list[ModelInfo]:
         """Add each model's drift summary, in one batch for all of them.
@@ -1482,9 +1489,7 @@ class MlModelService:
             cursor=cursor,
             limit_max=PAGE_LIMIT_MAX,
         )
-        standing = standing_by_artifact(self._session, [row.id for _, row in page.items])
-        infos = [self._info(ref, row, entries, standing.get(row.id, {})) for ref, row in page.items]
-        return Page(self._with_drift(infos), page.next_cursor)
+        return Page(self._infos(page.items, entries), page.next_cursor)
 
     def get_model(self, p: PrincipalRef, ref: TableRef) -> ModelInfo:
         """Show one model.
@@ -1513,8 +1518,7 @@ class MlModelService:
         row = self._model_row(p, ref)
         environment_id = resolve_environment_id(self._session, ref.environment)
         entries = deployed_entries(self._session, environment_id) if environment_id else {}
-        standing = standing_by_artifact(self._session, [row.id])
-        (info,) = self._with_drift([self._info(ref, row, entries, standing.get(row.id, {}))])
+        (info,) = self._infos([(ref, row)], entries)
         return info
 
     @staticmethod

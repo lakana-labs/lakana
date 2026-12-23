@@ -15,7 +15,14 @@ from sqlalchemy.orm import Session
 from lakana_core.auth import BoundTask, PrincipalRef
 from lakana_core.catalog.identity import resolve_environment_id
 from lakana_core.identifiers import TableRef
-from lakana_core.models import MlModelPointer, MlModelVersion
+from lakana_core.models import (
+    Environment,
+    EnvironmentDeployment,
+    MlModelPointer,
+    MlModelVersion,
+    Run,
+    TaskRun,
+)
 from lakana_core.projects.definition import DefiningFile, deployed_entries
 from lakana_core.projects.manifest import entry_output
 
@@ -165,6 +172,45 @@ def is_declared_model(session: Session, ref: TableRef) -> bool:
         dotted in declared_models(session, environment_id)
         and TableRef.from_dotted(ref.environment, dotted) == ref
     )
+
+
+def runs_the_only_deployment(session: Session, p: PrincipalRef, ref: TableRef) -> bool:
+    """Say whether a caller's token already tells what the current deployments declare of a name.
+
+    True for the running artifact task of exactly this name whose project version is the only
+    one deployed in the environment: its token's output was read from that version's manifest,
+    so no current deployment declares the name with ``output="model"``. With another project
+    deployed beside it the answer is `False`: only that project's manifest says what it declares.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    p
+        The caller.
+    ref
+        The name.
+
+    Returns
+    -------
+    bool
+        The answer; `False` whenever the manifests have to be read to know.
+    """
+    bound = None if p.task_scope is None else p.task_scope.bound
+    if bound is None or bound.output != "artifact" or bound.asset != ref.dotted():
+        return False
+    current = session.scalars(
+        select(EnvironmentDeployment.current_job_version_id)
+        .join(Environment, Environment.id == EnvironmentDeployment.environment_id)
+        .where(Environment.name == ref.environment)
+        .limit(2)
+    ).all()
+    running = session.scalar(
+        select(Run.job_version_id)
+        .join(TaskRun, TaskRun.run_id == Run.id)
+        .where(TaskRun.id == bound.task_run_id)
+    )
+    return len(current) == 1 and current[0] == running
 
 
 def is_model(session: Session, ref: TableRef, artifact_id: uuid.UUID | None) -> bool:
