@@ -671,7 +671,7 @@ lakana deploy --env dev
 capture_end
 grep -Fxq "  gold.churn_model champion: 1 → 2" "$captured"
 grep -Fxq "  gold.churn_model challenger: removed (was 2)" "$captured"
-grep -Fxq 'warning: Input `model` shadows pointer `challenger` of `gold.churn_model`, which dev does not set; its runs score without it until it is set.' "$captured"
+grep -Fxq 'warning: gold.churn_holdout_scores: input `model` shadows pointer `challenger` of `gold.churn_model`, which dev does not set; its runs score without it until it is set.' "$captured"
 test "$(grep -c "warning:" "$captured")" -eq 1
 promoted=$(git rev-parse HEAD)
 
