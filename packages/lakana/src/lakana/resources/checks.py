@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, query_params, whole_list
+from lakana._http import HttpTransport, every_page, query_params, whole_list
 from lakana._models import CheckResult, CheckResultPage
 from lakana._routes import ROUTES
 from lakana.resources.queries import QueryRun
@@ -208,10 +208,6 @@ class Checks:
         lakana.errors.PermissionDenied
             If the caller may not read the environment.
         """
-        cursor: str | None = None
-        while True:
-            page = self.list(environment, table=table, limit=page_size, cursor=cursor)
-            yield from page.items
-            if page.next_cursor is None:
-                return
-            cursor = page.next_cursor
+        yield from every_page(
+            lambda cursor: self.list(environment, table=table, limit=page_size, cursor=cursor)
+        )

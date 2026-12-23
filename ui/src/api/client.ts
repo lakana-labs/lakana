@@ -140,6 +140,38 @@ export class ApiError extends Error {
   }
 }
 
+/** How many pages without an entry may follow each other before a list counts as endless. */
+const MOST_EMPTY_PAGES = 100;
+
+/**
+ * Guards one walk through the pages of a list against a list that never ends.
+ *
+ * @returns A function that takes the cursor and the number of entries of each page read, in
+ *   turn, and gives the cursor to read next, null after the last page. It throws an
+ *   {@link ApiError} when the server sends a cursor again, or page after page without an entry.
+ */
+export function pageWalk(): (nextCursor: string | null, entries: number) => string | null {
+  const seen = new Set<string>();
+  let empty = 0;
+  return (nextCursor, entries) => {
+    if (nextCursor === null) {
+      return null;
+    }
+    empty = entries === 0 ? empty + 1 : 0;
+    if (seen.has(nextCursor) || empty >= MOST_EMPTY_PAGES) {
+      throw new ApiError(
+        200,
+        "http_error",
+        seen.has(nextCursor)
+          ? "The server sent the same page cursor twice, so the list would never end. Reload the page; if it happens again, upgrade the server."
+          : `The server sent ${String(MOST_EMPTY_PAGES)} empty pages in a row, so the list might never end. Reload the page; if it happens again, upgrade the server.`,
+      );
+    }
+    seen.add(nextCursor);
+    return nextCursor;
+  };
+}
+
 /**
  * Keeps the session's CSRF token for the requests that follow, in every tab of this origin, or
  * forgets it.
@@ -635,12 +667,13 @@ export const api = {
    * @param path - The path under the server, with its query but no `limit` or `cursor`.
    * @param options - Whether the reads are a background poll; no by default.
    * @returns Every entry, in the server's order.
-   * @throws {ApiError} for a refusal or an unreachable server.
+   * @throws {ApiError} for a refusal, an unreachable server, or a list that would never end.
    */
   async every<T>(path: string, options: RequestOptions = {}): Promise<readonly T[]> {
     const first = await api.page<T>(path, options);
     const items = [...first.items];
-    let cursor = first.nextCursor;
+    const walk = pageWalk();
+    let cursor = walk(first.nextCursor, first.items.length);
     const more = path.includes("?") ? "&" : "?";
     while (cursor !== null) {
       // Each page starts where the one before it ended.
@@ -649,7 +682,7 @@ export const api = {
         options,
       );
       items.push(...page.items);
-      cursor = page.nextCursor;
+      cursor = walk(page.nextCursor, page.items.length);
     }
     return items;
   },

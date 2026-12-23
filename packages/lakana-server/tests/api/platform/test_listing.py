@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Any
+import uuid
+from collections.abc import Mapping
+from typing import Any, cast
 
 import pytest
+from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from sqlalchemy import event, select, update
+from sqlalchemy.orm import Session
 
 from lakana_core.catalog.service import CatalogService
-from lakana_server.api.platform.listing import get_paging
+from lakana_core.models import Environment, Namespace, Table
+from lakana_server.api.platform.listing import Paging, get_paging
 from lakana_server.app import ROUTERS
 from tests.conftest import AUTH_HEADER
-from tests.server_test_helpers import create_environment, create_table, person
+from tests.server_test_helpers import create_environment, create_table, person, upload_artifact
 
 _PLACES = {
     "env": "dev",
@@ -33,7 +39,8 @@ _BROWSER_ONLY = {
     "/api/v1/recovery-links",
     "/api/v1/sign-in/notices",
 }
-"""Lists that answer 409 before they read a parameter while the web interface is off."""
+"""Lists that answer 409 before they read a parameter while the web interface is off; the tests ask
+for them with it on."""
 
 _QUERY = {"search": {"q": "orders"}, "kinds": {"q": "orders"}}
 """The parameters a list needs, by the last part of its route."""
@@ -96,49 +103,89 @@ def lake(client: TestClient) -> TestClient:
     return client
 
 
+def _check_page(client: TestClient, route: str, headers: Mapping[str, str], foreign: str) -> None:
+    """Check a list's shape, and that it refuses a cursor that is not its own.
+
+    Parameters
+    ----------
+    client
+        The test client.
+    route
+        The list's route; its object exists.
+    headers
+        Who asks.
+    foreign
+        A cursor of the tables list.
+    """
+    params = _QUERY.get(route.rsplit("/", 1)[-1], {})
+    page = client.get(_url(route), headers=headers, params=params)
+    assert page.status_code == 200, (route, page.text)
+    body = page.json()
+    assert isinstance(body["items"], list), route
+    assert body["next_cursor"] is None or isinstance(body["next_cursor"], str), route
+    for cursor, code in (("nonsense", "cursor_invalid"), (foreign, "cursor_mismatch")):
+        if route == "/api/v1/tables" and code == "cursor_mismatch":
+            continue
+        refused = client.get(_url(route), headers=headers, params={**params, "cursor": cursor})
+        assert (refused.status_code, refused.json().get("code")) == (422, code), route
+
+
+def _check_bounds(client: TestClient, route: str, headers: Mapping[str, str]) -> None:
+    """Check that a list takes a `limit` of 1 to 1,000 and no other.
+
+    Parameters
+    ----------
+    client
+        The test client.
+    route
+        The list's route.
+    headers
+        Who asks.
+    """
+    params = _QUERY.get(route.rsplit("/", 1)[-1], {})
+    for limit in (0, 1001):
+        answer = client.get(_url(route), headers=headers, params={**params, "limit": limit})
+        assert answer.status_code == 422, (route, answer.text)
+        assert [p["field"] for p in answer.json()["problems"]] == ["limit"], route
+
+
 def test_every_list_bounds_its_limit(client: TestClient) -> None:
     """One route per list, checked before anything is looked up: 1 to 1,000, else 422."""
     routes = _list_routes()
-    assert len(routes) > 60
+    assert len(routes) > 60 and set(routes) > _BROWSER_ONLY
     for route in routes:
-        if route in _BROWSER_ONLY:
-            continue
-        params = _QUERY.get(route.rsplit("/", 1)[-1], {})
-        for limit in (0, 1001):
-            answer = client.get(_url(route), headers=AUTH_HEADER, params={**params, "limit": limit})
-            assert answer.status_code == 422, (route, answer.text)
-            assert [p["field"] for p in answer.json()["problems"]] == ["limit"], route
+        if route not in _BROWSER_ONLY:
+            _check_bounds(client, route, AUTH_HEADER)
 
 
 def test_every_list_answers_a_page_and_refuses_a_foreign_cursor(lake: TestClient) -> None:
     """Of the lists whose object exists here: the shape, and 422 for a cursor not their own."""
     foreign = lake.get("/api/v1/tables", headers=AUTH_HEADER, params={"limit": 1}).json()
+    upload_artifact(lake, "dev", "silver.report", {"a.txt": b"a"}, is_directory=False)
     checked = 0
     for route in _list_routes():
-        params = _QUERY.get(route.rsplit("/", 1)[-1], {})
-        page = lake.get(_url(route), headers=AUTH_HEADER, params=params)
-        if (
-            page.status_code in (404, 409)
-            or "/artifacts/{name}/" in route
-            or "/models/{name}/" in route
-        ):
+        if "/models/{name}/" in route or route in _BROWSER_ONLY:
+            continue  # `test_models.py` and the test below have what these lists need.
+        if "/artifacts/{name}/" in route:
+            route = route.replace("{name}", "report")
+        elif lake.get(
+            _url(route), headers=AUTH_HEADER, params=_QUERY.get(route.rsplit("/", 1)[-1], {})
+        ).status_code in (404, 409):
             continue
         checked += 1
-        assert page.status_code == 200, (route, page.text)
-        body = page.json()
-        assert isinstance(body["items"], list), route
-        assert body["next_cursor"] is None or isinstance(body["next_cursor"], str), route
-        for cursor, code in (
-            ("nonsense", "cursor_invalid"),
-            (foreign["next_cursor"], "cursor_mismatch"),
-        ):
-            if route == "/api/v1/tables" and code == "cursor_mismatch":
-                continue
-            refused = lake.get(
-                _url(route), headers=AUTH_HEADER, params={**params, "cursor": cursor}
-            )
-            assert (refused.status_code, refused.json().get("code")) == (422, code), route
+        _check_page(lake, route, AUTH_HEADER, foreign["next_cursor"])
     assert checked > 45
+
+
+def test_the_lists_of_the_web_interface_follow_the_same_rules(browser_client: TestClient) -> None:
+    """Invites, recovery links, sign-in notices and passkeys, which only a browser's setup has."""
+    create_environment(browser_client)
+    for name in ("customers", "orders"):
+        create_table(browser_client, "dev", "silver", name)
+    tables = browser_client.get("/api/v1/tables", headers=AUTH_HEADER, params={"limit": 1}).json()
+    for route in sorted(_BROWSER_ONLY):
+        _check_bounds(browser_client, route, AUTH_HEADER)
+        _check_page(browser_client, route, AUTH_HEADER, tables["next_cursor"])
 
 
 @pytest.mark.parametrize(
@@ -211,6 +258,113 @@ def test_listing_a_page_of_tables_reads_only_that_page(
     page = lake.get(url, headers=AUTH_HEADER, params={"limit": 2}).json()
     assert [t["name"] for t in page["items"]] == ["customers", "orders"]
     assert described == [["customers", "orders"]]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/api/v1/tables",
+        "/api/v1/environments/dev/namespaces/silver/tables",
+        "/api/v1/environments/dev/search?q=orders",
+        "/api/v1/environments/dev/search/kinds?q=orders",
+        "/api/v1/environments/dev/terms",
+    ],
+)
+def test_a_list_of_texts_goes_on_only_in_the_language_it_began_in(
+    lake: TestClient, monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    """The language decides what a search finds and in which order: a page in another is 422."""
+    issued: list[str] = []
+    seal = Paging.next
+
+    def kept(self: Paging, cursor: str | None) -> str | None:
+        """Seal a cursor, and give the route's list one when it has no second page here.
+
+        Parameters
+        ----------
+        self
+            The request's paging.
+        cursor
+            The list's own cursor.
+
+        Returns
+        -------
+        str or None
+            The sealed cursor.
+        """
+        issued.append(cast(str, seal(self, "x")))
+        return seal(self, cursor)
+
+    monkeypatch.setattr(Paging, "next", kept)
+    french = {**AUTH_HEADER, "Accept-Language": "fr"}
+    assert lake.get(url, headers=french).status_code == 200
+    # `x` is no position, so the list refuses it once the language matches.
+    for language, code in (("fr", "cursor_invalid"), ("de", "cursor_mismatch")):
+        refused = lake.get(
+            url + ("&" if "?" in url else "?") + f"cursor={issued[0]}",
+            headers={**AUTH_HEADER, "Accept-Language": language},
+        )
+        assert (refused.status_code, refused.json()["code"]) == (422, code)
+
+
+@pytest.mark.parametrize(
+    "url", ["/api/v1/tables", "/api/v1/environments/dev/namespaces/silver/tables"]
+)
+def test_a_list_goes_on_after_a_name_with_a_control_character(lake: TestClient, url: str) -> None:
+    """An Iceberg client may store one; the list takes the cursor it issued for it."""
+    engine = cast(FastAPI, lake.app).state.engine
+    with Session(engine) as session:
+        session.execute(update(Table).where(Table.name == "orders").values(name="o\trders"))
+        session.commit()
+    names, cursor = [], None
+    while True:
+        page = lake.get(
+            url, headers=AUTH_HEADER, params={"limit": 1, **({"cursor": cursor} if cursor else {})}
+        )
+        assert page.status_code == 200, page.text
+        names += [t["name"] for t in page.json()["items"]]
+        cursor = page.json()["next_cursor"]
+        if cursor is None:
+            break
+    assert names == ["customers", "o\trders", "payments"]
+
+
+def test_a_page_of_namespaces_takes_the_same_statements_for_10_and_for_100(
+    client: TestClient,
+) -> None:
+    """The page's properties come with its names, not one read each."""
+    create_environment(client)
+    engine = cast(FastAPI, client.app).state.engine
+    with Session(engine) as session:
+        env = session.scalars(select(Environment.id)).one()
+        session.add_all(
+            Namespace(id=uuid.uuid4(), environment_id=env, path=f"n{n:03}", properties={"n": "1"})
+            for n in range(120)
+        )
+        session.commit()
+    statements: list[str] = []
+
+    def count(*args: Any) -> None:  # ruff: ignore[any-type]
+        """Record one statement.
+
+        Parameters
+        ----------
+        *args
+            What the event passes; the statement is the third.
+        """
+        statements.append(args[2])
+
+    event.listen(engine, "before_cursor_execute", count)
+    counts = []
+    for limit in (10, 10, 100):
+        statements.clear()
+        page = client.get(
+            "/api/v1/environments/dev/namespaces", headers=AUTH_HEADER, params={"limit": limit}
+        ).json()
+        assert len(page["items"]) == limit
+        counts.append(len(statements))
+    event.remove(engine, "before_cursor_execute", count)
+    assert counts[1] == counts[2]
 
 
 @pytest.mark.parametrize("kind", ["runs", "queries", "deploys"])

@@ -101,7 +101,10 @@ arrives while you page is never shown twice, and none that was there is skipped.
 is a query that changes from queued to running between two pages, which moves to another part of
 the order of queries.
 
-A cursor belongs to its list, its filters, its order and the person who got it. With any other it is
+A cursor belongs to its list, its filters, its order and the person who got it. The search, the
+glossary's terms and the lists of tables read texts in your language, so their cursor also belongs
+to the language: a program that pages sends the same `lang`, or the same `Accept-Language` header,
+with every page. With any other question a cursor is
 refused with `422` and the code `cursor_mismatch`; one that was cut short or changed has the code
 `cursor_invalid`. Start again without `cursor`. An upgrade may end the cursors that were given out
 before it, so do not store one.

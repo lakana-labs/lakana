@@ -59,6 +59,7 @@ from lakana_core.pagination import (
     parse_choices,
     parse_sort,
     read_sorted_position,
+    stores_nul,
 )
 from lakana_core.runs import pools
 from lakana_core.runs.lockdown import (
@@ -778,7 +779,7 @@ class QueryService:
         include_ended
             Also list the runs that ended in the last 24 hours.
         limit
-            Most rows returned (1 to 200).
+            Most rows returned (1 to 1,000).
 
         Returns
         -------
@@ -872,7 +873,7 @@ class QueryService:
             instead of those of the last 24 hours; given, they are listed with or without
             `include_ended`. It must have a time zone.
         limit
-            Most rows returned (1 to 200).
+            Most rows returned (1 to 1,000).
         cursor
             The `next_cursor` of the previous page. Send the same filters with every page.
         sort
@@ -976,7 +977,7 @@ class QueryService:
             The ended runs listed are those that ended at or after this time, of any age,
             whether `include_ended` is set or not. A time zone is required.
         limit
-            Most rows returned (1 to 200).
+            Most rows returned (1 to 1,000).
         cursor
             The `next_cursor` of the previous page. Send the same filters with every page.
         sort
@@ -1236,7 +1237,9 @@ class QueryService:
         at = (
             None
             if filters.cursor is None
-            else read_sorted_position(filters.kind, sort, filters.cursor, keys)
+            else read_sorted_position(
+                filters.kind, sort, filters.cursor, keys, nul=stores_nul(self._session)
+            )
         )
         query = _listed_columns().where(*conditions, or_(false(), *parts))
         ordered = keyset_sorted(query, keys, QueryRun.id, sort.descending, at)

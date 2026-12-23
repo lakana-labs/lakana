@@ -86,6 +86,7 @@ from lakana_core.pagination import (
     decode_tuple_cursor,
     encode_tuple_cursor,
     escape_like,
+    stores_nul,
 )
 from lakana_core.projects.asset_model import require_model_kind
 from lakana_core.projects.project_config import unsafe_identifier
@@ -660,7 +661,9 @@ class CatalogSearch:
         if model_kind is not None:
             require_model_kind(model_kind)
         check_list_limit(limit)
-        after = None if cursor is None else _place(decode_tuple_cursor(_CURSOR_KIND, cursor))
+        after = None
+        if cursor is not None:
+            after = _place(decode_tuple_cursor(_CURSOR_KIND, cursor, nul=stores_nul(self._session)))
         environment_id = self._environment_id(p, environment)
         wanted = {kind} if kind is not None else set(SearchKind)
         if model_kind is not None:

@@ -199,7 +199,7 @@ its own specification, `{"error": {"message", "type", "code"}}`, where `code` is
 | `conflict` | 409 | The request conflicts with the current state; the message says what to change. |
 | `csrf_refused` | 401 | A browser request without its session's CSRF token. |
 | `cursor_invalid` | 422 | The `cursor` is not one this server issued: cut short, changed or from before an upgrade. |
-| `cursor_mismatch` | 422 | The `cursor` belongs to another list, other filters, another sort or another person; start again without it. |
+| `cursor_mismatch` | 422 | The `cursor` belongs to another list, other filters, another sort, another language or another person; start again without it. |
 | `download_concurrency_limit` | 503 | The server sends as many artifact files as it allows at once. |
 | `drift_days_out_of_range` | 422 | `days` is outside what the drift history keeps. |
 | `graph_busy` | 503 | The metadata graph question took too long; ask again later, or a narrower one. |

@@ -7,13 +7,14 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 
+from lakana._http import every_page
 from lakana.cli import _output
 from lakana.cli._state import CliError, CliState, resolve_environment, state_of
 from lakana.errors import LakanaError, NotFound
 
 if TYPE_CHECKING:
     import lakana
-    from lakana._models import ModelComparison, ModelVersion
+    from lakana._models import ModelComparison, ModelComparisonPage, ModelVersion
 
 MAX_COMPARED = 10
 """The most versions one `lakana model compare` puts side by side."""
@@ -269,16 +270,26 @@ def _comparisons(
     tuple
         The tables you may read, by name, and whether the server's search was cut.
     """
-    tables: list[ModelComparison] = []
-    truncated = False
-    cursor: str | None = None
-    while True:
-        page = client.models.comparisons.list(environment, name, cursor=cursor)
-        tables.extend(page.items)
-        truncated = truncated or page.truncated
-        cursor = page.next_cursor
-        if cursor is None:
-            return tables, truncated
+    pages: list[ModelComparisonPage] = []
+
+    def fetch(cursor: str | None) -> ModelComparisonPage:
+        """Read the page that starts at a cursor, and keep it.
+
+        Parameters
+        ----------
+        cursor
+            The cursor, or `None` for the first page.
+
+        Returns
+        -------
+        ModelComparisonPage
+            The page.
+        """
+        pages.append(client.models.comparisons.list(environment, name, cursor=cursor))
+        return pages[-1]
+
+    tables = list(every_page(fetch))
+    return tables, any(page.truncated for page in pages)
 
 
 def _outcome_lines(tables: list[ModelComparison], environment: str) -> str:

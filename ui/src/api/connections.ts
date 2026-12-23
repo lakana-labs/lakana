@@ -8,7 +8,7 @@
  * {@link updateConnection}; it is never put in a path, a query or an error.
  * @packageDocumentation
  */
-import { api } from "./client";
+import { api, pageWalk } from "./client";
 import { guarded } from "./stepUpFirst";
 import { environmentPath, withQuery, type CursorPage } from "./manage";
 import { type ListSortChoice, setSort } from "./sorting";
@@ -332,6 +332,7 @@ export async function testAllConnections(
   environment: string,
 ): Promise<readonly ConnectionQueuedTestOut[]> {
   const all: ConnectionQueuedTestOut[] = [];
+  const walk = pageWalk();
   let cursor: string | null = null;
   do {
     const query = new URLSearchParams({ limit: String(TEST_ALL_PAGE) });
@@ -343,7 +344,7 @@ export async function testAllConnections(
       withQuery(environmentPath(environment, "/connection-tests"), query),
     );
     all.push(...body.items);
-    cursor = body.next_cursor;
+    cursor = walk(body.next_cursor, body.items.length);
   } while (cursor !== null);
   return all;
 }

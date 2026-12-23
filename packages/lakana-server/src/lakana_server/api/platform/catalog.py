@@ -190,6 +190,8 @@ def list_tables(
     _no_nul("q", q)
     _no_nul("name", name)
     chosen_sort = _choice(TableSort, "sort", sort) or TableSort.NAME
+    languages = reader_languages(request, lang, principal, main_language)
+    paging = paging.in_languages(languages)
     page = service.list(
         principal,
         environment=environment,
@@ -201,7 +203,7 @@ def list_tables(
         order=_choice(SortOrder, "order", order),
         limit=paging.limit,
         cursor=paging.cursor,
-        languages=reader_languages(request, lang, principal, main_language),
+        languages=languages,
     )
     return TableListPageOut(
         items=[TableListItemOut.model_validate(t, from_attributes=True) for t in page.items],

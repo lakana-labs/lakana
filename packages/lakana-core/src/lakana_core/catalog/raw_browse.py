@@ -67,8 +67,8 @@ def encode_raw_cursor(key: str) -> str:
     """Write the key of a page's last entry as a cursor, whatever characters its name holds.
 
     The key goes into the cursor as the hex of its UTF-8 bytes (a local name that is not UTF-8
-    keeps its bytes through ``surrogateescape``), so a name with a control character, which
-    `decode_key_cursor` refuses as text, still resumes the listing.
+    keeps its bytes through ``surrogateescape``), so a name that
+    `decode_key_cursor` refuses as text still resumes the listing.
 
     Parameters
     ----------

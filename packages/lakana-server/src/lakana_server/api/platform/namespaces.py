@@ -164,7 +164,7 @@ def list_namespaces(
     Returns
     -------
     Page of NamespaceOut
-        The namespaces of this page, each with its own properties fetched individually.
+        The namespaces of this page, each with its own properties.
     """
     _no_nul("parent", parent)
     page = catalog.list_namespace_page(
@@ -176,10 +176,7 @@ def list_namespaces(
         cursor=paging.cursor,
     )
     return Page(
-        items=[
-            _to_out(path, catalog.load_namespace(principal, env, path).properties)
-            for path in page.items
-        ],
+        items=[_to_out(path, namespace.properties) for path, namespace in page.items],
         next_cursor=paging.next(page.next_cursor),
     )
 

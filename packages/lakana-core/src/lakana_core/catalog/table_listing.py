@@ -64,6 +64,7 @@ from lakana_core.pagination import (
     encode_sorted_cursor,
     name_contains,
     sorted_order,
+    stores_nul,
 )
 from lakana_core.projects.asset_model import require_model_kind
 from lakana_core.projects.definition import (
@@ -718,7 +719,13 @@ class TableListing:
         sort_name = f"{sort.value}:{order.value}"
         at = None
         if cursor is not None:
-            at = decode_sorted_cursor(CURSOR_KIND, sort_name, cursor, _KEY_TYPES[sort])
+            at = decode_sorted_cursor(
+                CURSOR_KIND,
+                sort_name,
+                cursor,
+                _KEY_TYPES[sort],
+                nul=stores_nul(self._session),
+            )
         environments = self._environments(p, environment)
         filters: list[ColumnElement[bool]] = [Namespace.environment_id.in_(environments)]
         if namespace is not None:

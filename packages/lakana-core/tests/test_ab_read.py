@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
@@ -304,6 +305,32 @@ def test_runs_are_paged_newest_first_across_periods(
     for odd in ("not-a-cursor", encode_tuple_cursor(RUNS_KIND, ("yesterday", "x", "y"))):
         with pytest.raises(ValidationError):
             service.ab_test_runs(principal, _REF, "retention_jan", cursor=odd)
+
+
+def test_the_cursor_of_the_runs_names_no_row_and_no_task_run(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """The answer hides the task run from a task's token; its cursor must not name it either."""
+    _versions(session, 3, 5)
+    _deploy(session, principal, _repo(session), "a" * 40, {_MODEL: _test()})
+    for hour in range(3):
+        at = _T0 + timedelta(hours=hour)
+        _sizes(session, "gold.scores", {"champion": (9, 9), "challenger": (hour + 1, 1)}, at)
+    service = _service(session)
+    first = service.ab_test_runs(principal, _REF, "retention_jan", limit=3)
+    assert first.next_cursor is not None
+    text = base64.urlsafe_b64decode(first.next_cursor + "==").decode()
+    for row in session.scalars(select(MlAbTestRun)):
+        for hidden in (row.id, row.task_run_id, row.ab_test_id):
+            assert str(hidden) not in text and hidden.hex not in text
+
+    # The row the page ended with goes: the next page starts with what was recorded before it.
+    last = first.items[-1]
+    for row in session.scalars(select(MlAbTestRun).where(MlAbTestRun.run_id == last.run_id)):
+        session.delete(row)
+    session.commit()
+    rest = service.ab_test_runs(principal, _REF, "retention_jan", limit=3, cursor=first.next_cursor)
+    assert [r.recorded_at for r in rest.items] == [_T0, _T0]
 
 
 def test_a_reader_without_read_gets_the_same_answer_for_missing_and_existing(

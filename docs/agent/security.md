@@ -7046,8 +7046,11 @@ already allows.
   page re-runs authorization and the caller's filters, and a malformed one is a 422.
 - **A list's cursor is sealed to its question, not secret (M12).** Every list takes `limit` and
   `cursor` through one dependency (`api/platform/listing.py`, `get_paging`), which puts a digest of
-  the route, the path, the filters and the caller's id before the cursor and refuses another one
-  with `cursor_mismatch`. The digest is no key and grants nothing: anyone may forge it, so every
+  the route, the path, the filters, the caller's id and, for a list of texts, the reader's languages
+  before the cursor and refuses another one with `cursor_mismatch`. The position behind it is
+  readable base64, so it holds nothing the answer withholds: the runs of an A/B test name their row
+  by a digest, never by its id or the task run's (pin:
+  `test_the_cursor_of_the_runs_names_no_row_and_no_task_run`). The digest is no key and grants nothing: anyone may forge it, so every
   page authorizes, filters by read before the page is cut, and range-checks the position again
   (pins: `test_every_list_answers_a_page_and_refuses_a_foreign_cursor`,
   `test_a_cursor_of_another_person_or_environment_is_refused`). A page cut by a right gives a cursor

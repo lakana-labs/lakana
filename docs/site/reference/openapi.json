@@ -157,7 +157,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -1627,7 +1627,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -1955,7 +1955,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -1987,7 +1987,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The namespaces of this page, each with its own properties fetched individually.",
+            "description": "The namespaces of this page, each with its own properties.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2736,7 +2736,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -3615,7 +3615,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -3759,7 +3759,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -3919,7 +3919,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -4631,7 +4631,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -4970,7 +4970,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -5853,7 +5853,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -6017,7 +6017,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -10037,7 +10037,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -10217,7 +10217,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -10432,7 +10432,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -10641,7 +10641,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -10826,7 +10826,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -11098,7 +11098,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -11240,7 +11240,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -11527,7 +11527,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -13881,7 +13881,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -14201,7 +14201,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -14363,7 +14363,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -14840,7 +14840,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -15145,7 +15145,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -15460,7 +15460,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -15642,7 +15642,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -15957,7 +15957,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -16131,7 +16131,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -16411,7 +16411,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -16716,7 +16716,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -16906,7 +16906,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -17234,7 +17234,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -17676,7 +17676,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -17820,7 +17820,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -18280,7 +18280,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -18569,7 +18569,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -19140,7 +19140,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -19442,7 +19442,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -19630,7 +19630,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -20297,7 +20297,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -20848,7 +20848,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -21399,7 +21399,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -21818,7 +21818,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -22501,7 +22501,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -23333,7 +23333,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -23467,7 +23467,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -23600,7 +23600,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -23956,7 +23956,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -24891,7 +24891,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -25540,7 +25540,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -25806,7 +25806,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -26551,7 +26551,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -26695,7 +26695,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -27023,7 +27023,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -27416,7 +27416,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -27602,7 +27602,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -27889,7 +27889,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -28212,7 +28212,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -28825,7 +28825,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -29895,7 +29895,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -30157,7 +30157,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -30309,7 +30309,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -30605,7 +30605,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -30889,7 +30889,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -32177,7 +32177,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -34995,7 +34995,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -35333,7 +35333,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -35703,7 +35703,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -35962,7 +35962,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -36208,7 +36208,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -37275,7 +37275,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -37981,7 +37981,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"
@@ -38196,7 +38196,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 12984
+                  "maxLength": 15032
                 },
                 {
                   "type": "null"

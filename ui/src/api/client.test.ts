@@ -609,6 +609,37 @@ describe("api.every", () => {
       new Set(["1"]),
     );
   });
+
+  it("stops when a cursor comes again, also from pages without an entry", async () => {
+    const server = fakeServer({
+      "GET /api/v1/things": (request) => {
+        const cursor = new URLSearchParams(request.path.split("?")[1]).get("cursor");
+        return { status: 200, body: [], next: cursor === "a" ? "b" : "a" };
+      },
+    });
+
+    await expect(api.every("/api/v1/things")).rejects.toThrow("the same page cursor twice");
+    expect(server.sent).toHaveLength(3);
+  });
+
+  it("stops after a hundred empty pages in a row, and goes on past fewer", async () => {
+    let read = 0;
+    let filled = 60;
+    fakeServer({
+      "GET /api/v1/things": () => {
+        read += 1;
+        return read === 150
+          ? { status: 200, body: ["last"] }
+          : { status: 200, body: read === filled ? ["one"] : [], next: String(read) };
+      },
+    });
+
+    await expect(api.every("/api/v1/things")).resolves.toEqual(["one", "last"]);
+    read = 0;
+    filled = 0;
+    await expect(api.every("/api/v1/things")).rejects.toThrow("100 empty pages in a row");
+    expect(read).toBe(100);
+  });
 });
 
 describe("api.request", () => {

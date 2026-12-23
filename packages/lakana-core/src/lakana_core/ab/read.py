@@ -16,12 +16,14 @@ from __future__ import annotations
 
 import enum
 import functools
+import hashlib
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Any
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import ColumnElement, Select, and_, or_, select
 from sqlalchemy.orm import Session
 
 from lakana_core.ab.assign import moved_share
@@ -739,6 +741,69 @@ def ab_test_history(
     return Page([entry for _, entry in page.items], page.next_cursor)
 
 
+def _digest_of(row_id: uuid.UUID) -> str:
+    """Name a recorded size in a cursor without giving its id.
+
+    Parameters
+    ----------
+    row_id
+        The row's id.
+
+    Returns
+    -------
+    str
+        The first 32 hexadecimal characters of its SHA-256.
+    """
+    return hashlib.sha256(row_id.bytes).hexdigest()[:32]
+
+
+def _sizes_after(session: Session, query: Select[Any], cursor: str) -> ColumnElement[bool]:
+    """Keep the group sizes that come after the last one of the previous page.
+
+    The order goes by numbers the answer does not show, so the cursor holds the row's time and a
+    digest of its id, and the row is found again by them.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    query
+        The rows of the list.
+    cursor
+        The `next_cursor` of the previous page.
+
+    Returns
+    -------
+    ColumnElement
+        The condition; for a row that has gone since, what was recorded before it.
+
+    Raises
+    ------
+    CursorInvalidError
+        If `cursor` is not one this list issued.
+    """
+    try:
+        raw_at, digest = decode_tuple_cursor(RUNS_KIND, cursor)
+        at = datetime.fromisoformat(raw_at)
+        if at.tzinfo is None:
+            raise CursorInvalidError(BAD_CURSOR)
+        at = at.astimezone(UTC)
+    except (ValueError, OverflowError) as exc:
+        raise CursorInvalidError(BAD_CURSOR) from exc
+    same_time = session.scalars(query.where(MlAbTestRun.recorded_at == at))
+    last: MlAbTestRun | None = next(
+        (row for row in same_time if _digest_of(row.id) == digest), None
+    )
+    if last is None:
+        return MlAbTestRun.recorded_at < at
+    same_run = and_(MlAbTestRun.seq == last.seq, MlAbTestRun.task_run_id == last.task_run_id)
+    return or_(
+        MlAbTestRun.seq < last.seq,
+        and_(MlAbTestRun.seq == last.seq, MlAbTestRun.task_run_id < last.task_run_id),
+        and_(same_run, MlAbTestRun.id < last.id),
+    )
+
+
 def ab_test_runs(
     session: Session,
     ref: TableRef,
@@ -792,29 +857,14 @@ def ab_test_runs(
         MlAbTestRun.table_id.in_(list(tables.names)),
     )
     if cursor is not None:
-        try:
-            raw_seq, raw_task_run, raw_id = decode_tuple_cursor(RUNS_KIND, cursor)
-            seq, task_run_id, row_id = int(raw_seq), uuid.UUID(raw_task_run), uuid.UUID(raw_id)
-        except ValueError as exc:
-            raise CursorInvalidError(BAD_CURSOR) from exc
-        query = query.where(
-            or_(
-                MlAbTestRun.seq < seq,
-                and_(MlAbTestRun.seq == seq, MlAbTestRun.task_run_id < task_run_id),
-                and_(
-                    MlAbTestRun.seq == seq,
-                    MlAbTestRun.task_run_id == task_run_id,
-                    MlAbTestRun.id < row_id,
-                ),
-            )
-        )
+        query = query.where(_sizes_after(session, query, cursor))
     rows = list(session.scalars(query.order_by(*_NEWEST_FIRST).limit(limit + 1)))
     page = rows[:limit]
     next_cursor = None
     if len(rows) > limit:
         last = page[-1]
         next_cursor = encode_tuple_cursor(
-            RUNS_KIND, (str(last.seq), str(last.task_run_id), str(last.id))
+            RUNS_KIND, (last.recorded_at.isoformat(), _digest_of(last.id))
         )
     return AbTestRunPage(
         items=[

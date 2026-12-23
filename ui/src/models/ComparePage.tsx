@@ -11,6 +11,7 @@ import { type JSX, type ReactNode, useCallback, useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 
+import { pageWalk } from "../api";
 import {
   getModel,
   getModelVersion,
@@ -56,6 +57,7 @@ async function defaultVersions(ref: ModelRef): Promise<number[]> {
     return [champion, challenger];
   }
   const live: number[] = [];
+  const walk = pageWalk();
   let cursor: string | null = null;
   do {
     const page = await listModelVersions(ref, cursor);
@@ -64,7 +66,7 @@ async function defaultVersions(ref: ModelRef): Promise<number[]> {
         .filter((version) => version.deleted_at === null)
         .map((version) => version.version),
     );
-    cursor = page.nextCursor;
+    cursor = walk(page.nextCursor, page.items.length);
   } while (live.length < MIN_COMPARED && cursor !== null);
   return live.slice(0, MIN_COMPARED);
 }

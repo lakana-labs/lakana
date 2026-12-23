@@ -247,8 +247,8 @@ _NAME_BYTES = 64
 def _attention_keys(items: Sequence[AttentionItem]) -> list[tuple[str, ...]]:
     """Give each row a key: its time, its kind and what it names.
 
-    The name is written as hexadecimal digits, which sort as its bytes do, because a row may name
-    an object by an old name with a character no cursor holds. A name to rename has the time of the
+    The name is written as hexadecimal digits, which sort as its bytes do, so the key's length is
+    known whatever characters an old name holds. A name to rename has the time of the
     read, which the next page's read would move past the cursor: its key says "the newest" instead.
 
     Parameters

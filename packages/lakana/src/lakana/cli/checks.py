@@ -6,7 +6,8 @@ from typing import Annotated
 
 import typer
 
-from lakana._models import CheckHealth, CheckResult
+from lakana._http import every_page
+from lakana._models import CheckHealth, CheckResult, CheckResultPage
 from lakana.cli import _output
 from lakana.cli._state import resolve_environment, state_of
 from lakana.cli.queries import FORMAT, MAX_ROWS, OUT, TIMEOUT, result_format, show_result
@@ -99,17 +100,32 @@ def _listed(
     """
     results: list[CheckResult] = []
     hidden = 0
-    cursor: str | None = None
-    while len(results) < limit:
+
+    def fetch(cursor: str | None) -> CheckResultPage:
+        """Read the page that starts at a cursor, no longer than the results still wanted.
+
+        Parameters
+        ----------
+        cursor
+            The cursor, or `None` for the first page.
+
+        Returns
+        -------
+        CheckResultPage
+            The page.
+        """
+        nonlocal hidden
         page = checks.list(
             environment, table=table, limit=min(limit - len(results), _MAX_PAGE), cursor=cursor
         )
-        results.extend(page.items)
         hidden += page.hidden
-        if page.next_cursor is None:
+        return page
+
+    for result in every_page(fetch):
+        results.append(result)
+        if len(results) == limit:
             break
-        cursor = page.next_cursor
-    return results[:limit], hidden
+    return results, hidden
 
 
 @check_app.command("list")

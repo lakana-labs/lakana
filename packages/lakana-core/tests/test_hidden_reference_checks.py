@@ -5,10 +5,11 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from core_test_helpers import _prepared_catalog, python_task_run
-from sqlalchemy import select
+from sqlalchemy import event, insert, select
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import (
@@ -34,6 +35,7 @@ from lakana_core.models import (
     Principal,
     PrincipalType,
     Run,
+    RunStatus,
     Table,
     TaskAttempt,
     TaskRun,
@@ -309,6 +311,91 @@ def test_a_withheld_check_never_shortens_a_page_nor_hides_behind_a_cursor(star: 
     assert ([c.check for c in first], hidden) == (["positive"], 0)
     second, cursor, hidden = star.runs().list_checks(reader, "dev", limit=1, cursor=cursor)
     assert ([c.check for c in second], cursor, hidden) == (["key_unique"], None, 1)
+
+
+def _many_withheld(star: Star, *, runs: int) -> None:
+    """Store many withheld results older than those of the run, each in a run of its own.
+
+    Parameters
+    ----------
+    star
+        The run whose result is copied.
+    runs
+        How many runs.
+    """
+    session = star.session
+
+    def values(row: Run | TaskRun | CheckResult) -> dict[str, Any]:
+        """Read a row's columns, to store it again under other ids.
+
+        Parameters
+        ----------
+        row
+            The row.
+
+        Returns
+        -------
+        dict
+            Column to value.
+        """
+        return {c.key: getattr(row, c.key) for c in row.__mapper__.column_attrs}
+
+    result = session.scalars(select(CheckResult).where(CheckResult.check_name == _REF)).one()
+    run, task, check = (
+        values(row)
+        for row in (
+            session.get(Run, result.run_id),
+            session.get(TaskRun, result.task_run_id),
+            result,
+        )
+        if row is not None
+    )
+    copies: list[dict[str, Any]] = []
+    run_ids = [(uuid.uuid4(), uuid.uuid4()) for _ in range(runs)]
+    for age, (run_id, task_id) in enumerate(run_ids, start=1):
+        copies.append(
+            {
+                **check,
+                "id": uuid.uuid4(),
+                "run_id": run_id,
+                "task_run_id": task_id,
+                "finished_at": _NOW - timedelta(minutes=age),
+            }
+        )
+    session.execute(
+        insert(Run), [{**run, "id": r, "status": RunStatus.SUCCEEDED} for r, _ in run_ids]
+    )
+    session.execute(insert(TaskRun), [{**task, "id": t, "run_id": r} for r, t in run_ids])
+    session.execute(insert(CheckResult), copies)
+    session.commit()
+
+
+def test_a_page_of_one_reads_many_withheld_results_in_few_statements(star: Star) -> None:
+    """A page is filled in batches that do not shrink with `limit`, nor read run by run."""
+    _many_withheld(star, runs=1200)
+    reader = star.person(tables=("fact_sales",))
+    service = star.runs()
+    service.list_checks(reader, "dev", limit=1)
+    statements: list[str] = []
+
+    def count(*args: Any) -> None:  # ruff: ignore[any-type]
+        """Record one statement.
+
+        Parameters
+        ----------
+        *args
+            What the event passes; the statement is the third.
+        """
+        statements.append(args[2])
+
+    engine = star.session.get_bind()
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        items, cursor, hidden = service.list_checks(reader, "dev", check=_REF, limit=1)
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+    assert (items, cursor, hidden) == ([], None, 1201)
+    assert len(statements) <= 40
 
 
 def test_the_rows_of_a_withheld_check_are_refused_as_a_missing_check(star: Star) -> None:

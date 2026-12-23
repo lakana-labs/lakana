@@ -259,6 +259,10 @@ def route_of_a_newer_server(route: str, instead: str) -> Generator[None]:
         raise problem from exc
 
 
+_MOST_EMPTY_PAGES = 100
+"""How many pages without an entry may follow each other before a list counts as endless."""
+
+
 def every_page(fetch: Callable[[str | None], _Page[_T_co]]) -> Iterator[_T_co]:
     """Yield every row of a paged list, fetching one page after the other.
 
@@ -271,15 +275,28 @@ def every_page(fetch: Callable[[str | None], _Page[_T_co]]) -> Iterator[_T_co]:
     ------
     object
         Each row, once, in the list's order.
+
+    Raises
+    ------
+    InvalidResponse
+        If the server sends a cursor again, or page after page without an entry, so that paging
+        would never end.
     """
     cursor: str | None = None
     seen: set[str] = set()
+    empty = 0
     while True:
         page = fetch(cursor)
         yield from page.items
         if page.next_cursor is None:
             return
         cursor = _next_cursor(page.next_cursor, seen)
+        empty = 0 if page.items else empty + 1
+        if empty >= _MOST_EMPTY_PAGES:
+            raise InvalidResponse(
+                f"The server sent {_MOST_EMPTY_PAGES} empty pages in a row, so the list might "
+                "never end. Check the URL, or upgrade the server and the SDK to matching releases."
+            )
 
 
 class JsonPage(NamedTuple):

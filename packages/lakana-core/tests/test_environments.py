@@ -571,12 +571,13 @@ def test_every_public_catalog_method_calls_authorize() -> None:
     and `merge` delegate to `check_can_replace` and `check_can_merge` for the same reason (and
     `history` to `check_can_history`), and those to `_check_can_write_or_create`, which
     authorizes (`check_can_merge` and `check_can_history` through `_check_can_compare`).
-    `commit_answer` asks
-    `list_namespace_page` delegates to `list_namespaces`, which authorizes before it lists.
+    `list_namespaces` and `list_namespace_page` read through `_listed_namespaces`, which
+    authorizes before it lists.
     `rename_in_place` delegates to `_move_table`, which authorizes before it looks anything up.
     `row_actions` and `with_row_actions` ask the rights through `_row_actions`, whose
     `readable_table_actions_each` is one `permits_each` batch, `READ_TABLE` included.
-    `_may_see_state`, which calls `permits` for READ_TABLE. `set_table_description` and
+    `commit_answer` asks `_may_see_state`, which calls `permits` for READ_TABLE.
+    `set_table_description` and
     `set_column_description` ask `_find_table_to_describe`, which authorizes (the owner, or
     `DROP_TABLE`) before it says anything.
     """
@@ -591,7 +592,7 @@ def test_every_public_catalog_method_calls_authorize() -> None:
             or "self.check_can_replace(" in source
             or "self.check_can_merge(" in source
             or "self.check_can_history(" in source
-            or "self.list_namespaces(" in source
+            or "self._listed_namespaces(" in source
             or "self._check_can_compare(" in source
             or "self._check_can_write_or_create(" in source
             or "self._may_see_state(" in source
@@ -604,6 +605,7 @@ def test_every_public_catalog_method_calls_authorize() -> None:
         CatalogService._row_actions
     )
     assert "permits_each(" in inspect.getsource(CatalogService._readable_environments)
+    assert "self._authz.authorize" in inspect.getsource(CatalogService._listed_namespaces)
     assert "self._authz.authorize" in inspect.getsource(CatalogService._check_can_write_or_create)
     assert "self._check_can_write_or_create(" in inspect.getsource(
         CatalogService._check_can_compare

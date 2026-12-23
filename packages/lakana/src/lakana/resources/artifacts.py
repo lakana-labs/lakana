@@ -1359,13 +1359,11 @@ class Artifacts:
         lakana.errors.NotFound
             If the environment does not exist.
         """
-        cursor: str | None = None
-        while True:
-            page = self.list_uploads(environment, qualified_name, limit=page_size, cursor=cursor)
-            yield from page.items
-            if page.next_cursor is None:
-                return
-            cursor = page.next_cursor
+        yield from every_page(
+            lambda cursor: self.list_uploads(
+                environment, qualified_name, limit=page_size, cursor=cursor
+            )
+        )
 
     def delete_version(
         self,

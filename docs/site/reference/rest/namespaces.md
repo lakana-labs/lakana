@@ -66,7 +66,7 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The namespaces of this page, each with its own properties fetched individually. | `Page_NamespaceOut_` |
+| `200` | The namespaces of this page, each with its own properties. | `Page_NamespaceOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |

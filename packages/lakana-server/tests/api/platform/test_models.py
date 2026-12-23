@@ -937,6 +937,33 @@ def test_ab_tests_are_listed_newest_first_and_filtered(tested: TestClient) -> No
     assert (refused.status_code, refused.json()["code"]) == (422, "invalid_request")
 
 
+def test_every_list_below_a_model_answers_a_page_and_refuses_another_lists_cursor(
+    tested: TestClient,
+) -> None:
+    """The shape and the cursor rules of every other list, on a model that has everything."""
+    foreign = tested.get("/api/v1/tables", headers=AUTH_HEADER, params={"limit": 1}).json()
+    for below in (
+        "versions",
+        "pointers",
+        "pointers/champion/history",
+        "ab-tests",
+        "ab-tests/retention_jan/history",
+        "ab-tests/winter/runs",
+        "drift",
+        "comparisons",
+    ):
+        url = f"{_MODELS}/{below}"
+        page = tested.get(url, headers=AUTH_HEADER)
+        assert page.status_code == 200, (below, page.text)
+        assert isinstance(page.json()["items"], list) and "next_cursor" in page.json(), below
+        for cursor, code in (
+            ("nonsense", "cursor_invalid"),
+            (foreign["next_cursor"], "cursor_mismatch"),
+        ):
+            refused = tested.get(url, headers=AUTH_HEADER, params={"cursor": cursor})
+            assert (refused.status_code, refused.json().get("code")) == (422, code), below
+
+
 def test_ab_test_history_pages_with_a_cursor_of_its_own_kind(tested: TestClient) -> None:
     body = tested.get(f"{_MODELS}/ab-tests/retention_jan/history", headers=AUTH_HEADER).json()
     assert [(e["change"], e["before"], e["after"], e["moved_share"]) for e in body["items"]] == [

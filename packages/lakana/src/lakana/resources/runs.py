@@ -527,9 +527,8 @@ class Runs:
         Run
             Each run, once.
         """
-        cursor: str | None = None
-        while True:
-            page = self.list_page(
+        yield from every_page(
+            lambda cursor: self.list_page(
                 environment,
                 repository=repository,
                 status=status,
@@ -541,10 +540,7 @@ class Runs:
                 limit=page_size,
                 cursor=cursor,
             )
-            yield from page.items
-            if page.next_cursor is None:
-                return
-            cursor = page.next_cursor
+        )
 
     def list_all(
         self,

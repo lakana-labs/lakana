@@ -722,9 +722,9 @@ def test_namespaces_page_by_parts_under_a_parent(
         principal, "dev", parent, limit=1, cursor=first.next_cursor
     )
 
-    assert [ns.parts for ns in whole.items] == [("a", "b"), ("a", "b", "c")]
-    assert [ns.parts for ns in first.items] == [("a", "b")]
-    assert [ns.parts for ns in second.items] == [("a", "b", "c")]
+    assert [ns.parts for ns, _ in whole.items] == [("a", "b"), ("a", "b", "c")]
+    assert [ns.parts for ns, _ in first.items] == [("a", "b")]
+    assert [ns.parts for ns, _ in second.items] == [("a", "b", "c")]
     assert second.next_cursor is None
 
 
@@ -739,8 +739,8 @@ def test_namespaces_depth_one_keeps_only_direct_children(
     )
     top = catalog.list_namespace_page(principal, "dev", None, depth=1)
 
-    assert [ns.parts for ns in under_a.items] == [("a", "b")]
-    assert [ns.parts for ns in top.items] == [
+    assert [ns.parts for ns, _ in under_a.items] == [("a", "b")]
+    assert [ns.parts for ns, _ in top.items] == [
         ("a",),
         ("ab",),
         ("bronze",),
@@ -762,7 +762,7 @@ def test_namespaces_page_with_a_legacy_dotted_part_has_unique_keys(
     cursor = None
     while True:
         page = catalog.list_namespace_page(principal, "dev", None, limit=1, cursor=cursor)
-        seen += [ns.parts for ns in page.items]
+        seen += [ns.parts for ns, _ in page.items]
         cursor = page.next_cursor
         if cursor is None:
             break

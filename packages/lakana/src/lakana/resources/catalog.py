@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, whole_list
+from lakana._http import HttpTransport, every_page, whole_list
 from lakana._models import (
     CatalogLanguages,
     HealthSummary,
@@ -199,9 +199,8 @@ class Catalog:
         TableListItem
             Each table, once.
         """
-        cursor: str | None = None
-        while True:
-            page = self.list(
+        yield from every_page(
+            lambda cursor: self.list(
                 environment=environment,
                 namespace=namespace,
                 q=q,
@@ -213,10 +212,7 @@ class Catalog:
                 cursor=cursor,
                 lang=lang,
             )
-            yield from page.items
-            if page.next_cursor is None:
-                return
-            cursor = page.next_cursor
+        )
 
     def languages(self, *, environment: str | None = None) -> CatalogLanguages:
         """List the languages the catalog has texts in.

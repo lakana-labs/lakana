@@ -16,7 +16,7 @@ from lakana._ci_oidc import (
     resolve_provider,
 )
 from lakana._config import resolve_config
-from lakana._http import WHOLE_LIST_PAGE, HttpTransport, json_page, whole_list
+from lakana._http import WHOLE_LIST_PAGE, HttpTransport, JsonPage, every_page, json_page, whole_list
 from lakana._models import (
     CiToken,
     CiTokenScope,
@@ -493,25 +493,43 @@ class Client:
             params["lang"] = lang
         # The route pages by a cursor: read from the first hit up to the last one asked for.
         hits: list[Any] = []
-        while True:
-            wanted = offset + limit - len(hits)
+        more = False
+
+        def fetch(cursor: str | None) -> JsonPage:
+            """Read the page that starts at a cursor, no longer than the hits still wanted.
+
+            Parameters
+            ----------
+            cursor
+                The cursor, or `None` for the first page.
+
+            Returns
+            -------
+            JsonPage
+                The page.
+            """
+            nonlocal more
+            asked = {**params, "limit": min(offset + limit - len(hits), WHOLE_LIST_PAGE)}
+            if cursor is not None:
+                asked["cursor"] = cursor
             page = json_page(
                 self._transport.request(
-                    ROUTES["search"],
-                    path_params={"env": environment},
-                    params={**params, "limit": min(wanted, WHOLE_LIST_PAGE)},
+                    ROUTES["search"], path_params={"env": environment}, params=asked
                 ),
                 "the search",
             )
-            hits += page.items
-            if page.next_cursor is None or len(hits) >= offset + limit:
+            more = page.next_cursor is not None
+            return page
+
+        for hit in every_page(fetch):
+            hits.append(hit)
+            if len(hits) == offset + limit:
                 break
-            params["cursor"] = page.next_cursor
         return SearchPage(
             results=[SearchHit(**known_fields(SearchHit, hit)) for hit in hits[offset:]],
             limit=limit,
             offset=offset,
-            has_more=page.next_cursor is not None,
+            has_more=more,
         )
 
     def search_kinds(

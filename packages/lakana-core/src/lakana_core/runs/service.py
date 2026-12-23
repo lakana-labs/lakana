@@ -145,6 +145,9 @@ NO_RUN_PRINCIPAL_MESSAGE = (
     "No run principal is bound to {repository} in protected environment {environment!r}; an "
     "admin can set one with `lakana deployments set-run-as`."
 )
+_CHECKS_AT_ONCE = 500
+"""How many check results a page reads at a time once hidden ones have left it short."""
+
 _INACTIVE_MESSAGE = (
     "The run principal {name!r} is deactivated or deleted; an admin can bind another with "
     "`lakana deployments set-run-as`."
@@ -2762,9 +2765,10 @@ class RunService:
             query = query.where(CheckResult.table_name == table)
         if check is not None:
             query = query.where(CheckResult.check_name == check)
-        query = query.order_by(CheckResult.finished_at.desc(), CheckResult.id.desc()).limit(
-            limit + 1
-        )
+        query = query.order_by(CheckResult.finished_at.desc(), CheckResult.id.desc())
+        # A page's worth first; when hidden results leave it short, many at a time, so a small
+        # `limit` does not cost a statement for every few of them.
+        batch = limit + 1
         position = None if cursor is None else decode_cursor("checks", cursor)
         withheld = ReferenceCheckFilter(self._session, self._authz, p, env.name)
         shown: list[CheckResultView] = []
@@ -2784,8 +2788,11 @@ class RunService:
                             ),
                         )
                     )
-                ).execution_options(populate_existing=True)
+                )
+                .limit(batch)
+                .execution_options(populate_existing=True)
             ).all()
+            withheld.prepare([result for result, _, _ in rows])
             for result, asset, run_as in rows:
                 position = Position(result.finished_at, result.id)
                 if withheld.hides(result.run_id, result.check_name, result.generated):
@@ -2798,8 +2805,9 @@ class RunService:
                     return shown, encode_cursor("checks", last.at, last.id), hidden
                 shown.append(view_of(result, asset, run_as))
                 hidden, waiting, last = hidden + waiting, 0, position
-            if len(rows) <= limit:
+            if len(rows) < batch:
                 return shown, None, hidden + waiting
+            batch = max(batch, _CHECKS_AT_ONCE)
 
     # -- cancel and resume -------------------------------------------------
 

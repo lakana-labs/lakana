@@ -122,6 +122,8 @@ def list_terms(
     TermPage
         The terms and the next cursor.
     """
+    languages = reader_languages(request, lang, principal, main_language)
+    paging = paging.in_languages(languages)
     try:
         page = service.list(
             principal,
@@ -129,7 +131,7 @@ def list_terms(
             owner=owner,
             repository=repository,
             q=q,
-            languages=reader_languages(request, lang, principal, main_language),
+            languages=languages,
             limit=paging.limit,
             cursor=paging.cursor,
         )

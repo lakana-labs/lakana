@@ -16,7 +16,7 @@ only to a reader who may read every table of the environment.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence, Set
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -51,7 +51,7 @@ def is_reference_check(name: str, generated: bool) -> bool:
 class ReferenceCheckFilter:
     """Decide, for one reader in one environment, which check results to withhold.
 
-    Manifests and read rights are looked up once per run and per target.
+    Manifests and read rights are looked up once per project version and per target.
 
     Parameters
     ----------
@@ -76,8 +76,55 @@ class ReferenceCheckFilter:
         self._authz = authz
         self._principal = principal
         self._environment = environment
+        self._versions: dict[uuid.UUID, uuid.UUID] = {}
         self._targets: dict[uuid.UUID, dict[str, str]] = {}
         self._readable: dict[str | None, bool] = {}
+
+    def prepare(self, results: Sequence[CheckResult]) -> None:
+        """Look up what the generated reference checks among some results read, all at once.
+
+        `hides` finds it by itself for a run not prepared, one statement at a time.
+
+        Parameters
+        ----------
+        results
+            The results about to be asked about.
+        """
+        runs = {
+            result.run_id
+            for result in results
+            if is_reference_check(result.check_name, result.generated)
+        }
+        self._read_targets(runs - self._versions.keys())
+
+    def _read_targets(self, runs: Set[uuid.UUID]) -> None:
+        """Read the targets the project versions of some runs declare, in at most two statements.
+
+        Parameters
+        ----------
+        runs
+            The runs, none read before.
+        """
+        if not runs:
+            return
+        self._versions.update(
+            self._session.execute(select(Run.id, Run.job_version_id).where(Run.id.in_(runs)))
+            .tuples()
+            .all()
+        )
+        new = {self._versions[run] for run in runs if run in self._versions} - self._targets.keys()
+        if not new:
+            return
+        manifests = self._session.execute(
+            select(JobVersion.id, JobVersion.manifest_json).where(JobVersion.id.in_(new)),
+            execution_options={"yield_per": 50},
+        )
+        for version, manifest in manifests:
+            self._targets[version] = {
+                spec.name: spec.generated.target
+                for spec in read_manifest_checks(manifest).specs
+                if spec.generated is not None and spec.generated.target is not None
+            }
 
     def hides(self, run_id: uuid.UUID, name: str, generated: bool) -> bool:
         """Say whether a check result is withheld from the reader.
@@ -116,18 +163,10 @@ class ReferenceCheckFilter:
         dict of str to str
             Check name to the target's dotted name; empty when the version is gone.
         """
-        if run_id not in self._targets:
-            manifest = self._session.execute(
-                select(JobVersion.manifest_json)
-                .join(Run, Run.job_version_id == JobVersion.id)
-                .where(Run.id == run_id)
-            ).scalar_one_or_none()
-            self._targets[run_id] = {
-                spec.name: spec.generated.target
-                for spec in read_manifest_checks(manifest).specs
-                if spec.generated is not None and spec.generated.target is not None
-            }
-        return self._targets[run_id]
+        if run_id not in self._versions:
+            self._read_targets({run_id})
+        version = self._versions.get(run_id)
+        return {} if version is None else self._targets.get(version, {})
 
     def _may_read(self, target: str | None) -> bool:
         """Ask whether the reader may read a target, by name, looking nothing up.

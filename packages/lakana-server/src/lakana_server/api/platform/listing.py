@@ -3,8 +3,9 @@
 Every list answers ``{"items": [...], "next_cursor": ...}`` and takes ``?limit=`` and
 ``?cursor=`` through one dependency, `Paging`. The cursor of a page is a position of the list,
 written by `lakana_core.pagination`, behind a seal: a digest of the list's route and one of the
-question (the path, the filters, the sort and who asks). A cursor sent to another list, or with
-another question, is refused with 422, never read in the wrong place.
+question (the path, the filters, the sort, who asks and, where a list reads texts, the language).
+A cursor sent to another list, or with another question, is refused with 422, never read in the
+wrong place.
 
 The seal is no signature and grants nothing: a list checks what its reader may see on every page.
 """
@@ -53,8 +54,9 @@ OTHER_LIST = (
     "`next_cursor` of a page only to continue that listing."
 )
 OTHER_QUESTION = (
-    "The cursor belongs to this list with other filters, another sort or another person signed "
-    "in. Send the same parameters with every page (only `limit` may change), or start again "
+    "The cursor belongs to this list with other filters, another sort, another language or "
+    "another person signed in. Send the same parameters with every page (only `limit` may "
+    "change) and one language, such as `lang` or the same `Accept-Language`, or start again "
     "without `cursor`."
 )
 
@@ -142,13 +144,32 @@ class Paging:
             for pair in request.query_params.multi_items()
             if pair[0] not in ("limit", "cursor")
         )
-        question = [
+        self._asked: list[object] = [
             sorted((name, str(value)) for name, value in request.path_params.items()),
             asked,
             str(principal.id),
         ]
         self._list = _digest(self._route, _LIST_SEAL)
-        self._question = _digest(question, _SEAL - _LIST_SEAL)
+        self._question = _digest(self._asked, _SEAL - _LIST_SEAL)
+
+    def in_languages(self, languages: Sequence[str]) -> Paging:
+        """Make the reader's languages part of the question, for a list that reads texts.
+
+        Without `lang` the language comes from the profile or the browser, which the path and
+        the parameters do not show: a search in another language finds and orders other things.
+
+        Parameters
+        ----------
+        languages
+            The languages the request is answered in, most wanted first.
+
+        Returns
+        -------
+        Paging
+            This request's paging, for the same list and question in these languages only.
+        """
+        self._question = _digest([*self._asked, list(languages)], _SEAL - _LIST_SEAL)
+        return self
 
     @property
     def cursor(self) -> str | None:
@@ -164,7 +185,7 @@ class Paging:
         CursorInvalidError
             If the cursor is too short to hold a seal and a position.
         CursorMismatchError
-            If it came from another list, other filters, another sort or another person.
+            If it came from another list, other filters, another sort, language or person.
         """
         sent = self._sent
         if sent is None:

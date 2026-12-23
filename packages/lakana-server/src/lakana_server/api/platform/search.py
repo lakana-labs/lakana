@@ -100,6 +100,8 @@ def search(
     lakana_core.errors.NotFoundError
         Mapped to 404 by `install_exception_handlers`.
     """
+    languages = reader_languages(request, lang, principal, main_language)
+    paging = paging.in_languages(languages)
     page = service.search(
         principal,
         env,
@@ -108,7 +110,7 @@ def search(
         model_kind=model_kind,
         limit=paging.limit,
         cursor=paging.cursor,
-        languages=reader_languages(request, lang, principal, main_language),
+        languages=languages,
     )
     return SearchOut(
         items=[SearchHitOut.model_validate(hit) for hit in page.items],
@@ -174,12 +176,14 @@ def search_kinds(
     lakana_core.errors.NotFoundError
         Mapped to 404 by `install_exception_handlers`.
     """
+    languages = reader_languages(request, lang, principal, main_language)
+    paging = paging.in_languages(languages)
     found = service.kinds(
         principal,
         env,
         q,
         per_kind=per_kind,
-        languages=reader_languages(request, lang, principal, main_language),
+        languages=languages,
     )
     # In the order of the kinds, which their names alone would not give.
     page = paging.cut(list(enumerate(found.kinds)), lambda numbered: (f"{numbered[0]:02}",))

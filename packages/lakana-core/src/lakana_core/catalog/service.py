@@ -3030,6 +3030,27 @@ class CatalogService:
         PermissionDenied
             If the principal may not read namespaces in this environment.
         """
+        return [path for path, _ in self._listed_namespaces(p, environment, parent)]
+
+    def _listed_namespaces(
+        self, p: PrincipalRef, environment: str, parent: NamespacePath | None
+    ) -> list[tuple[NamespacePath, Namespace]]:
+        """Read the namespaces `list_namespaces` lists, each with its row.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        environment
+            Environment name.
+        parent
+            When given, only its strict descendants.
+
+        Returns
+        -------
+        list of (NamespacePath, Namespace)
+            Ordered by the path's `parts`.
+        """
         self._authz.authorize(p, Action.READ_NAMESPACE, Securable.environment_scope(environment))
         env = self._find_environment(environment, p)
         query = select(Namespace).where(Namespace.environment_id == env.id)
@@ -3037,8 +3058,8 @@ class CatalogService:
             prefix = escape_like(parent.joined() + NAMESPACE_SEPARATOR)
             query = query.where(Namespace.path.like(prefix + "%", escape="\\"))
         rows = self._session.execute(query).scalars().all()
-        paths = [NamespacePath.parse(row.path) for row in rows]
-        return sorted(paths, key=lambda ns: ns.parts)
+        found = [(NamespacePath.parse(row.path), row) for row in rows]
+        return sorted(found, key=lambda pair: pair[0].parts)
 
     def list_namespace_page(
         self,
@@ -3049,8 +3070,11 @@ class CatalogService:
         depth: int | None = None,
         limit: int = LIST_LIMIT_DEFAULT,
         cursor: str | None = None,
-    ) -> Page[NamespacePath]:
+    ) -> Page[tuple[NamespacePath, Namespace]]:
         """List one page of the namespaces, optionally only those below a parent.
+
+        The rows come with the paths, in one statement however many there are: whoever may list
+        the namespaces of an environment may read each of them.
 
         Parameters
         ----------
@@ -3065,13 +3089,13 @@ class CatalogService:
             ``1`` keeps only the direct children of `parent`, or the top-level namespaces
             when there is no `parent`; `None` keeps every depth.
         limit
-            The page size, 1 to 200.
+            The page size, 1 to 1,000.
         cursor
             The `next_cursor` of the previous page.
 
         Returns
         -------
-        Page of NamespacePath
+        Page of (NamespacePath, Namespace)
             In the order of `parts`, which is also the cursor's key; two namespaces never share
             a key, a legacy name with a dot in a part included.
 
@@ -3086,12 +3110,16 @@ class CatalogService:
         """
         if depth is not None and depth != 1:
             raise ValidationError(f"depth must be 1 (direct children only); got {depth}.")
-        found = self.list_namespaces(p, environment, parent)
+        found = self._listed_namespaces(p, environment, parent)
         if depth == 1:
             wanted = (len(parent.parts) if parent is not None else 0) + 1
-            found = [ns for ns in found if len(ns.parts) == wanted]
+            found = [pair for pair in found if len(pair[0].parts) == wanted]
         return page_in_order(
-            found, kind="namespaces", key_of=lambda ns: ns.parts, limit=limit, cursor=cursor
+            found,
+            kind="namespaces",
+            key_of=lambda pair: pair[0].parts,
+            limit=limit,
+            cursor=cursor,
         )
 
     def drop_namespace(self, p: PrincipalRef, environment: str, path: NamespacePath) -> None:
@@ -5577,7 +5605,7 @@ class CatalogService:
         namespace
             When given, only the tables of this namespace and of the ones beneath it.
         limit
-            The page size, 1 to 200.
+            The page size, 1 to 1,000.
         cursor
             The `next_cursor` of the previous page; send the same sort with every page.
         sort
@@ -12041,7 +12069,7 @@ class CatalogService:
         environment
             Environment name.
         limit
-            The page size, 1 to 200.
+            The page size, 1 to 1,000.
         cursor
             The `next_cursor` of the previous page; send the same sort with every page.
         sort

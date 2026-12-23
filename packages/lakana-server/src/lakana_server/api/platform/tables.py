@@ -1287,6 +1287,7 @@ def list_tables(
     if model_kind is not None:
         require_model_kind(model_kind)
     languages = reader_languages(request, lang, principal, main_language)
+    paging = paging.in_languages(languages)
     ns = NamespacePath.from_parts(path.split("."))
     page = catalog.list_table_page(
         principal, env, ns, model_kind=model_kind, limit=paging.limit, cursor=paging.cursor

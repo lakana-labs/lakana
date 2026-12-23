@@ -528,10 +528,20 @@ it carries more. It never declares its own `limit`. Two ways to cut the page:
 
 What the reader may not see is left out **before** the page is cut: a page is short only when it is
 the last, and a `next_cursor` says that something the reader may see follows. A cursor holds the
-key of the last item shown, never of one left out.
+key of the last item shown, never of one left out, and only what the answer shows: a tie-break by
+an id that the answer withholds goes in as a digest (`ab/read.py`, `_digest_of`). A list that
+filters after reading reads batches of a fixed least size, not of `limit`, and asks the rights of a
+batch at once: else `limit=1` runs a statement for every hidden row.
+
+A list accepts every cursor it issues, whatever a stored name holds: the codec refuses only a lone
+surrogate, which no database stores, and a NUL on Postgres, which stores none either (`stores_nul`).
+A reader that follows cursors goes through `every_page` (SDK) or `api.every` and `pageWalk` (web
+interface), which stop with an error when a cursor comes twice or 100 empty pages follow each
+other.
 
 The cursor is opaque. `Paging` seals the position with a digest of the route and one of the path
-parameters, the filters, the sort and who asks: a cursor of another list, or sent with another
+parameters, the filters, the sort and who asks; a list whose rows or order depend on the reader's
+language adds it with `paging.in_languages(languages)`. A cursor of another list, or sent with another
 question, is 422 with `cursor_mismatch`, and a malformed one 422 with `cursor_invalid`. The seal is
 no signature and grants nothing; every page checks the reader's rights again.
 
