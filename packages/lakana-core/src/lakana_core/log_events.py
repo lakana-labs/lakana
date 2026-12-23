@@ -58,7 +58,7 @@ WHERE: dict[LogEvent, str] = {
     LogEvent.LEASE_LOST: "worker",
     LogEvent.LEASE_RENEWAL_FAILED: "worker",
     LogEvent.STORAGE_UNREACHABLE: "server, worker",
-    LogEvent.STORAGE_REFUSED: "server",
+    LogEvent.STORAGE_REFUSED: "server, worker",
     LogEvent.READINESS_FAILED: "server",
     LogEvent.READINESS_RECOVERED: "server",
     LogEvent.SCHEDULER_ROLE_TAKEN: "worker",

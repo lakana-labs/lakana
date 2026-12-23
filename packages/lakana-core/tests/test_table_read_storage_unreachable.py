@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import errno
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pyarrow as pa
@@ -10,13 +12,19 @@ import pytest
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
+from lakana_core.catalog.metadata import read_metadata
 from lakana_core.catalog.service import CatalogService
 from lakana_core.config import StorageConfig
 from lakana_core.errors import StorageUnavailableError
 from lakana_core.identifiers import TableRef
 from lakana_core.models import WriteMode
+from lakana_core.storage.fsspec_storage import build_file_io
 from lakana_core.storage.resolver import StorageResolver
-from lakana_core.storage.unavailable import TABLE_STORAGE_UNREACHABLE, is_storage_unavailable
+from lakana_core.storage.unavailable import (
+    TABLE_STORAGE_UNREACHABLE,
+    is_storage_unavailable,
+    storage_failure,
+)
 
 ORDERS = TableRef.from_dotted("dev", "bronze.orders")
 
@@ -135,3 +143,53 @@ def test_is_storage_unavailable_tells_an_unreachable_storage_from_a_missing_file
     error: BaseException, unavailable: bool
 ) -> None:
     assert is_storage_unavailable(error) is unavailable
+
+
+class _Status(BaseHTTPRequestHandler):
+    """An S3 endpoint that answers every request with one status."""
+
+    status = 403
+
+    def do_HEAD(self) -> None:
+        """Answer with the status and no body, as S3 does."""
+        self.send_response(self.status)
+        self.end_headers()
+
+    do_GET = do_HEAD
+
+    def log_message(self, format: str, *args: object) -> None:
+        """Keep the test's output quiet.
+
+        Parameters
+        ----------
+        format
+            The message.
+        *args
+            Its values.
+        """
+
+
+@pytest.mark.parametrize(
+    ("status", "failure"), [(403, "refused"), (400, "unreachable"), (404, None)]
+)
+def test_an_s3_answer_is_told_apart_by_what_the_real_client_raises(
+    monkeypatch: pytest.MonkeyPatch, status: int, failure: str | None
+) -> None:
+    """Iceberg metadata on S3 is read by pyarrow, whose refusal is a plain `OSError`."""
+    monkeypatch.setattr(_Status, "status", status)
+    server = HTTPServer(("127.0.0.1", 0), _Status)
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+    options = {
+        "s3.endpoint": f"http://127.0.0.1:{server.server_port}",
+        "s3.access-key-id": "a",
+        "s3.secret-access-key": "b",
+        "s3.region": "us-east-1",
+    }
+    file_io = build_file_io(StorageConfig(scheme="s3", root="s3://lake/dev", options=options))
+    try:
+        with pytest.raises(OSError) as caught:
+            read_metadata(file_io, "s3://lake/dev/x.metadata.json")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert storage_failure(caught.value) == failure

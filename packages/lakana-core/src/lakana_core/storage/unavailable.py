@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 TABLE_STORAGE_UNREACHABLE = (
@@ -11,6 +12,24 @@ TABLE_STORAGE_UNREACHABLE = (
 )
 """What a table read says when the environment's storage did not answer. `{environment}` is the
 name as `lakana_core.identifiers.shown` makes it safe; no path, host or storage text is in it."""
+
+TABLE_STORAGE_REFUSED = (
+    "The storage of environment '{environment}' refused access, so no table was read. Ask the "
+    "operator to check the environment's storage credentials (its storage options, or the secret "
+    "they name), then try again."
+)
+"""What a read of a model's table of params or metrics says when the storage refused the
+environment's credentials. `{environment}` is the shown name; no path, host or storage text is in
+it."""
+
+TABLE_METADATA_UNREADABLE = (
+    "The metadata of table `{table}` in environment '{environment}' is missing or broken, so the "
+    "table could not be read. Ask the operator to check the files of the environment's storage, "
+    "then try again."
+)
+"""What a read of a model's table of params or metrics says when the storage answered and the
+metadata file is not there or is not valid. Both names are the shown ones; no path and none of the
+file's content is in it."""
 
 ORPHANED_STORAGE_REFUSED = (
     "The storage of environment '{environment}' refused access, so no directory was listed or "
@@ -49,7 +68,8 @@ def is_storage_unavailable(exc: BaseException) -> bool:
     The storage clients raise an `OSError` for a refused or broken connection, a timeout, a
     name that does not resolve and an error answer of the storage service. A missing file
     (`FileNotFoundError`), a directory where a file was expected and a refusal of the
-    credentials (`PermissionError`) are not that: the storage answered.
+    credentials (`PermissionError`) are not that: the storage answered. A refusal that pyarrow
+    reports as a plain `OSError` counts as unavailable here; `storage_failure` tells it apart.
 
     Parameters
     ----------
@@ -79,6 +99,15 @@ _CREDENTIAL_ERRORS = frozenset(
 """The botocore errors that say the credentials are missing or unusable, by class name."""
 
 
+_ARROW_S3_REFUSAL = re.compile(
+    r"AWS Error (?:ACCESS_DENIED|INVALID_ACCESS_KEY_ID|INVALID_CLIENT_TOKEN_ID|INVALID_SIGNATURE"
+    r"|SIGNATURE_DOES_NOT_MATCH|INCOMPLETE_SIGNATURE|MISSING_AUTHENTICATION_TOKEN"
+    r"|UNRECOGNIZED_CLIENT|UNKNOWN \(HTTP status 40[13]\))"
+)
+"""How pyarrow's S3 client, which reads Iceberg metadata, words an answer that refuses the
+credentials: a plain `OSError` with the error's name in its text."""
+
+
 def storage_failure(exc: BaseException) -> Literal["refused", "unreachable"] | None:
     """Tell whether a storage call failed because the storage refused or did not answer.
 
@@ -86,7 +115,8 @@ def storage_failure(exc: BaseException) -> Literal["refused", "unreachable"] | N
     `PermissionError`), but re-raises botocore's own errors as they are: an endpoint that does
     not answer is `EndpointConnectionError`, missing keys `NoCredentialsError`, neither an
     `OSError`. They are recognised by their class's module, so core does not import botocore,
-    which only s3fs needs.
+    which only s3fs needs. pyarrow's S3 client raises a plain `OSError` for every error answer, so
+    a refusal is recognised by the error's name in its text (`_ARROW_S3_REFUSAL`).
 
     Parameters
     ----------
@@ -96,12 +126,14 @@ def storage_failure(exc: BaseException) -> Literal["refused", "unreachable"] | N
     Returns
     -------
     str or None
-        ``refused`` for a refusal of the credentials (`PermissionError`, or a botocore
-        credentials error); ``unreachable`` for a storage that did not answer
+        ``refused`` for a refusal of the credentials (`PermissionError`, a botocore credentials
+        error, or pyarrow's text of one); ``unreachable`` for a storage that did not answer
         (`is_storage_unavailable`, or any other botocore error); `None` for anything else, a
         missing file among them.
     """
     if isinstance(exc, PermissionError):
+        return "refused"
+    if type(exc) is OSError and _ARROW_S3_REFUSAL.search(str(exc)):
         return "refused"
     if is_storage_unavailable(exc):
         return "unreachable"

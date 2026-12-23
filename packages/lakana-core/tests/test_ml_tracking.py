@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import hashlib
+import logging
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -12,6 +14,7 @@ from typing import Any
 
 import pyarrow as pa
 import pytest
+from botocore.exceptions import EndpointConnectionError
 from core_test_helpers import (
     _minimal_schema,
     _prepared_catalog,
@@ -46,8 +49,10 @@ from lakana_core.catalog.service import CatalogService
 from lakana_core.catalog.tombstones import drop_row
 from lakana_core.errors import (
     ConflictError,
+    LakanaError,
     NameReservedError,
     PermissionDenied,
+    StorageRefusedError,
     StorageUnavailableError,
     ValidationError,
 )
@@ -56,14 +61,18 @@ from lakana_core.identifiers import NAME_RESERVED, NamespacePath, TableRef
 from lakana_core.ml.record import parse_model_record
 from lakana_core.ml.service import MlModelService
 from lakana_core.ml.tracking import (
+    DROPPED_UNREADABLE,
     METRICS_SCHEMA,
+    NAME_UNCHECKED,
     PARAMS_SCHEMA,
+    STORAGE_SECRET_UNUSABLE,
     TRACKING_EXISTS,
     TRACKING_NOT_GRANTED,
     TRACKING_NOT_OWN,
     TRACKING_OF_PROPERTY,
     TRACKING_REFUSED,
     TRACKING_TAKEN,
+    TRACKING_UNREADABLE,
     tracking_names,
 )
 from lakana_core.models import (
@@ -73,6 +82,7 @@ from lakana_core.models import (
     LineageEdge,
     MlModelVersion,
     Repository,
+    Secret,
     Table,
     TaskToken,
     WriteMode,
@@ -81,6 +91,7 @@ from lakana_core.projects.asset_model import ParsedAsset
 from lakana_core.projects.dag import build_graph
 from lakana_core.projects.definition import defining_ref, deployed_definitions, deployed_tracking
 from lakana_core.projects.deploys import DeployService
+from lakana_core.projects.issues import ProjectIssue
 from lakana_core.projects.manifest import entry_tracking, manifest_tables, manifest_tracking
 from lakana_core.runs.lockdown import (
     OTHER_ASSET_MESSAGE,
@@ -89,7 +100,15 @@ from lakana_core.runs.lockdown import (
     TRACKING_REASON,
     WriteOperation,
 )
+from lakana_core.secrets.keys import EnvKeyProvider
+from lakana_core.secrets.service import SecretService
+from lakana_core.secrets.uses import SecretUse
 from lakana_core.storage.resolver import StorageResolver
+from lakana_core.storage.unavailable import (
+    TABLE_METADATA_UNREADABLE,
+    TABLE_STORAGE_REFUSED,
+    TABLE_STORAGE_UNREACHABLE,
+)
 
 _GOLD = NamespacePath.from_parts(["gold"])
 _MODEL = TableRef("dev", _GOLD, "churn")
@@ -1037,17 +1056,31 @@ def test_a_version_stored_before_the_tables_is_neither_tracked_nor_pending(
     assert models.list_versions(principal, _MODEL).items[0].tracked is None
 
 
-def test_an_unexpected_error_after_the_version_leaves_it_untracked(
+@pytest.mark.parametrize(
+    ("error", "level"),
+    [
+        (RuntimeError("something Lakana does not expect"), logging.ERROR),
+        (StorageUnavailableError("the store is down"), logging.WARNING),
+    ],
+    ids=["unexpected", "expected"],
+)
+def test_a_failed_write_after_the_version_leaves_it_untracked(
     session: Session,
     tmp_path: Path,
     principal: PrincipalRef,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    level: int,
 ) -> None:
-    """Not a 500: the version is stored, answers untracked, and the error is logged in full."""
+    """Not a 500: the version is stored and answers untracked.
+
+    An error Lakana does not expect is an ERROR with its traceback, so an operator's alert sees
+    it; one that another commit may not meet is a WARNING.
+    """
 
     def broken(*args: object, **kwargs: object) -> object:
-        raise RuntimeError("something Lakana does not expect")
+        raise error
 
     artifacts, models = _services(session, tmp_path)
     monkeypatch.setattr(CatalogService, "write_batches", broken)
@@ -1055,7 +1088,8 @@ def test_an_unexpected_error_after_the_version_leaves_it_untracked(
     assert record.params_snapshot_id is None
     assert models.get_version(principal, _MODEL, 1).tracked is False
     (logged,) = [r for r in caplog.records if "could not be written" in r.getMessage()]
-    assert logged.exc_info is not None
+    assert logged.levelno == level
+    assert bool(logged.exc_info) is (level == logging.ERROR)
 
 
 def test_renames_and_commits_cannot_reach_a_tracking_table(
@@ -1233,6 +1267,379 @@ def test_a_marked_table_is_the_models_even_when_no_version_records_it(
     assert _validate(session, principal) == []
     second = _commit(artifacts, models, _trainer(session, principal))
     assert second.params_table_id is not None
+
+
+def test_an_unmarked_table_a_version_records_is_the_models(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record alone makes a table the model's: the next version is appended to it."""
+    import lakana_core.ml.tracking as tracking
+
+    artifacts, models = _services(session, tmp_path)
+    with monkeypatch.context() as unmarked:
+        unmarked.setattr(tracking, "TRACKING_OF_PROPERTY", "note")
+        _commit(artifacts, models, _trainer(session, principal))
+    catalog = _catalog(session)
+    state = catalog._tracking_state(_METRICS)
+    assert state is not None and TRACKING_OF_PROPERTY not in state[1]
+    second = _commit(artifacts, models, _trainer(session, principal))
+    assert second.metrics_snapshot_id
+    versions = {row["version"] for row in _scan(catalog, principal, _METRICS).to_pylist()}
+    assert versions == {1, 2}
+
+
+def _unreadable(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    """Make every read of a table's metadata file fail.
+
+    Parameters
+    ----------
+    monkeypatch
+        Pytest's monkeypatch.
+    error
+        What the read raises.
+    """
+
+    def failing(*args: object) -> None:
+        raise error
+
+    monkeypatch.setattr("lakana_core.catalog.service.read_metadata", failing)
+
+
+def test_a_model_with_a_version_deploys_while_storage_is_down(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record says whose the tables are, so the deploy reads nothing from storage."""
+    _deployed(session, tmp_path, principal)
+    _unreadable(monkeypatch, ConnectionRefusedError("10.0.0.7:8333"))
+    assert _validate(session, principal) == []
+
+
+_S3_DENIED = OSError(
+    "When reading information for key 'dev/managed/x.metadata.json' in bucket 'lake': AWS Error "
+    "ACCESS_DENIED during HeadObject operation: No response body."
+)
+"""What pyarrow's S3 client raises when the storage answers 403."""
+
+_S3_ENDPOINT = EndpointConnectionError(endpoint_url="http://10.0.0.7:8333")
+
+
+def _unrecorded(session: Session, tmp_path: Path, principal: PrincipalRef) -> list[Path]:
+    """Deploy the model with a version that records neither of its tables.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    tmp_path
+        Storage directory.
+    principal
+        The run principal.
+
+    Returns
+    -------
+    list of Path
+        The metadata files of the tables of params and metrics.
+    """
+    _deployed(session, tmp_path, principal)
+    stored = session.scalars(select(MlModelVersion)).one()
+    stored.params_table_id = stored.metrics_table_id = None
+    session.commit()
+    return [_metadata_file(session, name) for name in ("churn__params", "churn__metrics")]
+
+
+def _metadata_file(session: Session, name: str) -> Path:
+    """Find the current metadata file of a table.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    name
+        The table's name.
+
+    Returns
+    -------
+    Path
+        The file.
+    """
+    row = session.scalars(select(Table).where(Table.name == name)).one()
+    assert row.metadata_location is not None
+    return Path(row.metadata_location.removeprefix("file://"))
+
+
+def _issues(
+    session: Session,
+    principal: PrincipalRef,
+    asset: ParsedAsset,
+    unreadable: str | None = None,
+    key_provider: EnvKeyProvider | None = None,
+) -> list[ProjectIssue]:
+    """Validate a project of one asset against `dev`.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The deployer.
+    asset
+        The asset.
+    unreadable
+        The table the deployer may not read, if any.
+    key_provider
+        The secrets master key, if any.
+
+    Returns
+    -------
+    list of ProjectIssue
+        The issues.
+    """
+    authz = AllowAllAuthorization() if unreadable is None else _NoReadOf(unreadable)
+    repo = session.scalars(select(Repository).where(Repository.name == _REPO)).one()
+    return DeployService(session, authz, key_provider=key_provider).validate_against_environment(
+        principal, "dev", repo.id, [asset], build_graph([asset])
+    )
+
+
+_CHURN = dataclasses.replace(
+    make_asset("gold.churn", (), columns=None),
+    path="assets/gold/churn.py",
+    sql="",
+    kind="python",
+    output="model",
+)
+_TAKEN = TRACKING_TAKEN.format(
+    name="gold.churn__params", environment="dev", what="params", model="gold.churn"
+)
+_UNCHECKED = NAME_UNCHECKED.format(name="gold.churn__params", environment="dev")
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (ConnectionRefusedError("10.0.0.7:8333"), TABLE_STORAGE_UNREACHABLE),
+        (_S3_ENDPOINT, TABLE_STORAGE_UNREACHABLE),
+        (PermissionError("s3://lake/dev"), TABLE_STORAGE_REFUSED),
+        (_S3_DENIED, TABLE_STORAGE_REFUSED),
+    ],
+    ids=["down", "s3-down", "refused", "s3-refused"],
+)
+def test_a_deploy_that_cannot_read_the_storage_says_why_to_those_who_may_read_the_table(
+    session: Session,
+    tmp_path: Path,
+    principal: PrincipalRef,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    message: str,
+) -> None:
+    """Anyone else learns neither the reason nor what holds the name; the storage is asked once."""
+    _unrecorded(session, tmp_path, principal)
+    reads: list[object] = []
+
+    def failing(*args: object) -> None:
+        reads.append(args)
+        raise error
+
+    monkeypatch.setattr("lakana_core.catalog.service.read_metadata", failing)
+    told = _issues(session, principal, _CHURN)
+    assert [i.message for i in told] == [message.format(environment="dev")] * 2
+    assert len(reads) == 1
+    assert (told[0].targets, told[0].withheld) == (("gold.churn__params",), _UNCHECKED)
+    hidden = _issues(session, principal, _CHURN, "churn__params")[0]
+    assert (hidden.message, hidden.targets) == (_UNCHECKED, ())
+
+
+_BROKEN = pytest.mark.parametrize(
+    "content", [b"{}", b"not json", b"", None], ids=["no-fields", "not-json", "empty", "missing"]
+)
+
+
+def _break(file: Path, content: bytes | None) -> None:
+    """Overwrite or remove a metadata file.
+
+    Parameters
+    ----------
+    file
+        The file.
+    content
+        Its new content; `None` removes it.
+    """
+    if content is None:
+        file.unlink()
+    else:
+        file.write_bytes(content)
+
+
+@_BROKEN
+def test_a_deploy_over_broken_metadata_names_no_path_and_tells_only_readers(
+    session: Session,
+    tmp_path: Path,
+    principal: PrincipalRef,
+    caplog: pytest.LogCaptureFixture,
+    content: bytes | None,
+) -> None:
+    """The table's reader is told that its files are broken; anyone else, that it is taken."""
+    params, _ = _unrecorded(session, tmp_path, principal)
+    _break(params, content)
+    (told,) = _issues(session, principal, _CHURN)
+    assert told.message == TRACKING_UNREADABLE.format(
+        name="gold.churn__params", environment="dev", model="gold.churn"
+    )
+    assert (told.targets, told.withheld) == (("gold.churn__params",), _TAKEN)
+    (hidden,) = _issues(session, principal, _CHURN, "churn__params")
+    assert (hidden.message, hidden.targets) == (_TAKEN, ())
+    assert str(tmp_path) not in caplog.text
+    assert params.name not in caplog.text
+
+
+@_BROKEN
+def test_a_dropped_tracking_table_with_broken_metadata_keeps_its_name(
+    session: Session,
+    tmp_path: Path,
+    principal: PrincipalRef,
+    caplog: pytest.LogCaptureFixture,
+    content: bytes | None,
+) -> None:
+    """Nobody can tell that the name was not a model's, so neither a deploy nor a person has it."""
+    catalog = _deployed(session, tmp_path, principal)
+    file = _metadata_file(session, "churn__params")
+    deploy_assets(session, "dev", _REPO, {})
+    catalog.drop_table(principal, _PARAMS)
+    session.commit()
+    _break(file, content)
+    asset = make_asset("gold.churn__params", ("gold.churn__metrics",))
+    reserved = NAME_RESERVED.format(
+        what="Table name", name="churn__params", suggestion="churn_params"
+    )
+    (told,) = _issues(session, principal, asset)
+    assert told.message == DROPPED_UNREADABLE.format(name="gold.churn__params", environment="dev")
+    assert (told.targets, told.withheld) == (("gold.churn__params",), reserved)
+    assert reserved in [i.message for i in _issues(session, principal, asset, "churn__params")]
+    with pytest.raises(LakanaError) as caught:
+        catalog.create_table(principal, _PARAMS, schema=_minimal_schema())
+    assert str(caught.value) == TABLE_METADATA_UNREADABLE.format(
+        table="gold.churn__params", environment="dev"
+    )
+    assert str(tmp_path) not in caplog.text
+    assert file.name not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [(_S3_ENDPOINT, TABLE_STORAGE_UNREACHABLE), (_S3_DENIED, TABLE_STORAGE_REFUSED)],
+    ids=["down", "refused"],
+)
+def test_a_dropped_tracking_table_on_an_unreadable_storage_is_not_judged(
+    session: Session,
+    tmp_path: Path,
+    principal: PrincipalRef,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    message: str,
+) -> None:
+    """The deploy fails for now, and does not advise a deployer to rename the asset."""
+    catalog = _deployed(session, tmp_path, principal)
+    deploy_assets(session, "dev", _REPO, {})
+    catalog.drop_table(principal, _PARAMS)
+    session.commit()
+    _unreadable(monkeypatch, error)
+    asset = make_asset("gold.churn__params", ("gold.churn__metrics",))
+    (told,) = _issues(session, principal, asset)
+    assert (told.message, told.withheld) == (message.format(environment="dev"), _UNCHECKED)
+    assert _UNCHECKED in [i.message for i in _issues(session, principal, asset, "churn__params")]
+
+
+@pytest.mark.parametrize("revoked", [True, False], ids=["revoked", "missing"])
+@pytest.mark.parametrize("dropped", [True, False], ids=["dropped", "live"])
+def test_a_deploy_without_the_storage_secret_never_advises_to_drop_the_table(
+    session: Session, tmp_path: Path, principal: PrincipalRef, revoked: bool, dropped: bool
+) -> None:
+    """The table may be the model's own, so the deploy names the secret as what is wrong."""
+    asset = _CHURN
+    if dropped:
+        catalog = _deployed(session, tmp_path, principal)
+        deploy_assets(session, "dev", _REPO, {})
+        catalog.drop_table(principal, _PARAMS)
+        asset = make_asset("gold.churn__params", ("gold.churn__metrics",))
+    else:
+        _unrecorded(session, tmp_path, principal)
+    key = EnvKeyProvider(base64.b64encode(secrets.token_bytes(32)).decode())
+    if revoked:
+        service = SecretService(session, AllowAllAuthorization(), key)
+        service.create(
+            principal,
+            environment="dev",
+            name="lake-keys",
+            values={"s3.secret-access-key": "hunter2"},
+            use=SecretUse.environment(),
+        )
+        session.scalars(select(Secret)).one().revoked_at = datetime.now(UTC)
+    session.scalars(select(Environment)).one().storage_secret_ref = "lake-keys"
+    session.commit()
+    told = _issues(session, principal, asset, key_provider=key)[0]
+    assert told.message == STORAGE_SECRET_UNUSABLE.format(environment="dev")
+    assert told.withheld == _UNCHECKED
+    hidden = _issues(session, principal, asset, "churn__params", key)
+    assert _UNCHECKED in [i.message for i in hidden]
+    for issue in [told, *hidden]:
+        assert not {"drop", "hunter2", "lake-keys"} & set(issue.message.replace(";", " ").split())
+
+
+@pytest.mark.parametrize(
+    ("error", "refusal", "message"),
+    [
+        (_S3_ENDPOINT, StorageUnavailableError, TABLE_STORAGE_UNREACHABLE),
+        (_S3_DENIED, StorageRefusedError, TABLE_STORAGE_REFUSED),
+    ],
+    ids=["down", "refused"],
+)
+def test_a_model_commit_that_cannot_read_its_tables_stores_nothing_and_says_why(
+    session: Session,
+    tmp_path: Path,
+    principal: PrincipalRef,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    refusal: type[Exception],
+    message: str,
+) -> None:
+    artifacts, models = _services(session, tmp_path)
+    deploy_assets(session, "dev", _REPO, {"gold.churn": _model_entry()})
+    _commit(artifacts, models, _trainer(session, principal))
+    trainer = _trainer(session, principal)
+    _unreadable(monkeypatch, error)
+    with pytest.raises(refusal) as caught:
+        _commit(artifacts, models, trainer)
+    assert str(caught.value) == message.format(environment="dev")
+    assert len(_versions(session)) == 1
+
+
+def test_a_table_created_again_between_two_lookups_gets_the_rows(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The write goes by one table: never by the edge of a dropped one and the pin of the next."""
+    import lakana_core.ml.tracking as tracking
+
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal)
+    first = _commit(artifacts, models, trainer, metrics={"auc": 0.5})
+    old, artifact_id = first.metrics_table_id, first.artifact_id
+    catalog = _catalog(session)
+    catalog.drop_table(principal, _METRICS)
+    new = _commit(artifacts, models, trainer, metrics={"auc": 0.6}).metrics_table_id
+    assert new != old
+    real, stale = tracking.resolve_table_id, [old]
+
+    def looked_up_before_the_drop(*args: Any) -> uuid.UUID | None:  # ruff: ignore[any-type]
+        return stale.pop() if stale else real(*args)
+
+    monkeypatch.setattr(tracking, "resolve_table_id", looked_up_before_the_drop)
+    version = tracking._Version("gold.churn", artifact_id, 1, None, None, datetime.now(UTC))
+    _, written = tracking._write_table(
+        session, catalog, trainer.actor, _METRICS, METRICS_SCHEMA, version, [("auc", 0.5, None)]
+    )
+    assert written == new
+    versions = {row["version"] for row in _scan(catalog, principal, _METRICS).to_pylist()}
+    assert versions == {1, 2}
 
 
 def test_no_route_creates_a_table_with_the_models_mark(

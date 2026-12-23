@@ -128,7 +128,7 @@ jobs:
       - name: Take the runner image from its Dockerfile
         id: runner
         run: |
-          image=$(sed -n 's/^FROM \(gcr\.io\/oss-fuzz-base\/base-runner:[^ ]*@sha256:[0-9a-f]\{64\}\)$/\1/p' \
+          image=$(sed -n 's/^FROM \(gcr\.io\/oss-fuzz-base\/base-runner:[A-Za-z0-9._-]\{1,\}@sha256:[0-9a-f]\{64\}\)$/\1/p' \
             .clusterfuzzlite/Dockerfile.runner)
           if [ -z "$image" ] || [ "$(printf '%s\n' "$image" | wc -l)" != 1 ]; then
             echo "::error::.clusterfuzzlite/Dockerfile.runner needs exactly one base-runner FROM line pinned by digest"

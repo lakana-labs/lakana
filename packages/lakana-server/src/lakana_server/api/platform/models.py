@@ -339,7 +339,7 @@ def pointer_move_out(move: PointerHistoryEntry, *, withhold: bool) -> ModelPoint
     "/{name}/uploads/{upload_id}/commit",
     response_model=ModelVersionOut,
     status_code=201,
-    responses=errors(403, 404, 409),
+    responses=errors(403, 404, 409, 502, 503),
 )
 def commit_model(
     env: str,
@@ -359,6 +359,15 @@ def commit_model(
     does not exist or files of it are not stored yet; 422 when the record is malformed or over
     a limit, names a query run that is not a read of this attempt, or a training set that is
     not the deployed one. A repeated commit of the same upload returns the stored version.
+
+    The columns the record names for a feature table are compared with those the task's read
+    took. A difference answers 422 ``model_feature_columns``. When a feature table taken whole
+    only got new columns after the task started, the answer is 409
+    ``model_feature_columns_added``; when the columns at the read cannot be found, 409
+    ``model_feature_columns_unknown``. A storage that does not answer while a table's columns
+    or owner are read answers 503 ``storage_unavailable``; one that refuses the environment's
+    credentials 502 ``storage_refused``. After each of these no version is stored; another run
+    of the asset may succeed after a 409 or a 503.
 
     After the version is stored, its params and metrics are appended to the model's tables
     ``<model>__params`` and ``<model>__metrics``. A task that may not create or write them, or a
@@ -400,7 +409,12 @@ def commit_model(
     lakana_core.errors.NotFoundError
         Mapped to 404, if the model or a source does not exist.
     lakana_core.errors.ConflictError
-        Mapped to 409, if the upload cannot be committed.
+        Mapped to 409, if the upload cannot be committed, or a feature table's columns at the
+        read are not known or grew after the task started.
+    lakana_core.errors.StorageUnavailableError
+        Mapped to 503, if the storage did not answer.
+    lakana_core.errors.StorageRefusedError
+        Mapped to 502, if the storage refused the environment's credentials.
     """
     ref = artifact_ref(env, path, name)
     result = service.commit_model(

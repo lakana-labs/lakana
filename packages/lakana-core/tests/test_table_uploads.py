@@ -11,6 +11,7 @@ import pyarrow as pa
 import pytest
 from core_test_helpers import ActionAllowList, python_task_run
 from sqlalchemy import delete, select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import (
@@ -1090,6 +1091,43 @@ def test_a_commit_whose_outcome_is_unknown_is_never_sent_again(
         service.commit(principal, "dev", "gold.t", upload.id, now=NOW)
     assert isinstance(caught.value, UploadOutcomeUnknown)
     assert str(caught.value) == UPLOAD_OUTCOME_UNKNOWN.format(upload_id=upload.id, table="gold.t")
+    assert _rows(catalog, principal, "gold.t") == [0]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [WriteOutcomeUnknownError("the database did not answer"), KeyboardInterrupt()],
+    ids=["outcome-unknown", "interrupted"],
+)
+def test_an_unknown_outcome_is_answered_even_when_it_cannot_be_recorded(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    service: TableUploadService,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: BaseException,
+) -> None:
+    """The database that left the outcome unknown is still down: its own error stays hidden.
+
+    The mark stays too, so a repeat, once the database is back, never writes the rows again.
+    """
+    upload = _begin(service, principal, write="append")
+    service.add_part(principal, "dev", "gold.t", upload.id, 0, _ids(5, 1), now=NOW)
+
+    def down(*args: object, **kwargs: object) -> None:
+        raise OperationalError("UPDATE table_uploads", {}, Exception("connection refused"))
+
+    def unknown(*args: object, **kwargs: object) -> None:
+        monkeypatch.setattr(session, "execute", down)
+        raise failure
+
+    monkeypatch.setattr(catalog, "write_or_create", unknown)
+    with pytest.raises(type(failure)) as caught:
+        service.commit(principal, "dev", "gold.t", upload.id, now=NOW)
+    assert caught.value is failure
+    monkeypatch.undo()
+    with pytest.raises(UploadCommitRunning, match=r"look at gold\.t's latest snapshot"):
+        service.commit(principal, "dev", "gold.t", upload.id, now=NOW)
     assert _rows(catalog, principal, "gold.t") == [0]
 
 

@@ -248,7 +248,8 @@ def read_metadata(file_io: FileIO, location: str) -> TableMetadata:
     ------
     LakanaError
         If the document at `location` cannot be parsed as valid Iceberg
-        table metadata (malformed JSON, or a structurally invalid document).
+        table metadata (malformed JSON, or a structurally invalid document). The message leaves
+        the location out: a task's error, which those who may see its run read, can hold it.
         pyiceberg wraps pydantic's own validation failure in its own
         `ValidationError`; this is translated to `LakanaError` rather than
         `lakana_core.errors.ValidationError` because unreadable stored state is
@@ -258,7 +259,7 @@ def read_metadata(file_io: FileIO, location: str) -> TableMetadata:
     try:
         return FromInputFile.table_metadata(file_io.new_input(location))
     except IcebergValidationError as exc:
-        raise LakanaError(f"Metadata at {location!r} could not be parsed") from exc
+        raise LakanaError("The table's metadata file could not be parsed.") from exc
 
 
 def apply_updates(base: TableMetadata, updates: Sequence[TableUpdate]) -> TableMetadata:

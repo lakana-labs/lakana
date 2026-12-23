@@ -154,6 +154,9 @@ def test_read_metadata_raises_lakana_error_on_corrupt_document(tmp_path: Path) -
     assert type(exc_info.value) is LakanaError
     assert not isinstance(exc_info.value, IcebergValidationError)
     assert not isinstance(exc_info.value, PydanticValidationError)
+    # The message can reach a task's stored error, so it names no storage path.
+    assert str(tmp_path) not in str(exc_info.value)
+    assert "metadata.json" not in str(exc_info.value)
 
 
 def test_apply_updates_returns_a_new_metadata(tmp_path: Path) -> None:

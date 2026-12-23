@@ -40,8 +40,9 @@ import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from lakana_core.ab import read as ab_read
@@ -85,6 +86,7 @@ from lakana_core.errors import (
     LakanaError,
     NotFoundError,
     PermissionDenied,
+    StorageRefusedError,
     StorageUnavailableError,
     ValidationError,
 )
@@ -144,6 +146,7 @@ from lakana_core.projects.manifest import (
 )
 from lakana_core.projects.point_in_time import FeatureJoin, whole_table_columns
 from lakana_core.projects.training_sets import ResolvedTrainingSet
+from lakana_core.storage.unavailable import TABLE_STORAGE_REFUSED, storage_failure
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +173,10 @@ MODEL_TRAINING_SET_CHANGED = (
 MODEL_FEATURE_COLUMNS = (
     "Training set `{parameter}`: feature table `{table}` gave its read other columns than the "
     "record names for it; a model records the columns its training read took."
+)
+MODEL_FEATURE_COLUMNS_ADDED = (
+    "Training set `{parameter}`: feature table `{table}` got new columns after this task started, "
+    "and the record does not name them; run the asset again."
 )
 MODEL_FEATURE_COLUMNS_UNKNOWN = (
     "Training set `{parameter}`: the columns feature table `{table}` had when this task read it "
@@ -738,6 +745,8 @@ class MlModelService:
             may no longer describe it. Another attempt reads again.
         StorageUnavailableError
             When the table's metadata cannot be read from storage; another attempt may succeed.
+        StorageRefusedError
+            When the storage refused the environment's credentials (`TABLE_STORAGE_REFUSED`).
         """
         if join.columns is not None:
             return join.columns
@@ -758,7 +767,17 @@ class MlModelService:
                 columns = [column.name for column in described.columns] if read else None
         except (NotFoundError, PermissionDenied, ValidationError):
             raise unknown from None
-        except OSError as exc:
+        except Exception as exc:
+            # The catalog words a storage that did not answer; the error it met says whether
+            # that was a refusal of the credentials.
+            worded = isinstance(exc, StorageUnavailableError)
+            failure = storage_failure((exc.__context__ or exc) if worded else exc)
+            if failure == "refused":
+                raise StorageRefusedError(
+                    TABLE_STORAGE_REFUSED.format(environment=shown(environment))
+                ) from exc
+            if worded or (failure is None and not isinstance(exc, OSError)):
+                raise
             raise StorageUnavailableError(
                 MODEL_COLUMNS_STORAGE.format(table=shown(join.table))
             ) from exc
@@ -797,20 +816,35 @@ class MlModelService:
         ValidationError
             `MODEL_FEATURE_COLUMNS` when a feature table's `columns` differ, in names or order,
             from the columns the read took (`_read_columns`).
+        ConflictError
+            `MODEL_FEATURE_COLUMNS_ADDED` when the only difference is that a table taken whole
+            has columns the record does not name: the worker names the columns when it prepares
+            the task, minutes before the read when an environment is built first, and a column
+            may be added in between. For a view, or a read without a snapshot, the columns are
+            those of now, so one added after the read counts too. Another attempt names them
+            anew.
         """
         for training in record.training_sets:
             joins = {join.table: join for join in deployed[training.parameter].features}
             for table in training.tables:
-                taken = self._read_columns(
-                    p, environment, training.parameter, joins[table.table], snapshots
-                )
-                if taken != table.columns:
-                    raise ValidationError(
-                        MODEL_FEATURE_COLUMNS.format(
+                join = joins[table.table]
+                taken = self._read_columns(p, environment, training.parameter, join, snapshots)
+                if taken == table.columns:
+                    continue
+                named = set(table.columns)
+                if join.columns is None and table.columns == tuple(c for c in taken if c in named):
+                    raise ConflictError(
+                        MODEL_FEATURE_COLUMNS_ADDED.format(
                             parameter=shown(training.parameter), table=shown(table.table)
                         ),
-                        code="model_feature_columns",
+                        code="model_feature_columns_added",
                     )
+                raise ValidationError(
+                    MODEL_FEATURE_COLUMNS.format(
+                        parameter=shown(training.parameter), table=shown(table.table)
+                    ),
+                    code="model_feature_columns",
+                )
 
     @staticmethod
     def _inputs(
@@ -863,6 +897,9 @@ class MlModelService:
         every: dict[str, int | None] = {}
         for run in attempt:
             for table, snapshot in (run.read_snapshots or {}).items():
+                # The first read stands for every read of a table, also in `_read_columns`. That
+                # holds because every read of an attempt comes after the worker named the
+                # columns (`_prepare`), so the first is the one closest to what the record names.
                 every.setdefault(table, snapshot)
             restricted.update(run.restricted_tables or ())
         for parameter, (name, kind) in sorted(named.items()):
@@ -940,10 +977,15 @@ class MlModelService:
             (`MODEL_TRAINING_SET_CHANGED`), or a feature table's columns differ from those its
             read took (`MODEL_FEATURE_COLUMNS`).
         ConflictError
-            As `ArtifactService.commit_upload`, and with `MODEL_FEATURE_COLUMNS_UNKNOWN` when the
-            columns a feature table had at its read cannot be found.
+            As `ArtifactService.commit_upload`, with `MODEL_FEATURE_COLUMNS_UNKNOWN` when the
+            columns a feature table had at its read cannot be found, and with
+            `MODEL_FEATURE_COLUMNS_ADDED` when a feature table taken whole got columns after
+            the task's start (`_check_training_columns`).
         StorageUnavailableError
-            When a feature table's metadata cannot be read from storage.
+            When a feature table's metadata, or that of a table of the model's params or
+            metrics, cannot be read from storage.
+        StorageRefusedError
+            When the storage refused the environment's credentials for either.
         """
         artifact = self._artifacts.authorize_commit(p, ref, sources)
         bound = model_task(p, ref)
@@ -1280,72 +1322,78 @@ class MlModelService:
             raise NotFoundError(NOT_A_MODEL.format(name=ref.dotted()), code="not_a_model")
         return row
 
-    def _info(
+    def _infos(
         self,
-        ref: TableRef,
-        row: Table,
+        items: Sequence[tuple[TableRef, Table]],
         entries: Mapping[str, tuple[DefiningFile, Mapping[str, object]]],
-        pointers: Mapping[str, int],
-    ) -> ModelInfo:
-        """Present a model.
+    ) -> list[ModelInfo]:
+        """Present some models, in a fixed number of statements however many there are.
 
         Parameters
         ----------
-        ref
-            Its name.
-        row
-            Its artifact's row.
+        items
+            Each model's name and its artifact's row.
         entries
             `deployed_entries` of the environment.
-        pointers
-            Its pointers that stand, by name.
 
         Returns
         -------
-        ModelInfo
-            The model.
+        list of ModelInfo
+            The models in the same order, each with its pointers and its drift summary.
         """
+        ids = [row.id for _, row in items]
         live = ArtifactVersion.deleted_at.is_(None)
-        mine = MlModelVersion.artifact_id == row.id
-        joined = select(MlModelVersion).join(
-            ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id
-        )
-        current = self._session.execute(
-            select(MlModelVersion.version, ArtifactVersion.created_at)
-            .join(ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id)
-            .where(mine, live)
-            .order_by(MlModelVersion.version.desc())
-            .limit(1)
-        ).first()
-        count = self._session.scalar(select(func.count(MlModelVersion.id)).where(mine)) or 0
-        latest = self._session.scalars(
-            joined.where(mine).order_by(MlModelVersion.version.desc()).limit(1)
-        ).first()
-        runs_code = (
-            self._session.scalar(
-                select(func.count(MlModelVersion.id))
-                .join(ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id)
-                .where(mine, live, MlModelVersion.runs_code.is_(True))
+        counted = (
+            select(
+                MlModelVersion.artifact_id.label("artifact_id"),
+                func.count(MlModelVersion.id).label("versions"),
+                func.max(MlModelVersion.version).label("latest"),
+                func.max(case((live, MlModelVersion.version))).label("current"),
+                func.count(case((live & MlModelVersion.runs_code.is_(True), 1))).label("runs_code"),
             )
-            or 0
+            .join(ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id)
+            .where(MlModelVersion.artifact_id.in_(ids))
+            .group_by(MlModelVersion.artifact_id)
+            .subquery()
         )
-        declared = entries.get(ref.dotted())
-        found = (
-            declared[0]
-            if declared and TableRef.from_dotted(ref.environment, ref.dotted()) == ref
-            else None
-        )
-        return ModelInfo(
-            ref=ref,
-            id=row.id,
-            current_version=None if current is None else current[0],
-            versions=int(count),
-            latest_format=None if latest is None else latest.format,
-            runs_code_versions=int(runs_code),
-            defined_by=found if owned_by_git(found, "ARTIFACT") else None,
-            pointers=dict(pointers),
-            trained_at=None if current is None else current[1],
-        )
+        # One statement for the counts and the versions they name, so a version stored or deleted
+        # meanwhile cannot make the two disagree.
+        stored: dict[uuid.UUID, dict[int, Any]] = {}
+        for found_version in self._session.execute(
+            select(
+                counted, MlModelVersion.version, MlModelVersion.format, ArtifactVersion.created_at
+            )
+            .join(MlModelVersion, MlModelVersion.artifact_id == counted.c.artifact_id)
+            .join(ArtifactVersion, ArtifactVersion.id == MlModelVersion.artifact_version_id)
+            .where(MlModelVersion.version.in_([counted.c.latest, counted.c.current]))
+        ):
+            stored.setdefault(found_version.artifact_id, {})[found_version.version] = found_version
+        standing = standing_by_artifact(self._session, ids)
+        infos = []
+        for ref, row in items:
+            versions = stored.get(row.id, {})
+            latest = versions[max(versions)] if versions else None
+            current = versions.get(latest.current) if latest is not None else None
+            declared = entries.get(ref.dotted())
+            found = (
+                declared[0]
+                if declared and TableRef.from_dotted(ref.environment, ref.dotted()) == ref
+                else None
+            )
+            infos.append(
+                ModelInfo(
+                    ref=ref,
+                    id=row.id,
+                    current_version=None if current is None else current.version,
+                    versions=0 if latest is None else latest.versions,
+                    latest_format=None if latest is None else latest.format,
+                    runs_code_versions=0 if latest is None else latest.runs_code,
+                    defined_by=found if owned_by_git(found, "ARTIFACT") else None,
+                    pointers=standing.get(row.id, {}),
+                    trained_at=None if current is None else current.created_at,
+                )
+            )
+        return self._with_drift(infos)
 
     def _with_drift(self, infos: Sequence[ModelInfo]) -> list[ModelInfo]:
         """Add each model's drift summary, in one batch for all of them.
@@ -1457,9 +1505,7 @@ class MlModelService:
             cursor=cursor,
             limit_max=PAGE_LIMIT_MAX,
         )
-        standing = standing_by_artifact(self._session, [row.id for _, row in page.items])
-        infos = [self._info(ref, row, entries, standing.get(row.id, {})) for ref, row in page.items]
-        return Page(self._with_drift(infos), page.next_cursor)
+        return Page(self._infos(page.items, entries), page.next_cursor)
 
     def get_model(self, p: PrincipalRef, ref: TableRef) -> ModelInfo:
         """Show one model.
@@ -1488,8 +1534,7 @@ class MlModelService:
         row = self._model_row(p, ref)
         environment_id = resolve_environment_id(self._session, ref.environment)
         entries = deployed_entries(self._session, environment_id) if environment_id else {}
-        standing = standing_by_artifact(self._session, [row.id])
-        (info,) = self._with_drift([self._info(ref, row, entries, standing.get(row.id, {}))])
+        (info,) = self._infos([(ref, row)], entries)
         return info
 
     @staticmethod

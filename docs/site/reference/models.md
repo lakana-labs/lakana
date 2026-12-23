@@ -1329,6 +1329,7 @@ The refusals:
 | ``Query run <id> read <table>, which input `<parameter>` does not read; record each read under the input it read.`` | A read is recorded under an input whose tables it did not read. |
 | ``Training set `<parameter>` names other tables than the deployed project version records for it; deploy again and rerun.`` | The spine, the time column, the feature tables, or a feature table's key or time column differ from the deployed ones. |
 | ``Training set `<parameter>`: feature table `<table>` gave its read other columns than the record names for it; a model records the columns its training read took.`` | A feature table's columns differ, in names or order, from those the training set names, or for a table taken whole from those it had at the read's snapshot. |
+| ``Training set `<parameter>`: feature table `<table>` got new columns after this task started, and the record does not name them; run the asset again.`` | 409. The only difference is that a table taken whole has columns the record does not name: the columns are named when the task is prepared, before its Python environment is built and the other inputs are read. The harness retries the task, which names them anew. |
 | ``Training set `<parameter>`: the columns feature table `<table>` had when this task read it cannot be found (its snapshot is gone, or no read of this task saw it); run the asset again.`` | 409. The snapshot the read saw has been expired since, no read of the run saw the table, or the run may no longer read it. The harness retries the task. |
 | ``The columns of feature table `<table>` could not be read (storage error); run the asset again.`` | 503. The table's metadata could not be read; the harness retries the task. |
 | ``Task '<asset>' trains a model and stores its versions with their training record; this task's lakana package is older than the server. Lock the project with the lakana of the server's release and deploy again.`` | A model task used the plain artifact commit. |
@@ -1343,7 +1344,7 @@ The refusals:
 Each refusal carries a stable `code` in the error body beside the message
 ([Error codes](#error-codes)): `model_read_not_yours`, `model_read_not_an_input`,
 `model_read_outside_input`, `model_training_set_changed`, `model_feature_columns`,
-`model_feature_columns_unknown`, `model_needs_record`, and `model_record_invalid` for every
+`model_feature_columns_added`, `model_feature_columns_unknown`, `model_needs_record`, and `model_record_invalid` for every
 refusal of the record's own fields (format, class, names, counts, values). The column-read
 failure is `storage_unavailable`.
 
@@ -1373,8 +1374,26 @@ repository's asset, or an existing table, view or artifact with either name is r
 or ``` `gold.churn_model__params` already exists in dev as a view, and Lakana writes the params of the model `gold.churn_model` there; drop it first, or rename the model.```).
 A table that this model's own tracking write created (it carries the model's mark, which no
 client can set) or wrote to (a version records it) is its own and deploys again; any other table
-under either name is refused, also one the deployer may not read (then the deploy says only that
-the name is taken), and a tracking write never records or appends to one. Two commits of one version that write at the same time append its rows once. When
+under either name is refused, and a tracking write never records or appends to one. To a deployer
+who may not read that object the deploy says only
+``` `gold.churn_model__params` is taken in dev, and Lakana writes the params of the model `gold.churn_model` there; rename the model, or ask whoever may read `gold.churn_model__params` to drop it.```
+Once a version of the model has written the tables, a deploy tells from the database that they are the
+model's, so it passes while storage is down. Before that it reads the table's files, and fails when
+it cannot. Whoever may read the table is told why:
+
+- `The storage of environment 'dev' could not be reached, so no table was read.` Deploy again in a
+  moment.
+- `The storage of environment 'dev' refused access, so no table was read.` The operator checks the
+  storage credentials.
+- `The storage credentials of environment 'dev' could not be loaded, ...` The secret they come from
+  is missing or revoked; the operator sets it again.
+- ``` `gold.churn_model__params` exists in dev, but its metadata cannot be read, ...``` The table's
+  files are missing or broken; the operator checks them.
+
+Anyone else is told that the name is taken, as above, or, when the storage could not be read at all,
+``` `gold.churn_model__params` could not be checked, because the storage of dev could not be read. Deploy again in a moment; if it keeps failing, tell the operator.```
+
+Two commits of one version that write at the same time append its rows once. When
 the model leaves the
 project, the two tables are [orphans](cli/commands.md#lakana-orphans) like any table git no longer
 builds.
@@ -1489,6 +1508,7 @@ json` error shows it too, and the SDK's exceptions have it as `code`. The model'
 | `no_model_version_yet` | 404 | `current` of a model that has no version yet. |
 | `model_version_without_record` | 404 | A version stored before the artifact became a model. |
 | `model_read_not_yours`, `model_read_not_an_input`, `model_read_outside_input`, `model_training_set_changed`, `model_feature_columns`, `model_record_invalid` | 422 | The record is refused ([Who may store a version](#who-may-store-a-version)). |
+| `model_feature_columns_added` | 409 | A feature table taken whole got columns between the start of the task and its read; another attempt names them. |
 | `model_feature_columns_unknown` | 409 | The columns a feature table had at the read cannot be found. |
 | `model_version_pointed` | 409 | A version deleted by hand is the one a [pointer](#pointers) names. |
 | `model_pointer_not_found` | 404 | A [pointer](#pointers) read by name does not stand in the environment, or (for its history) never stood there. |

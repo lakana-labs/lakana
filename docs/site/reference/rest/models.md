@@ -13,6 +13,8 @@ Commit a model upload with its training record
 
 Turns an upload begun with the artifact routes into the model's next version, with its training record, in one transaction. Only the bound task token of a running attempt of the asset that trains the model (`@asset(output="model")`) may call it; anyone else is refused with 403 after the artifact's own write authorization. Answers 409 when the upload expired, does not exist or files of it are not stored yet; 422 when the record is malformed or over a limit, names a query run that is not a read of this attempt, or a training set that is not the deployed one. A repeated commit of the same upload returns the stored version.
 
+The columns the record names for a feature table are compared with those the task's read took. A difference answers 422 ``model_feature_columns``. When a feature table taken whole only got new columns after the task started, the answer is 409 ``model_feature_columns_added``; when the columns at the read cannot be found, 409 ``model_feature_columns_unknown``. A storage that does not answer while a table's columns or owner are read answers 503 ``storage_unavailable``; one that refuses the environment's credentials 502 ``storage_refused``. After each of these no version is stored; another run of the asset may succeed after a 409 or a 503.
+
 After the version is stored, its params and metrics are appended to the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``. A task that may not create or write them, or a table under either name the model did not create, is refused before a version is stored (403 ``model_tracking_not_granted``, or 422 ``model_tracking_not_own``). A write refused after the version is stored answers 403 ``model_tracking_refused``, the version stored. When the write fails for another reason, the version is stored all the same and answers ``tracked: false``, and a repeated commit writes what is missing.
 
 Parameters:
@@ -40,6 +42,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
+| `502` | A service behind the server, such as the environment's storage, refused it; the message says what to fix. Asking again does not help until then. | `ErrorOut` |
+| `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
 | `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
 

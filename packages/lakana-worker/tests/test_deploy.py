@@ -47,6 +47,11 @@ from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.grants.service import GrantService
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.log_events import LogEvent
+from lakana_core.ml.tracking import (
+    TRACKING_OF_PROPERTY,
+    TRACKING_TAKEN,
+    TRACKING_UNREADABLE,
+)
 from lakana_core.models import (
     ArtifactVersion,
     CredentialText,
@@ -1854,6 +1859,77 @@ def _model_version(session: Session, principal: PrincipalRef, version: int) -> N
         )
     )
     session.commit()
+
+
+def _marked_params(session: Session, principal: PrincipalRef, world: World) -> None:
+    """Commit the model, and create its table of params as its first commit would.
+
+    No version records the table, so only its metadata says that it is the model's.
+
+    Parameters
+    ----------
+    session
+        Database session; committed here.
+    principal
+        The admin.
+    world
+        The fixture's values.
+    """
+    files = {
+        "assets/gold/churn.py": _TRAINS_PY,
+        "pyproject.toml": _PYPROJECT,
+        "uv.lock": _lock_text(),
+    }
+    commit(world.repo_path, files)
+    _model_version(session, principal, 1)
+    artifact_id = resolve_table_id(session, "dev", "gold", "churn")
+    # Only a model commit may take the name or set the mark, so both are put in place by hand.
+    schema = Schema(NestedField(1, "id", LongType(), required=True))
+    catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+    catalog.create_table(principal, TableRef.from_dotted("dev", "gold.old"), schema=schema)
+    row = session.scalars(select(Table).where(Table.name == "old")).one()
+    row.name = "churn__params"
+    session.commit()
+    assert row.metadata_location is not None
+    file = Path(row.metadata_location.removeprefix("file://"))
+    metadata = json.loads(file.read_text())
+    metadata["properties"][TRACKING_OF_PROPERTY] = str(artifact_id)
+    file.write_text(json.dumps(metadata))
+
+
+def test_a_model_deploys_where_the_storage_credentials_are_a_secret(
+    session: Session, principal: PrincipalRef, world: World
+) -> None:
+    """The deploy reads the metadata of `gold.churn__params` with the environment's secret."""
+    _marked_params(session, principal, world)
+    SecretService(session, AllowAllAuthorization(), _KEY).create(
+        principal,
+        environment="dev",
+        name="lake-keys",
+        values={"s3.access-key-id": "k"},
+        use=SecretUse.environment(),
+    )
+    session.scalars(select(Environment)).one().storage_secret_ref = "lake-keys"
+    session.commit()
+    run = _submit_and_run(session, principal, world, settings=_python_settings(world))
+    assert (run.status, run.error_message) == (DeployStatus.SUCCEEDED, None)
+
+
+@pytest.mark.parametrize("content", [b"{}", b"not json", b""], ids=["no-fields", "text", "empty"])
+def test_a_deploy_over_a_broken_tracking_table_stores_no_path(
+    session: Session, principal: PrincipalRef, world: World, content: bytes
+) -> None:
+    """The stored error has the reason for the table's readers, and beside it what others see."""
+    _marked_params(session, principal, world)
+    row = session.scalars(select(Table).where(Table.name == "churn__params")).one()
+    assert row.metadata_location is not None
+    Path(row.metadata_location.removeprefix("file://")).write_bytes(content)
+    run = _submit_and_run(session, principal, world, settings=_python_settings(world))
+    names = {"name": "gold.churn__params", "environment": "dev", "model": "gold.churn"}
+    assert run.error_message == f"assets/gold/churn.py:6: {TRACKING_UNREADABLE.format(**names)}"
+    other = error_for_reader(run.error_message, run.error_withheld_json, lambda table: False)
+    assert other == f"assets/gold/churn.py:6: {TRACKING_TAKEN.format(what='params', **names)}"
+    assert "file://" not in f"{run.error_message}{run.error_withheld_json}"
 
 
 def test_a_deploy_checks_and_records_the_pointers_of_its_lakana_yaml(

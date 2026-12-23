@@ -843,8 +843,10 @@ directory `artifacts/` is reserved: `confine_to_root` refuses a table location i
 "The artifact store (M5c2b)" in `security.md` for what it deletes and what it never does. The same
 function then runs the table location sweep (`sweep_table_locations`, see "Table locations" in
 `security.md`) and the code archive sweep (`sweep_code_archives`: a minute of its own), with the
-same `now` and rotation, and the sweep of task result parts (`sweep_task_result_parts`, see "Query
-reads and submitter scope" in `security.md`); a failure of one does not stop the others.
+same `now` and rotation, the sweep of task result parts (`sweep_task_result_parts`, see "Query
+reads and submitter scope" in `security.md`) and the sweep of expired table uploads with their parts
+(`sweep_table_uploads`); a failure of one does not stop the others. At `0` none of them runs, and
+those leftovers stay.
 
 **Settings.** `ArtifactsConfig` (`LAKANA_ARTIFACTS__MAX_FILE_BYTES`, `MAX_BYTES`, `MAX_FILES`,
 `UPLOAD_TTL_SECONDS`), read by the server and the worker; the info route sends the three size limits

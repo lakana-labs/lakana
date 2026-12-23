@@ -3010,9 +3010,14 @@ artifact store (M5c2b)" holds for a model's files: a model is an artifact whose 
    snapshot the attempt's read saw (`columns_at_snapshot`, the snapshot's schema; for a read that
    saw no snapshot or a view, the table as described now), without its key, time or a history
    table's added columns (`whole_table_columns`, the function the worker builds the model task's
-   read with). A mismatch is `MODEL_FEATURE_COLUMNS` (422); a snapshot not found, a table no read
+   read with). A table taken whole whose only difference is columns the record does not name got
+   them after the worker prepared the task: `MODEL_FEATURE_COLUMNS_ADDED` (409), and another
+   attempt names them. Any other mismatch is `MODEL_FEATURE_COLUMNS` (422); a snapshot not found,
+   a table no read
    saw or the task may no longer read is `MODEL_FEATURE_COLUMNS_UNKNOWN` (409); an `OSError`
-   reading metadata is `StorageUnavailableError` (503). The harness retries the last two. Pins:
+   reading metadata is `StorageUnavailableError` (503). The harness retries the 409s and the 503.
+   Nothing is stored in any of them. Pins:
+   `test_a_column_added_before_the_read_is_refused_for_another_attempt`,
    `test_a_feature_tables_columns_other_than_the_manifests_are_refused`,
    `test_a_whole_feature_table_is_judged_by_the_snapshot_its_read_saw`,
    `test_a_feature_table_whose_read_snapshot_is_gone_is_refused_for_another_attempt`,
@@ -3034,7 +3039,11 @@ on the name (it does not say "model"). The only exception is the model task itse
 (`model_task`: a bound token whose own manifest entry says `output="model"`); every other caller
 is asked both questions, an artifact task of the same asset included, because its run may be of
 an older project version than the deployment that made the name a model
-(`test_an_older_runs_artifact_task_cannot_store_a_plain_version_of_a_model`). A model task's plain `commit_upload` is refused with
+(`test_an_older_runs_artifact_task_cannot_store_a_plain_version_of_a_model`). Only when that run's
+project version is the one version deployed in the environment are the manifests not read again:
+the token's output came from the same manifest, so the answer is the same
+(`runs_the_only_deployment`; with a second project deployed they are read,
+`test_an_artifact_task_of_the_only_deployment_stores_without_reading_the_manifests`). A model task's plain `commit_upload` is refused with
 `MODEL_NEEDS_RECORD`, so no model version exists without its record. A model task is judged by
 the lockdown guard as an artifact task (`VERSIONED_OUTPUTS`): it adds versions to its own asset
 and writes no table. Pins: `test_a_person_cannot_store_a_model_version`,
@@ -3090,7 +3099,21 @@ the guard apply as to any write. What makes the two tables special, and who may 
   says the model's file defines them (`defined_by`, `refuse_owned_drop`, `refuse_declared_name`),
   and `DeployService._tracking_issues` refuses an asset, another repository's asset or an
   existing object of either name (`TRACKING_CLASH`, `TRACKING_EXISTS`, or `TRACKING_TAKEN` to a
-  deployer who may not read it: the check reads the rows and the metadata whoever deploys). A
+  deployer who may not read it: the check reads the rows, and where they do not settle it the
+  metadata, whoever deploys). The rows settle it for a model that has stored a version
+  (`records_table`), so such a deploy reads nothing from storage. Otherwise the deploy fails when
+  the metadata cannot be read, and the reason goes only to those who may read the table, as a
+  `ProjectIssue` withheld from every other reader of the deploy: `TRACKING_UNREADABLE` for a missing
+  or broken file, `TABLE_STORAGE_UNREACHABLE`, `TABLE_STORAGE_REFUSED`, or `STORAGE_SECRET_UNUSABLE`
+  for a missing or revoked storage secret (`DeployService._unsettled_issue`). Anyone else gets
+  `TRACKING_TAKEN` for a broken file, and `NAME_UNCHECKED` whenever the storage could not be read:
+  one text for all its causes, which does not advise to drop what may be the model's own table. What
+  is left: since the files are read only for a managed table that no version records, `NAME_UNCHECKED`
+  lets its reader infer that such a table holds the name while the storage is down. A dropped table
+  of a reserved name is judged the same way (`_dropped_tracking_name`): the reason is
+  `DROPPED_UNREADABLE`, and anyone else is told that the name is reserved, as for a name nobody had.
+  `CatalogService._tracking_metadata` words every failure of these reads, for the model commit too;
+  no text or log line has a path, a host or any of the file's content. A
   table is the model's own only when it carries the model's mark (`TRACKING_OF_PROPERTY`,
   `lakana.tracking-of` = the artifact id, set by `write_tracking` in the create's own commit;
   `create_table` refuses a `lakana.*` property and `commit_table` refuses setting or removing
@@ -3119,9 +3142,10 @@ the guard apply as to any write. What makes the two tables special, and who may 
   repeated commit appends only what is missing; the record's `params_snapshot_id` and
   `metrics_snapshot_id` (migration 0099; `0` for nothing to add) say what is done, and
   `tracked` is both set. Each append is pinned (`SnapshotPin`, read by
-  `CatalogService._current_pin` *before* the edge is looked for), so a concurrent write of the
+  `CatalogService._tracking_state` *before* the edge is looked for), so a concurrent write of the
   same rows that commits in between makes it fail and the retry finds the edge: two commits of
-  one version at once append once. The internal `CatalogService._tracking_state` reads the pin
+  one version at once append once. The ownership, the edge and the pin are of one table id; a
+  table dropped and created again between two lookups makes the try start over. The internal `CatalogService._tracking_state` reads the pin
   and the properties without authorization and returns them only to server code. The `TABLE_WRITE` of the append carries
   `reason: model_tracking` and the attempt's `task_run_id`.
 - **Rows from before 0099** (only in a database built from unreleased sources) get
@@ -3148,11 +3172,15 @@ Pins: `test_ml_tracking.py` (`test_a_commit_appends_params_and_metrics_rows`,
 `test_a_model_deploys_again_after_a_version_with_nothing_to_add`,
 `test_two_writes_of_one_version_at_once_append_once`,
 `test_a_version_stored_before_the_tables_is_neither_tracked_nor_pending`,
-`test_an_unexpected_error_after_the_version_leaves_it_untracked`,
+`test_a_failed_write_after_the_version_leaves_it_untracked`,
 `test_renames_and_commits_cannot_reach_a_tracking_table`, `test_a_rename_onto_a_tracking_name_is_refused`,
 `test_a_table_someone_else_made_under_the_name_never_becomes_the_models`,
 `test_the_tracking_write_refuses_a_foreign_table_in_words`,
 `test_a_marked_table_is_the_models_even_when_no_version_records_it`,
+`test_an_unmarked_table_a_version_records_is_the_models`,
+`test_a_model_with_a_version_deploys_while_storage_is_down`,
+`test_a_deploy_that_must_read_a_tracking_table_says_why_it_cannot`,
+`test_a_table_created_again_between_two_lookups_gets_the_rows`,
 `test_no_route_creates_a_table_with_the_models_mark`.
 
 **Loading a model in a consumer (D3, `lakana._model_formats.load_model`, `lakana.runner`).** A
@@ -3581,7 +3609,8 @@ rules, `max_write_rows`, the audit event and the lineage are that code's.
   clears the mark and can be sent again; one whose outcome is unknown (`WriteOutcomeUnknownError`)
   keeps it and records `commit_unknown`, so a repeat is answered `UploadOutcomeUnknown` (409, code
   `upload_outcome_unknown`, look at the table) and an append never lands twice. A cancellation or an exit keeps the mark
-  too. A repeat while the first still writes is answered `UploadCommitRunning` (409, code
+  too. An error of that record is logged and never replaces the write's own error
+  (`test_an_unknown_outcome_is_answered_even_when_it_cannot_be_recorded`). A repeat while the first still writes is answered `UploadCommitRunning` (409, code
   `upload_commit_running`), the only answer the SDK waits on, by its code. A part sent once the commit has begun gets 409
   (`UPLOAD_CLOSED`). Once committed, the
   result is recorded and a repeated commit returns it for one upload lifetime from when the
@@ -3615,10 +3644,16 @@ rules, `max_write_rows`, the audit event and the lineage are that code's.
   update fails on a row that still exists, the part is answered 404, and the file it wrote stays
   under `_artifacts/table-uploads/<id>/` with no row to name it. The window is one part's write
   at the very end of an upload lifetime; the file is at most one part.
-- **Residual: the commit's answer after a crash.** A server that stops after the table's commit
-  and before the result is recorded leaves the upload marked; a repeated commit then says it
-  cannot tell (`UPLOAD_COMMITTING`) and names the table to look at, instead of writing the rows
-  again.
+- **Residual: the commit's answer after a crash.** A server process killed during a commit
+  (SIGKILL, out of memory, an eviction), or one that cannot reach the database to record
+  `commit_unknown`, leaves the upload marked without an outcome. A repeated commit is then
+  answered as one that still runs (`UploadCommitRunning`, until the upload expires at least a day after the
+  commit began, `COMMIT_HOLD`) and never writes the rows again; its text says that a commit whose
+  server stopped may have been cut off and names the table to look at. The SDK asks again until
+  its timeout. The mark is not aged out: no setting bounds how long a commit runs (the server has
+  no request timeout, `LAKANA_APPEND__READ_TIMEOUT_SECONDS` covers the reading of a request's body
+  only, and a commit streams up to `MAX_UPLOAD_PARTS` parts from storage), so an age could call a
+  commit that still writes unknown.
 
 ## Table locations: the claim, the fence and the sweep (#90)
 
@@ -9313,7 +9348,8 @@ the one `FROM` line of `.clusterfuzzlite/Dockerfile.runner` (never built; the wo
 line and passes it to `nightly.sh`), next to the builder's `Dockerfile`: Dependabot's docker
 ecosystem reads both and bumps them in one `fuzz-images` pull request
 (`test_the_runner_is_bumped_with_the_builder`). `nightly.sh` tells a fuzzer that exited non-zero
-and wrote no crash input (it did not start) from a crash, and only a crash claims its input is in
+and wrote no crash input in this run (it did not start) from a crash, also when an earlier run left
+its files in the directory, and only a crash claims its input is in
 the artifact.
 
 **The corpus is kept with `actions/cache`, never with ClusterFuzzLite's filestore.** The nightly

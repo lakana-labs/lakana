@@ -1818,8 +1818,9 @@ def test_no_new_catalog_method_builds_a_loaded_table_without_a_decision() -> Non
     Guards only that call: a reader's path calls `_require_published` (`load_table`), a
     writer's does not. `load_table_at_check` is a reader's path with a rule of its own in place
     of that call; `test_no_other_caller_reads_a_table_for_a_task` (`test_catalog_kept.py`)
-    holds its reason. `commit_table` builds its own `LoadedTable`, and lineage and the
-    worker's `python_tasks` read metadata directly; they are not seen here.
+    holds its reason. `commit_table` builds its own `LoadedTable`, and `_tracking_state` (a
+    writer's), lineage and the worker's `python_tasks` read metadata directly; they are not seen
+    here.
     """
     tree = ast.parse(Path(service_module.__file__).read_text(encoding="utf-8"))
     service = next(
@@ -1847,9 +1848,6 @@ def test_no_new_catalog_method_builds_a_loaded_table_without_a_decision() -> Non
         "_health_visibility",
         # A writer's: it reads only the snapshot id, to refuse a create pin on a table that has one.
         "_refuse_create_pin_on_snapshot",
-        # A writer's: the model commit's pin of a model's tracking table and its mark, and the
-        # deploy's check of whose table it is; returns the snapshot id and the properties only.
-        "_tracking_state",
         "append",
         # A writer's: it compares the pin and the schema; returns whether it creates the table.
         "check_can_load",

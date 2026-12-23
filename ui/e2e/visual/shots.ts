@@ -534,8 +534,6 @@ export const SHOTS: readonly Shot[] = [
       const columns = page.getByRole("region", { name: "Columns · 100+" });
       await columns.getByRole("button", { name: "Show all 100+" }).click();
       await expect(columns.locator("tbody tr")).toHaveCount(25);
-      // The pointer rests on the corner, not on the row the click's place became.
-      await page.mouse.move(0, 0);
     },
   },
   {
@@ -796,9 +794,6 @@ export const SHOTS: readonly Shot[] = [
     act: async (page) => {
       await page.getByRole("button", { name: "Send a test" }).click();
       await expect(page.getByText(/Check the secret /)).toBeVisible({ timeout: 10_000 });
-      // The pointer rests on the corner, not on the button: React Aria ends the button's hover
-      // while it is pending, and whether the hover comes back once it is not is a race (#1079).
-      await page.mouse.move(0, 0);
     },
     phone: true,
   },

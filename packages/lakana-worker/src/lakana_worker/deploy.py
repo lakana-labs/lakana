@@ -770,7 +770,8 @@ def run_deploy(
     authz
         Authorization service for the re-check and the environment checks.
     key_provider
-        Decrypts the repository credential.
+        Decrypts the repository credential, a package index's password and the environment's
+        storage secret, which the check of a model's tables of params and metrics may need.
     settings
         Repo roots, limits, git proxy and CA bundle; `None` uses `DeploySettings()`.
     clock
@@ -784,7 +785,7 @@ def run_deploy(
     if run is None or run.status is not DeployStatus.QUEUED:
         logger.warning("Deploy run %s is gone or not queued; skipping.", run_id)
         return
-    service = DeployService(session, authz)
+    service = DeployService(session, authz, key_provider=key_provider)
     environment = session.get(Environment, run.environment_id)
     repository = session.get(Repository, run.repository_id)
     if environment is None or repository is None:
