@@ -1,5 +1,7 @@
 """Tests for column-level lineage extraction."""
 
+from typing import Any
+
 import pytest
 import sqlglot.expressions as exp
 import sqlglot.lineage
@@ -151,10 +153,12 @@ def test_lineage_traces_the_tree_lakanas_parser_read(monkeypatch: pytest.MonkeyP
     original = sqlglot.lineage.lineage
 
     def recording(
-        column: str, sql: str | exp.Expr, schema: dict[str, object], dialect: str
+        column: str,
+        sql: str | exp.Expr,
+        **options: Any,  # ruff: ignore[any-type]
     ) -> sqlglot.lineage.Node:
         seen.append(sql)
-        return original(column, sql, schema=schema, dialect=dialect)
+        return original(column, sql, **options)
 
     monkeypatch.setattr(sqlglot.lineage, "lineage", recording)
 

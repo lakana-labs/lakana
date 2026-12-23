@@ -21,7 +21,7 @@ from unittest import mock
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from core_test_helpers import ActionAllowList, FakeColumnCatalog
+from core_test_helpers import ActionAllowList, FakeColumnCatalog, copied_catalog
 from pyiceberg.schema import Schema
 from pyiceberg.types import LongType, NestedField
 from sqlalchemy import Select, event, select, update
@@ -64,7 +64,6 @@ from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
-    Base,
     Environment,
     Grant,
     Namespace,
@@ -85,21 +84,24 @@ _BRONZE = NamespacePath.from_parts(["bronze"])
 
 
 @pytest.fixture
-def session(tmp_path: Path) -> Iterator[Session]:
+def session(tmp_path: Path, catalog_template: Path) -> Iterator[Session]:
     """Provide a session on a SQLite file (overrides the in-memory one).
 
     Parameters
     ----------
     tmp_path
         Holds the database file and, under `store/`, the environment's storage.
+    catalog_template
+        The session's database with the schema created, copied for this one.
 
     Yields
     ------
     Session
         A session whose schema has been created from the models.
     """
-    engine = create_engine(DatabaseConfig(url=f"sqlite:///{tmp_path / 'catalog.db'}"))
-    Base.metadata.create_all(engine)
+    engine = create_engine(
+        DatabaseConfig(url=copied_catalog(catalog_template, tmp_path / "catalog.db"))
+    )
     with Session(engine) as s:
         yield s
     engine.dispose()

@@ -655,6 +655,20 @@ def test_a_persons_read_records_nothing(
         assert (run.read_snapshots, run.restricted_tables) == (None, None)
 
 
+def test_a_query_that_cannot_be_written_back_is_the_readers_error(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    """Sqlglot reads it and fails to write it: not a fault of Lakana, which would be retried."""
+    _sales(session, principal, tmp_path)
+    run = QueryService(session, AllowAllAuthorization()).submit_query(
+        principal, "dev", "SELECT datetime(id) AS a FROM gold.sales"
+    )
+    run_one(session, run.id, AllowAllAuthorization())
+    session.refresh(run)
+    assert run.status == QueryRunStatus.FAILED
+    assert run.error_cause == "invalid_query", run.error_message
+
+
 @pytest.mark.parametrize("sql", ['SELECT * FROM "le.gacy".sales', "SELECT * FROM le.gacy.sales"])
 def test_a_query_of_a_table_in_a_dotted_namespace_names_the_rename_and_the_rename_fixes_it(
     session: Session, principal: PrincipalRef, tmp_path: Path, sql: str
@@ -3685,6 +3699,25 @@ def test_run_one_executes_an_aggregate_whose_column_has_no_lineage(
     assert run.status == QueryRunStatus.SUCCEEDED, run.error_message
     assert _read_result(tmp_path, run).column(0).to_pylist() == [2]
     assert run.lineage_json == {"*": []}
+
+
+def test_run_one_executes_a_query_whose_lineage_takes_too_long_to_trace(
+    session: Session, principal: PrincipalRef, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The query is fine, so it runs, and its lineage is stored as unknown, not as empty."""
+    monkeypatch.setattr("lakana_core.lineage._MOST_TRACING", 0)
+    catalog = _local_catalog(session, principal, tmp_path)
+    _register_raw_table(catalog, principal, tmp_path, name="events", file_name="part-0.parquet")
+
+    query_service = QueryService(session, AllowAllAuthorization())
+    run = query_service.submit_query(principal, "dev", "SELECT id FROM raw.events")
+
+    run_one(session, run.id, AllowAllAuthorization())
+
+    session.refresh(run)
+    assert run.status == QueryRunStatus.SUCCEEDED, run.error_message
+    assert _read_result(tmp_path, run).column(0).to_pylist() == [1, 2]
+    assert run.lineage_json is None
 
 
 def test_run_one_executes_a_computed_projection_beside_a_traced_one(

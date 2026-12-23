@@ -256,7 +256,7 @@ def test_the_commands_start_with_the_static_checks_and_never_claim_a_ratchet() -
         "uv run pytest -n 2 --dist loadfile -q -p no:cacheprovider "
         "packages/lakana/tests scripts/tests/test_x.py"
     )
-    assert not any("--cov" in line or "coverage_ratchet" in line for line in lines)
+    assert not any("--cov" in line or "coverage_gate" in line for line in lines)
 
 
 def test_everything_runs_the_whole_unit_suite() -> None:
@@ -308,7 +308,7 @@ def test_main_reads_the_changed_files_from_standard_input(
     assert asked == [["packages/lakana-worker/src/x.py"]]
     out = capsys.readouterr().out
     assert "packages/lakana-worker/tests" in out
-    assert "coverage ratchet" in out  # the reminder that CI runs it
+    assert "coverage gate" in out  # the reminder that CI runs it
 
 
 def test_main_asks_git_for_the_changes_against_the_base(

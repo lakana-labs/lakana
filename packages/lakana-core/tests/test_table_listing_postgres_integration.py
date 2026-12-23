@@ -9,10 +9,10 @@ from typing import Any
 
 import pytest
 from home_test_helpers import deployed_job, environment, person, run_of
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import event, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef, SecurableKind
 from lakana_core.catalog import search
@@ -25,22 +25,22 @@ from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.grants.roles import Role
 from lakana_core.grants.service import GrantService
 from lakana_core.identifiers import NAMESPACE_SEPARATOR
-from lakana_core.models import Base, Namespace, Table, TableColumn, TableType
+from lakana_core.models import Namespace, Table, TableColumn, TableType
 from lakana_core.pagination import encode_sorted_cursor
 
 pytestmark = pytest.mark.integration
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def engine() -> Iterator[Engine]:
-    """Start one Postgres.
+    """Give each test an engine on a new database that holds every table.
 
     Yields
     ------
     Engine
         An engine on it.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres(schema="orm") as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
         yield engine
         engine.dispose()
@@ -60,8 +60,6 @@ def session(engine: Engine) -> Iterator[Session]:
     Session
         A session on the fresh schema.
     """
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
     with Session(engine) as s:
         yield s
 

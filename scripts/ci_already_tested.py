@@ -45,15 +45,14 @@ WORKFLOW_PATH = ".github/workflows/ci.yml"
 """The workflow whose run proves anything."""
 
 REQUIRED_JOBS = (
-    "test (3.11)",
     "test (3.14)",
-    "integration",
-    "five-minute",
-    "compose-smoke",
-    "docs-examples",
     "ui",
 )
-"""The jobs `main`'s CI skips for a tested commit; each must have succeeded in the pull request."""
+"""The jobs `main`'s CI skips for a tested commit; each must have succeeded in the pull request.
+
+A pull request runs the lean tier only: the integration jobs, the 3.11 and macOS unit runs and
+the rest of the full tier are the night's and the release's (docs/agent/testing.md, "CI tiers").
+"""
 
 RETRY_SECONDS = 10
 """The pause before the one retry of the pull request lookup, for the API's lag after a merge."""

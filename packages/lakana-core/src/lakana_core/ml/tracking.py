@@ -26,8 +26,13 @@ at the same time append once: the second fails its pin, tries again and finds th
 id of each table it was written to (`MlModelVersion.params_table_id`, `metrics_table_id`). Either
 makes an existing table the model's own (`owns_table`), at the next write and at the next deploy
 (`DeployService._tracking_fits`); nothing a user can write sets either. A tracking write never
-records or appends to any other table under the name: it refuses (`TRACKING_NOT_OWN`), and the
-version stays untracked.
+records or appends to any other table under the name: it refuses (`TRACKING_NOT_OWN`).
+
+**Refused before the version.** The model commit checks, before it stores the version, what the
+write will check (`check_tracking`): the run's rights on the two tables and whose they are. A
+refusal there stores nothing, and the harness does not retry it; a refusal of the write after the
+version is stored is answered as a refusal too (`TRACKING_REFUSED`). Only a failure that another
+attempt may not meet (storage, a lost race) leaves the version answering untracked.
 
 **What deleting keeps.** Nothing here is ever deleted with a version: a version deleted by hand
 or by `keep_versions` keeps its rows, as it keeps its record.
@@ -45,10 +50,15 @@ import pyarrow as pa
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from lakana_core.auth import PrincipalRef
+from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
 from lakana_core.catalog.identity import resolve_table_id
 from lakana_core.catalog.writes import LineageSource
-from lakana_core.errors import AlreadyExistsError, ConflictError, ValidationError
+from lakana_core.errors import (
+    AlreadyExistsError,
+    ConflictError,
+    PermissionDenied,
+    ValidationError,
+)
 from lakana_core.identifiers import TableRef, shown
 from lakana_core.models import LineageEdge, MlModelVersion
 from lakana_core.models.query_run import WriteMode
@@ -63,9 +73,15 @@ __all__ = [
     "PARAMS_SCHEMA",
     "TRACKING_CLASH",
     "TRACKING_EXISTS",
+    "TRACKING_NOT_GRANTED",
+    "TRACKING_NOT_GRANTED_CODE",
     "TRACKING_NOT_OWN",
+    "TRACKING_NOT_OWN_CODE",
     "TRACKING_OF_PROPERTY",
+    "TRACKING_REFUSED",
+    "TRACKING_REFUSED_CODE",
     "TRACKING_TAKEN",
+    "check_tracking",
     "is_tracked",
     "owns_table",
     "tracked_state",
@@ -121,6 +137,33 @@ TRACKING_NOT_OWN = (
     "not written there. Drop or rename that table, then run the asset again."
 )
 """Why a tracking write refuses a table under a model's tracking name that is not the model's."""
+
+TRACKING_NOT_GRANTED = (
+    "The run principal lacks CREATE_TABLE or WRITE_TABLE on `{name}`, where Lakana writes the "
+    "{what} of the model `{model}`, so no version was stored. Give the run principal "
+    "CREATE_TABLE and WRITE_TABLE on the model's namespace (a role on the namespace or the "
+    "environment does), then run the asset again."
+)
+"""The model commit's refusal, before the version is stored, of a principal that may not write
+the model's tables (`check_tracking`): another attempt would be refused the same way. It does not
+say which right is missing, which would tell whether the table exists."""
+
+TRACKING_NOT_GRANTED_CODE = "model_tracking_not_granted"
+"""`TRACKING_NOT_GRANTED`'s code."""
+
+TRACKING_NOT_OWN_CODE = "model_tracking_not_own"
+"""`TRACKING_NOT_OWN`'s code."""
+
+TRACKING_REFUSED = (
+    "Version {version} of the model `{model}` is stored, but its params and metrics were not "
+    "written to their tables: {cause} The version stays stored and untracked, and this attempt "
+    "is not retried; delete the version by hand if you do not want it."
+)
+"""The model commit's answer when the tracking write of a stored version is refused (a refusal
+of the catalog or the guard, not a lost race or a storage failure)."""
+
+TRACKING_REFUSED_CODE = "model_tracking_refused"
+"""`TRACKING_REFUSED`'s code: unlike the other two, a version is stored."""
 
 _ATTEMPTS = 3
 """Appends tried per table when another writer committed first (the other version's rows)."""
@@ -371,7 +414,8 @@ def _write_once(
         state = catalog._tracking_state(ref)
         if state is None or not owns_table(session, version.artifact_id, table_id, state[1]):
             raise ValidationError(
-                TRACKING_NOT_OWN.format(name=shown(ref.dotted()), model=shown(version.model))
+                TRACKING_NOT_OWN.format(name=shown(ref.dotted()), model=shown(version.model)),
+                code=TRACKING_NOT_OWN_CODE,
             )
         pin = state[0]
         found = _written_at(session, version, table_id)
@@ -434,6 +478,67 @@ def owns_table(
         .limit(1)
     ).first()
     return recorded is not None
+
+
+def check_tracking(
+    session: Session,
+    catalog: CatalogService,
+    authz: AuthorizationService,
+    p: PrincipalRef,
+    ref: TableRef,
+    artifact_id: uuid.UUID,
+) -> None:
+    """Refuse, before a version is stored, a model commit whose tracking write would be refused.
+
+    The checks are those `write_tracking` meets for each table, in its order: the action on
+    the table (`CREATE_TABLE` while it does not exist, else `WRITE_TABLE`), then whose table it
+    is. A refusal here stores no version, so an attempt the harness does not retry leaves
+    nothing behind.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    catalog
+        The catalog that writes.
+    authz
+        The authorization the catalog uses.
+    p
+        The model's running task.
+    ref
+        The model.
+    artifact_id
+        The model's artifact.
+
+    Raises
+    ------
+    PermissionDenied
+        `TRACKING_NOT_GRANTED` (code ``model_tracking_not_granted``), when `p` may not create
+        or write a table.
+    ValidationError
+        `TRACKING_NOT_OWN` (code ``model_tracking_not_own``), when a table holds a name that is
+        not the model's (`owns_table`).
+    """
+    for name, what in zip(tracking_names(ref.dotted()), ("params", "metrics"), strict=True):
+        table = TableRef.from_dotted(ref.environment, name)
+        table_id = resolve_table_id(session, ref.environment, table.namespace.joined(), table.name)
+        action = Action.CREATE_TABLE if table_id is None else Action.WRITE_TABLE
+        securable = Securable.table_scope(table.environment, table.namespace, table.name)
+        try:
+            authz.authorize(p, action, securable)
+        except PermissionDenied as exc:
+            raise PermissionDenied(
+                TRACKING_NOT_GRANTED.format(name=shown(name), what=what, model=shown(ref.dotted())),
+                code=TRACKING_NOT_GRANTED_CODE,
+            ) from exc
+        if table_id is None:
+            continue
+        state = catalog._tracking_state(table)
+        if state is None or not owns_table(session, artifact_id, table_id, state[1]):
+            raise ValidationError(
+                TRACKING_NOT_OWN.format(name=shown(name), model=shown(ref.dotted())),
+                code=TRACKING_NOT_OWN_CODE,
+            )
 
 
 def write_tracking(

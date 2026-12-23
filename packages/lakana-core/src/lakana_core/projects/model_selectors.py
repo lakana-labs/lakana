@@ -32,7 +32,7 @@ from lakana_core.projects.project_config import (
     RESERVED_POINTERS,
     unsafe_identifier,
 )
-from lakana_core.projects.scoring_sets import PIN_MISSING, PIN_NOT_A_MODEL
+from lakana_core.projects.scoring_sets import PIN_MISSING, PIN_NOT_A_MODEL, Refusal
 
 MAX_SHADOWS = 15
 """The most pointers one model input shadows; `lakana.assets` has the same."""
@@ -525,27 +525,29 @@ MODEL_INPUT_NOT_A_MODEL = (
     "you may not read it; read it as a plain input, or ask for READ_TABLE on it."
 )
 POINTER_NOT_SET = (
-    "Input `{parameter}` acts on pointer `{pointer}` of `{model}`, which {environment} does not "
-    "set; its runs fail until the pointer is set under environments.{environment}.models.pointers "
-    "in the lakana.yaml of the repository that trains the model."
+    "{asset}: input `{parameter}` acts on pointer `{pointer}` of `{model}`, which {environment} "
+    "does not set; its runs fail until the pointer is set under "
+    "environments.{environment}.models.pointers in the lakana.yaml of the repository that trains "
+    "the model."
 )
 """The deploy's warning for an acted-on pointer the environment does not set [D3]."""
 SHADOW_NOT_SET = (
-    "Input `{parameter}` shadows pointer `{pointer}` of `{model}`, which {environment} does not "
-    "set; its runs score without it until it is set."
+    "{asset}: input `{parameter}` shadows pointer `{pointer}` of `{model}`, which {environment} "
+    "does not set; its runs score without it until it is set."
 )
 """The deploy's warning for a shadow pointer the environment does not set [D3]."""
 LATEST_WITH_CHAMPION = (
-    "Input `{parameter}` reads the latest version of `{model}`, but `{environment}` names a "
-    'champion; write "{model}@champion" to score with it.'
+    "{asset}: input `{parameter}` reads the latest version of `{model}`, but `{environment}` "
+    'names a champion; write "{model}@champion" to score with it.'
 )
 """The deploy's warning for a plain model input when the environment names a champion [D2]."""
 AB_TEST_NOT_JOINED = (
-    "Input `{parameter}` acts on `{pointer}` of `{model}`, where {environment} runs A/B test "
-    "`{test}`; add split=[<key columns>] to take part."
+    "{asset}: input `{parameter}` acts on `{pointer}` of `{model}`, where {environment} runs A/B "
+    "test `{test}`; add split=[<key columns>] to take part."
 )
 """The deploy's warning for a model input that acts on a pointer of a model with a standing A/B
-test but takes no part in it (ab_test_not_joined) [D2]."""
+test but takes no part in it (ab_test_not_joined) [D2]. It names the asset: several assets of
+one project may act on the model (#1073)."""
 PREDICTIONS_NOT_A_MODEL = (
     "predictions: input `{parameter}` reads `{name}`, which is not a model, or you may not read "
     "it; name the model input the rows come from with lakana.prediction_columns(model=...)."
@@ -623,12 +625,14 @@ def selector_issues(
     tuple
         One issue per refused selector or `predictions=` (`PIN_NOT_A_MODEL`, `PIN_MISSING`,
         `SELECTOR_NOT_A_MODEL`, `MODEL_INPUT_NOT_A_MODEL`, the `predictions` texts and
-        `prediction_rule_issues`), and one warning per pointer the environment does not set
-        (`POINTER_NOT_SET`, `SHADOW_NOT_SET`), per plain model input when the environment
-        names a champion (`LATEST_WITH_CHAMPION`) and per model input that acts on a pointer of
-        a model with a standing A/B test without ``split=`` (`AB_TEST_NOT_JOINED`), stored as
-        ``{"warning", "tables": [model]}`` so a reader who may not read the model never sees
-        it.
+        `prediction_rule_issues`; `PIN_MISSING` targets the model, and a reader of the failed
+        deploy who may not read it is shown `PIN_NOT_A_MODEL` instead), and one warning per
+        pointer the environment does not set (`POINTER_NOT_SET`, `SHADOW_NOT_SET`), per plain
+        model input when the environment names a champion (`LATEST_WITH_CHAMPION`) and per
+        model input that acts on a pointer of a model with a standing A/B test without
+        ``split=`` (`AB_TEST_NOT_JOINED`). Each warning names the model and the asset, and is
+        stored as ``{"warning", "tables": [model, asset]}``, so it is shown only to a reader of
+        both (and to the deployer).
     """
     issues: list[ProjectIssue] = []
     warnings: list[dict[str, object]] = []
@@ -636,9 +640,10 @@ def selector_issues(
         if asset.kind != "python":
             continue
         line = asset.block_line or asset.body_line
-        problems = prediction_rule_issues(asset)
+        said_plainly = prediction_rule_issues(asset)
         if asset.predictions is not None:
-            problems += _predictions_issues(asset, models)
+            said_plainly += _predictions_issues(asset, models)
+        problems = [Refusal(message) for message in said_plainly]
         selectors = {selector.parameter: selector for selector in asset.model_selectors}
         for parameter, name in asset.inputs:
             selector = selectors.get(parameter)
@@ -647,37 +652,58 @@ def selector_issues(
                 if selector is None:
                     continue
                 if selector.version is not None:
-                    problems.append(PIN_NOT_A_MODEL.format(**said, version=selector.version))
+                    problems.append(
+                        Refusal(PIN_NOT_A_MODEL.format(**said, version=selector.version))
+                    )
                 elif selector.act is not None:
-                    problems.append(SELECTOR_NOT_A_MODEL.format(**said, pointer=selector.act))
+                    problems.append(
+                        Refusal(SELECTOR_NOT_A_MODEL.format(**said, pointer=selector.act))
+                    )
                 else:
-                    problems.append(MODEL_INPUT_NOT_A_MODEL.format(**said))
+                    problems.append(Refusal(MODEL_INPUT_NOT_A_MODEL.format(**said)))
                 continue
             standing = pointers_of(name)
             if selector is not None and selector.version is not None:
                 if not version_live(name, selector.version):
-                    problems.append(
-                        PIN_MISSING.format(
-                            **said, version=selector.version, environment=environment
-                        )
+                    # It tells that the input is a model: others read the refusal a pin on
+                    # what is not one gets (#1049).
+                    text = PIN_MISSING.format(
+                        **said, version=selector.version, environment=environment
                     )
+                    withheld = PIN_NOT_A_MODEL.format(**said, version=selector.version)
+                    problems.append(Refusal(text, (name,), withheld))
                 continue
             if selector is None or selector.act is None:
                 if "champion" in standing:
-                    text = LATEST_WITH_CHAMPION.format(**said, environment=environment)
-                    warnings.append({"warning": text, "tables": [name]})
+                    text = LATEST_WITH_CHAMPION.format(
+                        **said, asset=asset.table, environment=environment
+                    )
+                    # It names the asset too: shown only to a reader of both (#1089).
+                    warnings.append({"warning": text, "tables": [name, asset.table]})
                 continue
             for pointer in selector.pointers():
                 if pointer in standing:
                     continue
                 template = POINTER_NOT_SET if pointer == selector.act else SHADOW_NOT_SET
-                text = template.format(**said, pointer=pointer, environment=environment)
-                warnings.append({"warning": text, "tables": [name]})
+                text = template.format(
+                    **said, asset=asset.table, pointer=pointer, environment=environment
+                )
+                warnings.append({"warning": text, "tables": [name, asset.table]})
             test = test_of(name)
             if test is not None and not selector.split:
                 text = AB_TEST_NOT_JOINED.format(
-                    **said, pointer=selector.act, environment=environment, test=test
+                    **said,
+                    asset=asset.table,
+                    pointer=selector.act,
+                    environment=environment,
+                    test=test,
                 )
-                warnings.append({"warning": text, "tables": [name]})
-        issues.extend(ProjectIssue(asset.path, line, message) for message in problems)
+                # It names the asset too: a reader of the model alone is not shown it.
+                warnings.append({"warning": text, "tables": [name, asset.table]})
+        issues.extend(
+            ProjectIssue(
+                asset.path, line, told.message, targets=told.targets, withheld=told.withheld
+            )
+            for told in problems
+        )
     return issues, warnings

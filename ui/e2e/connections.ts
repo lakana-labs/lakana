@@ -10,6 +10,7 @@
  */
 import type { Page, Route } from "@playwright/test";
 
+import { stubNow } from "./clock";
 import { stubStepUpCeremony } from "./manage";
 import { signInAsAdmin, STUBBED, freshTouch } from "./session";
 
@@ -125,7 +126,7 @@ export interface ConnectionsStub {
  * @returns The time.
  */
 function ago(ms: number): string {
-  return new Date(Date.now() - ms).toISOString();
+  return new Date(stubNow() - ms).toISOString();
 }
 
 /** An hour in milliseconds. */
@@ -311,7 +312,7 @@ export async function stubConnections(page: Page): Promise<ConnectionsStub> {
           ...last,
           state: "done",
           outcome: "ok",
-          finished_at: new Date().toISOString(),
+          finished_at: new Date(stubNow()).toISOString(),
           message: "Reached the source.",
         };
       } else if (reads >= 2) {
@@ -331,7 +332,7 @@ export async function stubConnections(page: Page): Promise<ConnectionsStub> {
       outcome: null,
       finished_at: null,
       id: testId(queuedTests),
-      created_at: new Date().toISOString(),
+      created_at: new Date(stubNow()).toISOString(),
       message: null,
       requested_by: "admin",
     };
@@ -428,8 +429,8 @@ export async function stubConnections(page: Page): Promise<ConnectionsStub> {
                 : name,
           declared_by: [],
           created_by: "admin",
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
+          created_at: new Date(stubNow()).toISOString(),
+          updated_at: new Date(stubNow()).toISOString(),
           last_test: null,
           actions: MANAGER,
         };
@@ -463,7 +464,7 @@ export async function stubConnections(page: Page): Promise<ConnectionsStub> {
           ...one,
           address: { ...(one["address"] as object), ...(body["address"] as object | undefined) },
           settings: { ...(one["settings"] as object), ...(body["settings"] as object | undefined) },
-          updated_at: new Date().toISOString(),
+          updated_at: new Date(stubNow()).toISOString(),
         };
         stored.set(`${environment}/${name}`, changed);
         await route.fulfill({ json: changed });

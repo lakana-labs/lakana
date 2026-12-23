@@ -805,6 +805,14 @@ fails before doing further work rather than after building a queryable but
 enormous tree.
 """
 
+MAX_EXPANDED_VIEW_CHARS = 200_000
+"""Most characters of SQL that the views one query expands may hold, next to the longest of them.
+
+Each expanded view is parsed, and then once more as a part of the query, before the query's own
+time limit begins. The longest one is left out, so that a view of any length that could be created
+can be read.
+"""
+
 
 @dataclass(frozen=True)
 class ViewDefinition:
@@ -1081,7 +1089,7 @@ def _render(parsed: exp.Expr, dialect: str) -> str:
             wrapper = exp.Paren()
             node.replace(wrapper)
             wrapper.set("this", node)
-    return parsed.sql(dialect=dialect)
+    return sql_dialect.render(parsed, dialect)
 
 
 _VAR = sqlglot.tokens.TokenType.VAR
@@ -1484,7 +1492,7 @@ def _leading_keyword(node: exp.Expr, dialect: str) -> str:
     if isinstance(node, (exp.DML, exp.Into)):
         # Its rendering can start with the statement's own `WITH` clause or a literal.
         return node.key.upper()[:_KEYWORD_CHARS]
-    text = str(node.this) if isinstance(node, exp.Command) else node.sql(dialect=dialect)
+    text = str(node.this) if isinstance(node, exp.Command) else sql_dialect.render(node, dialect)
     words = text.split(None, 1)
     return (words[0] if words else node.key).upper()[:_KEYWORD_CHARS]
 
@@ -1776,6 +1784,9 @@ def _parse_checked(sql: str, dialect: str) -> exp.Expr:
         every name it leaves out is genuinely not a table, and it cannot
         keep that promise here, so it must not be reachable by a future
         caller that skips the blacklist.
+    lakana_core.sql_dialect.SqlTooComplexError
+        If the statement takes too many steps to read, or its queries pass too much on to each
+        other (`sql_dialect.require_bounded_scopes`).
     """
     parsed = _parse_with_hints(sql, dialect)
     _reject_joined_values(parsed, sql)
@@ -1786,6 +1797,7 @@ def _parse_checked(sql: str, dialect: str) -> exp.Expr:
     _reject_recursive_ctes(parsed, sql)
     _reject_pivot_without_values(parsed, sql)
     _reject_joins_without_from(parsed, sql)
+    sql_dialect.require_bounded_scopes(parsed)
     _require_unambiguous_references(parsed, dialect)
     return parsed
 
@@ -1867,22 +1879,6 @@ def _cte_reference_ids(parsed: exp.Expr) -> set[int]:
     }
 
 
-def _type(type_name: str) -> exp.DataType:
-    """Read a DuckDB type name with Lakana's reading (`sql_dialect`), as every other parse is.
-
-    Parameters
-    ----------
-    type_name
-        A DuckDB type name, such as `DECIMAL(10, 2)`.
-
-    Returns
-    -------
-    sqlglot.expressions.DataType
-        The type.
-    """
-    return exp.DataType.build(type_name, dialect=sql_dialect.reading_dialect("duckdb"))
-
-
 def _empty_relation(dotted: str, columns: Mapping[str, str]) -> exp.Select:
     """Build a zero-row relation shaped like a table's declared schema.
 
@@ -1911,7 +1907,7 @@ def _empty_relation(dotted: str, columns: Mapping[str, str]) -> exp.Select:
             f"Table {dotted!r} has no files and no declared columns to stand in for them."
         )
     projections = [
-        exp.alias_(exp.cast(exp.null(), _type(type_name)), name, quoted=True)
+        exp.alias_(exp.cast(exp.null(), sql_dialect.parse_type(type_name)), name, quoted=True)
         for name, type_name in columns.items()
     ]
     return exp.select(*projections).where(exp.false())
@@ -2189,7 +2185,7 @@ def _masked_projection(mask: str, name: str, target: exp.DataType | None, dialec
     if target is None:
         return f"{mask} AS {alias}"
     value = exp.TryCast(this=sql_dialect.parse_one(mask, dialect=dialect), to=target.copy())
-    return f"{value.sql(dialect=dialect)} AS {alias}"
+    return f"{sql_dialect.render(value, dialect)} AS {alias}"
 
 
 def named_columns(sql: str, dialect: str = "duckdb") -> frozenset[str]:
@@ -2247,6 +2243,9 @@ def extract_table_refs(sql: str, dialect: str = "duckdb") -> list[str]:
         RECURSIVE` clause, whose base-term bindings no scope-based classifier
         here can read the way DuckDB does, or a `CONNECT BY`, which renders as
         one — see `_reject_recursive_ctes`.
+    lakana_core.sql_dialect.SqlTooComplexError
+        If the statement takes too many steps to read, or its queries pass too much on to each
+        other (`sql_dialect.require_bounded_scopes`).
     """
     parsed = _parse_checked(sql, dialect)
     bound = _cte_reference_ids(parsed)
@@ -2305,7 +2304,8 @@ def expand_views(
     ------
     ValidationError
         If views form a cycle, nest deeper than `max_depth`; if more than
-        `MAX_EXPANDED_VIEWS` references are expanded in total; if a view
+        `MAX_EXPANDED_VIEWS` references are expanded in total, or they hold
+        more SQL than `MAX_EXPANDED_VIEW_CHARS` allows; if a view
         reference carries a construct expansion can't safely reproduce; or
         if a view's stored SQL fails the AST guard or doesn't parse
         unambiguously.
@@ -2342,6 +2342,7 @@ def expand_views(
         named_views,
         max_depth,
         dialect,
+        [],
     )
     if not expanded:
         return ExpandedQuery(sql=sql, views=())
@@ -2396,6 +2397,7 @@ def _expand_into(
     named_views: list[tuple[tuple[str, str, str], exp.Expr]],
     max_depth: int,
     dialect: str,
+    lengths: list[int],
 ) -> None:
     """Expand the view references in one parsed query, in place.
 
@@ -2416,6 +2418,8 @@ def _expand_into(
         As for `expand_views`.
     dialect
         The SQL dialect.
+    lengths
+        Appended with the length of the SQL of each view expanded.
 
     Raises
     ------
@@ -2449,6 +2453,12 @@ def _expand_into(
                 f"This query expands more than {MAX_EXPANDED_VIEWS} view references; "
                 "simplify it or the views it reads."
             )
+        lengths.append(len(view.sql))
+        if sum(lengths) - max(lengths) > MAX_EXPANDED_VIEW_CHARS:
+            raise ValidationError(
+                "The views this query expands hold too much SQL together; "
+                "simplify it or the views it reads."
+            )
         try:
             check_blacklist(view.sql, dialect)
             inner = _parse_checked(view.sql, dialect)
@@ -2460,7 +2470,9 @@ def _expand_into(
         except SqlRefusal as exc:
             # A position in the view's text is not a position in the reader's SQL.
             raise SqlRefusal(str(exc)) from exc
-        _expand_into(inner, lookup, (*stack, dotted), expanded, named_views, max_depth, dialect)
+        _expand_into(
+            inner, lookup, (*stack, dotted), expanded, named_views, max_depth, dialect, lengths
+        )
         alias = table.args.get("alias")
         key = _qualifier_key(table)
         if alias is None:
@@ -2545,6 +2557,10 @@ def _drop_schema_from_qualified_columns(
     """
     owner = {id(node): scope for scope in scopes for node in (*scope.tables, *scope.derived_tables)}
     roots = {id(scope.expression): scope for scope in scopes}
+    reads: dict[tuple[str, str, str], list[exp.Expr]] = {}
+    for named_key, read in named:
+        reads.setdefault(named_key, []).append(read)
+    owning: dict[int, Scope | None] = {}  # by node passed on the way up from a column, its scope
     seen: set[int] = set()
     for scope in scopes:
         # A scope lists the correlated columns of its subqueries too, so each column is
@@ -2553,15 +2569,16 @@ def _drop_schema_from_qualified_columns(
             if id(column) in seen or column.args.get("db") is None:
                 continue
             seen.add(id(column))
+            passed: list[int] = []
             node: exp.Expr | None = column
-            while node is not None and id(node) not in roots:
+            while node is not None and id(node) not in roots and id(node) not in owning:
+                passed.append(id(node))
                 node = node.parent
-            own = None if node is None else roots[id(node)]
-            key = _qualifier_key(column)
-            for named_key, read in named:
-                if named_key == key and own is owner.get(id(read)):
-                    column.set("db", None)
-                    column.set("catalog", None)
+            own = None if node is None else roots.get(id(node)) or owning.get(id(node))
+            owning.update(dict.fromkeys(passed, own))
+            if any(own is owner.get(id(read)) for read in reads.get(_qualifier_key(column), ())):
+                column.set("db", None)
+                column.set("catalog", None)
 
 
 def _cte_alias(dotted: str) -> str:
@@ -2693,6 +2710,9 @@ def rewrite_query(
         columns — see `_reader_select_sql`. Or if two distinct tables would
         share one generated CTE alias — a defence against the silent reuse
         of an alias.
+    lakana_core.sql_dialect.SqlTooComplexError
+        If the statement takes too many steps to read, or its queries pass too much on to each
+        other (`sql_dialect.require_bounded_scopes`).
     """
     parsed = _parse_checked(sql, dialect)
     bound = _cte_reference_ids(parsed)

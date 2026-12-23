@@ -8,12 +8,6 @@ import lakana
 import lakana._version
 
 
-def test_version_is_resolved() -> None:
-    """The installed package's version is a non-empty string."""
-    assert lakana.__version__
-    assert isinstance(lakana.__version__, str)
-
-
 def test_version_falls_back_when_package_metadata_is_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

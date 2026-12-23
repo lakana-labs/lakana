@@ -964,6 +964,274 @@ def test_undeploy_names_the_model_pointers_it_removes(
     )
 
 
+@pytest.mark.parametrize(
+    ("manifest", "asked", "removed"),
+    [
+        (
+            {"models": {"pointers": {}}, "hidden_pointer_models": 2},
+            "This removes the pointers of 2 models you may not read;",
+            "Removed the pointers of 2 models you may not read",
+        ),
+        (
+            {"models": {"pointers": {"gold.m": {"champion": 3}}}, "hidden_pointer_models": 1},
+            "This removes its model pointers (gold.m champion (3)) and the pointers of 1 model "
+            "you may not read;",
+            "Removed model pointers: gold.m champion (3), and the pointers of 1 model you may not "
+            "read",
+        ),
+    ],
+)
+def test_undeploy_counts_the_pointers_of_models_you_may_not_read(
+    tmp_path: Path, manifest: dict[str, Any], asked: str, removed: str
+) -> None:
+    """The server removes them too: the question and the report say how many models (#1000).
+
+    Parameters
+    ----------
+    tmp_path
+        The CLI's state directory.
+    manifest
+        The current project version's manifest, as the server filtered it.
+    asked
+        What the question says.
+    removed
+        What stderr says after the undeploy.
+    """
+    api = FakeApi()
+    api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
+    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
+        json=_version_with(manifest),
+    )
+    refused = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev")
+    assert refused.exit_code == 2
+    assert asked in " ".join(_plain(refused.output).split())
+    done = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev", "--yes")
+    assert done.exit_code == 0, done.output
+    assert removed in " ".join(_plain(done.stderr).split())
+
+
+@pytest.mark.parametrize("count", [0, True])
+def test_undeploy_counts_no_pointers_for_a_count_that_is_none(
+    tmp_path: Path, count: object
+) -> None:
+    """A zero, or a value that is no plain int (``True`` is one to Python), adds no phrase.
+
+    Parameters
+    ----------
+    tmp_path
+        The CLI's state directory.
+    count
+        The `hidden_pointer_models` the server sent.
+    """
+    api = FakeApi()
+    api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
+    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
+        json=_version_with({"models": {"pointers": {}}, "hidden_pointer_models": count}),
+    )
+    refused = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev")
+    assert refused.exit_code == 2
+    assert "pointers" not in refused.output
+    done = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev", "--yes")
+    assert done.exit_code == 0, done.output
+    assert "pointers" not in done.stderr
+
+
+def test_undeploy_counts_hidden_pointers_on_no_stream_with_json_output(tmp_path: Path) -> None:
+    """``--output json`` keeps stderr empty, the count of hidden pointers included."""
+    api = FakeApi()
+    api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
+    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
+        json=_version_with({"models": {"pointers": {}}, "hidden_pointer_models": 2}),
+    )
+    done = invoke(
+        make_state(tmp_path, api),
+        "--output",
+        "json",
+        "undeploy",
+        "analytics",
+        "--env",
+        "dev",
+        "--yes",
+    )
+    assert done.exit_code == 0, done.output
+    assert done.stderr == ""
+
+
+_TEST = {"name": "retention_jan", "split": {"challenger": "10%"}}
+"""An A/B test as a project version's manifest records it."""
+
+
+@pytest.mark.parametrize(
+    ("manifest", "asked", "ended"),
+    [
+        (
+            {"models": {"ab_tests": {"gold.m": _TEST}}},
+            "It ends its A/B tests (gold.m retention_jan (challenger 10%)); their history stays, "
+            "and a deploy that names a test again resumes it with the same groups.",
+            "Ended A/B tests: gold.m retention_jan (challenger 10%)",
+        ),
+        (
+            {"models": {"ab_tests": {"gold.m": _TEST}}, "hidden_ab_test_models": 2},
+            "It ends its A/B tests (gold.m retention_jan (challenger 10%)) and the A/B tests of "
+            "2 models you may not read;",
+            "Ended A/B tests: gold.m retention_jan (challenger 10%), and the A/B tests of 2 models "
+            "you may not read",
+        ),
+        (
+            {"models": {"ab_tests": {}}, "hidden_ab_test_models": 1},
+            "It ends the A/B test of 1 model you may not read;",
+            "Ended the A/B test of 1 model you may not read",
+        ),
+    ],
+)
+def test_undeploy_names_the_ab_tests_it_ends(
+    tmp_path: Path, manifest: dict[str, Any], asked: str, ended: str
+) -> None:
+    """The tests of models you may read by name, the others only counted (#1098).
+
+    Parameters
+    ----------
+    tmp_path
+        The CLI's state directory.
+    manifest
+        The current project version's manifest, as the server filtered it.
+    asked
+        What the question says.
+    ended
+        What stderr says after the undeploy.
+    """
+    api = FakeApi()
+    api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
+    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
+        json=_version_with(manifest),
+    )
+    refused = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev")
+    assert refused.exit_code == 2
+    assert asked in " ".join(_plain(refused.output).split())
+    assert "pointers" not in refused.output
+    done = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev", "--yes")
+    assert done.exit_code == 0, done.output
+    assert ended in " ".join(_plain(done.stderr).split())
+    as_json = invoke(
+        make_state(tmp_path, api),
+        "--output",
+        "json",
+        "undeploy",
+        "analytics",
+        "--env",
+        "dev",
+        "--yes",
+    )
+    assert as_json.exit_code == 0, as_json.output
+    assert as_json.stderr == ""
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        {"models": {"ab_tests": {"gold.m": "retention_jan"}}},
+        {"models": {"ab_tests": {"gold.m": {"split": {}}}}},
+        {"models": {"ab_tests": []}, "hidden_ab_test_models": True},
+        {"models": {"ab_tests": {}}, "hidden_ab_test_models": 0},
+    ],
+)
+def test_undeploy_names_no_ab_test_it_cannot_read(tmp_path: Path, manifest: dict[str, Any]) -> None:
+    """A test without a name, or a count that is no positive int, adds nothing.
+
+    Parameters
+    ----------
+    tmp_path
+        The CLI's state directory.
+    manifest
+        The current project version's manifest.
+    """
+    api = FakeApi()
+    api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
+    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
+        json=_version_with(manifest),
+    )
+    refused = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev")
+    assert refused.exit_code == 2
+    assert "A/B" not in refused.output
+    done = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev", "--yes")
+    assert done.exit_code == 0, done.output
+    assert "A/B" not in done.output + done.stderr
+
+
+@pytest.mark.parametrize("split", [None, "10%", []], ids=["missing", "text", "list"])
+def test_undeploy_names_a_test_without_a_readable_split_by_its_name(
+    tmp_path: Path, split: object
+) -> None:
+    """The model and the test's name are enough to say which test ends.
+
+    Parameters
+    ----------
+    tmp_path
+        The CLI's state directory.
+    split
+        The test's `split`, `None` for none.
+    """
+    test: dict[str, object] = {"name": "retention_jan"}
+    if split is not None:
+        test["split"] = split
+    api = FakeApi()
+    api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
+    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    api.on(
+        "GET",
+        f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
+        json=_version_with({"models": {"ab_tests": {"gold.m": test}}}),
+    )
+    refused = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev")
+    assert "It ends its A/B tests (gold.m retention_jan);" in " ".join(
+        _plain(refused.output).split()
+    )
+    done = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev", "--yes")
+    assert _plain(done.stderr).splitlines()[-1] == "Ended A/B tests: gold.m retention_jan"
+
+
+def test_undeploy_names_pointers_and_ab_tests_together(tmp_path: Path) -> None:
+    """Both in one question, pointers first, and one report line each."""
+    api = FakeApi()
+    api.on("DELETE", "/api/v1/environments/dev/deployments/analytics", status=204)
+    api.on("GET", "/api/v1/environments/dev/deployments", json=[_DEPLOYMENT])
+    manifest = {
+        "models": {"pointers": {"gold.m": {"challenger": 5}}, "ab_tests": {"gold.m": _TEST}}
+    }
+    api.on(
+        "GET",
+        f"/api/v1/environments/dev/project-versions/{_DEPLOYMENT['project_version_id']}",
+        json=_version_with(manifest),
+    )
+    refused = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev")
+    asked = " ".join(_plain(refused.output).split()).removeprefix("Error: ")
+    assert asked.startswith(
+        "Undeploy analytics from dev? This removes its model pointers (gold.m challenger (5)); "
+        "a scoring asset that reads one of them by name fails until a deploy sets it again. It "
+        "ends its A/B tests (gold.m retention_jan (challenger 10%)); their history stays, and a "
+        "deploy that names a test again resumes it with the same groups."
+    )
+    done = invoke(make_state(tmp_path, api), "undeploy", "analytics", "--env", "dev", "--yes")
+    err = _plain(done.stderr)
+    assert "Removed model pointers: gold.m challenger (5)" in err
+    assert "Ended A/B tests: gold.m retention_jan (challenger 10%)" in err
+
+
 def test_undeploy_names_no_pointers_when_the_version_cannot_be_read_but_still_sends_it(
     tmp_path: Path,
 ) -> None:

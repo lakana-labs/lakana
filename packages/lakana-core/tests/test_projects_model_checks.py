@@ -410,7 +410,6 @@ def _dimension(**fields: object) -> ParsedAsset:
 def test_a_history_dimension_generates_three_key_checks() -> None:
     checks = generated_checks([_dimension(checks={"key": "warn"})], {}, default_on_failure="block")
     assert [c.check for c in checks] == ["key_not_null", "key_unique", SURROGATE_KEY_UNIQUE]
-    assert SURROGATE_KEY_UNIQUE == "surrogate_key_unique"
     assert {c.on_failure for c in checks} == {"warn"}
     assert {c.generated for c in checks} == {GeneratedFrom("key", ("customer_id",), history=True)}
     assert [c.description for c in checks] == [

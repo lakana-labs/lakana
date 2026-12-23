@@ -22,9 +22,10 @@ import pytest
 from fastapi.testclient import TestClient
 from pyiceberg.catalog.rest import RestCatalog
 from pyiceberg.exceptions import NoSuchTableError
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import shared_seaweedfs
 from sqlalchemy import Connection, Engine, bindparam, func, select, text, update
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 import lakana
 from lakana._models import Run as SdkRun
@@ -45,7 +46,6 @@ from lakana_core.models import (
     AttemptOutcome,
     AuditEvent,
     AuditEventType,
-    Base,
     Environment,
     Principal,
     PrincipalType,
@@ -106,7 +106,6 @@ from tests.integration_helpers import unique_name as _name
 from tests.integration_helpers import wait_for_lock_waiter as _wait_for_lock_waiter
 from tests.integration_helpers import write_check as _write_check
 from tests.python_asset_helpers import long_sql, serving
-from tests.server_test_helpers import SeaweedFsContainer
 
 pytestmark = pytest.mark.integration
 
@@ -150,8 +149,8 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Stack]:
     """
     roots = tmp_path_factory.mktemp("repos")
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres(schema="orm") as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         seaweedfs.get_client().make_bucket("lakana")
         settings = Settings(
@@ -160,9 +159,6 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Stack]:
             bootstrap_pat_secret="m5c1integrationsecret",
             repo_roots=[str(roots)],
         )
-        engine = create_engine(settings.database)
-        Base.metadata.create_all(engine)
-        engine.dispose()
         config = seaweedfs.get_config()
         yield _Stack(
             settings=settings,
@@ -1000,16 +996,25 @@ def _claim_with_short_lease(
     return env, repo, claims
 
 
-def _expire_leases(db: Engine) -> None:
-    """Wait until every held lease is past its expiry on the database's clock.
+def _expire_leases(db: Engine, claims: list[ClaimedTask]) -> None:
+    """Wait until the leases of these claims are past their expiry on the database's clock.
+
+    Only these claims' leases: the module's database also holds the 60 s leases of other tests,
+    which this test never waits on.
 
     Parameters
     ----------
     db
         The metadata database engine.
+    claims
+        The claims whose leases are to expire.
     """
     with Session(db) as session:
-        newest = session.scalars(select(func.max(TaskRun.lease_expires_at))).one()
+        newest = session.scalars(
+            select(func.max(TaskRun.lease_expires_at)).where(
+                TaskRun.id.in_([claim.task_run_id for claim in claims])
+            )
+        ).one()
         remaining = (newest - db_now(session)).total_seconds() if newest else 0
     time.sleep(max(remaining, 0) + 0.3)
 
@@ -1022,7 +1027,7 @@ def test_a_late_renewal_beats_a_reclaim_that_has_read_the_expired_lease(
     db: Engine = client.app.state.engine
     _, _, claims = _claim_with_short_lease(stack, admin, client, 1)
     task = claims[0]
-    _expire_leases(db)
+    _expire_leases(db, claims)
     with Session(db) as session:
         now = db_now(session)
         transitions = sched_tick(load_snapshots(session), now, lambda: 0.5)
@@ -1050,7 +1055,7 @@ def test_a_reclaim_beats_a_late_finish_and_the_zombie_writes_nothing(
     db: Engine = client.app.state.engine
     _, _, claims = _claim_with_short_lease(stack, admin, client, 1)
     zombie = claims[0]
-    _expire_leases(db)
+    _expire_leases(db, claims)
     _tick(client)
     _tick(client)  # retry_delay is 0: pending → ready
     with Session(db) as session:
@@ -1095,7 +1100,7 @@ def test_reclaim_and_finish_racing_exactly_one_wins_per_task(
     client, admin = sdk
     db: Engine = client.app.state.engine
     _, _, claims = _claim_with_short_lease(stack, admin, client, 10)
-    _expire_leases(db)
+    _expire_leases(db, claims)
     barrier = threading.Barrier(2)
     finished: dict[uuid.UUID, bool] = {}
 

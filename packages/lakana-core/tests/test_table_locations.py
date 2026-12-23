@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from core_test_helpers import copied_catalog
 from pyiceberg.io import FileIO, InputFile, OutputFile
 from pyiceberg.schema import Schema
 from pyiceberg.types import LongType, NestedField
@@ -41,7 +42,6 @@ from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
 from lakana_core.errors import ConflictError, ValidationError, WriteOutcomeUnknownError
 from lakana_core.models import (
-    Base,
     Environment,
     PrincipalType,
     Table,
@@ -54,21 +54,24 @@ from lakana_core.storage.resolver import ResolvedStorage, StorageResolver
 
 
 @pytest.fixture
-def session(tmp_path: Path) -> Iterator[Session]:
+def session(tmp_path: Path, catalog_template: Path) -> Iterator[Session]:
     """Provide the writer's session on a SQLite file (overrides the in-memory one).
 
     Parameters
     ----------
     tmp_path
         Holds the database file and, under `store/`, the environment's storage.
+    catalog_template
+        The session's database with the schema created, copied for this one.
 
     Yields
     ------
     Session
         A session whose schema has been created from the models.
     """
-    engine = create_engine(DatabaseConfig(url=f"sqlite:///{tmp_path / 'catalog.db'}"))
-    Base.metadata.create_all(engine)
+    engine = create_engine(
+        DatabaseConfig(url=copied_catalog(catalog_template, tmp_path / "catalog.db"))
+    )
     with Session(engine) as s:
         yield s
     engine.dispose()
@@ -699,7 +702,11 @@ def test_cleanup_location_deletes_only_inside_the_location_and_says_so(
 def test_cleanup_location_reports_what_it_could_not_do(
     session: Session, principal: PrincipalRef, store: Path
 ) -> None:
-    """Outside the root, a failed listing and a failed delete each answer `False`."""
+    """Outside the root, a failed listing and a failed delete each answer `False`.
+
+    Any error, not only one of the operating system: a cleanup runs after the caller's own error
+    and must never replace it.
+    """
     _catalog(session, principal, store)
     resolved = _resolved(session)
     assert writes_module.cleanup_location(resolved, "file:///elsewhere/t") is False
@@ -712,6 +719,9 @@ def test_cleanup_location_reports_what_it_could_not_do(
         assert writes_module.cleanup_location(resolved, location) is False
     with mock.patch.object(storage, "delete", side_effect=PermissionError("no")):
         assert writes_module.cleanup_location(resolved, location) is False
+    for method in ("list", "delete"):
+        with mock.patch.object(storage, method, side_effect=RuntimeError("storage outage")):
+            assert writes_module.cleanup_location(resolved, location) is False
     assert file.exists()
 
 

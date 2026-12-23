@@ -90,12 +90,17 @@ class _Api:
     ----------
     commit
         The status the model's commit answers; 201 answers the version.
+    code
+        The `code` of a refused commit.
     tracked
         What each commit answers for `tracked`, in turn; the field is left out when `None`.
     """
 
-    def __init__(self, commit: int = 201, tracked: list[bool] | None = None) -> None:
+    def __init__(
+        self, commit: int = 201, tracked: list[bool] | None = None, code: str = "permission_denied"
+    ) -> None:
         self.commit = commit
+        self.code = code
         self.tracked = tracked
         self.calls: list[tuple[str, str]] = []
         self.bodies: list[object] = []
@@ -131,7 +136,8 @@ class _Api:
             self.bodies.append(json.loads(request.content))
             if self.commit != 201:
                 return httpx.Response(
-                    self.commit, json={"detail": "refused", "type": "PermissionDenied"}
+                    self.commit,
+                    json={"detail": "refused", "type": "PermissionDenied", "code": self.code},
                 )
             if self.tracked is None:
                 return httpx.Response(201, json=_VERSION)
@@ -221,6 +227,16 @@ def test_store_withdraws_its_upload_on_failure(tmp_path: Path) -> None:
     with pytest.raises(PermissionDenied, match="refused"):
         api.models().store("dev", "models.churn", tmp_path, record={"format": "skops"})
     assert api.calls[-1] == ("DELETE", f"{_ARTIFACTS}/uploads/u-1")
+
+
+def test_store_keeps_an_upload_whose_version_is_stored(tmp_path: Path) -> None:
+    """`model_tracking_refused`: the version is stored, so there is no upload to withdraw (#991)."""
+    (tmp_path / "model.pkl").write_bytes(b"model")
+    api = _Api(commit=403, code="model_tracking_refused")
+    with pytest.raises(PermissionDenied) as caught:
+        api.models().store("dev", "models.churn", tmp_path, record={"format": "skops"})
+    assert caught.value.code == "model_tracking_refused"
+    assert ("DELETE", f"{_ARTIFACTS}/uploads/u-1") not in api.calls
 
 
 def test_version_reads_runs_code_and_features() -> None:

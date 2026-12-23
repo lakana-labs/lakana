@@ -312,6 +312,7 @@ lakana deploy --env dev
 capture_end
 grep -Fq "gold.churn_model champion: 2 → 3" "$captured"
 test "$(grep -c "warning:" "$captured")" -eq 1
+grep -Fxq 'warning: gold.churn_holdout_scores: input `model` shadows pointer `challenger` of `gold.churn_model`, which dev does not set; its runs score without it until it is set.' "$captured"
 promoted=$(git rev-parse HEAD)
 
 capture_start
@@ -457,7 +458,9 @@ grep -Fxq '  A/B test `retention_jan` of `gold.churn_model` starts: challenger 1
 # gold.churn_scores and gold.churn_holdout_scores act on the champion without split=: they score
 # as before, and the deploy says so, once for each.
 test "$(grep -c "warning:" "$captured")" -eq 2
-test "$(grep -Fxc 'warning: Input `model` acts on `champion` of `gold.churn_model`, where dev runs A/B test `retention_jan`; add split=[<key columns>] to take part.' "$captured")" -eq 2
+for asset in gold.churn_holdout_scores gold.churn_scores; do
+  grep -Fxq "warning: $asset: input \`model\` acts on \`champion\` of \`gold.churn_model\`, where dev runs A/B test \`retention_jan\`; add split=[<key columns>] to take part." "$captured"
+done
 
 capture_start
 # docs:start ab-run

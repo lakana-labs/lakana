@@ -8,13 +8,13 @@ Every module, class, function, and method needs a numpydoc-style docstring. Ther
 `[tool.ruff.lint.pydocstyle]` table in `pyproject.toml` — it was deleted along with
 `convention = "numpy"` when the project was set up. Setting a `convention` would make ruff *restrict*
 the pydocstyle rule set to that convention's defaults, which would have left `D417`
-(`undocumented-param`) off, since the numpy convention preset doesn't enable it. Instead,
+(`undocumented-parameter`) off, since the numpy convention preset doesn't enable it. Instead,
 `pyproject.toml`'s `[tool.ruff.lint]` selects the whole `"D"` group (plus preview `"DOC"`),
 which turns on every pydocstyle rule including `D417`, and then carves out only the rules
 that would fight numpydoc's format via an explicit `ignore` list — by rule *name*, not
 code, per `RUF201` (see "Two ruff quirks worth knowing" below): things like
-`incorrect-blank-line-before-class` (D203) and `multi-line-summary-first-line`/
-`multi-line-summary-second-line` (D212/D213), which conflict with where numpydoc puts the
+`incorrect-blank-line-before-class-docstring` (D203) and `multiline-docstring-summary-on-separate-line`/
+`multiline-docstring-summary-on-first-line` (D212/D213), which conflict with where numpydoc puts the
 summary and the class docstring's blank line. It is not optional decoration: ruff checks
 that a docstring exists, and the preview `DOC` rules cross-check it against the real
 signature — a missing `Returns` section (`DOC201`) or an undocumented `Raises` (`DOC501`)
@@ -30,7 +30,7 @@ name a raised error as `lakana.errors.X` for an `X` that `lakana` exports (or a 
 parameter. A helper of such a module stays out of its `__all__`, which is what it promises.
 
 **`D417`'s real precondition — read this before assuming a missing `Parameters` section is
-caught.** `D417` (`undocumented-param`) only compares an *existing* `Parameters` section
+caught.** `D417` (`undocumented-parameter`) only compares an *existing* `Parameters` section
 against the function's signature: write a `Parameters` section that lists some but not all
 parameters, and it flags the ones you left out. Omit the `Parameters` section entirely,
 and `D417` has nothing to compare against, so it stays silent — a function can be
@@ -41,11 +41,11 @@ on the author, not the gate — the docstring-exists check (`D103` etc.) only re
 docstring to be present, not that it document parameters.
 
 The opposite drift — a docstring that still documents a parameter a refactor removed from
-the signature — is caught independently by `DOC102` (`docstring-extraneous-parameter`),
+the signature — is caught independently by `DOC102` (`extraneous-docstring-parameter`),
 which does not depend on `D417` or on whether the `Parameters` section is complete:
 
 ```
-docstring-extraneous-parameter: Documented parameter `b` is not in the function's signature
+extraneous-docstring-parameter: Documented parameter `b` is not in the function's signature
 ```
 
 **Good:**
@@ -73,8 +73,8 @@ def read_baseline(path: Path) -> float:
 `uv run ruff check --no-cache` against the repo's real config:
 
 ```
-undocumented-param: Missing argument description in the docstring for `read_baseline`: `verbose`
-docstring-missing-returns: `return` is not documented in docstring
+undocumented-parameter: Missing argument description in the docstring for `read_baseline`: `verbose`
+missing-docstring-returns-section: `return` is not documented in docstring
 ```
 
 ```python
@@ -94,7 +94,7 @@ def read_baseline(path: Path, verbose: bool) -> float:
 `D417` fires here only because the docstring *has* a `Parameters` section and `verbose` is
 missing from it — deleting the whole `Parameters` section (as this example used to do)
 would silence `D417` even though `path` and `verbose` would then both be undocumented; see
-"`D417`'s real precondition" above. `DOC201` (`docstring-missing-returns`) fires
+"`D417`'s real precondition" above. `DOC201` (`missing-docstring-returns-section`) fires
 independently, for the missing `Returns` section.
 
 Two exceptions, both in `pyproject.toml`: magic methods (`D105`) and `__init__` (`D107`,
@@ -102,7 +102,7 @@ documented on the class instead) don't need their own docstring. Test modules an
 functions are also exempt (`D100`/`D103` ignored under `**/tests/**`) — a test reads as its
 own documentation.
 
-`DOC502` (`docstring-extraneous-exception`) is deliberately ignored too. It would otherwise
+`DOC502` (`extraneous-docstring-exception`) is deliberately ignored too. It would otherwise
 flag a delegating wrapper — a function with no `raise` of its own that documents an
 exception raised by something it calls — for documenting an exception "it doesn't raise."
 `NamespacePath.parse` and `.child` (`packages/lakana-core/src/lakana_core/identifiers.py`) hit
@@ -157,12 +157,24 @@ a reviewer's or an agent's. Don't send an LLM to do a linter's job.
 
 ## Pinned-tool policy
 
-`ruff` (`0.16.7`) and `ty` (`0.0.80`) are pinned to exact versions in the root
-`pyproject.toml` `[dependency-groups] dev` list — no `>=`, no floating range. `ty` is still
-`0.0.x`; its behaviour can change between patch releases, so an upgrade is a deliberate PR
-that bumps the pin and fixes whatever it flags differently, never a side effect of an
-unrelated change. The same discipline applies to `ruff`: a version bump is its own commit
-so a lint-rule change is never hidden inside a feature diff.
+`ruff` and `ty` are pinned to exact versions in the root `pyproject.toml` `[dependency-groups] dev`
+list: no `>=`, no floating range. A new release can flag code it accepted before, so an upgrade is a
+deliberate change that bumps the pin and fixes what it reports, never a side effect of a feature.
+
+## Dependency updates
+
+Dependabot opens its pull requests per tool or group. They land together, to run CI once:
+
+- **Routine updates share one pull request**, `ruff`, `ty` and the interface's tools included. Each
+  Dependabot pull request is one commit on the branch (`git cherry-pick`), and the description lists
+  every version, because the squash merge leaves one commit on `main`. Its title starts with `deps:`
+  as soon as one of them ships, so that the changelog shows it.
+- **An update gets a pull request of its own** when it is a new major version, or when Lakana's code
+  has to change for it. A new `0.x` counts as major only if its release notes name a breaking change
+  that reaches Lakana. A test that only has to follow the new version stays in the shared one.
+- **Nothing else goes in.** No feature or fix shares a pull request with an update.
+
+Read the release notes of what ships before it lands. Close what Dependabot leaves open afterwards.
 
 ## Duplicated code
 
@@ -177,7 +189,8 @@ ratchet" in `docs/agent/testing.md`). The message lists the new blocks as
    comment beside them that says why. Ignored blocks are not counted; the reason is reviewed in
    the pull request.
 3. **Never** raise `scripts/duplication-baseline.json` by hand. If duplication fell, lower it in
-   the same pull request: `uv run python scripts/duplication_ratchet.py --update`.
+   the same pull request: `uv run python scripts/duplication_ratchet.py --update`. The one exception,
+   a new jscpd version, is in `docs/agent/testing.md`, "The duplication ratchet".
 
 ## The `ui/` project
 
@@ -195,11 +208,12 @@ gates are in "The `ui/` gates" in `docs/agent/testing.md`.
   tree and reads the routes from the committed `docs/site/reference/openapi.json` (kept equal to the app
   by CI's `generate_reference.py --check`) and fails on a missing, stale or invalid entry, naming it and the next step.
   A `ui` or `read` entry may carry `done: true` once the interface shows it (set by the pull request that builds it); `git` and `exception` entries refuse it, and only `true` is accepted. Every part of M7 is finished and part 9 is built entry by entry, so the test fails on a `ui` or `read` entry without `done: true` (`FINISHED_PARTS` in `scripts/check_ui_parity.py`); what the interface does not show yet is `class: git` with a reason that links the issue that builds it.
-- **Exact pins, one tool per pull request.** Every dependency is an exact version
+- **Exact pins.** Every dependency is an exact version
   (`ui/.npmrc`: `save-exact`, `engine-strict`, `ignore-scripts`), Node is the `26` line
   (`ui/.nvmrc`, `engines.node`). Dependabot groups what ships (`ui-runtime`) and the few
   development pins that only work together (`ui-vitest`, `ui-size-limit`, `ui-react-types`,
-  `ui-testing-library`); every other tool upgrades alone, like ruff and ty above.
+  `ui-testing-library`); it proposes every other tool alone, so that each is a commit of its own
+  when they land together ("Dependency updates" above).
   `ui/src/shell/useAddressParams.ts` and `ui/src/jobs/useJobsFilter.ts` read React Router
   internals (`UNSAFE_DataRouterContext`, `UNSAFE_NavigationContext`, the data router's state,
   the history's `location`, a promise from `navigate`), since no supported API gives the
@@ -340,7 +354,7 @@ gates are in "The `ui/` gates" in `docs/agent/testing.md`.
 ## Upper bounds on the deeply used dependencies
 
 `sqlglot` and `pyiceberg` (`lakana-core`) and `duckdb` (`lakana-worker`) carry an upper bound:
-`sqlglot>=30.31.0,<31`, `pyiceberg>=0.12,<0.13`, `duckdb>=2.0.1,<3`. Lakana uses their APIs deeply
+`sqlglot>=30.31.0,<30.40`, `pyiceberg>=0.12,<0.13`, `duckdb>=2.0.1,<3`. Lakana uses their APIs deeply
 (`sqlglot` drives lineage and the query rewriter for row filters and column masks), and
 they change signatures in minor releases. The lock does not protect a user: `pip install` ignores
 it, so an unbounded requirement takes the newest release on the day it is installed (a `sqlglot`
@@ -360,7 +374,7 @@ the guard's ambiguity check skips the column step. When a minor release has to b
 until the guard is adapted, the hold below it is also an `ignore` in `.github/dependabot.yml`,
 or the weekly group raises the bound itself (#528 did); `scripts/tests/test_dependency_bounds.py`
 fails when the two disagree. Lift both together, once the guard is adapted without weakening a
-check.
+check. Today's hold is `<30.40`: Lakana's parser is not adapted to sqlglot 30.40 yet.
 
 To raise a bound: its own pull request (the Dependabot updates keep the lock current inside the
 bounds), after reading the upstream changelog, with the suite green on the new version.
@@ -378,6 +392,10 @@ build the same as strong copyleft. `scripts/check_licenses.py` runs in `security
 every PR, over an environment with every dependency group **and every extra of every
 workspace package** (`uv run --all-groups --all-extras --all-packages pip-licenses`): a
 dependency only `lakana[assets]` pulls in is judged like any other.
+Each package is judged by one source: its licence expression, else its classifiers, else the free
+`License` text (`--from=all` and `reported_licence`). pip-licenses 6 joins the classifiers and the
+free text by default, and the gate reads a joined list as a choice, so a GPL classifier beside
+`License: MIT` would pass.
 A Python package whose metadata names no licence (`pip-licenses` reports `UNKNOWN`, or the text is empty, `none` or `n/a`; the same on the npm
 side) fails too, unless it has an entry in `UNKNOWN_PYTHON_LICENCES`, keyed by name and version, that records the licence read from its own
 files and where it was checked (`atheris` 3.1.0: Apache-2.0, the bundled `LICENSE` file). Another version fails until checked

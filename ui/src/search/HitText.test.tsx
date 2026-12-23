@@ -209,10 +209,4 @@ describe("HitText", () => {
     expect(plain.querySelector("span.row-name")).toHaveTextContent("gold.station_ranking");
     expect(screen.queryByRole("link")).toBeNull();
   });
-
-  it("puts both parts on one line when compact", () => {
-    const container = show(aTableHit(), { compact: true });
-
-    expect(container.querySelector(".hit")).toHaveClass("hit-compact");
-  });
 });

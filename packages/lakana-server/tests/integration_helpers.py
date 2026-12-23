@@ -80,6 +80,9 @@ def commit_files(path: Path, files: dict[str, str]) -> str:
     if not (path / ".git").exists():
         path.mkdir(parents=True, exist_ok=True)
         _git(path, "init", "-q")
+        # A project may hold wheels of 100 MB in all: storing them uncompressed makes a commit
+        # and a clone several times quicker, and the repository is thrown away.
+        _git(path, "config", "core.compression", "0")
     for relative, content in files.items():
         (path / relative).parent.mkdir(parents=True, exist_ok=True)
         (path / relative).write_text(content)

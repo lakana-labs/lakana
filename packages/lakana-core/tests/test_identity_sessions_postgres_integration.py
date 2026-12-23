@@ -8,17 +8,17 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 
 import pytest
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.auth import AllowAllAuthorization
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
 from lakana_core.errors import SessionEndedError
 from lakana_core.identity.sessions import SessionService
-from lakana_core.models import AuditEvent, AuditEventType, Base, Principal, PrincipalType
+from lakana_core.models import AuditEvent, AuditEventType, Principal, PrincipalType
 
 pytestmark = pytest.mark.integration
 
@@ -32,9 +32,8 @@ def engine() -> Iterator[Engine]:
     Engine
         An engine on it.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres(schema="orm") as pg:
         engine = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(engine)
         yield engine
         engine.dispose()
 

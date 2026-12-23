@@ -11,13 +11,14 @@ from typing import cast
 
 import pytest
 import sqlalchemy
+from core_test_helpers import copied_catalog
 from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
-from lakana_core.models import Base, SchedulerLease
+from lakana_core.models import SchedulerLease
 from lakana_core.runs.leader import (
     ADVISORY_LOCK_KEY,
     HeartbeatLock,
@@ -30,21 +31,24 @@ NOW = datetime(2026, 10, 3, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture
-def engine(tmp_path: Path) -> Iterator[sqlalchemy.Engine]:
+def engine(tmp_path: Path, catalog_template: Path) -> Iterator[sqlalchemy.Engine]:
     """Build a file-backed SQLite engine with the schema, so two elections share one database.
 
     Parameters
     ----------
     tmp_path
         Pytest's per-test directory.
+    catalog_template
+        The session's database with the schema created, copied for this one.
 
     Yields
     ------
     sqlalchemy.Engine
         The engine, disposed of after the test.
     """
-    built = create_engine(DatabaseConfig(url=f"sqlite:///{tmp_path}/lease.db"))
-    Base.metadata.create_all(built)
+    built = create_engine(
+        DatabaseConfig(url=copied_catalog(catalog_template, tmp_path / "lease.db"))
+    )
     yield built
     built.dispose()
 
@@ -168,7 +172,7 @@ def advisory(engine: sqlalchemy.Engine) -> _FakeAdvisoryLocks:
     """
     locks = _FakeAdvisoryLocks()
     locks.install(engine)
-    engine.dispose()  # pooled connections from create_all predate the functions
+    engine.dispose()  # a pooled connection would predate the functions
     return locks
 
 

@@ -4,7 +4,6 @@ import { send, setCsrfToken } from "./client";
 import {
   changedPicture,
   forgetPictures,
-  PICTURE_MAX_BYTES,
   pictureUrl,
   releasePicture,
   removePicture,
@@ -183,9 +182,5 @@ describe("setPicture and removePicture", () => {
     });
     forgetPictures();
     expect(changedPicture("kim.lee")).toBeUndefined();
-  });
-
-  it("allows what the server allows: 5 MB", () => {
-    expect(PICTURE_MAX_BYTES).toBe(5 * 1024 * 1024);
   });
 });

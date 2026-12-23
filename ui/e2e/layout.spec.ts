@@ -175,20 +175,22 @@ function sideways(page: Page): Promise<{ page: number; lists: number[] }> {
   }));
 }
 
-for (const width of [1280, 1440]) {
-  for (const screen of SCREENS) {
-    test(`${screen.name} at ${String(width)} px: the full width, no sideways scroll, names on one line`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await screen.stub(page);
-      await page.goto(screen.path);
-      await expect(screen.loaded(page)).toBeVisible();
+for (const screen of SCREENS) {
+  // One load per screen: the window is resized, and the page is checked again at each width.
+  test(`${screen.name}: the full width, no sideways scroll, names on one line, at 1280 and 1440 px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await screen.stub(page);
+    await page.goto(screen.path);
+    await expect(screen.loaded(page)).toBeVisible();
 
+    for (const width of [1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
       const { page: overflow, lists } = await sideways(page);
-      expect(overflow, "the page").toBeLessThanOrEqual(0);
+      expect(overflow, `the page at ${String(width)} px`).toBeLessThanOrEqual(0);
       for (const [index, list] of lists.entries()) {
-        expect(list, `list region ${String(index)}`).toBeLessThanOrEqual(0);
+        expect(list, `list region ${String(index)} at ${String(width)} px`).toBeLessThanOrEqual(0);
       }
 
       // The page fills its place: the working area less its gutter, or beside Settings' list.
@@ -203,7 +205,7 @@ for (const width of [1280, 1440]) {
               Number.parseFloat(style.paddingRight);
         return [node.getBoundingClientRect().width, inner];
       });
-      expect(content).toBeGreaterThan(place - 1);
+      expect(content, `at ${String(width)} px`).toBeGreaterThan(place - 1);
       const area = (await page.locator(".shell-main").boundingBox())?.width ?? 0;
       expect(place).toBeGreaterThan(area / 2);
 
@@ -213,9 +215,9 @@ for (const width of [1280, 1440]) {
         .evaluateAll(
           (names) => names.filter((name) => getComputedStyle(name).whiteSpace !== "nowrap").length,
         );
-      expect(wrapping).toBe(0);
-    });
-  }
+      expect(wrapping, `wrapping names at ${String(width)} px`).toBe(0);
+    }
+  });
 }
 
 test("a cut name ends with an ellipsis and shows whole in a tooltip on hover and focus", async ({
@@ -486,8 +488,21 @@ const TOOLBARS: readonly [string, (page: Page) => Promise<unknown>, string, bool
   ["Package indexes", admin(stubPackageIndexes), "/settings/package-indexes", true],
 ];
 
+/** The list screens whose rows open their object, so end in a `›`. */
+const WITH_CHEVRON = new Set([
+  "Connections",
+  "Jobs",
+  "Runs",
+  "Environments",
+  "Repositories",
+  "Package indexes",
+  "People",
+  "Groups",
+  "Recovery links",
+]);
+
 for (const [name, stub, path, counted] of TOOLBARS) {
-  test(`${name}: the toolbar's count on the left, Refresh on the right, its controls one height`, async ({
+  test(`${name}: the toolbar's count, Refresh and controls, and where a row's › ends`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -519,27 +534,10 @@ for (const [name, stub, path, counted] of TOOLBARS) {
         Math.abs((box?.x ?? 0) + (box?.width ?? 0) - ((own?.x ?? 0) + (own?.width ?? 0))),
       ).toBeLessThanOrEqual(1);
     }
-  });
-}
+    if (!WITH_CHEVRON.has(name)) return;
 
-/** The list screens whose rows open their object, so end in a `›`. */
-const WITH_CHEVRON = new Set([
-  "Connections",
-  "Jobs",
-  "Runs",
-  "Environments",
-  "Repositories",
-  "Package indexes",
-  "People",
-  "Groups",
-  "Recovery links",
-]);
-
-for (const [name, stub, path] of TOOLBARS.filter(([screen]) => WITH_CHEVRON.has(screen))) {
-  test(`${name}: each row's › ends at the list's right edge`, async ({ page }) => {
+    // The same page, wider: each row's › ends at the list's right edge.
     await page.setViewportSize({ width: 1440, height: 900 });
-    await stub(page);
-    await page.goto(path);
     await expect(page.locator(".list tbody tr").first()).toBeVisible();
     const gaps = await page.locator(".list").evaluateAll((lists) =>
       lists.flatMap((list) => {
@@ -557,15 +555,16 @@ for (const [name, stub, path] of TOOLBARS.filter(([screen]) => WITH_CHEVRON.has(
   });
 }
 
-for (const width of [1280, 1440]) {
-  test(`Row filters & masks at ${String(width)} px: who, the column and the time stay on one line`, async ({
-    page,
-  }) => {
+test("Row filters & masks at 1280 and 1440 px: who, the column and the time stay on one line", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signInAsAdmin(page);
+  await stubPolicies(page);
+  await page.goto("/settings/access/filters-and-masks");
+  await expect(page.locator(".policies-scroll tbody tr").first()).toBeVisible();
+  for (const width of [1280, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    await signInAsAdmin(page);
-    await stubPolicies(page);
-    await page.goto("/settings/access/filters-and-masks");
-    await expect(page.locator(".policies-scroll tbody tr").first()).toBeVisible();
     // The expression is code and wraps by design; the names and the time beside it never do.
     const tall = await page
       .locator(".policies-scroll .policy-who, .policies-scroll .row-name, .policies-scroll time")
@@ -581,9 +580,9 @@ for (const width of [1280, 1440]) {
           )
           .map((cell) => cell.textContent),
       );
-    expect(tall).toEqual([]);
-  });
-}
+    expect(tall, `at ${String(width)} px`).toEqual([]);
+  }
+});
 
 /**
  * Opens one of the visual suite's shots (its stubs, its address, and what shows it has loaded).

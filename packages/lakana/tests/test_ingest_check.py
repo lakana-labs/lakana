@@ -2546,7 +2546,11 @@ def test_a_mariadb_test_without_a_secret_says_what_it_did_not_check() -> None:
 
 
 def test_the_drivers_are_named_once() -> None:
-    """`DRIVERS` maps each import the check may make to the distribution that brings it."""
+    """`DRIVERS` maps each import the check may make to the distribution that brings it.
+
+    The set is the one docs/agent/security.md lists for the environment that handles
+    credentials: a new driver must change both on purpose.
+    """
     assert set(_check.DRIVERS.values()) == {
         "adbc-driver-postgresql",
         "adbc-driver-sqlite",

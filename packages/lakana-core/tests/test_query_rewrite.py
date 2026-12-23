@@ -1017,24 +1017,6 @@ def test_rewrite_returns_the_original_sql_when_sources_matches_nothing() -> None
     assert "WITH" not in rewritten.sql
 
 
-def test_blacklist_rejects_a_direct_read_parquet_call() -> None:
-    """A user cannot bypass the catalog by calling a file-reading function directly."""
-    with pytest.raises(ValidationError, match="read_parquet"):
-        check_blacklist("SELECT * FROM read_parquet('s3://other-bucket/x.parquet')")
-
-
-def test_blacklist_rejects_a_direct_read_json_call() -> None:
-    """read_json parses as exp.Anonymous; the blacklist must still catch it."""
-    with pytest.raises(ValidationError, match="read_json"):
-        check_blacklist("SELECT * FROM read_json('s3://other-bucket/x.json')")
-
-
-def test_blacklist_rejects_a_direct_read_json_auto_call() -> None:
-    """read_json_auto parses as exp.Anonymous; the blacklist must still catch it."""
-    with pytest.raises(ValidationError, match="read_json_auto"):
-        check_blacklist("SELECT * FROM read_json_auto('s3://other-bucket/x.json')")
-
-
 @pytest.mark.parametrize(
     "function_name",
     [
@@ -1127,16 +1109,6 @@ def test_blacklist_rejects_anything_that_is_not_a_single_query(
     """
     with pytest.raises(ValidationError, match=message):
         check_blacklist(statement)
-
-
-def test_blacklist_allows_ordinary_table_references() -> None:
-    """A normal query against catalog tables is never rejected."""
-    check_blacklist("SELECT id FROM bronze.weather WHERE temp_c > 0")
-
-
-def test_blacklist_allows_a_function_call_that_is_not_blacklisted() -> None:
-    """A function call outside the blacklist is inspected and let through, not rejected."""
-    check_blacklist("SELECT COUNT(*) FROM bronze.weather")
 
 
 @pytest.mark.parametrize(

@@ -350,7 +350,7 @@ def test_all_deploys_asks_the_environments_in_one_batch(
     batches: list[int] = []
 
     class Spy(GrantAuthorization):
-        def permits_each(self, principal, questions):  # type: ignore[no-untyped-def]  # ruff: ignore[missing-type-function-argument, missing-return-type-private-function]
+        def permits_each(self, principal, questions):  # type: ignore[no-untyped-def]  # ruff: ignore[unannotated-parameter, missing-return-annotation-for-private-function]
             batches.append(len(questions))
             return super().permits_each(principal, questions)
 

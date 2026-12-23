@@ -1895,10 +1895,6 @@ def test_a_timeout_that_came_first_is_still_the_reason_when_memory_ended_the_pro
     assert outcome.timed_out is True and outcome.error_message == "timed out after 10s"
 
 
-def test_the_memory_stop_reason_reads_as_the_limit() -> None:
-    assert StopReason.MEMORY.value == "memory limit"
-
-
 def test_a_result_that_landed_before_the_stop_counts_as_succeeded(harness: Harness) -> None:
     """As in M5c1: a write that completed is a success whatever the supervisor saw."""
     _stop_when_seen(harness, b"written", StopReason.CANCELLED)

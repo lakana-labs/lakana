@@ -88,7 +88,7 @@ def _plan_out(plan: AccessPlan) -> AccessPlanOut:
 
 @router.get("/export", response_model=AccessExportOut, responses=errors(403))
 def export_access(
-    scope: Annotated[list[str], Query(max_length=64)] = ["instance"],  # ruff: ignore[mutable-argument-default]
+    scope: Annotated[list[str], Query(max_length=64)] = ["instance"],  # ruff: ignore[mutable-parameter-default]
     principal: PrincipalRef = Depends(get_principal),
     service: AccessService = Depends(get_access_service),
 ) -> AccessExportOut:

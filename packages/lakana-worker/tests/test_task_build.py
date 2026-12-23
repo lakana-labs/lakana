@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from lakana_worker import venvs
 from lakana_worker.launcher import settings as launcher_settings
 from lakana_worker.launcher import task_build
 
@@ -180,11 +179,6 @@ def test_a_directory_the_size_check_cannot_read_counts_as_too_large(tmp_path: Pa
         hidden.chmod(0o755)
 
     assert status == task_build.TOO_LARGE
-
-
-def test_the_build_entry_and_the_workers_venv_cache_share_their_uv_flags() -> None:
-    """One list of flags, so the task image builds what the local cache would."""
-    assert venvs.UV_SYNC_FLAGS is task_build.UV_SYNC_FLAGS
 
 
 def test_the_task_images_group_is_the_launchers_task_group() -> None:

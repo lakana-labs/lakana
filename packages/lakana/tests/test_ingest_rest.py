@@ -1226,6 +1226,7 @@ def test_a_whole_number_cursor_is_sent_as_text(authority: Authority, tmp_path: P
 
 
 def test_the_wall_clock_is_utc() -> None:
+    """Aware, so a `Retry-After` given as an HTTP date can be subtracted from it."""
     assert _http._wall().tzinfo is dt.UTC
 
 

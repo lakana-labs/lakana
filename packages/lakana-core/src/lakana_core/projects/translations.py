@@ -30,7 +30,7 @@ from lakana_core.projects.discovery import (
     folder_entry_refused,
 )
 from lakana_core.projects.glossary import Glossary, TermTexts
-from lakana_core.projects.issues import ProjectIssue
+from lakana_core.projects.issues import ProjectIssue, yaml_issue
 from lakana_core.projects.limits import DeployLimits
 from lakana_core.projects.project_config import (
     MAX_DESCRIPTION_CHARS,
@@ -501,7 +501,7 @@ def parse_translations(
             )
             continue
         except YamlError as exc:
-            issues.append(ProjectIssue(item.path, exc.line, str(exc)))
+            issues.append(yaml_issue(item.path, exc.line, exc))
             continue
         raw = {} if raw is None else raw
         if not isinstance(raw, dict):

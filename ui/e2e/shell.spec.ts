@@ -108,6 +108,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("the shell asks the API only for the stubbed session routes", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const requests: string[] = [];
       page.on("request", (request) => requests.push(request.url()));
 
@@ -126,6 +127,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("no console error on any area", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       // A violation of the content security policy shows up here.
       const errors = consoleErrors(page);
 
@@ -153,6 +155,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("Ctrl+K and Meta+K open the palette; Escape closes it", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await page.goto("/");
       await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
       const dialog = page.getByRole("dialog", { name: "Search" });
@@ -196,6 +199,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("no horizontal scroll at 768 px and at 1280 px", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       for (const width of [768, 1280]) {
         await page.setViewportSize({ width, height: 800 });
         for (const [, path, heading] of AREAS) {
@@ -241,6 +245,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("the area list is reachable by keyboard, in a logical order", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await page.goto("/");
       await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
       await expect(page.getByRole("navigation", { name: "Areas" })).toBeHidden();
