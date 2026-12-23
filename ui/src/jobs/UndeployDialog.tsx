@@ -6,7 +6,7 @@
  * @packageDocumentation
  */
 import { type JSX, useCallback, useEffect, useRef, useState } from "react";
-import { Button, Form, Heading } from "react-aria-components";
+import { Form, Heading } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 
 import { type JobOut, listJobs, undeploy } from "../api/jobs";
@@ -177,16 +177,21 @@ export function UndeployDialog({
                 ? t("jobs.deploys.undeployDialog.kept")
                 : t("jobs.deploys.undeployDialog.keptRunAs", { account: runAs })}
             </p>
-            <TypedName
-              label={t("jobs.deploys.undeployDialog.type", { repository })}
-              typed={typed}
-              onTyped={setTyped}
-              matches={matches}
-              submit={t("jobs.deploys.undeployDialog.confirm")}
-              held={t("jobs.deploys.undeployDialog.held")}
-              busy={attempt.busy}
-              onCancel={close}
-            />
+          </>
+        )}
+        <TypedName
+          label={t("jobs.deploys.undeployDialog.type", { repository })}
+          typed={typed}
+          onTyped={setTyped}
+          matches={matches}
+          submit={t("jobs.deploys.undeployDialog.confirm")}
+          held={t("jobs.deploys.undeployDialog.held")}
+          busy={attempt.busy}
+          onCancel={close}
+          ready={listed !== undefined}
+        />
+        {listed !== undefined && (
+          <>
             <p className="step-status" role="status">
               {attempt.busy ? t("common.working") : ""}
             </p>
@@ -196,13 +201,6 @@ export function UndeployDialog({
               </p>
             )}
           </>
-        )}
-        {listed === undefined && (
-          <div className="step-actions">
-            <Button className="button" onPress={close}>
-              {t("dialog.cancel")}
-            </Button>
-          </div>
         )}
       </Form>
     </ActionDialog>

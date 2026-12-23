@@ -720,7 +720,7 @@ def test_a_list_target_in_a_constructor_names_its_attributes() -> None:
     assert found == [f"tiny.models._Listed.{name}" for name in ("a", "b", "d", "e", "f")]
 
 
-def _bare(x, y=1):  # ruff: ignore[missing-type-function-argument, missing-return-type-private-function]
+def _bare(x, y=1):  # ruff: ignore[unannotated-parameter, missing-return-annotation-for-private-function]
     """Take and give anything.
 
     Parameters

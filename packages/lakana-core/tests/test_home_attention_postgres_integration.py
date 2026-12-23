@@ -20,11 +20,10 @@ from home_test_helpers import (
     grant,
     person,
 )
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
-from lakana_core import migrate
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
 from lakana_core.grants.authorization import GrantAuthorization
@@ -44,9 +43,8 @@ def engine() -> Iterator[Engine]:
     Engine
         An engine on it.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres(schema="migrated") as pg:
         url = pg.get_connection_url()
-        migrate.upgrade(url)
         engine = create_engine(DatabaseConfig(url=url))
         yield engine
         engine.dispose()

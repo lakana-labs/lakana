@@ -7,6 +7,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import type { GraphNodeOut, GraphOut } from "../src/api";
+import { stubNow } from "./clock";
 import { runAxe } from "./axe";
 
 /** The session of a signed-in administrator, as `GET /api/v1/sign-in/session` answers it. */
@@ -1503,7 +1504,7 @@ export async function signInAsAdmin(page: Page): Promise<void> {
 export async function freshTouch(page: Page): Promise<void> {
   await page.route("**/api/v1/sign-in/session", (route) =>
     route.fulfill({
-      json: { ...ADMIN_SESSION, step_up_until: new Date(Date.now() + 3_600_000).toISOString() },
+      json: { ...ADMIN_SESSION, step_up_until: new Date(stubNow() + 3_600_000).toISOString() },
     }),
   );
 }

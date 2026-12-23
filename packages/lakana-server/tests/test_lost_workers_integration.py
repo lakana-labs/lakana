@@ -305,7 +305,10 @@ def test_the_run_is_locked_from_the_fence_to_the_commit(
                 text(
                     "SELECT pid FROM pg_locks l JOIN pg_class c ON c.oid = l.relation "
                     "WHERE c.relname = 'query_runs' AND l.mode = 'RowExclusiveLock' "
-                    "AND l.granted AND l.pid <> pg_backend_pid() LIMIT 1"
+                    "AND l.granted AND l.pid <> pg_backend_pid() "
+                    "AND l.database = "
+                    "(SELECT oid FROM pg_database WHERE datname = current_database()) "
+                    "LIMIT 1"
                 )
             ).scalar_one()
         assert skipped == []

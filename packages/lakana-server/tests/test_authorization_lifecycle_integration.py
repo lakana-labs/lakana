@@ -11,11 +11,9 @@ import time
 import pytest
 import requests
 import uvicorn
-from testcontainers.postgres import PostgresContainer
+from scripts.test_support.postgres import shared_postgres
 
 from lakana_core.config import DatabaseConfig
-from lakana_core.db import create_engine
-from lakana_core.models import Base
 from lakana_server.app import create_app
 from lakana_server.settings import Settings
 
@@ -45,15 +43,12 @@ def test_grants_roles_task_scope_and_the_lockout_guard() -> None:
     database row, so the task-scope check below returns 403 without needing a
     real `bronze.orders` table to exist first.
     """
-    with PostgresContainer("postgres:16-alpine", driver="pg8000") as pg:
+    with shared_postgres(schema="orm") as pg:
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
             bootstrap_pat_key_id="exitcriterion",
             bootstrap_pat_secret="faketoken",
         )
-        schema_engine = create_engine(settings.database)
-        Base.metadata.create_all(schema_engine)
-        schema_engine.dispose()
 
         app = create_app(settings)
         port = _free_port()

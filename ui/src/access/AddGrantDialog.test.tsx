@@ -155,7 +155,9 @@ describe("AddGrantDialog", () => {
       environment: "dev",
       namespace: "sales",
     });
-    expect(server.sent[from]?.path).toBe("/api/v1/sign-in/session");
+    // The name's last search may still go out after the click.
+    const after = server.sent.slice(from).filter(({ path }) => !path.startsWith("/api/v1/groups"));
+    expect(after[0]?.path).toBe("/api/v1/sign-in/session");
     expect(await screen.findByRole("link", { name: "analysts" })).toBeInTheDocument();
     expect(screen.getByText("Granted.")).toBeInTheDocument();
   });

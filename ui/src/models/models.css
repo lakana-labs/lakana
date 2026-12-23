@@ -157,8 +157,11 @@
 
 /* A version's column head on the Compare page: its number and its pointers on one line. */
 .compare-head {
-  justify-content: flex-end;
   white-space: nowrap;
+}
+
+.number > .compare-head {
+  justify-content: flex-end;
 }
 
 /* The comparison tables inside the On outcomes panel: one after another, a hairline apart, as

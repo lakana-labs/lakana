@@ -174,6 +174,7 @@ for (const theme of ["light", "dark"] as const) {
     test("the tabs, Files, Download, Delete, Withdraw and Drop work by keyboard alone; focus returns or lands on the status", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await openArtifact(page);
       // The tabs: each is a link reached with Tab and followed with Enter.
       for (const tab of [...TABS.slice(1), TABS[0], TABS[1]]) {
@@ -260,6 +261,7 @@ for (const theme of ["light", "dark"] as const) {
     test("a git-owned artifact shows Drop disabled, and a screen reader hears why on opening", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await stubGitOwnedArtifact(page);
       await openArtifact(page, "versions");
       const actions = page.getByRole("button", { name: "Actions" });
@@ -285,6 +287,7 @@ for (const theme of ["light", "dark"] as const) {
     test("no horizontal scroll at 320 px on each tab with files open; the lists scroll in their own region", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await page.setViewportSize({ width: 320, height: 640 });
       for (const tab of ["", "lineage", "access"]) {
         await openArtifact(page, tab);
@@ -314,6 +317,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("Download saves the file with its name", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const downloads: string[] = [];
       page.on("download", (download) => downloads.push(download.suggestedFilename()));
       await openArtifact(page, "versions");
@@ -349,6 +353,7 @@ for (const theme of ["light", "dark"] as const) {
     test("the artifact page asks only for stubbed routes and logs no console error", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const errors = consoleErrors(page);
       const requests: string[] = [];
       page.on("request", (request) => requests.push(request.url()));

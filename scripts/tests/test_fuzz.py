@@ -29,6 +29,7 @@ from lakana_core.query_rewrite import (
     extract_table_refs,
     rewrite_query,
 )
+from lakana_core.sql_dialect import SqlTooComplexError
 
 ROOT = Path(__file__).resolve().parents[2]
 FUZZ = ROOT / "fuzz"
@@ -318,6 +319,7 @@ def _raising(error: BaseException) -> Callable[..., None]:
         ("query_guard", "_check_blacklist", ValidationError("refused")),
         ("query_guard", "_extract_lineage", ValidationError("refused")),
         ("query_guard", "_rewrite_query", ValidationError("refused")),
+        ("query_guard", "_extract_lineage", SqlTooComplexError("too many steps")),
         ("project_files", "parse_front_matter", ValidationError("refused")),
         ("project_files", "parse_project_config", ValidationError("refused")),
         ("access_file", "parse_access_file", AccessFileError(["refused"])),

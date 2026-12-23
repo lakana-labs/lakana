@@ -51,6 +51,7 @@ from typing import Literal
 
 import sqlglot.expressions as exp
 
+from lakana_core import sql_dialect
 from lakana_core.catalog.json_schema import ColumnSpec
 from lakana_core.errors import ValidationError
 from lakana_core.identifiers import shown
@@ -450,12 +451,12 @@ class _Checker:
             return f"`{shown(inner.name)}`"
         if isinstance(inner, exp.Literal):
             kind = "text" if inner.is_string else "number"
-            return f"the {kind} {shown(inner.sql(dialect='duckdb'))}"
+            return f"the {kind} {shown(sql_dialect.render(inner))}"
         if isinstance(inner, exp.Neg) and isinstance(inner.this, exp.Literal):
-            return f"the number {shown(inner.sql(dialect='duckdb'))}"
+            return f"the number {shown(sql_dialect.render(inner))}"
         if isinstance(inner, exp.CurrentUser):
             return "current_user()"
-        return shown(inner.sql(dialect="duckdb"))
+        return shown(sql_dialect.render(inner))
 
     def type_of(self, node: exp.Expression) -> _Type:
         """Work out the type of an expression, refusing the first part that would need a cast.
@@ -806,7 +807,7 @@ class _Checker:
         moment = _utc_moment(other_type.moment)
         if moment is not None and _NS_LOW <= moment <= _NS_HIGH:
             return
-        text = shown(_unwrap(other).sql(dialect="duckdb"))
+        text = shown(sql_dialect.render(_unwrap(other)))
         if left_type.family == "timestamptz" and moment is not None:
             subject_type = left_type if left_type.kind == "ns" else right_type
             raise self.refuse(
@@ -906,7 +907,7 @@ class _Checker:
             )
             rule = _rule_for(column_type, literal_type)
             if rule is not None:
-                text = shown(_unwrap(literal).sql(dialect="duckdb"))
+                text = shown(sql_dialect.render(_unwrap(literal)))
                 raise self.refuse(
                     f"{self.describe(column)} is {column_type.name}; compare it with {rule}, "
                     f"not {text}."
@@ -947,7 +948,7 @@ class _Checker:
                 f"{head} but {self.describe(other)} is {other_type.name}; "
                 f"compare {what} of the same type."
             )
-        shown_other = shown(inner.sql(dialect="duckdb"))
+        shown_other = shown(sql_dialect.render(inner))
         family = subject_type.family
         if family in ("uuid", "time", "binary"):
             return (
@@ -1067,7 +1068,7 @@ class _Checker:
         if wanted.family not in _NUMBERS:
             return
         inner = _unwrap(node)
-        text = shown(inner.sql(dialect="duckdb"))
+        text = shown(sql_dialect.render(inner))
         if found.value is not None:
             rule = _rule_for(wanted, found)
             if rule is None:

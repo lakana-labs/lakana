@@ -1130,7 +1130,10 @@ def test_an_argument_error_is_not_retried(root: Path) -> None:
 
 
 def test_max_rows_defaults_to_ten_million() -> None:
-    """The default is about the most rows the server's 256 MiB append takes of a narrow table."""
+    """The default is about the most rows the server's 256 MiB append takes of a narrow table.
+
+    docs/site/reference/ingest.md quotes it.
+    """
     import inspect
 
     assert files.DEFAULT_MAX_ROWS == 10_000_000

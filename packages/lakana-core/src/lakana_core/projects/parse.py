@@ -29,7 +29,7 @@ from lakana_core.query_rewrite import (
     check_blacklist,
     extract_table_refs,
 )
-from lakana_core.sql_syntax import syntax_problem
+from lakana_core.sql_syntax import SQL_SYNTAX_ERRORS, nesting_reason, syntax_problem
 from lakana_core.statement_limit import statement_too_long_message
 
 _DIALECT = "duckdb"
@@ -48,8 +48,8 @@ def normalize_sql(sql: str) -> str:
     str
         sqlglot's canonical DuckDB rendering.
     """
-    return sql_dialect.parse_one(sql, dialect=_DIALECT).sql(
-        dialect=_DIALECT, normalize=True, comments=False
+    return sql_dialect.render(
+        sql_dialect.parse_one(sql, dialect=_DIALECT), _DIALECT, normalize=True, comments=False
     )
 
 
@@ -190,7 +190,7 @@ def sql_file_references(sql: str, references: Iterable[str]) -> set[str]:
     """
     try:
         tree = sql_dialect.parse_one(sql, dialect="duckdb")
-    except sqlglot.errors.SqlglotError:
+    except SQL_SYNTAX_ERRORS:
         return set(references)
     found: set[str] = set()
     for item in [*tree.find_all(exp.Table), *tree.find_all(exp.Lateral)]:
@@ -293,8 +293,8 @@ def _parse_one(
         columns = _output_columns(sql)
         lineage = extract_lineage(sql, dialect=_DIALECT)
         normalized = normalize_sql(sql)
-    except RecursionError:
-        return [*issues, ProjectIssue(asset.path, line, "the SQL is nested too deeply")]
+    except RecursionError as exc:
+        return [*issues, ProjectIssue(asset.path, line, f"the SQL {nesting_reason(exc)}")]
     except sqlglot.errors.SqlglotError as exc:
         issue = _sql_issue(asset.path, line, exc, sql)
         if front.cut_hint is not None:

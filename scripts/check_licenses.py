@@ -203,6 +203,29 @@ def _canonical(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def reported_licence(entry: dict[str, str]) -> str:
+    """Name the licence of one distribution from the first source that has one.
+
+    The licence expression (PEP 639) counts before the classifiers, and those before the free
+    ``License`` text. The sources are never joined: since version 6, ``pip-licenses`` joins the
+    classifiers and the free text with ``"; "`` by default, which `classify_python` reads as
+    alternatives, so a GPL classifier beside ``License: MIT`` would pass. Only an empty field or
+    ``UNKNOWN`` counts as missing: another odd value is judged, not skipped.
+
+    Parameters
+    ----------
+    entry
+        A distribution as reported by ``pip-licenses --from=all --format=json``.
+
+    Returns
+    -------
+    str
+        The licence text, or ``UNKNOWN``.
+    """
+    sources = ("License-Expression", "License-Classifier", "License-Metadata")
+    return next((entry[s] for s in sources if entry[s] not in {"", "UNKNOWN"}), "UNKNOWN")
+
+
 def is_unknown(license_text: str) -> bool:
     """Whether package metadata names no usable licence.
 
@@ -350,8 +373,8 @@ def find_violations(
     Parameters
     ----------
     entries
-        Distributions as reported by ``pip-licenses --format=json``: each a
-        dict with at least ``"Name"`` and ``"License"`` keys.
+        Distributions with at least ``"Name"`` and ``"License"`` keys, the licence as
+        `reported_licence` names it.
     allowlist
         Distribution names exempted regardless of their reported licence.
         An unknown licence fails unless the name is in `UNKNOWN_PYTHON_LICENCES`.
@@ -387,7 +410,7 @@ def find_stale_unknown_entries(entries: list[dict[str, str]]) -> list[tuple[str,
     Parameters
     ----------
     entries
-        Distributions as reported by ``pip-licenses --format=json``.
+        Distributions as `find_violations` takes them.
 
     Returns
     -------
@@ -678,11 +701,13 @@ PIP_LICENSES_COMMAND = (
     "pip-licenses",
     "--format=json",
     "--with-urls",
+    "--from=all",
 )
 """What the gate runs: every dependency group, every extra of every workspace package.
 
 Groups alone miss an extra's dependencies (`lakana[assets]`): their licences would never be
-judged."""
+judged. ``--from=all`` reports each source of a licence in a field of its own
+(`reported_licence`)."""
 
 
 def main() -> int:
@@ -699,10 +724,9 @@ def main() -> int:
     raw = subprocess.run(
         list(PIP_LICENSES_COMMAND), capture_output=True, text=True, check=True, cwd=REPO_ROOT
     ).stdout
+    entries = [{**entry, "License": reported_licence(entry)} for entry in json.loads(raw)]
     used: set[tuple[str, str]] = set()
-    violations = find_violations(json.loads(raw), ALLOWLIST, used)
-
-    entries = json.loads(raw)
+    violations = find_violations(entries, ALLOWLIST, used)
     stale = find_stale_unknown_entries(entries)
     npm_problems = check_npm(REPO_ROOT, ALLOWLIST, used)
     stale_accepted = find_stale_accepted_entries(used)

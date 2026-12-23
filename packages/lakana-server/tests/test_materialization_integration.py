@@ -22,8 +22,9 @@ from pathlib import Path
 import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
+from scripts.test_support.postgres import shared_postgres
+from scripts.test_support.seaweedfs import shared_seaweedfs
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 from typer.testing import CliRunner, Result
 
 import lakana
@@ -34,17 +35,15 @@ from lakana_core.auth import AllowAllAuthorization
 from lakana_core.bootstrap import ensure_bootstrap_principal
 from lakana_core.catalog.service import CatalogService
 from lakana_core.config import DatabaseConfig, StorageConfig
-from lakana_core.db import create_engine
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.identifiers import TableRef
-from lakana_core.models import Base, WriteMode
+from lakana_core.models import WriteMode
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
 from lakana_server.settings import Settings
 from lakana_worker.pipeline import run_one
 from lakana_worker.poller import poll_once
 from tests.cli.conftest import make_cli_state
-from tests.server_test_helpers import SeaweedFsContainer
 
 pytestmark = pytest.mark.integration
 
@@ -97,8 +96,8 @@ def stack() -> Iterator[_Stack]:
         The running services.
     """
     with (
-        PostgresContainer("postgres:16-alpine", driver="pg8000") as pg,
-        SeaweedFsContainer() as seaweedfs,
+        shared_postgres(schema="orm") as pg,
+        shared_seaweedfs() as seaweedfs,
     ):
         seaweedfs.get_client().make_bucket("lakana")
         settings = Settings(
@@ -106,9 +105,6 @@ def stack() -> Iterator[_Stack]:
             bootstrap_pat_key_id="m5aintegration",
             bootstrap_pat_secret="m5aintegrationsecret",
         )
-        engine = create_engine(settings.database)
-        Base.metadata.create_all(engine)
-        engine.dispose()
         yield _Stack(
             settings=settings,
             endpoint=f"http://{seaweedfs.get_config()['endpoint']}",

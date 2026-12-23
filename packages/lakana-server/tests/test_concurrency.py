@@ -8,8 +8,6 @@ from types import TracebackType
 from typing import Literal
 
 from lakana_server.concurrency import (
-    JSON_PAGES_PER_PRINCIPAL,
-    JSON_PAGES_PER_PROCESS,
     OPEN_RESULT_FILES_PER_PRINCIPAL,
     ThreadSafeConcurrencyLimiter,
 )
@@ -85,10 +83,6 @@ class RecordingLock:
             Its traceback.
         """
         self._lock.__exit__(exc_type, exc, tb)
-
-
-def test_the_json_page_limits_are_four_per_process_and_one_per_principal() -> None:
-    assert (JSON_PAGES_PER_PROCESS, JSON_PAGES_PER_PRINCIPAL) == (4, 1)
 
 
 def test_one_principal_cannot_hold_every_json_slot() -> None:

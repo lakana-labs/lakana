@@ -304,6 +304,13 @@ def test_a_syntax_error_names_its_line() -> None:
     assert issue.message.startswith("the SQL does not parse:")
 
 
+def test_a_check_that_cannot_be_written_back_is_an_issue_with_its_line() -> None:
+    with pytest.raises(ProjectValidationError) as caught:
+        parse_checks([_check("SELECT datetime(at) AS a FROM silver.station_temperatures")])
+    (issue,) = caught.value.issues
+    assert issue.line == 1
+
+
 def test_a_sort_by_gets_the_order_by_hint() -> None:
     """A check's `SORT BY` is refused as a query's is, naming `ORDER BY`, not as a syntax error."""
     text = "SELECT * FROM silver.station_temperatures WHERE a < 0 SORT BY a\n"

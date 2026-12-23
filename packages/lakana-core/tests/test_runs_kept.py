@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from core_test_helpers import _prepared_catalog, python_task_run
+from core_test_helpers import _prepared_catalog, copied_catalog, python_task_run
 from sqlalchemy import delete, event, select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -21,7 +21,6 @@ from lakana_core.kept_mark import KeptSeen
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
-    Base,
     CheckOutcome,
     CheckResult,
     Environment,
@@ -58,13 +57,15 @@ _TABLE = "silver.orders"
 
 
 @pytest.fixture
-def engine(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Engine]:
+def engine(tmp_path_factory: pytest.TempPathFactory, catalog_template: Path) -> Iterator[Engine]:
     """Provide a SQLite file engine, so that a second connection sees only what is committed.
 
     Parameters
     ----------
     tmp_path_factory
         Makes the directory of the database file.
+    catalog_template
+        The session's database with the schema created, copied for this one.
 
     Yields
     ------
@@ -72,9 +73,10 @@ def engine(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Engine]:
         The engine, with the schema created.
     """
     built = create_engine(
-        DatabaseConfig(url=f"sqlite:///{tmp_path_factory.mktemp('meta') / 'catalog.db'}")
+        DatabaseConfig(
+            url=copied_catalog(catalog_template, tmp_path_factory.mktemp("meta") / "catalog.db")
+        )
     )
-    Base.metadata.create_all(built)
     yield built
     built.dispose()
 

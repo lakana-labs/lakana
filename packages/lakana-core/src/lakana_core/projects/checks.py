@@ -45,6 +45,7 @@ from lakana_core.projects.measures import AGGREGATIONS
 from lakana_core.projects.parse import _sql_issue
 from lakana_core.projects.project_config import SafeTextModel, pydantic_issues
 from lakana_core.query_rewrite import check_blacklist, extract_table_refs, refuse_sort_by
+from lakana_core.sql_syntax import nesting_reason
 from lakana_core.statement_limit import statement_too_long_message
 
 ON_FAILURE: tuple[str, ...] = CHECK_MODES
@@ -488,8 +489,8 @@ def count_query(sql: str) -> str:
         If the SQL is not one SELECT.
     """
     counted = exp.alias_(exp.Count(this=exp.Star()), "failing")
-    return (
-        exp.select(counted).from_(_one_select(sql).subquery("lakana_check")).sql(dialect=_DIALECT)
+    return sql_dialect.render(
+        exp.select(counted).from_(_one_select(sql).subquery("lakana_check")), _DIALECT
     )
 
 
@@ -578,11 +579,11 @@ def _parse_one(
         message = statement_too_long_message("the SQL", len(sql), limits.statement_chars)
         return [*issues, ProjectIssue(check.path, line, message)]
     try:
-        _one_select(sql)
+        count_query(sql)  # what each run of the check starts with, so it has to work here
         check_blacklist(sql, dialect=_DIALECT)
         references = tuple(sorted(extract_table_refs(sql, dialect=_DIALECT)))
-    except RecursionError:
-        return [*issues, ProjectIssue(check.path, line, "the SQL is nested too deeply")]
+    except RecursionError as exc:
+        return [*issues, ProjectIssue(check.path, line, f"the SQL {nesting_reason(exc)}")]
     except sqlglot.errors.SqlglotError as exc:
         issue = _sql_issue(check.path, line, exc, sql)
         if front.cut_hint is not None:

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { kindsOf, aTableHit } from "../test/search";
 import { fakeServer } from "../test/server";
-import { searchKindPage, searchKinds, SEARCH_KINDS, SEARCH_PAGE } from "./search";
+import { searchKindPage, searchKinds } from "./search";
 
 const KINDS = "GET /api/v1/environments/prod/search/kinds";
 const HITS = "GET /api/v1/environments/prod/search";
@@ -40,11 +40,6 @@ describe("search calls", () => {
     expect(server.sent.map((request) => request.path)).toEqual([
       "/api/v1/environments/prod/search/kinds?q=station&per_kind=5",
     ]);
-  });
-
-  it("lists the kinds in the order of every screen", () => {
-    expect(SEARCH_KINDS).toEqual(["table", "column", "run", "principal", "term"]);
-    expect(SEARCH_PAGE).toBe(20);
   });
 
   it("pages one kind from an offset, the next cursor only while there are more", async () => {
