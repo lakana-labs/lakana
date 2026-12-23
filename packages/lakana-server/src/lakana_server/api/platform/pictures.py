@@ -3,9 +3,9 @@
 The upload is read as a stream with a fixed 5 MiB cap, never buffered beyond it, and decoded in
 the threadpool by `lakana_core.identity.pictures`: Pillow's decode of up to 40 megapixels must
 not run on the event loop. Two uploads per process at most, one per person, both taken before
-the body is read and refused with 503 rather than queued. What is served is the stored
-re-encoded WebP only, with headers that keep a browser from treating it as anything but an
-image.
+the body is read and refused rather than queued (503, or 429 for the person's own second one).
+What is served is the stored re-encoded WebP only, with headers that keep a browser from treating
+it as anything but an image.
 """
 
 from __future__ import annotations

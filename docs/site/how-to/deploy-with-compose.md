@@ -430,7 +430,7 @@ should also keep out what the server would refuse anyway, so that it never reach
   drop that still finishes.
 - **Pass the browser's `Host` header through.** With the web interface on, the server answers a
   browser only at its public address (`LAKANA_UI__PUBLIC_URL`, for example
-  `https://lakana.example.com`) and refuses any other `Host` with 421 `HostNotAllowed`. Caddy passes
+  `https://lakana.example.com`) and refuses any other `Host` with 421 `host_not_allowed`. Caddy passes
   it by default; nginx sends its upstream's name (`$proxy_host`) unless you add
   `proxy_set_header Host $http_host;` (nginx's `$host` drops a port, so a public address on a port
   other than 443 would still be refused).

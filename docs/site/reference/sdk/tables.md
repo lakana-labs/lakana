@@ -479,7 +479,8 @@ Returns: `TableUpload`. The open upload.
 |---|---|
 | `lakana.NotFound` | If the table (without ``expected_snapshot_id="none"``) or a source does not exist. |
 | `lakana.PermissionDenied` | If you may not write the table or read a source. |
-| `lakana.Conflict` | If `expected_snapshot_id` no longer matches, or you hold 16 open uploads. |
+| `lakana.Conflict` | If `expected_snapshot_id` no longer matches. |
+| `lakana.RateLimited` | If you hold 16 open uploads: commit or abort one, or wait `retry_after` seconds. |
 | `lakana.ValidationError` | For another write mode, or a malformed source or precondition. |
 
 ### `client.tables.upload_limit`

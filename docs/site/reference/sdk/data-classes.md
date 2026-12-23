@@ -2103,7 +2103,7 @@ One thing that is wrong with a request, as a 422 lists them.
 
 | Field | Type | Description |
 |---|---|---|
-| `field` | `str` | Where in the request: a dotted path such as ``body.name``. |
+| `field` | `str` | Where in the request: a dotted path such as ``name`` or ``columns.0.name``. |
 | `message` | `str` | What is wrong with it. |
 
 ## `ProjectVersion`

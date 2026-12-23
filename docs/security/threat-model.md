@@ -255,7 +255,7 @@ accepted for M5c2b.
 - **A person's paused downloads fill `TMPDIR` only so far.** A CSV or spreadsheet is prepared into
   a temporary file about the size of the result and kept until its response ends, so a client that
   opens downloads and never reads them holds those files. One person holds at most two at once per
-  server process; a third is `503` until one closes. Many people at once, or one person across
+  server process; a third is `429` until one closes. Many people at once, or one person across
   many processes, can still fill a small `TMPDIR` (often memory-backed), up to two results each.
 - **A holder of `WRITE_TABLE` can block uploads to the artifact and can fill storage.** The cap of 16
   open uploads is per artifact, not per principal, so a person who opens 16 uploads and leaves them
@@ -712,7 +712,7 @@ passkeys (M7 1b)"; the design is `docs/superpowers/specs/2026-11-08-m7-part1b-si
   second random secret, not derived from the cookie, returned only by the same-origin sign-in
   that started the session (link, passkey, local sign-in), kept by the page in its origin's
   `localStorage`, stored by the server only as a SHA-256 and compared in constant time; without
-  it the answer is 401 `CsrfRefused` ("Sign in again"). Whoever obtains only the cookie, such as
+  it the answer is 401 `csrf_refused` ("Sign in again"). Whoever obtains only the cookie, such as
   a program on another `localhost` port, which receives the plain-HTTP cookie because cookies do
   not separate ports, cannot act as the person. The same rule holds over HTTPS.
 - **Cross-site requests.** `SameSite=Strict`, the Host/Origin guard, and the CSRF token on every

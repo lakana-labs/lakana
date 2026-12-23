@@ -179,7 +179,7 @@ lakana run --env dev
 ```
 
 The command prints a line each time a task changes state, and ends with a summary. The run failed,
-so the command exits with status 1. What it printed on a terminal 120 columns wide (which progress lines appear, and in which order, depends on timing; read the summary after them):
+so the command exits with status 13. What it printed on a terminal 120 columns wide (which progress lines appear, and in which order, depends on timing; read the summary after them):
 
 <!-- output: check-your-data#run-failing -->
 ```text

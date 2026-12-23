@@ -309,13 +309,14 @@ change.
   | any other name | its `code` in the table of [Error codes](../reference/rest-api.md#error-codes) |
 
 - A request that does not fit its route (422, `invalid_request`) answers one sentence in `detail`
-  and the list in `problems`, each with `field` (`body.name`) and `message`. The list was in
+  and the list in `problems`, each with `field` (`name`, a path without `body`) and `message`. The list was in
   `detail`, with `loc` and `msg`.
 - A path the API does not have answers the code `route_not_found`; `not_found` always means an
   object that does not exist or that you may not see.
 - The polling of a device sign-in no longer has `error` beside `code`: read `code`, `slow_down`.
-- Under `/v1/`, an unknown path or a wrong method answers in the Iceberg specification's own shape,
-  `{"error": {"message", "type", "code"}}`, like every other error there.
+- Under `/v1/`, every error has the Iceberg specification's own shape,
+  `{"error": {"message", "type", "code"}}`, also for an unknown path, a wrong method, a body that is
+  too large and a refused `Host` or `Origin`.
 
 **Statuses (REST).**
 
@@ -337,6 +338,9 @@ administrator can.
 - New classes: `BadRequest` (400), `RequestTimeout` (408), `Gone` (410), `RateLimited` (429) and
   `ServerBusy` (503 with a `Retry-After`, both a `RateLimited` and a `ServerError`). The first four
   statuses raised a plain `LakanaError`, so `except LakanaError` still catches them.
+- A limit of your own on result pages and result files raises `RateLimited`, which is not a
+  `ServerError`: an `except ServerError` around `run.download` no longer catches it. Your own
+  sixteen open table uploads raise `RateLimited` too, no longer `Conflict`.
 - An exception has `field`, `reason`, `state` and `problems` beside `code`. `error_type` is
   removed; `retry_after` is a number of seconds (`float`) or `None`, no longer the header's text.
 - `JobStartsNotRecorded` is a `LakanaError` as well as a `TimeoutError`: put its `except` before
@@ -354,12 +358,18 @@ administrator can.
 | A connection or repository test that no worker finished in time | 1 | 14 |
 | A request that took too long to arrive (408) | 1 | 14 |
 | Rate-limited (429) | 1 | 15 |
-| The server is busy (503 with `Retry-After`) | 11 | 15 |
+| The server cannot serve the request now and says when to ask again (503 with `Retry-After`): it is busy, its storage does not answer, the audit log cannot be written, no worker runs | 11 | 15 |
 | Maintenance not applied, because the table changed | 1 | 7 |
 | A request the server could not make sense of (400) | 1 | 8 |
 | Something that is gone (410) | 1 | 6 |
 | An answer that is not the expected JSON | 1 | 11 |
 | A download that did not match its manifest | 1 | 17 |
+
+In the JSON error of `--output json`, `error.type` is the name of the exception's class, so it changes
+with the classes: a 503 with a `Retry-After` is `ServerBusy` instead of `ServerError`, and 400, 408, 410
+and 429 are `BadRequest`, `RequestTimeout`, `Gone` and `RateLimited` instead of `LakanaError`. Read
+`error.code`. `lakana env delete --output json`, and clearing a deployment's run-as account with it,
+print `{"status": "ok", "message": ...}` instead of the object when you may not read it afterwards.
 
 A script that only tells zero from non-zero keeps working. The whole table is in [the package's
 README](https://github.com/lakana-labs/lakana/blob/main/packages/lakana/README.md#command-line).

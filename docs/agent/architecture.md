@@ -459,7 +459,8 @@ two phases (M5d-a)" above; for an artifact asset see below);
 `rows_written` is the task's own report and only displayed. Classification order: a lost lease
 records nothing; a write that landed is a success; then a cancel or a drain (seen by the keeper or
 re-read from the run) wins over whatever the process said, because a bound token stops working
-the moment its attempt is cancelled or reclaimed; then the timeout, the harness's `conflict` flag,
+the moment its attempt is cancelled or reclaimed; then the timeout, the harness's `conflict` flag
+(a 409 of the write, or the 429 `table_uploads_open`: one free immediate retry; no other 429 sets it),
 `retryable: false`, and otherwise a transient failure. The venv build's and the process's output
 (redacted, control characters replaced, 1 MiB per attempt) goes into the attempt's log block.
 

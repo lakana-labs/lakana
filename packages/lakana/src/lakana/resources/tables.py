@@ -2460,7 +2460,9 @@ class Tables:
         lakana.errors.PermissionDenied
             If you may not write the table or read a source.
         lakana.errors.Conflict
-            If `expected_snapshot_id` no longer matches, or you hold 16 open uploads.
+            If `expected_snapshot_id` no longer matches.
+        lakana.errors.RateLimited
+            If you hold 16 open uploads: commit or abort one, or wait `retry_after` seconds.
         lakana.errors.ValidationError
             For another write mode, or a malformed source or precondition.
         """
