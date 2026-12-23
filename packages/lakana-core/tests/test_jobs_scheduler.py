@@ -885,7 +885,7 @@ def test_on_postgres_every_transaction_of_a_session_begins_with_a_lock_timeout(
     seen: list[str] = []
 
     @event.listens_for(session.get_bind(), "before_cursor_execute", retval=True)
-    def record(conn, cursor, statement, parameters, context, executemany):  # ruff: ignore[missing-type-function-argument, missing-return-type-private-function]
+    def record(conn, cursor, statement, parameters, context, executemany):  # ruff: ignore[unannotated-parameter, missing-return-annotation-for-private-function]
         if statement.startswith("SET LOCAL"):
             seen.append(statement)
             return "SELECT 1", parameters

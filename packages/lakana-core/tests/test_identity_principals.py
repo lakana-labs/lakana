@@ -148,7 +148,7 @@ def test_create_principal_authorizes_manage_principal_on_the_instance(session: S
     """The call site exists and checks the right action, even though nothing enforces it yet."""
     denier = _RecordThenDeny()
     service = PrincipalService(session, denier)
-    with pytest.raises(Exception):  # ruff: ignore[assert-raises-exception], PermissionDenied re-raised by the stub
+    with pytest.raises(Exception):  # ruff: ignore[assert-raises-exception-or-base-exception], PermissionDenied re-raised by the stub
         service.create_principal(_admin(session), name="ci-bot", type=PrincipalType.SERVICE_ACCOUNT)
     assert denier.seen == (Action.MANAGE_PRINCIPAL, Securable.instance_scope())
 

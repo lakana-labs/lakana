@@ -2,7 +2,7 @@
 
 sqlglot's DuckDB dialect follows the newest DuckDB, and since sqlglot 30.25 two of its readings
 differ from what Lakana promises its users, so every place that parses SQL Lakana runs or checks
-reads it through `parse_one` and `parse` here:
+reads it through `parse_one`, `parse` and `parse_type` here:
 
 - `~` and `!~` match the whole text, as `regexp_full_match` does (`docs/site/reference/
   sql-in-queries.md`). sqlglot now reads them as the partial match DuckDB 2.0 gives them
@@ -13,15 +13,20 @@ reads it through `parse_one` and `parse` here:
   one tree; the guard turns only the arrow into the JSON extract DuckDB reads it as
   (`query_rewrite._json_arrows_outside_lambda_functions`), and needs the mark to tell them apart.
 
+Nesting past the parser's limit is a `RecursionError` here, as sqlglot raised it before 30.39;
+since then it is a `ParseError` with that cause (`_nesting_limit`).
+
 Only the parser differs. SQL is rendered with sqlglot's own `"duckdb"` dialect, which writes a
 `RegexpFullMatch` as `REGEXP_FULL_MATCH(...)` and every lambda in the keyword form.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 import sqlglot
+import sqlglot.errors
 from sqlglot import exp
 from sqlglot.dialects.duckdb import DuckDB
 from sqlglot.parser import binary_range_parser
@@ -29,6 +34,8 @@ from sqlglot.parsers.duckdb import DuckDBParser
 from sqlglot.tokens import TokenType
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from sqlglot.dialects.dialect import DialectType
 
 KEYWORD_LAMBDA = "lakana_keyword_lambda"
@@ -112,6 +119,37 @@ def reading_dialect(dialect: DialectType) -> DialectType:
     return LakanaDuckDB if dialect == _DUCKDB else dialect
 
 
+@contextmanager
+def _nesting_limit() -> Generator[None]:
+    """Raise the parser's limit on nesting as a `RecursionError`, not as a syntax error.
+
+    Callers name the two differently, and a handler that carries on after a syntax error must
+    not carry on after this one.
+
+    Yields
+    ------
+    None
+        Once, for the parse.
+
+    Raises
+    ------
+    RecursionError
+        If the text is nested deeper than the parser can follow.
+    sqlglot.errors.ParseError
+        If the text does not parse for another reason.
+    """
+    try:
+        yield
+    except sqlglot.errors.ParseError as exc:
+        # `parse_one(into=...)` wraps the parser's own error once more.
+        cause = exc.__cause__
+        while isinstance(cause, sqlglot.errors.ParseError):
+            cause = cause.__cause__
+        if isinstance(cause, RecursionError):
+            raise RecursionError("the SQL is nested too deeply") from exc
+        raise
+
+
 def parse_one(
     sql: str, dialect: DialectType = _DUCKDB, into: exp.IntoType | None = None
 ) -> exp.Expr:
@@ -131,7 +169,25 @@ def parse_one(
     sqlglot.expressions.Expr
         The parsed statement.
     """
-    return sqlglot.parse_one(sql, dialect=reading_dialect(dialect), into=into)
+    with _nesting_limit():
+        return sqlglot.parse_one(sql, dialect=reading_dialect(dialect), into=into)
+
+
+def parse_type(type_name: str) -> exp.DataType:
+    """Read a DuckDB type name with Lakana's reading of DuckDB.
+
+    Parameters
+    ----------
+    type_name
+        A DuckDB type name, such as `DECIMAL(10, 2)`.
+
+    Returns
+    -------
+    sqlglot.expressions.DataType
+        The type.
+    """
+    with _nesting_limit():
+        return exp.DataType.build(type_name, dialect=LakanaDuckDB)
 
 
 def parse(sql: str, dialect: DialectType = _DUCKDB) -> list[exp.Expr | None]:
@@ -149,4 +205,5 @@ def parse(sql: str, dialect: DialectType = _DUCKDB) -> list[exp.Expr | None]:
     list of sqlglot.expressions.Expr or None
         One tree per statement.
     """
-    return sqlglot.parse(sql, dialect=reading_dialect(dialect))
+    with _nesting_limit():
+        return sqlglot.parse(sql, dialect=reading_dialect(dialect))
