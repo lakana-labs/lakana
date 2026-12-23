@@ -75,7 +75,7 @@ Signature: `client.models.store(environment: str, qualified_name: str, path: str
 
 Store a model file as the next version of a model, with its training record.
 
-Only the task token of a run of the asset that trains the model may call it: the task harness does, after the asset's function returned the model. Anyone else is refused. The file goes up as an artifact upload does (begin, the files the store lacks, then the model's commit, retried while its answer is lost); an upload the server refused to commit is withdrawn before the error is raised. When the commit answers that the version's params and metrics are not in their tables yet (`ModelVersion.tracked` is `False`), the same commit is sent once more, which writes what is missing; check `tracked` on the version this returns.
+Only the task token of a run of the asset that trains the model may call it: the task harness does, after the asset's function returned the model. Anyone else is refused. The file goes up as an artifact upload does (begin, the files the store lacks, then the model's commit, retried while its answer is lost); an upload the server refused to commit is withdrawn before the error is raised, except after a refusal that says the version is stored (``model_tracking_refused``). When the commit answers that the version's params and metrics are not in their tables yet (`ModelVersion.tracked` is `False`), the same commit is sent once more, which writes what is missing; check `tracked` on the version this returns.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -90,8 +90,8 @@ Returns: `ModelVersion`. The new version with its record, `artifact.files_sent` 
 
 | Error | When |
 |---|---|
-| `lakana.PermissionDenied` | If the caller is not the model's task. |
-| `lakana.ValidationError` | If the server refuses the record. |
+| `lakana.PermissionDenied` | If the caller is not the model's task, or may not create or write the model's params and metrics tables (code ``model_tracking_not_granted``: no version is stored); with code ``model_tracking_refused`` when that write is refused after the version is stored, which stays stored and untracked. |
+| `lakana.ValidationError` | If the server refuses the record, or a table under the name of the model's params or metrics is not the model's (code ``model_tracking_not_own``: no version is stored). |
 | `lakana.Conflict` | If the upload kept getting lost. |
 | `lakana.LakanaConnectionError` | If the server could not be reached, or the commit's answer stayed lost. |
 | `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
@@ -492,3 +492,49 @@ Yield every group size of a test, newest recorded first, fetching pages as neede
 | `page_size` | `int` | `100` | Items per request (1 to 1,000). |
 
 Returns: `Iterator of AbTestRun`. Each size, once.
+
+## `client.models.comparisons`
+
+Each method takes the environment, then the model's name.
+
+The tables downstream of a model that hold a comparison of its predictions.
+
+A team writes them with `lakana.compare` (kind ``metrics``) or `lakana.compare_groups` (kind ``groups``) in an asset of its own. The server finds them by lineage and shape, as you: only tables you may read are listed. Read a table's rows with a query.
+
+### `client.models.comparisons.list`
+
+Signature: `client.models.comparisons.list(environment: str, qualified_name: str, *, limit: int | None = None, cursor: str | None = None) -> ModelComparisonPage`
+
+List one page of a model's comparison tables, by name.
+
+`iter` walks every page.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
+| `limit` | `int | None` | `None` | Most tables returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `ModelComparisonPage`. Each table with its kind and the columns it is grouped by, the cursor of the next page (`None` on the last), and whether the server's search was cut (`truncated`).
+
+| Error | When |
+|---|---|
+| `lakana.PermissionDenied` | Without read access to the model (the same whether it exists or not). |
+| `lakana.NotFound` | When the name is no model's. |
+| `lakana.ValidationError` | For a `cursor` the server did not issue. |
+| `lakana.InvalidResponse` | When the answer is not a page of comparison tables as a Lakana server sends it. |
+
+### `client.models.comparisons.iter`
+
+Signature: `client.models.comparisons.iter(environment: str, qualified_name: str, *, page_size: int = 100) -> Iterator[ModelComparison]`
+
+Yield every comparison table of a model, by name, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined ``"namespace.name"``. |
+| `page_size` | `int` | `100` | Tables per request (1 to 1,000). |
+
+Returns: `Iterator of ModelComparison`. Each table, once.

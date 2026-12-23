@@ -1,8 +1,9 @@
 /**
  * The calls of the Models area: the models of an environment, a model with its versions and
- * pointers, the moves of a pointer, and a model's A/B tests with their history and group sizes,
- * the same routes `lakana model list|show`, `model version list|show`, `model pointer
- * list|history` and `model ab-test list|show|history|run list` use. Every one is a read; nothing
+ * pointers, the moves of a pointer, a model's A/B tests with their history and group sizes, a
+ * version's training profile and a model's drift results, the same routes `lakana model
+ * list|show`, `model version list|show`, `model pointer list|history`, `model ab-test
+ * list|show|history|run list`, `model profile show` and `model drift list` use, and the comparison tables of a model. Every one is a read; nothing
  * in the area changes a model.
  *
  * @packageDocumentation
@@ -11,7 +12,11 @@ import type { StoredVersionOut } from "./artifacts";
 import { api } from "./client";
 import { listEnvironments } from "./environments";
 import { environmentPath, pageQuery, withQuery, type CursorPage } from "./manage";
+import type { ColumnProfileOut } from "./profiles";
 import type { DefinedByOut } from "./table";
+
+/** What the version and drift reads keep whole: the snapshot ids, 64-bit integers. */
+const EXACT = { exactIntegerMaps: ["snapshots"] } as const;
 
 /** The size of a page of a model's versions and pointers: a model has few, so one page holds most. */
 const LONG_PAGE = 1000;
@@ -112,8 +117,8 @@ interface ModelInputOut {
   readonly name: string;
   /** `table`, `artifact` or `training_set`. */
   readonly kind: string;
-  /** Each table its reads saw, to the snapshot read. */
-  readonly snapshots: Readonly<Record<string, number | null>>;
+  /** Each table its reads saw, to the snapshot read: as text, every digit kept. */
+  readonly snapshots: Readonly<Record<string, string | null>>;
   /** The artifact version read, for an artifact input. */
   readonly version: number | null;
 }
@@ -471,7 +476,12 @@ export function getModelVersion(
   ref: ModelRef,
   version: number | "current",
 ): Promise<ModelVersionOut> {
-  return api.request<ModelVersionOut>("GET", modelApiPath(ref, `/versions/${String(version)}`));
+  return api.request<ModelVersionOut>(
+    "GET",
+    modelApiPath(ref, `/versions/${String(version)}`),
+    undefined,
+    EXACT,
+  );
 }
 
 /**
@@ -577,4 +587,193 @@ export async function abTestRuns(
     withQuery(path, pageQuery(cursor)),
   );
   return { items: page.items, nextCursor: page.next_cursor, hiddenTables: page.hidden_tables };
+}
+
+/** The kind of a comparison table; an open list. */
+type ComparisonKind = "metrics" | "groups";
+
+/** A table downstream of a model that holds a comparison of its predictions. */
+export interface ModelComparisonOut {
+  /** The table's dotted name. */
+  readonly table: string;
+  /** `metrics` (`lakana.compare`) or `groups` (`lakana.compare_groups`); an open list. */
+  readonly kind: ComparisonKind;
+  /** The columns it is grouped by, in schema order; for `groups` the group column is among them. */
+  readonly by: readonly string[];
+  /** All its columns, in schema order. */
+  readonly columns: readonly string[];
+}
+
+/** A model's comparison tables, and whether the server's search stopped at its cap. */
+export interface ModelComparisons {
+  /** The tables the reader may read, by name. */
+  readonly items: readonly ModelComparisonOut[];
+  /** Whether more tables lay downstream than the server examines (50). */
+  readonly truncated: boolean;
+}
+
+/**
+ * Reads the tables downstream of a model that hold a comparison of its predictions, found by
+ * the server by lineage and shape as the reader: one page holds them all.
+ *
+ * @param ref - The model.
+ * @returns The tables and whether the search was cut.
+ * @throws {ApiError} for a refusal: 403 alike whether or not the model exists.
+ */
+export async function listComparisons(ref: ModelRef): Promise<ModelComparisons> {
+  const query = pageQuery(null);
+  query.set("limit", String(LONG_PAGE));
+  const page = await api.request<PageOut<ModelComparisonOut> & { readonly truncated: boolean }>(
+    "GET",
+    withQuery(modelApiPath(ref, "/comparisons"), query),
+  );
+  return { items: page.items, truncated: page.truncated };
+}
+
+/** The kind of a drift result; an open list. */
+type DriftKind = "feature" | "prediction";
+
+/** How one column of a version's scoring run compared with what it is judged against. */
+export interface ModelDriftOut {
+  /** The result's id. */
+  readonly id: string;
+  /** The model version judged. */
+  readonly version: number;
+  /** The pointer the run scored the version through, when it recorded one. */
+  readonly pointer: string | null;
+  /** The scoring run; null for a task token. */
+  readonly run_id: string | null;
+  /** `feature` or `prediction`. */
+  readonly kind: DriftKind;
+  /** The feature or the prediction column. */
+  readonly column: string;
+  /** The segment's values of a prediction column split by `by:`; null without `by:`. */
+  readonly segment: Readonly<Record<string, unknown>> | null;
+  /** The state, as the Health tab's drift words name it. */
+  readonly state: DriftState;
+  /** The measure that fired, else the one judged; null when nothing was judged. An open list. */
+  readonly measure: string | null;
+  /** The new values; with `no_metrics`, `reason` says why. */
+  readonly observed: Readonly<Record<string, unknown>> | null;
+  /** The usual values and the thresholds; null when nothing was compared. */
+  readonly band: Readonly<Record<string, unknown>> | null;
+  /** A fired result's alert; null otherwise. */
+  readonly alert: string | null;
+  /** The table the scoring asset writes; null when it writes none or the reader may not read it. */
+  readonly table: string | null;
+  /** The scoring set's parameter of a feature result; null for a prediction one. */
+  readonly scoring_set: string | null;
+  /**
+   * The snapshot of each table the scoring read or wrote, of the tables the reader may read: as
+   * text, every digit kept.
+   */
+  readonly snapshots: Readonly<Record<string, string | null>>;
+  /** When it was judged. */
+  readonly observed_at: string;
+}
+
+/** Which of a model's drift results to read; each one left out does not filter. */
+export interface DriftFilter {
+  /** Only this version's results. */
+  version?: number;
+  /** Only `feature` or only `prediction` results. */
+  kind?: string;
+  /** Only this feature or prediction column. */
+  column?: string;
+  /** Only results in this state. */
+  state?: string;
+  /** Only this scoring run's results. */
+  runId?: string;
+  /** How far back, in days; the server's 30 when left out. */
+  days?: number;
+}
+
+/** The state of a version's training profile; an open list. */
+type ProfileState = "ready" | "due" | "failed" | "none";
+
+/** The profile of one training set of a model version. */
+export interface ModelTrainingProfileOut {
+  /** The training set's parameter. */
+  readonly parameter: string;
+  /** The rows profiled; null when the stored profile cannot be read. */
+  readonly rows: number | null;
+  /** The rows the values come from; null when every row was read. */
+  readonly sampled: number | null;
+  /** The features. */
+  readonly columns: readonly ColumnProfileOut[];
+}
+
+/** A model version's training profile: what its features held when it was trained. */
+export interface ModelProfileOut {
+  /** The version. */
+  readonly version: number;
+  /** Whether it is ready, due, failed, or none for a version trained before profiles were kept. */
+  readonly state: ProfileState;
+  /** When the newest training set was profiled; null before. */
+  readonly profiled_at: string | null;
+  /** The profiled training sets, by parameter. */
+  readonly training_sets: readonly ModelTrainingProfileOut[];
+}
+
+/**
+ * Reads a model version's training profile, frozen when the version was stored.
+ *
+ * @param ref - The model.
+ * @param version - The number, or `current` for the highest live version.
+ * @returns The profile.
+ * @throws {ApiError} for a refusal: 403 alike whether or not the version exists.
+ */
+export function getVersionProfile(
+  ref: ModelRef,
+  version: number | "current",
+): Promise<ModelProfileOut> {
+  return api.request<ModelProfileOut>(
+    "GET",
+    modelApiPath(ref, `/versions/${String(version)}/profile`),
+  );
+}
+
+/**
+ * Reads one page of a model's drift results, newest judged first.
+ *
+ * @param ref - The model.
+ * @param filter - The version, kind, column, state, run and days to read.
+ * @param cursor - The cursor; null for the first page. A cursor belongs to its filter.
+ * @param size - The most results on the page; 100 when left out, at most 1000.
+ * @returns The page.
+ * @throws {ApiError} for a refusal: 403 alike whether or not the model exists.
+ */
+export async function listDrift(
+  ref: ModelRef,
+  filter: DriftFilter,
+  cursor: string | null = null,
+  size?: number,
+): Promise<CursorPage<ModelDriftOut>> {
+  const query = pageQuery(null);
+  if (size !== undefined) {
+    query.set("limit", String(size));
+  }
+  const fields: readonly [string, string | number | undefined][] = [
+    ["version", filter.version],
+    ["kind", filter.kind],
+    ["column", filter.column],
+    ["state", filter.state],
+    ["run_id", filter.runId],
+    ["days", filter.days],
+  ];
+  for (const [name, value] of fields) {
+    if (value !== undefined) {
+      query.set(name, String(value));
+    }
+  }
+  if (cursor !== null) {
+    query.set("cursor", cursor);
+  }
+  const page = await api.request<PageOut<ModelDriftOut>>(
+    "GET",
+    withQuery(modelApiPath(ref, "/drift"), query),
+    undefined,
+    EXACT,
+  );
+  return { items: page.items, nextCursor: page.next_cursor };
 }

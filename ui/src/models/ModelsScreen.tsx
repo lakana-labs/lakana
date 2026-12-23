@@ -5,7 +5,8 @@
  *
  * @packageDocumentation
  */
-import { type JSX, useMemo } from "react";
+import { type JSX, lazy, Suspense, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { Route, Routes, useParams } from "react-router";
 
 import type { ModelRef } from "../api/models";
@@ -15,13 +16,21 @@ import { ModelList } from "./ModelList";
 import { ModelPage } from "./ModelPage";
 import {
   AB_TEST_ROUTE,
+  COMPARE_ROUTE,
   MODEL_ROUTE,
   type ModelTab,
   modelRefOf,
   paramOf,
   VERSION_ROUTE,
+  type VersionTab,
 } from "./paths";
-import { VersionPage } from "./VersionPage";
+import { VERSION_TABS } from "./versionTabs";
+
+// A version's page loads when one is first opened: its Overview lists the version's files as the
+// Catalog does, which the list and a model's page do not need.
+const VersionPage = lazy(async () => ({ default: (await import("./VersionPage")).VersionPage }));
+// The Compare page loads when it is first opened: its outcome tables read rows with the preview.
+const ComparePage = lazy(async () => ({ default: (await import("./ComparePage")).ComparePage }));
 
 /**
  * The model the address names, the same object while the address names the same model, so the
@@ -57,19 +66,30 @@ function Model(): JSX.Element {
 }
 
 /**
- * Renders a version's page, afresh for each version.
+ * Renders a version's page on the tab the address names, afresh for each version but not for
+ * each tab; an address below the version that is no tab shows the not-found state.
  *
  * @returns The page.
  */
 function Version(): JSX.Element {
+  const { t } = useTranslation();
   const ref = useModelRef();
-  const version = paramOf(useParams(), "version");
+  const params = useParams();
+  const version = paramOf(params, "version");
+  const below = params["tab"];
+  const tab = VERSION_TABS.find((each) => each !== "overview" && each === below);
+  if (below !== undefined && tab === undefined) {
+    return <NotFound />;
+  }
   return (
-    <VersionPage
-      key={`${ref.environment}/${ref.namespace}/${ref.name}/${version}`}
-      modelRef={ref}
-      version={version}
-    />
+    <Suspense fallback={<p role="status">{t("models.version.loadingPage")}</p>}>
+      <VersionPage
+        key={`${ref.environment}/${ref.namespace}/${ref.name}/${version}`}
+        modelRef={ref}
+        version={version}
+        tab={tab ?? ("overview" satisfies VersionTab)}
+      />
+    </Suspense>
   );
 }
 
@@ -91,10 +111,25 @@ function AbTest(): JSX.Element {
 }
 
 /**
+ * Renders a model's Compare page, afresh for each model.
+ *
+ * @returns The page.
+ */
+function Compare(): JSX.Element {
+  const { t } = useTranslation();
+  const ref = useModelRef();
+  return (
+    <Suspense fallback={<p role="status">{t("models.compare.loadingPage")}</p>}>
+      <ComparePage key={`${ref.environment}/${ref.namespace}/${ref.name}`} modelRef={ref} />
+    </Suspense>
+  );
+}
+
+/**
  * The Models screen: the list at `/models`, a model's Overview at
  * `/models/{environment}/{namespace}/{name}` with its Versions and A/B tests tabs below it, a
- * version at `…/versions/{version}`, a test at `…/ab-tests/{test}`, and the not-found state for
- * every other address.
+ * version at `…/versions/{version}` with its Training data, Lineage and Drift tabs below it, a test at `…/ab-tests/{test}`, Compare at
+ * `…/compare`, and the not-found state for every other address.
  *
  * @returns The place the address names.
  */
@@ -104,8 +139,9 @@ export function AreaScreen(): JSX.Element {
       <Routes>
         <Route index element={<ModelList />} />
         <Route path={`${MODEL_ROUTE}/:tab?`} element={<Model />} />
-        <Route path={VERSION_ROUTE} element={<Version />} />
+        <Route path={`${VERSION_ROUTE}/:tab?`} element={<Version />} />
         <Route path={AB_TEST_ROUTE} element={<AbTest />} />
+        <Route path={COMPARE_ROUTE} element={<Compare />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </div>

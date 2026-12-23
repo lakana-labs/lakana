@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from lakana_core.ab.read import AbTestHistoryEntry, AbTestStatus, AbTestView
 from lakana_core.artifacts.service import ArtifactSource
 from lakana_core.auth import PrincipalRef
+from lakana_core.catalog.graph_service import GraphService
 from lakana_core.drift.read import (
     DriftFilter,
     DriftSummary,
@@ -53,6 +54,8 @@ from lakana_server.api.platform.schemas import (
     AbTestSizesOut,
     DefinedByOut,
     ModelCommitIn,
+    ModelComparisonOut,
+    ModelComparisonPage,
     ModelDriftOut,
     ModelDriftPage,
     ModelDriftSummaryOut,
@@ -75,7 +78,7 @@ from lakana_server.api.platform.schemas import (
 from lakana_server.api.platform.tables import column_profile_out
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
-from lakana_server.deps import get_model_service, get_principal
+from lakana_server.deps import get_graph_service, get_model_service, get_principal
 
 router = APIRouter(
     route_class=AuthenticateFirstRoute,
@@ -358,8 +361,12 @@ def commit_model(
     not the deployed one. A repeated commit of the same upload returns the stored version.
 
     After the version is stored, its params and metrics are appended to the model's tables
-    ``<model>__params`` and ``<model>__metrics``; when that fails, the version is stored all the
-    same and answers ``tracked: false``, and a repeated commit writes what is missing.
+    ``<model>__params`` and ``<model>__metrics``. A task that may not create or write them, or a
+    table under either name the model did not create, is refused before a version is stored
+    (403 ``model_tracking_not_granted``, or 422 ``model_tracking_not_own``). A write refused
+    after the version is stored answers 403 ``model_tracking_refused``, the version stored.
+    When the write fails for another reason, the version is stored all the same and answers
+    ``tracked: false``, and a repeated commit writes what is missing.
 
     Parameters
     ----------
@@ -386,7 +393,8 @@ def commit_model(
     Raises
     ------
     lakana_core.errors.PermissionDenied
-        Mapped to 403, if the caller may not write the name or is not the model's task.
+        Mapped to 403, if the caller may not write the name or is not the model's task, or may
+        not create or write the model's params and metrics tables.
     lakana_core.errors.ValidationError
         Mapped to 422, if the record or a source is refused.
     lakana_core.errors.NotFoundError
@@ -1324,3 +1332,82 @@ def get_model_version_profile(
     """
     number = parse_version(version, allow_current=True)
     return profile_out(service.training_profile(principal, artifact_ref(env, path, name), number))
+
+
+@router.get(
+    "/{name}/comparisons",
+    response_model=ModelComparisonPage,
+    responses=errors(403, 404, 503),
+)
+def list_model_comparisons(
+    env: str,
+    path: str,
+    name: str,
+    limit: int = Query(default=100, ge=1, le=1000),
+    cursor: TableCursorParam = None,
+    principal: PrincipalRef = Depends(get_principal),
+    service: MlModelService = Depends(get_model_service),
+    graph: GraphService = Depends(get_graph_service),
+) -> ModelComparisonPage:
+    """List the tables downstream of a model that hold a comparison of its predictions.
+
+    A team compares Champion with Challenger with `lakana.compare`, and the groups of an A/B
+    test with `lakana.compare_groups`, in an asset of its own that writes a table. This finds
+    those tables by lineage and shape: it walks down from the model at most two assets, as the
+    caller, through the catalog graph, and lists each table whose columns hold every output
+    column of one of the two helpers (``metrics`` or ``groups``). The walk examines at most 50
+    tables; `truncated` says when more lay downstream. Only tables the caller may read are
+    listed or counted, and the walk does not go through what the caller may not see (it needs
+    `READ_ENVIRONMENT` to cross an asset). No data is read: read a table's rows with a query.
+    The model is checked before the walk: without `READ_TABLE` on its name the answer is 403,
+    worded the same whether or not the model exists or anything lies downstream; a readable
+    name that is no model's is 404, and a cursor this list did not issue is 422.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    path
+        Dot-joined namespace path.
+    name
+        Model name.
+    limit
+        Most tables returned (1 to 1,000).
+    cursor
+        The `next_cursor` of the previous page.
+    principal
+        The authenticated caller.
+    service
+        The model service for this request.
+    graph
+        The catalog graph for this request, which decides what the caller may see.
+
+    Returns
+    -------
+    ModelComparisonPage
+        This page of tables, by name, the cursor of the next, and whether the search was cut.
+
+    Raises
+    ------
+    lakana_core.errors.PermissionDenied
+        Mapped to 403 for a caller without `READ_TABLE`, the same text for a missing model.
+    lakana_core.errors.NotFoundError
+        Mapped to 404 when the caller may read the name and it names no model.
+    lakana_core.errors.ValidationError
+        Mapped to 422 for a cursor this list did not issue, or a table's or view's name.
+    lakana_core.errors.GraphBusyError
+        Mapped to 503 when the walk ran past the graph's time budget; try again later.
+    """
+    page = service.list_comparisons(
+        principal, artifact_ref(env, path, name), graph, limit=limit, cursor=cursor
+    )
+    return ModelComparisonPage(
+        items=[
+            ModelComparisonOut(
+                table=item.table, kind=item.kind, by=list(item.by), columns=list(item.columns)
+            )
+            for item in page.items
+        ],
+        next_cursor=page.next_cursor,
+        truncated=page.truncated,
+    )

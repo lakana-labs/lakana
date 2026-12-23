@@ -62,6 +62,7 @@ from lakana_core.auth import (
     Securable,
     permits_each,
 )
+from lakana_core.catalog.graph_service import GraphService
 from lakana_core.catalog.identity import resolve_environment_id, resolve_table_id
 from lakana_core.catalog.service import CatalogService
 from lakana_core.db import db_now
@@ -89,6 +90,7 @@ from lakana_core.errors import (
 )
 from lakana_core.identifiers import NamespacePath, TableRef, shown
 from lakana_core.identity.task_tokens import tables_behind
+from lakana_core.ml.comparisons import ComparisonPage, find_comparisons
 from lakana_core.ml.formats import RUNS_CODE_FORMATS
 from lakana_core.ml.identity import declared_models, is_model, model_task
 from lakana_core.ml.pointers import (
@@ -100,8 +102,16 @@ from lakana_core.ml.pointers import (
     standing_by_artifact,
 )
 from lakana_core.ml.record import FeatureColumn, ModelRecord, TrainingRecord, TrainingTable
-from lakana_core.ml.tracking import is_tracked, tracked_state, write_tracking
+from lakana_core.ml.tracking import (
+    TRACKING_REFUSED,
+    TRACKING_REFUSED_CODE,
+    check_tracking,
+    is_tracked,
+    tracked_state,
+    write_tracking,
+)
 from lakana_core.models import (
+    ArtifactUpload,
     ArtifactVersion,
     AuditEventType,
     JobVersion,
@@ -116,7 +126,13 @@ from lakana_core.models import (
     TaskToken,
 )
 from lakana_core.models.query_run import QueryOrigin, QueryRunStatus
-from lakana_core.pagination import LIST_LIMIT_DEFAULT, PAGE_LIMIT_MAX, Page, page_in_order
+from lakana_core.pagination import (
+    LIST_LIMIT_DEFAULT,
+    PAGE_LIMIT_MAX,
+    Page,
+    check_list_limit,
+    page_in_order,
+)
 from lakana_core.projects.definition import DefiningFile, deployed_entries, owned_by_git
 from lakana_core.projects.manifest import (
     entry_input_kinds,
@@ -878,8 +894,11 @@ class MlModelService:
         row, its due training profiles (`lakana_core.drift.queue.mark_training_due`) and
         `MODEL_VERSION_ADDED`. Then, after the artifact's lock is released, the
         version's params and metrics are appended to the model's two tables
-        (`lakana_core.ml.tracking.write_tracking`); when that fails, the version is stored all
-        the same and its record says it is not tracked yet.
+        (`lakana_core.ml.tracking.write_tracking`). What that write would refuse is checked
+        before the version is stored (`lakana_core.ml.tracking.check_tracking`); when the write
+        is refused all the same, the commit raises, the version stored; when it fails for
+        another reason, the version is stored all the same and its record says it is not
+        tracked yet.
 
         Parameters
         ----------
@@ -906,11 +925,16 @@ class MlModelService:
         ------
         PermissionDenied
             If the caller may not write the name; with `MODEL_COMMIT_TASK_ONLY` if it is not
-            the task that trains this model; if a source may not be read, or the guard refuses.
+            the task that trains this model; if a source may not be read, or the guard refuses;
+            with `TRACKING_NOT_GRANTED` (nothing stored) if it may not create or write a table
+            of the model's params and metrics; with `TRACKING_REFUSED` if that write is refused
+            after the version is stored (or, for a repeated commit, after it was).
         NotFoundError
             If the artifact or a source does not exist.
         ValidationError
-            If a source is malformed, a read is not this attempt's (`MODEL_READ_NOT_YOURS`,
+            With `TRACKING_NOT_OWN` (code ``model_tracking_not_own``, nothing stored) if a
+            table under the name of the model's params or metrics is not the model's; if a
+            source is malformed, a read is not this attempt's (`MODEL_READ_NOT_YOURS`,
             `MODEL_READ_NOT_AN_INPUT`), is filed under an input whose tables it did not read
             (`MODEL_READ_OUTSIDE_INPUT`), a training set differs from the deployed one
             (`MODEL_TRAINING_SET_CHANGED`), or a feature table's columns differ from those its
@@ -932,6 +956,10 @@ class MlModelService:
         self._check_training_sets(record, deployed)
         inputs, restricted, snapshots = self._inputs(entry, deployed, reads, attempt, sources)
         self._check_training_columns(p, ref.environment, record, deployed, snapshots)
+        if not self._committed(artifact.id, upload_id):
+            # A repeat of a stored version's commit skips it: "no version was stored" would
+            # not be true, and `_track` answers a refused write with `TRACKING_REFUSED`.
+            check_tracking(self._session, self._catalog, self._authz, p, ref, artifact.id)
 
         def add_record(version: ArtifactVersion, now: datetime) -> None:
             self._add_record(p, ref, bound, version, record, inputs, restricted, now)
@@ -957,13 +985,41 @@ class MlModelService:
             version=result.version, model=model, deleted_versions=result.deleted_versions
         )
 
+    def _committed(self, artifact_id: uuid.UUID, upload_id: uuid.UUID) -> bool:
+        """Say whether an upload of the artifact already stored its version.
+
+        Only to skip the check before storing: `_commit_version` finds and checks the upload
+        itself.
+
+        Parameters
+        ----------
+        artifact_id
+            The artifact.
+        upload_id
+            The upload.
+
+        Returns
+        -------
+        bool
+            `True` when the upload is the artifact's and committed.
+        """
+        upload = self._session.get(ArtifactUpload, upload_id)
+        return (
+            upload is not None
+            and upload.artifact_id == artifact_id
+            and upload.committed_version is not None
+        )
+
     def _track(
         self, p: PrincipalRef, ref: TableRef, model: MlModelVersion, version: VersionView
     ) -> MlModelVersion:
         """Write what is missing of a committed version's params and metrics, after its commit.
 
-        The version is stored whatever happens here: a refusal, a failure or any unexpected
-        error is logged (the last with its traceback), the session rolled back, and the version
+        The version is stored whatever happens here. A refusal (`PermissionDenied`: a lockdown,
+        or a grant revoked since `check_tracking`) repeats on every attempt, so it is raised as
+        `TRACKING_REFUSED` (code ``model_tracking_refused``) and the harness does not retry
+        it. A failure or any unexpected error
+        is logged (the last with its traceback), the session rolled back, and the version
         answers untracked, so the harness repeats the commit and then retries the attempt; the
         commit never answers 500 for it.
 
@@ -982,6 +1038,11 @@ class MlModelService:
         -------
         MlModelVersion
             The record as it is now.
+
+        Raises
+        ------
+        PermissionDenied
+            `TRACKING_REFUSED` (code ``model_tracking_refused``), when the write is refused.
         """
         model_id = model.id
         try:
@@ -994,6 +1055,23 @@ class MlModelService:
                 run_id=version.run_id,
                 commit_sha=version.commit_sha,
             )
+        except PermissionDenied as exc:
+            # A refusal (a grant revoked, a lockdown, an attempt superseded or cancelled) is
+            # answered as one, so the harness does not retry and store another version (#991).
+            self._session.rollback()
+            logger.warning(
+                "Version %d of the model %s is stored, but its params and metrics may not be "
+                "written to their tables: %s",
+                version.version,
+                shown(ref.dotted()),
+                exc,
+            )
+            raise PermissionDenied(
+                TRACKING_REFUSED.format(
+                    version=version.version, model=shown(ref.dotted()), cause=exc
+                ),
+                code=TRACKING_REFUSED_CODE,
+            ) from exc
         except Exception as exc:  # the version is stored: never a 500 here
             self._session.rollback()
             expected = isinstance(exc, (LakanaError, OSError))
@@ -2221,6 +2299,64 @@ class MlModelService:
         )
 
     # jscpd:ignore-end
+
+    def list_comparisons(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        graph: GraphService,
+        *,
+        limit: int = LIST_LIMIT_DEFAULT,
+        cursor: str | None = None,
+    ) -> ComparisonPage:
+        """List the tables downstream of a model that hold a comparison, by name.
+
+        Checks the model as every read under it does, then walks down from it as the reader
+        (`lakana_core.ml.comparisons.find_comparisons`).
+
+        Parameters
+        ----------
+        p
+            The reader.
+        ref
+            The model.
+        graph
+            The metadata graph on the same session.
+        limit
+            Most tables returned (1 to `PAGE_LIMIT_MAX`).
+        cursor
+            The `next_cursor` of the previous page.
+
+        Returns
+        -------
+        ComparisonPage
+            One page of the tables the reader may read, and whether the search stopped at its
+            cap.
+
+        Raises
+        ------
+        PermissionDenied
+            If the reader may not read the name, whether the model exists or not.
+        NotFoundError
+            If no artifact has the name, or it is not a model.
+        ValidationError
+            If the name belongs to a table or a view, `limit` is out of range, or `cursor` is
+            not one this list issued.
+        GraphBusyError
+            If the walk ran past the graph's time budget.
+        """
+        self._model_row(p, ref)
+        check_list_limit(limit, PAGE_LIMIT_MAX)
+        found, truncated = find_comparisons(graph, self._session, p, ref.environment, ref)
+        page = page_in_order(
+            found,
+            kind="model-comparisons",
+            key_of=lambda table: (table.table,),
+            limit=limit,
+            cursor=cursor,
+            limit_max=PAGE_LIMIT_MAX,
+        )
+        return ComparisonPage(page.items, page.next_cursor, truncated)
 
     @staticmethod
     def _no_pointer(ref: TableRef, pointer: str) -> NotFoundError:

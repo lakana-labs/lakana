@@ -18,6 +18,7 @@ import {
   type CDPSession,
   expect,
   type Page,
+  test,
 } from "@playwright/test";
 
 import { runAxe } from "../e2e/axe";
@@ -827,6 +828,8 @@ export interface DeployedVersion {
   readonly commit: string;
   /** The jobs the version declares, each with the table it builds and runs. */
   readonly jobs: readonly DeployedJob[];
+  /** The whole manifest, in place of the one the jobs make; for assets with lineage. */
+  readonly manifest?: object;
 }
 
 /**
@@ -894,7 +897,7 @@ export async function recordDeployHistory(
     versions.forEach((version, index) => {
       versionId = randomUUID().replaceAll("-", "");
       const at = sqliteTime(new Date(now - (versions.length - index) * 3_600_000));
-      const manifest = {
+      const manifest = version.manifest ?? {
         version: 1,
         assets: version.jobs.map((job) => ({ table: job.table, references: [] })),
         edges: [],
@@ -1450,6 +1453,45 @@ export async function queryStatusAs(
 }
 
 /**
+ * How long `startWorker` waits for the worker it started to count as alive. A worker usually counts
+ * within seconds (about one locally); this is a ceiling, reached only when it never does.
+ */
+const WORKER_START_MS = 90_000;
+
+/** How long the stop `startWorker` returns waits for the worker to drain before it kills it. */
+const WORKER_STOP_MS = 30_000;
+
+/**
+ * Gives the running test or hook the time of a wait that a helper adds.
+ *
+ * In a test, the wait is added to the test's timeout, whatever it was set to. In a hook it is
+ * added to the project's timeout, which a `beforeAll` or `afterAll` starts with: there
+ * `testInfo.timeout` reads a test's timeout, not the hook's (#1077), so it cannot be the base.
+ *
+ * @param ms - The time the helper may take, in milliseconds.
+ * @param hook - Whether a hook is running rather than a test.
+ * @param given - In a hook, what an earlier call in the same hook added already; ignored in a
+ *   test, whose timeout already holds it.
+ */
+function allowMore(ms: number, hook: boolean, given = 0): void {
+  const info = test.info();
+  const base = hook ? info.project.timeout : info.timeout;
+  // 0 means no timeout at all.
+  if (base > 0) {
+    info.setTimeout(base + (hook ? given : 0) + ms);
+  }
+}
+
+/** Where {@link startWorker} is called from. */
+export interface WorkerOptions {
+  /**
+   * Whether the worker is started in a hook (`beforeAll`) and stopped in another (`afterAll`);
+   * a test's body by default.
+   */
+  readonly hook?: boolean;
+}
+
+/**
  * How many workers the server counts as alive, as the bootstrap administrator.
  *
  * @param request - The request context.
@@ -1477,12 +1519,25 @@ async function workersAlive(request: APIRequestContext): Promise<number> {
  * without stopping it (an aborted run), ends the worker too, not only `uv`. A worker left behind
  * would take the next run's queued queries.
  *
+ * The wait (`WORKER_START_MS`) and the stop (`WORKER_STOP_MS`, and a moment for the exit) are
+ * added to the timeout of the test or hook that calls them, so a caller budgets only for its own
+ * steps, and a slow start fails here, with the worker's log, rather than as the test's timeout
+ * (#1077). In a test they are added to the test's timeout; a hook says so (`hook: true`), and
+ * each hook then gets the project's timeout plus its part. The stop adds its part once, however
+ * often it is called.
+ *
  * @param request - The request context.
+ * @param options - Where it is called from.
+ * @param options.hook - Whether a hook starts it and another stops it; a test's body by default.
  * @returns A function that stops the worker and resolves once it has exited.
- * @throws {Error} when the worker cannot start, exits or is not alive within 90 s, with the end
- *   of its log.
+ * @throws {Error} when the worker cannot start, exits or is not alive within
+ *   `WORKER_START_MS`, with the end of its log.
  */
-export async function startWorker(request: APIRequestContext): Promise<() => Promise<void>> {
+export async function startWorker(
+  request: APIRequestContext,
+  { hook = false }: WorkerOptions = {},
+): Promise<() => Promise<void>> {
+  allowMore(WORKER_START_MS, hook);
   const server = serverConfig.webServer;
   const settings = (Array.isArray(server) ? server[0] : server)?.env ?? {};
   const worker = spawn("uv", ["run", "--frozen", "--python", "3.14", "lakana-worker"], {
@@ -1521,15 +1576,29 @@ export async function startWorker(request: APIRequestContext): Promise<() => Pro
     signal("SIGKILL");
   };
   process.once("exit", reap);
-  const stop = async (): Promise<void> => {
-    signal("SIGTERM");
-    const hard = setTimeout(reap, 30_000);
-    await exited;
-    clearTimeout(hard);
-    // `uv` waits for its child, but a child it left would still be in the group.
-    reap();
-    process.off("exit", reap);
+  let stopping: Promise<void> | null = null;
+  /**
+   * Stops the worker, once: a second call waits for the first.
+   *
+   * @param given - What the running hook was given already: the start's part for a stop after
+   *   a failed start in a hook.
+   * @returns Resolves once the worker has exited.
+   */
+  const halt = (given: number): Promise<void> => {
+    stopping ??= (async () => {
+      // The kill comes after WORKER_STOP_MS; the group's exit after it takes a moment more.
+      allowMore(WORKER_STOP_MS + 5_000, hook, given);
+      signal("SIGTERM");
+      const hard = setTimeout(reap, WORKER_STOP_MS);
+      await exited;
+      clearTimeout(hard);
+      // `uv` waits for its child, but a child it left would still be in the group.
+      reap();
+      process.off("exit", reap);
+    })();
+    return stopping;
   };
+  const stop = (): Promise<void> => halt(0);
   try {
     await expect
       .poll(
@@ -1542,11 +1611,11 @@ export async function startWorker(request: APIRequestContext): Promise<() => Pro
           }
           return workersAlive(request);
         },
-        { timeout: 90_000, intervals: [500] },
+        { timeout: WORKER_START_MS, intervals: [500] },
       )
       .toBeGreaterThan(0);
   } catch (error) {
-    await stop();
+    await halt(WORKER_START_MS);
     throw error;
   }
   return stop;
@@ -1829,10 +1898,46 @@ interface RecordedArmSize {
   readonly rows: number;
 }
 
+/** What the newest version of a model was trained on, as {@link recordModel} records it. */
+interface RecordedTraining {
+  /** The features, in the model's order: name and type. */
+  readonly features: readonly { readonly name: string; readonly type: string }[];
+  /** The training sets: `[{parameter, spine, time, tables: [{table, key, time, columns}]}]`. */
+  readonly training: readonly unknown[];
+  /** The inputs by parameter: `{name, kind, snapshots: {table: snapshot}, version}`. */
+  readonly inputs: Readonly<Record<string, unknown>>;
+  /** The training set's profile, as the worker stores it (`Profile.to_json`); none when left out. */
+  readonly profile?: { readonly parameter: string; readonly profile: unknown };
+}
+
+/** One drift result of the newest version, as a scoring run's worker writes it. */
+interface RecordedDrift {
+  /** The scoring run, 32 hex digits; results of one run share it. */
+  readonly run: string;
+  /** `feature` or `prediction`. */
+  readonly kind: string;
+  /** The feature or the prediction column. */
+  readonly column: string;
+  /** `ok`, `fired`, `no_history` or `no_metrics`. */
+  readonly state: string;
+  /** The dotted table the scoring asset writes; it must exist. */
+  readonly table: string;
+  /** The pointer the run scored the version through. */
+  readonly pointer: string | null;
+  /** The new values. */
+  readonly observed: Readonly<Record<string, unknown>>;
+  /** The usual values. */
+  readonly band: Readonly<Record<string, unknown>>;
+}
+
 /** What {@link recordModel} records beside the versions. */
 export interface RecordedModel {
   /** Where each pointer stands: the version by the pointer's name. */
   readonly pointers?: Readonly<Record<string, number>>;
+  /** What the newest version was trained on, with its training profile. */
+  readonly trained?: RecordedTraining;
+  /** The newest version's drift results. */
+  readonly drift?: readonly RecordedDrift[];
   /** A running A/B test: its name, its arms' shares in basis points, and one run's sizes. */
   readonly abTest?: {
     readonly name: string;
@@ -1843,13 +1948,14 @@ export interface RecordedModel {
 
 /**
  * Stores a model: uploads `versions` versions of the artifact through the API (as
- * {@link uploadArtifact}), then records each as a trained model's version, the pointers where
- * they stand and a running A/B test with the sizes of one scoring run. Only a training run, a
- * deploy and a scoring run write those rows, and this suite has no worker and no git host, so
+ * {@link uploadArtifact}), then records each as a trained model's version, what the newest was
+ * trained on with its training profile and its drift results, the pointers where they stand and
+ * a running A/B test with the sizes of one scoring run. Only a training run, a deploy, a scoring
+ * run and the worker's drift write those rows, and this suite has no worker and no git host, so
  * they are written straight into the server's SQLite file, the columns those of
- * `MlModelVersion`, `MlModelPointer` (`models/ml_model.py`), `MlAbTest` and `MlAbTestRun`; the
- * API reads them back as it would a trained model's. Each table of the run's sizes is written
- * by a task of its own, in one run.
+ * `MlModelVersion`, `MlModelPointer` (`models/ml_model.py`), `MlAbTest`, `MlAbTestRun`,
+ * `DriftProfile` and `MlDriftResult`; the API reads them back as it would a trained model's.
+ * Each table of the run's sizes is written by a task of its own, in one run.
  *
  * @param request - The request context.
  * @param environment - The environment.
@@ -1880,19 +1986,78 @@ export async function recordModel(
       }
     ).id;
     const now = sqliteTime(new Date());
+    const trained = recorded.trained;
+    let newest = "";
     for (let version = 1; version <= versions; version += 1) {
       const stored = database
         .prepare("SELECT id FROM artifact_versions WHERE artifact_id = ? AND version = ?")
         .get(artifact, version) as { id: string };
+      const record = version === versions ? trained : undefined;
+      newest = id();
       database
         .prepare(
           `INSERT INTO ml_model_versions (id, artifact_version_id, artifact_id, version, format,
              runs_code, library, library_version, model_class, features_json, training_json,
              inputs_json, restricted_json, params_json, metrics_json, created_at, tracking_due)
            VALUES (?, ?, ?, ?, 'skops', 0, 'scikit-learn', '1.7.2',
-             'sklearn.linear_model.LogisticRegression', '[]', '[]', '{}', '[]', '{}', ?, ?, 0)`,
+             'sklearn.linear_model.LogisticRegression', ?, ?, ?, '[]', '{}', ?, ?, 0)`,
         )
-        .run(id(), stored.id, artifact, version, JSON.stringify({ auc: 0.8 + version / 100 }), now);
+        .run(
+          newest,
+          stored.id,
+          artifact,
+          version,
+          JSON.stringify(record?.features ?? []),
+          JSON.stringify(record?.training ?? []),
+          JSON.stringify(record?.inputs ?? {}),
+          JSON.stringify({ auc: 0.8 + version / 100 }),
+          now,
+        );
+    }
+    if (trained?.profile !== undefined) {
+      database
+        .prepare(
+          `INSERT INTO drift_profiles (id, environment_id, subject, table_id, model_version_id,
+             parameter, state, attempts, reference, profile, created_at, done_at)
+           VALUES (?, ?, 'training', ?, ?, ?, 'done', 1, 0, ?, ?, ?)`,
+        )
+        .run(
+          id(),
+          environmentId,
+          artifact,
+          newest,
+          trained.profile.parameter,
+          JSON.stringify(trained.profile.profile),
+          now,
+          now,
+        );
+    }
+    for (const result of recorded.drift ?? []) {
+      database
+        .prepare(
+          `INSERT INTO ml_drift_results (id, environment_id, artifact_id, model_version_id,
+             version, pointer, run_id, task_run_id, table_id, scoring_set, kind, column_name,
+             state, observed, band, snapshots, observed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?)`,
+        )
+        .run(
+          id(),
+          environmentId,
+          artifact,
+          newest,
+          versions,
+          result.pointer,
+          result.run,
+          id(),
+          tableId(database, environment, result.table),
+          result.kind === "feature" ? "customers" : null,
+          result.kind,
+          result.column,
+          result.state,
+          JSON.stringify(result.observed),
+          JSON.stringify({ ...result.band, reference: "training" }),
+          now,
+        );
     }
     for (const [pointer, version] of Object.entries(recorded.pointers ?? {})) {
       database

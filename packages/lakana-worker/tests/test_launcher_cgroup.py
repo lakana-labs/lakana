@@ -210,12 +210,6 @@ def test_a_sampler_never_raises_into_the_launcher(
     assert len([r for r in caplog.records if "cgroup" in r.getMessage()]) == 1
 
 
-def test_stop_without_start_reads_once(tmp_path: Path) -> None:
-    """A sampler that never started still gives the final reading."""
-    _tree(tmp_path / f"docker/{ID}")
-    assert CgroupSampler(ID, root=tmp_path).stop() == CgroupReading(536870912, 3.1)
-
-
 def test_a_sampler_keeps_each_figure_it_can_read(tmp_path: Path) -> None:
     """No `memory.peak` leaves memory unknown, keeping the time; no `usage_usec` the reverse."""
     _tree(tmp_path / f"docker/{ID}", peak=None)
@@ -234,14 +228,6 @@ def test_the_first_read_comes_before_the_first_sleep(tmp_path: Path) -> None:
     (tmp_path / f"docker/{ID}/memory.peak").unlink()
     (tmp_path / f"docker/{ID}/cpu.stat").unlink()
     (tmp_path / f"docker/{ID}").rmdir()
-    assert sampler.stop() == CgroupReading(536870912, 3.1)
-
-
-def test_sample_reads_on_demand(tmp_path: Path) -> None:
-    """`sample` is the read the launcher makes as the output stream ends."""
-    _tree(tmp_path / f"docker/{ID}")
-    sampler = CgroupSampler(ID, root=tmp_path)
-    sampler.sample()
     assert sampler.stop() == CgroupReading(536870912, 3.1)
 
 

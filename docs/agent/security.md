@@ -90,7 +90,8 @@ parse sites under `packages/*/src` are:
   (`policy/expressions.py`): text the deployer or administrator wrote themselves.
 
 A `RecursionError` from the parser is the query's nesting depth: cause `invalid_query`, "nested too
-deeply", permanent for a SQL task. Every string from sqlglot is cut to 2,000 characters before it
+deeply", permanent for a SQL task. `SqlTooComplexError` (see "The work of one parse is bounded")
+is a `RecursionError` and is handled the same, with a message of its own (`nesting_reason`). Every string from sqlglot is cut to 2,000 characters before it
 is processed and the module uses no regular expression, because a running pattern is not
 interrupted by the query timeout; the message is at most 300 printable characters.
 
@@ -3385,8 +3386,10 @@ repository's deploy never widens a consumer's token. A pointed table's key must 
 columns (`POINTED_SPINE_NO_KEY`, naming the table and the column only to a reader of the table,
 `POINTED_SPINE_NO_KEY_HIDDEN` otherwise), checked at run time because the deploy cannot know the
 version a pointer will name. The deploy's selector warnings (`selector_issues`) are given only for
-models the deployer may read and stored as `{"warning", "tables": [model]}`, so whether an
-environment sets a pointer is shown only to a reader of the model. The harness adds the prediction
+models the deployer may read; each names the asset it is about and is stored as
+`{"warning", "tables": [model, asset]}`, so whether an environment sets a pointer, and which asset
+reads it, is shown only to the deployer and to a reader of both
+(`test_a_selector_warning_is_shown_only_to_readers_of_the_model_and_the_asset`). The harness adds the prediction
 columns from the description after the function returns, and refuses a returned column of the same
 name in any case (DuckDB folds names), so an asset cannot mark its own rows as acted on. A table
 write may name several versions of one source (`source_versions` takes a list; a repeated pair is
@@ -3444,6 +3447,57 @@ its own. What each part reads, and why it reveals nothing the routes do not:
   without read on the model is refused alike for every page`, `a reader sees sizes only for
   prediction tables they may read`), `ModelList.test.tsx` (the cursor restart),
   `unknownValues.test.tsx`, and the area's walk in `hidden-characters.spec.ts`.
+- **A version's page** (`ui/src/models/VersionPage.tsx` and its tabs, PR D of slice 7). It reads
+  the version once (`GET …/models/{name}/versions/{version}`), whose training sets, inputs and
+  snapshots the server already cut to the tables the person may read, and shows exactly that: it
+  never infers a table that was left out, and `restricted` (names a policy viewer may see) is shown
+  only when the route sends it. The Training data tab reads the version's profile (`…/profile`),
+  which belongs to the model: a reader of the model sees every feature's profile, as the CLI
+  shows it. The Lineage tab builds "Trained on" from the version record alone; "Feeds" reads the
+  declared lineage downstream of the model's dotted name, which keeps only what the person may
+  read; "Scored by" groups the version's feature drift results (`GET …/models/{name}/drift`,
+  `kind=feature`) by run and prediction table, so a run that wrote a readable and an unreadable
+  table shows two rows and never lends one table's name to the other's results; a result whose
+  `table` is null (unreadable or none) says "No table you may read" without telling the two
+  apart. The Drift tab reads the newest run's results, as far back as the run (`days` past the
+  route's 30), and, on demand, one column's last 30 days. Snapshot ids are 64-bit and kept as text
+  (`exactIntegerMaps`), so no digit is lost. A model drift state, kind, measure, reason or profile
+  state the interface does not know is shown as sent. Pins: `ui/e2e-server/models.spec.ts` (`a
+  reader without the feature table sees the version without it`, `a version's drift and profile
+  show for a reader of the model`), `scoredBy.test.ts`, `unknownValues.test.tsx` and the
+  version's tabs in the walk of `hidden-characters.spec.ts`.
+- **The comparisons** (`GET …/models/{name}/comparisons`, `ml/comparisons.py`, and
+  `ui/src/models/ComparePage.tsx`, PR E of slice 7). The route reads the model first
+  (`_model_row`), so a model the caller may not read answers the same 403 as a missing one,
+  whatever lies downstream, and a table's name in the model's place is refused like any missing
+  model. It then walks the declared lineage downstream of the model as the caller
+  (`GraphService.lineage`, two hops, `READ_TABLE` per node; no `READ_ENVIRONMENT` walks nothing):
+  a table the caller may not read is neither returned nor walked through, so a comparison behind
+  an unreadable prediction table is not found either. Of the readable tables it examines at most
+  the first 50 (`truncated` says so) and keeps those whose `table_columns` hold every column
+  `lakana.compare` or `lakana.compare_groups` writes; as hidden tables never enter the 50,
+  `truncated` cannot count them. The route reads names and columns only, never a row. The page
+  reads the comparison list and, on **Show**, the table's rows through the Catalog's preview
+  (`usePreview`), as the person: masks and row filters apply, a masked cell says so in every
+  column (a masked `by` column masks the heads or groups), the masked columns are named above
+  the rows, and a page that does not name them all (`masked_columns` null or cut) says a value
+  may be masked; a person
+  without the query right gets the Preview's sentence and no query is sent, and a table gone
+  since the list was read says so. Versions come from `?versions=` and are read through the
+  version route; a deleted version is named, a number that is not one reads nothing. The
+  outcomes stay when the versions cannot be compared, but a refused version read shows the one
+  refusal and sends nothing more. When nothing is found the page says how a table is found
+  (through assets the person may see, which needs read access to the environment), the same for
+  no table and for a reader without `READ_ENVIRONMENT`, so it tells neither apart. The table
+  names, `by` values and group values go through `VisibleText`/`markedText`; a comparison kind
+  or a state the interface does not know is shown as sent. Pins:
+  `test_ml_comparisons.py` (`test_a_table_the_caller_may_not_read_is_not_listed_or_counted`,
+  `test_a_comparison_behind_a_prediction_table_the_caller_may_not_read_is_not_found`,
+  `test_a_reader_without_the_environment_walks_nothing`), the comparison tests of
+  `api/platform/test_models.py` (one 403 whatever exists, a table's name refused as the model),
+  `ui/e2e-server/models.spec.ts` (`a person without the query right sees the comparison tables
+  and why their rows are not shown`, which reads the route's own answer for the hidden table),
+  `OutcomeComparison.test.tsx` and the Compare page in the walk of `hidden-characters.spec.ts`.
 
 ## Table writes sent in parts (#22)
 ## Table writes sent in parts (#22)
@@ -5540,7 +5594,13 @@ calls `sqlglot.parse_one` directly gets the other reading; use the module. sqlgl
 `lineage` is handed the parsed tree, never the text (`lineage.extract_lineage`).
 
 `scripts/tests/test_one_sql_parser.py` scans every file under `packages/*/src` except
-`sql_dialect.py`. It resolves each name a file binds to sqlglot (any alias, any import form) and
+`sql_dialect.py`. For writing it finds any call of a method named `sql`, any use of sqlglot's
+generators or of `exp.Expr.sql`, and, on a tree the same file took directly from
+`sql_dialect.parse_one`, an uncalled `.sql`, `str()`, `repr()`, `format()` and an
+f-string. It does not find the last group on a tree that came another way (a parameter, an
+attribute, a loop over a tree's nodes, the list `parse` returns), nor `"%s" % tree`, `"".format(tree)`
+or `print`, nor a tree handed to a function of sqlglot that writes it. A reviewer checks those. For
+reading it resolves each name a file binds to sqlglot (any alias, any import form) and
 finds: an import of `parse`, `parse_one`, `parse_into`, `transpile` or `maybe_parse` from sqlglot; a
 call of one of them on anything rooted in sqlglot, through attributes and calls
 (`sqlglot.Dialect.get_or_raise("duckdb").parse_one(...)`); any use of sqlglot's `Dialect`,
@@ -5555,8 +5615,60 @@ stock reading: `exp.to_table`, `exp.condition`, `exp.cast` (its type), `exp.Data
 `Select.where`/`from_`/`select`, `exp.alias_` and `sqlglot.optimizer.optimize`. The packages hand
 those builders nodes or no SQL of a user: the generated read alias is built as
 `exp.Table(this=exp.to_identifier(alias))`, a column's declared type is read by
-`query_rewrite._type` with `sql_dialect.reading_dialect`, and `checks.count_query` and the empty
+`sql_dialect.parse_type`, and `checks.count_query` and the empty
 relation pass only expressions and identifiers. A reviewer checks a new builder call by hand.
+
+**The work of one parse is bounded, and so is the work of writing a tree.** `sql_dialect` counts
+steps:
+
+- *Reading:* every token move of a parser (`Parser._advance`) is a step. So is every node made past
+  three per move (`exp.Expr.__init__`), every node a function's builder adds (`validate_expression`)
+  and every 100 characters of text read again. The limit is 20,000 steps plus 50 per token
+  (`read_limit`).
+- *Writing:* `sql_dialect.render` is the only way the packages write a tree. Every node written is a
+  step, and so are every 100 characters. The limit is 20,000 steps plus 800 per node, and from a
+  million steps on 20 per node (`write_limit`): sqlglot writes some functions as a long text, so a
+  wide query needs more. While it writes, sqlglot can parse text with its own parsers. Those moves
+  count too, which is why the count is hooked into sqlglot's base parser and not into Lakana's
+  subclass; outside work that `sql_dialect` bounds, the hooks do nothing.
+- *Lineage:* qualifying columns replaces names by what they stand for, so the statement grows. Every
+  node made meanwhile is a step (`sql_dialect.bounded_growth`). The limit is 20,000 steps plus 100
+  per node of the statement as written, and from 500,000 steps on 10 per node (`growth_limit`).
+  `lineage._require_bounded_names` first adds up the size with each alias, position and joined
+  column replaced and holds it to the same limit; a name that a source supplies is that source's
+  column and does not count. `lineage._require_bounded_patterns` bounds `* ILIKE`. Writing the
+  qualified statement has the limit of the statement as written. The statement is qualified once for
+  all its columns.
+- *Looking through a statement for lineage:* sqlglot walks a tree again for each name, without making
+  a node. `lineage._resolved` adds this up before anything is qualified (`_MOST_WORK`), and
+  `lineage._Tracing` counts while all output columns are traced in one call (`_MOST_TRACING`). An alias
+  that is searched too often refuses the statement like the limits above. Otherwise the statement is
+  fine and `LineageTooLargeError` is raised: a query runs and stores no lineage (`null`, not an empty
+  one; `pipeline._lineage_of`). An asset is refused at the deploy, because a manifest cannot say that
+  its lineage is unknown, and a missing source would silently drop a breakage warning. No access
+  decision, row filter or mask reads column lineage.
+- *What queries pass on to each other:* sqlglot copies the `WITH` names into every scope and the
+  sources before it into every `LATERAL`, `unnest` or `VALUES` item, looks for a free name for each
+  source whose name is taken, and lists the columns of all branches again per `UNION` in a chain.
+  `sql_dialect.require_bounded_scopes` adds this up in one pass and refuses the statement past
+  `_MOST_SHARED`. `query_rewrite._parse_checked` (so `extract_table_refs`, `rewrite_query` and
+  `expand_views`) and `extract_lineage` call it before they build a scope. It refuses, always: a list
+  of table references or a rewritten statement is complete or not given at all.
+- *Listing a scope's columns:* sqlglot looks upwards from each column (`Scope.columns`). While one
+  list is made nothing changes the tree, so a hook on `exp.Column.find_ancestor` goes each way up
+  only once. The result is the same, node by node.
+- *Views:* those one query expands may hold 200,000 characters of SQL together, next to the longest
+  one (`query_rewrite.MAX_EXPANDED_VIEW_CHARS`), because the expanded statement has no other limit on
+  its length.
+
+Nothing is timed, so the same SQL always gets the same answer. Past a limit `SqlTooComplexError` is
+raised. It is a `RecursionError`, not a `ParseError`, so sqlglot does not take it for a failed try.
+Stored text past a limit is handled as text that cannot be read: a policy stops the read, a view's or
+a check's SQL is shown to nobody. A row filter, a mask or a check is also written once when it is
+created, so one that could not be written at a read is refused there. Only DuckDB SQL is bounded; the
+packages read no other dialect. The count relies on `Parser._advance` and `exp.Expr.__init__`, and the columns on
+`exp.Column.find_ancestor` and `Scope.columns`: a sqlglot release that no longer goes through one of
+them breaks it, and `test_sql_step_limit.py` fails then.
 
 **The ambiguity gate qualifies tables, not columns.** `_require_unambiguous_references` runs
 `qualify(..., qualify_columns=False)`: from 30.25 the column step refuses every unqualified
@@ -6718,7 +6830,7 @@ already allows.
   never content in any event: names, ids, counts, times, fixed reasons) are the one list. A field in
   neither is withheld (fail closed: a new field never leaks, not even as a digest), and
   `AuditService.record` warns `UnclassifiedAuditFieldWarning`, which `pyproject.toml` makes an error
-  for the whole test suite, so the 100 % coverage of every `record` call turns an unclassified field
+  for the whole test suite, so any test that reaches a `record` call turns an unclassified field
   into a failing test. Decided as shown: a break-glass `reason` (written for the reviewer of the log),
   `problem` of `CODE_INTEGRITY_FAILED` (fixed sentences), table and column names, and `schema_diff`
   (column names and types, no defaults or values). No other event carries a column value: a
@@ -7662,7 +7774,8 @@ Core: `lakana_core.identity.token_policy`, applied in `PatService.issue`; settin
   expander can't carry over faithfully is refused rather than silently altered (only joins,
   pivots and samples carry over; a `LATERAL VIEW` is refused). A view's stored SQL may hold no
   placeholder either, as for submitted SQL. A query expands at
-  most 100 view references. `table get` shows a view's SQL and references only to a caller who can
+  most 100 view references, and a bounded amount of view SQL ("The work of one parse is bounded").
+  `table get` shows a view's SQL and references only to a caller who can
   `READ_TABLE` every referenced table; otherwise it returns `hidden_references`, a count. The SQL
   also needs the content gate (#587, "Preview and Defined in"). A stale
   view's message names a renamed table only if the reader may read it; otherwise it is word for
@@ -9089,8 +9202,8 @@ layer fails the run. Fix it at the root, strictest first:
   upgrade`) and the build checks the version with `dpkg --compare-versions`, so a stale mirror fails
   the build rather than the scan. `_DEBIAN_FIXES` in `packages/lakana/tests/test_dockerfile.py`
   lists them; drop an entry, its two lines and their comments once a digest bump carries the fix.
-  Since 2026-11-08: `zlib1g` (CVE-2026-85091, CVE-2026-76844); since 2026-12-04: `libzstd1`
-  (CVE-2026-124851).
+  None is listed since 2026-12-22: the digests of that day carry the fixes of `zlib1g`
+  (CVE-2026-85091, CVE-2026-76844) and `libzstd1` (CVE-2026-124851).
 - **A stale digest, before any CVE:** the same weekly run's `base-digests` job
   (`scripts/check_base_digests.py`) asks Docker Hub and ghcr.io where each tag pinned in
   `Dockerfile` and `Dockerfile.task` points today. A pin on the tag's current digest passes however
@@ -9136,7 +9249,7 @@ What each checks is in `fuzz/targets.py`: the parser accepts the text or refuses
 expected exception, and nothing else. `_fail_closed` turns any exception but its own list into a
 refusal, which would hide a bug, so the harness calls the functions under it. Its refusals are
 narrower than that list (`GUARD_REFUSALS`): `LakanaError`, `ParseError` and `TokenError`; a
-`RecursionError` only when parsing the text alone raises it too (the parser's nesting limit, not a
+`SqlTooComplexError` (the step limit); any other `RecursionError` only when parsing the text alone raises it too (the parser's nesting limit, not a
 walker's; that parse runs `PARSE_HEADROOM` frames short of the limit, since the target's own parses
 sit a few frames deeper and a text at the edge once read as a crash, #733), and a `MemoryError` never. For the two file parsers it is `ValidationError`. A test
 (`scripts/tests/test_fuzz.py`) reads `_fail_closed`'s list from its source and compares it with

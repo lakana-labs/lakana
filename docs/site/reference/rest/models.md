@@ -13,7 +13,7 @@ Commit a model upload with its training record
 
 Turns an upload begun with the artifact routes into the model's next version, with its training record, in one transaction. Only the bound task token of a running attempt of the asset that trains the model (`@asset(output="model")`) may call it; anyone else is refused with 403 after the artifact's own write authorization. Answers 409 when the upload expired, does not exist or files of it are not stored yet; 422 when the record is malformed or over a limit, names a query run that is not a read of this attempt, or a training set that is not the deployed one. A repeated commit of the same upload returns the stored version.
 
-After the version is stored, its params and metrics are appended to the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``; when that fails, the version is stored all the same and answers ``tracked: false``, and a repeated commit writes what is missing.
+After the version is stored, its params and metrics are appended to the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``. A task that may not create or write them, or a table under either name the model did not create, is refused before a version is stored (403 ``model_tracking_not_granted``, or 422 ``model_tracking_not_own``). A write refused after the version is stored answers 403 ``model_tracking_refused``, the version stored. When the write fails for another reason, the version is stored all the same and answers ``tracked: false``, and a repeated commit writes what is missing.
 
 Parameters:
 
@@ -543,6 +543,42 @@ Answer fields: `ModelProfileOut`
 | `state` | one of `ready`, `due`, `failed`, `none` | yes | ``ready`` once a training set is profiled and none is still due, ``due`` while one is, ``failed`` when every one failed, ``none`` for a version trained before profiles were kept; an open list. |
 | `profiled_at` | text (date-time) or null | yes | When the newest training set was profiled; `null` before. |
 | `training_sets` | list of `ModelTrainingProfileOut` | yes | The profiled training sets, by parameter. |
+
+## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/comparisons`
+
+List the tables downstream of a model that hold a comparison of its predictions
+
+A team compares Champion with Challenger with `lakana.compare`, and the groups of an A/B test with `lakana.compare_groups`, in an asset of its own that writes a table. This finds those tables by lineage and shape: it walks down from the model at most two assets, as the caller, through the catalog graph, and lists each table whose columns hold every output column of one of the two helpers (``metrics`` or ``groups``). The walk examines at most 50 tables; `truncated` says when more lay downstream. Only tables the caller may read are listed or counted, and the walk does not go through what the caller may not see (it needs `READ_ENVIRONMENT` to cross an asset). No data is read: read a table's rows with a query. The model is checked before the walk: without `READ_TABLE` on its name the answer is 403, worded the same whether or not the model exists or anything lies downstream; a readable name that is no model's is 404, and a cursor this list did not issue is 422.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+| `path` | path | yes | text | Dot-joined namespace path. |
+| `name` | path | yes | text | Model name. |
+| `limit` | query | no | whole number | Most tables returned (1 to 1,000). |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `200` | This page of tables, by name, the cursor of the next, and whether the search was cut. | `ModelComparisonPage` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+
+Answer fields: `ModelComparisonPage`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `ModelComparisonOut` | yes | The tables on this page; only tables you may read. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` to fetch the next page; `None` on the last page. |
+| `truncated` | true or false | yes | Whether more tables lay downstream than one search examines (50), so a comparison table may be missing from the list. |
 
 ## `GET /api/v1/environments/{env}/models`
 

@@ -13,6 +13,7 @@ from lakana.cli import _output
 from lakana.cli._paging import CURSOR, PAGE_LIMIT, SEARCH, more_results
 from lakana.cli._state import CliState, resolve_environment, state_of
 from lakana.cli.model_ab_tests import ab_test_app, running_line
+from lakana.cli.model_compare import compare
 from lakana.cli.model_drift import drift_app, profile_app, summary_line, utc_minute
 
 model_app = typer.Typer(
@@ -38,6 +39,7 @@ model_app.add_typer(pointer_app, name="pointer")
 model_app.add_typer(drift_app, name="drift")
 model_app.add_typer(profile_app, name="profile")
 model_app.add_typer(ab_test_app, name="ab-test")
+model_app.command("compare")(compare)
 
 _ENV = Annotated[str | None, typer.Option("--env", help="Environment (default: the profile's).")]
 _NAME = Annotated[str, typer.Argument(help="The model, as namespace.name: gold.churn_model.")]
@@ -287,12 +289,13 @@ def list_versions(
 ) -> None:
     """List the versions of model NAME (namespace.name), newest first, deleted ones too.
 
-    Each line shows the pointers that name the version (`champion`, ...), the format, whether
-    loading the version runs code (`runs_code`: stored with pickle; load it only if you trust
-    everyone who may deploy the asset that trains it), the library that made it, its metrics
-    and when it was deleted. `lakana model version show NAME
-    NUMBER` shows one version with its features and training data. The last line names the
-    command for the next page when there is one. `--output json` prints the page: `{"items":
+    Each version is the record of one training run: its run, commit and metrics. Each line
+    shows the pointers that name the version (`champion`, ...), the format, whether loading the
+    version runs code (`runs_code`: stored with pickle; load it only if you trust everyone who
+    may deploy the asset that trains it), the library that made it, its metrics and when it was
+    deleted. `lakana model version show NAME NUMBER` shows one version with its features and
+    training data; `lakana model compare NAME` puts versions side by side. The last line names
+    the command for the next page when there is one. `--output json` prints the page: `{"items":
     [...], "next_cursor": ...}`.
 
     Parameters

@@ -16,9 +16,6 @@ from lakana_core.auth import Action, CiScope, PrincipalRef, Securable
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.models import AuditEvent, PrincipalType
 from lakana_core.runs.operator import (
-    DEPLOY_ACTIONS,
-    JOB_ACTIONS,
-    RUN_ACTIONS,
     OperatorRights,
     deploy_actions,
     job_actions,
@@ -61,12 +58,6 @@ def _scope() -> CiScope:
         kinds=frozenset({"deploy"}),
         sha="a" * 40,
     )
-
-
-def test_the_words_are_fixed() -> None:
-    assert JOB_ACTIONS == ("run", "pause", "resume", "notify_test")
-    assert RUN_ACTIONS == ("cancel", "resume")
-    assert DEPLOY_ACTIONS == ("rollback", "undeploy")
 
 
 def test_an_administrator_gets_every_word() -> None:

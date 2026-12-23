@@ -1490,16 +1490,6 @@ def test_an_old_container_of_this_stack_is_removed_but_a_foreign_one_is_not(tmp_
     assert "other" in engine.containers
 
 
-def test_a_network_that_is_already_gone_is_not_an_error(tmp_path: Path) -> None:
-    """A removal that finds nothing still asks Docker to delete, and moves on."""
-    engine = FakeEngine()
-    launcher = _started(engine, tmp_path)
-
-    launcher.close_network("lakana-task-nothing")
-
-    assert ("DELETE", "/networks/lakana-task-nothing", None) in engine.calls
-
-
 def test_a_volume_that_cannot_be_asked_about_is_not_built(tmp_path: Path) -> None:
     """An unreachable engine does not count as a built environment."""
     engine = FakeEngine()

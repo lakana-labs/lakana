@@ -20,9 +20,9 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy
+from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
-from testcontainers.postgres import PostgresContainer
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
 from lakana_core.bootstrap import ensure_bootstrap_principal
@@ -30,7 +30,7 @@ from lakana_core.catalog.health import record_table_reads
 from lakana_core.catalog.service import CatalogService
 from lakana_core.config import DatabaseConfig, StorageConfig
 from lakana_core.db import create_engine
-from lakana_core.models import Base, ColumnDescription, Namespace, Table, TableRead, TableType
+from lakana_core.models import ColumnDescription, Namespace, Table, TableRead, TableType
 from lakana_core.storage.resolver import StorageResolver
 
 pytestmark = pytest.mark.integration
@@ -47,9 +47,8 @@ def engine() -> Iterator[sqlalchemy.Engine]:
     sqlalchemy.Engine
         An engine on the container.
     """
-    with PostgresContainer("postgres:16", driver="pg8000") as pg:
+    with shared_postgres(schema="orm") as pg:
         built = create_engine(DatabaseConfig(url=pg.get_connection_url()))
-        Base.metadata.create_all(built)
         yield built
         built.dispose()
 
@@ -89,7 +88,10 @@ def _wait_until_blocked(engine: sqlalchemy.Engine, timeout: float = 30.0) -> Non
     with engine.connect() as connection:
         while time.monotonic() < deadline:
             waiting = connection.execute(
-                text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'")
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE wait_event_type = 'Lock' AND datname = current_database()"
+                )
             ).scalar_one()
             if waiting:
                 return

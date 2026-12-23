@@ -8,6 +8,7 @@ from itertools import pairwise
 from typing import Any
 
 from lakana_core.errors import ValidationError
+from lakana_core.projects.yaml_loader import YamlError, may_quote_a_name
 
 
 @dataclass(frozen=True)
@@ -91,8 +92,43 @@ WITHHELD_DEPLOY_MESSAGE = (
 """What a reader gets when every line of a deploy's error tells of an object it may not read."""
 
 
+UNNAMED_TARGET = "?"
+"""The target of a refusal that may name an object without saying which: no table name, so only
+the deployer, who is shown every line, reads it (`lakana_core.projects.checks.may_read_every`)."""
+
+
 MAX_LISTED_ISSUES = 50
 """Most project issues a stored deploy error lists to one reader; the rest are counted."""
+
+
+def yaml_issue(
+    path: str, line: int | None, exc: YamlError, message: str | None = None
+) -> ProjectIssue:
+    """Report a YAML refusal of a project file, shown only to the deployer if it may quote a name.
+
+    A repeated key, or a value refused for its tag, is quoted in the message, and it may be a
+    table's or model's name (`may_quote_a_name`), so the issue targets `UNNAMED_TARGET` (#1049).
+
+    Parameters
+    ----------
+    path
+        The file's repository-relative path.
+    line
+        The line in the file, if known.
+    exc
+        The refusal.
+    message
+        The text to show; `str(exc)` when `None`.
+
+    Returns
+    -------
+    ProjectIssue
+        The issue.
+    """
+    text = str(exc) if message is None else message
+    if may_quote_a_name(exc.path):
+        return ProjectIssue(path, line, text, targets=(UNNAMED_TARGET,), withheld="")
+    return ProjectIssue(path, line, text)
 
 
 def _dropped(issue: ProjectIssue) -> bool:

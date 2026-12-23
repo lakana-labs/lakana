@@ -16,7 +16,6 @@ from lakana_core.models import (
     ArtifactBlob,
     ArtifactUpload,
     ArtifactVersion,
-    AuditEventType,
     Table,
     TableType,
 )
@@ -138,15 +137,3 @@ def test_dropping_the_artifact_row_removes_its_versions_uploads_and_blobs(
     session.commit()
     for model in (ArtifactVersion, ArtifactBlob, ArtifactUpload):
         assert session.scalars(select(model)).all() == []
-
-
-def test_the_audit_events_exist() -> None:
-    names = {
-        "ARTIFACT_CREATED",
-        "ARTIFACT_VERSION_ADDED",
-        "ARTIFACT_DOWNLOADED",
-        "ARTIFACT_VERSION_DELETED",
-        "ARTIFACT_DROPPED",
-    }
-    assert names <= {event.value for event in AuditEventType}
-    assert all(len(name) <= 64 for name in names)

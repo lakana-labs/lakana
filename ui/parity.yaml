@@ -163,7 +163,7 @@
 "model list": { class: read, part: 9, done: true }
 "model show": { class: read, part: 9, done: true }
 "model version list": { class: read, part: 9, done: true }
-"model version show": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"model version show": { class: read, part: 9, done: true }
 "model pointer list": { class: read, part: 9, done: true }
 "model pointer show":
   {
@@ -173,12 +173,13 @@
     note: "the Pointers panel of a model's Overview shows each pointer whole",
   }
 "model pointer history": { class: read, part: 9, done: true }
-"model profile show": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
-"model drift list": { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+"model profile show": { class: read, part: 9, done: true }
+"model drift list": { class: read, part: 9, done: true }
 "model ab-test list": { class: read, part: 9, done: true }
 "model ab-test show": { class: read, part: 9, done: true }
 "model ab-test history": { class: read, part: 9, done: true }
 "model ab-test run list": { class: read, part: 9, done: true }
+"model compare": { class: read, part: 9, done: true }
 "ns create": { class: ui, part: 3, done: true, note: "properties are set from the CLI" }
 "ns delete": { class: ui, part: 3, done: true }
 "ns rename":
@@ -305,14 +306,14 @@
     class: read,
     part: 3,
     done: true,
-    note: "the Health tab shows each drift row with the summary of its profile (PSI, median or most common value) against the usual one; the full profile in the interface is #1052",
+    note: "a drift row's Show profile on the Health tab: the column's full profile and the profiled snapshots",
   }
 "table profile show":
   {
     class: read,
     part: 3,
     done: true,
-    note: "the Health tab shows each drift row with the summary of its profile (PSI, median or most common value) against the usual one; the full profile in the interface is #1052",
+    note: "a drift row's Show profile on the Health tab: the column's full profile and the profiled snapshots",
   }
 "table lineage":
   {
@@ -510,11 +511,13 @@
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions":
   { class: read, part: 9, done: true }
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}":
-  { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+  { class: read, part: 9, done: true }
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions/{version}/profile":
-  { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+  { class: read, part: 9, done: true }
+"GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/comparisons":
+  { class: read, part: 9, done: true, note: "the Compare page's outcomes" }
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/drift":
-  { class: git, reason: "shown by the Models area (#13, M8 slice 7)" }
+  { class: read, part: 9, done: true }
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers":
   { class: read, part: 9, done: true }
 "GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers/{pointer}":
@@ -559,14 +562,14 @@
     class: read,
     part: 3,
     done: true,
-    note: "the Health tab shows each drift row with the summary of its profile (PSI, median or most common value) against the usual one; the full profile in the interface is #1052",
+    note: "a drift row's Show profile on the Health tab: the column's full profile and the profiled snapshots",
   }
 "GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/profiles/{snapshot_id}":
   {
     class: read,
     part: 3,
     done: true,
-    note: "the Health tab shows each drift row with the summary of its profile (PSI, median or most common value) against the usual one; the full profile in the interface is #1052",
+    note: "a drift row's Show profile on the Health tab: the column's full profile and the profiled snapshots",
   }
 "GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/lineage":
   {

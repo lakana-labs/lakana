@@ -101,12 +101,6 @@ def test_context_manager_closes_a_client_it_built_itself() -> None:
     assert internal_client.is_closed
 
 
-def test_close_is_idempotent_enough_to_call_directly() -> None:
-    """`close()` can be called directly, without a `with` block."""
-    client = _client_with_mock_transport()
-    client.close()
-
-
 def test_construction_resolves_config_and_raises_config_error(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

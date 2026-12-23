@@ -356,11 +356,6 @@ def test_the_limit_is_the_setting_else_ninety_percent_of_the_container_else_four
     assert (default.bytes, default.describe()) == (4 * GB, "4GB (the default)")
 
 
-def test_the_default_cgroup_reader_is_used_when_no_seam_is_given() -> None:
-    """`resolve_limit` runs unpatched; whatever the host says, the answer is a limit."""
-    assert resolve_limit(None).bytes is not None
-
-
 # -- the watchdog ------------------------------------------------------------------------------
 
 

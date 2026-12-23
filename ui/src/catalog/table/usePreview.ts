@@ -35,6 +35,8 @@ export interface PreviewState {
   readonly page: ResultPageOut | null;
   /** The cause and next step of a failed preview; else null. */
   readonly error: string | null;
+  /** The HTTP status the server refused the preview with (a 404 for a table now gone); else null. */
+  readonly refusal: number | null;
 }
 
 /** The glyph of each state of a run. */
@@ -56,7 +58,13 @@ const BUSY_WAIT_MS = 1_000;
 /** How often to read a busy page again before saying so. */
 const BUSY_RETRIES = 5;
 
-const CHECKING: PreviewState = { phase: "checking", status: null, page: null, error: null };
+const CHECKING: PreviewState = {
+  phase: "checking",
+  status: null,
+  page: null,
+  error: null,
+  refusal: null,
+};
 
 /**
  * Ignores a failed cancel: the run has ended already, or the server will end it at its timeout,
@@ -100,11 +108,11 @@ export function usePreview(ref: TableRef): PreviewState & { readonly refresh: ()
         setState(next);
       }
     };
-    const fail = (error: string): void => {
-      show({ phase: "failed", status: null, page: null, error });
+    const fail = (error: string, refusal: number | null = null): void => {
+      show({ phase: "failed", status: null, page: null, error, refusal });
     };
     const refused = (error: unknown): void => {
-      fail(problemText(words.current, error));
+      fail(problemText(words.current, error), error instanceof ApiError ? error.status : null);
     };
     const later = (ms: number, step: () => void): void => {
       timer = setTimeout(step, ms);
@@ -113,7 +121,7 @@ export function usePreview(ref: TableRef): PreviewState & { readonly refresh: ()
     const read = (id: string, retries: number): void => {
       getResultPage(environment, id).then(
         (page) => {
-          show({ phase: "done", status: "SUCCEEDED", page, error: null });
+          show({ phase: "done", status: "SUCCEEDED", page, error: null, refusal: null });
         },
         (error: unknown) => {
           if (!alive) {
@@ -138,7 +146,7 @@ export function usePreview(ref: TableRef): PreviewState & { readonly refresh: ()
           return;
         }
         if (ACTIVE_STATUSES.includes(answer.status)) {
-          show({ phase: "waiting", status: answer.status, page: null, error: null });
+          show({ ...CHECKING, phase: "waiting", status: answer.status });
           const wait = waited < FAST_FOR_MS ? FAST_POLL_MS : SLOW_POLL_MS;
           later(wait, () => {
             poll(id, waited + wait);
@@ -147,7 +155,7 @@ export function usePreview(ref: TableRef): PreviewState & { readonly refresh: ()
         }
         active = false;
         if (answer.status === "SUCCEEDED") {
-          show({ phase: "waiting", status: answer.status, page: null, error: null });
+          show({ ...CHECKING, phase: "waiting", status: answer.status });
           read(id, 0);
         } else {
           show({
@@ -155,6 +163,7 @@ export function usePreview(ref: TableRef): PreviewState & { readonly refresh: ()
             status: answer.status,
             page: null,
             error: answer.error_message ?? words.current("table.preview.failed"),
+            refusal: null,
           });
         }
       }, refused);

@@ -14,13 +14,13 @@ It imports nothing from `deploys`: the caller hands in what it knows.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from lakana_core.projects.asset_model import ParsedAsset
 from lakana_core.projects.model import TargetInfo
 from lakana_core.projects.point_in_time import FeatureJoin, whole_table_columns
-from lakana_core.projects.training_sets import OWN_PREDICTIONS, ResolvedTrainingSet
+from lakana_core.projects.training_sets import ResolvedTrainingSet
 
 NOT_A_MODEL = (
     "Scoring set `{parameter}`: input `{model_parameter}` reads `{model}`, which is not a model, "
@@ -67,15 +67,76 @@ SPINE_CLASH = (
     "score from a spine without it."
 )
 """Refuses a spine that has a column named like one of the model's features, ignoring case."""
+READS_OWN_PREDICTIONS = (
+    "`{model}` is trained on `{table}`, the table this asset writes (training set `{parameter}`); "
+    "a model's own predictions cannot be its features: stop reading `{model}` here, or ask its "
+    "owners to remove `{table}` from its training set."
+)
+"""The consumer's side of `training_sets.OWN_PREDICTIONS`: the training set is in another
+repository, which this deploy cannot change, so the fix is to stop reading the model, or to ask
+its owners to drop the table."""
 PIN_NOT_A_MODEL = (
-    "Input `{parameter}` pins version {version} of `{name}`, which is not a model; only a model "
-    'input may be pinned: remove "@{version}".'
+    "Input `{parameter}` pins version {version} of `{name}`, which is not a model, or you may not "
+    'read it; only a model input may be pinned: remove "@{version}".'
 )
 PIN_MISSING = (
     "Input `{parameter}` pins version {version} of `{name}`, which `{environment}` does not have "
     "as a live model version; `lakana artifact versions list {name} --env {environment}` shows "
     "which exist. Version numbers belong to one environment."
 )
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """One refusal of a scoring set or a model input, with what it tells of.
+
+    Parameters
+    ----------
+    message
+        The refusal.
+    targets
+        The tables it tells of: the model, once it tells that the input is one, and a feature
+        table it names. A reader of the failed deploy who may not read one is shown `withheld`
+        instead (`lakana_core.projects.issues.error_for_reader`, #1049).
+    withheld
+        The line such a reader is shown: the one a name that is not a model gets, or empty for
+        none. Set exactly when `targets` is.
+    parameter
+        The scoring set it refuses, so the refusals of one asset stay in their parameters'
+        order, as a reader who is shown `withheld` would see them for an input that is no
+        model; `None` for a refusal of no scoring set.
+    """
+
+    message: str
+    targets: tuple[str, ...] = ()
+    withheld: str | None = None
+    parameter: str | None = None
+
+
+def _of_model(
+    message: str, model: str, not_a_model: str, *tables: str, parameter: str | None = None
+) -> Refusal:
+    """Make a refusal that tells something of a model, withheld as for a name that is not one.
+
+    Parameters
+    ----------
+    message
+        The refusal.
+    model
+        The model.
+    not_a_model
+        What a name that is not a model (or one the reader may not read) gets instead.
+    *tables
+        Other tables it tells of.
+    parameter
+        The scoring set it refuses, if any.
+
+    Returns
+    -------
+    Refusal
+        The refusal, with the model and the tables as its targets.
+    """
+    return Refusal(message, (model, *tables), not_a_model, parameter)
 
 
 @dataclass(frozen=True)
@@ -170,7 +231,7 @@ def _clash(
     spine: Sequence[str],
     features: Sequence[FeatureJoin],
     lookup: Callable[[str], TargetInfo | None],
-) -> str | None:
+) -> tuple[str, tuple[str, ...]] | None:
     """Find a spine column that a feature table would give again, ignoring case.
 
     Parameters
@@ -184,26 +245,34 @@ def _clash(
 
     Returns
     -------
-    str or None
-        The first spine column a feature table gives too; `None` when there is none or the
-        columns are not known.
+    tuple or None
+        The first spine column a feature table gives too, and the tables taken whole that give
+        it (their columns now, which need not be the model's features); `None` when there is
+        none or the columns are not known.
     """
-    given: set[str] = set()
+    given: dict[str, list[str]] = {}
     for feature in features:
         columns = feature.columns
+        whole = columns is None
         if columns is None:
             info = lookup(feature.table)
             known = None if info is None else info.columns
             columns = () if known is None else whole_table_columns(feature, known)
-        given.update(column.casefold() for column in columns)
-    return next((column for column in spine if column.casefold() in given), None)
+        for column in columns:
+            tables = given.setdefault(column.casefold(), [])
+            if whole and feature.table not in tables:
+                tables.append(feature.table)
+    for column in spine:
+        if column.casefold() in given:
+            return column, tuple(given[column.casefold()])
+    return None
 
 
 def own_prediction_issues(
     asset: ParsedAsset,
     is_model: Callable[[str], bool],
     producer_training_sets: Callable[[str], Sequence[ResolvedTrainingSet] | None],
-) -> list[str]:
+) -> list[Refusal]:
     """Refuse an asset that reads a model whose training set reads this asset's own table.
 
     The consumer's side of the own-predictions rule, for every model input (a plain one or the
@@ -220,20 +289,20 @@ def own_prediction_issues(
 
     Returns
     -------
-    list of str
-        One message per such model input, in parameter order.
+    list of Refusal
+        One per such model input, in parameter order, with the model as its target: a reader
+        who may not read it is shown no line, as a plain input that is no model gets none.
     """
-    problems: list[str] = []
+    problems: list[Refusal] = []
     for _, model in asset.inputs:
         if not is_model(model):
             continue
         for training in producer_training_sets(model) or ():
             if asset.table in training.tables():
-                problems.append(
-                    OWN_PREDICTIONS.format(
-                        parameter=training.parameter, model=model, table=asset.table
-                    )
+                text = READS_OWN_PREDICTIONS.format(
+                    parameter=training.parameter, model=model, table=asset.table
                 )
+                problems.append(_of_model(text, model, ""))
     return problems
 
 
@@ -243,7 +312,9 @@ def resolve_scoring_sets(
     producer_training_sets: Callable[[str], Sequence[ResolvedTrainingSet] | None],
     is_model: Callable[[str], bool],
     environment: str,
-) -> tuple[tuple[ResolvedScoringSet, ...], list[str]]:
+    *,
+    own: Collection[str] = frozenset(),
+) -> tuple[tuple[ResolvedScoringSet, ...], list[Refusal]]:
     """Resolve one asset's scoring sets.
 
     Parameters
@@ -258,43 +329,76 @@ def resolve_scoring_sets(
         Whether a dotted name is a model.
     environment
         The environment's name, for the messages.
+    own
+        The project's own tables: a refusal does not withhold what it tells of them, which the
+        project version holds anyway.
 
     Returns
     -------
     tuple
-        The resolved scoring sets in parameter order, and one message per problem: a model input
+        The resolved scoring sets in parameter order, and one refusal per problem: a model input
         that is not a model, a producer without exactly one training set, a feature table the
         deployer may not read (checked before any text names one), a spine that is missing, an
         artifact or lacks the time column or a feature table's key column, and a spine column a
-        feature table gives too.
+        feature table gives too. Every refusal after the input proved a model tells of the model
+        (`Refusal.targets`), and of the spine and feature tables it describes, but the
+        project's own; a reader who may not read one is shown `NOT_A_MODEL` instead.
     """
+
+    def told(*tables: str) -> tuple[str, ...]:
+        """Keep the tables a refusal tells of that are not the project's own.
+
+        Parameters
+        ----------
+        *tables
+            Dotted names.
+
+        Returns
+        -------
+        tuple of str
+            Those of them that are not in `own`, each once, in their order.
+        """
+        return tuple(dict.fromkeys(table for table in tables if table not in own))
+
     inputs = dict(asset.inputs)
     found: list[ResolvedScoringSet] = []
-    problems: list[str] = []
+    problems: list[Refusal] = []
     for parameter, declared in asset.scoring_sets:
         model = inputs.get(declared.model)
         if model is None:
             continue  # the parser refused it already
+        not_a_model = NOT_A_MODEL.format(
+            parameter=parameter, model_parameter=declared.model, model=model
+        )
         if not is_model(model):
-            problems.append(
-                NOT_A_MODEL.format(parameter=parameter, model_parameter=declared.model, model=model)
-            )
+            problems.append(Refusal(not_a_model, parameter=parameter))
             continue
+
         sets = producer_training_sets(model)
         if not sets:
-            problems.append(NOT_TRAINED.format(parameter=parameter, model=model))
+            text = NOT_TRAINED.format(parameter=parameter, model=model)
+            problems.append(_of_model(text, model, not_a_model, parameter=parameter))
             continue
         if len(sets) > 1:
-            problems.append(TRAINED_TWICE.format(parameter=parameter, model=model, count=len(sets)))
+            text = TRAINED_TWICE.format(parameter=parameter, model=model, count=len(sets))
+            problems.append(_of_model(text, model, not_a_model, parameter=parameter))
             continue
         (training,) = sets
         # Before any check whose text names a feature table, its key or its columns.
         if any(lookup(feature.table) is None for feature in training.features):
-            problems.append(FEATURES_UNREADABLE.format(parameter=parameter, model=model))
+            text = FEATURES_UNREADABLE.format(parameter=parameter, model=model)
+            # A feature table dropped since training reads as one the deployer may not read.
+            tables = told(*(feature.table for feature in training.features))
+            problems.append(_of_model(text, model, not_a_model, *tables, parameter=parameter))
             continue
+        # Every refusal from here on tells that each feature table exists (checked just now).
+        features = tuple(feature.table for feature in training.features)
         spine = _spine_problem(parameter, declared.spine, declared.time, lookup, environment)
         if isinstance(spine, str):
-            problems.append(spine)
+            # Missing too: a reader who may not read the spine cannot tell that from the others,
+            # which tell what it is or lacks.
+            tables = told(declared.spine, *features)
+            problems.append(_of_model(spine, model, not_a_model, *tables, parameter=parameter))
             continue
         folded = {column.casefold() for column in spine}
         missing = [
@@ -305,23 +409,24 @@ def resolve_scoring_sets(
         ]
         if missing:
             table, column = missing[0]
-            problems.append(
-                SPINE_NO_KEY.format(
-                    parameter=parameter,
-                    spine=declared.spine,
-                    column=column,
-                    table=table,
-                    model=model,
-                )
+            text = SPINE_NO_KEY.format(
+                parameter=parameter,
+                spine=declared.spine,
+                column=column,
+                table=table,
+                model=model,
             )
+            tables = told(declared.spine, table, *features)
+            problems.append(_of_model(text, model, not_a_model, *tables, parameter=parameter))
             continue
         clash = _clash(spine, training.features, lookup)
         if clash is not None:
-            problems.append(
-                SPINE_CLASH.format(
-                    parameter=parameter, spine=declared.spine, column=clash, model=model
-                )
+            column, whole = clash
+            text = SPINE_CLASH.format(
+                parameter=parameter, spine=declared.spine, column=column, model=model
             )
+            tables = told(declared.spine, *whole, *features)
+            problems.append(_of_model(text, model, not_a_model, *tables, parameter=parameter))
             continue
         found.append(
             ResolvedScoringSet(
@@ -374,7 +479,7 @@ def with_pointed_tables(
     versions: Sequence[int],
     version_tables: Callable[[int], Sequence[str]],
     readable: Callable[[str], bool],
-) -> ResolvedScoringSet | str:
+) -> ResolvedScoringSet | Refusal:
     """Add the feature tables of the versions a model input's pointers name to a scoring set.
 
     Parameters
@@ -391,12 +496,21 @@ def with_pointed_tables(
 
     Returns
     -------
-    ResolvedScoringSet or str
+    ResolvedScoringSet or Refusal
         The scoring set with `pointed` set; `POINTED_UNREADABLE` when the deployer may not read
-        one of the tables (checked before any text names one).
+        one of the tables (checked before any text names one), with the model as its target.
     """
     known = set(scoring.tables())
     extra = {table for version in versions for table in version_tables(version)} - known
     if not all(readable(table) for table in extra):
-        return POINTED_UNREADABLE.format(parameter=scoring.parameter, model=scoring.model)
+        return _of_model(
+            POINTED_UNREADABLE.format(parameter=scoring.parameter, model=scoring.model),
+            scoring.model,
+            NOT_A_MODEL.format(
+                parameter=scoring.parameter,
+                model_parameter=scoring.model_parameter,
+                model=scoring.model,
+            ),
+            parameter=scoring.parameter,
+        )
     return dataclasses.replace(scoring, pointed=tuple(sorted(extra)))

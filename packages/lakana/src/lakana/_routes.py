@@ -259,6 +259,9 @@ ROUTES: dict[str, Route] = {
         "GET",
         "/api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers/{pointer}/history",
     ),
+    "models.comparisons.list": Route(
+        "GET", "/api/v1/environments/{env}/namespaces/{path}/models/{name}/comparisons"
+    ),
     "models.ab_tests.list": Route(
         "GET", "/api/v1/environments/{env}/namespaces/{path}/models/{name}/ab-tests"
     ),

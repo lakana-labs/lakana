@@ -6,7 +6,7 @@
 #   uv export --frozen --no-dev --all-packages --no-emit-workspace -o dist/requirements.txt
 
 # Base image: pinned by tag and digest; Dependabot bumps the two together.
-FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS builder
+FROM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76 AS builder
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tini \
@@ -22,9 +22,9 @@ RUN python -m venv /opt/lakana \
 # of its own: Dependabot's docker ecosystem reads `FROM` lines but not the image of a
 # `COPY --from=<image>` (dependabot-core #5103), so a bare COPY would never get an update PR.
 # Dependabot bumps the tag and the digest together; by hand, use `docker buildx imagetools inspect`.
-FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
-FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
+FROM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76
 ENV TMPDIR=/var/tmp/lakana \
     HOME=/home/lakana \
     PATH=/opt/lakana/bin:$PATH \
@@ -59,18 +59,8 @@ RUN python -m pip uninstall -y --disable-pip-version-check --root-user-action=ig
  && rm -rf /usr/local/lib/python3.14/ensurepip/_bundled /usr/local/bin/pip \
  && ! python -I -c 'import pip' 2>/dev/null
 # git and ssh fetch repositories for deploys; runtime packages only.
-# zlib1g: CVE-2026-85091 (and CVE-2026-76844) are fixed in 1:1.3.dfsg+really1.3.1-1+deb13u1 from
-# trixie-security, newer than the base digest above (checked 2026-11-08). Only the named package
-# is upgraded, and the build fails below the fixed version; the line goes once a digest bump
-# carries the fix (docs/agent/security.md, "Image scan"). Dockerfile.task does the same.
-# libzstd1: CVE-2026-124851 is fixed in 1.5.7+dfsg-1+deb13u1 from trixie-security, likewise newer
-# than the base digest above (checked 2026-12-04).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git openssh-client \
- && apt-get install -y --no-install-recommends --only-upgrade zlib1g \
- && apt-get install -y --no-install-recommends --only-upgrade libzstd1 \
- && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge 1:1.3.dfsg+really1.3.1-1+deb13u1 \
- && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge 1.5.7+dfsg-1+deb13u1 \
  && rm -rf /var/lib/apt/lists/*
 # uv builds the venvs of Python assets: copied from the `uv` stage above. The worker's venv
 # cache is private to uid 10001 (the worker refuses one that is not); a named volume mounted over

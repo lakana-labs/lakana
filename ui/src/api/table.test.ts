@@ -18,7 +18,6 @@ import {
   UP,
 } from "../test/table";
 import {
-  ACTIVE_STATUSES,
   cancelQuery,
   describeColumn,
   describeTable,
@@ -103,6 +102,25 @@ describe("table", () => {
 
     expect(server.sent[0]?.path).toMatch(/\/health\?days=7&readers=false$/);
     expect(server.sent[1]?.path).toMatch(/\/health\?days=7$/);
+  });
+
+  it("keeps a signal's snapshot and its reference whole, past what a number holds", async () => {
+    fakeServer({
+      "GET /api/v1/environments/prod/namespaces/gold.sales/tables/fact_sales/health": {
+        status: 200,
+        blob: new Blob(
+          [
+            '{"days":7,"last_maintenance":null,"checks":[],"readers":null,"hidden_checks":0,"signals":[{"id":"s1","signal":"drift","column":"amount","state":"ok","effect":"warn","snapshot_id":4589123456789012345,"observed_at":"2026-11-12T06:06:00Z","observed":null,"band":{"reference":"previous","reference_snapshot_id":4589123456789012001},"alert":null,"values_hidden":false}]}',
+          ],
+          { type: "application/json" },
+        ),
+      },
+    });
+
+    const [signal] = (await getTableHealth(REF, { readers: false })).signals;
+
+    expect(signal?.snapshot_id).toBe("4589123456789012345");
+    expect(signal?.band?.reference_snapshot_id).toBe("4589123456789012001");
   });
 
   it("reads one step of lineage from a node, up and down, at most 500 nodes", async () => {
@@ -191,10 +209,6 @@ describe("table", () => {
     expect(server.sent.every((request) => request.headers["x-lakana-background"] === "1")).toBe(
       true,
     );
-  });
-
-  it("names the active states of a run in the server's upper case", () => {
-    expect(ACTIVE_STATUSES).toEqual(["QUEUED", "RUNNING"]);
   });
 
   it("lists the grants on exactly one level, at most 200, and says whether the server has more", async () => {

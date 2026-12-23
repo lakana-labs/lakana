@@ -14238,7 +14238,7 @@
           "models"
         ],
         "summary": "Commit a model upload with its training record",
-        "description": "Turns an upload begun with the artifact routes into the model's next version, with its training record, in one transaction. Only the bound task token of a running attempt of the asset that trains the model (`@asset(output=\"model\")`) may call it; anyone else is refused with 403 after the artifact's own write authorization. Answers 409 when the upload expired, does not exist or files of it are not stored yet; 422 when the record is malformed or over a limit, names a query run that is not a read of this attempt, or a training set that is not the deployed one. A repeated commit of the same upload returns the stored version.\n\nAfter the version is stored, its params and metrics are appended to the model's tables ``<model>__params`` and ``<model>__metrics``; when that fails, the version is stored all the same and answers ``tracked: false``, and a repeated commit writes what is missing.",
+        "description": "Turns an upload begun with the artifact routes into the model's next version, with its training record, in one transaction. Only the bound task token of a running attempt of the asset that trains the model (`@asset(output=\"model\")`) may call it; anyone else is refused with 403 after the artifact's own write authorization. Answers 409 when the upload expired, does not exist or files of it are not stored yet; 422 when the record is malformed or over a limit, names a query run that is not a read of this attempt, or a training set that is not the deployed one. A repeated commit of the same upload returns the stored version.\n\nAfter the version is stored, its params and metrics are appended to the model's tables ``<model>__params`` and ``<model>__metrics``. A task that may not create or write them, or a table under either name the model did not create, is refused before a version is stored (403 ``model_tracking_not_granted``, or 422 ``model_tracking_not_own``). A write refused after the version is stored answers 403 ``model_tracking_refused``, the version stored. When the write fails for another reason, the version is stored all the same and answers ``tracked: false``, and a repeated commit writes what is missing.",
         "operationId": "commit_model_api_v1_environments__env__namespaces__path__models__name__uploads__upload_id__commit_post",
         "parameters": [
           {
@@ -16347,6 +16347,178 @@
           },
           "404": {
             "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` lists each problem and where it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/environments/{env}/namespaces/{path}/models/{name}/comparisons": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "List the tables downstream of a model that hold a comparison of its predictions",
+        "description": "A team compares Champion with Challenger with `lakana.compare`, and the groups of an A/B test with `lakana.compare_groups`, in an asset of its own that writes a table. This finds those tables by lineage and shape: it walks down from the model at most two assets, as the caller, through the catalog graph, and lists each table whose columns hold every output column of one of the two helpers (``metrics`` or ``groups``). The walk examines at most 50 tables; `truncated` says when more lay downstream. Only tables the caller may read are listed or counted, and the walk does not go through what the caller may not see (it needs `READ_ENVIRONMENT` to cross an asset). No data is read: read a table's rows with a query. The model is checked before the walk: without `READ_TABLE` on its name the answer is 403, worded the same whether or not the model exists or anything lies downstream; a readable name that is no model's is 404, and a cursor this list did not issue is 422.",
+        "operationId": "list_model_comparisons_api_v1_environments__env__namespaces__path__models__name__comparisons_get",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "Dot-joined namespace path."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "Model name."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Most tables returned (1 to 1,000)."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 12964
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            },
+            "description": "The `next_cursor` of the previous page."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "This page of tables, by name, the cursor of the next, and whether the search was cut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelComparisonPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot do this right now; ask again after the time in `Retry-After`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -45933,6 +46105,86 @@
         ],
         "title": "ModelCommitIn",
         "description": "Body of a model task's commit: the upload's training record and its sources."
+      },
+      "ModelComparisonOut": {
+        "properties": {
+          "table": {
+            "type": "string",
+            "title": "Table",
+            "description": "The table's dotted name."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "metrics",
+              "groups"
+            ],
+            "title": "Kind",
+            "description": "``metrics`` (the columns of `lakana.compare`) or ``groups`` (those of `lakana.compare_groups`; a table that holds both is ``groups``); an open list: keep a value you do not know."
+          },
+          "by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "By",
+            "description": "The columns it is grouped by, in schema order: every column outside the kind's own. For ``groups`` the group column is among them."
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns",
+            "description": "All its columns, in schema order."
+          }
+        },
+        "type": "object",
+        "required": [
+          "table",
+          "kind",
+          "by",
+          "columns"
+        ],
+        "title": "ModelComparisonOut",
+        "description": "A table downstream of a model that holds a comparison of its predictions.\n\nFound by lineage and shape: at most two assets down from the model, its columns hold every output column of `lakana.compare` or `lakana.compare_groups`."
+      },
+      "ModelComparisonPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModelComparisonOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "The tables on this page; only tables you may read."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass back as `?cursor=` to fetch the next page; `None` on the last page."
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "description": "Whether more tables lay downstream than one search examines (50), so a comparison table may be missing from the list."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "truncated"
+        ],
+        "title": "ModelComparisonPage",
+        "description": "One page of a model's comparison tables, by name."
       },
       "ModelDriftOut": {
         "properties": {

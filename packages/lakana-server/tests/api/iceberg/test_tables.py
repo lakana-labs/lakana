@@ -1234,7 +1234,6 @@ def _head_of_sales(settings: Settings) -> int:
         engine.dispose()
 
 
-@pytest.mark.slow
 def test_an_unbound_task_token_is_refused_a_kept_table_over_the_iceberg_load(
     client: TestClient, storage_root: str, settings: Settings
 ) -> None:

@@ -14,6 +14,8 @@ import pytest
 from lakana._config import ResolvedConfig
 from lakana._http import HttpTransport
 from lakana._models import (
+    ModelComparison,
+    ModelComparisonPage,
     ModelDriftSummary,
     ModelFeature,
     ModelInfo,
@@ -88,12 +90,17 @@ class _Api:
     ----------
     commit
         The status the model's commit answers; 201 answers the version.
+    code
+        The `code` of a refused commit.
     tracked
         What each commit answers for `tracked`, in turn; the field is left out when `None`.
     """
 
-    def __init__(self, commit: int = 201, tracked: list[bool] | None = None) -> None:
+    def __init__(
+        self, commit: int = 201, tracked: list[bool] | None = None, code: str = "permission_denied"
+    ) -> None:
         self.commit = commit
+        self.code = code
         self.tracked = tracked
         self.calls: list[tuple[str, str]] = []
         self.bodies: list[object] = []
@@ -129,7 +136,8 @@ class _Api:
             self.bodies.append(json.loads(request.content))
             if self.commit != 201:
                 return httpx.Response(
-                    self.commit, json={"detail": "refused", "type": "PermissionDenied"}
+                    self.commit,
+                    json={"detail": "refused", "type": "PermissionDenied", "code": self.code},
                 )
             if self.tracked is None:
                 return httpx.Response(201, json=_VERSION)
@@ -219,6 +227,16 @@ def test_store_withdraws_its_upload_on_failure(tmp_path: Path) -> None:
     with pytest.raises(PermissionDenied, match="refused"):
         api.models().store("dev", "models.churn", tmp_path, record={"format": "skops"})
     assert api.calls[-1] == ("DELETE", f"{_ARTIFACTS}/uploads/u-1")
+
+
+def test_store_keeps_an_upload_whose_version_is_stored(tmp_path: Path) -> None:
+    """`model_tracking_refused`: the version is stored, so there is no upload to withdraw (#991)."""
+    (tmp_path / "model.pkl").write_bytes(b"model")
+    api = _Api(commit=403, code="model_tracking_refused")
+    with pytest.raises(PermissionDenied) as caught:
+        api.models().store("dev", "models.churn", tmp_path, record={"format": "skops"})
+    assert caught.value.code == "model_tracking_refused"
+    assert ("DELETE", f"{_ARTIFACTS}/uploads/u-1") not in api.calls
 
 
 def test_version_reads_runs_code_and_features() -> None:
@@ -609,3 +627,86 @@ def test_sdk_model_has_trained_at_and_drift() -> None:
         str(caught.value)
         == "The server's answer is not a model's drift as a Lakana server sends it."
     )
+
+
+COMPARISON: dict[str, Any] = {
+    "table": "gold.churn_comparison",
+    "kind": "metrics",
+    "by": ["model_pointer"],
+    "columns": ["model_pointer", "prediction", "metric", "value", "rows"],
+}
+"""A `ModelComparisonOut` as the server sends it."""
+
+
+def _comparisons(request: httpx.Request) -> httpx.Response:
+    """Answer the comparisons route of `models.churn` in two pages.
+
+    Parameters
+    ----------
+    request
+        The request.
+
+    Returns
+    -------
+    httpx.Response
+        The canned answer.
+    """
+    if request.url.params.get("cursor") is None:
+        groups = {**COMPARISON, "table": "gold.churn_ab_result", "kind": "groups"}
+        return httpx.Response(200, json={"items": [groups], "next_cursor": "c", "truncated": True})
+    return httpx.Response(200, json={"items": [COMPARISON], "next_cursor": None, "truncated": True})
+
+
+def test_sdk_comparisons_list_is_a_page_and_iter_walks_it() -> None:
+    calls: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.raw_path.decode())
+        return _comparisons(request)
+
+    http = httpx.Client(transport=httpx.MockTransport(answer), base_url=_CONFIG.url)
+    transport = HttpTransport(_CONFIG, http_client=http)
+    comparisons = Models(transport, Artifacts(transport)).comparisons
+    page = comparisons.list("dev", "models.churn", limit=1)
+    assert isinstance(page, ModelComparisonPage)
+    assert (len(page), page.next_cursor, page.truncated) == (1, "c", True)
+    (first,) = page
+    assert (first.table, first.kind, first.by) == (
+        "gold.churn_ab_result",
+        "groups",
+        ("model_pointer",),
+    )
+    assert calls == [f"{_MODELS}/comparisons?limit=1"]
+    walked = list(comparisons.iter("dev", "models.churn", page_size=1))
+    assert walked == [
+        ModelComparison(
+            table="gold.churn_ab_result",
+            kind="groups",
+            by=("model_pointer",),
+            columns=("model_pointer", "prediction", "metric", "value", "rows"),
+        ),
+        ModelComparison(
+            table="gold.churn_comparison",
+            kind="metrics",
+            by=("model_pointer",),
+            columns=("model_pointer", "prediction", "metric", "value", "rows"),
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"items": [{**COMPARISON, "by": "model_pointer"}], "next_cursor": None, "truncated": False},
+        {"items": [COMPARISON], "next_cursor": None},
+        {"items": [{**COMPARISON, "kind": None}], "next_cursor": None, "truncated": False},
+    ],
+)
+def test_an_odd_comparison_page_is_refused(body: dict[str, Any]) -> None:
+    http = httpx.Client(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body)),
+        base_url=_CONFIG.url,
+    )
+    transport = HttpTransport(_CONFIG, http_client=http)
+    with pytest.raises(InvalidResponse):
+        Models(transport, Artifacts(transport)).comparisons.list("dev", "models.churn")

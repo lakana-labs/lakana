@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  ACTIVE_RUN_STATUSES,
   cancelRun,
   getDelivery,
   getDeploy,
@@ -299,10 +298,6 @@ describe("the job calls", () => {
       "1",
       "1",
     ]);
-  });
-
-  it("names the statuses of a run that is not over", () => {
-    expect(ACTIVE_RUN_STATUSES).toEqual(["queued", "running"]);
   });
 
   it("reads a failed run with its checks and its waiting task, a deploy trigger and attempts", async () => {

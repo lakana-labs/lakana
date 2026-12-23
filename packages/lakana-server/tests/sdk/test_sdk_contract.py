@@ -11,8 +11,6 @@ concern with no dedicated resource, called straight from `lakana.client`.
 
 import pathlib
 
-import pytest
-
 import lakana.client
 import lakana.resources as resources_pkg
 from lakana._routes import ROUTES
@@ -43,7 +41,6 @@ def _server_routes(settings: Settings) -> set[tuple[str, str]]:
     }
 
 
-@pytest.mark.slow
 def test_every_sdk_route_exists_on_the_server(settings: Settings) -> None:
     """The SDK never calls a method/path the server does not serve."""
     sdk = {(r.method, r.path) for r in ROUTES.values()}
@@ -124,7 +121,6 @@ BROWSER_ONLY: dict[tuple[str, str], str] = {
 """Platform routes only a browser uses, so the SDK has no method for them, with the reason."""
 
 
-@pytest.mark.slow
 def test_every_server_route_has_an_sdk_method(settings: Settings) -> None:
     """Every platform route is reachable through the SDK, except the browser-only ones.
 

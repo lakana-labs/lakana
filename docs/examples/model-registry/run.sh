@@ -275,6 +275,32 @@ for version in (2, 3):
         assert got[name]["rows"] == 200 and got[name]["prediction"] == "churn_score", got[name]
 PY
 
+# The two versions side by side, and the comparison table found downstream of the model.
+capture_start
+# docs:start model-compare
+lakana model compare gold.churn_model --env dev
+# docs:end model-compare
+capture_end
+grep -Fq "version 2 (champion)" "$captured"
+grep -Fq "version 3 (challenger)" "$captured"
+grep -Fqx "  gold.churn_comparison  metrics by model_version, model_pointer" "$captured"
+grep -Fqx "    lakana table preview gold.churn_comparison --env dev" "$captured"
+# Its JSON holds each version as model version show prints it.
+lakana --output json model compare gold.churn_model --env dev > ~/compare.json
+lakana --output json model version show gold.churn_model 2 --env dev > ~/version_2.json
+lakana --output json model version show gold.churn_model 3 --env dev > ~/version_3.json
+python3 - ~/compare.json ~/version_2.json ~/version_3.json <<'PY'
+import json
+import sys
+
+compared, *shown = (json.load(open(path)) for path in sys.argv[1:])
+assert [v["artifact"]["version"] for v in compared["versions"]] == [2, 3], compared
+assert [v["metrics"] for v in compared["versions"]] == [v["metrics"] for v in shown], compared
+tables = [(c["table"], c["kind"]) for c in compared["comparisons"]]
+assert tables == [("gold.churn_comparison", "metrics")], tables
+assert compared["comparisons_truncated"] is False, compared
+PY
+
 # The promotion: champion moves to 3, and challenger is no longer set.
 sed -i 's/gold.churn_model: {champion: 2, challenger: 3}/gold.churn_model: {champion: 3}/' lakana.yaml
 grep -Fqx '        gold.churn_model: {champion: 3}' lakana.yaml
@@ -286,6 +312,7 @@ lakana deploy --env dev
 capture_end
 grep -Fq "gold.churn_model champion: 2 → 3" "$captured"
 test "$(grep -c "warning:" "$captured")" -eq 1
+grep -Fxq 'warning: gold.churn_holdout_scores: input `model` shadows pointer `challenger` of `gold.churn_model`, which dev does not set; its runs score without it until it is set.' "$captured"
 promoted=$(git rev-parse HEAD)
 
 capture_start
@@ -431,7 +458,9 @@ grep -Fxq '  A/B test `retention_jan` of `gold.churn_model` starts: challenger 1
 # gold.churn_scores and gold.churn_holdout_scores act on the champion without split=: they score
 # as before, and the deploy says so, once for each.
 test "$(grep -c "warning:" "$captured")" -eq 2
-test "$(grep -Fxc 'warning: Input `model` acts on `champion` of `gold.churn_model`, where dev runs A/B test `retention_jan`; add split=[<key columns>] to take part.' "$captured")" -eq 2
+for asset in gold.churn_holdout_scores gold.churn_scores; do
+  grep -Fxq "warning: $asset: input \`model\` acts on \`champion\` of \`gold.churn_model\`, where dev runs A/B test \`retention_jan\`; add split=[<key columns>] to take part." "$captured"
+done
 
 capture_start
 # docs:start ab-run

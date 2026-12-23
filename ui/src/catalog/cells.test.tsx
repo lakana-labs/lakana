@@ -138,6 +138,9 @@ describe("openFromCell", () => {
               </a>
             </td>
             <td>Next run</td>
+            <td>
+              <input type="checkbox" aria-label="Pick nightly_sales" />
+            </td>
             <td>{createPortal(<p>In a dialog</p>, document.body)}</td>
           </tr>
         </tbody>
@@ -145,6 +148,9 @@ describe("openFromCell", () => {
     );
 
     fireEvent.click(screen.getByText("In a dialog"));
+    expect(opened).not.toHaveBeenCalled();
+    // A box of the row picks the row; it does not open it.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Pick nightly_sales" }));
     expect(opened).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByText("Next run"));

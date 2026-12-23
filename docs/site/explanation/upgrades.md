@@ -149,6 +149,21 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### A model whose run principal may not write its tables fails once
+
+A model asset whose run principal may not create or write the model's `<model>__params` and
+`<model>__metrics` tables used to store a version on every attempt, each untracked, and the
+retries could push older versions out under `keep_versions`. The commit now checks those rights
+before it stores the version and refuses with `model_tracking_not_granted` (403); the task fails
+once and is not retried
+([Params and metrics in SQL](../reference/models.md#params-and-metrics-in-sql)). Give the run
+principal `CREATE_TABLE` and `WRITE_TABLE` on the model's namespace. A table under either name that
+the model did not create is refused before a version is stored too, with 422 and code
+`model_tracking_not_own`. A tracking write refused after the version is stored (a lockdown, a
+grant revoked in between, an attempt superseded or cancelled) used to answer 201 with
+`tracked: false` and be retried; it now answers 403 with code `model_tracking_refused`, the version
+stays stored and untracked, and the task is not retried.
+
 ### A command line or SDK newer than the server is refused in words
 
 The SDK and the command line now send their version with every request
@@ -200,6 +215,45 @@ warning in its log at start, with what to do:
 - **An artifact or a model,** which cannot be renamed: store it under a new name (rename its asset
   in git and run it, or `lakana artifact upload`), then drop the old one with
   `lakana artifact drop models.churn__v2 --env prod`.
+
+### SQL that takes too many steps to process is refused
+
+Reading a SQL statement now has a limit on its work. Ordinary SQL is not affected, wide queries
+included. A statement past the limit is refused at once, with `The query takes too many steps to
+process` or a similar message. That happens to:
+
+- a statement with thousands of `WITH` clauses or `LATERAL` items (from about 2,800) or of
+  `UNION ALL` branches (from about 3,300);
+- a `PIVOT` whose lists combine into more than about 30,000 columns;
+- a query whose views together hold more than about 200,000 characters of SQL;
+- function calls, subqueries or column aliases that build on each other very many times.
+
+An asset whose column lineage is too long to trace, for example a sum of about 5,000 columns or a
+statement with about 2,000 `LATERAL` items, stays deployed, but its project's next deploy is refused
+until you split it. A query like that still runs, and its lineage is not recorded.
+
+Upgrade the server and every worker together, so that both apply the same limit.
+
+### New passkeys may use ES384
+
+The server now also accepts passkeys that sign with ES384, and a browser or security key may choose
+it for a new one. Existing passkeys keep working. If you go back to an earlier release, a person who
+added such a passkey cannot sign in with it there.
+
+### Building a project's environment is stricter about broken packages
+
+The images now carry uv 0.14, which refuses packages that uv 0.13 still installed. With the
+Compose bundle, the upgrade builds every project's environment anew at its next Python task, and a
+project that locks such a package fails then. Packages from PyPI are rarely affected, a private
+package index more likely. The task's log shows which case it is:
+
+- **`Size mismatch`:** the index reports a file size that is too small, and `uv.lock` has it as
+  `size`. Correct the size on the index and run `uv lock --refresh`, or delete the wrong `size`
+  from the file's entry in `uv.lock`; then commit and deploy. uv's setting `ignore-file-sizes` has
+  no effect here, because the worker does not read a project's uv settings.
+- **`multiple entries for the same output path`** or **`Invalid entry point name`:** the wheel
+  holds the same path twice, or a script with an invalid name. Publish a corrected version, or
+  choose another one, run `uv lock --upgrade-package NAME`, commit and deploy.
 
 ### Clients keep values they do not know
 
@@ -282,6 +336,15 @@ forecast's target time; each row says whether its outcome is `known`, still `ope
 version 17 and its tasks get task description version 7, as other model assets do: upgrade the
 server and every worker first, and lock the project with the `lakana` of this release. A bound
 task token also reads the two tables of an outcome set. A project without one is unchanged.
+
+### Compare a model's versions from the command line
+
+`lakana model compare NAME` puts versions of a model side by side on their metrics, champion and
+challenger by default, and lists the comparison tables your assets write downstream of the model
+with `lakana.compare` and `lakana.compare_groups`, each with the command that shows its rows
+([Comparing versions from the command line](../reference/models.md#comparing-versions-from-the-command-line)).
+It reads the server's list of a model's comparison tables, so it needs a server of this release.
+Nothing else changes.
 
 ### Compare the groups of an A/B test
 
@@ -379,6 +442,17 @@ Failures recorded before keep `build_failed`. A script or alert that matched suc
 `build_failed` should match `permission_denied`. The code comes from the `lakana` package a
 project locks: a project locked with an earlier `lakana`, or run by an earlier worker, still
 records `build_failed` until both are upgraded. See
+[Why did it fail?](../reference/why-did-it-fail.md).
+
+### A refused write of a Python asset is `permission_denied`
+
+When the server refuses the run's principal the write of a Python asset's result (its table, or
+its artifact or model version), the task now fails with the failure code `permission_denied`
+instead of `build_failed`, as a refused input read does since the note above. A refusal that the
+asset's own code meets (its own call to the API) stays `build_failed`. Failures recorded before
+keep `build_failed`. A script or alert that matched a refused write on `build_failed` should match
+`permission_denied`. The code comes from the `lakana` package a project locks: a project locked
+with an earlier `lakana` still records `build_failed` until it is locked again. See
 [Why did it fail?](../reference/why-did-it-fail.md).
 
 ### A Python task's read can be stored in parts

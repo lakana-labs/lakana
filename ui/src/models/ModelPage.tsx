@@ -11,14 +11,12 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { getModel, type ModelRef } from "../api/models";
-import { ListSkeleton } from "../catalog/ListSkeleton";
 import { tablePath } from "../catalog/paths";
-import { ReadFailed } from "../catalog/ReadFailed";
 import { Page } from "../shell/Page";
 import { SectionTabs } from "../shell/SectionTabs";
 import { useResource } from "../shell/useResource";
 import { AbTestsTab } from "./AbTestsTab";
-import { isRefusal, modelTitle, modelTrail, Refused } from "./frame";
+import { modelTitle, modelTrail, Unread } from "./frame";
 import { ModelOverview } from "./ModelOverview";
 import { type ModelTab, modelPath } from "./paths";
 import { VersionsTab } from "./VersionsTab";
@@ -51,21 +49,10 @@ export function ModelPage({ modelRef: ref, tab }: ModelPageProps): JSX.Element {
   const title = modelTitle(ref);
   const trail = modelTrail(t, ref, false);
   const model = resource.data;
-  if (isRefusal(resource.failure)) {
-    return (
-      <Page title={title} trail={trail}>
-        <Refused modelRef={ref} />
-      </Page>
-    );
-  }
   if (model === undefined) {
     return (
       <Page title={title} trail={trail}>
-        {resource.error === null ? (
-          <ListSkeleton />
-        ) : (
-          <ReadFailed message={resource.error} onRetry={resource.reload} />
-        )}
+        <Unread modelRef={ref} resource={resource} />
       </Page>
     );
   }

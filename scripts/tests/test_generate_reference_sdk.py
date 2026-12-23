@@ -145,7 +145,7 @@ class Alphas:
         *,
         env: str | None = None,
         limit: int = 50,
-        since=_Sentinel.UNSET,  # ruff: ignore[missing-type-function-argument]
+        since=_Sentinel.UNSET,  # ruff: ignore[unannotated-parameter]
     ) -> Alpha:
         """Get one alpha.
 
@@ -193,7 +193,7 @@ class Alphas:
         return 0
 
     @property
-    def label(self):  # ruff: ignore[missing-return-type-public-function]
+    def label(self):  # ruff: ignore[missing-return-annotation-for-public-function]
         """A label without a type.
 
         Returns
@@ -284,7 +284,7 @@ class Betas:
         """A beta's gammas."""
         self.label = str(transport)
 
-    def put(self, value: object, keep=_Opaque()) -> None:  # ruff: ignore[missing-type-function-argument, function-call-in-default-argument]
+    def put(self, value: object, keep=_Opaque()) -> None:  # ruff: ignore[unannotated-parameter, function-call-in-parameter-default]
         """Store a value."""
 
     def many(
@@ -512,7 +512,7 @@ def test_format_signature_writes_markers_varargs_and_unnamed_private_defaults() 
         "client.betas.put(value: object, keep=…) -> None"
     )
 
-    def typed(count: int, items: list[int] | None = None):  # ruff: ignore[missing-return-type-private-function]
+    def typed(count: int, items: list[int] | None = None):  # ruff: ignore[missing-return-annotation-for-private-function]
         """Take real annotations.
 
         Parameters

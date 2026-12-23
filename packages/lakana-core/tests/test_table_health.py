@@ -672,7 +672,7 @@ def test_a_read_takes_the_table_row_before_its_counts_in_id_order(
     ids = {name: table_id for name, table_id in session.execute(select(Table.name, Table.id))}
     seen: list[tuple[str, uuid.UUID]] = []
 
-    def note(conn, cursor, statement, parameters, context, executemany) -> None:  # ruff: ignore[missing-type-function-argument]
+    def note(conn, cursor, statement, parameters, context, executemany) -> None:  # ruff: ignore[unannotated-parameter]
         """Note each statement that writes a table row or a count.
 
         Parameters

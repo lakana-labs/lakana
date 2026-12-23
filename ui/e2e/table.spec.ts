@@ -221,7 +221,7 @@ for (const theme of ["light", "dark"] as const) {
       }
     });
 
-    test("axe finds nothing in the Used by, join-path and check history dialogs, at 1280 and 320 px", async ({
+    test("axe finds nothing in the Used by, join-path, check history and column profile dialogs, at 1280 and 320 px", async ({
       page,
     }) => {
       for (const width of ["1280", "320"]) {
@@ -245,6 +245,16 @@ for (const theme of ["light", "dark"] as const) {
         expect(await sidewaysOverflow(page), `the Health tab at ${width} px`).toBeLessThanOrEqual(
           0,
         );
+        await page.keyboard.press("Escape");
+
+        await openTable(page, "/health?profile=amount");
+        const profile = page.getByRole("dialog", { name: "Profile of amount" });
+        await expect(profile.getByRole("table", { name: "Deciles" })).toHaveCount(2);
+        expect(await violations(page), `the column profile at ${width} px`).toEqual([]);
+        expect(
+          await sidewaysOverflow(page),
+          `the column profile at ${width} px`,
+        ).toBeLessThanOrEqual(0);
       }
     });
 
@@ -301,6 +311,7 @@ for (const theme of ["light", "dark"] as const) {
     // Since the flat panels (decided 2026-11-14) Overview needs about 130 px more than 800, and a
     // 1280 × 800 window may scroll it; it must still fit a 1920 × 1080 window.
     test("Overview fits 1920 × 1080 without scrolling for the typical table", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await page.setViewportSize({ width: 1920, height: 1080 });
       await openTable(page);
       await expect(
@@ -1155,6 +1166,26 @@ test.describe("the table page", () => {
     expect(
       await page.evaluate(() => (window as unknown as { loadMarker?: number }).loadMarker),
     ).toBe(1);
+  });
+
+  test("a drift row's Show profile opens the column's profile, and a picked snapshot shows its own", async ({
+    page,
+  }) => {
+    await signInAsAdmin(page);
+    await page.goto("/catalog/prod/gold.sales/fact_sales/health");
+    const link = page.getByRole("link", { name: "Show profile of amount" });
+    await link.click();
+
+    const dialog = page.getByRole("dialog", { name: "Profile of amount" });
+    await expect(dialog.getByRole("heading", { name: "Snapshot 4821" })).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: "Reference: snapshot 4820" })).toBeVisible();
+    await dialog.getByRole("button", { name: "4819" }).press("Enter");
+    await expect(dialog.getByRole("heading", { name: "Snapshot 4819" })).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: /^Reference/ })).toHaveCount(0);
+
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(link).toBeFocused();
   });
 
   test("Readers › opens Health at its readers", async ({ page }) => {

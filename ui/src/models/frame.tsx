@@ -6,16 +6,19 @@
  * @packageDocumentation
  */
 import type { TFunction } from "i18next";
-import type { JSX } from "react";
+import { type JSX, type ReactNode, useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { ApiError } from "../api/client";
 import type { ModelRef } from "../api/models";
 import { Unknown } from "../catalog/cells";
+import { ListSkeleton } from "../catalog/ListSkeleton";
 import { splitDotted, tablePath } from "../catalog/paths";
+import { ReadFailed } from "../catalog/ReadFailed";
 import { jobRunPath, projectVersionPath } from "../jobs/paths";
 import type { Crumb } from "../shell/Breadcrumbs";
+import type { Resource } from "../shell/useResource";
 import { markedText, VisibleText } from "../shell/VisibleText";
 import { modelPath, modelsPath } from "./paths";
 import { PointerPill, shareText } from "./words";
@@ -85,6 +88,61 @@ export function Refused({ modelRef }: { readonly modelRef: ModelRef }): JSX.Elem
         {t("models.page.back")}
       </Link>
     </div>
+  );
+}
+
+/** Properties of {@link Unread}. */
+export interface UnreadProps {
+  /** The model. */
+  readonly modelRef: ModelRef;
+  /** The page's own read. */
+  readonly resource: Resource<unknown>;
+}
+
+/**
+ * What a page shows while its own read has not given it its record: the one refusal for a 403
+ * or a 404, a skeleton while the read runs, or what failed with a way to try again. The page
+ * keeps its own frame around it, so its heading stays in place when the record comes.
+ *
+ * @param props - The model and the read.
+ * @param props.modelRef - The model.
+ * @param props.resource - The read.
+ * @returns The page's body.
+ */
+export function Unread({ modelRef, resource }: UnreadProps): JSX.Element {
+  if (isRefusal(resource.failure)) {
+    return <Refused modelRef={modelRef} />;
+  }
+  return resource.error === null ? (
+    <ListSkeleton />
+  ) : (
+    <ReadFailed message={resource.error} onRetry={resource.reload} />
+  );
+}
+
+/**
+ * A flat panel with its heading, named by it.
+ *
+ * @param props - The heading and the content.
+ * @param props.heading - The panel's name.
+ * @param props.children - Its content.
+ * @returns The panel.
+ */
+export function Panel({
+  heading,
+  children,
+}: {
+  readonly heading: string;
+  readonly children: ReactNode;
+}): JSX.Element {
+  const id = useId();
+  return (
+    <section className="flat-panel" aria-labelledby={id}>
+      <h2 className="panel-title" id={id}>
+        {heading}
+      </h2>
+      {children}
+    </section>
   );
 }
 
@@ -222,6 +280,8 @@ export interface Column {
   readonly label: string;
   /** Whether it holds numbers, which are right-aligned. */
   readonly number?: boolean;
+  /** Whether its name is for screen readers only, as for a column of boxes. */
+  readonly hidden?: boolean;
 }
 
 /**
@@ -249,7 +309,11 @@ export function HeadRow({
           scope="col"
           className={column.number === true ? "number" : undefined}
         >
-          {column.label}
+          {column.hidden === true ? (
+            <span className="visually-hidden">{column.label}</span>
+          ) : (
+            column.label
+          )}
         </th>
       ))}
       {open && (

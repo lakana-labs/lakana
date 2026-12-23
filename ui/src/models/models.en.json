@@ -214,7 +214,8 @@
     "drift": "Drift",
     "deleted": "Deleted",
     "deletedLine": "by {{by}}",
-    "notKnown": "Not known"
+    "notKnown": "Not known",
+    "loadingPage": "Opening the version…"
   },
   "history": {
     "title": "History of {{pointer}}",
@@ -232,5 +233,14 @@
     "none": "No move is recorded.",
     "noVersion": "None",
     "close": "Close"
+  },
+  "compare": {
+    "loadingPage": "Opening Compare…",
+    "link": "Compare",
+    "linkCount_one": "Compare {{count}} version",
+    "linkCount_other": "Compare {{count}} versions",
+    "pick": "Pick version {{version}} to compare",
+    "picked": "Versions to compare",
+    "testOutcomes": "Outcomes of this test on the Compare page"
   }
 }

@@ -17,6 +17,8 @@ from typing import Any
 
 from lakana._http import HttpTransport, every_page, query_params
 from lakana._models import (
+    ModelComparison,
+    ModelComparisonPage,
     ModelFeature,
     ModelInfo,
     ModelInput,
@@ -652,6 +654,140 @@ class ModelPointers:
         )
 
 
+def comparison_from_json(data: object) -> ModelComparison:
+    """Build a `ModelComparison` from the platform API's JSON body.
+
+    Parameters
+    ----------
+    data
+        One decoded `ModelComparisonOut`.
+
+    Returns
+    -------
+    ModelComparison
+        The table; a `kind` this release does not know is kept as sent.
+
+    Raises
+    ------
+    InvalidResponse
+        If a field a comparison always has is missing or has the wrong type.
+    """
+    try:
+        assert isinstance(data, dict)  # nosec B101 -- a non-object takes the error path below
+        by, columns = data["by"], data["columns"]
+        assert isinstance(by, list) and isinstance(columns, list)  # nosec B101 -- as above
+        return ModelComparison(
+            table=_text(data["table"]),
+            kind=_text(data["kind"]),
+            by=tuple(_text(name) for name in by),
+            columns=tuple(_text(name) for name in columns),
+        )
+    except (AssertionError, KeyError, TypeError):
+        raise InvalidResponse(_ODD.format(what="a model's comparison table")) from None
+
+
+# jscpd:ignore-start -- the constructor every model resource has, as `ModelVersions` has it.
+class ModelComparisons:
+    """The tables downstream of a model that hold a comparison of its predictions.
+
+    A team writes them with `lakana.compare` (kind ``metrics``) or `lakana.compare_groups`
+    (kind ``groups``) in an asset of its own. The server finds them by lineage and shape, as
+    you: only tables you may read are listed. Read a table's rows with a query.
+
+    Parameters
+    ----------
+    transport
+        The shared HTTP transport.
+    artifacts
+        The client's artifacts, whose name handling the routes share.
+    """
+
+    def __init__(self, transport: HttpTransport, artifacts: Artifacts) -> None:
+        self._transport = transport
+        self._artifacts = artifacts
+
+    # jscpd:ignore-end
+
+    def list(
+        self,
+        environment: str,
+        qualified_name: str,
+        *,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> ModelComparisonPage:
+        """List one page of a model's comparison tables, by name.
+
+        `iter` walks every page.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined ``"namespace.name"``.
+        limit
+            Most tables returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`.
+
+        Returns
+        -------
+        ModelComparisonPage
+            Each table with its kind and the columns it is grouped by, the cursor of the next
+            page (`None` on the last), and whether the server's search was cut (`truncated`).
+
+        Raises
+        ------
+        lakana.errors.PermissionDenied
+            Without read access to the model (the same whether it exists or not).
+        lakana.errors.NotFound
+            When the name is no model's.
+        lakana.errors.ValidationError
+            For a `cursor` the server did not issue.
+        lakana.errors.InvalidResponse
+            When the answer is not a page of comparison tables as a Lakana server sends it.
+        """
+        response = self._transport.request(
+            ROUTES["models.comparisons.list"],
+            path_params=self._artifacts._path_params(environment, qualified_name),
+            params=query_params(limit=limit, cursor=cursor),
+        )
+        what = "the list of a model's comparison tables"
+        items, next_cursor = _page(response, what)
+        truncated = _object(response, what).get("truncated")
+        if not isinstance(truncated, bool):
+            raise InvalidResponse(_ODD.format(what=what))
+        return ModelComparisonPage(
+            items=[comparison_from_json(item) for item in items],
+            next_cursor=next_cursor,
+            truncated=truncated,
+        )
+
+    def iter(
+        self, environment: str, qualified_name: str, *, page_size: int = 100
+    ) -> Iterator[ModelComparison]:
+        """Yield every comparison table of a model, by name, fetching pages as needed.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined ``"namespace.name"``.
+        page_size
+            Tables per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of ModelComparison
+            Each table, once.
+        """
+        return every_page(
+            lambda cursor: self.list(environment, qualified_name, limit=page_size, cursor=cursor)
+        )
+
+
 class Models:
     """Trained models and their versions, stored in the artifact store.
 
@@ -672,6 +808,8 @@ class Models:
         """Each method takes the environment, then the model's name."""
         self.drift = ModelDrift(transport, artifacts)
         self.ab_tests = ModelAbTests(transport, artifacts)
+        """Each method takes the environment, then the model's name."""
+        self.comparisons = ModelComparisons(transport, artifacts)
         """Each method takes the environment, then the model's name."""
 
     # jscpd:ignore-start
@@ -813,7 +951,8 @@ class Models:
         harness does, after the asset's function returned the model. Anyone else is refused.
         The file goes up as an artifact upload does (begin, the files the store lacks, then the
         model's commit, retried while its answer is lost); an upload the server refused to
-        commit is withdrawn before the error is raised. When the commit answers that the
+        commit is withdrawn before the error is raised, except after a refusal that says the
+        version is stored (``model_tracking_refused``). When the commit answers that the
         version's params and metrics are not in their tables yet (`ModelVersion.tracked` is
         `False`), the same commit is sent once more, which writes what is missing; check
         `tracked` on the version this returns.
@@ -844,9 +983,14 @@ class Models:
         Raises
         ------
         lakana.errors.PermissionDenied
-            If the caller is not the model's task.
+            If the caller is not the model's task, or may not create or write the model's
+            params and metrics tables (code ``model_tracking_not_granted``: no version is
+            stored); with code ``model_tracking_refused`` when that write is refused after the
+            version is stored, which stays stored and untracked.
         lakana.errors.ValidationError
-            If the server refuses the record.
+            If the server refuses the record, or a table under the name of the model's params
+            or metrics is not the model's (code ``model_tracking_not_own``: no version is
+            stored).
         lakana.errors.Conflict
             If the upload kept getting lost.
         lakana.errors.LakanaConnectionError

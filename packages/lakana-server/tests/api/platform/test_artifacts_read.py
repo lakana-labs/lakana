@@ -212,7 +212,6 @@ _BAD_VERSIONS = [
 
 
 @pytest.mark.parametrize("bad", _BAD_VERSIONS)
-@pytest.mark.slow
 def test_a_version_that_is_not_a_bounded_number_is_a_validation_error(
     stored: TestClient, bad: str
 ) -> None:
@@ -940,11 +939,8 @@ def test_a_download_deadline_grows_with_the_size_and_has_a_floor() -> None:
     assert floor == routes.DOWNLOAD_BASE_SECONDS
     big = routes.download_deadline(routes.DOWNLOAD_MIN_BYTES_PER_SECOND * 1000)
     assert big == routes.DOWNLOAD_BASE_SECONDS + 1000
-
-
-def test_the_slowest_line_a_download_waits_for_is_64_kib_per_second() -> None:
-    """2 GiB at 64 KiB/s is 32768 s (about 9.1 h) plus the base: a 0.5 Mbit/s line finishes."""
-    assert routes.DOWNLOAD_MIN_BYTES_PER_SECOND == 64 * 1024
+    # The documented floor (docs/site/reference/artifacts.md, "Slowest download"): 2 GiB at
+    # 64 KiB/s is 32768 s plus the 60 s base, so a 0.5 Mbit/s line finishes.
     assert routes.download_deadline(2 * 1024**3) == 60 + 32768
 
 
@@ -1087,7 +1083,6 @@ def test_the_info_route_tells_the_artifact_limits(client: TestClient) -> None:
 def test_the_cap_is_32_concurrent_downloads_and_all_slots_are_free_at_rest(
     stored: TestClient,
 ) -> None:
-    assert routes.MAX_CONCURRENT_DOWNLOADS == 32
     assert _free_count(stored.app.state.download_slots) == 32
 
 

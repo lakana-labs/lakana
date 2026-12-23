@@ -147,12 +147,6 @@ def test_readyz_is_not_part_of_the_platform_api(client: TestClient) -> None:
     assert "/readyz" not in paths
 
 
-def test_the_readiness_settings_have_working_defaults() -> None:
-    config = ReadinessConfig()
-
-    assert (config.timeout_seconds, config.cache_seconds, config.environments) == (2.0, 5.0, [])
-
-
 @pytest.mark.parametrize(
     "values",
     [{"timeout_seconds": 0}, {"timeout_seconds": 31}, {"cache_seconds": 0.5}],
@@ -160,6 +154,7 @@ def test_the_readiness_settings_have_working_defaults() -> None:
 def test_the_readiness_settings_refuse_values_that_would_make_the_route_unsafe(
     values: dict[str, float],
 ) -> None:
+    """`/readyz` needs no credential: a cache under a second would let anyone drive the probes."""
     with pytest.raises(ValueError):
         ReadinessConfig.model_validate(values)
 

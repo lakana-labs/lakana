@@ -346,7 +346,10 @@ def rename_columns(expression: str, names: Mapping[str, str]) -> str:
         if column.table or column.name not in names:
             raise UnreadablePolicyError
         column.set("this", exp.to_identifier(names[column.name], quoted=True))
-    return parsed.sql(dialect="duckdb")
+    try:
+        return sql_dialect.render(parsed)
+    except SQL_SYNTAX_ERRORS as exc:
+        raise UnreadablePolicyError from exc
 
 
 @dataclass(frozen=True)

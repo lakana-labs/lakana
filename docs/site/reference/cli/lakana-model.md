@@ -9,6 +9,22 @@ Usage: `lakana model [OPTIONS] COMMAND [ARGS]...`
 
 Show models: artifacts whose versions an asset declared with output="model" stores, each with what it was trained on.
 
+## `lakana model compare`
+
+Usage: `lakana model compare [OPTIONS] {name} [versions]...`
+
+Compare versions of model NAME (namespace.name) side by side on their metrics.
+
+Each column is a version, headed by its number and the pointers that name it (`version 3 (champion)`), and each row a metric; a cell is empty where a version has no such metric. Name the versions to compare (at most 10, in the order shown). By default the command takes the versions `champion` and `challenger` name; when those are fewer than two distinct versions (one pointer stands, both name one version, or neither stands), the newest live versions are added beside them up to two, in ascending order. Each version is one training run, with its own run, commit and metrics (`lakana model version show NAME NUMBER`).
+
+Below the table are the model's outcome comparison tables: tables downstream of it that your own assets write with `lakana.compare` (kind `metrics`: Champion against Challenger on the same rows) or `lakana.compare_groups` (kind `groups`: the groups of an A/B test). Each comes with the `lakana table preview` command that shows its rows. Only tables you may read are listed. `--output json` prints one object: `{"versions": [...], "comparisons": [...], "comparisons_truncated": ...}`, each version as `lakana model version show` prints it. When the tables cannot be listed (the server is busy, say), the versions are still printed (`comparisons` is `null` in JSON), then the error, and the command exits with the error's code.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `NAME` | text | required | The model, as namespace.name: gold.churn_model. |
+| `VERSIONS` | whole number, repeatable | none | The versions, in the order shown (at most 10); by default the versions champion and challenger name, with the newest live versions added up to two. |
+| `--env` | text | none | Environment (default: the profile's). |
+
 ## `lakana model list`
 
 Usage: `lakana model list [OPTIONS]`
@@ -50,7 +66,7 @@ Usage: `lakana model version list [OPTIONS] {name}`
 
 List the versions of model NAME (namespace.name), newest first, deleted ones too.
 
-Each line shows the pointers that name the version (`champion`, ...), the format, whether loading the version runs code (`runs_code`: stored with pickle; load it only if you trust everyone who may deploy the asset that trains it), the library that made it, its metrics and when it was deleted. `lakana model version show NAME NUMBER` shows one version with its features and training data. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
+Each version is the record of one training run: its run, commit and metrics. Each line shows the pointers that name the version (`champion`, ...), the format, whether loading the version runs code (`runs_code`: stored with pickle; load it only if you trust everyone who may deploy the asset that trains it), the library that made it, its metrics and when it was deleted. `lakana model version show NAME NUMBER` shows one version with its features and training data; `lakana model compare NAME` puts versions side by side. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

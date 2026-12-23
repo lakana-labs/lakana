@@ -5,7 +5,7 @@
  * @packageDocumentation
  */
 import { type JSX, useCallback } from "react";
-import { Button, Heading } from "react-aria-components";
+import { Heading } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 
 import { getDeploy, listJobs, rollBack } from "../api/jobs";
@@ -155,20 +155,13 @@ export function RollbackDialog({
           ))}
         </ul>
       )}
-      {reads.error === null && jobs !== null ? (
-        <ConfirmRow
-          attempt={attempt}
-          label={t("jobs.deploys.dialog.confirm")}
-          confirm={confirm}
-          onCancel={close}
-        />
-      ) : (
-        <div className="step-actions">
-          <Button className="button" onPress={close}>
-            {t("dialog.cancel")}
-          </Button>
-        </div>
-      )}
+      <ConfirmRow
+        attempt={attempt}
+        label={t("jobs.deploys.dialog.confirm")}
+        confirm={confirm}
+        onCancel={close}
+        ready={reads.error === null && jobs !== null}
+      />
     </ActionDialog>
   );
 }

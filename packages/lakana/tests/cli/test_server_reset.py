@@ -48,7 +48,7 @@ def _instance(tmp_path: Path, *, tables: int = 3) -> DataDir:
     return root
 
 
-def _reset(tmp_path: Path, root_path: Path, *extra: str, interactive: bool = False, **kwargs):  # ruff: ignore[missing-type-kwargs, missing-return-type-private-function]
+def _reset(tmp_path: Path, root_path: Path, *extra: str, interactive: bool = False, **kwargs):  # ruff: ignore[unannotated-kwargs, missing-return-annotation-for-private-function]
     """Run `lakana server reset --local --data-dir ROOT`.
 
     Parameters
@@ -343,7 +343,7 @@ def test_reset_holds_the_lock_while_it_deletes(
     seen: list[bool] = []
     real = reset_module.delete_targets
 
-    def spy(plan):  # ruff: ignore[missing-type-function-argument, missing-return-type-private-function]
+    def spy(plan):  # ruff: ignore[unannotated-parameter, missing-return-annotation-for-private-function]
         with try_locked(root.lock_path) as acquired:
             seen.append(acquired)
         return real(plan)
@@ -577,7 +577,7 @@ def test_a_permission_error_while_scanning_names_the_path_and_chmod(
     root = _instance(tmp_path)
     real = os.scandir
 
-    def denied(path: str):  # ruff: ignore[missing-return-type-private-function]
+    def denied(path: str):  # ruff: ignore[missing-return-annotation-for-private-function]
         if Path(str(path)).name == "bronze":
             raise PermissionError(13, "Permission denied", str(path))
         return real(path)

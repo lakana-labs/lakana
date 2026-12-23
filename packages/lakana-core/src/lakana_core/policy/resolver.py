@@ -212,7 +212,10 @@ def _substitute_context_functions(
             parsed = replacement
         else:
             node.replace(replacement)
-    return parsed.sql(dialect=dialect)
+    try:
+        return sql_dialect.render(parsed, dialect)
+    except SQL_SYNTAX_ERRORS as exc:
+        raise UnreadablePolicyError from exc
 
 
 class PolicyResolver:

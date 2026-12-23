@@ -22,7 +22,7 @@ import { markedText, VisibleText } from "../shell/VisibleText";
 import { ArmShares, Commit, Person } from "./frame";
 import { abTestPath, versionPath } from "./paths";
 import { PointerHistoryDialog } from "./PointerHistoryDialog";
-import { DriftState, formatWord, PointerPill, RunsCodePill } from "./words";
+import { DriftState, FormatWord, PointerPill, RunsCodePill } from "./words";
 import "./modelStrings";
 
 /** Properties of the Overview's panels. */
@@ -315,7 +315,9 @@ function FactsPanel({
           {model.latest_format === null ? (
             t("models.list.noFormat")
           ) : (
-            <span className="models-format">{formatWord(t, model.latest_format)}</span>
+            <span className="models-format">
+              <FormatWord format={model.latest_format} />
+            </span>
           )}
           {model.runs_code_versions > 0 && (
             <span className="models-runs-code">

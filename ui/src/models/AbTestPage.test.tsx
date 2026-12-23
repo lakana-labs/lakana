@@ -2,15 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 
-import {
-  aVersion,
-  anAbTest,
-  MISSING,
-  MODEL_API,
-  modelRoutes,
-  pageOf,
-  REFUSED,
-} from "../test/models";
+import { anAbTest, MISSING, MODEL_API, modelRoutes, pageOf, REFUSED } from "../test/models";
 import { fakeServer, type FakeRoute } from "../test/server";
 import { AreaScreen } from "./ModelsScreen";
 
@@ -72,6 +64,9 @@ describe("an A/B test's page", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "A/B test retention_jan" }),
     ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("link", { name: "Outcomes of this test on the Compare page" }),
+    ).toHaveAttribute("href", `${PAGE}/compare#outcomes`);
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(within(crumbs).getByRole("link", { name: "gold.churn_model" })).toHaveAttribute(
       "href",
@@ -152,118 +147,6 @@ describe("an A/B test's page", () => {
       await screen.findByText("You may not read this model, or there is no such page."),
     ).toBeInTheDocument();
     expect(server.sent.map((request) => request.path)).toEqual([TEST_API]);
-  });
-});
-
-describe("a version's page", () => {
-  it("shows a version's facts, and a pickle's warning with its sentence", async () => {
-    renderAt(`${PAGE}/versions/5`, {
-      [`GET ${MODEL_API}/versions/5`]: {
-        status: 200,
-        body: aVersion(5, { format: "pickle", runs_code: true, pointers: ["challenger"] }),
-      },
-    });
-
-    expect(await screen.findByRole("heading", { level: 1, name: "Version 5" })).toBeInTheDocument();
-    expect(screen.getByText("Runs code when loaded")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /Loading it runs code it carries; load it only if you trust whoever may deploy the asset that trains it\./,
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("pickle")).toBeInTheDocument();
-    expect(screen.getByText("Challenger")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "4f9d2a7" })).toHaveAttribute(
-      "href",
-      "/jobs/prod/versions/2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
-    );
-  });
-
-  it.each([
-    ["missing", MISSING],
-    ["refused", REFUSED],
-  ])("refuses a version alike when it is %s, with one read", async (_case, answer) => {
-    const { server } = renderAt(`${PAGE}/versions/5`, {
-      [`GET ${MODEL_API}/versions/5`]: answer,
-    });
-
-    expect(
-      await screen.findByText("You may not read this model, or there is no such page."),
-    ).toBeInTheDocument();
-    expect(server.sent.map((request) => request.path)).toEqual([`${MODEL_API}/versions/5`]);
-  });
-
-  it("reads no version for an address that names none", () => {
-    const { server } = renderAt(`${PAGE}/versions/seven`);
-
-    expect(
-      screen.getByRole("heading", { level: 1, name: "This page does not exist" }),
-    ).toBeInTheDocument();
-    expect(server.sent).toEqual([]);
-  });
-
-  it("shows a version's unknown facts as not known, and no pointer as none", async () => {
-    renderAt(`${PAGE}/versions/current`, {
-      [`GET ${MODEL_API}/versions/current`]: {
-        status: 200,
-        body: aVersion(7, {
-          library: null,
-          library_version: null,
-          model_class: null,
-          commit_sha: null,
-          created_by: null,
-          run_id: null,
-        }),
-      },
-    });
-
-    // The heading names the number once the version is read.
-    expect(await screen.findByRole("heading", { level: 1, name: "Version 7" })).toBeInTheDocument();
-    const facts = screen.getByRole("region", { name: "Facts" });
-    // Library, class, by, run and commit.
-    expect(within(facts).getAllByText("Not known")).toHaveLength(5);
-    expect(within(facts).getByText("None")).toBeInTheDocument();
-  });
-
-  it("says when a version was deleted and by whom", async () => {
-    renderAt(`${PAGE}/versions/2`, {
-      [`GET ${MODEL_API}/versions/2`]: {
-        status: 200,
-        body: aVersion(2, { deleted_at: "2026-12-05T09:00:00Z", deleted_by: "ana.nowak" }),
-      },
-    });
-
-    const facts = await screen.findByRole("region", { name: "Facts" });
-    expect(within(facts).getByText("Deleted")).toBeInTheDocument();
-    expect(within(facts).getByText("ana.nowak")).toBeInTheDocument();
-  });
-
-  it("names a library without its version when none is sent", async () => {
-    renderAt(`${PAGE}/versions/5`, {
-      [`GET ${MODEL_API}/versions/5`]: {
-        status: 200,
-        body: aVersion(5, { library: "lightgbm", library_version: null }),
-      },
-    });
-
-    expect(await screen.findByText("lightgbm")).toBeInTheDocument();
-  });
-
-  it("reads no version for a number larger than any version", () => {
-    const { server } = renderAt(`${PAGE}/versions/2147483648`);
-
-    expect(
-      screen.getByRole("heading", { level: 1, name: "This page does not exist" }),
-    ).toBeInTheDocument();
-    expect(server.sent).toEqual([]);
-  });
-
-  it("says when a version could not be read", async () => {
-    renderAt(`${PAGE}/versions/5`, {
-      [`GET ${MODEL_API}/versions/5`]: { status: 500, body: { detail: "The database is down." } },
-    });
-
-    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 });
 

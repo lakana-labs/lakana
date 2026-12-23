@@ -1115,21 +1115,33 @@ def test_a_running_deploy_carries_the_workers_id(
     assert seen == [(DeployStatus.RUNNING, "w1")]
 
 
-def test_a_deploy_run_without_a_worker_id_has_none(
+def test_a_failing_fail_never_escapes_when_the_run_is_gone(
     session: Session,
     principal: PrincipalRef,
     world: World,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    monkeypatch.setattr(deploy_module, "_deploy", lambda *args: None)
+    """If the run cannot be marked failed because it is gone, the worker still returns.
+
+    A run that finished meanwhile (`ConflictError`) is the real race of
+    `test_a_deploy_that_wakes_after_it_was_ended_changes_nothing[fail]`.
+    """
+
+    def refuse(self: DeployService, run: DeployRun, message: str, **kwargs: object) -> None:
+        raise NotFoundError("gone")
+
+    monkeypatch.setattr(DeployService, "fail", refuse)
     view = DeployService(session, AllowAllAuthorization()).submit(
         principal, "dev", repository="analytics", kind=DeployKind.DEPLOY
     )
-    run_deploy(session, view.id, AllowAllAuthorization(), _KEY, world.settings)
-    session.expire_all()
-    run = session.get(DeployRun, view.id)
-    assert run is not None
-    assert run.worker_id is None
+    row = session.get(Principal, principal.id)
+    assert row is not None
+    row.is_active = False
+    session.commit()
+    with caplog.at_level(logging.WARNING):
+        run_deploy(session, view.id, AllowAllAuthorization(), _KEY, world.settings)
+    assert "could not be marked failed" in caplog.text
 
 
 def test_unknown_and_finished_runs_are_skipped(
@@ -1141,30 +1153,6 @@ def test_unknown_and_finished_runs_are_skipped(
     run_deploy(session, finished.id, AllowAllAuthorization(), _KEY, world.settings)
     session.refresh(finished)
     assert (finished.status, finished.error_message) == (DeployStatus.SUCCEEDED, None)
-
-
-@pytest.mark.parametrize("error", [NotFoundError("gone"), ConflictError("finished")])
-def test_a_failing_fail_never_escapes(
-    session: Session,
-    principal: PrincipalRef,
-    world: World,
-    monkeypatch: pytest.MonkeyPatch,
-    error: Exception,
-) -> None:
-    """If the run cannot be marked failed (gone or finished) the worker still returns."""
-
-    def refuse(self: DeployService, run: DeployRun, message: str, **kwargs: object) -> None:
-        raise error
-
-    monkeypatch.setattr(DeployService, "fail", refuse)
-    view = DeployService(session, AllowAllAuthorization()).submit(
-        principal, "dev", repository="analytics", kind=DeployKind.DEPLOY
-    )
-    row = session.get(Principal, principal.id)
-    assert row is not None
-    row.is_active = False
-    session.commit()
-    run_deploy(session, view.id, AllowAllAuthorization(), _KEY, world.settings)
 
 
 def test_long_issue_lists_are_capped_when_read() -> None:

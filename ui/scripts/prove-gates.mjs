@@ -92,27 +92,28 @@ function npmRun(script) {
   return { program: "npm", args: ["run", "-s", script], cwd: PROBE_UI };
 }
 
-// The coverage probes measure a small file and its test, not the suite: the file has enough
-// covered lines that one untested branch lands the total between the ratchet's floor (90) and its
-// baseline (100), so only the baseline comparison can fail it, and the other probe (a fully
-// tested file stays at the baseline) shows the drop comes from that branch alone. A third probe
-// runs the project's own coverage settings, with no override, to show that a file no test loads
-// is still counted. The whole suite
+// The coverage probes measure a small file and its test, not the suite. The file holds two
+// functions of equal size; a test that calls only one leaves about half of it unrun, below the
+// floor of 80 %, and the other probe (both functions tested) shows the failure comes from the
+// untested function alone. A third probe runs the project's own coverage settings, with no
+// override, to show that a file no test loads is still counted. The whole suite
 // ran 180-270 s on CI's runners and, under load, past the 360 s these runs get (#822); the
-// `ui (gates)` job still runs it with coverage in `npm run check`.
-const BRANCHES = {
-  "src/probe/branches.ts": `export function sign(value: number): string {
+// `ui (unit)` job still runs it with coverage, like `npm run check`.
+/**
+ * Source of a function with twenty statements.
+ *
+ * @param {string} name - the function's name
+ * @returns {string} the source
+ */
+const body = (name) => `export function ${name}(value: number): number {
 ${Array.from({ length: 20 }, (_, i) => `  const step${String(i)} = value + ${String(i)};\n  void step${String(i)};`).join("\n")}
-  if (value < 0) {
-    return "negative";
-  }
-  return "positive";
+  return value;
 }
-`,
-};
+`;
+const BRANCHES = { "src/probe/branches.ts": `${body("used")}\n${body("unused")}` };
 const TESTED_ONE_BRANCH =
-  'import { expect, it } from "vitest";\n\nimport { sign } from "./branches";\n\nit("tells a positive number", () => {\n  expect(sign(1)).toBe("positive");\n});\n';
-const TESTED_BOTH_BRANCHES = `${TESTED_ONE_BRANCH}\nit("tells a negative number", () => {\n  expect(sign(-1)).toBe("negative");\n});\n`;
+  'import { expect, it } from "vitest";\n\nimport { used } from "./branches";\n\nit("returns its value", () => {\n  expect(used(1)).toBe(1);\n});\n';
+const TESTED_BOTH_BRANCHES = `${TESTED_ONE_BRANCH.replace("{ used }", "{ unused, used }")}\nit("returns its value too", () => {\n  expect(unused(2)).toBe(2);\n});\n`;
 
 /**
  * Run Vitest with coverage over the probe's file and its test only.
@@ -163,22 +164,22 @@ function unloadedFileListed() {
 }
 
 /**
- * Run the coverage ratchet on the report of the scratch copy.
+ * Run the coverage gate's floor on the report of the scratch copy.
  *
  * @returns {Command} the command
  */
-function coverageRatchet() {
+function coverageGate() {
   return {
     program: "python3",
     args: [
       "-m",
-      "scripts.ui_coverage_ratchet",
-      "--summary",
+      "scripts.coverage_gate",
+      "--kind",
+      "ui",
+      "--report",
       join(PROBE_UI, "coverage", "coverage-summary.json"),
-      "--baseline",
-      join(REPO, "ui", ".coverage-baseline"),
-      "--source",
-      join(PROBE_UI, "src"),
+      "--root",
+      SCRATCH,
     ],
     cwd: REPO,
   };
@@ -323,19 +324,19 @@ const PROBES = [
     expect: ["Unused files"],
   },
   {
-    gate: "Vitest + coverage ratchet",
+    gate: "Vitest + coverage floor",
     files: { ...BRANCHES, "src/probe/branches.test.ts": TESTED_ONE_BRANCH },
     before: [coverageRun()],
-    run: coverageRatchet(),
-    expect: ["below the baseline"],
+    run: coverageGate(),
+    expect: ["below the floor"],
   },
   {
-    // The other way round: the same file with both branches tested keeps the report at the
-    // baseline, so the probe above fails on the untested branch and on nothing else.
-    gate: "Vitest + coverage ratchet (every branch tested)",
+    // The other way round: the same file with both functions tested clears the floor, so the
+    // probe above fails on the untested function and on nothing else.
+    gate: "Vitest + coverage floor (every function tested)",
     files: { ...BRANCHES, "src/probe/branches.test.ts": TESTED_BOTH_BRANCHES },
     before: [coverageRun()],
-    run: coverageRatchet(),
+    run: coverageGate(),
     accept: true,
     expect: [],
   },

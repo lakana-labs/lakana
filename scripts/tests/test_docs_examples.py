@@ -547,7 +547,9 @@ def test_each_example_keeps_its_uv_caches_in_its_own_home(tmp_path: Path) -> Non
 @pytest.mark.parametrize("name", ["docs-examples", "docs-examples-shard"])
 def test_the_docs_examples_jobs_restore_no_uv_cache(name: str) -> None:
     """No `actions/cache` step and no cache variable: the shared cache is gone for good."""
-    job = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"][name]
+    job = yaml.safe_load((ROOT / ".github" / "workflows" / "integration.yml").read_text())["jobs"][
+        name
+    ]
 
     assert not [s for s in job["steps"] if "actions/cache@" in str(s.get("uses", ""))]
     assert "DOCS_UV_CACHE" not in str(job)

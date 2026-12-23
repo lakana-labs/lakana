@@ -8,6 +8,7 @@ import "./models.css";
 
 import { type JSX, useCallback, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 
 import { abTestHistory, abTestRuns, getAbTest, type AbTestOut, type ModelRef } from "../api/models";
 import { When } from "../catalog/cells";
@@ -29,6 +30,7 @@ import {
   RunLink,
   TableLink,
 } from "./frame";
+import { comparePath } from "./paths";
 import { ChangeWord, PointerPill, shareText, TestStatus } from "./words";
 import "./modelStrings";
 
@@ -349,6 +351,9 @@ export function AbTestPage({ modelRef: ref, test: name }: AbTestPageProps): JSX.
   } else {
     body = (
       <div className="panel-stack">
+        <p className="models-catalog">
+          <Link to={`${comparePath(ref, [])}#outcomes`}>{t("models.compare.testOutcomes")}</Link>
+        </p>
         <FactsPanel modelRef={ref} test={test} />
         <SizesPanel modelRef={ref} test={test} />
         <HistoryPanel modelRef={ref} test={test} />
