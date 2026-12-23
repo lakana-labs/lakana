@@ -48,7 +48,7 @@ def _npmrc() -> dict[str, str]:
 
 
 def test_every_ui_dependency_is_pinned_exactly() -> None:
-    """No range anywhere: each tool upgrades in its own pull request."""
+    """No range anywhere: a tool upgrades only when its pin is changed."""
     package = _package()
     pins = {**package.get("dependencies", {}), **package["devDependencies"]}
     assert pins

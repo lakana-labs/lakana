@@ -172,8 +172,9 @@ answers confidently, and agents' own greps returned less text than its answers.
 No strong copyleft (GPL, LGPL, AGPL, SSPL, BUSL) — ever, no allowlist. Weak/file-level
 copyleft (MPL, EPL, CDDL, EUPL) is permitted only unmodified and only with a new,
 justified entry in `scripts/check_licenses.py`'s `ALLOWLIST`; unlisted, it fails CI the
-same as strong copyleft. `ty` and `ruff` are pinned exactly and upgrade only in their own
-PR. See `docs/agent/conventions.md`.
+same as strong copyleft. `ty` and `ruff` are pinned exactly. Routine updates land together in one
+PR, one commit each; a major version, or one that needs a change to Lakana's code, gets its own.
+See `docs/agent/conventions.md`, "Dependency updates".
 </important>
 
 <important if="you are cutting a release">

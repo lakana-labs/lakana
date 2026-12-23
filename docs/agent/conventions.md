@@ -157,12 +157,24 @@ a reviewer's or an agent's. Don't send an LLM to do a linter's job.
 
 ## Pinned-tool policy
 
-`ruff` (`0.16.7`) and `ty` (`0.0.80`) are pinned to exact versions in the root
-`pyproject.toml` `[dependency-groups] dev` list — no `>=`, no floating range. `ty` is still
-`0.0.x`; its behaviour can change between patch releases, so an upgrade is a deliberate PR
-that bumps the pin and fixes whatever it flags differently, never a side effect of an
-unrelated change. The same discipline applies to `ruff`: a version bump is its own commit
-so a lint-rule change is never hidden inside a feature diff.
+`ruff` and `ty` are pinned to exact versions in the root `pyproject.toml` `[dependency-groups] dev`
+list: no `>=`, no floating range. A new release can flag code it accepted before, so an upgrade is a
+deliberate change that bumps the pin and fixes what it reports, never a side effect of a feature.
+
+## Dependency updates
+
+Dependabot opens its pull requests per tool or group. They land together, to run CI once:
+
+- **Routine updates share one pull request**, `ruff`, `ty` and the interface's tools included. Each
+  Dependabot pull request is one commit on the branch (`git cherry-pick`), and the description lists
+  every version, because the squash merge leaves one commit on `main`. Its title starts with `deps:`
+  as soon as one of them ships, so that the changelog shows it.
+- **An update gets a pull request of its own** when it is a new major version, or when Lakana's code
+  has to change for it. A new `0.x` counts as major only if its release notes name a breaking change
+  that reaches Lakana. A test that only has to follow the new version stays in the shared one.
+- **Nothing else goes in.** No feature or fix shares a pull request with an update.
+
+Read the release notes of what ships before it lands. Close what Dependabot leaves open afterwards.
 
 ## Duplicated code
 
@@ -195,11 +207,12 @@ gates are in "The `ui/` gates" in `docs/agent/testing.md`.
   tree and reads the routes from the committed `docs/site/reference/openapi.json` (kept equal to the app
   by CI's `generate_reference.py --check`) and fails on a missing, stale or invalid entry, naming it and the next step.
   A `ui` or `read` entry may carry `done: true` once the interface shows it (set by the pull request that builds it); `git` and `exception` entries refuse it, and only `true` is accepted. Every part of M7 is finished and part 9 is built entry by entry, so the test fails on a `ui` or `read` entry without `done: true` (`FINISHED_PARTS` in `scripts/check_ui_parity.py`); what the interface does not show yet is `class: git` with a reason that links the issue that builds it.
-- **Exact pins, one tool per pull request.** Every dependency is an exact version
+- **Exact pins.** Every dependency is an exact version
   (`ui/.npmrc`: `save-exact`, `engine-strict`, `ignore-scripts`), Node is the `26` line
   (`ui/.nvmrc`, `engines.node`). Dependabot groups what ships (`ui-runtime`) and the few
   development pins that only work together (`ui-vitest`, `ui-size-limit`, `ui-react-types`,
-  `ui-testing-library`); every other tool upgrades alone, like ruff and ty above.
+  `ui-testing-library`); it proposes every other tool alone, so that each is a commit of its own
+  when they land together ("Dependency updates" above).
   `ui/src/shell/useAddressParams.ts` and `ui/src/jobs/useJobsFilter.ts` read React Router
   internals (`UNSAFE_DataRouterContext`, `UNSAFE_NavigationContext`, the data router's state,
   the history's `location`, a promise from `navigate`), since no supported API gives the
