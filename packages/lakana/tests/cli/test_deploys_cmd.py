@@ -1450,6 +1450,10 @@ def test_a_listed_model_change_is_not_called_no_change(
     result = invoke(make_state(tmp_path, api), "deploy", "analytics", "--env", "dev", env=_CI)
     assert result.exit_code == 0, result.output
     assert "No changes to list." not in result.stdout
+    api = _api(diff={"added": [], "removed": []}, hidden_adopted=2, **listed)
+    result = invoke(make_state(tmp_path, api), "deploy", "analytics", "--env", "dev", env=_CI)
+    assert "No visible changes" not in result.stdout
+    assert "(2 adopted table(s) hidden: you can't read them)" in _plain(result.stdout)
 
 
 def test_cli_deploy_prints_the_moved_share(tmp_path: Path) -> None:
