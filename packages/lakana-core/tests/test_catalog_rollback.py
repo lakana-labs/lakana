@@ -3038,3 +3038,16 @@ def test_columns_at_snapshot_names_the_columns_a_snapshot_was_written_with(
     assert catalog.columns_at_snapshot(principal, _ref(), before) == ["id", "region"]
     assert catalog.columns_at_snapshot(principal, _ref(), after) == ["id", "region", "note"]
     assert catalog.columns_at_snapshot(principal, _ref(), 123456789) is None
+
+
+def test_columns_at_snapshot_needs_read_table(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    """Column names are the table's data: without `READ_TABLE` there is no answer, only a denial."""
+    snapshot = _write(
+        _catalog(session, principal, tmp_path), principal, _orders([1], ["eu"]), WriteMode.CREATE
+    ).snapshot_id
+    assert snapshot is not None
+    writer = CatalogService(session, StorageResolver(session), ActionAllowList(Action.WRITE_TABLE))
+    with pytest.raises(PermissionDenied):
+        writer.columns_at_snapshot(principal, _ref(), snapshot)

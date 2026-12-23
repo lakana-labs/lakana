@@ -51,6 +51,7 @@ from lakana_core.ml.record import ModelRecord, TrainingRecord, TrainingTable, pa
 from lakana_core.ml.service import (
     MODEL_COMMIT_TASK_ONLY,
     MODEL_FEATURE_COLUMNS,
+    MODEL_FEATURE_COLUMNS_ADDED,
     MODEL_FEATURE_COLUMNS_UNKNOWN,
     MODEL_READ_NOT_AN_INPUT,
     MODEL_READ_NOT_YOURS,
@@ -1319,7 +1320,7 @@ def test_a_whole_feature_table_is_judged_by_the_snapshot_its_read_saw(
     )
     catalog.install(monkeypatch)
     upload_id = _upload(artifacts, trainer.actor)
-    for columns in (("minutes",), ("calls", "minutes"), ("minutes", "calls", "added_since")):
+    for columns in (("calls", "minutes"), ("minutes", "calls", "added_since")):
         with pytest.raises(ValidationError) as caught:
             models.commit_model(
                 trainer.actor, ARTIFACT_REF, upload_id, _whole_record(trainer, columns)
@@ -1333,6 +1334,33 @@ def test_a_whole_feature_table_is_judged_by_the_snapshot_its_read_saw(
     )
     assert stored.model.training_json[0]["tables"][0]["columns"] == ["minutes", "calls"]
     assert set(catalog.asked) == {("gold.usage", 22)}
+
+
+def test_a_column_added_before_the_read_is_refused_for_another_attempt(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker named the columns, then `calls` was added, then the task read the table.
+
+    Only added columns are retried: with one renamed or dropped as well, the refusal is final.
+    """
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal, training_sets=_WHOLE)
+    _Columns({22: ["customer_id", "calls", "Day", "minutes"]}, []).install(monkeypatch)
+    upload_id = _upload(artifacts, trainer.actor)
+    with pytest.raises(ConflictError) as caught:
+        models.commit_model(
+            trainer.actor, ARTIFACT_REF, upload_id, _whole_record(trainer, ("minutes",))
+        )
+    assert caught.value.code == "model_feature_columns_added"
+    assert str(caught.value) == MODEL_FEATURE_COLUMNS_ADDED.format(
+        parameter="train", table="gold.usage"
+    )
+    with pytest.raises(ValidationError) as final:
+        models.commit_model(
+            trainer.actor, ARTIFACT_REF, upload_id, _whole_record(trainer, ("minutes", "gone"))
+        )
+    assert final.value.code == "model_feature_columns"
+    assert session.scalars(select(MlModelVersion)).all() == []
 
 
 def test_a_feature_table_whose_read_snapshot_is_gone_is_refused_for_another_attempt(

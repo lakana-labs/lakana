@@ -418,9 +418,12 @@ could reach a model's tables of params and metrics.
   feature table taken whole, against the columns the table had at the snapshot the attempt's
   read saw (`CatalogService.columns_at_snapshot`), so a column added later changes nothing. A
   snapshot that cannot be found (expired since the read) answers 409 and a storage error 503,
-  both retried by the harness; the window left between the worker's prepare (which names the
-  columns) and the read is seconds, and a column added in it refuses the version as a record
-  that does not match its read.
+  both retried by the harness. The worker names the columns when it prepares the task, before the
+  environment is built, the module is loaded and the other inputs are read, so minutes can pass
+  before the read. A column added in that window is not in the record, although the read took
+  exactly the columns the record names: the commit answers 409
+  (`model_feature_columns_added`), which the harness retries too, and stores nothing. Any other
+  difference is refused for good (422).
 
 ## Table drift (M8)
 

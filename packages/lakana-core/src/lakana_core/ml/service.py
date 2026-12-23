@@ -171,6 +171,10 @@ MODEL_FEATURE_COLUMNS = (
     "Training set `{parameter}`: feature table `{table}` gave its read other columns than the "
     "record names for it; a model records the columns its training read took."
 )
+MODEL_FEATURE_COLUMNS_ADDED = (
+    "Training set `{parameter}`: feature table `{table}` got new columns after this task started "
+    "and before it read the table, so the record does not name them; run the asset again."
+)
 MODEL_FEATURE_COLUMNS_UNKNOWN = (
     "Training set `{parameter}`: the columns feature table `{table}` had when this task read it "
     "cannot be found (its snapshot is gone, or no read of this task saw it); run the asset again."
@@ -797,20 +801,33 @@ class MlModelService:
         ValidationError
             `MODEL_FEATURE_COLUMNS` when a feature table's `columns` differ, in names or order,
             from the columns the read took (`_read_columns`).
+        ConflictError
+            `MODEL_FEATURE_COLUMNS_ADDED` when the only difference is that a table taken whole
+            has columns the record does not name: the worker names the columns when it prepares
+            the task, minutes before the read when an environment is built first, and a column
+            may be added in between. Another attempt names them anew.
         """
         for training in record.training_sets:
             joins = {join.table: join for join in deployed[training.parameter].features}
             for table in training.tables:
-                taken = self._read_columns(
-                    p, environment, training.parameter, joins[table.table], snapshots
-                )
-                if taken != table.columns:
-                    raise ValidationError(
-                        MODEL_FEATURE_COLUMNS.format(
+                join = joins[table.table]
+                taken = self._read_columns(p, environment, training.parameter, join, snapshots)
+                if taken == table.columns:
+                    continue
+                named = set(table.columns)
+                if join.columns is None and table.columns == tuple(c for c in taken if c in named):
+                    raise ConflictError(
+                        MODEL_FEATURE_COLUMNS_ADDED.format(
                             parameter=shown(training.parameter), table=shown(table.table)
                         ),
-                        code="model_feature_columns",
+                        code="model_feature_columns_added",
                     )
+                raise ValidationError(
+                    MODEL_FEATURE_COLUMNS.format(
+                        parameter=shown(training.parameter), table=shown(table.table)
+                    ),
+                    code="model_feature_columns",
+                )
 
     @staticmethod
     def _inputs(
@@ -863,6 +880,9 @@ class MlModelService:
         every: dict[str, int | None] = {}
         for run in attempt:
             for table, snapshot in (run.read_snapshots or {}).items():
+                # The first read stands for every read of a table, also in `_read_columns`. That
+                # holds because every read of an attempt comes after the worker named the
+                # columns (`_prepare`), so the first is the one closest to what the record names.
                 every.setdefault(table, snapshot)
             restricted.update(run.restricted_tables or ())
         for parameter, (name, kind) in sorted(named.items()):
@@ -940,10 +960,15 @@ class MlModelService:
             (`MODEL_TRAINING_SET_CHANGED`), or a feature table's columns differ from those its
             read took (`MODEL_FEATURE_COLUMNS`).
         ConflictError
-            As `ArtifactService.commit_upload`, and with `MODEL_FEATURE_COLUMNS_UNKNOWN` when the
-            columns a feature table had at its read cannot be found.
+            As `ArtifactService.commit_upload`, with `MODEL_FEATURE_COLUMNS_UNKNOWN` when the
+            columns a feature table had at its read cannot be found, and with
+            `MODEL_FEATURE_COLUMNS_ADDED` when a feature table taken whole got columns between
+            the task's start and its read.
         StorageUnavailableError
-            When a feature table's metadata cannot be read from storage.
+            When a feature table's metadata, or that of a table of the model's params or
+            metrics, cannot be read from storage.
+        StorageRefusedError
+            When the storage refused the environment's credentials for the latter.
         """
         artifact = self._artifacts.authorize_commit(p, ref, sources)
         bound = model_task(p, ref)

@@ -988,11 +988,18 @@ class Models:
             stored); with code ``model_tracking_refused`` when that write is refused after the
             version is stored, which stays stored and untracked.
         lakana.errors.ValidationError
-            If the server refuses the record, or a table under the name of the model's params
-            or metrics is not the model's (code ``model_tracking_not_own``: no version is
-            stored).
+            If the server refuses the record, for one because a feature table's columns are not
+            those the training read took (code ``model_feature_columns``), or a table under the
+            name of the model's params or metrics is not the model's (code
+            ``model_tracking_not_own``: no version is stored).
         lakana.errors.Conflict
-            If the upload kept getting lost.
+            If the upload kept getting lost; if a feature table taken whole got new columns
+            after the task started (code ``model_feature_columns_added``); or if the columns it
+            had at the read cannot be found (code ``model_feature_columns_unknown``). No version
+            is stored; another run of the asset may succeed.
+        lakana.errors.ServerError
+            If the environment's storage did not answer (503, code ``storage_unavailable``) or
+            refused its credentials (502, code ``storage_refused``); no version is stored.
         lakana.errors.LakanaConnectionError
             If the server could not be reached, or the commit's answer stayed lost.
         lakana.errors.InvalidResponse
