@@ -5737,17 +5737,13 @@ class DeployService:
             return ProjectIssue(path, line, withheld)
         return ProjectIssue(path, line, problem.message, targets=(table,), withheld=withheld)
 
-    def _tracking_storage(
-        self, environment: str, name: str, down: _Unsettled | None
-    ) -> ResolvedStorage:
+    def _tracking_storage(self, environment: str, down: _Unsettled | None) -> ResolvedStorage:
         """Resolve the storage a table's metadata is read from, its secret included.
 
         Parameters
         ----------
         environment
             Environment name.
-        name
-            The table's dotted name, for the message.
         down
             The storage problem this validation already met, or `None`.
 
@@ -5776,7 +5772,7 @@ class DeployService:
             )
             unnamed = isinstance(exc, (NotFoundError, ValidationError))
             message = (
-                STORAGE_SECRET_UNUSABLE.format(environment=environment, name=name)
+                STORAGE_SECRET_UNUSABLE.format(environment=environment)
                 if unnamed and not isinstance(exc, SecretUseRefused)
                 else str(exc)
             )
@@ -5831,7 +5827,7 @@ class DeployService:
             return False
         if records_table(self._session, model_id, table_id):
             return True
-        resolved = self._tracking_storage(environment, name, down)
+        resolved = self._tracking_storage(environment, down)
         catalog = CatalogService(self._session, StorageResolver(self._session), self._authz)
         try:
             state = catalog._tracking_state(table_ref, resolved=resolved)
@@ -6005,7 +6001,7 @@ class DeployService:
         ref = TableRef.from_dotted(env.name, table)
         if definition_for(deployed_definitions(self._session, env.id), ref) is not None:
             return False
-        resolved = self._tracking_storage(env.name, table, down)
+        resolved = self._tracking_storage(env.name, down)
         catalog = CatalogService(self._session, StorageResolver(self._session), self._authz)
         try:
             return catalog._dropped_tracking_table(env, ref, resolved=resolved)

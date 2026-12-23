@@ -151,8 +151,8 @@ missing or broken, for those who may read that name; anyone else is told that th
 reserved."""
 
 STORAGE_SECRET_UNUSABLE = (
-    "The storage credentials of environment '{environment}' could not be loaded, so `{name}` could "
-    "not be checked: the secret they come from is missing or revoked, or no secrets master key is "
+    "The storage credentials of environment '{environment}' could not be loaded, so no table was "
+    "read: the secret they come from is missing or revoked, or no secrets master key is "
     "configured. Ask the operator to set the storage secret again, then deploy again."
 )
 """The deploy's refusal when a table must be read and the environment's storage secret is missing,

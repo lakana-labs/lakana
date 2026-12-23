@@ -1577,9 +1577,7 @@ def test_a_deploy_without_the_storage_secret_never_advises_to_drop_the_table(
     session.scalars(select(Environment)).one().storage_secret_ref = "lake-keys"
     session.commit()
     told = _issues(session, principal, asset, key_provider=key)[0]
-    assert told.message == STORAGE_SECRET_UNUSABLE.format(
-        environment="dev", name="gold.churn__params"
-    )
+    assert told.message == STORAGE_SECRET_UNUSABLE.format(environment="dev")
     assert told.withheld == _UNCHECKED
     hidden = _issues(session, principal, asset, "churn__params", key)
     assert _UNCHECKED in [i.message for i in hidden]
