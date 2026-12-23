@@ -36,7 +36,7 @@ router = APIRouter(
 
 PICTURE_DECODE_SLOTS = 2
 """Picture uploads one server process reads and decodes at once; a further one is refused with
-503 and `Retry-After: 1`, and each person may have one in progress."""
+503 and `Retry-After: 1`, and each person may have one in progress (429)."""
 
 PICTURE_READ_TIMEOUT_SECONDS: float = 120
 """The longest a picture's body may take to arrive (5 MB at about 42 KB/s), or the append read
@@ -166,7 +166,7 @@ async def set_picture(
     none of the file's metadata (location, camera); 422 when the file is not a readable image of
     the type sent.
     Only your own (403 for another name, and for a task or CI token). One upload of yours at a
-    time, and a few in all per server: otherwise 503, try again after `Retry-After`. Audited.
+    time (429), and a few in all per server (503); try again after `Retry-After`. Audited.
 
     Parameters
     ----------

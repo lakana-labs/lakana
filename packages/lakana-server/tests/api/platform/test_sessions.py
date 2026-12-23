@@ -127,7 +127,7 @@ def test_ending_another_persons_sessions_needs_step_up(client: TestClient) -> No
     r = client.delete(
         "/api/v1/principals/alice/sessions", headers=session_headers(name, stale, stale_csrf)
     )
-    assert r.status_code == 403 and r.json()["type"] == "StepUpRequired"
+    assert r.status_code == 403 and r.json()["code"] == "step_up_required"
     _, fresh, fresh_csrf = signed_in(client, "admin", touched_at=datetime.now(UTC))
     r = client.delete(
         "/api/v1/principals/alice/sessions", headers=session_headers(name, fresh, fresh_csrf)
@@ -254,7 +254,7 @@ def test_an_administrator_changes_the_settings_with_step_up(client: TestClient) 
     r = client.patch(
         "/api/v1/settings/sign-in", headers=session_headers(name, stale, stale_csrf), json=body
     )
-    assert r.status_code == 403 and r.json()["type"] == "StepUpRequired"
+    assert r.status_code == 403 and r.json()["code"] == "step_up_required"
     _, fresh, fresh_csrf = signed_in(client, "admin", touched_at=datetime.now(UTC))
     r = client.patch(
         "/api/v1/settings/sign-in", headers=session_headers(name, fresh, fresh_csrf), json=body

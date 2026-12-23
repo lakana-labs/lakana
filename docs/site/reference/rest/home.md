@@ -20,8 +20,8 @@ Answers:
 | `200` | The audience, the steps with whether each is done, and whether the list is hidden or complete. | `GetStartedOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `GetStartedOut`
 
@@ -46,8 +46,8 @@ Answers:
 | `200` | The rows and whether more were left out. | `AttentionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `AttentionOut`
 
@@ -69,8 +69,8 @@ Answers:
 | `200` | The repositories and their jobs. | `WorkOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `WorkOut`
 

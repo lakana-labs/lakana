@@ -123,7 +123,7 @@ def test_a_list_that_cannot_be_audited_is_a_503_without_rows(client: TestClient)
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "5"
     body = response.json()
-    assert body["type"] == "AuditUnavailableError"
+    assert body["code"] == "audit_unavailable"
     assert _REFUSED in body["detail"] and "Try again in a moment" in body["detail"]
     assert query_id not in response.text and "bob" not in response.text
 

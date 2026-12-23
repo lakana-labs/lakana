@@ -29,7 +29,7 @@ from lakana_core.audit.service import AuditService
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
 from lakana_core.db import db_now, rowcount
 from lakana_core.errors import (
-    ConflictError,
+    LimitReachedError,
     NotFoundError,
     NoWorkerError,
     PermissionDenied,
@@ -68,6 +68,9 @@ and is never claimed after that."""
 
 PROBE_KEEP = timedelta(hours=24)
 """How long a probe is kept; older ones are deleted on the next request, read or claim."""
+
+PROBES_RETRY_AFTER_SECONDS = 10
+"""When someone at `PROBES_OPEN_PER_PERSON` may ask again: most checks end within seconds."""
 
 PROBES_OPEN_PER_PERSON = 5
 """The most probes one person may have queued or running at once."""
@@ -491,7 +494,7 @@ class RepositoryProbeService:
             If the URL is not a safe SSH URL (`ssh_endpoint`).
         NoWorkerError
             If no worker that takes pipeline work is alive.
-        ConflictError
+        LimitReachedError
             If the caller already has `PROBES_OPEN_PER_PERSON` probes queued or running.
         """
         self._authz.authorize(p, Action.MANAGE_REPOSITORY, Securable.instance_scope())
@@ -534,7 +537,7 @@ class RepositoryProbeService:
             For a ``local`` repository, or an SSH URL `ssh_endpoint` refuses.
         NoWorkerError
             If no worker that takes pipeline work is alive.
-        ConflictError
+        LimitReachedError
             If the caller already has `PROBES_OPEN_PER_PERSON` probes queued or running.
         """
         self._authz.authorize(p, Action.MANAGE_REPOSITORY, Securable.instance_scope())
@@ -607,7 +610,7 @@ class RepositoryProbeService:
         ------
         NoWorkerError
             If no worker that takes pipeline work is alive.
-        ConflictError
+        LimitReachedError
             If the caller already has `PROBES_OPEN_PER_PERSON` probes queued or running.
         """
         now = db_now(self._session)
@@ -630,10 +633,12 @@ class RepositoryProbeService:
         )
         if (open_count or 0) >= PROBES_OPEN_PER_PERSON:
             self._session.rollback()
-            raise ConflictError(
+            raise LimitReachedError(
                 f"You already have {PROBES_OPEN_PER_PERSON} repository checks waiting or running. "
                 "Wait for one to finish (a check ends at most three and a half minutes after it "
-                "was asked) and try again."
+                "was asked) and try again.",
+                code="repository_checks_open",
+                retry_after=PROBES_RETRY_AFTER_SECONDS,
             )
         probe = RepositoryProbe(
             id=uuid.uuid4(),

@@ -29,6 +29,7 @@ request bodies never reach the access log.
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections import OrderedDict, deque
@@ -145,8 +146,11 @@ class WrongCodeLimit:
             429, with `TOO_MANY_WRONG_CODES`.
         """
         with self._lock:
-            if len(self._recent(key, self._clock())) >= self._limit:
-                raise TooManyAttemptsError(TOO_MANY_WRONG_CODES)
+            now = self._clock()
+            recent = self._recent(key, now)
+            if len(recent) >= self._limit:
+                left = math.ceil(recent[0] + self._window - now)
+                raise TooManyAttemptsError(TOO_MANY_WRONG_CODES, retry_after=left)
 
     def miss(self, key: str) -> None:
         """Count a wrong code.
@@ -243,7 +247,7 @@ def approve_cli_sign_in(
 
     The interface's page `/sign-in/cli` calls this after the person pressed Create token. Needs
     a browser session with a passkey or provider touch from the last 15 minutes (403
-    `StepUpRequired`); a token is refused (403): it needs no command-line sign-in. The code
+    `step_up_required`); a token is refused (403): it needs no command-line sign-in. The code
     works once, for 2 minutes, and only with the PKCE verifier of `code_challenge`: send the
     browser to `http://127.0.0.1:<port>/?code=<code>&state=<state>`, with the answer's port.
 
@@ -352,7 +356,7 @@ def approve_cli_device(
     """Approve a sign-in of `lakana login --device`: its command line receives the token.
 
     Needs a browser session with a passkey or provider touch from the last 15 minutes (403
-    `StepUpRequired`); a token is refused (403). 404 and 429 as `/device/describe`.
+    `step_up_required`); a token is refused (403). 404 and 429 as `/device/describe`.
 
     Parameters
     ----------
@@ -490,7 +494,7 @@ def poll_cli_device(
 
     Needs no credential: the device code is the proof. Answers ``pending`` until someone
     decides, then ``approved`` with the token once, or ``denied``; ``expired`` after 10 minutes
-    and after the token was handed out. 429 with ``error: slow_down`` when asked again sooner
+    and after the token was handed out. 429 `slow_down` when asked again sooner
     than 5 seconds; 400 for an unknown device code.
 
     Parameters

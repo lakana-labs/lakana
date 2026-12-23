@@ -158,7 +158,7 @@ def create_connection(
     """Create a connection.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Creates a connection of the environment: its kind, address and settings, and its secret,
     either new values (stored as a new secret `<name>-connection`, or the next free
@@ -313,7 +313,7 @@ def update_connection(
     """Change a connection.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Changes its address, settings or secret; its name and kind never change. New secret values
     set its own secret again (or create the next free `<name>-connection`); `clear` with

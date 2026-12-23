@@ -95,7 +95,7 @@ def create_repository(
     """Register a git repository.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Registers a repository that environments can deploy, by name, URL and optionally a
     credential secret and known hosts. Deployers pick the name and never the URL. Needs
@@ -200,7 +200,7 @@ def update_repository(
     """Change a repository.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Changes its URL, credential secret, username, known hosts or default ref. Needs
     `MANAGE_REPOSITORY` on the instance; changing the URL of a repository whose secret is
@@ -267,7 +267,7 @@ def make_deploy_key(
     """Make an SSH deploy key for each environment, kept as that environment's secret.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Each environment gets a key pair of its own; the private key is stored as the environment's
     secret at once and never shown, the public keys are answered to add at the git host as

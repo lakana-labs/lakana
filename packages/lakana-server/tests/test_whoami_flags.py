@@ -96,7 +96,7 @@ def test_whoami_names_the_environments_where_one_manages_secrets(client: TestCli
     assert _secret_environments(client, header) == ["dev"]
     assert _secret_environments(client, AUTH_HEADER) == ["dev", "prod"]
     deleted = client.delete("/api/v1/environments/dev", headers=AUTH_HEADER)
-    assert deleted.status_code in {200, 204}, deleted.text
+    assert deleted.status_code == 204, deleted.text
     assert _secret_environments(client, AUTH_HEADER) == ["prod"]
 
 
@@ -205,7 +205,7 @@ def test_whoami_says_whether_one_reads_an_environment(client: TestClient) -> Non
     assert _flags(client, kim)[0] is True
     assert _flags(client, lee)[0] is False
     deleted = client.delete("/api/v1/environments/dev", headers=AUTH_HEADER)
-    assert deleted.status_code in {200, 204}, deleted.text
+    assert deleted.status_code == 204, deleted.text
     assert _flags(client, kim)[0] is False
 
 
@@ -335,10 +335,10 @@ def test_whoami_names_the_environments_one_manages(client: TestClient, settings:
     assert _managed(client, kim) == ["dev"]
     assert _managed(client, AUTH_HEADER) == ["dev", "prod"]
     deleted = client.delete("/api/v1/environments/dev", headers=AUTH_HEADER)
-    assert deleted.status_code == 200, deleted.text
+    assert deleted.status_code == 204, deleted.text
     assert _managed(client, AUTH_HEADER) == ["dev", "prod"]
     purged = client.delete("/api/v1/environments/dev?purge=true", headers=AUTH_HEADER)
-    assert purged.status_code == 200, purged.text
+    assert purged.status_code == 204, purged.text
     _sweep(settings, "dev")
     assert _managed(client, AUTH_HEADER) == ["prod"]
 

@@ -169,7 +169,7 @@ def test_a_lone_surrogate_in_a_body_is_a_422_that_does_not_echo_it(client: TestC
         content=b'{"name": "ok", "type": "a\\ud800b"}',
     )
     assert refused.status_code == 422, refused.text
-    assert [tuple(error["loc"]) for error in refused.json()["detail"]] == [("body", "type")]
+    assert [problem["field"] for problem in refused.json()["problems"]] == ["type"]
     assert "input" not in refused.text
 
 

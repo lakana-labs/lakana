@@ -216,7 +216,7 @@ def _passkey_sign_in_of_a_linked_person(client: TestClient) -> None:
         session.commit()
     options = client.post("/api/v1/sign-in/passkey/options").json()
     r = client.post("/api/v1/sign-in/passkey", json=_answer(auth, options))
-    assert (r.status_code, r.json()["type"]) == (403, "ProviderSignInRequired"), r.text
+    assert (r.status_code, r.json()["code"]) == (403, "provider_sign_in_required"), r.text
     assert "set-cookie" not in r.headers
     with Session(app.state.engine) as session:
         details = session.execute(
@@ -238,7 +238,7 @@ def test_adding_a_passkey_without_step_up_is_refused(
     r = client.post(
         "/api/v1/principals/alice/passkeys/options", headers=session_headers(name, value, csrf)
     )
-    assert r.status_code == 403 and r.json()["type"] == "StepUpRequired"
+    assert r.status_code == 403 and r.json()["code"] == "step_up_required"
 
 
 def test_step_up_through_the_routes(client: TestClient, alice: dict[str, str]) -> None:
@@ -259,7 +259,7 @@ def test_step_up_without_a_passkey_answers_409_no_passkey(client: TestClient) ->
     name, value, csrf = signed_in(client, "admin", via="local")
     r = client.post("/api/v1/sign-in/step-up/options", headers=session_headers(name, value, csrf))
     assert r.status_code == 409, r.text
-    assert r.json()["type"] == "NoPasskeyError"
+    assert r.json()["code"] == "no_passkey"
     assert "Add a passkey" in r.json()["detail"]
 
 
@@ -268,7 +268,7 @@ def test_a_failed_step_up_answers_403(client: TestClient, alice: dict[str, str])
     auth, _ = _register(client, "alice", alice)
     options = client.post("/api/v1/sign-in/step-up/options", headers=alice).json()
     r = client.post("/api/v1/sign-in/step-up", headers=alice, json=_answer(auth, options, uv=False))
-    assert r.status_code == 403 and r.json()["type"] == "PasskeyRefused"
+    assert r.status_code == 403 and r.json()["code"] == "passkey_refused"
 
 
 def test_a_passkey_is_added_only_to_ones_own_account(
@@ -518,9 +518,9 @@ def test_a_session_that_needs_a_passkey_may_do_nothing_else(
     body = None if method in {"GET", "DELETE", "HEAD"} else {}
     r = client.request(method, url, headers=headers, json=body)
     assert r.status_code == 403, r.text
-    expected = "TokenOnlyRoute" if (method, path) in TOKEN_ONLY_ROUTES else "PasskeyRequired"
-    assert r.json()["type"] == expected
-    if expected == "PasskeyRequired":
+    expected = "token_only_route" if (method, path) in TOKEN_ONLY_ROUTES else "passkey_required"
+    assert r.json()["code"] == expected
+    if expected == "passkey_required":
         assert "Add a passkey first" in r.json()["detail"]
 
 

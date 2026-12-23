@@ -20,8 +20,8 @@ Answers:
 | `200` | The session, without its secret. | `SessionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `SessionOut`
 
@@ -50,8 +50,8 @@ Answers:
 | `204` | No Content: clearing the session cookie. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `POST /api/v1/sign-in/links/describe`
 
@@ -73,8 +73,8 @@ Answers:
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `410` | The sign-in link cannot be used: `state` says whether it was used, expired, withdrawn or is not known; ask for a new link. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `LinkDescriptionOut`
 
@@ -84,7 +84,7 @@ Answer fields: `LinkDescriptionOut`
 | `name` | text | yes | The principal name the link signs in as (an invite: the account it creates). |
 | `display_name` | text or null | yes | The person's display name, if one is known. |
 | `state` | text | yes | Always ``open`` here; a link that cannot be used answers 410 with its state. |
-| `provider_only` | true or false | no | Whether this link can be used only through the identity provider: an administrator's recovery link for a person linked to it. `/links/redeem` then answers 403 `ProviderSignInRequired`; start the provider's sign-in with the link instead (`POST /api/v1/sign-in/oidc/start`, `purpose: recovery`). |
+| `provider_only` | true or false | no | Whether this link can be used only through the identity provider: an administrator's recovery link for a person linked to it. `/links/redeem` then answers 403 `provider_sign_in_required`; start the provider's sign-in with the link instead (`POST /api/v1/sign-in/oidc/start`, `purpose: recovery`). |
 | `offers_provider` | true or false | no | Whether the sign-in page offers "Sign in with &lt;provider&gt;" for this link: an invite or a recovery link while OIDC sign-in is on. |
 
 ## `POST /api/v1/sign-in/links/redeem`
@@ -108,8 +108,8 @@ Answers:
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `410` | The sign-in link cannot be used: `state` says whether it was used, expired, withdrawn or is not known; ask for a new link. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `SignInOut`
 
@@ -134,8 +134,8 @@ Answers:
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `IssuedLinkOut`
 
@@ -159,8 +159,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `IssuedLinkOut`
 
@@ -173,7 +173,7 @@ Answer fields: `IssuedLinkOut`
 
 Start confirming your browser session with a passkey touch (step-up)
 
-Some actions in the web interface need a passkey touch no older than 15 minutes, such as adding or removing a passkey, issuing invites and recovery links and ending other people's sessions; without one they answer 403 `StepUpRequired`. The options list your own passkeys. An account with no passkey at this address gets 409 `NoPasskeyError`: add a passkey on your account page first. A person linked to the identity provider gets 409 `ProviderStepUpRequired`: confirm by signing in there again (`POST /api/v1/sign-in/oidc/step-up/start`). A token has no browser session, so it gets 409: step-up never applies to a token's requests.
+Some actions in the web interface need a passkey touch no older than 15 minutes, such as adding or removing a passkey, issuing invites and recovery links and ending other people's sessions; without one they answer 403 `step_up_required`. The options list your own passkeys. An account with no passkey at this address gets 409 `no_passkey`: add a passkey on your account page first. A person linked to the identity provider gets 409 `provider_step_up_required`: confirm by signing in there again (`POST /api/v1/sign-in/oidc/step-up/start`). A token has no browser session, so it gets 409: step-up never applies to a token's requests.
 
 Answers:
 
@@ -182,8 +182,8 @@ Answers:
 | `200` | The ceremony id and the options for `navigator.credentials.get`. | `PasskeyOptionsOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `PasskeyOptionsOut`
 
@@ -196,7 +196,7 @@ Answer fields: `PasskeyOptionsOut`
 
 Confirm your browser session with a touch of one of your passkeys
 
-Send the browser's `credential.toJSON()` for the ceremony `/step-up/options` started. Only a passkey of the account the session is signed in as counts; another person's, an answer from another address or without user verification, or a used or expired challenge answers 403 `PasskeyRefused` and the session stays as it was.
+Send the browser's `credential.toJSON()` for the ceremony `/step-up/options` started. Only a passkey of the account the session is signed in as counts; another person's, an answer from another address or without user verification, or a used or expired challenge answers 403 `passkey_refused` and the session stays as it was.
 
 Request body (application/json, required): `PasskeyAnswerIn`
 
@@ -213,8 +213,8 @@ Answers:
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `StepUpOut`
 
@@ -235,7 +235,7 @@ Answers:
 | `200` | The ceremony id and the options for `navigator.credentials.get`. | `PasskeyOptionsOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `PasskeyOptionsOut`
 
@@ -248,7 +248,7 @@ Answer fields: `PasskeyOptionsOut`
 
 Sign in with a passkey
 
-Send the browser's `credential.toJSON()` for the ceremony the options route started. A passkey that verifies starts a browser session with a fresh id (a session the browser had is ended), sets its cookie, and counts as a passkey touch for 15 minutes of step-up actions. An unknown, disabled or copied passkey, an answer from another address or without user verification, or a used or expired challenge answers 401 and is recorded in the audit log. A passkey whose signature counter went backwards is disabled (it may have been copied) and the person and every administrator are told. A person linked to the identity provider signs in only there: their passkey, once it verifies, answers 403 `ProviderSignInRequired`, recorded in the audit log too.
+Send the browser's `credential.toJSON()` for the ceremony the options route started. A passkey that verifies starts a browser session with a fresh id (a session the browser had is ended), sets its cookie, and counts as a passkey touch for 15 minutes of step-up actions. An unknown, disabled or copied passkey, an answer from another address or without user verification, or a used or expired challenge answers 401 and is recorded in the audit log. A passkey whose signature counter went backwards is disabled (it may have been copied) and the person and every administrator are told. A person linked to the identity provider signs in only there: their passkey, once it verifies, answers 403 `provider_sign_in_required`, recorded in the audit log too.
 
 Request body (application/json, required): `PasskeyAnswerIn`
 
@@ -266,8 +266,8 @@ Answers:
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `SignInOut`
 
@@ -290,7 +290,7 @@ Answers:
 |---|---|---|
 | `200` | Whether OIDC sign-in is on, and the provider's name for the button. | `OidcInfoOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `OidcInfoOut`
 
@@ -319,14 +319,14 @@ Answers:
 |---|---|---|
 | `303` | To `<LAKANA_UI__PUBLIC_URL>/sign-in/oidc`, or `/sign-in/oidc/confirmed` for a link from the profile or a provider step-up. | none |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `POST /api/v1/sign-in/oidc/link/start`
 
 Start linking your account to the identity provider, from your profile
 
-Needs a browser session with a passkey touch from the last 15 minutes (403 `StepUpRequired`). Answers the provider's sign-in page: send the browser there; the provider sends it back to `<LAKANA_UI__PUBLIC_URL>/sign-in/oidc/confirmed`, which finishes with `POST /api/v1/sign-in/oidc/finish-in-session`. Once linked you sign in only through the provider: your passkeys stay stored, unused, and no session ends. 403 `OidcSignInRefused` with `reason` `already_linked`, `cannot_link_operator` (the server operator's account) or `last_unlinked_admin` (the last administrator who signs in with a passkey, who keeps the way in when the provider is down); 409 for a token.
+Needs a browser session with a passkey touch from the last 15 minutes (403 `step_up_required`). Answers the provider's sign-in page: send the browser there; the provider sends it back to `<LAKANA_UI__PUBLIC_URL>/sign-in/oidc/confirmed`, which finishes with `POST /api/v1/sign-in/oidc/finish-in-session`. Once linked you sign in only through the provider: your passkeys stay stored, unused, and no session ends. 403 `oidc_sign_in_refused` with `reason` `already_linked`, `cannot_link_operator` (the server operator's account) or `last_unlinked_admin` (the last administrator who signs in with a passkey, who keeps the way in when the provider is down); 409 for a token.
 
 Request body (application/json, required): `OidcInSessionStartIn`
 
@@ -342,8 +342,8 @@ Answers:
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `OidcStartOut`
 
@@ -355,7 +355,7 @@ Answer fields: `OidcStartOut`
 
 Start confirming your browser session at the identity provider (provider step-up)
 
-For a person linked to the provider, who signs in only there: it stands in for the passkey touch that actions such as creating a token ask for (403 `StepUpRequired`). The provider is asked for a fresh sign-in (`prompt=login`, `max_age=0`), and the finish checks the `auth_time` it reports. Then press the action again: for 15 minutes it needs no other confirmation. 409 for a token, or for a person who is not linked (confirm with a passkey, `POST /api/v1/sign-in/step-up/options`).
+For a person linked to the provider, who signs in only there: it stands in for the passkey touch that actions such as creating a token ask for (403 `step_up_required`). The provider is asked for a fresh sign-in (`prompt=login`, `max_age=0`), and the finish checks the `auth_time` it reports. Then press the action again: for 15 minutes it needs no other confirmation. 409 for a token, or for a person who is not linked (confirm with a passkey, `POST /api/v1/sign-in/step-up/options`).
 
 Request body (application/json, required): `OidcInSessionStartIn`
 
@@ -371,8 +371,8 @@ Answers:
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `OidcStartOut`
 
@@ -384,7 +384,7 @@ Answer fields: `OidcStartOut`
 
 Finish a link from the profile or a provider step-up, in the session that started it
 
-The interface's page at `/sign-in/oidc/confirmed` calls this once, with the session's CSRF token: the session stays, and so does its token. A link links the caller to the identity the provider verified (403 `OidcSignInRefused` `identity_taken` when another account holds it, `last_unlinked_admin`). A step-up needs the caller's own identity (`identity_mismatch` otherwise) and an `auth_time` no earlier than the start, less 60 seconds (`auth_too_old`, also when the provider sent none); it then counts as the session's step-up touch, and as a provider sign-in for the token window. Also 403 `flow_expired` for a flow of another session, and the callback's refusals. 409 for a token and for a sign-in flow, which finishes at `/finish`.
+The interface's page at `/sign-in/oidc/confirmed` calls this once, with the session's CSRF token: the session stays, and so does its token. A link links the caller to the identity the provider verified (403 `oidc_sign_in_refused` `identity_taken` when another account holds it, `last_unlinked_admin`). A step-up needs the caller's own identity (`identity_mismatch` otherwise) and an `auth_time` no earlier than the start, less 60 seconds (`auth_too_old`, also when the provider sent none); it then counts as the session's step-up touch, and as a provider sign-in for the token window. Also 403 `flow_expired` for a flow of another session, and the callback's refusals. 409 for a token and for a sign-in flow, which finishes at `/finish`.
 
 Answers:
 
@@ -394,8 +394,8 @@ Answers:
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `OidcInSessionOut`
 
@@ -408,7 +408,7 @@ Answer fields: `OidcInSessionOut`
 
 Start signing in through the identity provider
 
-Needs no credential. Opens a flow that works once, for 10 minutes, binds it to this browser with a cookie, and answers the provider's sign-in page: send the browser there. The page to open afterwards (`return_to`) stays on the server; anything but a path inside the interface becomes `/`. With `purpose` ``invite`` or ``recovery`` and the link's `link_id` and `secret`, the flow accepts that invite or uses that recovery link: the link is checked here (410 with `state` as `/links/redeem` answers, a wrong secret like an unknown link) and used only at the finish. Answers 409 while OIDC sign-in is off, 403 `OidcSignInRefused` (`reason: provider_unreachable`) when the provider did not answer the server's latest request (repeated once it is a minute old), with a sentence that names the provider: the browser is not sent to a provider that is down; 422 for a link of another kind, and 429 past `LAKANA_UI__PASSKEY_OPTIONS_PER_IP_PER_MINUTE` calls per client address or `LAKANA_UI__PASSKEY_OPTIONS_PER_NETWORK_PER_MINUTE` per network and minute.
+Needs no credential. Opens a flow that works once, for 10 minutes, binds it to this browser with a cookie, and answers the provider's sign-in page: send the browser there. The page to open afterwards (`return_to`) stays on the server; anything but a path inside the interface becomes `/`. With `purpose` ``invite`` or ``recovery`` and the link's `link_id` and `secret`, the flow accepts that invite or uses that recovery link: the link is checked here (410 with `state` as `/links/redeem` answers, a wrong secret like an unknown link) and used only at the finish. Answers 409 while OIDC sign-in is off, 403 `oidc_sign_in_refused` (`reason: provider_unreachable`) when the provider did not answer the server's latest request (repeated once it is a minute old), with a sentence that names the provider: the browser is not sent to a provider that is down; 422 for a link of another kind, and 429 past `LAKANA_UI__PASSKEY_OPTIONS_PER_IP_PER_MINUTE` calls per client address or `LAKANA_UI__PASSKEY_OPTIONS_PER_NETWORK_PER_MINUTE` per network and minute.
 
 Request body (application/json, required): `OidcStartIn`
 
@@ -428,8 +428,8 @@ Answers:
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `410` | The sign-in link cannot be used: `state` says whether it was used, expired, withdrawn or is not known; ask for a new link. | `ErrorOut` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 
 Answer fields: `OidcStartOut`
 
@@ -441,7 +441,7 @@ Answer fields: `OidcStartOut`
 
 Finish signing in through the identity provider, after the callback
 
-Needs no credential: the browser's flow cookie and the callback's checks are the proof. The interface's page at `/sign-in/oidc` calls this once. A person whose provider identity is linked to their account gets a browser session exactly as a passkey sign-in gives one: a fresh session id (a session the browser had is ended) and its cookie. A flow started with an invite creates the account and links it; one started with a recovery link signs its person in (a linked person only as the same identity, `identity_mismatch` otherwise) and links an unlinked one. The link is used here, so one withdrawn or used since the start answers `link_unusable` and changes nothing. A provider sign-in is no passkey touch: an action that needs step-up asks for one. Otherwise 403 `OidcSignInRefused` with `reason`: `not_linked` (ask an administrator for an invite), `deactivated`, `token_invalid`, `provider_unreachable`, `provider_refused`, `flow_expired` (no flow cookie, or a flow that was used, never called back or older than 10 minutes), or when linking `identity_taken`, `last_unlinked_admin` or `link_unusable`. A flow is finished once, whatever the answer. 409 for a flow that links or confirms a signed-in person: that one finishes at `/finish-in-session`.
+Needs no credential: the browser's flow cookie and the callback's checks are the proof. The interface's page at `/sign-in/oidc` calls this once. A person whose provider identity is linked to their account gets a browser session exactly as a passkey sign-in gives one: a fresh session id (a session the browser had is ended) and its cookie. A flow started with an invite creates the account and links it; one started with a recovery link signs its person in (a linked person only as the same identity, `identity_mismatch` otherwise) and links an unlinked one. The link is used here, so one withdrawn or used since the start answers `link_unusable` and changes nothing. A provider sign-in is no passkey touch: an action that needs step-up asks for one. Otherwise 403 `oidc_sign_in_refused` with `reason`: `not_linked` (ask an administrator for an invite), `deactivated`, `token_invalid`, `provider_unreachable`, `provider_refused`, `flow_expired` (no flow cookie, or a flow that was used, never called back or older than 10 minutes), or when linking `identity_taken`, `last_unlinked_admin` or `link_unusable`. A flow is finished once, whatever the answer. 409 for a flow that links or confirms a signed-in person: that one finishes at `/finish-in-session`.
 
 Answers:
 
@@ -451,7 +451,7 @@ Answers:
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `OidcSignInOut`
 
@@ -465,7 +465,7 @@ Answer fields: `OidcSignInOut`
 
 Confirm signing `lakana login` in on a computer, and answer its one-time code
 
-The interface's page `/sign-in/cli` calls this after the person pressed Create token. Needs a browser session with a passkey or provider touch from the last 15 minutes (403 `StepUpRequired`); a token is refused (403): it needs no command-line sign-in. The code works once, for 2 minutes, and only with the PKCE verifier of `code_challenge`: send the browser to `http://127.0.0.1:<port>/?code=<code>&state=<state>`, with the answer's port.
+The interface's page `/sign-in/cli` calls this after the person pressed Create token. Needs a browser session with a passkey or provider touch from the last 15 minutes (403 `step_up_required`); a token is refused (403): it needs no command-line sign-in. The code works once, for 2 minutes, and only with the PKCE verifier of `code_challenge`: send the browser to `http://127.0.0.1:<port>/?code=<code>&state=<state>`, with the answer's port.
 
 Request body (application/json, required): `CliApprovalIn`
 
@@ -483,8 +483,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `CliApprovalOut`
 
@@ -516,8 +516,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 
 Answer fields: `CliDeviceHostOut`
 
@@ -532,7 +532,7 @@ Answer fields: `CliDeviceHostOut`
 
 Approve a sign-in of `lakana login --device`: its command line receives the token
 
-Needs a browser session with a passkey or provider touch from the last 15 minutes (403 `StepUpRequired`); a token is refused (403). 404 and 429 as `/device/describe`.
+Needs a browser session with a passkey or provider touch from the last 15 minutes (403 `step_up_required`); a token is refused (403). 404 and 429 as `/device/describe`.
 
 Request body (application/json, required): `CliUserCodeIn`
 
@@ -549,8 +549,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 
 ## `POST /api/v1/sign-in/cli/device/deny`
 
@@ -573,8 +573,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 
 ## `GET /api/v1/sign-in/notices`
 
@@ -589,8 +589,8 @@ Answers:
 | `200` | Your open notices. | list of `SignInNoticeOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `DELETE /api/v1/sign-in/notices/{notice_id}`
 
@@ -612,14 +612,14 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `POST /api/v1/invites`
 
 Invite a new person
 
-Answers the link to send them, shown only here: it works once, for 7 days, and creates their account with no rights; grant roles after you have confirmed who signed up. Needs the ADMIN role and, in a browser, a passkey touch in the last 15 minutes (403 `StepUpRequired`). 409 when a principal (active or not) or another open invite has the name in any letter case, or it is the first administrator's name.
+Answers the link to send them, shown only here: it works once, for 7 days, and creates their account with no rights; grant roles after you have confirmed who signed up. Needs the ADMIN role and, in a browser, a passkey touch in the last 15 minutes (403 `step_up_required`). 409 when a principal (active or not) or another open invite has the name in any letter case, or it is the first administrator's name.
 
 Request body (application/json, required): `InviteIn`
 
@@ -636,8 +636,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `InviteOut`
 
@@ -663,8 +663,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `DELETE /api/v1/invites/{invite_id}`
 
@@ -687,8 +687,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `POST /api/v1/principals/{name}/recovery-link`
 
@@ -711,8 +711,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `RecoveryLinkOut`
 
@@ -737,8 +737,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `DELETE /api/v1/recovery-links/{link_id}`
 
@@ -761,5 +761,5 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |

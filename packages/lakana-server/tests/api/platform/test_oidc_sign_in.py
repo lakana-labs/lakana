@@ -235,7 +235,7 @@ def test_info_is_off_without_an_issuer(ui_client: TestClient) -> None:
     assert r.status_code == 200
     assert r.json() == {"enabled": False, "display_name": None}
     r = ui_client.post(START, json={})
-    assert (r.status_code, r.json()["type"]) == (409, "OidcOff")
+    assert (r.status_code, r.json()["code"]) == (409, "oidc_off")
     assert "LAKANA_OIDC__ISSUER" in r.json()["detail"]
 
 
@@ -281,7 +281,7 @@ def test_start_sets_the_flow_cookie_and_answers_the_authorization_url(
 def test_start_is_409_when_off(client: TestClient) -> None:
     cast(FastAPI, client.app).state.oidc_provider = None
     r = client.post(START, json={})
-    assert (r.status_code, r.json()["type"]) == (409, "OidcOff")
+    assert (r.status_code, r.json()["code"]) == (409, "oidc_off")
 
 
 def test_start_is_rate_limited(client: TestClient) -> None:
@@ -305,7 +305,10 @@ def test_start_with_an_unreachable_provider_is_refused(
     cast(FastAPI, client.app).state.oidc_provider = fake.provider()
     r = client.post(START, json={})
     assert r.status_code == 403
-    assert (r.json()["type"], r.json()["reason"]) == ("OidcSignInRefused", "provider_unreachable")
+    assert (r.json()["code"], r.json()["reason"]) == (
+        "oidc_sign_in_refused",
+        "provider_unreachable",
+    )
     assert [e["reason"] for e in _events(client, AuditEventType.SIGN_IN_OIDC_REFUSED)] == [
         "provider_unreachable"
     ]
@@ -346,7 +349,10 @@ def _unreachable(r: httpx.Response) -> str:
         The sentence; it names the provider.
     """
     assert r.status_code == 403, r.text
-    assert (r.json()["type"], r.json()["reason"]) == ("OidcSignInRefused", "provider_unreachable")
+    assert (r.json()["code"], r.json()["reason"]) == (
+        "oidc_sign_in_refused",
+        "provider_unreachable",
+    )
     detail = str(r.json()["detail"])
     assert detail.startswith("idp.example.com can't be reached right now")
     # The why is for the operator's log: no fetch error and no issuer URL reach the person.
@@ -941,7 +947,7 @@ def _refused(r: Any, reason: str) -> None:  # ruff: ignore[any-type]
         The expected reason.
     """
     assert r.status_code == 403, r.text
-    assert (r.json()["type"], r.json()["reason"]) == ("OidcSignInRefused", reason)
+    assert (r.json()["code"], r.json()["reason"]) == ("oidc_sign_in_refused", reason)
     assert "lakana_session" not in r.headers.get("set-cookie", "")
 
 
@@ -1142,7 +1148,7 @@ def test_a_provider_sign_in_is_no_step_up_touch(
     assert (r.status_code, r.json()["step_up_until"]) == (200, None)
     # Minting a token needs step-up: the provider sign-in did not grant it.
     r = client.post("/api/v1/principals/alice/tokens", headers=headers, json={"name": "t"})
-    assert (r.status_code, r.json()["type"]) == (403, "StepUpRequired"), r.text
+    assert (r.status_code, r.json()["code"]) == (403, "step_up_required"), r.text
 
 
 # -- invites and recovery links through the provider (#32, PR 2) -------------------------------
@@ -1493,7 +1499,7 @@ def test_link_from_profile_needs_a_fresh_passkey_touch(
     _person_with_passkey(linking, "bob")
     headers = _in_session(linking, "bob", touched_at=clock.now - timedelta(minutes=16))
     r = linking.post(LINK_START, headers=headers, json={})
-    assert (r.status_code, r.json()["type"]) == (403, "StepUpRequired"), r.text
+    assert (r.status_code, r.json()["code"]) == (403, "step_up_required"), r.text
     assert _flows(linking) == []
 
 
@@ -1661,12 +1667,12 @@ def test_finish_and_finish_in_session_refuse_the_other_purposes(
     r = linking.post(STEP_UP_START, headers=headers, json={})
     _callback_to(linking, r.json()["authorization_url"], auth_time=int(clock.now.timestamp()))
     r = linking.post(FINISH, json={})
-    assert (r.status_code, r.json()["type"]) == (409, "ConflictError"), r.text
+    assert (r.status_code, r.json()["code"]) == (409, "conflict"), r.text
     # The flow was left for its own finish.
     assert linking.post(FINISH_IN_SESSION, headers=headers, json={}).status_code == 200
     _callback_to(linking, _start(linking))
     r = linking.post(FINISH_IN_SESSION, headers=headers, json={})
-    assert (r.status_code, r.json()["type"]) == (409, "ConflictError"), r.text
+    assert (r.status_code, r.json()["code"]) == (409, "conflict"), r.text
     assert linking.post(FINISH, json={}).status_code == 200
     r = linking.post(FINISH_IN_SESSION, headers=AUTH_HEADER, json={})
     assert r.status_code == 409, r.text

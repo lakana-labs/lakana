@@ -43,7 +43,7 @@ def create_environment(
     """Create an environment.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Needs `MANAGE_ENVIRONMENT` on the instance. Answers 409 when an environment of that name
     exists.
@@ -124,7 +124,7 @@ def update_environment_storage(
     """Change an environment's storage.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Replaces the environment's storage options and the secret that holds its storage
     credential. Needs `MANAGE_ENVIRONMENT` on the instance; while the environment has a
@@ -168,7 +168,7 @@ def set_environment_protection(
     """Protect or unprotect an environment.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Sets the environment's protected flag. A protected environment refuses changes that
     would lose data (deleting it, a retention that expires tables) until the flag is
@@ -311,20 +311,21 @@ def list_environments(
     return [EnvironmentOut.model_validate(env) for env in found]
 
 
-@router.delete("/{name}", response_model=EnvironmentOut, responses=errors(403, 404, 409))
+@router.delete("/{name}", status_code=204, responses=errors(403, 404, 409))
 def delete_environment(
     name: str,
     purge: bool = False,
     principal: PrincipalRef = Depends(get_principal),
     catalog: CatalogService = Depends(get_catalog),
-) -> EnvironmentOut:
+) -> None:
     """Delete an environment.
 
-    Deletes the environment. Its tables can be restored until the `purge_after` time in the
-    answer. Needs `MANAGE_ENVIRONMENT`. Answers 404 when there is no such environment (or it
-    is already deleted and `purge` is not set), 409 while a repository is still deployed in
-    it and 422 when it is protected. With `purge`, a signed-in browser needs a passkey touch
-    within the last 15 minutes (403 `StepUpRequired`, nothing deleted); a token is never asked.
+    Deletes the environment. Its tables can be restored until its `purge_after` time, which
+    `GET /api/v1/environments?deleted=true` shows. Needs `MANAGE_ENVIRONMENT`. Answers 404 when
+    there is no such environment (or it is already deleted and `purge` is not set), 409 while a
+    repository is still deployed in it and 422 when it is protected. With `purge`, a signed-in
+    browser needs a passkey touch within the last 15 minutes (403 `step_up_required`, nothing
+    deleted); a token is never asked.
 
     Parameters
     ----------
@@ -339,11 +340,6 @@ def delete_environment(
     catalog
         The catalog service for this request.
 
-    Returns
-    -------
-    EnvironmentOut
-        The deleted environment, with `deleted_at` and `purge_after`.
-
     Raises
     ------
     lakana_core.errors.NotFoundError
@@ -356,7 +352,7 @@ def delete_environment(
     lakana_core.errors.StepUpRequired
         `purge` from a browser whose last passkey touch is older than 15 minutes; mapped to 403.
     """
-    return EnvironmentOut.model_validate(catalog.delete_environment(principal, name, purge=purge))
+    catalog.delete_environment(principal, name, purge=purge)
 
 
 @router.post("/{name}/restore", response_model=EnvironmentOut, responses=errors(403, 404, 409))
@@ -405,7 +401,7 @@ def purge_environment_rows(
     """Remove a deleted environment whose storage cannot be reached, rows only.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Removes the environment from the catalog, with its records of dropped tables, and frees
     its name. Its files, if there are any, are not touched. Only for a deleted environment
@@ -539,7 +535,7 @@ def delete_orphaned_locations(
     """Delete table directories without a location record.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Deletes the directories that older releases left under the environment's storage and
     whose files are older than `older_than_days`. Needs `MANAGE_ENVIRONMENT` on the

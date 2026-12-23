@@ -102,7 +102,7 @@ def create_secret(
     """Create a secret.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Stores a secret value encrypted, for the environment's storage, a webhook, a package
     index or a repository. The value is never shown again. Needs `MANAGE_SECRET` in the
@@ -201,7 +201,7 @@ def rotate_secret(
     """Rotate a secret.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Replaces the secret's value; what uses it picks the new value up. Needs `MANAGE_SECRET`
     in the environment. Answers 404 when the environment does not exist or has no active
@@ -252,7 +252,7 @@ def bind_secret(
     """Bind a secret to a package index, repository or environment.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Chooses what uses the secret: a package index or repository by name, or the environment
     itself. Needs `MANAGE_SECRET` in the environment. Answers 404 when the environment, the

@@ -11,7 +11,7 @@ Every route on this page takes the `authorization` header, which the parameter t
 
 Create a secret
 
-From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.
+From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.
 
 Stores a secret value encrypted, for the environment's storage, a webhook, a package index or a repository. The value is never shown again. Needs `MANAGE_SECRET` in the environment. Answers 404 when the environment does not exist, 409 when a secret of that name exists, and 422 when the use names no target, or names one it must not. Answers 500 when the instance has no secrets master key; that is a deployment fault the operator fixes.
 
@@ -38,8 +38,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `SecretOut`
 
@@ -77,14 +77,14 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `PATCH /api/v1/environments/{environment_name}/secrets/{secret_name}`
 
 Rotate a secret
 
-From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.
+From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.
 
 Replaces the secret's value; what uses it picks the new value up. Needs `MANAGE_SECRET` in the environment. Answers 404 when the environment does not exist or has no active secret of that name (a revoked secret counts as missing), and 500 when the instance has no secrets master key.
 
@@ -109,8 +109,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `SecretOut`
 
@@ -149,14 +149,14 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `PUT /api/v1/environments/{environment_name}/secrets/{secret_name}/use`
 
 Bind a secret to a package index, repository or environment
 
-From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.
+From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.
 
 Chooses what uses the secret: a package index or repository by name, or the environment itself. Needs `MANAGE_SECRET` in the environment. Answers 404 when the environment, the active secret (a revoked secret counts as missing) or the target does not exist and 422 for a name given for the environment use, none for an index or repository, or the environment's storage secret bound to an index or repository.
 
@@ -182,8 +182,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `SecretOut`
 

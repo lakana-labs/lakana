@@ -400,6 +400,6 @@ def test_a_secret_bound_elsewhere_is_refused_beside_the_secret_with_its_reason(
 
     assert taken.status_code == 403, taken.text
     body = taken.json()
-    assert body["type"] == "SecretBindingRefused"
+    assert body["code"] == "secret_binding_refused"
     assert body["reason"] == "secret_bound_elsewhere"
     assert body["field"] == "credential_secret"

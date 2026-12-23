@@ -113,7 +113,7 @@ environment, use the command.
   object per directory with `location`, `files`, `bytes`, `newest_file_at`, `recent`, `deleted`,
   `files_deleted`, `bytes_deleted` and `kept_because`. A token is never asked for a passkey; a
   browser session needs a touch within the last 15 minutes for the delete, or it gets 403
-  `StepUpRequired`.
+  `step_up_required`.
 - In Python, `client.environments.orphaned_locations("legacy")` and
   `client.environments.delete_orphaned_locations("legacy", older_than_days=30)`.
 

@@ -159,7 +159,6 @@ class BodyLimitMiddleware:
         else:
             content = {
                 "detail": message,
-                "type": "PayloadTooLargeError",
                 "code": "payload_too_large",
             }
         await JSONResponse(content, status_code=413)(scope, receive, send)

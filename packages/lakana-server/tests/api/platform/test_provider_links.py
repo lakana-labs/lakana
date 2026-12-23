@@ -178,7 +178,7 @@ def test_window_change_is_audited_and_needs_step_up(client: TestClient) -> None:
     assert client.get("/api/v1/whoami", headers=_bearer(token)).status_code == 200
     stale = session_headers(*signed_in(client, "admin"))
     r = client.patch(SETTINGS, headers=stale, json={"token_provider_window_days": 7})
-    assert (r.status_code, r.json()["type"]) == (403, "StepUpRequired")
+    assert (r.status_code, r.json()["code"]) == (403, "step_up_required")
     r = client.patch(SETTINGS, headers=AUTH_HEADER, json={"token_provider_window_days": 7})
     assert (r.status_code, r.json()["token_provider_window_days"]) == (200, 7), r.text
     # The next request already counts the new window.

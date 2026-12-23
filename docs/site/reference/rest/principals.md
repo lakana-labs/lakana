@@ -11,7 +11,7 @@ Every route on this page takes the `authorization` header, which the parameter t
 
 Create a principal
 
-From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.
+From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.
 
 Answers 409 when an access file manages the scope; `override_managed` with `override_reason` overrides it (ADMIN on the instance; audited). Only a service account is managed by a file: for a person the override answers 422.
 
@@ -39,8 +39,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `PrincipalOut`
 
@@ -76,8 +76,8 @@ Answers:
 | `200` | The principals of this page. | list of `PrincipalOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `GET /api/v1/principals/{name}`
 
@@ -99,8 +99,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `PrincipalOut`
 
@@ -121,7 +121,7 @@ Stops the principal from signing in. The record stays, with every grant, token a
 
 Answers 409 when an access file manages the scope; `override_managed` with `override_reason` overrides it (ADMIN on the instance; audited). Only a service account is managed by a file: for a person the override answers 422.
 
-From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.
+From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.
 
 Parameters:
 
@@ -140,8 +140,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `GET /api/v1/principals/{name}/permissions`
 
@@ -166,8 +166,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `PermissionsOut`
 
@@ -199,14 +199,14 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `DELETE /api/v1/principals/{name}/oidc-link`
 
 Unlink a person from the identity provider
 
-Deletes the person's stored passkeys, revokes all their personal API tokens, ends their sessions and withdraws their open sign-in links (an earlier recovery link too), in one step; they come back with a new recovery link (`lakana recovery create`), and then sign in with a passkey again until they link once more. To offboard someone, deactivate them instead. Needs the ADMIN role on the instance and, from the web interface, a passkey touch (or provider step-up) within the last 15 minutes (403 `StepUpRequired`). Answers 404 for an unknown name and 409 for yourself or a person with no link at all. A link to an issuer the server no longer uses can be unlinked too: it still holds the person's tokens to the token window.
+Deletes the person's stored passkeys, revokes all their personal API tokens, ends their sessions and withdraws their open sign-in links (an earlier recovery link too), in one step; they come back with a new recovery link (`lakana recovery create`), and then sign in with a passkey again until they link once more. To offboard someone, deactivate them instead. Needs the ADMIN role on the instance and, from the web interface, a passkey touch (or provider step-up) within the last 15 minutes (403 `step_up_required`). Answers 404 for an unknown name and 409 for yourself or a person with no link at all. A link to an issuer the server no longer uses can be unlinked too: it still holds the person's tokens to the token window.
 
 Parameters:
 
@@ -223,8 +223,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `GET /api/v1/principals/{name}/sessions`
 
@@ -246,14 +246,14 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `DELETE /api/v1/principals/{name}/sessions`
 
 End all of a person's browser sessions
 
-Your own: sign out everywhere, including this browser. Another person's: needs the ADMIN role on the instance and, from the web interface, a passkey touch within the last 15 minutes (403 `StepUpRequired` otherwise); each ended session is recorded in the audit log with your name.
+Your own: sign out everywhere, including this browser. Another person's: needs the ADMIN role on the instance and, from the web interface, a passkey touch within the last 15 minutes (403 `step_up_required` otherwise); each ended session is recorded in the audit log with your name.
 
 Parameters:
 
@@ -269,8 +269,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `GET /api/v1/principals/{name}/passkeys`
 
@@ -293,14 +293,14 @@ Answers:
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `POST /api/v1/principals/{name}/passkeys`
 
 Finish adding a passkey to your own account
 
-Send the browser's `credential.toJSON()` for the ceremony the options route started, and optionally a name for the passkey. An answer from another address or without user verification, or a used or expired challenge, answers 403 `PasskeyRefused`; a passkey that is registered already answers 409. Adding a passkey counts as a passkey touch.
+Send the browser's `credential.toJSON()` for the ceremony the options route started, and optionally a name for the passkey. An answer from another address or without user verification, or a used or expired challenge, answers 403 `passkey_refused`; a passkey that is registered already answers 409. Adding a passkey counts as a passkey touch.
 
 Parameters:
 
@@ -324,8 +324,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `PasskeyOut`
 
@@ -343,7 +343,7 @@ Answer fields: `PasskeyOut`
 
 Start adding a passkey to your own account
 
-From the web interface only (a token gets 409). The first passkey may be added within 15 minutes of signing in with a setup, invite or recovery link; every later one needs a passkey touch within the last 15 minutes (403 `StepUpRequired`). A session from a local sign-in link may add only the first passkey. After those 15 minutes, a session from a link or a local sign-in without a usable passkey gets a 403 that names `lakana server start --local` or a recovery link, since a touch cannot help it. A person linked to the identity provider signs in only there and gets 403 `ProviderSignInRequired`. The options ask for a discoverable passkey with user verification (a PIN, fingerprint or face) and no attestation.
+From the web interface only (a token gets 409). The first passkey may be added within 15 minutes of signing in with a setup, invite or recovery link; every later one needs a passkey touch within the last 15 minutes (403 `step_up_required`). A session from a local sign-in link may add only the first passkey. After those 15 minutes, a session from a link or a local sign-in without a usable passkey gets a 403 that names `lakana server start --local` or a recovery link, since a touch cannot help it. A person linked to the identity provider signs in only there and gets 403 `provider_sign_in_required`. The options ask for a discoverable passkey with user verification (a PIN, fingerprint or face) and no attestation.
 
 Parameters:
 
@@ -359,8 +359,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `PasskeyOptionsOut`
 
@@ -373,7 +373,7 @@ Answer fields: `PasskeyOptionsOut`
 
 Remove a passkey
 
-Your own, or, with the ADMIN role on the instance, anyone's. From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`). Your own last working passkey cannot be removed (409): add another one first, or ask an administrator for a recovery link. An administrator removing another person's passkey also ends all of that person's browser sessions.
+Your own, or, with the ADMIN role on the instance, anyone's. From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`). Your own last working passkey cannot be removed (409): add another one first, or ask an administrator for a recovery link. An administrator removing another person's passkey also ends all of that person's browser sessions.
 
 Parameters:
 
@@ -391,14 +391,14 @@ Answers:
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `PUT /api/v1/principals/{name}/picture`
 
 Set your profile picture
 
-Send the image file as the body, with its type as `Content-Type`: `image/jpeg`, `image/png` or `image/webp` (415 for any other, SVG included). At most 5 MB (413) and 40 megapixels (422). The server keeps a new 256 x 256 picture cut from the centre and turned upright, with none of the file's metadata (location, camera); 422 when the file is not a readable image of the type sent. Only your own (403 for another name, and for a task or CI token). One upload of yours at a time, and a few in all per server: otherwise 503, try again after `Retry-After`. Audited.
+Send the image file as the body, with its type as `Content-Type`: `image/jpeg`, `image/png` or `image/webp` (415 for any other, SVG included). At most 5 MB (413) and 40 megapixels (422). The server keeps a new 256 x 256 picture cut from the centre and turned upright, with none of the file's metadata (location, camera); 422 when the file is not a readable image of the type sent. Only your own (403 for another name, and for a task or CI token). One upload of yours at a time (429), and a few in all per server (503); try again after `Retry-After`. Audited.
 
 Parameters:
 
@@ -419,8 +419,8 @@ Answers:
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
 | `415` | The request body is of a type the server does not accept; the message names the ones it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `PictureOut`
 
@@ -449,8 +449,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `304` | The picture is still the one `If-None-Match` names. | none |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `DELETE /api/v1/principals/{name}/picture`
 
@@ -472,5 +472,5 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |

@@ -234,8 +234,9 @@ your project:
   [open list](#open-lists): a later release may add states, for example for a table that is
   written, checked and published in separate steps.
 - **`429 Too Many Requests` with `Retry-After`** may be the answer of any route of the REST API.
-  Every route documents it today, though only the sign-in routes answer it yet, for limits built
-  into Lakana; a later release may add limits to other routes, such as ones an operator sets.
+  Every route documents it. Today the sign-in routes answer it, and the routes that limit what one
+  person does at once (result pages and files, picture uploads, repository checks, open table
+  uploads); a later release may add limits to other routes, such as ones an operator sets.
   `Retry-After` holds the whole seconds to wait ([What your client should allow
   for](rest-api.md#what-your-client-should-allow-for)).
 

@@ -190,7 +190,7 @@ def test_an_upload_takes_an_append_slot(ready: TestClient) -> None:
         assert (busy.status_code, busy.headers["Retry-After"]) == (503, "1")
         assert busy.json()["detail"] == "Too many concurrent uploads; retry shortly."
         # the SDK sends a file again only for exactly this answer, so the type is pinned here
-        assert busy.json()["type"] == sdk_artifacts._UPLOAD_BUSY_TYPE
+        assert busy.json()["code"] == sdk_artifacts._UPLOAD_BUSY_CODE
     finally:
         for _ in range(held):
             limiter.release()
@@ -275,7 +275,8 @@ def test_a_lone_surrogate_in_a_commit_body_is_a_422_not_a_500(ready: TestClient)
         content=_SURROGATE_BODY,
     )
     assert refused.status_code == 422, refused.text
-    assert isinstance(refused.json()["detail"], list)
+    assert isinstance(refused.json()["detail"], str)
+    assert refused.json()["problems"]
     assert "input" not in refused.text
 
 
@@ -1002,7 +1003,7 @@ def test_a_busy_manifest_request_is_a_503_with_retry_after_over_http(ready: Test
         slots._value = routes.MANIFEST_DECODE_SLOTS
     assert busy.status_code == 503
     assert busy.headers["Retry-After"] == "1"
-    assert busy.json()["type"] == "AppendConcurrencyLimitError"
+    assert busy.json()["code"] == "append_concurrency_limit"
     assert busy.json()["detail"] == "Too many concurrent uploads; retry shortly."
     assert ready.post(f"{_BASE}/uploads", headers=AUTH_HEADER, json=_DOC).status_code == 201
 
@@ -1193,13 +1194,10 @@ def test_a_refused_second_manifest_is_the_same_503_over_http(ready: TestClient) 
     assert busy.headers["Retry-After"] == "1"
     assert busy.json() == {
         "detail": _BUSY_TEXT,
-        "type": "AppendConcurrencyLimitError",
         "code": "append_concurrency_limit",
     }
     assert (
-        busy.json()["type"]
-        == AppendConcurrencyLimitError.__name__
-        == sdk_artifacts._UPLOAD_BUSY_TYPE
+        busy.json()["code"] == AppendConcurrencyLimitError.code == sdk_artifacts._UPLOAD_BUSY_CODE
     )
     assert anonymous.status_code == 401  # authentication ran before anything was taken
     assert ready.post(f"{_BASE}/uploads", headers=AUTH_HEADER, json=_DOC).status_code == 201

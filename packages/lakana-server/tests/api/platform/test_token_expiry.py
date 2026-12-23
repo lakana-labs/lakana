@@ -285,7 +285,7 @@ def test_a_stale_touch_or_a_non_administrator_changes_nothing(browser_client: Te
         json={"allow_no_expiry": True},
     )
     assert stale.status_code == 403, stale.text
-    assert stale.json()["type"] == "StepUpRequired"
+    assert stale.json()["code"] == "step_up_required"
     created = client.post(
         "/api/v1/principals", headers=AUTH_HEADER, json={"name": "kim", "type": "USER"}
     )

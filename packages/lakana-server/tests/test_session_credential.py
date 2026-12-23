@@ -211,7 +211,7 @@ def test_the_cookie_alone_signs_nobody_in(
             json={"language": "de"} if method == "PATCH" else None,
         )
         assert r.status_code == 401, r.text
-        assert r.json()["type"] == "CsrfRefused"
+        assert r.json()["code"] == "csrf_refused"
         assert "Sign in again" in r.json()["detail"]
 
 
@@ -277,7 +277,7 @@ def test_token_only_routes_ignore_the_cookie(client: TestClient) -> None:
     body = {"principal": "admin", "environment": "dev", "asset_scope": [], "ttl_seconds": 300}
     r = client.post("/api/v1/task-tokens", headers=session_headers(name, value, csrf), json=body)
     assert r.status_code == 403, r.text
-    assert r.json()["type"] == "TokenOnlyRoute"
+    assert r.json()["code"] == "token_only_route"
     assert "lakana" in r.json()["detail"]
 
 
@@ -353,7 +353,7 @@ def test_ended_session_names_the_reason(client: TestClient) -> None:
         == 204
     )
     r = client.get("/api/v1/whoami", headers=session_headers(name, value, csrf))
-    assert r.status_code == 401 and r.json()["type"] == "SessionEndedError"
+    assert r.status_code == 401 and r.json()["code"] == "session_ended"
     assert "sign in again" in r.json()["detail"].lower()
     assert r.json()["reason"] == "sign_out"
 

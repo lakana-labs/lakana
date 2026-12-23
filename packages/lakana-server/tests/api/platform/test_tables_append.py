@@ -1440,7 +1440,7 @@ def test_append_over_the_concurrency_cap_is_503_with_retry_after(
 
     assert response.status_code == 503, response.text
     assert response.headers.get("Retry-After") == "1"
-    assert response.json()["type"] == "AppendConcurrencyLimitError"
+    assert response.json()["code"] == "append_concurrency_limit"
 
 
 def test_append_body_read_deadline_is_408(settings: Settings, tmp_path: Path) -> None:

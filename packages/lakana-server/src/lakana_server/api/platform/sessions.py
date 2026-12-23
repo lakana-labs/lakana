@@ -212,7 +212,7 @@ def end_sessions(
 
     Your own: sign out everywhere, including this browser. Another person's: needs the ADMIN
     role on the instance and, from the web interface, a passkey touch within the last 15
-    minutes (403 `StepUpRequired` otherwise); each ended session is recorded in the audit log
+    minutes (403 `step_up_required` otherwise); each ended session is recorded in the audit log
     with your name.
 
     Parameters

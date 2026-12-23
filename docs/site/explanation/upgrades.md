@@ -250,15 +250,119 @@ together](../reference/stability.md#versions-that-work-together)). From v1.0.0 a
 
 ### Every error answer carries a `code`
 
-An error answer of the platform API now has `code` beside `detail` and `type`: a stable name in
+An error answer of the platform API now has `code` beside `detail`: a stable name in
 lower snake case, such as `not_found`, `permission_denied` or `model_commit_task_only`, and
 `invalid_request` for a request that does not fit its route ([REST API](../reference/rest-api.md)).
-A path the API does not have and a wrong method answer `not_found` and `method_not_allowed`. A
+A path the API does not have and a wrong method answer `route_not_found` and `method_not_allowed`. A
 failure the server did not expect now answers JSON, 500 `internal_error`, instead of plain text,
-and its message names no detail of the failure. Nothing is removed and no status changes, so
-every client keeps working. The SDK's exceptions
-have it as `code`, and the CLI's `--output json` error shows it. Tell refusals apart by `code`
-from now on: `type` will be removed before v1.0.0.
+and its message names no detail of the failure. The SDK's exceptions
+have it as `code`, and the CLI's `--output json` error shows it. Tell refusals apart by `code`:
+`type` is gone, as the next note says.
+
+### One error body, final statuses and exit codes (breaking)
+
+No migration of the catalog. Upgrade the server, the workers and the SDK together; a program that
+calls the REST API, catches the SDK's exceptions or reads the command line's exit codes may need a
+change.
+
+**The body of an error (REST).** Every error answer of the platform API is
+`{"detail", "code"}`, with `field`, `reason`, `state` or `problems` where they apply.
+
+- `type`, the name of a Python class, is removed. Compare `code` instead:
+
+  | Old `type` | `code` |
+  |---|---|
+  | `NotFoundError` | `not_found` or a more precise one |
+  | `AlreadyExistsError` | `already_exists` |
+  | `ConflictError` | `conflict` or a more precise one |
+  | `ValidationError` | `invalid` or a more precise one |
+  | `PermissionDenied` | `permission_denied` or a more precise one |
+  | `AuthenticationError` | `not_authenticated` |
+  | `SessionEndedError` | `session_ended` |
+  | `StepUpRequired` | `step_up_required` |
+  | `PasskeyRequired` | `passkey_required` |
+  | `NoPasskeyError` | `no_passkey` |
+  | `ProviderStepUpRequired` | `provider_step_up_required` |
+  | `OidcSignInRefused` | `oidc_sign_in_refused` |
+  | `SecretBindingRefused` | `secret_binding_refused` |
+  | `SecretUseRefused` | `secret_use_refused` |
+  | `TokenOnlyRoute` | `token_only_route` |
+  | `CsrfRefused` | `csrf_refused` |
+  | `LinkUnusableError` | `link_unusable` |
+  | `ResultGoneError` | `result_gone` |
+  | `CliGrantRefused` | `cli_grant_refused` |
+  | `CliPollTooFast` | `slow_down` |
+  | `SchemaMismatchError` | `schema_mismatch` |
+  | `NameReservedError` | `name_reserved` |
+  | `PayloadTooLargeError` | `payload_too_large` |
+  | `AppendConcurrencyLimitError` | `append_concurrency_limit` |
+  | `DownloadConcurrencyLimitError` | `download_concurrency_limit` |
+  | `ResultPageLimitError` | `result_page_limit` |
+  | `ResultFileLimitError` | `result_file_limit` |
+  | `TooManyAttemptsError` | `too_many_attempts` |
+  | `StorageUnavailableError` | `storage_unavailable` |
+  | `StorageRefusedError` | `storage_refused` |
+  | `AuditUnavailableError` | `audit_unavailable` |
+  | `GraphBusyError` | `graph_busy` |
+  | `NoWorkerError` | `no_worker` |
+  | `ClientNewerThanServer` | `client_newer_than_server` |
+  | any other name | its `code` in the table of [Error codes](../reference/rest-api.md#error-codes) |
+
+- A request that does not fit its route (422, `invalid_request`) answers one sentence in `detail`
+  and the list in `problems`, each with `field` (`body.name`) and `message`. The list was in
+  `detail`, with `loc` and `msg`.
+- A path the API does not have answers the code `route_not_found`; `not_found` always means an
+  object that does not exist or that you may not see.
+- The polling of a device sign-in no longer has `error` beside `code`: read `code`, `slow_down`.
+- Under `/v1/`, an unknown path or a wrong method answers in the Iceberg specification's own shape,
+  `{"error": {"message", "type", "code"}}`, like every other error there.
+
+**Statuses (REST).**
+
+| What | Before | Now |
+|---|---|---|
+| A limit of your own: a second result page or result file at once, a third open download, a second picture upload | 503 | 429 |
+| Your own five unfinished repository checks | 409 | 429 `repository_checks_open` |
+| Your own sixteen open table uploads | 409 | 429 `table_uploads_open` |
+| The server is busy for everyone | 503 | 503, unchanged |
+| `DELETE /api/v1/environments/{name}` | 200 with the environment | 204; `GET /api/v1/environments?deleted=true` has `deleted_at` and `purge_after` |
+| `DELETE …/deployments/{repo}/run-as` | 200 with the deployment | 204; `GET …/deployments` has it, with `run_as` |
+
+Each 429 has a `Retry-After` in whole seconds. Deleting an environment revokes the grants given on
+it, so someone whose only right was such a grant cannot read the deleted environment afterwards; an
+administrator can.
+
+**The SDK.**
+
+- New classes: `BadRequest` (400), `RequestTimeout` (408), `Gone` (410), `RateLimited` (429) and
+  `ServerBusy` (503 with a `Retry-After`, both a `RateLimited` and a `ServerError`). The first four
+  statuses raised a plain `LakanaError`, so `except LakanaError` still catches them.
+- An exception has `field`, `reason`, `state` and `problems` beside `code`. `error_type` is
+  removed; `retry_after` is a number of seconds (`float`) or `None`, no longer the header's text.
+- `JobStartsNotRecorded` is a `LakanaError` as well as a `TimeoutError`: put its `except` before
+  one for `LakanaError`.
+- `environments.delete` and `deployments.clear_run_as` return `None`. Read
+  `environments.list(deleted=True)` or `deployments.list(environment)` for what they returned.
+
+**Exit codes of the command line.**
+
+| Situation | Before | Now |
+|---|---|---|
+| A deploy, rollback or run that failed or was cancelled | 1 | 13 |
+| A `--timeout` elapsed: a deploy, a run | 1 | 14 |
+| A `--timeout` elapsed: a query, maintenance | 9 | 14 |
+| A connection or repository test that no worker finished in time | 1 | 14 |
+| A request that took too long to arrive (408) | 1 | 14 |
+| Rate-limited (429) | 1 | 15 |
+| The server is busy (503 with `Retry-After`) | 11 | 15 |
+| Maintenance not applied, because the table changed | 1 | 7 |
+| A request the server could not make sense of (400) | 1 | 8 |
+| Something that is gone (410) | 1 | 6 |
+| An answer that is not the expected JSON | 1 | 11 |
+| A download that did not match its manifest | 1 | 17 |
+
+A script that only tells zero from non-zero keeps working. The whole table is in [the package's
+README](https://github.com/lakana-labs/lakana/blob/main/packages/lakana/README.md#command-line).
 
 ### Table names that end in two underscores and a word are Lakana's (breaking)
 

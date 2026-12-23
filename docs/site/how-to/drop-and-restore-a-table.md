@@ -371,16 +371,16 @@ reached: the clean-up deletes that one's files and then the environment, and
 
 - **REST.** `DELETE /api/v1/environments/{env}/namespaces/{path}/tables/{name}` drops, with
   `?purge=true` to delete the files at the next sweep; from the web interface it asks for a passkey
-  touch within the last 15 minutes (403 `StepUpRequired`), a token never does.
+  touch within the last 15 minutes (403 `step_up_required`), a token never does.
   `GET /api/v1/environments/{env}/namespaces/{path}/dropped-tables` lists the dropped tables (`name`,
   `namespace`, `uuid`, `kind`, `dropped_at`, `purge_after`, `restorable`).
   `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/undrop` restores, with an optional
   body `{"new_name": "..."}`, and answers with the table.
-  For an environment: `DELETE /api/v1/environments/{name}` (with `?purge=true`) answers with the
-  environment and its `deleted_at` and `purge_after`; with `?purge=true`, from the web interface it
-  asks for a passkey touch within the last 15 minutes (403 `StepUpRequired`, nothing deleted), a
+  For an environment: `DELETE /api/v1/environments/{name}` (with `?purge=true`) answers 204
+  without a body; with `?purge=true`, from the web interface it
+  asks for a passkey touch within the last 15 minutes (403 `step_up_required`, nothing deleted), a
   token never does; `GET /api/v1/environments?deleted=true` lists
-  the deleted ones; `POST /api/v1/environments/{name}/restore` restores one;
+  the deleted ones with their `deleted_at` and `purge_after`; `POST /api/v1/environments/{name}/restore` restores one;
   `POST /api/v1/environments/{name}/purge-rows` removes a deleted environment whose storage cannot
   be reached from the catalog (204, no body); from the web interface it asks for a passkey touch
   within the last 15 minutes, a token never does.

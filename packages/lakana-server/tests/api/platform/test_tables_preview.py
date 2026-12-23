@@ -237,4 +237,4 @@ def test_a_full_limiter_does_not_make_another_principals_run_a_503(previews: Tes
     others = previews.get(result_url(qid, "format=json"), headers=bob)
     missing = previews.get(result_url(str(uuid.uuid4()), "format=json"), headers=bob)
     assert (others.status_code, missing.status_code) == (404, 404)
-    assert others.json()["type"] == missing.json()["type"]
+    assert others.json()["code"] == missing.json()["code"]

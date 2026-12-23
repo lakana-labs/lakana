@@ -106,8 +106,8 @@ A page is built to a budget, so no result can fill a browser or a terminal:
 ## When the server is busy
 
 Making a page costs the server memory, so it converts four pages at a time per server and one at a
-time per person. A fifth, or a second of yours, is answered `503` with `Retry-After: 1` and the
-type `ResultPageLimitError`. Ask again after that many seconds. `QueryRun.page` of the SDK and
+time per person. A second of yours is answered `429`, a fifth of anybody's `503`, both with
+`Retry-After: 1` and the code `result_page_limit`. Ask again after that many seconds. `QueryRun.page` of the SDK and
 `lakana table preview` do it for you, up to five times.
 
 ## The whole result as a file
@@ -173,6 +173,6 @@ as Arrow writes none; its CSV or spreadsheet download is recorded.
 Making a CSV or a spreadsheet costs the server memory, so it prepares two at a time per server and
 one at a time per person, until the file is written; it is then sent without holding either. The
 prepared file takes disk space until its download ends, so one person has at most two CSV or
-spreadsheet downloads under way at once. Another is answered `503` with `Retry-After: 1` and the
-type `ResultFileLimitError`. The Arrow file is sent from storage as it is and is never refused for
+spreadsheet downloads under way at once. Another of yours is answered `429`, and one the server has no
+room for `503`, both with `Retry-After: 1` and the code `result_file_limit`. The Arrow file is sent from storage as it is and is never refused for
 this.

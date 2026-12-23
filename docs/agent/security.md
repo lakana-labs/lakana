@@ -527,7 +527,7 @@ Core: `lakana_core.identity.sessions`; server: `lakana_server.browser_session`,
   `credential="session"` and a `SessionContext`. The session's row is read on every request
   (`SessionService.verify`), so sign out, sign out everywhere, an administrator ending sessions
   and deactivation take effect on the next request; deactivation ends the rows in its own commit
-  (`PrincipalService.deactivate_principal`). An ended session answers 401 `SessionEndedError` with
+  (`PrincipalService.deactivate_principal`). An ended session answers 401 `session_ended` with
   `reason` (`idle`, `lifetime`, `sign_out`, `ended_by_admin`, `deactivated`, `token_revoked`, ...)
   and "Sign in again". A refused cookie is audited as `AUTHENTICATION_FAILED` through
   `auth_audit_limiter`, with `credential: session` and the cookie's key id; a success through
@@ -765,7 +765,7 @@ ES256 key, chosen origin, RP id hash, UV/UP flags and counter); the verification
   (`PasskeyRefused`) so the interface keeps its session; a failed passkey sign-in is 401 and
   audited as `AUTHENTICATION_FAILED` (`credential: passkey`, nothing of the answer).
 - **The step-up actions** (the spec's core set: whatever hands out access). A session whose
-  last touch is older than 15 minutes gets 403 `StepUpRequired` ("Confirm with your passkey and
+  last touch is older than 15 minutes gets 403 `step_up_required` ("Confirm with your passkey and
   try again"); a token never does, because it has no session. `require_step_up(p)` is called in
   the core service right after authorization, so a route and the access file's apply share it.
   It measures the touch against `SessionContext.verified_at`, the session service's clock when
@@ -7302,7 +7302,7 @@ fuller text of each part where it already lives.
   remove) asks for the passkey touch before the request (`guarded` in
   `ui/src/api/stepUpFirst.ts`: it reads the session's `step_up_until` and runs the ceremony when
   the touch is missing or ends within a minute); a cancelled touch sends nothing, and the 403
-  `StepUpRequired` retry stays as the fallback. The interface never sends `override_managed` or
+  `step_up_required` retry stays as the fallback. The interface never sends `override_managed` or
   `override_reason` (`e2e/access.spec.ts` checks every request): a scope an access file manages is
   read-only there, marked "⌂ Git", and shows the CLI command for an emergency. The refusal of a
   change that would leave no active administrator names the next step (`LAST_ADMIN_MESSAGE`).
@@ -7905,7 +7905,7 @@ Core: `lakana_core.identity.token_policy`, applied in `PatService.issue`; settin
 - **Maintenance fails closed.** Expiry commits only against the exact metadata it selected from;
   a concurrent change (a new snapshot, a branch or tag) aborts the run and deletes nothing; the
   report sets the machine-readable `conflict: true` (note "table changed during maintenance,
-  retry"), and the CLI exits 1 on `conflict`, never on the note's wording. The metadata pointer is
+  retry"), and the CLI exits 7 on `conflict`, never on the note's wording. The metadata pointer is
   re-read immediately before orphan deletion; if it moved, orphan removal is skipped with a note
   (the expiry stands; not a conflict). If any referenced path is not
   within the table location in canonical form (another writer's `s3a://` or `file:/` spelling,
@@ -8457,7 +8457,7 @@ token window. Threat model: "OIDC sign-in (#32)".
 - **L8, one way in.** A passkey sign-in of a linked person verifies and then answers 403
   `ProviderSignInRequired`, audited through the refusal limiter (an unknown passkey still reads as
   today's 401); registering a passkey is refused the same way, also with a challenge issued before
-  the link; passkey step-up answers 409 `ProviderStepUpRequired`
+  the link; passkey step-up answers 409 `provider_step_up_required`
   (`test_linked_person_passkey_sign_in_is_refused`, `test_linked_person_cannot_add_a_passkey`,
   `test_linked_person_step_up_options_is_409_provider`). Provider step-up asks `prompt=login` and
   `max_age=0`, needs the person's own identity and an `auth_time` no earlier than the flow's start
@@ -8685,9 +8685,9 @@ Threat model: "OIDC sign-in (#32)".
   `require_step_up` goes through `guarded` but adding a passkey, where a person's first one has
   no touch to give and the 403 fallback asks when the server does
   (`packages/lakana-server/tests/test_step_up_ui.py` places every route of `STEP_UP_ROUTES`, so a
-  new one fails until its caller is checked); the 403 `StepUpRequired` fallback of `api.request`
+  new one fails until its caller is checked); the 403 `step_up_required` fallback of `api.request`
   (for a touch that ran out inside `guarded`'s 60-second margin) runs `confirmPresence`, which
-  sends a person the server answers with 409 `ProviderStepUpRequired` to the provider and retries
+  sends a person the server answers with 409 `provider_step_up_required` to the provider and retries
   nothing (`a guarded call whose touch runs out inside the margin goes to the provider and is not
   sent again`, `a linked person's connection create with a stale touch goes through the provider
   and sends nothing`). The device page keeps a typed user code in `sessionStorage`

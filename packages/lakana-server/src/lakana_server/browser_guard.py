@@ -227,7 +227,7 @@ class BrowserGuard:
         host = (_single(scope, b"host") or "").lower()
         if host not in self.allowed_hosts:
             logger.debug("Refused browser traffic at an unknown host: %.100r", host)
-            await self._refuse(scope, receive, send, 421, HOST_NOT_ALLOWED, "HostNotAllowed")
+            await self._refuse(scope, receive, send, 421, HOST_NOT_ALLOWED, "host_not_allowed")
             return
         websocket = scope["type"] == "websocket"
         method = "GET" if websocket else scope["method"]
@@ -236,7 +236,7 @@ class BrowserGuard:
             return
         unsafe = websocket or method not in _SAFE_METHODS
         if unsafe and not bearer and not self._same_origin(scope):
-            await self._refuse(scope, receive, send, 403, ORIGIN_NOT_ALLOWED, "OriginNotAllowed")
+            await self._refuse(scope, receive, send, 403, ORIGIN_NOT_ALLOWED, "origin_not_allowed")
             return
         await self.app(scope, receive, send)
 
@@ -301,7 +301,7 @@ class BrowserGuard:
 
     @staticmethod
     async def _refuse(
-        scope: Scope, receive: Receive, send: Send, status: int, detail: str, kind: str
+        scope: Scope, receive: Receive, send: Send, status: int, detail: str, code: str
     ) -> None:
         """Answer with a refusal in the API's error shape, or close a WebSocket.
 
@@ -317,16 +317,15 @@ class BrowserGuard:
             421 or 403.
         detail
             The cause and the next step.
-        kind
-            `HostNotAllowed` or `OriginNotAllowed`.
+        code
+            ``host_not_allowed`` or ``origin_not_allowed``.
         """
         if scope["type"] == "websocket":
             await receive()
             await send({"type": "websocket.close", "code": 1008})
             return
-        code = "host_not_allowed" if kind == "HostNotAllowed" else "origin_not_allowed"
         response = JSONResponse(
-            {"detail": detail, "type": kind, "code": code},
+            {"detail": detail, "code": code},
             status_code=status,
             headers={"Cache-Control": "no-store"},
         )

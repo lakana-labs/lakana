@@ -64,7 +64,7 @@ def issue_token(
     """Issue a personal access token.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token is never asked for a touch, and no token (personal, task or
+    `step_up_required`); a token is never asked for a touch, and no token (personal, task or
     CI) of a non-administrator can create a personal token.
 
     Issues a token that signs in as the principal. The answer holds the token's full value,

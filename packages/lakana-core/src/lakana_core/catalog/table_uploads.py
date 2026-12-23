@@ -24,13 +24,14 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import logging
+import math
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
 import pyarrow as pa
 import pyarrow.ipc
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import AuthorizationService, PrincipalRef
@@ -53,6 +54,7 @@ from lakana_core.db import rowcount
 from lakana_core.errors import (
     ConflictError,
     LakanaError,
+    LimitReachedError,
     NotFoundError,
     PermissionDenied,
     ValidationError,
@@ -422,7 +424,9 @@ class TableUploadService:
         NotFoundError
             If the table (without ``none``) or a source does not exist.
         ConflictError
-            If the precondition no longer holds, or the principal has too many open uploads.
+            If the precondition no longer holds.
+        LimitReachedError
+            If the principal has too many open uploads.
         """
         if write not in UPLOAD_WRITES:
             raise ValidationError(UPLOAD_WRITE_MODE.format(write=write))
@@ -479,7 +483,7 @@ class TableUploadService:
 
         Raises
         ------
-        ConflictError
+        LimitReachedError
             If the principal holds `MAX_OPEN_TABLE_UPLOADS` open uploads.
         """
         mine = TableUpload.principal_id == p.id
@@ -498,13 +502,21 @@ class TableUploadService:
         ).all()
         for upload_id, environment in gone:
             self._drop(upload_id, environment)
-        open_uploads = self._session.execute(
-            select(func.count(TableUpload.id)).where(
-                mine, TableUpload.committed_at.is_(None), TableUpload.expires_at > now
+        expiries = (
+            self._session.execute(
+                select(TableUpload.expires_at)
+                .where(mine, TableUpload.committed_at.is_(None), TableUpload.expires_at > now)
+                .order_by(TableUpload.expires_at)
             )
-        ).scalar_one()
-        if open_uploads >= MAX_OPEN_TABLE_UPLOADS:
-            raise ConflictError(UPLOADS_OPEN.format(ttl=self._ttl_seconds))
+            .scalars()
+            .all()
+        )
+        if len(expiries) >= MAX_OPEN_TABLE_UPLOADS:
+            raise LimitReachedError(
+                UPLOADS_OPEN.format(ttl=self._ttl_seconds),
+                code="table_uploads_open",
+                retry_after=math.ceil((expiries[0] - now).total_seconds()),
+            )
 
     def _drop(self, upload_id: uuid.UUID, environment: str) -> None:
         """Delete an upload's parts, then its row, in the caller's transaction.

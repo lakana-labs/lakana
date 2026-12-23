@@ -66,6 +66,31 @@ class ValidationError(LakanaError):
     code = "invalid"
 
 
+class LimitReachedError(LakanaError):
+    """The caller already holds as many of something as one principal may at once.
+
+    For a limit per principal only, which giving one back or waiting frees: the server maps it
+    to 429 with `Retry-After`. A limit of one object (an artifact's open uploads) is a
+    `ConflictError`, and a server that is full for everyone is a 503.
+
+    Parameters
+    ----------
+    message
+        Which limit, and what frees it.
+    code
+        The limit's own code.
+    retry_after
+        Whole seconds after which asking again may work.
+    """
+
+    code = "limit_reached"
+
+    def __init__(self, message: str, *, code: str, retry_after: int) -> None:
+        super().__init__(message, code=code)
+        self.retry_after = max(1, retry_after)
+        """Whole seconds to wait, at least 1."""
+
+
 class NameReservedError(ValidationError):
     """A new table, view, artifact or asset name ends in two underscores and a word.
 
@@ -439,7 +464,7 @@ class CliGrantRefused(LakanaError):
 class CliPollTooFast(LakanaError):
     """A command line asked about its device grant faster than the interval; mapped to 429.
 
-    The answer carries ``error: slow_down`` (RFC 8628's name) and a `Retry-After` header.
+    The answer's `code` is ``slow_down``, RFC 8628's name, and it has a `Retry-After` header.
     """
 
     code = "slow_down"

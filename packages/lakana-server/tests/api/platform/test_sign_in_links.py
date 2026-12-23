@@ -25,7 +25,7 @@ from lakana_server.settings import Settings, UiConfig
 from tests.conftest import AUTH_HEADER, PUBLIC, SettableClock, write_ui_dist
 from tests.server_test_helpers import session_headers, signed_in
 
-UNKNOWN = {"type": "LinkUnusableError", "state": "unknown"}
+UNKNOWN = {"code": "link_unusable", "state": "unknown"}
 
 
 def _parts(url: str) -> tuple[str, str]:
@@ -194,7 +194,7 @@ def test_redeem_sets_the_cookie_and_returns_no_secret(ui_client: TestClient) -> 
     alone = ui_client.get(
         "/api/v1/sign-in/session", headers=session_headers("lakana_session_8000", value)
     )
-    assert alone.status_code == 401 and alone.json()["type"] == "CsrfRefused"
+    assert alone.status_code == 401 and alone.json()["code"] == "csrf_refused"
 
 
 def test_describe_of_an_unknown_link_is_410(ui_client: TestClient) -> None:
@@ -266,7 +266,7 @@ def test_an_unusable_link_says_why_and_what_next(
     ):
         assert r.status_code == 410, r.text
         assert r.json()["state"] == state
-        assert r.json()["type"] == "LinkUnusableError"
+        assert r.json()["code"] == "link_unusable"
         assert next_step in r.json()["detail"].lower()
 
 
@@ -308,7 +308,7 @@ def test_invite_creation_without_step_up_is_403(ui_client: TestClient) -> None:
         json={"name": "carol"},
     )
     assert r.status_code == 403, r.text
-    assert r.json()["type"] == "StepUpRequired"
+    assert r.json()["code"] == "step_up_required"
 
 
 def test_the_secret_appears_in_no_log_record(
@@ -381,7 +381,7 @@ def test_recovery_links_notify_and_can_be_listed_and_withdrawn(ui_client: TestCl
     csrf = redeemed.json()["csrf_token"]
     headers = session_headers("lakana_session_8000", value, csrf)
     refused = ui_client.get("/api/v1/sign-in/notices", headers=headers)
-    assert refused.status_code == 403 and refused.json()["type"] == "PasskeyRequired"
+    assert refused.status_code == 403 and refused.json()["code"] == "passkey_required"
     _add_passkey(ui_client, "alice", session_headers("lakana_session_8000", value, csrf))
     notices = ui_client.get("/api/v1/sign-in/notices", headers=headers)
     assert notices.status_code == 200, notices.text

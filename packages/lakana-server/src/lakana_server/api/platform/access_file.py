@@ -155,7 +155,7 @@ def apply_access(
     """Make an access file's changes in one audited transaction, or none of them.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Needs the ADMIN role on the instance. The plan is made again under a lock: 409 when
     the file or access changed since the plan with `plan_fingerprint` (plan again), and 409 when the

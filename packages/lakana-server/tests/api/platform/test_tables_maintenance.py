@@ -331,7 +331,7 @@ def test_maintenance_without_maintain_table_or_submit_query_is_403_without_leaki
     assert missing.status_code == 403, missing.text
     assert "nope" not in missing.text
     assert existing.json() == missing.json()
-    assert existing.json()["type"] == "PermissionDenied"
+    assert existing.json()["code"] == "permission_denied"
 
 
 def test_the_sdk_and_cli_defaults_match_the_server() -> None:

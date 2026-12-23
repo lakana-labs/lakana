@@ -257,14 +257,15 @@ def test_dropping_and_recreating_an_environment_revokes_its_stale_grant(
     assert client.get("/api/v1/environments/prod", headers=bob_headers).status_code == 200
 
     deleted = client.delete("/api/v1/environments/prod?purge=true", headers=AUTH_HEADER)
-    assert deleted.status_code == 200, deleted.text
+    assert deleted.status_code == 204, deleted.text
+    (gone,) = client.get("/api/v1/environments?deleted=true", headers=AUTH_HEADER).json()
     assert client.get("/api/v1/environments/prod", headers=bob_headers).status_code == 403
     engine = create_engine(settings.database)
     with Session(engine) as session:
         swept = sweep_table_locations(
             session,
             StorageResolver(session),
-            now=datetime.fromisoformat(deleted.json()["purge_after"]),
+            now=datetime.fromisoformat(gone["purge_after"]),
             grace_hours=24,
         )
     engine.dispose()
@@ -550,7 +551,6 @@ def test_an_identical_grant_is_409_naming_the_existing_one(
     assert second.json() == {
         "detail": f"{holder} already holds ANALYST on {shown} through grant "
         f"{first.json()['id']}; nothing was created.",
-        "type": "AlreadyExistsError",
         "code": "already_exists",
     }
     params = {"principal_name": "alice"} if "principal" in subject else {"group_name": "eng"}

@@ -89,7 +89,7 @@ def test_unknown_host_is_refused_with_the_setting_named(client: TestClient) -> N
     """A rebinding name reaching a page gets 421, naming the setting to fix."""
     r = client.get("/", headers={"Host": "evil.example:8000"})
     assert r.status_code == 421
-    assert r.json()["type"] == "HostNotAllowed"
+    assert r.json()["code"] == "host_not_allowed"
     assert r.json()["code"] == "host_not_allowed"
     assert "LAKANA_UI__PUBLIC_URL" in r.json()["detail"]
     assert "evil" not in r.text
@@ -128,7 +128,7 @@ def test_cookie_request_with_an_unknown_host_is_refused(client: TestClient) -> N
     """An API call carrying the session cookie is browser traffic."""
     r = client.get("/api/v1/whoami", headers={**COOKIE, "Host": "evil.example:8000"})
     assert r.status_code == 421
-    assert r.json()["type"] == "HostNotAllowed"
+    assert r.json()["code"] == "host_not_allowed"
 
 
 @pytest.mark.parametrize(
@@ -151,7 +151,7 @@ def test_sign_in_route_with_an_unknown_host_is_refused(client: TestClient) -> No
     """A sign-in route is browser traffic even without a cookie."""
     r = client.post(DESCRIBE, json={}, headers={"Host": "evil.example", "Origin": PUBLIC})
     assert r.status_code == 421
-    assert r.json()["type"] == "HostNotAllowed"
+    assert r.json()["code"] == "host_not_allowed"
 
 
 @pytest.mark.parametrize(
@@ -170,7 +170,7 @@ def test_non_browser_traffic_skips_the_host_check(
     """Engines, CI and the worker reach open routes by internal names, without a cookie."""
     r = client.request(method, path, headers={"Host": "server:8000"})
     assert r.status_code != 421
-    assert r.status_code != 403 or r.json().get("type") != "OriginNotAllowed"
+    assert r.status_code != 403 or r.json().get("code") != "origin_not_allowed"
 
 
 def test_bearer_request_skips_the_host_check(client: TestClient) -> None:
@@ -190,13 +190,13 @@ def test_a_fake_bearer_does_not_skip_the_host_check(
         method, path, headers={"Authorization": "Bearer x", "Host": "evil.example:8000"}
     )
     assert r.status_code == 421
-    assert r.json()["type"] == "HostNotAllowed"
+    assert r.json()["code"] == "host_not_allowed"
 
 
 def test_a_bearer_sign_in_request_needs_no_origin(client: TestClient) -> None:
     """At an allowed name, a Bearer request (the CLI's local sign-in) skips the Origin rule."""
     r = client.post(DESCRIBE, json={}, headers=AUTH_HEADER)
-    assert r.json().get("type") != "OriginNotAllowed"
+    assert r.json().get("code") != "origin_not_allowed"
 
 
 def test_bearer_request_with_a_cookie_skips_the_guard(client: TestClient) -> None:
@@ -264,7 +264,7 @@ def test_unsafe_cookie_request_without_origin_is_refused(client: TestClient) -> 
     """A state change with the cookie and no Origin is refused, naming `Origin`."""
     r = client.post(DESCRIBE, json={}, headers=COOKIE)
     assert r.status_code == 403
-    assert r.json()["type"] == "OriginNotAllowed"
+    assert r.json()["code"] == "origin_not_allowed"
     assert r.json()["code"] == "origin_not_allowed"
     assert "Origin" in r.json()["detail"]
 
@@ -285,13 +285,13 @@ def test_sec_fetch_site_same_site_is_not_enough(client: TestClient) -> None:
 def test_sec_fetch_site_same_origin_is_accepted(client: TestClient) -> None:
     """A browser that sends no Origin but `Sec-Fetch-Site: same-origin` passes."""
     r = client.post(DESCRIBE, json={}, headers={**COOKIE, "Sec-Fetch-Site": "same-origin"})
-    assert r.json().get("type") != "OriginNotAllowed"
+    assert r.json().get("code") != "origin_not_allowed"
 
 
 def test_the_public_origin_passes(client: TestClient) -> None:
     """The exact public origin passes the guard (the route itself answers)."""
     r = client.post(DESCRIBE, json={}, headers={**COOKIE, "Origin": PUBLIC})
-    assert r.json().get("type") != "OriginNotAllowed"
+    assert r.json().get("code") != "origin_not_allowed"
 
 
 @pytest.mark.parametrize(
@@ -313,7 +313,7 @@ def test_origin_must_match_scheme_host_and_port(client: TestClient, origin: str)
         DESCRIBE, json={}, headers={**COOKIE, "Origin": origin, "Sec-Fetch-Site": "same-origin"}
     )
     assert r.status_code == 403
-    assert r.json()["type"] == "OriginNotAllowed"
+    assert r.json()["code"] == "origin_not_allowed"
 
 
 def test_a_page_post_without_a_cookie_needs_the_origin(client: TestClient) -> None:

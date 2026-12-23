@@ -208,7 +208,7 @@ def test_approval_needs_step_up(client: TestClient) -> None:
 
     r = client.post(APPROVALS, headers=_browser(client, stale=True), json=body)
 
-    assert (r.status_code, r.json()["type"]) == (403, "StepUpRequired")
+    assert (r.status_code, r.json()["code"]) == (403, "step_up_required")
 
 
 @pytest.mark.parametrize("port", [0, 80, 1023, 65536])
@@ -229,7 +229,7 @@ def test_exchange_answers_the_token_once(client: TestClient, program: TestClient
     assert who.json()["name"] == "kim"
     again = program.post(TOKEN, json={"code": code, "code_verifier": VERIFIER})
     assert again.status_code == 400
-    assert again.json()["type"] == "CliGrantRefused"
+    assert again.json()["code"] == "cli_grant_refused"
 
 
 def test_code_without_the_right_verifier_is_refused_and_burnt(
@@ -388,7 +388,7 @@ def test_device_approval_needs_step_up_and_a_session(
     stale = client.post(APPROVE, headers=_browser(client, stale=True), json=code)
     by_token = client.post(APPROVE, headers=AUTH_HEADER, json=code)
 
-    assert (stale.status_code, stale.json()["type"]) == (403, "StepUpRequired")
+    assert (stale.status_code, stale.json()["code"]) == (403, "step_up_required")
     assert by_token.status_code == 403
 
 
@@ -406,6 +406,7 @@ def test_wrong_user_codes_are_limited(client: TestClient, program: TestClient) -
     assert sixth.status_code == 429
     assert right.status_code == 429
     assert "wait 10 minutes" in right.json()["detail"]
+    assert 590 <= int(right.headers["Retry-After"]) <= 600
 
 
 def test_poll_slow_down_is_429(program: TestClient) -> None:
@@ -415,14 +416,14 @@ def test_poll_slow_down_is_429(program: TestClient) -> None:
     r = program.post(POLL, json={"device_code": started["device_code"]})
 
     assert r.status_code == 429
-    assert r.json()["error"] == "slow_down"
+    assert r.json()["code"] == "slow_down"
     assert r.headers["Retry-After"] == "5"
 
 
 def test_unknown_device_code_is_400(program: TestClient) -> None:
     r = program.post(POLL, json={"device_code": "nothing"})
 
-    assert (r.status_code, r.json()["type"]) == (400, "CliGrantRefused")
+    assert (r.status_code, r.json()["code"]) == (400, "cli_grant_refused")
 
 
 def test_denied_grant_never_yields_a_token(client: TestClient, program: TestClient) -> None:

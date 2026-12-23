@@ -1103,7 +1103,7 @@ def test_a_request_over_the_cap_is_a_503_that_says_to_try_again_and_opens_no_sto
     busy = stored.get(f"{_BASE}/versions/1/blobs/{_SHA}", headers=AUTH_HEADER)
     assert busy.status_code == 503
     assert busy.headers["Retry-After"] == "1"
-    assert busy.json()["type"] == sdk_artifacts._BUSY_TYPE  # the SDK tells this 503 apart by it
+    assert busy.json()["code"] == sdk_artifacts._BUSY_CODE  # the SDK tells this 503 apart by it
     detail = busy.json()["detail"]
     assert "busy with other downloads" in detail
     assert "try again" in detail

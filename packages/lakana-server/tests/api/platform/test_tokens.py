@@ -286,7 +286,7 @@ def test_post_own_token_with_a_pat_is_403_and_from_a_fresh_session_is_201(
         json={"name": "third"},
     )
     assert stale.status_code == 403
-    assert stale.json()["type"] == "StepUpRequired"
+    assert stale.json()["code"] == "step_up_required"
 
 
 def test_get_and_delete_own_tokens_with_a_pat(client: TestClient) -> None:

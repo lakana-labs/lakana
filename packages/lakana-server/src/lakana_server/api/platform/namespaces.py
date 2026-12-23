@@ -195,7 +195,7 @@ def drop_namespace(
     """Drop a namespace.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Needs `DROP_NAMESPACE`. Answers 404 when the namespace does not exist and 409 while it
     still holds tables or child namespaces.

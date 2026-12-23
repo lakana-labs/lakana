@@ -149,8 +149,6 @@
     "GET /api/v1/tokens ?sort"
   ],
   "rest-delete-204": [
-    "DELETE /api/v1/environments/{}",
-    "DELETE /api/v1/environments/{}/deployments/{}/run-as",
     "DELETE /api/v1/environments/{}/namespaces/{}/artifacts/{}/versions/{}"
   ],
   "rest-enum-case": [
