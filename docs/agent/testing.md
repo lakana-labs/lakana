@@ -1076,7 +1076,8 @@ maintainer cuts a section). Its data is generated from `range` with fixed arithm
 float or time from SQL the page quotes is rounded or formatted in SQL (times as UTC days), so the
 tied blocks hold from run to run and in any time zone. `train-and-predict` stays for the artifact
 how-tos and references that cite its regions.
-`docs-examples` is a required check; `docs` is not.
+`docs` is a required check. `docs-examples` is not: it runs at night, by hand, before a release and
+on a pull request with the label `ci:integration`.
 
 **Shards (#363).** The examples used to run in four jobs side by side. They are one job now,
 `docs-examples (examples)` (the full tier has time, and each job costs set-up; they take about

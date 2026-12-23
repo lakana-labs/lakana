@@ -56,7 +56,7 @@ uv lock
 ```
 
 You commit `pyproject.toml` and `uv.lock` with the assets in step 4. A project with these steps,
-a scikit-learn model stored as an artifact included, runs in a test on every change.
+a scikit-learn model stored as an artifact included, runs in Lakana's own tests.
 
 Both assets of one project run from the same lock, so they use the same scikit-learn version. That
 matters: a model saved by one version of scikit-learn may not load in another. If the
