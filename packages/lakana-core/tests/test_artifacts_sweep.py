@@ -915,11 +915,12 @@ def test_every_object_is_decided_under_the_artifacts_lock(
 
 
 def test_a_release_over_the_file_budget_leaves_the_rest_to_the_sweep(
-    session: Session, tmp_path: Path, principal: PrincipalRef
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A request deletes 200 files; one sweep removes the rest and the manifest."""
+    """A request deletes its budget of files; one sweep removes the rest and the manifest."""
+    monkeypatch.setattr("lakana_core.artifacts.service.RELEASE_BUDGET_FILES", 3)
     service = artifact_service(session, tmp_path)
-    files = {f"f{i:03}": f"file {i}".encode() for i in range(205)}  # the budget is 200
+    files = {f"f{i:03}": f"file {i}".encode() for i in range(8)}  # five over the budget
     store_version(service, principal, ARTIFACT_REF, files)
     artifact_id = _id(session)
     service.delete_version(principal, ARTIFACT_REF, 1)

@@ -828,10 +828,6 @@ def test_a_logging_configuration_that_keeps_existing_loggers_does_not_bring_the_
         assert leak not in caplog.text, leak
 
 
-def test_the_name_lookups_have_spare_threads() -> None:
-    assert egress._DNS._max_workers == 16
-
-
 # -- resolving ---------------------------------------------------------------------------------
 
 

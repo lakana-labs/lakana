@@ -16,6 +16,7 @@ from unittest import mock
 
 import pyarrow as pa
 import pytest
+from core_test_helpers import copied_catalog
 from pyiceberg.table import StaticTable
 from sqlalchemy.orm import Session
 
@@ -27,7 +28,7 @@ from lakana_core.config import DatabaseConfig, StorageConfig
 from lakana_core.db import create_engine
 from lakana_core.errors import ConflictError
 from lakana_core.identifiers import TableRef
-from lakana_core.models import Base, Principal, PrincipalType, WriteMode
+from lakana_core.models import Principal, PrincipalType, WriteMode
 from lakana_core.storage.resolver import StorageResolver
 
 
@@ -146,21 +147,26 @@ def _files(root: Path) -> set[str]:
 
 
 @pytest.fixture
-def two_sessions(tmp_path: Path) -> Iterator[tuple[Session, Session, PrincipalRef, Path]]:
+def two_sessions(
+    tmp_path: Path, catalog_template: Path
+) -> Iterator[tuple[Session, Session, PrincipalRef, Path]]:
     """Provide two sessions on one SQLite file database, and `dev` at a local root.
 
     Parameters
     ----------
     tmp_path
         Holds the database file and the storage root.
+    catalog_template
+        The session's database with the schema created, copied for this one.
 
     Yields
     ------
     tuple
         Session A, session B, the principal and the storage root.
     """
-    engine = create_engine(DatabaseConfig(url=f"sqlite:///{tmp_path / 'catalog.db'}"))
-    Base.metadata.create_all(engine)
+    engine = create_engine(
+        DatabaseConfig(url=copied_catalog(catalog_template, tmp_path / "catalog.db"))
+    )
     root = tmp_path / "lake"
     root.mkdir()
     with Session(engine) as a, Session(engine) as b:

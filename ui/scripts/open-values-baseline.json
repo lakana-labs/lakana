@@ -166,7 +166,12 @@
   "src/jobs/versionSql.tsx": ["t(`jobs.version.sql.reasons.${entry.content_reason}`"],
   "src/models/DriftTab.tsx": ["t(`models.words.drift.${each}`"],
   "src/models/ModelPage.tsx": ["t(`models.page.tabs.${each}`"],
+  "src/models/OutcomeComparison.tsx": [
+    "t(`models.compare.outcomes.${name}`",
+    "t(`models.compare.outcomes.kind.${comparison.kind}`"
+  ],
   "src/models/VersionPage.tsx": ["t(`models.version.tabs.${each}`"],
+  "src/models/outcomes.ts": ["t(`models.compare.outcomes.states.${state}`"],
   "src/models/words.tsx": ["t(`${prefix}.${value}`"],
   "src/queries/Downloads.tsx": ["t(`queries.download.${format}`"],
   "src/queries/QueryToolbar.tsx": ["t(`queries.runKeys.${shortcutLabel(navigator)}`"],

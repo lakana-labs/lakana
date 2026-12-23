@@ -54,7 +54,8 @@ dependencies = [
     # one dependency for all four. From 30.25 Lakana reads DuckDB through its own
     # parser (`lakana_core.sql_dialect`) and its guard skips the column qualifier
     # (#415); the lower bound is the release that was reviewed.
-    "sqlglot>=30.31.0,<31",
+    # Held below 30.40 until `lakana_core.sql_dialect` is adapted to it.
+    "sqlglot>=30.31.0,<30.40",
     # Apache-2.0 OR BSD-3-Clause. Envelope encryption for secrets: AES-256-GCM
     # via AESGCM, verified directly against this exact version during
     # plan-writing (see this plan's Global Constraints).
@@ -65,7 +66,7 @@ dependencies = [
     # MIT. Loads `lakana.yaml` and SQL front-matter from deployed repositories
     # through an alias-refusing SafeLoader subclass
     # (`lakana_core.projects.yaml_loader`).
-    "pyyaml>=6.0.4",
+    "pyyaml>=6.0.5",
     # Apache-2.0. The one source of time zone rules (`lakana_core.jobs.tz`), so that the deploy
     # check and the scheduler agree on every machine and a slim container needs no system
     # database.
@@ -85,7 +86,7 @@ dependencies = [
     # BSD-3-Clause. WebAuthn ceremonies for passkey sign-in (lakana_core.identity.passkeys).
     # Brings cbor2 (MIT), pyasn1 (BSD-2-Clause), pyasn1-modules (BSD) and pyOpenSSL
     # (Apache-2.0).
-    "webauthn>=3.0.1",
+    "webauthn>=3.1.0",
     # MIT-CMU. Decodes an uploaded profile picture (JPEG, PNG or WebP only) and re-encodes it as
     # a 256 px WebP without metadata (lakana_core/identity/pictures.py). The wheels' bundled
     # native libraries were checked for 13.0.0 (docs/agent/conventions.md, "Native code inside a

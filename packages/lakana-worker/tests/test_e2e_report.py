@@ -2,27 +2,25 @@
 
 from __future__ import annotations
 
+import pytest
 from e2e_report import last_report
 
 
-def test_a_clean_line_is_read() -> None:
-    """A report alone on its line decodes."""
-    assert last_report('noise\nE2E {"a": 1}\n') == {"a": 1}
-
-
-def test_output_after_the_report_on_its_line_is_ignored() -> None:
-    """Trailing output on the report's line does not break the read."""
-    assert last_report('E2E {"a": [1, 2]}warning: late\n') == {"a": [1, 2]}
-
-
-def test_the_last_of_two_reports_on_one_line_wins() -> None:
-    """Two reports that share a line are both found; the later one is returned."""
-    assert last_report('E2E {"n": 1}E2E {"n": 2}\n') == {"n": 2}
-
-
-def test_output_before_the_report_on_its_line_is_ignored() -> None:
-    """A write that lands before the prefix does not hide the report."""
-    assert last_report('stderr text E2E {"a": 1}\n') == {"a": 1}
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        ('noise\nE2E {"a": 1}\n', {"a": 1}),
+        ('E2E {"a": [1, 2]}warning: late\n', {"a": [1, 2]}),
+        ('E2E {"n": 1}E2E {"n": 2}\n', {"n": 2}),
+        ('stderr text E2E {"a": 1}\n', {"a": 1}),
+    ],
+    ids=["clean", "text-after", "last-of-two-wins", "text-before"],
+)
+def test_a_report_is_read_wherever_it_sits_on_its_line(
+    output: str, expected: dict[str, object]
+) -> None:
+    """Output before or after the report, or a second report, on its line does not hide it."""
+    assert last_report(output) == expected
 
 
 def test_no_report_is_none() -> None:

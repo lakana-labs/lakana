@@ -287,12 +287,6 @@ def test_a_slow_test_says_so_in_the_junit_report(monkeypatch: pytest.MonkeyPatch
     assert fast.user_properties == []
 
 
-def test_the_default_durations_file_sits_next_to_the_plugin() -> None:
-    """``scripts/test-durations.json`` is what CI refreshes with ``time_budgets.py durations``."""
-    assert Path(plugin.DURATIONS).name == "test-durations.json"
-    assert Path(plugin.DURATIONS).parent == Path(plugin.__file__).parent
-
-
 def test_both_conftest_files_load_the_selection() -> None:
     """Without the hook in both, a run of one tree would ignore the shard."""
     root = Path(__file__).resolve().parents[2]
@@ -332,6 +326,7 @@ def test_the_durations_file_knows_most_test_files() -> None:
     the same code; with every file known they differ by a few seconds.
     """
     root = Path(__file__).resolve().parents[2]
+    assert Path(plugin.DURATIONS) == root / "scripts" / "test-durations.json"  # what CI refreshes
     known = set(json.loads((root / "scripts" / "test-durations.json").read_text()))
     files = {
         path.relative_to(root).as_posix()

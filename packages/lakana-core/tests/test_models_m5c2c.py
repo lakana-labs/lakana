@@ -75,14 +75,26 @@ def test_a_name_and_a_url_are_each_unique(session: Session) -> None:
         session.rollback()
 
 
-def test_the_action_goes_only_to_admin_and_never_to_a_task_token() -> None:
-    assert Action.MANAGE_PACKAGE_INDEX.value == "MANAGE_PACKAGE_INDEX"
-    assert Action.MANAGE_PACKAGE_INDEX not in TASK_TOKEN_ACTIONS
-    assert Action.MANAGE_PACKAGE_INDEX not in BOUND_TASK_TOKEN_ACTIONS
-    assert Action.MANAGE_PACKAGE_INDEX in ROLE_ACTIONS[Role.ADMIN]
+@pytest.mark.parametrize(
+    "action",
+    [
+        Action.MANAGE_PACKAGE_INDEX,
+        Action.MAINTAIN_TABLE,
+        Action.DEPLOY,
+        Action.MANAGE_REPOSITORY,
+        Action.RUN,
+    ],
+)
+def test_an_admin_action_goes_only_to_admin_and_never_to_a_task_token(action: Action) -> None:
+    assert action not in TASK_TOKEN_ACTIONS
+    assert action in ROLE_ACTIONS[Role.ADMIN]
     for role in Role:
         if role is not Role.ADMIN:
-            assert Action.MANAGE_PACKAGE_INDEX not in ROLE_ACTIONS[role]
+            assert action not in ROLE_ACTIONS[role]
+
+
+def test_a_package_index_action_is_not_in_a_bound_task_token() -> None:
+    assert Action.MANAGE_PACKAGE_INDEX not in BOUND_TASK_TOKEN_ACTIONS
 
 
 def test_the_grants_column_holds_the_longest_action() -> None:

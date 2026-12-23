@@ -364,6 +364,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("at least 24 px between the content of every two neighbouring cells", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await page.setViewportSize({ width: 1920, height: 1080 });
       await openList(page);
       await expect(page.getByText(TIMEOUT_CAUSE)).toBeVisible();
@@ -376,6 +377,7 @@ for (const theme of ["light", "dark"] as const) {
     test("the filter, the search, the links and the controls work by keyboard alone", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await openList(page);
       const filter = page.getByRole("button", { name: "Environment: All environments" });
       await tabOnto(filter);
@@ -465,6 +467,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("a control's press does not open its row", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await openList(page);
       const run = page.getByRole("button", { name: `Run ${JOB}` });
       await run.click();
@@ -493,6 +496,7 @@ for (const theme of ["light", "dark"] as const) {
     test("the filter is remembered across a reload; Back and Forward keep the filter and the search", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await openList(page);
       await page.getByRole("button", { name: "Environment: All environments" }).click();
       await page.getByRole("option", { name: DEV }).click();
@@ -527,6 +531,7 @@ for (const theme of ["light", "dark"] as const) {
     test("the list is not read while the tab is hidden, and is read at once when shown", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       let reads = 0;
       page.on("request", (request) => {
         if (new URL(request.url()).pathname === "/api/v1/runs") {
@@ -546,6 +551,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("the list asks only for stubbed routes and logs no console error", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const errors = consoleErrors(page);
       const requests: string[] = [];
       page.on("request", (request) => {
@@ -632,6 +638,7 @@ for (const theme of ["light", "dark"] as const) {
     test("the tabs, the filters, Show more, Read again and a rollback work by keyboard alone", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await openList(page);
       const runsTab = page
         .getByRole("navigation", { name: "Jobs views" })
@@ -694,6 +701,7 @@ for (const theme of ["light", "dark"] as const) {
     test("a rollback names the jobs it changes and is followed from running to succeeded", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await openDeploys(page);
       const rows = page.getByRole("region", { name: `Deploys of ${ENV}` }).getByRole("row");
       // The dry run, the current deploy, the failed one, the older deploy and the rollback.
@@ -790,6 +798,7 @@ for (const theme of ["light", "dark"] as const) {
     test("an undeploy works by keyboard alone, and Escape closes its question", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await openDeploys(page);
       const undeploy = page.getByRole("button", { name: UNDEPLOY });
       await tabOnto(undeploy);
@@ -815,6 +824,7 @@ for (const theme of ["light", "dark"] as const) {
     test("Back and Forward keep each tab's filters; a job links to its deploys", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await openRuns(page, `?environment=${ENV}&trigger=schedule&period=7d`);
       await page
         .getByRole("navigation", { name: "Jobs views" })
@@ -848,6 +858,7 @@ for (const theme of ["light", "dark"] as const) {
     test("Back undoes the Runs tab's filters one at a time and stays on the tab; typing a job is one step", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await page.goto("/jobs");
       await expect(page.getByRole("heading", { level: 1, name: "Jobs" })).toBeVisible();
       await page
@@ -919,6 +930,7 @@ for (const theme of ["light", "dark"] as const) {
     test("the Runs tab opens on the environment chosen on the Jobs list, and Back undoes a change of it", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await page.goto("/jobs");
       await page.getByRole("button", { name: "Environment: All environments" }).click();
       await page.getByRole("option", { name: /prod/u }).click();
@@ -970,6 +982,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("a resume opens the run it continues, and the tab offers no start", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await openRuns(page);
       await page.getByRole("button", { name: "Show more" }).click();
       await expect(page.getByText(`selection ${SELECTION_PATTERNS.join(" ")}`)).toBeVisible();
@@ -1017,6 +1030,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("no read while the tab is hidden, on the Runs tab and of a rollback", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       let runs = 0;
       let rollback = 0;
       page.on("request", (request) => {
@@ -1104,6 +1118,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("the tabs ask only for stubbed routes and log no console error", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const errors = consoleErrors(page);
       const requests: string[] = [];
       page.on("request", (request) => {
@@ -1211,6 +1226,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("the breadcrumbs lead from a task back to its run, its job and Jobs", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await openJob(page);
       const trail = page.getByRole("navigation", { name: "Breadcrumb" });
       await expect(trail.getByRole("link")).toHaveText(["Jobs", ENV]);
@@ -1232,6 +1248,7 @@ for (const theme of ["light", "dark"] as const) {
       page,
       browserName,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       // Eight controls reached by Tab alone, each press read back: WebKit needs more than the
       // default 30 seconds for it on two cores.
       test.slow(browserName === "webkit");
@@ -1406,6 +1423,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("the log grows over three polls, then is complete and read no more", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const offsets: string[] = [];
       page.on("request", (request) => {
         const url = new URL(request.url());
@@ -1433,6 +1451,7 @@ for (const theme of ["light", "dark"] as const) {
     test("a running run is not read while the tab is hidden, and is read at once when shown", async ({
       page,
     }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       let reads = 0;
       page.on("request", (request) => {
         if (new URL(request.url()).pathname.endsWith(`/runs/${RUNNING_ID}`)) {
@@ -1452,6 +1471,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("the pages ask only for stubbed routes and log no console error", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       const errors = consoleErrors(page);
       const requests: string[] = [];
       page.on("request", (request) => {
@@ -1486,6 +1506,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("Home's failed run opens the run's page", async ({ page }) => {
+      test.skip(theme === "dark", "light only: behaviour, not colour");
       await page.goto("/");
       const attention = page.getByRole("region", { name: "Needs your attention" });
       await attention.getByRole("link", { name: new RegExp(JOB) }).click();

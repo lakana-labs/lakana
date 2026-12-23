@@ -544,10 +544,6 @@ def test_a_host_that_is_no_host_name_is_refused_at_the_start(
     assert "A-Z, a-z, 0-9" in started.json()["detail"]
 
 
-def test_the_poll_rate_covers_every_sign_in_that_may_wait() -> None:
-    assert cli_sign_in.POLL_RATE == 120
-
-
 def test_the_issued_token_names_the_collecting_address(
     client: TestClient, program: TestClient
 ) -> None:

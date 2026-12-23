@@ -145,9 +145,9 @@ def test_the_reported_leak_no_longer_returns_the_filter_and_mask(
     assert result.to_pylist() == [{"ssn": "***"}, {"ssn": "***"}]
 
 
-@pytest.mark.parametrize("expression", _INTROSPECTION)
+@pytest.mark.parametrize("expression", [*_INTROSPECTION, *_BIND_TIME])
 def test_other_introspection_is_refused(expression: str, customers: TableSource) -> None:
-    """Settings, secrets, paths, logs and catalog dumps have no use in a governed query.
+    """Settings, secrets, paths, logs, statistics and catalog dumps have no use in a governed query.
 
     Parameters
     ----------
@@ -215,21 +215,3 @@ def test_stats_would_report_values_the_row_filter_hides(
     with pytest.raises(ValidationError, match="stats may not be called") as caught:
         check_blacklist(sql)
     assert "id > 1" not in str(caught.value)
-
-
-@pytest.mark.parametrize("expression", _BIND_TIME)
-def test_functions_that_read_statistics_or_wrap_catalog_dumps_are_refused(
-    expression: str, customers: TableSource
-) -> None:
-    """Bind-time statistics and macros that wrap blocked catalog functions are refused.
-
-    Parameters
-    ----------
-    expression
-        A select-list expression.
-    customers
-        The masked, row-filtered source fixture.
-    """
-    with pytest.raises(ValidationError, match=r"may not be called|is not allowed") as caught:
-        check_blacklist(f"SELECT {expression} AS x FROM bronze.customers")
-    _assert_no_policy_text(str(caught.value), customers)

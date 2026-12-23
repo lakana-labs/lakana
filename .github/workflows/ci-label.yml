@@ -1,0 +1,28 @@
+name: CI label
+
+# Adding the label `ci:integration` to a pull request runs the integration jobs and
+# `docs-examples` for it (integration.yml, which ci.yml calls on each later push to a labelled
+# pull request). This is a workflow of its own, not a `labeled` trigger of ci.yml, for two
+# reasons: a label must not cancel the pull request's run of ci.yml, and a run of ci.yml in which
+# the lean jobs were skipped would report skipped checks named like the required ones
+# (`test (3.14)`, `ui`, `lint`, ...), which count as passing. Here every check is named
+# `integration-label / ...`, whatever the label. See docs/agent/testing.md, "CI tiers".
+
+on:
+  pull_request:
+    types: [labeled]
+
+# Its own group, per pull request and label: never the group of ci.yml, and the `labeled` event
+# of another label (several fire at once for a pull request opened with labels) never cancels the
+# run of `ci:integration`; adding that label again cancels its earlier run.
+concurrency:
+  group: ci-label-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  integration-label:
+    if: ${{ github.event.label.name == 'ci:integration' }}
+    uses: ./.github/workflows/integration.yml

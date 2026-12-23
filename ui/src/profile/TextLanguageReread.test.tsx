@@ -93,6 +93,44 @@ describe("a saved language of table and column texts", () => {
     expect(reads()).toBe(before);
   });
 
+  it("reads a view once when it opens after a language was saved", async () => {
+    textLanguageSaved();
+    const view = table({ kind: "VIEW", sql: "SELECT * FROM gold.sales.fact_sales" });
+    const { server } = renderShell(PAGE, {
+      routes: { ...tableRoutes(), [`GET ${TABLE_PATH}`]: { status: 200, body: view } },
+    });
+    expect(await screen.findByText("Every sale in every store, one row per sale.")).toBeVisible();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(
+      server.sent.filter((request) => request.method === "GET" && request.path === TABLE_PATH),
+    ).toHaveLength(1);
+  });
+
+  it("reads nothing again when a resource stops following the language", async () => {
+    textLanguageSaved();
+    const load = vi.fn(() => Promise.resolve("text"));
+    const { result, rerender } = renderHook(
+      ({ follows }) => useResource(load, { followsTextLanguage: follows }),
+      { wrapper: LanguageProvider, initialProps: { follows: true } },
+    );
+    await waitFor(() => {
+      expect(result.current.data).toBe("text");
+    });
+
+    rerender({ follows: false });
+    act(() => {
+      textLanguageSaved();
+    });
+    expect(load).toHaveBeenCalledTimes(1);
+
+    rerender({ follows: true });
+    await waitFor(() => {
+      expect(load).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it("reads a resource that shows catalog texts again once a language is saved", async () => {
     const load = vi.fn(() => Promise.resolve("text"));
     const { result } = renderHook(() => useResource(load, { followsTextLanguage: true }), {

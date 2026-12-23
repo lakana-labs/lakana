@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import logging
 import math
 import time
 import uuid
@@ -52,6 +53,7 @@ from lakana_core.models import (
     RunStatus,
     Table,
     TableHealthSignal,
+    TableType,
     TaskRun,
     TaskStatus,
 )
@@ -646,6 +648,30 @@ def test_a_last_attempt_of_a_table_without_drift_records_nothing(
     assert _signals(world) == []
 
 
+def test_a_table_marker_whose_failure_cannot_be_recorded_still_finishes(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A table's failure rows that cannot be written end the marker failed, logged (#1086)."""
+    _held(world, monkeypatch)
+
+    def unwritable(*_args: object, **_kwargs: object) -> None:
+        raise OSError("the signals could not be written")
+
+    monkeypatch.setattr(drift_phase, "record_drift", unwritable)
+    caplog.set_level(logging.WARNING, logger=drift_phase.__name__)
+    with world.session() as session:
+        session.execute(update(DriftProfile).values(attempts=MAX_ATTEMPTS + 1))
+        session.commit()
+        (row,) = _profiles(session)
+        assert drift_phase.handle_marker(session, _engine(world), row) is True
+        (marker,) = _profiles(session)
+        assert marker.state == "failed"
+    assert _signals(world) == []
+    (logged,) = [r for r in caplog.records if "could not record its failure" in r.getMessage()]
+    assert "finished it as failed without results" in logged.getMessage()
+    assert logged.exc_info is not None
+
+
 def test_the_first_build_of_a_drift_table_profiles_its_first_snapshot(world: World) -> None:
     drift = entry_drift(DriftConfig(columns=("amount",)))
     world.set_manifest(
@@ -861,7 +887,11 @@ def test_a_pinned_read_reads_only_a_recorded_snapshot_still_in_the_history(world
 
 
 def _scoring(
-    world: World, task_run_id: uuid.UUID, pins: dict[str, int] | None
+    world: World,
+    task_run_id: uuid.UUID,
+    pins: dict[str, int] | None,
+    *,
+    asset: str = "silver.clean",
 ) -> list[MlDriftResult]:
     """Queue and profile a scoring run of `silver.m` version 1, with the pins its read recorded.
 
@@ -873,6 +903,8 @@ def _scoring(
         The scoring task run.
     pins
         The snapshots the task's read recorded; `None` for a read the task never made.
+    asset
+        The scoring asset.
 
     Returns
     -------
@@ -886,7 +918,7 @@ def _scoring(
         task_run_id=task_run_id,
         principal_id=world.admin.id,
         environment="dev",
-        asset="silver.clean",
+        asset=asset,
         scoring=(read,),
     )
     with world.session() as session:
@@ -933,6 +965,114 @@ def test_a_shifted_scoring_set_fires_against_the_training_data(world: World) -> 
     assert (moved.table_id, moved.scoring_set) == (clean, "scores")
 
 
+def test_an_artifact_scoring_asset_files_its_results_under_its_artifact(world: World) -> None:
+    """An asset that writes an artifact, not a table, has its own key all the same (#1057).
+
+    Its artifact is a catalog row, so two artifact assets that score one version under one
+    scoring set's name never share a key.
+    """
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+    with world.session() as session:
+        clean = session.scalars(select(Table).where(Table.name == "clean")).one()
+        artifacts = {}
+        for name in ("art_a", "art_b"):
+            row = Table(
+                id=uuid.uuid4(),
+                namespace_id=clean.namespace_id,
+                name=name,
+                table_type=TableType.ARTIFACT,
+            )
+            session.add(row)
+            artifacts[name] = row.id
+        session.commit()
+        pins = {"silver.clean": _clean_snapshot(session)}
+    (first,) = _scoring(world, task, pins, asset="silver.art_a")
+    both = _scoring(world, task, pins, asset="silver.art_b")
+    assert (first.table_id, first.scoring_set) == (artifacts["art_a"], "scores")
+    assert sorted((r.table_id, r.scoring_set) for r in both) == sorted(
+        (artifacts[name], "scores") for name in ("art_a", "art_b")
+    )
+
+
+def test_a_scoring_asset_that_is_gone_is_not_judged(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Results filed under no asset would share their key with any other such asset (#1057)."""
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+    assert _scoring(world, task, None, asset="silver.gone") == []
+    with world.session() as session:
+        assert (
+            session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).all() == []
+        )
+    assert [r.getMessage() for r in caplog.records if r.name == model_drift_phase.__name__] == [
+        f"The scoring asset silver.gone of task run {task} no longer exists; its scoring sets' "
+        "drift is not judged."
+    ]
+
+
+@pytest.mark.parametrize("last", [False, True], ids=["worker", "sweep"])
+def test_a_scoring_asset_dropped_before_its_profile_is_not_judged(
+    world: World, caplog: pytest.LogCaptureFixture, last: bool
+) -> None:
+    """Dropped after its marker was queued: the marker finishes, with no result (#1057).
+
+    On the worker's path and on the last attempt's failure path alike; a result filed under the
+    dropped row would fail its foreign key, so the marker would never finish.
+    """
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+    with world.session() as session:
+        clean = session.scalars(select(Table).where(Table.name == "clean")).one()
+        art = Table(
+            id=uuid.uuid4(),
+            namespace_id=clean.namespace_id,
+            name="art",
+            table_type=TableType.ARTIFACT,
+        )
+        session.add(art)
+        art_id = art.id
+        session.commit()
+        pins = {"silver.clean": _clean_snapshot(session)}
+    read = ScoringRead(
+        parameter="scores", model="silver.m", version=1, pointer=None, sql=TRAINING_SQL
+    )
+    marks = model_drift_phase.ModelMarks(
+        task_run_id=task,
+        principal_id=world.admin.id,
+        environment="dev",
+        asset="silver.art",
+        scoring=(read,),
+    )
+    with world.session() as session:
+        marks(session)
+        marker = session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).one()
+        marker.read = {**(marker.read or {}), "pins": pins}
+        if last:
+            marker.attempts = MAX_ATTEMPTS
+        gone = session.get(Table, art_id)
+        session.delete(gone)
+        session.commit()
+        if last:
+            session.execute(
+                update(DriftProfile).values(
+                    claimed_at=datetime.now(UTC) - timedelta(seconds=CLAIM_SECONDS + 5)
+                )
+            )
+            session.commit()
+            sweep_drift(session, _engine(world), should_stop=lambda: False)
+        else:
+            profile_own_markers(session, _engine(world), task)
+        marker = session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING)).one()
+        assert marker.state == "failed"
+        assert session.scalars(select(MlDriftResult)).all() == []
+    assert (
+        f"The scoring asset of drift profile {marker.id} no longer exists; it is not judged."
+        in [r.getMessage() for r in caplog.records if r.name == model_drift_phase.__name__]
+    )
+
+
 def test_a_read_the_harness_did_not_make_says_not_read(world: World) -> None:
     """A scoring set the task never read has nothing to read again: no_metrics, not_read."""
     task = _load(world)
@@ -973,6 +1113,65 @@ def test_a_failed_scoring_profile_says_so_per_feature(
         sweep_drift(session, _engine(world), should_stop=lambda: False)
         (result,) = session.scalars(select(MlDriftResult))
     assert (result.state, result.observed) == ("no_metrics", {"reason": "error"})
+
+
+@pytest.mark.parametrize("path", ["worker", "sweep"])
+def test_a_model_marker_whose_failure_cannot_be_recorded_still_finishes(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, path: str
+) -> None:
+    """A fallback that raises finishes the marker failed, without results, and logs it (#1086).
+
+    `worker` fails the last attempt in the scoring task's worker; `sweep` takes over a marker
+    whose last attempt's worker died, and goes on to the next one, which fails alike.
+    """
+    task = _load(world)
+    _queue_and_profile(world, _trained(world, task))
+
+    def unwritable(*_args: object, **_kwargs: object) -> None:
+        raise OSError("the results could not be written")
+
+    monkeypatch.setattr(model_drift_phase, "execute_query", _raise)
+    monkeypatch.setattr(model_drift_phase, "_record", unwritable)
+    with world.session() as session:
+        pins = {"silver.clean": _clean_snapshot(session)}
+    caplog.set_level(logging.WARNING, logger=drift_phase.__name__)
+    assert _scoring(world, task, pins) == []  # its first attempt fails
+    caplog.clear()
+    with world.session() as session:
+        if path == "worker":
+            # The last attempt, in the task's worker, which claims only what is unclaimed.
+            session.execute(
+                update(DriftProfile)
+                .where(DriftProfile.subject == SCORING)
+                .values(attempts=MAX_ATTEMPTS - 1, claimed_at=None)
+            )
+            session.commit()
+            profile_own_markers(session, _engine(world), task)
+        if path == "sweep":
+            # Its worker died during the last attempt; another marker waits behind it.
+            session.execute(
+                update(DriftProfile)
+                .where(DriftProfile.subject == SCORING)
+                .values(
+                    state="due",
+                    attempts=MAX_ATTEMPTS + 1,
+                    claimed_at=datetime.now(UTC) - timedelta(seconds=CLAIM_SECONDS + 5),
+                )
+            )
+            first = session.scalars(
+                select(DriftProfile).where(DriftProfile.subject == SCORING)
+            ).one()
+            columns = {c.key: getattr(first, c.key) for c in DriftProfile.__table__.columns}
+            later = first.created_at + timedelta(seconds=1)
+            session.add(DriftProfile(**{**columns, "id": uuid.uuid4(), "created_at": later}))
+            session.commit()
+            assert sweep_drift(session, _engine(world), should_stop=lambda: False) == 2
+        markers = session.scalars(select(DriftProfile).where(DriftProfile.subject == SCORING))
+        assert [marker.state for marker in markers] == ["failed"] * (2 if path == "sweep" else 1)
+        assert session.scalars(select(MlDriftResult)).all() == []
+    fallback = [r for r in caplog.records if "could not record its failure" in r.getMessage()]
+    assert len(fallback) == (2 if path == "sweep" else 1)  # one per marker
+    assert all(record.exc_info is not None for record in fallback)
 
 
 def _scoring_marks(world: World, seen: list[TaskStatus]) -> Callable[..., object]:
@@ -1271,8 +1470,13 @@ def test_a_failed_prediction_profile_says_so_per_version_and_column(
     ]
 
 
-def test_a_prediction_profile_of_a_table_gone_queues_nothing(world: World) -> None:
-    """Without the prediction table, or with a damaged `drift:`, no marker is queued."""
+def test_a_prediction_profile_of_a_table_gone_queues_nothing(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Without the prediction table, or with a damaged `drift:`, no marker is queued.
+
+    A table gone is logged, as a scoring set's asset gone is.
+    """
     task = _load(world)
     for table, drift in (("silver.gone", {"columns": ["q50"]}), ("silver.clean", {"columns": 5})):
         marks = model_drift_phase.ModelMarks(
@@ -1293,3 +1497,7 @@ def test_a_prediction_profile_of_a_table_gone_queues_nothing(world: World) -> No
         with world.session() as session:
             marks(session)
             assert _profiles(session) == []
+    assert [r.getMessage() for r in caplog.records if r.name == model_drift_phase.__name__] == [
+        f"The prediction table silver.gone of task run {task} no longer exists; its predictions' "
+        "drift is not judged."
+    ]

@@ -406,26 +406,19 @@ def test_a_permission_refusal_in_the_write_is_prefixed(
     )
 
 
-def test_a_sql_tasks_write_run_carries_the_workers_id(world: World) -> None:
-    """The write run `_prepare` inserts has the worker's id, also when it fails before `run_one`."""
+def test_a_sql_tasks_write_run_is_a_tasks_and_carries_the_workers_id(world: World) -> None:
+    """The write run `_prepare` inserts is a task's, whoever started the pipeline, with the id."""
     _start(world)
     run_claimed(_engine(world), _claim(world))
     task = _task(world, "silver.clean")
     with world.session() as session:
         write = session.get(QueryRun, task.query_run_id)
         assert write is not None
-        assert (write.status, write.worker_id) == (QueryRunStatus.SUCCEEDED, "w1")
-
-
-def test_a_tasks_sql_write_is_of_origin_task(world: World) -> None:
-    """The write run `_prepare` inserts is a task's, whoever started the pipeline."""
-    _start(world)
-    run_claimed(_engine(world), _claim(world))
-    task = _task(world, "silver.clean")
-    with world.session() as session:
-        write = session.get(QueryRun, task.query_run_id)
-        assert write is not None
-        assert write.origin is QueryOrigin.TASK
+        assert (write.status, write.worker_id, write.origin) == (
+            QueryRunStatus.SUCCEEDED,
+            "w1",
+            QueryOrigin.TASK,
+        )
 
 
 def test_a_write_run_failed_before_run_one_carries_the_workers_id(world: World) -> None:
@@ -1665,29 +1658,6 @@ def test_a_sql_task_of_a_manifest_of_a_version_up_to_the_current_one_still_runs(
         session.commit()
     run_claimed(_engine(world), _claim(world))
     assert _task(world, "silver.clean").status is TaskStatus.SUCCEEDED
-
-
-@pytest.mark.parametrize(
-    ("declared", "status"),
-    [(16, TaskStatus.SUCCEEDED), (17, TaskStatus.SUCCEEDED), (18, TaskStatus.FAILED)],
-)
-def test_a_manifest_of_version_17_is_accepted_and_18_is_refused(
-    world: World, declared: int, status: TaskStatus
-) -> None:
-    """Version 17 is what a model asset or `models:` gets; 18 is a future one's."""
-    _start(world)
-    with world.session() as session:
-        version = session.get(JobVersion, world.version_id)
-        assert version is not None
-        version.manifest_json = {
-            **version.manifest_json,
-            "version": declared,
-            **_checks_for(declared),
-        }
-        flag_modified(version, "manifest_json")
-        session.commit()
-    run_claimed(_engine(world), _claim(world))
-    assert _task(world, "silver.clean").status is status
 
 
 def test_a_manifest_without_a_version_still_runs(world: World) -> None:

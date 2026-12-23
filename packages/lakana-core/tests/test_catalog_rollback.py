@@ -12,7 +12,7 @@ from unittest import mock
 
 import pyarrow as pa
 import pytest
-from core_test_helpers import ActionAllowList, python_task_run
+from core_test_helpers import ActionAllowList, copied_catalog, python_task_run
 from pyiceberg.schema import Schema
 from pyiceberg.table import StaticTable
 from pyiceberg.table.metadata import TableMetadata
@@ -46,7 +46,6 @@ from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
-    Base,
     CheckOutcome,
     CheckResult,
     Environment,
@@ -74,13 +73,15 @@ _KEEP_MS = 7 * 24 * 60 * 60 * 1000
 
 
 @pytest.fixture
-def engine(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Engine]:
+def engine(tmp_path_factory: pytest.TempPathFactory, catalog_template: Path) -> Iterator[Engine]:
     """Provide a SQLite file engine, so that a second connection sees only what is committed.
 
     Parameters
     ----------
     tmp_path_factory
         Makes the directory of the database file (apart from the storage root).
+    catalog_template
+        The session's database with the schema created, copied for this one.
 
     Yields
     ------
@@ -88,9 +89,10 @@ def engine(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Engine]:
         The engine, with the schema created.
     """
     built = create_engine(
-        DatabaseConfig(url=f"sqlite:///{tmp_path_factory.mktemp('meta') / 'catalog.db'}")
+        DatabaseConfig(
+            url=copied_catalog(catalog_template, tmp_path_factory.mktemp("meta") / "catalog.db")
+        )
     )
-    Base.metadata.create_all(built)
     yield built
     built.dispose()
 

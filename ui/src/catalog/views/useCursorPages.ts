@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client";
 import type { CursorPage } from "../../api/manage";
 import { problemText } from "../../sign-in/messages";
-import { useTextLanguageSaves } from "../../shell/textLanguage";
+import { useFollowedTextLanguage } from "../../shell/textLanguage";
 import { usePagesAgain } from "../readPagesAgain";
 
 /** What {@link useCursorPages} hands back. */
@@ -128,8 +128,7 @@ export function useCursorPages<T>(
   });
   const [round, setRound] = useState(0);
   // A saved language of table and column texts reads every shown page again, where asked.
-  const saves = useTextLanguageSaves();
-  const language = options.followsTextLanguage === true ? saves : 0;
+  const language = useFollowedTextLanguage(options.followsTextLanguage === true);
   const generation = useRef(0);
   const reader = useRef(load);
   const identity = useRef(idOf);

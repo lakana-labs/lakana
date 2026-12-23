@@ -738,7 +738,7 @@ def mark_scoring_due(
     reads: Sequence[ScoringRead],
     principal_id: uuid.UUID,
     now: datetime,
-    asset: uuid.UUID | None = None,
+    asset: uuid.UUID,
 ) -> list[DriftProfile]:
     """Queue the scoring profile of each version and scoring set a scoring task read.
 
@@ -755,7 +755,8 @@ def mark_scoring_due(
     now
         The time, by the database's clock.
     asset
-        The table the scoring asset writes; `None` for an asset that writes none.
+        The scoring asset's catalog row: the table it writes, or its artifact. Its results are
+        filed under it, so each scoring asset has its own.
 
     Returns
     -------
@@ -764,8 +765,8 @@ def mark_scoring_due(
         Its pins are the snapshots of the attempt's read of exactly that SQL; `None` when the
         task never ran it (judged ``no_metrics``, `NOT_READ`). Its ``restricted`` names the
         tables a policy restricted for the training reads or for that read, ``tables`` the
-        tables and views the read reads, and ``asset`` the scoring asset's table, whose results
-        are its own.
+        tables and views the read reads, and ``asset`` the scoring asset's catalog row, whose
+        results are its own.
     """
     environment_id = _environment_of(session, task_run)
     environment = session.execute(
@@ -796,7 +797,7 @@ def mark_scoring_due(
                     "columns": model_features(version),
                     "restricted": sorted(restricted),
                     "tables": list(read.tables),
-                    "asset": None if asset is None else str(asset),
+                    "asset": str(asset),
                     "model": read.model,
                     "pointer": read.pointer,
                 },

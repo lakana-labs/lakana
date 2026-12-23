@@ -869,13 +869,10 @@ def model_drift_summaries(
             )
         )
     }
-    worst: dict[uuid.UUID, DriftSummary] = {}
-    for version_id, summary in drift_summaries(session, records).items():
-        artifact_id = records[version_id]
-        held = worst.get(artifact_id)
-        if held is None or _need(summary) < _need(held):
-            worst[artifact_id] = summary
-    return worst
+    found = drift_summaries(session, records)
+    # The version that most needs a look comes last, so it is the one its model keeps.
+    ordered = sorted(found.items(), key=lambda item: _need(item[1]), reverse=True)
+    return {records[version_id]: summary for version_id, summary in ordered}
 
 
 def training_profile_view(

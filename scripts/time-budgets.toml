@@ -6,14 +6,22 @@
 # check names; the first pattern that matches a job is its budget, and every job of ci.yml needs
 # one (scripts/tests/test_workflows.py).
 [jobs]
+# The jobs of the full tier (the night, a manual run before a release, and the integration jobs of
+# a pull request with the label `ci:integration`) are one job each, without shards: wall time
+# matters little there, set-up per job does. They get 60 minutes. The jobs of the pull request's
+# lean tier keep 15.
+"unit (3.11)" = 60
+"unit (macos)" = 60
 "unit (*)" = 15
-"integration (*)" = 15
+# A job of a reusable workflow is reported as `CALLER / JOB` (integration.yml, called as
+# `integration` by ci.yml and as `integration-label` by ci-label.yml).
+"* / integration (*)" = 60
+"* / docs-examples (*)" = 60
+"* / docs-examples" = 5
 "test (*)" = 10
-"integration" = 5
-"docs-examples (*)" = 10
-"docs-examples" = 5
-"compose-smoke" = 15
-"five-minute" = 10
+"release gate" = 5
+"compose-smoke" = 60
+"five-minute" = 60
 "lint" = 10
 "ui (*)" = 10
 "ui" = 5
