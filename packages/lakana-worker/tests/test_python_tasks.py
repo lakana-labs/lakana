@@ -70,6 +70,7 @@ import lakana.runner as harness_runner
 import lakana_worker.launcher.requests as launcher_requests
 import lakana_worker.poller as poller_module
 import lakana_worker.python_tasks as python_tasks_module
+import lakana_worker.runners as runners_module
 import lakana_worker.task_checks as task_checks_module
 import lakana_worker.task_lease as task_lease_module
 import lakana_worker.tasks as tasks_module
@@ -6147,6 +6148,35 @@ def test_a_conflict_ends_the_task_only_after_its_free_retry_and_is_set_back_then
     assert (task.status, task.attempt) == (TaskStatus.FAILED, 1)
     assert task.error_message == f"the table changed. {_SET_BACK}"
     assert _ids(py.world, "gold.scores") == [0]
+
+
+@pytest.mark.parametrize(
+    ("code", "attempts"), [("table_uploads_open", 2), ("append_concurrency_limit", 1)]
+)
+def test_only_the_limit_of_open_uploads_gives_a_429_the_free_retry(
+    py: PyWorld, code: str, attempts: int
+) -> None:
+    """With `retries: 0` the task runs once more, and only once, told by the server's code."""
+    py.deploy(retries=0)
+    limit = sdk_errors.RateLimited("Wait.", status=429, code=code, retry_after=60)
+    outcome = runners_module._outcome_from(
+        harness_runner._failure_record(harness_runner.Failure("upload", limit), "token"),
+        code=1,
+        stopped=False,
+        timed_out=False,
+        timeout_seconds=10.0,
+        stop=StopSignal(),
+        secrets_to_hide=[],
+    )
+    engine = py.engine(lambda task, on_log, stop: outcome)
+    run_claimed(engine, py.claim_python(engine))
+    if attempts == 2:
+        task = _task(py.world, "gold.scores")
+        assert (task.status, task.attempt) == (TaskStatus.PENDING, 0)
+        run_claimed(engine, _next_attempt(py))
+
+    task = _task(py.world, "gold.scores")
+    assert (task.status, task.attempt, len(py.runner.tasks)) == (TaskStatus.FAILED, 1, attempts)
 
 
 def test_a_failed_first_build_that_created_nothing_has_nothing_to_set_back(

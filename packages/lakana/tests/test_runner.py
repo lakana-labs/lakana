@@ -63,6 +63,7 @@ from lakana.errors import (
     PayloadTooLarge,
     PermissionDenied,
     QueryFailed,
+    RateLimited,
     ServerError,
     ValidationError,
 )
@@ -938,6 +939,14 @@ def test_a_conflict_on_the_write_is_recorded_as_a_conflict(world: _World) -> Non
         "conflict": True,
         "permission_denied": False,
     }
+
+
+@pytest.mark.parametrize("code", [None, "append_concurrency_limit"])
+def test_another_429_on_the_write_is_an_ordinary_failure(world: _World, code: str | None) -> None:
+    """Only the limit of open uploads gets the immediate retry of a conflict, told by its code."""
+    world.client.tables.outcome = RateLimited("Wait.", status=429, code=code, retry_after=5)
+    record = _failing(world, "return obs")
+    assert (record["phase"], record["conflict"], record["retryable"]) == ("upload", False, True)
 
 
 def test_an_input_over_the_result_limit_names_the_input_and_the_remedy(world: _World) -> None:
@@ -6174,12 +6183,16 @@ def test_a_function_that_returns_under_yields_is_one_batch(world: _World) -> Non
         ("begin", PermissionDenied("may not write gold.scores", status=403), False),
         ("add", ValidationError("too many rows", status=422), False),
         ("commit", Conflict("the table changed", status=409), True),
+        ("begin", RateLimited("16 are open", status=429, code="table_uploads_open"), True),
     ],
 )
 def test_an_upload_refused_is_an_upload_failure(
     world: _World, stage: str, error: Exception, conflict: bool
 ) -> None:
-    """A refusal repeats on every attempt; a conflict is the worker's to judge, as for a replace."""
+    """A refusal repeats on every attempt; a conflict is the worker's to judge, as for a replace.
+
+    So is the limit of open uploads, which this attempt's own start may have cleared.
+    """
     _write_asset(world, "yield obs")
     setattr(world.client.tables, f"{stage}_error" if stage != "commit" else "commit_outcome", error)
     assert world.run(**_v6(batched={})) == 1
