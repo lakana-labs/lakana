@@ -2547,7 +2547,7 @@ A run of a deployed project version.
 | `tasks` | `list[RunTask]` | Task runs (empty in listings). |
 | `job` | `str | None` | The job the run belongs to; `None` for an ad-hoc run (and from a server that predates jobs). |
 | `trigger` | `str | None` | ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a deploy started the job as its deployer); `None` for an ad-hoc run. |
-| `scheduled_for` | `datetime | None` | For a scheduled run, the time the schedule named. |
+| `scheduled_for` | `datetime | None` | The time the schedule named, for a scheduled run or one that resumes it. |
 | `missed` | `int` | How many earlier scheduled times this run stands in for. |
 | `notifications` | `list[Notification]` | The notifications the run queued, oldest first (empty in listings, and from a server that predates them). |
 | `failed_tasks` | `int` | How many tasks ended ``failed`` (not ``upstream_failed`` or ``cancelled``), also in listings; 0 from a server that predates the field. |

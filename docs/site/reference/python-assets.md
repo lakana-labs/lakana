@@ -613,7 +613,7 @@ def orders(ctx) -> pl.DataFrame:
 | `environment` | `str` | The environment's name, such as `dev`. |
 | `asset` | `str` | The asset's table, such as `gold.orders`. |
 | `started_at` | `datetime` | When the run started, in UTC. The same for every task of the run and for every attempt. |
-| `scheduled_for` | `datetime` or `None` | The time the job's schedule named, in UTC; `None` for a run that no schedule started. |
+| `scheduled_for` | `datetime` or `None` | The time the job's schedule named, in UTC; `None` for a run started by hand. A resumed run keeps the one of the run it resumes. |
 | `attempt` | `int` | The number of this attempt of the task, from 1. |
 
 ```python
@@ -636,9 +636,11 @@ def daily_orders(ctx) -> pl.DataFrame:
   function reads the same day each time.
 - **Convert before you take a date.** The times are in UTC; the example converts them to the time
   zone of the job's schedule, so a run due at 00:30 in Berlin counts for the right day.
-- **A run started by hand has no scheduled time.** The example falls back to its start. A resumed
-  run (`lakana runs resume`) is a new run: it has its own id and start and no scheduled time. If
-  you resume it on a later day, the example reads that later day's file.
+- **A run started by hand has no scheduled time.** The example falls back to its start.
+- **A resumed run keeps the scheduled time.** `lakana runs resume` starts a new run with its own id
+  and start, but `scheduled_for` stays that of the run it resumes, so the example reads the same
+  day's file. If you resume a run that was started by hand, there is no scheduled time to keep, and
+  the example goes by the new start.
 - **One run can stand in for several times.** After downtime, one run covers the times that were
   missed, and `scheduled_for` names the newest. To load everything since the last write, use a
   `watermark` instead.

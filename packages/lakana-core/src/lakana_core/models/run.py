@@ -163,7 +163,7 @@ class Run(Base):
     """What started it: the schedule, an API call by a service account, or a person by hand.
     Null for an ad-hoc `lakana run`."""
     scheduled_for: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
-    """For a scheduled run, the time the schedule named, not the time it started."""
+    """The time the schedule named, for a scheduled run or one that resumes it; not its start."""
     missed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     """How many earlier scheduled times this run stands in for: catch-up is off, so after
     downtime or a wait one run covers them all."""

@@ -153,7 +153,12 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 `ctx.run` gives a Python asset the id, commit, environment, start time, scheduled time and attempt
 number of its run ([The run](../reference/python-assets.md#the-run)). It needs a server and workers of
-this release and a project locked with the `lakana` of this release. Nothing else changes.
+this release and a project locked with the `lakana` of this release.
+
+A run started with `lakana runs resume` now keeps the scheduled time of the run it resumes. Before,
+its `scheduled_for` was empty in the API and in `lakana runs show`. For a model, the resumed run
+scores and judges as of that scheduled time, no longer as of its own start: the time features are
+read at, the predictions' `scored_at` column and the cut-off for outcomes.
 
 ### A model whose run principal may not write its tables fails once
 

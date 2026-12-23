@@ -100,7 +100,8 @@ class RunInfo:
     started_at
         When the run started, UTC; the same for every task and attempt of the run.
     scheduled_for
-        The time the job's schedule named, UTC; `None` for a run no schedule started.
+        The time the job's schedule named, UTC; `None` for a run started by hand. A resumed run
+        keeps the one of the run it resumes.
     attempt
         The number of this attempt of the task, from 1.
     """
