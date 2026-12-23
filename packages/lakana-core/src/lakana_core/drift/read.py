@@ -853,7 +853,7 @@ def model_drift_summaries(
         Per model with at least one scored version among them: the summary of the version
         whose newest run most needs a look (``fired``, then ``no_metrics``, ``no_history``, a
         state this server does not know, and ``ok``; a tie goes to the newer run, then to the
-        higher version). A model none of whose versions was scored is left out.
+        higher version). A model none of whose versions has drift results is left out.
     """
     pairs = [(artifact_id, number) for artifact_id, wanted in versions.items() for number in wanted]
     if not pairs:

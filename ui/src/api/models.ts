@@ -73,7 +73,7 @@ export interface ModelOut {
   readonly pointers: Readonly<Record<string, number>>;
   /** When its current version was stored; null while it has none. */
   readonly trained_at?: string | null;
-  /** How it drifts; null when none of the versions it is judged by was scored. */
+  /** How it drifts; null when no version it is judged by has drift results. */
   readonly drift?: ModelDriftSummaryOut | null;
 }
 

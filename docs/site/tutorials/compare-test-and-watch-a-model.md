@@ -324,7 +324,6 @@ lakana deploy --env dev
  1 file changed, 1 insertion(+), 1 deletion(-)
 Queued deploy 05f107af-f0c6-4339-9258-47ef67a2f418
 Deployed churn in dev at 56e661a0054463b3f615a38760003980fea3a0aa
-No changes to list. Most settings in lakana.yaml apply without being listed.
 Checks:
   gold.churn_holdout: key_not_null (generated), key_unique (generated)
   gold.churn_spine: key_not_null (generated), key_unique (generated)
@@ -780,7 +779,6 @@ lakana model ab-test list gold.churn_model --env dev --status ended
  1 file changed, 2 deletions(-)
 Queued deploy e9194512-cbc1-443a-942b-b2af021af7e6
 Deployed churn in dev at c30495dabe610ef4d34030b2d611ac32d2f7e9f5
-No changes to list. Most settings in lakana.yaml apply without being listed.
 Checks:
   gold.churn_holdout: key_not_null (generated), key_unique (generated)
   gold.churn_spine: key_not_null (generated), key_unique (generated)

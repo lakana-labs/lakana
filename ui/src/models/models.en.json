@@ -105,7 +105,7 @@
     "fired_one": "{{count}} column needs a look",
     "fired_other": "{{count}} columns need a look",
     "checked": "checked",
-    "notScored": "No version this model is judged by was scored yet. A scoring run with drift on judges it.",
+    "notScored": "No version this model is judged by has drift results. A scoring run with drift on judges it.",
     "facts": "Facts",
     "versions": "Versions",
     "currentVersion": "Current version",

@@ -1612,7 +1612,7 @@ One model: an artifact whose versions carry the record of what they were trained
 | `defined_by` | `DefinedBy | None` | The deployed project file that declares it; `None` when none does. |
 | `pointers` | `dict[str, int]` | Each pointer that stands in the environment, by name, to the version it names (``{"champion": 3}``); empty when none does, and from a server that predates pointers. |
 | `trained_at` | `datetime | None` | When its current version was stored; `None` while it has no live version, and from a server that predates the field. |
-| `drift` | `ModelDriftSummary | None` | How it drifts: of the versions its pointers name, the newest scoring run that most needs a look (with no pointer standing, the current version's), with the version it scored; `None` when none of them was scored, and from a server that predates the field. |
+| `drift` | `ModelDriftSummary | None` | How it drifts: of the versions its pointers name, the newest scoring run that most needs a look (with no pointer standing, the current version's), with the version it scored; `None` when none of them has drift results, and from a server that predates the field. |
 
 ## `ModelInput`
 

@@ -231,7 +231,7 @@ class ModelInfo:
         When its current version was stored; `None` when it has no live version.
     drift
         How the newest scoring runs of its pointed versions compared, the one that most needs
-        a look (with no pointer standing, its current version's); `None` when none was scored.
+        a look (with no pointer standing, its current version's); `None` when none has any.
     """
 
     ref: TableRef
@@ -312,7 +312,7 @@ class ModelVersionView:
         The pointers that name it now, by name.
     drift
         How its newest scoring run compared with its training data and earlier runs; `None`
-        before it was scored, and for a commit's answer.
+        when it has no drift results, and for a commit's answer.
     """
 
     version: VersionView

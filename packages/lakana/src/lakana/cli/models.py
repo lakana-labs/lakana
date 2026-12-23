@@ -65,7 +65,7 @@ class _ModelRow:
     runs_code
         How many live versions run code when loaded.
     drift
-        How it drifts, with the version scored (``fired v7``); empty when nothing was scored.
+        How it drifts, with the version scored (``fired v7``); empty without drift results.
     trained
         When its current version was stored; empty without a live version.
     defined_in
@@ -94,7 +94,7 @@ def _drift_word(model: ModelInfo) -> str:
     Returns
     -------
     str
-        The state and the version scored (``fired v7``); empty when nothing was scored.
+        The state and the version scored (``fired v7``); empty without drift results.
     """
     if model.drift is None:
         return ""
@@ -148,7 +148,7 @@ def list_models(
     model drifts, when it was last trained and the file that declares it. `drift` is the state
     of the newest scoring run that most needs a look among the versions its pointers name (the
     current version's when no pointer stands), with the version: `fired v7`; it is empty when
-    none was scored. `--search TEXT` lists only the models whose name (`gold.churn_model`)
+    none has drift results. `--search TEXT` lists only the models whose name (`gold.churn_model`)
     contains TEXT, in any letter case. The last line names the command for the next page when
     there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
 

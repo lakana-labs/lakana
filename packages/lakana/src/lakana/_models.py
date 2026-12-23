@@ -5413,8 +5413,8 @@ class ModelInfo:
     drift
         How it drifts: of the versions its pointers name, the newest scoring run that most
         needs a look (with no pointer standing, the current version's), with the version it
-        scored; `None` when none of them was scored, and from a server that predates the
-        field.
+        scored; `None` when none of them has drift results, and from a server that predates
+        the field.
     """
 
     name: str

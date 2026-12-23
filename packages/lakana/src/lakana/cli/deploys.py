@@ -168,7 +168,7 @@ def _report(state: CliState, deploy: Deploy, verb: str) -> None:
             f"No visible changes; {deploy.hidden_adopted} adopted table(s) hidden "
             "(you can't read them)."
         )
-    elif not jobs:
+    elif not (jobs or deploy.pointer_moves or deploy.ab_test_changes):
         typer.echo("No changes to list. Most settings in lakana.yaml apply without being listed.")
     if jobs:
         typer.echo("Jobs:")

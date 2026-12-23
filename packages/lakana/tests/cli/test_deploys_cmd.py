@@ -1430,6 +1430,28 @@ def _change(change: str, before: int | None, after: int | None, moved: int) -> d
     }
 
 
+@pytest.mark.parametrize(
+    "listed",
+    [
+        {
+            "pointer_moves": [
+                {"model": "g.m", "pointer": "a", "from": 1, "to": 2, "change": "moved"}
+            ]
+        },
+        {"ab_test_changes": [_change("started", None, 1000, 1000)]},
+    ],
+    ids=["pointer", "ab-test"],
+)
+def test_a_listed_model_change_is_not_called_no_change(
+    tmp_path: Path, listed: dict[str, Any]
+) -> None:
+    """A deploy that only moves a pointer or changes an A/B test lists it as its change."""
+    api = _api(diff={"added": [], "removed": []}, **listed)
+    result = invoke(make_state(tmp_path, api), "deploy", "analytics", "--env", "dev", env=_CI)
+    assert result.exit_code == 0, result.output
+    assert "No changes to list." not in result.stdout
+
+
 def test_cli_deploy_prints_the_moved_share(tmp_path: Path) -> None:
     """Each change on stdout with the share of entities it moves; `--output json` keeps the body."""
     changes = [

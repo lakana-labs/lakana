@@ -774,7 +774,6 @@ lakana deploy --env dev
  1 file changed, 4 insertions(+)
 Queued deploy bba41152-27e3-40ee-9079-f881d884caad
 Deployed churn in dev at c5870ac7eb19db4807eda269edd90dbd1830f976
-No changes to list. Most settings in lakana.yaml apply without being listed.
 Checks:
   gold.churn_spine: key_not_null (generated), key_unique (generated)
   gold.customer_activity: key_not_null (generated), key_unique (generated)
