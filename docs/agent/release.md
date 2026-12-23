@@ -258,8 +258,8 @@ token to the action as `token: ${{ secrets.RELEASE_PLEASE_TOKEN }}`.
 
 ## The full run before a release
 
-The release PR itself runs only the documentation checks (docs/agent/testing.md, "CI tiers"). Any
-other pull request runs the lean tier; the Python 3.11 unit run, the integration jobs,
+The release PR itself runs only the documentation checks and the security scans
+(docs/agent/testing.md, "CI tiers"). Any other pull request runs the lean tier; the Python 3.11 unit run, the integration jobs,
 the examples, `compose-smoke` and `five-minute` are the night's (docs/agent/testing.md, "CI tiers").
 The release PR may not merge on that alone: its required check `release gate` fails until
 a full run succeeded on the PR's head commit. To start it:
