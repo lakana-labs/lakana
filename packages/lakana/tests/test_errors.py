@@ -1,13 +1,17 @@
 """Tests for HTTP status -> SDK exception mapping."""
 
-from collections.abc import Mapping
-from typing import cast
+import copy
+import pickle
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from typing import Any, cast
 
 import httpx
 import pytest
 
 import lakana
-from lakana._models import Deploy
+import lakana.errors
+from lakana._models import Deploy, Run
 from lakana.errors import (
     AuthenticationError,
     BadRequest,
@@ -310,3 +314,120 @@ def test_another_400_is_not_server_too_old() -> None:
     with pytest.raises(LakanaError) as caught:
         raise_for_response(_response(400, json={"detail": "no", "code": "bad_request"}))
     assert type(caught.value) is BadRequest
+
+
+_EXCEPTIONS = [
+    value
+    for value in vars(lakana.errors).values()
+    if isinstance(value, type)
+    and issubclass(value, LakanaError)
+    and value.__module__ == "lakana.errors"
+]
+
+
+_NOW = datetime(2027, 1, 1, tzinfo=UTC)
+
+
+def _deploy() -> Deploy:
+    """Build a failed deploy.
+
+    Returns
+    -------
+    Deploy
+        The deploy.
+    """
+    return Deploy(
+        id="d1",
+        environment="dev",
+        repository="shop",
+        kind="deploy",
+        status="failed",
+        requested_ref="main",
+        resolved_sha=None,
+        rollback_to_project_version_id=None,
+        error_message="failed",
+        diff={"added": ["gold.a"]},
+        project_version_id=None,
+        principal_id=None,
+        created_at=_NOW,
+        started_at=None,
+        finished_at=None,
+    )
+
+
+def _run() -> Run:
+    """Build a failed run.
+
+    Returns
+    -------
+    Run
+        The run.
+    """
+    return Run(
+        id="r1",
+        environment="dev",
+        repository="shop",
+        project_version_id="v1",
+        commit_sha="0" * 40,
+        kind="job",
+        status="failed",
+        cancel_requested=False,
+        triggered_by=None,
+        run_as=None,
+        resumed_from_run_id=None,
+        selection={},
+        error_message="failed",
+        created_at=_NOW,
+        started_at=None,
+        finished_at=None,
+        tasks=[],
+    )
+
+
+def _built(cls: type[LakanaError]) -> LakanaError:
+    """Build an exception with every field set that its class takes.
+
+    Parameters
+    ----------
+    cls
+        The class.
+
+    Returns
+    -------
+    LakanaError
+        The exception.
+    """
+    special: dict[type[LakanaError], Callable[[], LakanaError]] = {
+        lakana.errors.QueryFailed: lambda: lakana.errors.QueryFailed("failed", cause="timeout"),
+        lakana.errors.DeployFailed: lambda: lakana.errors.DeployFailed("failed", _deploy()),
+        JobStartsNotRecorded: lambda: JobStartsNotRecorded("not recorded", _deploy()),
+        lakana.errors.RunFailed: lambda: lakana.errors.RunFailed("failed", _run()),
+    }
+    if cls in special:
+        return special[cls]()
+    return cls(
+        "not now",
+        status=429,
+        retry_after=7.0,
+        code="table_uploads_open",
+        field="name",
+        reason="idle",
+        state="used",
+        problems=[Problem("name", "is missing")],
+    )
+
+
+@pytest.mark.parametrize("cls", _EXCEPTIONS, ids=lambda cls: cls.__name__)
+@pytest.mark.parametrize(
+    "duplicate",
+    [lambda exc: pickle.loads(pickle.dumps(exc)), copy.copy, copy.deepcopy],
+    ids=["pickle", "copy", "deepcopy"],
+)
+def test_every_exception_survives_pickle_and_copy(
+    cls: type[LakanaError], duplicate: Callable[[Any], Any]
+) -> None:
+    """A process pool or a task queue hands an error on with its text and every field."""
+    original = _built(cls)
+    twin = duplicate(original)
+    assert type(twin) is cls
+    assert (str(twin), twin.args, vars(twin)) == (str(original), original.args, vars(original))

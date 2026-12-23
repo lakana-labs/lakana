@@ -28,7 +28,7 @@ class Problem:
     Parameters
     ----------
     field
-        Where in the request: a dotted path such as ``body.name``.
+        Where in the request: a dotted path such as ``name`` or ``columns.0.name``.
     message
         What is wrong with it.
     """
@@ -86,6 +86,39 @@ class LakanaError(Exception):
         self.reason = reason
         self.state = state
         self.problems = tuple(problems)
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Describe the exception for `pickle` and `copy`, with every field it carries.
+
+        The default calls the class with `args` alone, which fails for a class that needs more
+        than a message.
+
+        Returns
+        -------
+        tuple
+            What builds it again, its arguments, and its attributes.
+        """
+        return _restored, (type(self), self.args), self.__dict__.copy()
+
+
+def _restored(cls: type[LakanaError], args: tuple[Any, ...]) -> LakanaError:
+    """Build an exception without its constructor; `pickle` and `copy` then set its attributes.
+
+    Parameters
+    ----------
+    cls
+        The class.
+    args
+        The exception's `args`.
+
+    Returns
+    -------
+    LakanaError
+        The exception, without its fields yet.
+    """
+    exc = cls.__new__(cls, *args)
+    exc.args = args
+    return exc
 
 
 class ConfigError(LakanaError):
