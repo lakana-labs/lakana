@@ -681,7 +681,8 @@ class QueryStatusOut(BaseModel):
     error_message
         Set when `status` is `FAILED` or `CANCELLED`.
     lineage
-        Column lineage, set only when `status` is `SUCCEEDED`.
+        Column lineage, set only when `status` is `SUCCEEDED`. It can be `null` even then, for
+        example when it is too long to trace.
     write_mode
         A write run's mode, `None` for a read.
     target
@@ -7272,7 +7273,7 @@ class ModelOut(BaseModel):
     drift
         How it drifts: of the versions its pointers name, the newest scoring run that most
         needs a look (with no pointer standing, the current version's), with the version it
-        scored; `null` when none of them was scored.
+        scored; `null` when none of them has drift results.
     """
 
     name: str
@@ -7680,7 +7681,7 @@ class ModelVersionOut(ArtifactVersionOut):
         The pointers that name this version now, by name; empty when none does.
     drift
         How the version's newest scoring run compared with its training data and its earlier
-        runs; `null` before it was scored, and in a commit's answer.
+        runs; `null` when it has no drift results, and in a commit's answer.
     """
 
     format: str

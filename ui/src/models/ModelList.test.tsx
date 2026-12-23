@@ -83,7 +83,7 @@ describe("the Models list", () => {
     expect(within(risky as HTMLElement).getByText("Runs code when loaded")).toBeInTheDocument();
     expect(within(safe as HTMLElement).queryByText("Runs code when loaded")).toBeNull();
     // A model with no pointer and no scored version says so in words, never with a blank cell.
-    expect(within(safe as HTMLElement).getByText("Not scored")).toBeInTheDocument();
+    expect(within(safe as HTMLElement).getByText("No results")).toBeInTheDocument();
     expect(within(safe as HTMLElement).getAllByText("None")).toHaveLength(2);
   });
 
@@ -232,7 +232,7 @@ describe("the Models list", () => {
     const row = (await screen.findByRole("link", { name: "gold.churn_model" })).closest("tr");
     expect(row).toHaveTextContent("No version yet");
     expect(row).toHaveTextContent("Not trained yet");
-    expect(row).toHaveTextContent("Not scored");
+    expect(row).toHaveTextContent("No results");
     expect(row).not.toHaveTextContent("Runs code when loaded");
   });
 

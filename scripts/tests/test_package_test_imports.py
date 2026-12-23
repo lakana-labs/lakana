@@ -178,4 +178,4 @@ def test_import_linter_holds_the_duckdb_rule_as_a_contract() -> None:
         "lakana_worker",
     ]
     assert contract["forbidden_modules"].split() == ["duckdb"]
-    assert contract["ignore_imports"].strip() == "lakana_worker.query_child -> duckdb"
+    assert contract["ignored_imports"].strip() == "lakana_worker.query_child -> duckdb"

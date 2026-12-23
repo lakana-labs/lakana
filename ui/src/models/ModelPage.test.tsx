@@ -111,7 +111,7 @@ describe("a model's page", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "No version this model is judged by was scored yet. A scoring run with drift on judges it.",
+        "No version this model is judged by has drift results. A scoring run with drift on judges it.",
       ),
     ).toBeInTheDocument();
   });

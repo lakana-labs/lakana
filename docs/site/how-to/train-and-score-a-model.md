@@ -605,7 +605,6 @@ lakana deploy --env dev
 ```text
 Queued deploy 7d388454-ad9c-4307-bc86-b1a25c9db2ef
 Deployed churn in dev at 19d4416eb6da805ba1fb03a0e3625dddb4e5bd67
-No changes.
 Checks:
   gold.churn_holdout: key_not_null (generated), key_unique (generated)
   gold.churn_spine: key_not_null (generated), key_unique (generated)
@@ -1007,7 +1006,6 @@ lakana model ab-test list gold.churn_model --env dev --status ended
 ```text
 Queued deploy e5346e8b-8718-49cc-b949-e6b73c06020e
 Deployed churn in dev at e2c0be2c17beffb6cb36199774024c4ff7b4f18b
-No changes.
 Checks:
   gold.churn_holdout: key_not_null (generated), key_unique (generated)
   gold.churn_spine: key_not_null (generated), key_unique (generated)

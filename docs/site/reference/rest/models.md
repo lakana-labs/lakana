@@ -76,7 +76,7 @@ Answer fields: `ModelVersionOut`
 | `metrics` | mapping of text to number | no | Its metrics. |
 | `tracked` | true or false or null | no | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``: `true` once written; `false` while the model commit has not written them (a repeated commit of the version's upload writes what is missing); `null` only for a version a development build stored before this was added, whose rows are never written. |
 | `pointers` | list of text | no | The pointers that name this version now, by name; empty when none does. |
-| `drift` | `ModelDriftSummaryOut` or null | no | How the version's newest scoring run compared with its training data and its earlier runs; `null` before it was scored, and in a commit's answer. |
+| `drift` | `ModelDriftSummaryOut` or null | no | How the version's newest scoring run compared with its training data and its earlier runs; `null` when it has no drift results, and in a commit's answer. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}`
 
@@ -117,7 +117,7 @@ Answer fields: `ModelOut`
 | `defined_by` | `DefinedByOut` or null | no | The deployed project file that declares it; `None` when none does. |
 | `pointers` | mapping of text to whole number | no | Each pointer that stands in this environment, by name, to the version it names (`{"champion": 3}`); empty when none does. |
 | `trained_at` | text (date-time) or null | no | When its current version was stored; `null` while it has no live version. |
-| `drift` | `ModelDriftSummaryOut` or null | no | How it drifts: of the versions its pointers name, the newest scoring run that most needs a look (with no pointer standing, the current version's), with the version it scored; `null` when none of them was scored. |
+| `drift` | `ModelDriftSummaryOut` or null | no | How it drifts: of the versions its pointers name, the newest scoring run that most needs a look (with no pointer standing, the current version's), with the version it scored; `null` when none of them has drift results. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/versions`
 
@@ -212,7 +212,7 @@ Answer fields: `ModelVersionOut`
 | `metrics` | mapping of text to number | no | Its metrics. |
 | `tracked` | true or false or null | no | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``: `true` once written; `false` while the model commit has not written them (a repeated commit of the version's upload writes what is missing); `null` only for a version a development build stored before this was added, whose rows are never written. |
 | `pointers` | list of text | no | The pointers that name this version now, by name; empty when none does. |
-| `drift` | `ModelDriftSummaryOut` or null | no | How the version's newest scoring run compared with its training data and its earlier runs; `null` before it was scored, and in a commit's answer. |
+| `drift` | `ModelDriftSummaryOut` or null | no | How the version's newest scoring run compared with its training data and its earlier runs; `null` when it has no drift results, and in a commit's answer. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/models/{name}/pointers`
 

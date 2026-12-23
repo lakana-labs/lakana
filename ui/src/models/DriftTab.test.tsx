@@ -208,7 +208,7 @@ describe("a version's drift", () => {
     expect(screen.queryByRole("table", { name: "History of tenure_months" })).toBeNull();
   });
 
-  it("says the version was never scored", async () => {
+  it("says the version has no drift results", async () => {
     const { server } = renderDrift({
       [`GET ${MODEL_API}/versions/7`]: {
         status: 200,
@@ -218,7 +218,7 @@ describe("a version's drift", () => {
 
     expect(
       await screen.findByText(
-        "This version was never scored with drift on. A scoring run with drift on judges each feature against the training data.",
+        "This version has no drift results. A scoring run with drift on judges each feature against the training data.",
       ),
     ).toBeInTheDocument();
     expect(driftReads(server)).toEqual([]);

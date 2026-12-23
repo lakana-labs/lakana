@@ -31,7 +31,7 @@ Usage: `lakana model list [OPTIONS]`
 
 List the models you may read, one page at a time.
 
-Shows the current version, how many versions there were, the newest version's format, how many live versions run code when they are loaded (`runs_code`: stored with pickle), how the model drifts, when it was last trained and the file that declares it. `drift` is the state of the newest scoring run that most needs a look among the versions its pointers name (the current version's when no pointer stands), with the version: `fired v7`; it is empty when none was scored. `--search TEXT` lists only the models whose name (`gold.churn_model`) contains TEXT, in any letter case. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
+Shows the current version, how many versions there were, the newest version's format, how many live versions run code when they are loaded (`runs_code`: stored with pickle), how the model drifts, when it was last trained and the file that declares it. `drift` is the state of the newest scoring run that most needs a look among the versions its pointers name (the current version's when no pointer stands), with the version: `fired v7`; it is empty when none has drift results. `--search TEXT` lists only the models whose name (`gold.churn_model`) contains TEXT, in any letter case. The last line names the command for the next page when there is one. `--output json` prints the page: `{"items": [...], "next_cursor": ...}`.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

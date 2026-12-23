@@ -159,17 +159,18 @@ def _report(state: CliState, deploy: Deploy, verb: str) -> None:
         for change, word in _JOB_CHANGES.items()
         for name in diff.get(change, ())
     ]
+    listed = bool(rows or jobs or deploy.pointer_moves or deploy.ab_test_changes)
     if rows:
         _output.emit(state, rows)
-        if deploy.hidden_adopted:
-            typer.echo(f"({deploy.hidden_adopted} adopted table(s) hidden: you can't read them)")
-    elif deploy.hidden_adopted:
+    if deploy.hidden_adopted:
+        hidden = f"{deploy.hidden_adopted} adopted table(s) hidden"
         typer.echo(
-            f"No visible changes; {deploy.hidden_adopted} adopted table(s) hidden "
-            "(you can't read them)."
+            f"({hidden}: you can't read them)"
+            if listed
+            else f"No visible changes; {hidden} (you can't read them)."
         )
-    elif not jobs:
-        typer.echo("No changes.")
+    elif not listed:
+        typer.echo("No changes to list. Most settings in lakana.yaml apply without being listed.")
     if jobs:
         typer.echo("Jobs:")
         for line in jobs:

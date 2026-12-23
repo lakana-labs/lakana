@@ -73,7 +73,7 @@ export interface ModelOut {
   readonly pointers: Readonly<Record<string, number>>;
   /** When its current version was stored; null while it has none. */
   readonly trained_at?: string | null;
-  /** How it drifts; null when none of the versions it is judged by was scored. */
+  /** How it drifts; null when no version it is judged by has drift results. */
   readonly drift?: ModelDriftSummaryOut | null;
 }
 
@@ -151,7 +151,7 @@ export interface ModelVersionOut extends StoredVersionOut {
   readonly tracked: boolean | null;
   /** The pointers that name this version now. */
   readonly pointers: readonly string[];
-  /** How its newest scoring run compared; null before it was scored. */
+  /** How its newest scoring run compared; null when it has no drift results. */
   readonly drift: ModelDriftSummaryOut | null;
 }
 

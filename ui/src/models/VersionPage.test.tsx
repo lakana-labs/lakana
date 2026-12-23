@@ -159,7 +159,7 @@ describe("a version's Overview", () => {
     });
 
     const facts = await screen.findByRole("region", { name: "Facts" });
-    expect(within(facts).getByText("Not scored")).toBeInTheDocument();
+    expect(within(facts).getByText("No results")).toBeInTheDocument();
     await user.click(screen.getByRole("link", { name: "Training data" }));
     expect(await screen.findByText("Trained before profiles were kept")).toBeInTheDocument();
   });

@@ -397,7 +397,7 @@ lakana deploy --env dev
 ```text
 Queued deploy c61d46b2-14af-42a5-9a9d-92b464e4041c
 Deployed readings in dev at ffdc9d4c590f944b1351944e258e39839567f979
-No changes.
+No changes to list. Most settings in lakana.yaml apply without being listed.
 warning: job `refresh` was not started: ci-deploy may not RUN in `dev`. Grant RUN with `lakana grant create --principal ci-deploy --action RUN --kind ENVIRONMENT --env dev`, or start the job yourself with `lakana job run refresh --repo readings --env dev`.
 Hint: run 'lakana run --env dev' to run what you just deployed.
 ```

@@ -398,13 +398,16 @@ def test_no_wait_json_prints_the_accepted_run(tmp_path: Path) -> None:
 
 
 def test_no_changes_is_said(tmp_path: Path) -> None:
-    """A deploy with an empty diff prints `No changes.`."""
+    """A deploy with an empty diff prints `No changes to list.`."""
     api = _api(diff={"added": [], "removed": []})
     result = invoke(make_state(tmp_path, api), "deploy", "analytics", "--env", "dev")
-    assert "No changes." in result.stdout
+    assert (
+        "No changes to list. Most settings in lakana.yaml apply without being listed."
+        in result.stdout
+    )
     api = _api(diff=None)
     assert (
-        "No changes."
+        "No changes to list. Most settings in lakana.yaml apply without being listed."
         in invoke(make_state(tmp_path, api), "deploy", "analytics", "--env", "dev").stdout
     )
 
@@ -1427,6 +1430,32 @@ def _change(change: str, before: int | None, after: int | None, moved: int) -> d
     }
 
 
+@pytest.mark.parametrize(
+    "listed",
+    [
+        {
+            "pointer_moves": [
+                {"model": "g.m", "pointer": "a", "from": 1, "to": 2, "change": "moved"}
+            ]
+        },
+        {"ab_test_changes": [_change("started", None, 1000, 1000)]},
+    ],
+    ids=["pointer", "ab-test"],
+)
+def test_a_listed_model_change_is_not_called_no_change(
+    tmp_path: Path, listed: dict[str, Any]
+) -> None:
+    """A deploy that only moves a pointer or changes an A/B test lists it as its change."""
+    api = _api(diff={"added": [], "removed": []}, **listed)
+    result = invoke(make_state(tmp_path, api), "deploy", "analytics", "--env", "dev", env=_CI)
+    assert result.exit_code == 0, result.output
+    assert "No changes to list." not in result.stdout
+    api = _api(diff={"added": [], "removed": []}, hidden_adopted=2, **listed)
+    result = invoke(make_state(tmp_path, api), "deploy", "analytics", "--env", "dev", env=_CI)
+    assert "No visible changes" not in result.stdout
+    assert "(2 adopted table(s) hidden: you can't read them)" in _plain(result.stdout)
+
+
 def test_cli_deploy_prints_the_moved_share(tmp_path: Path) -> None:
     """Each change on stdout with the share of entities it moves; `--output json` keeps the body."""
     changes = [
@@ -1613,12 +1642,12 @@ def test_project_version_show_notes_hidden_edges(tmp_path: Path) -> None:
 def test_no_visible_changes_with_hidden_adopted_does_not_claim_no_changes(
     tmp_path: Path,
 ) -> None:
-    """`No changes.` followed by a hidden-adopted note would contradict itself."""
+    """`No changes to list.` followed by a hidden-adopted note would contradict itself."""
     api = _api(diff={"added": [], "adopted": []}, hidden_adopted=3)
     out = _plain(
         invoke(make_state(tmp_path, api), "deploy", "analytics", "--env", "dev", env=_CI).stdout
     )
-    assert "No changes." not in out
+    assert "No changes to list." not in out
     assert "No visible changes; 3 adopted table(s) hidden" in out
 
 
@@ -1848,7 +1877,7 @@ def test_a_deploy_that_changes_only_jobs_does_not_say_no_changes(tmp_path: Path)
     out = _plain(
         invoke(make_state(tmp_path, api), "deploy", "analytics", "--env", "dev", env=_CI).stdout
     )
-    assert "No changes." not in out
+    assert "No changes to list." not in out
     assert "Jobs: added nightly" in out
 
 
@@ -2053,7 +2082,9 @@ def test_a_deploy_prints_each_hint_after_the_diff_and_never_as_a_changed_table(
         "dev",
         env=_CI,
     )
-    assert "No changes." in _plain(alone.stdout)
+    assert "No changes to list. Most settings in lakana.yaml apply without being listed." in _plain(
+        alone.stdout
+    )
     assert f"hint: {_HINT}" in _plain(alone.stderr)
 
 

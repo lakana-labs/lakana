@@ -1612,7 +1612,7 @@ One model: an artifact whose versions carry the record of what they were trained
 | `defined_by` | `DefinedBy | None` | The deployed project file that declares it; `None` when none does. |
 | `pointers` | `dict[str, int]` | Each pointer that stands in the environment, by name, to the version it names (``{"champion": 3}``); empty when none does, and from a server that predates pointers. |
 | `trained_at` | `datetime | None` | When its current version was stored; `None` while it has no live version, and from a server that predates the field. |
-| `drift` | `ModelDriftSummary | None` | How it drifts: of the versions its pointers name, the newest scoring run that most needs a look (with no pointer standing, the current version's), with the version it scored; `None` when none of them was scored, and from a server that predates the field. |
+| `drift` | `ModelDriftSummary | None` | How it drifts: of the versions its pointers name, the newest scoring run that most needs a look (with no pointer standing, the current version's), with the version it scored; `None` when none of them has drift results, and from a server that predates the field. |
 
 ## `ModelInput`
 
@@ -1782,7 +1782,7 @@ A table you may not read is not named anywhere in it, and `restricted` is empty 
 | `metrics` | `dict[str, float]` | Its metrics. |
 | `tracked` | `bool | None` | Whether its params and metrics are rows of the model's tables ``&lt;model&gt;__params`` and ``&lt;model&gt;__metrics``, which you query in SQL: `True` once written; `False` while the commit that stored it has not written them; `None` from a server that does not say, or for a version a development build stored before this was added. |
 | `pointers` | `tuple[str, ...]` | The pointers that name this version now; empty when none does, and from a server that predates pointers. |
-| `drift` | `ModelDriftSummary | None` | How the version's newest scoring run compared with its training data and its earlier runs; `None` before it was scored, and from a server that predates model drift. |
+| `drift` | `ModelDriftSummary | None` | How the version's newest scoring run compared with its training data and its earlier runs; `None` when it has no drift results, and from a server that predates model drift. |
 
 ### `ModelVersion.version`
 
@@ -2328,7 +2328,7 @@ A query run's current status.
 | `id` | `str` | The query's id. |
 | `status` | `str` | `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED` or `CANCELLED`. |
 | `error_message` | `str | None` | Set when `status` is `FAILED` or `CANCELLED`. |
-| `lineage` | `dict[str, list[dict[str, str]]] | None` | Column lineage, set only when `status` is `SUCCEEDED`. |
+| `lineage` | `dict[str, list[dict[str, str]]] | None` | Column lineage, set only when `status` is `SUCCEEDED`. It can be `None` even then, for example when it is too long to trace. |
 | `write_mode` | `str | None` | A write run's mode, `None` for a read. |
 | `target` | `str | None` | A write run's target, as submitted. |
 | `rows_written` | `int | None` | Rows a write run wrote. |
