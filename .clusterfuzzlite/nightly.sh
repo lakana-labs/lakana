@@ -12,7 +12,7 @@
 #
 # A crash's input goes to ARTIFACTS/<fuzzer>-crash-<hash>; a kept input that crashes now fails that
 # night's run, which runs every kept input first (the pruning then drops it). A fuzzer that exits
-# non-zero without writing any such file did not crash on an input: it failed to start (the
+# non-zero without writing such a file in this run did not crash on an input: it failed to start (the
 # runner's glibc older than the builder's, #895), and is reported as that. Exits 1 when a fuzzer
 # failed or a pruning failed, after every fuzzer has run; a corpus whose pruning failed is kept
 # as it was.
@@ -53,10 +53,12 @@ for package in "$out"/*_fuzzer.pkg; do
   fuzzers=$((fuzzers + 1))
   mkdir -p "$corpus/$name"
   echo "::group::Fuzz $name for $seconds s"
-  before=$(find "$artifacts" -maxdepth 1 -name "$name-*" | wc -l)
+  # A crash input is one written from now on, not one more file: ARTIFACTS may hold the inputs of
+  # an earlier run, and the same crash overwrites its file.
+  started=$(date +%s)
   if ! run "$name" run_fuzzer "$name" -max_total_time="$seconds" -artifact_prefix="/artifacts/$name-"; then
     failed=1
-    if [ "$(find "$artifacts" -maxdepth 1 -name "$name-*" | wc -l)" -gt "$before" ]; then
+    if [ -n "$(find "$artifacts" -maxdepth 1 -name "$name-*" -newermt "@$started")" ]; then
       echo "::error::$name crashed; its input is in the fuzz-crash-nightly artifact"
     else
       echo "::error::$name failed without writing a crash input: it did not start or the container failed (is the runner image older than the builder's, .clusterfuzzlite/Dockerfile.runner?); see the log above"

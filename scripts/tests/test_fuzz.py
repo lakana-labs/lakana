@@ -465,6 +465,31 @@ def test_the_runner_is_bumped_with_the_builder() -> None:
     assert update["groups"]["fuzz-images"]["patterns"] == ["*"]
 
 
+@pytest.mark.parametrize(
+    ("tag", "taken"),
+    [("latest", True), ("v1.2_a-b", True), ("$(id)", False), ("a;b", False), ("", False)],
+)
+def test_the_runner_image_is_taken_only_with_a_plain_tag(
+    tmp_path: Path, tag: str, taken: bool
+) -> None:
+    """The image's name goes to a shell script, so a tag has only the characters of a tag."""
+    image = f"gcr.io/oss-fuzz-base/base-runner:{tag}@sha256:{'0' * 64}"
+    (tmp_path / ".clusterfuzzlite").mkdir()
+    (tmp_path / ".clusterfuzzlite" / "Dockerfile.runner").write_text(f"# A note.\nFROM {image}\n")
+    output = tmp_path / "output"
+    output.write_text("")
+    result = subprocess.run(
+        ["bash", "-e", "-c", _step("nightly", "image=$(sed")["run"]],
+        cwd=tmp_path,
+        env={**os.environ, "GITHUB_OUTPUT": str(output)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (result.returncode == 0) is taken
+    assert output.read_text() == (f"image={image}\n" if taken else "")
+
+
 def test_only_this_repository_s_pull_requests_and_main_are_fuzzed() -> None:
     """A fork's run would hold `ACTIONS_RUNTIME_TOKEN`; only `main` keeps the corpus."""
     jobs = _workflow()["jobs"]
@@ -656,7 +681,7 @@ def _fake_docker(tmp_path: Path, fails: str) -> Path:
 
 
 def _nightly(
-    tmp_path: Path, fails: str = "", crash_file: bool = True
+    tmp_path: Path, fails: str = "", crash_file: bool = True, leftover: bool = False
 ) -> tuple[int, list[list[str]]]:
     """Run ``.clusterfuzzlite/nightly.sh`` over two fake fuzzers with a fake ``docker``.
 
@@ -669,6 +694,8 @@ def _nightly(
     crash_file
         Whether a failing fuzzer writes a crash input; false: it dies at start-up. The script's
         output is left in ``tmp_path / "stdout"``.
+    leftover
+        Whether the artifacts directory still holds that crash input from an earlier run.
 
     Returns
     -------
@@ -680,6 +707,10 @@ def _nightly(
     for name in ("a_fuzzer", "b_fuzzer"):
         (out / f"{name}.pkg").write_text("")
     (tmp_path / "artifacts").mkdir()
+    if leftover:
+        old = tmp_path / "artifacts" / "a_fuzzer-crash-1"
+        old.write_text("")
+        os.utime(old, (1_000_000_000, 1_000_000_000))
     env = {**os.environ, "PATH": f"{_fake_docker(tmp_path, fails)}:{os.environ['PATH']}"}
     if not crash_file:
         env["NO_CRASH_FILE"] = "1"
@@ -766,16 +797,20 @@ def test_a_crash_fails_the_nightly_script_after_every_fuzzer_ran(tmp_path: Path)
     assert any(_after_image(call)[:2] == ["run_fuzzer", "b_fuzzer"] for call in calls)
 
 
-def test_a_crash_names_its_input_and_a_start_up_failure_does_not(tmp_path: Path) -> None:
+@pytest.mark.parametrize("leftover", [False, True])
+def test_a_crash_names_its_input_and_a_start_up_failure_does_not(
+    tmp_path: Path, leftover: bool
+) -> None:
+    """With an earlier run's file too: the same crash overwrites it, a failed start does not."""
     fails = "run_fuzzer a_fuzzer -max_total_time"
     (tmp_path / "crash").mkdir()
     (tmp_path / "start").mkdir()
-    code, _ = _nightly(tmp_path / "crash", fails=fails)
+    code, _ = _nightly(tmp_path / "crash", fails=fails, leftover=leftover)
     assert code == 1
     crashed = (tmp_path / "crash" / "stdout").read_text()
     assert "a_fuzzer crashed; its input is in the fuzz-crash-nightly artifact" in crashed
 
-    code, calls = _nightly(tmp_path / "start", fails=fails, crash_file=False)
+    code, calls = _nightly(tmp_path / "start", fails=fails, crash_file=False, leftover=leftover)
     assert code == 1
     started = (tmp_path / "start" / "stdout").read_text()
     assert "a_fuzzer failed without writing a crash input" in started
