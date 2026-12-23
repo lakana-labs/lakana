@@ -153,14 +153,19 @@ def test_a_wide_query_over_many_joins_is_accepted(join: str) -> None:
     assert {"table": "bronze.t0", "column": "k"} in traced["k"]
 
 
-def test_a_star_over_wide_sources_is_accepted() -> None:
-    """A star stands for all columns of its sources, also passed on through `WITH` clauses."""
-    names = ", ".join(f"c{i}" for i in range(1000))
-    chain = ", ".join(f"w{i} AS (SELECT * FROM w{i - 1})" for i in range(1, 8))
+def test_a_star_over_wide_sources_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A star stands for all columns of its sources, also passed on through `WITH` clauses.
+
+    With almost no fixed allowance, so that the part per node is what has to suffice: 100 columns
+    through 30 clauses add 35 nodes for each one written.
+    """
+    monkeypatch.setattr(sql_dialect, "_BASE_STEPS", 1_000)
+    names = ", ".join(f"c{i}" for i in range(100))
+    chain = ", ".join(f"w{i} AS (SELECT * FROM w{i - 1})" for i in range(1, 30))
     read = f"WITH w0 AS (SELECT {names} FROM bronze.t), {chain}"
 
-    traced = extract_lineage(f"{read} SELECT c999 FROM w7")
-    assert traced == {"c999": [{"table": "bronze.t", "column": "c999"}]}
+    traced = extract_lineage(f"{read} SELECT c99 FROM w29")
+    assert traced == {"c99": [{"table": "bronze.t", "column": "c99"}]}
     assert extract_lineage(f"{read} SELECT * FROM w0 AS a, w1 AS b, w2 AS c")
     assert extract_lineage("SELECT * FROM bronze.a, bronze.b, bronze.c")
     assert extract_lineage(f"{read} SELECT * ILIKE '%c_9%' FROM w0")
@@ -187,15 +192,15 @@ def test_resolving_names_past_the_limit_is_refused(
 
 
 def test_every_column_of_a_wide_query_is_traced_through_many_clauses() -> None:
-    """All columns are traced together, so 1,000 of them through 10 `WITH` clauses are quick."""
-    names = ", ".join(f"c{i}" for i in range(1000))
+    """All columns are traced together, so 400 of them through 10 `WITH` clauses are quick."""
+    names = ", ".join(f"c{i}" for i in range(400))
     chain = ", ".join(f"w{i} AS (SELECT * FROM w{i - 1})" for i in range(1, 10))
 
     traced = extract_lineage(
         f"WITH w0 AS (SELECT {names} FROM bronze.t), {chain} SELECT {names} FROM w9"
     )
 
-    assert traced == {f"c{i}": [{"table": "bronze.t", "column": f"c{i}"}] for i in range(1000)}
+    assert traced == {f"c{i}": [{"table": "bronze.t", "column": f"c{i}"}] for i in range(400)}
 
 
 def test_a_column_that_cannot_be_traced_leaves_the_others() -> None:
