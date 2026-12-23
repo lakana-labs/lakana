@@ -110,7 +110,7 @@ export function DriftResultState({ state }: { readonly state: string }): JSX.Ele
 
 /**
  * How a model or a version drifts, as a pill: the state of its newest scoring run's results that
- * most needs a look, or No results yet for one without any.
+ * most needs a look, or No results for one without any.
  *
  * @param props - The summary.
  * @param props.summary - The newest scoring run's summary; null when no run has results.

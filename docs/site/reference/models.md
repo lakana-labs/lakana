@@ -1207,8 +1207,8 @@ the column and segment, the measure's value (`PSI 3.69` or `null rate 12.0 %`, o
 result with `observed` and `band` (the new and the usual values), `measure`, `alert`, the scoring
 asset's `table`, the `scoring_set`, the `snapshots` it read, `run_id` and `observed_at`. `lakana
 model version show` sums up the version's newest scoring run in a `drift` line: its worst state, how
-many columns fired, the run and when, or `no drift results yet` when it was not scored, or scored without a
-column that drift watches.
+many columns fired, the run and when, or `no drift results`: it was not scored, no scoring run
+judged anything for drift, or the results are past their retention.
 
 **Drift in the models list.** `lakana model list` (`GET /environments/{env}/models`,
 `client.models.list`) shows, for each model, when it was last trained and how it drifts, so you
@@ -1217,7 +1217,7 @@ can see which model in production needs a look without opening each one:
 | Field | Column | What it says |
 |---|---|---|
 | `trained_at` | `trained` | When the current version was stored; `null` while the model has no live version. |
-| `drift` | `drift` | Of the versions the model's pointers name, the newest scoring run that most needs a look: `fired` before `no_metrics`, `no_history`, a state this server does not know and `ok`; a tie goes to the newer run, and between runs judged at the same moment to the higher version. With no pointer standing, the current version's newest run. `null` (an empty column) when none of those versions was scored. |
+| `drift` | `drift` | Of the versions the model's pointers name, the newest scoring run that most needs a look: `fired` before `no_metrics`, `no_history`, a state this server does not know and `ok`; a tie goes to the newer run, and between runs judged at the same moment to the higher version. With no pointer standing, the current version's newest run. `null` (an empty column) when none of those versions has drift results. |
 
 `drift` has the fields of a version's own `drift` (`state`, `fired`, `checked_at`, `run_id`) and
 `version`, the version that run scored; the column prints them as `fired v7`. A version's own
@@ -1529,7 +1529,7 @@ before this was added). A commit answers the version; when it says `tracked: fal
 the same commit again writes what is missing. `current_version` of a model is its highest live version that
 carries a record. A model has `pointers` (`{"champion": 3}`), and a version the pointers that
 name it (`["champion"]`); both are empty when none stands. A version has `drift`, the summary of
-its newest scoring run (`{state, fired, checked_at, run_id}`), or `null` before it was scored and
+its newest scoring run (`{state, fired, checked_at, run_id}`), or `null` when it has no drift results and
 in a commit's answer. `deployed_by` is a principal's name,
 `null` once it is deleted and for a task token. The request body is limited like every JSON body
 (1 MiB by default).

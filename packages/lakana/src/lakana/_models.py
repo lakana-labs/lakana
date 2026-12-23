@@ -1684,8 +1684,8 @@ class QueryStatus:
     error_message
         Set when `status` is `FAILED` or `CANCELLED`.
     lineage
-        Column lineage, set only when `status` is `SUCCEEDED`, and `None` even then when it is too
-        long to trace, as for a sum of thousands of columns.
+        Column lineage, set only when `status` is `SUCCEEDED`. It can be `None` even then, for
+        example when it is too long to trace.
     write_mode
         A write run's mode, `None` for a read.
     target
@@ -5777,7 +5777,7 @@ class ModelVersion:
         predates pointers.
     drift
         How the version's newest scoring run compared with its training data and its earlier
-        runs; `None` before it was scored, and from a server that predates model drift.
+        runs; `None` when it has no drift results, and from a server that predates model drift.
     """
 
     artifact: ArtifactVersion

@@ -124,7 +124,10 @@ def test_deploy_dry_run_redeploy_and_rollback(
     second = _git(project, "rev-parse", "HEAD")
     _ok(invoke_cli(state, "deploy", "--env", "dev"))
     redeploy = _ok(invoke_cli(state, "deploy", "--env", "dev"))
-    assert "No table or job changes." in redeploy.stdout
+    assert (
+        "No changes to list. Most settings in lakana.yaml apply without being listed."
+        in redeploy.stdout
+    )
     _ok(invoke_cli(state, "rollback", "--env", "dev", "--to-previous"))
     assert first in _ok(invoke_cli(state, "deployments", "--env", "dev")).stdout
     _ok(invoke_cli(state, "rollback", "--env", "dev", "--to", second))

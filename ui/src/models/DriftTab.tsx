@@ -496,8 +496,8 @@ export interface DriftTabProps {
 }
 
 /**
- * Renders the summary of the newest scoring run, then its results; a version never scored says
- * so and reads nothing more.
+ * Renders the summary of the newest scoring run, then its results; a version without any
+ * says so and reads nothing more.
  *
  * @param props - The model and the version.
  * @param props.modelRef - The model.

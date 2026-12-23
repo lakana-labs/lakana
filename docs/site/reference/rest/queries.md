@@ -109,7 +109,7 @@ Answer fields: `QueryStatusOut`
 | `query_id` | text | yes | The query's id. |
 | `status` | text | yes | `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED` or `CANCELLED`. |
 | `error_message` | text or null | no | Set when `status` is `FAILED` or `CANCELLED`. |
-| `lineage` | mapping of text to list of mapping of text to text or null | no | Column lineage, set only when `status` is `SUCCEEDED`, and `null` even then when it is too long to trace, as for a sum of thousands of columns. |
+| `lineage` | mapping of text to list of mapping of text to text or null | no | Column lineage, set only when `status` is `SUCCEEDED`. It can be `null` even then, for example when it is too long to trace. |
 | `write_mode` | text or null | no | A write run's mode, `None` for a read. |
 | `target` | text or null | no | A write run's target, as submitted. |
 | `rows_written` | whole number or null | no | Rows a write run wrote. |
@@ -165,7 +165,7 @@ Answer fields: `QueryStatusOut`
 | `query_id` | text | yes | The query's id. |
 | `status` | text | yes | `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED` or `CANCELLED`. |
 | `error_message` | text or null | no | Set when `status` is `FAILED` or `CANCELLED`. |
-| `lineage` | mapping of text to list of mapping of text to text or null | no | Column lineage, set only when `status` is `SUCCEEDED`, and `null` even then when it is too long to trace, as for a sum of thousands of columns. |
+| `lineage` | mapping of text to list of mapping of text to text or null | no | Column lineage, set only when `status` is `SUCCEEDED`. It can be `null` even then, for example when it is too long to trace. |
 | `write_mode` | text or null | no | A write run's mode, `None` for a read. |
 | `target` | text or null | no | A write run's target, as submitted. |
 | `rows_written` | whole number or null | no | Rows a write run wrote. |

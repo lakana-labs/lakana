@@ -151,7 +151,7 @@ export interface ModelVersionOut extends StoredVersionOut {
   readonly tracked: boolean | null;
   /** The pointers that name this version now. */
   readonly pointers: readonly string[];
-  /** How its newest scoring run compared; null before it was scored. */
+  /** How its newest scoring run compared; null when it has no drift results. */
   readonly drift: ModelDriftSummaryOut | null;
 }
 

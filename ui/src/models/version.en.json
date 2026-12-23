@@ -104,7 +104,7 @@
   "drift": {
     "summary": "Drift",
     "checked": "checked",
-    "never": "This version was never scored with drift on. A scoring run with drift on judges each feature against the training data.",
+    "never": "This version has no drift results. A scoring run with drift on judges each feature against the training data.",
     "noRun": "The newest run is not named, so its results cannot be listed.",
     "newest": "Results of the newest run",
     "count_one": "{{count}} result of the newest run",

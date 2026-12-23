@@ -241,5 +241,5 @@ def test_version_show_prints_a_drift_line(tmp_path: Path) -> None:
         return _flat(result.stdout)
 
     assert "drift fired, 2 column(s) fired in run run-9, 2026-12-10 06:00 UTC" in shown("2")
-    assert "drift no drift results yet" in shown("1")
+    assert "drift no drift results" in shown("1")
     assert "drift ok, 2026-12-10 06:00 UTC" in shown("3")

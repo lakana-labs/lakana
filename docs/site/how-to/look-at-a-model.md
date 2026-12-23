@@ -22,8 +22,8 @@ chosen one yet, it asks you to choose. Each row shows:
 - the model's name, as `namespace.name`;
 - the version each of **Champion** and **Challenger** names, or **None**;
 - **Drift**: **Needs a look** when the newest scoring run of a version a pointer names found
-  columns that moved, **Steady** when it found none, and **No results yet** when no scoring run has
-  judged one;
+  columns that moved, **Steady** when it found none, and **No results** when there is no
+  drift result to show;
 - how many versions the model has had, the newest version's format and when it was last trained.
 
 A format that runs code when it is loaded, such as `pickle`, is marked **Runs code when loaded**.

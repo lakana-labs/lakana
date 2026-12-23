@@ -75,7 +75,7 @@ describe("the Models area's words", () => {
     expect(screen.getByText("Needs a look").closest(".pill")).toHaveClass("pill-warn");
     expect(screen.getByText("Steady").closest(".pill")).toHaveClass("pill-ok");
     expect(screen.getByText("Not judged yet: too little history")).toHaveClass("pill-neutral");
-    expect(screen.getByText("No results yet")).toHaveClass("pill-neutral");
+    expect(screen.getByText("No results")).toHaveClass("pill-neutral");
     expect(container.querySelectorAll(".pill")).toHaveLength(4);
   });
 });
