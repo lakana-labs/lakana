@@ -896,7 +896,7 @@ def main() -> None:
     if settings.run.sweep_interval <= 0:
         logger.info(
             "LAKANA_RUN__SWEEP_INTERVAL=0: the sweeps are off, so expired artifact uploads "
-            "and table uploads, "
+            "and table uploads, the stored result parts of finished tasks, "
             "artifact files nothing names, tables whose retention has passed, the files of "
             "dropped tables and of tables whose create never finished, "
             "code archives of failed deploys, table read counts past "

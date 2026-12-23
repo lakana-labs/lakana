@@ -3581,7 +3581,8 @@ rules, `max_write_rows`, the audit event and the lineage are that code's.
   clears the mark and can be sent again; one whose outcome is unknown (`WriteOutcomeUnknownError`)
   keeps it and records `commit_unknown`, so a repeat is answered `UploadOutcomeUnknown` (409, code
   `upload_outcome_unknown`, look at the table) and an append never lands twice. A cancellation or an exit keeps the mark
-  too. A repeat while the first still writes is answered `UploadCommitRunning` (409, code
+  too. An error of that record is logged and never replaces the write's own error
+  (`test_an_unknown_outcome_is_answered_even_when_it_cannot_be_recorded`). A repeat while the first still writes is answered `UploadCommitRunning` (409, code
   `upload_commit_running`), the only answer the SDK waits on, by its code. A part sent once the commit has begun gets 409
   (`UPLOAD_CLOSED`). Once committed, the
   result is recorded and a repeated commit returns it for one upload lifetime from when the
@@ -3615,10 +3616,16 @@ rules, `max_write_rows`, the audit event and the lineage are that code's.
   update fails on a row that still exists, the part is answered 404, and the file it wrote stays
   under `_artifacts/table-uploads/<id>/` with no row to name it. The window is one part's write
   at the very end of an upload lifetime; the file is at most one part.
-- **Residual: the commit's answer after a crash.** A server that stops after the table's commit
-  and before the result is recorded leaves the upload marked; a repeated commit then says it
-  cannot tell (`UPLOAD_COMMITTING`) and names the table to look at, instead of writing the rows
-  again.
+- **Residual: the commit's answer after a crash.** A server process killed during a commit
+  (SIGKILL, out of memory, an eviction), or one that cannot reach the database to record
+  `commit_unknown`, leaves the upload marked without an outcome. A repeated commit is then
+  answered as one that still runs (`UploadCommitRunning`, until the upload expires at least a day after the
+  commit began, `COMMIT_HOLD`) and never writes the rows again; its text says that a commit whose
+  server stopped may have been cut off and names the table to look at. The SDK asks again until
+  its timeout. The mark is not aged out: no setting bounds how long a commit runs (the server has
+  no request timeout, `LAKANA_APPEND__READ_TIMEOUT_SECONDS` covers the reading of a request's body
+  only, and a commit streams up to `MAX_UPLOAD_PARTS` parts from storage), so an age could call a
+  commit that still writes unknown.
 
 ## Table locations: the claim, the fence and the sweep (#90)
 

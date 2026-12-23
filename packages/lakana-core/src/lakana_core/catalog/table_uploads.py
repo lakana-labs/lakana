@@ -119,8 +119,9 @@ UPLOAD_PARTS_CHANGED = (
     "every part is answered."
 )
 UPLOAD_COMMITTING = (
-    "The commit of upload {upload_id} has started already and is still writing {table}; send "
-    "the commit again once it has finished to get its result."
+    "The commit of upload {upload_id} has started already and has no result yet; send the commit "
+    "again once it has finished to get its result. If the server stopped since, the commit may "
+    "have been cut off: look at {table}'s latest snapshot before you send the rows again."
 )
 UPLOAD_OUTCOME_UNKNOWN = (
     "The commit of upload {upload_id} was interrupted, and whether it wrote {table} is not known. "
@@ -134,7 +135,10 @@ UPLOAD_CLOSED = (
 
 
 class UploadCommitRunning(ConflictError):
-    """A commit of the upload still runs (`UPLOAD_COMMITTING`); asking again later gets its result.
+    """A commit of the upload has no result yet (`UPLOAD_COMMITTING`); ask again later for it.
+
+    It still runs, or its server process was killed in the middle: nothing tells the two apart,
+    and no setting bounds how long a commit may run, so an old mark is never read as unknown.
 
     Its own code, so a client that sent a commit again after a lost answer can tell it from
     `UploadOutcomeUnknown` by the error's code and wait.
@@ -902,11 +906,7 @@ class TableUploadService:
         except WriteOutcomeUnknownError:
             # Whether the write landed is not known: the mark stays, so a repeat is answered
             # `UPLOAD_OUTCOME_UNKNOWN` (look at the table) and never writes the rows again.
-            self._session.rollback()
-            self._session.execute(
-                update(TableUpload).where(TableUpload.id == upload_id).values(commit_unknown=True)
-            )
-            self._session.commit()
+            self._mark_unknown(upload_id)
             raise
         except Exception:
             # `write_batches` lets any other error out only once it knows nothing landed
@@ -922,14 +922,7 @@ class TableUploadService:
         except BaseException:
             # A cancellation or an exit in the middle of the write: the mark stays, and it is
             # told apart from a running commit where that can still be recorded.
-            self._session.rollback()
-            with contextlib.suppress(Exception):
-                self._session.execute(
-                    update(TableUpload)
-                    .where(TableUpload.id == upload_id)
-                    .values(commit_unknown=True)
-                )
-                self._session.commit()
+            self._mark_unknown(upload_id)
             raise
         self._session.execute(
             update(TableUpload)
@@ -953,6 +946,34 @@ class TableUploadService:
                 type(exc).__name__,
             )
         return result
+
+    def _mark_unknown(self, upload_id: uuid.UUID) -> None:
+        """Record that a commit's outcome is not known, where that can still be recorded.
+
+        Called while an error is on its way to the caller. The database may be what failed, so
+        an error of this write is logged and never replaces the one the caller is owed; the
+        upload then keeps its mark, and a repeat is answered `UploadCommitRunning`.
+
+        Parameters
+        ----------
+        upload_id
+            The upload.
+        """
+        try:
+            self._session.rollback()
+            self._session.execute(
+                update(TableUpload).where(TableUpload.id == upload_id).values(commit_unknown=True)
+            )
+            self._session.commit()
+        except Exception as exc:
+            logger.warning(
+                "Could not record that the outcome of table upload %s is not known (%s); sending "
+                "its commit again answers that it is still running.",
+                upload_id,
+                type(exc).__name__,
+            )
+            with contextlib.suppress(Exception):
+                self._session.rollback()
 
     @staticmethod
     def _marked(upload_id: uuid.UUID, table: str, unknown: bool) -> ConflictError:

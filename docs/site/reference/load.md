@@ -142,7 +142,9 @@ SDK asks again every few seconds until it has finished. A commit that failed bef
 conflict, a refusal, a storage error) can be sent again. If the server could not learn whether a
 commit landed, the upload stays marked: a repeated commit raises `Conflict` (code
 `upload_outcome_unknown`) naming the table, and you look at its latest snapshot rather than send
-the rows again. Once the commit has begun, the upload takes no more parts.
+the rows again. A server that was killed in the middle of a commit could not note even that: a
+repeated commit then keeps answering that the first one has no result yet (code
+`upload_commit_running`), and you look at the table in the same way. Once the commit has begun, the upload takes no more parts.
 
 ## REST route
 
