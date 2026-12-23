@@ -1111,7 +1111,8 @@ def churn_scores(model: lakana.Model, rows: pl.DataFrame) -> pl.DataFrame:
 | `by` | none | At most 2 columns that split the rows into segments, such as `["horizon"]` for a forecast; each segment is compared with the same segment of the reference. At most 100 segments per run: more give `no_metrics` with reason `too_many_segments`. |
 
 The rows of a run are those whose `scored_at` is the run's time, so an append table that keeps
-earlier runs is read for this run alone, at the snapshot its write made. They are grouped by
+earlier runs is read for this run alone, at the snapshot its write made. A resumed run shares the
+scheduled time of the run it resumes, so rows that run had already appended count too. They are grouped by
 `model_version`: the champion's and a challenger's are judged each against its own. Each scoring
 asset is compared with its own earlier runs, so two assets that score one version never mix. A
 version's first run gives `no_history`; a version that keeps scoring unusually from its first run keeps that

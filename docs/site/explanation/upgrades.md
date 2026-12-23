@@ -156,9 +156,12 @@ number of its run ([The run](../reference/python-assets.md#the-run)). It needs a
 this release and a project locked with the `lakana` of this release.
 
 A run started with `lakana runs resume` now keeps the scheduled time of the run it resumes. Before,
-its `scheduled_for` was empty in the API and in `lakana runs show`. For a model, the resumed run
-scores and judges as of that scheduled time, no longer as of its own start: the time features are
-read at, the predictions' `scored_at` column and the cut-off for outcomes.
+its `scheduled_for` was empty in the API and in `lakana runs show`. An asset that
+scores with a model or reads outcomes now works as of that scheduled time, no longer as of the
+resumed run's own start: the time features are read at, the predictions' `scored_at` column and the
+cut-off for outcomes. Resume a failed run before the next one: if a newer run has succeeded since,
+resuming the older one writes the older day's data over the newer in a table that is replaced. Start
+a fresh run instead.
 
 ### A model whose run principal may not write its tables fails once
 

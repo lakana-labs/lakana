@@ -1649,7 +1649,7 @@ class RunService:
         trigger
             What started it; `None` for an ad-hoc run.
         scheduled_for
-            For a scheduled run, the time the schedule named.
+            The time the schedule named, for a scheduled run or one that resumes it.
         missed
             How many earlier scheduled times the run stands in for.
         merged
@@ -1843,7 +1843,7 @@ class RunService:
         trigger
             What started it; `None` for an ad-hoc run.
         scheduled_for
-            For a scheduled run, the time the schedule named.
+            The time the schedule named, for a scheduled run or one that resumes it.
         missed
             How many earlier scheduled times the run stands in for.
         merged
@@ -2072,7 +2072,7 @@ class RunService:
         trigger
             What starts the run. ``schedule`` needs no caller and only the bound principal.
         scheduled_for
-            For a scheduled run, the time the schedule named.
+            The time the schedule named, for a scheduled run or one that resumes it.
         missed
             How many earlier scheduled times the run stands in for.
 
