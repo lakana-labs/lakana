@@ -398,7 +398,7 @@ free text by default, and the gate reads a joined list as a choice, so a GPL cla
 `License: MIT` would pass.
 A Python package whose metadata names no licence (`pip-licenses` reports `UNKNOWN`, or the text is empty, `none` or `n/a`; the same on the npm
 side) fails too, unless it has an entry in `UNKNOWN_PYTHON_LICENCES`, keyed by name and version, that records the licence read from its own
-files and where it was checked (`atheris` 3.1.0: Apache-2.0, the bundled `LICENSE` file). Another version fails until checked
+files and where it was checked (`atheris` 3.1.0: Apache-2.0, and `skops` 0.16.0: MIT, each from the bundled `LICENSE` file). Another version fails until checked
 again, and an entry whose package is no longer unknown or installed fails as stale.
 It matches license metadata case-insensitively against ten copyleft families (short ids match
 as whole tokens, so `Simplified BSD` is not MPL), with
@@ -416,7 +416,7 @@ UNLISTED, naming the package, its licence and the next step: an entry in `ACCEPT
 keyed by the exact package name and the licence, with a one-line reason, or another
 dependency. A permissive licence is added to `PERMISSIVE` when a dependency first needs it,
 never ahead. Entries today: `spdx-exceptions` (CC-BY-3.0) and `caniuse-lite` (CC-BY-4.0), npm
-data read at build time, and `pycryptodome` (Public Domain, beside BSD; test only). An entry no
+data read at build time, `pycryptodome` (Public Domain, beside BSD; test only) and `numpy` (Zlib, beside BSD; test only). An entry no
 package relies on fails as stale. A Python distribution with several classifiers is reported
 with them joined by `; `; they count as alternatives (`OR`), so `BSD License; Public Domain`
 passes under BSD.

@@ -164,6 +164,17 @@ resuming the older one writes the older day's data over the newer in a table tha
 adds rows with an older `scored_at` to one that is appended to, which a reader that keeps a
 watermark on that column skips. Start a fresh run instead.
 
+### statsforecast and sktime models are stored without pickle
+
+An asset that returns a statsforecast or sktime model without a `format` used to fail; its model is
+now stored in the new format `skops-arrow`
+([Models](../reference/models.md#storing-a-version)). `format="pickle"` still works, and versions
+stored before are unchanged. Upgrade the server first: an older server refuses to store a version in
+a format it does not know. Then lock the projects that train and those that load such a model with
+the `lakana` of this release; an older one refuses to load the version, naming the format. Only
+statsforecast's `SeasonalNaive` needs no setting; for any other forecaster the refusal names the
+types to list under `models.skops_trusted`. No migration.
+
 ### A model whose run principal may not write its tables fails once
 
 A model asset whose run principal may not create or write the model's `<model>__params` and

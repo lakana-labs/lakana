@@ -1504,9 +1504,9 @@ A trained model, as an asset declared ``@asset(output="model")`` returns it.
 
 Lakana stores it in a safe format as the next version of the model, and records, without further code, what it was trained on: the training set's input snapshots, the feature list (names and types), the commit, the run, and its params. A model asset's function ends with ``return lakana.Model(model, params={"C": 1.0})``, and may call ``lakana.log_metrics(auc=0.91)`` before it.
 
-``lakana.Model(model, *, params=None, format=None, features=None)``: `model` is the trained model; `params` its training settings by name (a text of at most 1,000 characters, a whole number, a finite number or `True`/`False` each, at most 256 with those `log_params` adds); `format` one of ``skops``, ``lightgbm``, ``xgboost`` or ``pickle``, chosen by the model's type when left out; `features` the columns the model takes, in order, which by default are every feature column of the asset's one training set.
+``lakana.Model(model, *, params=None, format=None, features=None)``: `model` is the trained model; `params` its training settings by name (a text of at most 1,000 characters, a whole number, a finite number or `True`/`False` each, at most 256 with those `log_params` adds); `format` one of ``skops``, ``skops-arrow``, ``lightgbm``, ``xgboost`` or ``pickle``, chosen by the model's type when left out; `features` the columns the model takes, in order, which by default are every feature column of the asset's one training set.
 
-The format follows the model's type: skops for scikit-learn, LightGBM's text format, XGBoost's JSON. Anything else needs ``format="pickle"``, which marks the version as code that runs when it is loaded.
+The format follows the model's type: skops for scikit-learn, skops-arrow (skops, with the model's pandas data as Arrow) for statsforecast and sktime, LightGBM's text format, XGBoost's JSON. Anything else needs ``format="pickle"``, which marks the version as code that runs when it is loaded.
 
 ### `Model.feature_names`
 
@@ -1607,7 +1607,7 @@ One model: an artifact whose versions carry the record of what they were trained
 | `uuid` | `str` | Its artifact's id. |
 | `current_version` | `int | None` | The highest live model version; `None` while it has none. |
 | `versions` | `int` | How many model versions it has had, deleted ones included. |
-| `latest_format` | `str | None` | The format of its newest version (``skops``, ``lightgbm``, ``xgboost`` or ``pickle``); `None` before the first. |
+| `latest_format` | `str | None` | The format of its newest version (``skops``, ``skops-arrow``, ``lightgbm``, ``xgboost`` or ``pickle``); `None` before the first. |
 | `runs_code_versions` | `int` | How many of its live versions run code when loaded (format ``pickle``). |
 | `defined_by` | `DefinedBy | None` | The deployed project file that declares it; `None` when none does. |
 | `pointers` | `dict[str, int]` | Each pointer that stands in the environment, by name, to the version it names (``{"champion": 3}``); empty when none does, and from a server that predates pointers. |
@@ -1769,7 +1769,7 @@ A table you may not read is not named anywhere in it, and `restricted` is empty 
 | Field | Type | Description |
 |---|---|---|
 | `artifact` | `ArtifactVersion` | The artifact version: its number, files, run, commit and who stored it. |
-| `format` | `str` | How the file is stored: ``skops``, ``lightgbm``, ``xgboost`` or ``pickle``. |
+| `format` | `str` | How the file is stored: ``skops``, ``skops-arrow``, ``lightgbm``, ``xgboost`` or ``pickle``. |
 | `runs_code` | `bool` | Whether loading the file runs code it carries (``pickle``). Load such a version only when you trust everyone who may deploy the asset that trains it. |
 | `library` | `str | None` | The library that made it. |
 | `library_version` | `str | None` | That library's version. |

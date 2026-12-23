@@ -35,6 +35,7 @@
     "runsCodeSentence": "Loading it runs code it carries; load it only if you trust whoever may deploy the asset that trains it.",
     "format": {
       "skops": "skops",
+      "skops-arrow": "skops with Arrow",
       "lightgbm": "LightGBM",
       "xgboost": "XGBoost",
       "pickle": "pickle"

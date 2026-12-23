@@ -69,7 +69,7 @@ elsewhere is refused at deploy:
 |---|---|
 | `model` | The trained model. |
 | `params` | The training settings to record, by name. Each value is a text of at most 1,000 characters, a whole number, a finite number or `True`/`False`. |
-| `format` | `skops`, `lightgbm`, `xgboost` or `pickle`. Leave it out to choose by the model's type. |
+| `format` | `skops`, `skops-arrow`, `lightgbm`, `xgboost` or `pickle`. Leave it out to choose by the model's type. |
 | `features` | The columns the model takes, in order. Leave it out to take every feature column of the asset's one training set; name them to take fewer, or with several training sets, or without one. |
 
 `lakana.Model` checks what the server would refuse (the format, each param's name and value, a
@@ -82,24 +82,63 @@ reading the model:
 | The model comes from | Format | The file of the version |
 |---|---|---|
 | scikit-learn (an estimator or a pipeline) | `skops` | `model.skops` |
+| statsforecast or sktime (a fitted forecaster) | `skops-arrow` | `model.skops-arrow.zip` |
 | LightGBM (a `Booster`, or a scikit-learn wrapper such as `LGBMClassifier`, stored as its booster) | `lightgbm` | `model.txt` |
 | XGBoost (a `Booster`, `XGBClassifier`, `XGBRegressor` or `XGBRanker`) | `xgboost` | `model.json` |
 | anything else, with `format="pickle"` | `pickle` | `model.pkl` |
 
 The file is exactly what the library reads back, so `lakana artifact download` gives a file you
-can load yourself. A LightGBM scikit-learn wrapper comes back as a `lightgbm.Booster` (`predict`
+can load yourself. `skops-arrow` is the exception: only Lakana puts its two halves together. A LightGBM scikit-learn wrapper comes back as a `lightgbm.Booster` (`predict`
 works, `predict_proba` does not); an XGBoost scikit-learn class comes back as its own class.
 `pickle` marks the version `runs_code: true`: loading it runs code the file carries, so store a
 model as pickle only when no safe format fits.
 
-Lakana brings no model library: list `skops` (with `scikit-learn`), `lightgbm` or `xgboost` in
-your project's own dependencies, next to `lakana[assets]`. A format whose library the task cannot
-import fails the run, naming the package to add.
+**Models that hold pandas data.** A fitted forecaster keeps the dates and values it was trained
+on, as pandas objects, which skops alone cannot store. `skops-arrow` stores the model with skops and
+each pandas index, series and frame beside it as Arrow data, in one zip file. Frequencies come back
+as they were and time zones by their name (`Europe/Berlin`, `UTC`, `+02:00`), so the next forecast
+date is right. Only a frequency on one level of a `MultiIndex` is not kept. Any other model that keeps pandas
+data, such as a scikit-learn pipeline with a DataFrame in it, can ask for it with
+`format="skops-arrow"`.
+
+The file is loaded once when it is stored, and compared with your model. What would not load, or
+would come back as something else, is refused then, with its place in the model: a text column that
+also holds numbers or `nan` in place of `None`, a subclass of DataFrame, a dict whose keys differ
+only in their type (`1` and `"1"`). A model that holds more than 2 GiB unpacked is refused too.
+
+**A stored forecaster carries its past values.** Whoever may read a model can read everything in
+its file. A fitted statsforecast or sktime model holds the series it was trained on, so its readers
+see those values without the table's [column masks](../how-to/mask-a-column.md) and [row
+filters](../how-to/filter-rows.md). This holds for every format, pickle included. Give
+`READ_TABLE` on such a model only to those who may see the values.
+
+Lakana brings no model library: list `skops` (with `scikit-learn`, `statsforecast` or `sktime`),
+`lightgbm` or `xgboost` in your project's own dependencies, next to `lakana[assets]`. A format whose
+library the task cannot import fails the run, naming the package to add. `skops-arrow` needs skops
+0.16 or newer.
 
 **Types skops does not trust.** skops loads only the types it knows. A model that holds a type of
 your own (a transformer in your `src/`, for example) is refused when it is stored, unless your
 `lakana.yaml` lists it under [`models.skops_trusted`](lakana-yaml.md#models). The consumer checks
 the list of its own project again before it loads the file.
+
+For `skops-arrow`, Lakana itself trusts a short list of forecasting types, each reviewed for what a
+crafted file could make it do. One forecaster needs nothing in `models.skops_trusted`:
+statsforecast's `SeasonalNaive`, trained on pandas data. Every other one is refused with the names
+of its types, sktime's forecasters and statsforecast's `AutoARIMA`, `AutoETS`, `AutoTheta`,
+`AutoCES` and `MSTL` among them. So are a model trained on polars data, a business-day frequency
+given as a pandas offset, and an sktime model of several series. A type is not trusted when it does
+not check its state, or was not reviewed. List it when you trust everyone who can store a version
+of the model, as you would for pickle:
+
+```yaml title="lakana.yaml"
+models:
+  skops_trusted: [statsforecast.models.AutoETS]
+```
+
+The review holds for the versions it read: statsforecast 2.1, pandas 2.3 and 3.1. With another
+version in your project even the types Lakana trusts have to be listed; the message names them and
+the versions.
 
 **Metrics and params while the function runs.** `lakana.log_metrics({"auc": 0.91})` (or
 `lakana.log_metrics(auc=0.91)`) and `lakana.log_params(...)` record values on the version the task
@@ -120,10 +159,12 @@ names exactly those columns.
 | Message | Phase | What to do |
 |---|---|---|
 | `an asset with output="model" returns lakana.Model(...), got <type>` | `validate` | Return `lakana.Model(model, ...)`. |
-| `Lakana has no safe format for a <type> (from <module>); convert it to a scikit-learn, LightGBM or XGBoost model, or store it with lakana.Model(model, format="pickle"), which marks the version as code that runs when it is loaded` | `validate` | Use a model of one of those libraries, or opt into pickle. |
+| `Lakana has no safe format for a <type> (from <module>); convert it to a scikit-learn, LightGBM, XGBoost, statsforecast or sktime model, or store it with lakana.Model(model, format="pickle"), which marks the version as code that runs when it is loaded` | `validate` | Use a model of one of those libraries, or opt into pickle. |
 | ``format '<format>' needs the package <package>, which the task environment cannot import; add <package> to the project's dependencies and run `uv lock` `` | `validate` | Add the package and lock again. |
 | `format '<format>' stores a <library> model, but the asset returned a <type> (from <module>); return the <library> model itself, or choose another format` | `validate` | Return the model the format stores, or leave `format` out. |
-| `the model holds types that skops loads only when trusted: <types>. If you trust them, add them to models.skops_trusted in lakana.yaml and deploy; otherwise build the model from types skops knows` | `validate` | List the types, or use types skops knows. |
+| `the model holds types that skops loads only when trusted: <types>. If you trust them, add them to models.skops_trusted in lakana.yaml and deploy; otherwise build the model from types skops knows` | `validate` | List the types, or use types skops knows. The message may go on: `Lakana trusts <types> by itself only with <library> <versions>; the task environment has <version>`: list the types, or lock a version named there. |
+| `the <type> (from <module>) cannot be stored as skops-arrow: <reason>. Change the model, or store it with lakana.Model(model, format="pickle"), which marks the version as code that runs when it is loaded` | `validate` | Change what the reason names, or opt into pickle. |
+| ``format 'skops-arrow' needs skops 0.16 or newer; the task environment has <version>. Raise it in the project's dependencies and run `uv lock` `` | `validate` | Raise skops and lock again. |
 | `features= names <names>, which training set '<parameter>' does not give; name columns of its feature tables: <columns>` | `validate` | Name columns of the training set's feature tables. |
 | `features= names <names>, which none of the training sets gives; name columns of their feature tables: <columns>` | `validate` | The same, with several training sets. |
 | `the asset has <count> training sets; say which columns the model uses with lakana.Model(model, features=[...])` | `validate` | Name the features. |
@@ -164,7 +205,7 @@ as `model` and the project deploys manifest version 17. The parameter receives:
 | `feature_names` | Their names. |
 | `version` | The version loaded. |
 | `params`, `metrics` | The version's params and metrics. |
-| `format` | `skops`, `lightgbm`, `xgboost` or `pickle`. |
+| `format` | `skops`, `skops-arrow`, `lightgbm`, `xgboost` or `pickle`. |
 | `runs_code` | `True` for a version stored with pickle. |
 
 **Which version.** A plain name such as `"gold.churn_model"` reads the latest version: the one a
@@ -175,11 +216,11 @@ names ([Scoring by pointer](#scoring-by-pointer)). A version stored as a plain a
 name was a model) is not loaded.
 
 **How it is loaded.** The reader is the version's recorded format, never another: skops for
-`skops`, `lightgbm.Booster(model_file=...)` for `lightgbm` (a LightGBM scikit-learn wrapper comes
+`skops`, skops and Arrow for `skops-arrow`, `lightgbm.Booster(model_file=...)` for `lightgbm` (a LightGBM scikit-learn wrapper comes
 back as a `Booster`), the recorded class for `xgboost` when it is `Booster`, `XGBClassifier`,
 `XGBRegressor` or `XGBRanker` (any other recorded class loads as a `Booster`), and pickle for
-`pickle`. A skops file is checked first against the reading project's own
-[`models.skops_trusted`](lakana-yaml.md#models), whatever the trainer's project trusted. A pickle
+`pickle`. A `skops` or `skops-arrow` file is checked first against the reading project's own
+[`models.skops_trusted`](lakana-yaml.md#models), whatever the trainer's project trusted; nothing in the file is built before that. A pickle
 version is loaded only when the reading project's `lakana.yaml` lists the model under
 [`models.load_pickle`](lakana-yaml.md#models); without it the task fails before the file is
 fetched.
@@ -1226,7 +1267,7 @@ Every field is written when the version is stored and never changes afterwards.
 
 | Field | What it says |
 |---|---|
-| `format` | How the file is stored: `skops` (scikit-learn), `lightgbm` (LightGBM's text format), `xgboost` (XGBoost's JSON) or `pickle`. |
+| `format` | How the file is stored: `skops` (scikit-learn), `skops-arrow` (statsforecast and sktime: skops, with the pandas data as Arrow), `lightgbm` (LightGBM's text format), `xgboost` (XGBoost's JSON) or `pickle`. |
 | `runs_code` | Whether loading the file runs code that the file carries. `true` exactly for `pickle`. Lakana sets it from the format; nothing a run sends changes it. |
 | `library`, `library_version` | The library that made the model and its version, for example `scikit-learn` and `1.5.2`; `null` when not known. |
 | `model_class` | The model's class, for example `sklearn.pipeline.Pipeline`. For `xgboost` it is one of `xgboost.Booster`, `xgboost.XGBClassifier`, `xgboost.XGBRegressor` and `xgboost.XGBRanker`. |
@@ -1288,7 +1329,7 @@ The refusals:
 | ``Training set `<parameter>`: the columns feature table `<table>` had when this task read it cannot be found (its snapshot is gone, or no read of this task saw it); run the asset again.`` | 409. The snapshot the read saw has been expired since, no read of the run saw the table, or the run may no longer read it. The harness retries the task. |
 | ``The columns of feature table `<table>` could not be read (storage error); run the asset again.`` | 503. The table's metadata could not be read; the harness retries the task. |
 | ``Task '<asset>' trains a model and stores its versions with their training record; this task's lakana package is older than the server. Lock the project with the lakana of the server's release and deploy again.`` | A model task used the plain artifact commit. |
-| `format must be one of skops, lightgbm, xgboost or pickle, not <value>.` | An unknown format. |
+| `format must be one of skops, skops-arrow, lightgbm, xgboost or pickle, not <value>.` | An unknown format. |
 | `model_class <value> is not one Lakana restores for format xgboost; it restores xgboost.Booster, xgboost.XGBClassifier, xgboost.XGBRegressor and xgboost.XGBRanker.` | An XGBoost class outside that list. |
 | `The version records <count> <what>; at most <limit> can be stored with one version.` | Too many params, metrics, features, training sets, feature tables, key columns (32) or columns (2,000) of a feature table, or reads. |
 | `<param or metric> name <name> must be 1 to 128 letters, digits or _ . : / -, starting with a letter, digit or _.` | A name outside the pattern. |

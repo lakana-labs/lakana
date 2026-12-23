@@ -231,8 +231,11 @@ def _sources(
     }
 
 
-_CLEAN_LISTING = [_sources("UNKNOWN", "UNKNOWN", "UNKNOWN", "atheris", "3.1.0")]
-"""A clean environment: the one listed unknown package, so no entry is stale."""
+_CLEAN_LISTING = [
+    _sources("UNKNOWN", "UNKNOWN", "UNKNOWN", name, version)
+    for name, version in UNKNOWN_PYTHON_LICENCES
+]
+"""A clean environment: every listed unknown package, so no entry is stale."""
 
 
 def _stub_python_side(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -627,8 +630,25 @@ def test_another_version_of_a_listed_package_fails() -> None:
     assert find_violations([entry], frozenset()) == [("atheris", "UNKNOWN", "UNKNOWN")]
 
 
-def test_a_stale_unknown_entry_is_reported() -> None:
+def test_the_test_only_model_libraries_pass_with_exactly_their_licences() -> None:
+    """A further licence of numpy, or another version of skops, is judged again."""
+    numpy = {"Name": "numpy", "License": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0"}
+    skops = {"Name": "skops", "License": "UNKNOWN", "Version": "0.16.0"}
+    tqdm = {"Name": "tqdm", "License": "MPL-2.0 AND MIT"}
+    assert find_violations([numpy, skops, tqdm], ALLOWLIST) == []
+    changed = [
+        {**numpy, "License": f"{numpy['License']} AND GPL-3.0-only"},
+        {**numpy, "Name": "other"},
+        {**skops, "Version": "0.17.0"},
+    ]
+    found = [(name, family) for name, _, family in find_violations(changed, ALLOWLIST)]
+    assert found == [("numpy", "GPL"), ("other", UNLISTED), ("skops", "UNKNOWN")]
+
+
+def test_a_stale_unknown_entry_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     """An entry is stale when the package is absent, another version, or now has a licence."""
+    listed = {("atheris", "3.1.0"): UNKNOWN_PYTHON_LICENCES["atheris", "3.1.0"]}
+    monkeypatch.setattr("scripts.check_licenses.UNKNOWN_PYTHON_LICENCES", listed)
     ok = {"Name": "atheris", "License": "UNKNOWN", "Version": "3.1.0"}
     assert find_stale_unknown_entries([ok]) == []
     assert find_stale_unknown_entries([]) == [("atheris", "3.1.0")]

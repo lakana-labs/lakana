@@ -6,7 +6,7 @@ and a parity test pins both.
 
 from typing import Final
 
-MODEL_FORMATS: Final[tuple[str, ...]] = ("skops", "lightgbm", "xgboost", "pickle")
+MODEL_FORMATS: Final[tuple[str, ...]] = ("skops", "skops-arrow", "lightgbm", "xgboost", "pickle")
 """Every format a model version may be stored in."""
 
 RUNS_CODE_FORMATS: Final[frozenset[str]] = frozenset({"pickle"})

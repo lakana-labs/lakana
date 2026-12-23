@@ -95,6 +95,11 @@ ACCEPTED_LICENCES: dict[tuple[str, str], str] = {
         "Python, test only: minio (testcontainers' minio extra) pulls it in; its other licence "
         "is BSD, and only some of its files are public domain; never shipped"
     ),
+    ("numpy", "Zlib"): (
+        "Python, test only: the dependency groups `models` and `forecasting` pull it in; a "
+        "permissive licence of some bundled code, beside BSD-3-Clause; in no package's "
+        "dependencies or extras and in no image (`uv export --no-dev`), never shipped"
+    ),
 }
 """A licence off `PERMISSIVE` that one package may carry, by ``(package, licence)``, with why.
 
@@ -119,6 +124,7 @@ ALLOWLIST: frozenset[str] = frozenset(
         "hypothesis",
         "certifi",
         "pathspec",
+        "tqdm",
         "axe-core",
         "@axe-core/playwright",
         "lightningcss",
@@ -160,6 +166,10 @@ comment justifying it, and adding one is a deliberate decision.
   dependency of every package (`[build-system].requires`); declaring it (and
   therefore `pathspec`) explicitly in `dev` changes nothing about what ships —
   neither is a runtime dependency of any of the four packages.
+* ``tqdm`` — `MPL-2.0 AND MIT`, a transitive dependency of ``statsforecast`` in the
+  `forecasting` dependency group only, used unmodified by the integration tests of the model
+  format `skops-arrow`. It is in no package's dependencies or extras and in no image
+  (confirmed via ``uv export --no-dev``), and is never shipped.
 * ``axe-core`` and ``@axe-core/playwright`` — MPL-2.0, npm, test-time only (Playwright's
   accessibility checks), unmodified, never in the built bundle (dependency-cruiser's
   ``not-to-dev-dep`` rule keeps ``ui/src`` from importing them).
@@ -174,6 +184,12 @@ UNKNOWN_PYTHON_LICENCES: dict[tuple[str, str], tuple[str, str]] = {
         "Apache-2.0",
         "installed atheris 3.1.0: dist-info/licenses/LICENSE is the Apache License 2.0 text; "
         "the package declares no licence field or classifier (checked 2026-11-17)",
+    ),
+    ("skops", "0.16.0"): (
+        "MIT",
+        "installed skops 0.16.0: dist-info/licenses/LICENSE is the MIT License text; the package "
+        "declares no licence field and only the classifier `License :: OSI Approved` (checked "
+        "2026-12-23). Test only, in the groups `models` and `forecasting`; never shipped",
     ),
 }
 """Python distributions whose metadata names no licence, with the licence found and where.

@@ -28,7 +28,7 @@ Request body (application/json, required): `ModelCommitIn`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `record` | mapping of text to any | yes | What the version was trained on and how it is stored: ``format`` (``skops``, ``lightgbm``, ``xgboost`` or ``pickle``), ``library``, ``library_version``, ``model_class``, ``features``, ``training_sets``, ``reads`` (each parameter to the query runs of this attempt that read it), ``params`` and ``metrics``. Checked whole by the server; whether the version runs code when loaded is the server's word, never the record's. |
+| `record` | mapping of text to any | yes | What the version was trained on and how it is stored: ``format`` (``skops``, ``skops-arrow``, ``lightgbm``, ``xgboost`` or ``pickle``), ``library``, ``library_version``, ``model_class``, ``features``, ``training_sets``, ``reads`` (each parameter to the query runs of this attempt that read it), ``params`` and ``metrics``. Checked whole by the server; whether the version runs code when loaded is the server's word, never the record's. |
 | `sources` | list of `ArtifactSourceIn` | no | What the version was made from, for lineage, as an artifact commit names them. |
 
 Answers:
@@ -63,7 +63,7 @@ Answer fields: `ModelVersionOut`
 | `files` | list of `ArtifactFileOut` | yes | Its files; empty in a listing and for a deleted version. |
 | `deleted_versions` | list of whole number | no | The numbers of the versions this commit pruned (`keep_versions`). |
 | `actions` | list of text | no | ``["delete"]`` on a live version when the caller's rights allow deleting it; empty for a deleted one and in the answer of a commit or a delete. |
-| `format` | text | yes | ``skops``, ``lightgbm``, ``xgboost`` or ``pickle``. |
+| `format` | text | yes | ``skops``, ``skops-arrow``, ``lightgbm``, ``xgboost`` or ``pickle``. |
 | `runs_code` | true or false | yes | Whether loading the file runs code it carries (``pickle``); load such a version only when you trust whoever may deploy the asset that trains it. |
 | `library` | text or null | yes | The library that made it. |
 | `library_version` | text or null | yes | That library's version. |
@@ -199,7 +199,7 @@ Answer fields: `ModelVersionOut`
 | `files` | list of `ArtifactFileOut` | yes | Its files; empty in a listing and for a deleted version. |
 | `deleted_versions` | list of whole number | no | The numbers of the versions this commit pruned (`keep_versions`). |
 | `actions` | list of text | no | ``["delete"]`` on a live version when the caller's rights allow deleting it; empty for a deleted one and in the answer of a commit or a delete. |
-| `format` | text | yes | ``skops``, ``lightgbm``, ``xgboost`` or ``pickle``. |
+| `format` | text | yes | ``skops``, ``skops-arrow``, ``lightgbm``, ``xgboost`` or ``pickle``. |
 | `runs_code` | true or false | yes | Whether loading the file runs code it carries (``pickle``); load such a version only when you trust whoever may deploy the asset that trains it. |
 | `library` | text or null | yes | The library that made it. |
 | `library_version` | text or null | yes | That library's version. |

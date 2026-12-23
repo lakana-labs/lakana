@@ -35,7 +35,9 @@ from lakana_core.ml.formats import (
     XGBOOST_CLASSES,
 )
 
-FORMAT_UNKNOWN = "format must be one of skops, lightgbm, xgboost or pickle, not {value}."
+FORMAT_UNKNOWN = (
+    "format must be one of skops, skops-arrow, lightgbm, xgboost or pickle, not {value}."
+)
 NAME_REFUSED = (
     "{what} name {name} must be 1 to 128 letters, digits or _ . : / -, starting with a letter, "
     "digit or _."

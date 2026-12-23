@@ -5397,8 +5397,8 @@ class ModelInfo:
     versions
         How many model versions it has had, deleted ones included.
     latest_format
-        The format of its newest version (``skops``, ``lightgbm``, ``xgboost`` or ``pickle``);
-        `None` before the first.
+        The format of its newest version (``skops``, ``skops-arrow``, ``lightgbm``, ``xgboost``
+        or ``pickle``); `None` before the first.
     runs_code_versions
         How many of its live versions run code when loaded (format ``pickle``).
     defined_by
@@ -5744,7 +5744,7 @@ class ModelVersion:
     artifact
         The artifact version: its number, files, run, commit and who stored it.
     format
-        How the file is stored: ``skops``, ``lightgbm``, ``xgboost`` or ``pickle``.
+        How the file is stored: ``skops``, ``skops-arrow``, ``lightgbm``, ``xgboost`` or ``pickle``.
     runs_code
         Whether loading the file runs code it carries (``pickle``). Load such a version only
         when you trust everyone who may deploy the asset that trains it.
