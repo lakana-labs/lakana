@@ -19,9 +19,10 @@ from test_projects_deploys import _read_environment_only, _repo, env
 from lakana_core.ab.read import RUNS_KIND, AbTestStatus, _newest_sizes, _Tables
 from lakana_core.ab.tests import next_sizes_seq
 from lakana_core.auth import PrincipalRef
-from lakana_core.errors import NotFoundError, PermissionDenied, ValidationError
+from lakana_core.errors import CursorInvalidError, NotFoundError, PermissionDenied, ValidationError
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.identifiers import NamespacePath, TableRef
+from lakana_core.ml.service import MlModelService
 from lakana_core.models import MlAbTest, MlAbTestRun
 from lakana_core.pagination import encode_tuple_cursor
 
@@ -324,13 +325,61 @@ def test_the_cursor_of_the_runs_names_no_row_and_no_task_run(
         for hidden in (row.id, row.task_run_id, row.ab_test_id):
             assert str(hidden) not in text and hidden.hex not in text
 
-    # The row the page ended with goes: the next page starts with what was recorded before it.
-    last = first.items[-1]
-    for row in session.scalars(select(MlAbTestRun).where(MlAbTestRun.run_id == last.run_id)):
-        session.delete(row)
+
+def test_the_runs_go_on_exactly_after_the_last_row_or_say_to_start_again(
+    session: Session, env: None, principal: PrincipalRef
+) -> None:
+    """Recordings of one second page in recorded order; a page never skips rows in silence."""
+    _versions(session, 3, 5)
+    _deploy(session, principal, _repo(session), "a" * 40, {_MODEL: _test()})
+    # The last one recorded has the earliest time, as after two workers waited for one lock.
+    for n, at in enumerate((_T0, _T0, _T0, _T0 - timedelta(seconds=5)), start=1):
+        _sizes(session, "gold.scores" if n != 3 else "gold.other", {"champion": (n, n)}, at)
+    service = _service(session)
+    every = service.ab_test_runs(principal, _REF, "retention_jan")
+    assert [row.entities for row in every.items] == [4, 3, 2, 1]
+    cursors: list[str] = []
+    walked: list[int] = []
+    cursor: str | None = None
+    while cursor is not None or not walked:
+        page = service.ab_test_runs(principal, _REF, "retention_jan", limit=1, cursor=cursor)
+        walked += [row.entities for row in page.items]
+        cursor = page.next_cursor
+        cursors += [cursor] if cursor else []
+    assert walked == [4, 3, 2, 1]
+
+    # The second page ended with `gold.other`: hidden from one reader, then deleted for all.
+    def refusal(who: PrincipalRef, reads: MlModelService) -> str:
+        """Ask for the page after `gold.other`.
+
+        Parameters
+        ----------
+        who
+            The reader.
+        reads
+            The service under its rights.
+
+        Returns
+        -------
+        str
+            The refusal's text.
+        """
+        with pytest.raises(CursorInvalidError) as caught:
+            reads.ab_test_runs(who, _REF, "retention_jan", limit=1, cursor=cursors[1])
+        return str(caught.value)
+
+    reader = _read_environment_only(session, principal, "gold.m", "gold.scores")
+    limited = _service(session, GrantAuthorization(session))
+    assert [r.entities for r in limited.ab_test_runs(reader, _REF, "retention_jan").items] == [
+        4,
+        2,
+        1,
+    ]
+    hidden = refusal(reader, limited)
+    session.delete(session.scalars(select(MlAbTestRun).where(MlAbTestRun.entities == 3)).one())
     session.commit()
-    rest = service.ab_test_runs(principal, _REF, "retention_jan", limit=3, cursor=first.next_cursor)
-    assert [r.recorded_at for r in rest.items] == [_T0, _T0]
+    assert refusal(principal, service) == hidden
+    assert "Start the listing again without `cursor`" in hidden
 
 
 def test_a_reader_without_read_gets_the_same_answer_for_missing_and_existing(

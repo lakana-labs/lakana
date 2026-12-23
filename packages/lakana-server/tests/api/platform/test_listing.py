@@ -329,6 +329,66 @@ def test_a_list_goes_on_after_a_name_with_a_control_character(lake: TestClient, 
     assert names == ["customers", "o\trders", "payments"]
 
 
+def test_a_token_lists_only_the_namespaces_its_scope_covers(client: TestClient) -> None:
+    """The list gives no name, property, short page or cursor of one the single read refuses."""
+    create_environment(client)
+    url = "/api/v1/environments/dev/namespaces"
+    # Before, between and after the ones in scope, so that a cut before the check would show.
+    for path in ("aaa_secret", "silver.eu", "silver.us", "silver_secret", "zzz_secret"):
+        made = client.post(
+            url, headers=AUTH_HEADER, json={"path": path, "properties": {"note": f"of {path}"}}
+        )
+        assert made.status_code == 201, made.text
+    minted = client.post(
+        "/api/v1/task-tokens",
+        headers=AUTH_HEADER,
+        json={
+            "principal": "admin",
+            "environment": "dev",
+            "asset_scope": ["silver.*"],
+            "ttl_seconds": 300,
+        },
+    )
+    assert minted.status_code == 201, minted.text
+    token = {"Authorization": f"Bearer {minted.json()['token']}"}
+    assert client.get(f"{url}/zzz_secret", headers=token).status_code == 403
+
+    def walk(headers: Mapping[str, str], limit: int) -> list[dict[str, Any]]:
+        """Read every page of the list.
+
+        Parameters
+        ----------
+        headers
+            Who asks.
+        limit
+            The page size.
+
+        Returns
+        -------
+        list of dict
+            The pages.
+        """
+        pages: list[dict[str, Any]] = []
+        cursor = None
+        while cursor is not None or not pages:
+            params = {"limit": limit, **({"cursor": cursor} if cursor else {})}
+            page = client.get(url, headers=headers, params=params)
+            assert page.status_code == 200, page.text
+            pages.append(page.json())
+            cursor = pages[-1]["next_cursor"]
+        return pages
+
+    for limit, lengths in ((1, [1, 1, 1]), (100, [3])):
+        pages = walk(token, limit)
+        assert [len(page["items"]) for page in pages] == lengths
+        shown = [item for page in pages for item in page["items"]]
+        assert [item["path"] for item in shown] == ["silver", "silver.eu", "silver.us"]
+        assert "secret" not in str(pages)
+        assert shown[1]["properties"] == {"note": "of silver.eu"}
+        every = [item["path"] for page in walk(AUTH_HEADER, limit) for item in page["items"]]
+        assert {"aaa_secret", "silver_secret", "zzz_secret", "bronze", "gold"} < set(every)
+
+
 def test_a_page_of_namespaces_takes_the_same_statements_for_10_and_for_100(
     client: TestClient,
 ) -> None:

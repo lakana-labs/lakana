@@ -26,7 +26,7 @@ the list shows without it.
 |---|---|---|---|
 | Dropped tables of an environment | `lakana table list --dropped` | `READ_ENVIRONMENT`; a table you may not read is left out | drop time, newest first; equal times by table id |
 | Expiring tables | `lakana table expiring [--namespace NAMESPACE]` | `READ_ENVIRONMENT`; a table you may not read is left out | expiry time, soonest first; equal times by name, then id |
-| Namespaces | `lakana ns list [--parent PATH] [--depth 1]` | `READ_NAMESPACE` on the environment | the namespace's path parts, so `a`, `a.b`, then `ab` |
+| Namespaces | `lakana ns list [--parent PATH] [--depth 1]` | `READ_NAMESPACE` on the environment; a namespace you may not read is left out | the namespace's path parts, so `a`, `a.b`, then `ab` |
 | Orphans | `lakana orphans` | `READ_ENVIRONMENT`; an orphan you may not read is only counted as hidden | repository, then table name |
 | Artifacts | `lakana artifact list [--namespace NS]` | `READ_ENVIRONMENT`; an artifact you may not read is left out | namespace parts, then name |
 
@@ -106,7 +106,8 @@ glossary's terms and the lists of tables read texts in your language, so their c
 to the language: a program that pages sends the same `lang`, or the same `Accept-Language` header,
 with every page. With any other question a cursor is
 refused with `422` and the code `cursor_mismatch`; one that was cut short or changed has the code
-`cursor_invalid`. Start again without `cursor`. An upgrade may end the cursors that were given out
+`cursor_invalid`. The runs of an A/B test also answer `cursor_invalid` when the entry the last page
+ended with has left the list since. Start again without `cursor`. An upgrade may end the cursors that were given out
 before it, so do not store one.
 
 These answers are not lists and do not page this way: the

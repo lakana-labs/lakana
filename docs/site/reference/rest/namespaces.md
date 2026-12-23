@@ -50,7 +50,7 @@ Answer fields: `NamespaceOut`
 
 List the namespaces of an environment
 
-Lists the namespaces of the environment at every depth, not only the top level, in the order of their path parts. Needs `READ_NAMESPACE` on the environment. Answers 404 when the environment does not exist and 422 for a `depth` other than 1 or a cursor this list did not issue. `next_cursor` is the `cursor` of the next page and `null` on the last.
+Lists the namespaces of the environment at every depth, not only the top level, in the order of their path parts. Needs `READ_NAMESPACE` on the environment; a namespace the caller may not read, such as one outside a task token's scope, is left out. Answers 404 when the environment does not exist and 422 for a `depth` other than 1 or a cursor this list did not issue. `next_cursor` is the `cursor` of the next page and `null` on the last.
 
 Parameters:
 
@@ -66,7 +66,7 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The namespaces of this page, each with its own properties. | `Page_NamespaceOut_` |
+| `200` | The namespaces of this page that the caller may read, each with its own properties. | `Page_NamespaceOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |

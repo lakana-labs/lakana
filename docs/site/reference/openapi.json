@@ -1885,7 +1885,7 @@
           "namespaces"
         ],
         "summary": "List the namespaces of an environment",
-        "description": "Lists the namespaces of the environment at every depth, not only the top level, in the order of their path parts. Needs `READ_NAMESPACE` on the environment. Answers 404 when the environment does not exist and 422 for a `depth` other than 1 or a cursor this list did not issue. `next_cursor` is the `cursor` of the next page and `null` on the last.",
+        "description": "Lists the namespaces of the environment at every depth, not only the top level, in the order of their path parts. Needs `READ_NAMESPACE` on the environment; a namespace the caller may not read, such as one outside a task token's scope, is left out. Answers 404 when the environment does not exist and 422 for a `depth` other than 1 or a cursor this list did not issue. `next_cursor` is the `cursor` of the next page and `null` on the last.",
         "operationId": "list_namespaces_api_v1_environments__env__namespaces_get",
         "parameters": [
           {
@@ -1987,7 +1987,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The namespaces of this page, each with its own properties.",
+            "description": "The namespaces of this page that the caller may read, each with its own properties.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16066,7 +16066,7 @@
           "models"
         ],
         "summary": "List the group sizes of each scoring run of an A/B test, newest recorded first",
-        "description": "One item is one arm of one run in one prediction table: the distinct entities and the rows the run acted on in that arm, as the run's task reported them. Items of prediction tables the caller may not read are left out, and `hidden_tables` counts those tables. A task token sees no run identifiers. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the test exists, 404 (`ab_test_not_found`) when the caller may read the name and no test of that name ever ran on the model in this environment, and 422 when the cursor is not one this list issued.",
+        "description": "One item is one arm of one run in one prediction table: the distinct entities and the rows the run acted on in that arm, as the run's task reported them. Items of prediction tables the caller may not read are left out, and `hidden_tables` counts those tables. A task token sees no run identifiers. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the test exists, 404 (`ab_test_not_found`) when the caller may read the name and no test of that name ever ran on the model in this environment, and 422 (`cursor_invalid`) when the cursor is not one this list issued, or the entry the last page ended with has left the list since: start again without `cursor`.",
         "operationId": "list_model_ab_test_runs_api_v1_environments__env__namespaces__path__models__name__ab_tests__test__runs_get",
         "parameters": [
           {

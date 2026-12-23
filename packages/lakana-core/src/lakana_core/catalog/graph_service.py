@@ -507,7 +507,8 @@ def _after(list_kind: str, cursor: str | None) -> str | None:
     ValidationError
         For a cursor this list did not issue.
     """
-    return None if cursor is None else decode_key_cursor(list_kind, cursor)
+    # The key is compared here, never in the database, so it may hold whatever a name does.
+    return None if cursor is None else decode_key_cursor(list_kind, cursor, nul=True)
 
 
 MAX_GRAPH_CURSOR = len(encode_key_cursor(_NEIGHBOURS, _key(10**6 - 1, "\U0010ffff" * MAX_NODE_ID)))

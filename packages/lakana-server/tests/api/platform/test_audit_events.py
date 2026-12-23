@@ -4,9 +4,10 @@ import base64
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -613,6 +614,29 @@ def test_list_audit_events_sorted_by_another_field_pages_by_its_own_cursor(
         )
         assert refused.status_code == 422
         assert refused.json()["code"] == "cursor_mismatch"
+
+
+def test_the_audit_log_goes_on_after_a_principal_whose_old_name_holds_a_nul(
+    client: TestClient,
+) -> None:
+    """SQLite kept such a name; the log sorted by name takes the cursor it issued for it."""
+    _create_principals(client, 3)
+    params: dict[str, str] = {"event_type": "PRINCIPAL_CREATED", "sort": "on", "limit": "1"}
+    with Session(cast(FastAPI, client.app).state.engine) as session:
+        for event in session.scalars(
+            select(AuditEvent).where(AuditEvent.event_type == "PRINCIPAL_CREATED")
+        ):
+            event.securable_table = "a\0b"
+        session.commit()
+    seen: list[str] = []
+    for _ in range(10):
+        page = client.get("/api/v1/audit-events", headers=AUTH_HEADER, params=params)
+        assert page.status_code == 200, page.text
+        seen += [e["id"] for e in page.json()["items"]]
+        if page.json()["next_cursor"] is None:
+            break
+        params["cursor"] = page.json()["next_cursor"]
+    assert len(seen) == len(set(seen)) >= 3
 
 
 def test_a_sorted_audit_cursor_of_no_sorted_field_is_refused(client: TestClient) -> None:

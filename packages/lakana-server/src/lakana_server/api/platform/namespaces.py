@@ -140,7 +140,8 @@ def list_namespaces(
     """List the namespaces of an environment.
 
     Lists the namespaces of the environment at every depth, not only the top level, in the order of
-    their path parts. Needs `READ_NAMESPACE` on the environment. Answers 404 when the environment
+    their path parts. Needs `READ_NAMESPACE` on the environment; a namespace the caller may not
+    read, such as one outside a task token's scope, is left out. Answers 404 when the environment
     does not exist and 422 for a `depth` other than 1 or a cursor this list did not issue.
     `next_cursor` is the `cursor` of the next page and `null` on the last.
 
@@ -164,7 +165,7 @@ def list_namespaces(
     Returns
     -------
     Page of NamespaceOut
-        The namespaces of this page, each with its own properties.
+        The namespaces of this page that the caller may read, each with its own properties.
     """
     _no_nul("parent", parent)
     page = catalog.list_namespace_page(

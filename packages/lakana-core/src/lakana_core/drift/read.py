@@ -30,7 +30,13 @@ from lakana_core.drift.profile import ColumnProfile, Profile, parse_profile
 from lakana_core.drift.queue import DONE, DUE, FAILED, TABLE, TRAINING
 from lakana_core.errors import CursorInvalidError, NotFoundError, ValidationError
 from lakana_core.models import ArtifactVersion, DriftProfile, MlDriftResult, MlModelVersion
-from lakana_core.pagination import BAD_CURSOR, Page, decode_tuple_cursor, encode_tuple_cursor
+from lakana_core.pagination import (
+    BAD_CURSOR,
+    Page,
+    decode_tuple_cursor,
+    encode_tuple_cursor,
+    stores_nul,
+)
 from lakana_core.projects.drift import entry_drift, stored_drift
 
 if TYPE_CHECKING:
@@ -637,7 +643,7 @@ def list_model_drift(
     if cursor is not None:
         try:
             raw_at, raw_version, kind, column, raw_id = decode_tuple_cursor(
-                MODEL_DRIFT_KIND, cursor
+                MODEL_DRIFT_KIND, cursor, nul=stores_nul(session)
             )
             at, version, row_id = (
                 datetime.fromisoformat(raw_at),

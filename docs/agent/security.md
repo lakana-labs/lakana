@@ -4977,10 +4977,13 @@ the result file) is private (0700), lives under a private parent, and is removed
 **Navigation is broader than either check above by itself.** `CatalogService.list_namespaces`
 authorizes `Action.READ_NAMESPACE` at *environment* scope, an `ENVIRONMENT`-kind securable
 `_check_task_scope` never narrows by asset-scope pattern once the environment itself matches
-— so a task token can list every namespace *name* in its declared environment regardless of
-its asset scope, and (per the namespace-coverage bullet above) every table *name* in whatever
+— so over the Iceberg REST route a task token can list every namespace *name* in its declared
+environment regardless of its asset scope, and (per the namespace-coverage bullet above) every table *name* in whatever
 namespaces its patterns cover. Neither listing lets it load a table outside its declared
-asset scope; that refusal is unchanged.
+asset scope; that refusal is unchanged. The platform route `GET .../namespaces` gives properties too,
+so `CatalogService.list_namespace_page` asks `READ_NAMESPACE` on each namespace in one `permits_each`
+batch and leaves the refused ones out before the page is cut (pin:
+`test_a_token_lists_only_the_namespaces_its_scope_covers`).
 
 `MINT_TASK_TOKEN` needs the `ADMIN` role only to mint for another principal (M5c2a): a
 holder mints task tokens only for itself; minting for another principal needs the `ADMIN` role at
@@ -7050,7 +7053,9 @@ already allows.
   before the cursor and refuses another one with `cursor_mismatch`. The position behind it is
   readable base64, so it holds nothing the answer withholds: the runs of an A/B test name their row
   by a digest, never by its id or the task run's (pin:
-  `test_the_cursor_of_the_runs_names_no_row_and_no_task_run`). The digest is no key and grants nothing: anyone may forge it, so every
+  `test_the_cursor_of_the_runs_names_no_row_and_no_task_run`). When that row is gone, the answer is
+  one `cursor_invalid`, the same for a deleted row and for one the reader may no longer see (pin:
+  `test_the_runs_go_on_exactly_after_the_last_row_or_say_to_start_again`). The digest is no key and grants nothing: anyone may forge it, so every
   page authorizes, filters by read before the page is cut, and range-checks the position again
   (pins: `test_every_list_answers_a_page_and_refuses_a_foreign_cursor`,
   `test_a_cursor_of_another_person_or_environment_is_refused`). A page cut by a right gives a cursor

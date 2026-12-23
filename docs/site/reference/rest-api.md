@@ -198,7 +198,7 @@ its own specification, `{"error": {"message", "type", "code"}}`, where `code` is
 | `client_older_than_server` | 400 | The client is older than the oldest `lakana` the server answers (0.26). |
 | `conflict` | 409 | The request conflicts with the current state; the message says what to change. |
 | `csrf_refused` | 401 | A browser request without its session's CSRF token. |
-| `cursor_invalid` | 422 | The `cursor` is not one this server issued: cut short, changed or from before an upgrade. |
+| `cursor_invalid` | 422 | The `cursor` is not one this server issued: cut short, changed or from before an upgrade; or, for the runs of an A/B test, the entry it points at has left the list. Start again without it. |
 | `cursor_mismatch` | 422 | The `cursor` belongs to another list, other filters, another sort, another language or another person; start again without it. |
 | `download_concurrency_limit` | 503 | The server sends as many artifact files as it allows at once. |
 | `drift_days_out_of_range` | 422 | `days` is outside what the drift history keeps. |

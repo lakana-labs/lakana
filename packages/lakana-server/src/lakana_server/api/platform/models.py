@@ -1098,8 +1098,9 @@ def list_model_ab_test_runs(
     sees no run identifiers. Needs
     `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the test
     exists, 404 (`ab_test_not_found`) when the caller may read the name and no test of that
-    name ever ran on the model in this environment, and 422 when the cursor is not one this
-    list issued.
+    name ever ran on the model in this environment, and 422 (`cursor_invalid`) when the cursor is
+    not one this list issued, or the entry the last page ended with has left the list since: start
+    again without `cursor`.
 
     Parameters
     ----------

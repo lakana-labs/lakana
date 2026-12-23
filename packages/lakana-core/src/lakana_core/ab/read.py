@@ -56,6 +56,12 @@ AB_TEST_NOT_FOUND = (
 _NEWEST_FIRST = (MlAbTestRun.seq.desc(), MlAbTestRun.task_run_id.desc(), MlAbTestRun.id.desc())
 """The order of a test's group sizes: the latest recording first, each recording's rows together."""
 
+ROW_GONE = (
+    "The entry the last page ended with is no longer in this list, so the next page cannot be "
+    "found. Start the listing again without `cursor`."
+)
+"""Why the group sizes of a test's runs do not go on after a row that is deleted or hidden."""
+
 CanRead = Callable[[Sequence[str]], Sequence[bool]]
 """Whether the reader may read each of some tables, by dotted name, in order."""
 
@@ -775,12 +781,13 @@ def _sizes_after(session: Session, query: Select[Any], cursor: str) -> ColumnEle
     Returns
     -------
     ColumnElement
-        The condition; for a row that has gone since, what was recorded before it.
+        True for the rows after it, in the list's own order.
 
     Raises
     ------
     CursorInvalidError
-        If `cursor` is not one this list issued.
+        If `cursor` is not one this list issued, or its row is deleted or no longer one the
+        reader may see: the same answer for both, as where the next page starts is not known.
     """
     try:
         raw_at, digest = decode_tuple_cursor(RUNS_KIND, cursor)
@@ -795,7 +802,7 @@ def _sizes_after(session: Session, query: Select[Any], cursor: str) -> ColumnEle
         (row for row in same_time if _digest_of(row.id) == digest), None
     )
     if last is None:
-        return MlAbTestRun.recorded_at < at
+        raise CursorInvalidError(ROW_GONE)
     same_run = and_(MlAbTestRun.seq == last.seq, MlAbTestRun.task_run_id == last.task_run_id)
     return or_(
         MlAbTestRun.seq < last.seq,

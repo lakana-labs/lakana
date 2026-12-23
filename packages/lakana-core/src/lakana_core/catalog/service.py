@@ -439,6 +439,7 @@ from lakana_core.pagination import (
     page_in_order,
     page_sorted_in_python,
     parse_sort,
+    stores_nul,
     table_name_key,
 )
 from lakana_core.policy.resolver import PolicyResolver
@@ -3073,8 +3074,10 @@ class CatalogService:
     ) -> Page[tuple[NamespacePath, Namespace]]:
         """List one page of the namespaces, optionally only those below a parent.
 
-        The rows come with the paths, in one statement however many there are: whoever may list
-        the namespaces of an environment may read each of them.
+        A namespace the caller may not read is left out before the page is cut: a right on the
+        environment does not reach every namespace for a task or CI token, whose scope may name
+        some of them. So neither the page, its length nor its cursor tells of it. The rows and
+        the rights are read in a number of statements that does not grow with the namespaces.
 
         Parameters
         ----------
@@ -3114,8 +3117,16 @@ class CatalogService:
         if depth == 1:
             wanted = (len(parent.parts) if parent is not None else 0) + 1
             found = [pair for pair in found if len(pair[0].parts) == wanted]
+        allowed = permits_each(
+            self._authz,
+            p,
+            [
+                (Action.READ_NAMESPACE, Securable.namespace_scope(environment, path))
+                for path, _ in found
+            ],
+        )
         return page_in_order(
-            found,
+            [pair for pair, ok in zip(found, allowed, strict=True) if ok],
             kind="namespaces",
             key_of=lambda pair: pair[0].parts,
             limit=limit,
@@ -12461,7 +12472,11 @@ class CatalogService:
         if model_kind is not None:
             require_model_kind(model_kind)
             query = query.where(Table.model_kind == model_kind)
-        after = None if cursor is None else decode_key_cursor("tables", cursor)
+        after = (
+            None
+            if cursor is None
+            else decode_key_cursor("tables", cursor, nul=stores_nul(self._session))
+        )
         readable: list[TableRef] = []
         while len(readable) <= limit:
             rows = query if after is None else query.where(Table.name > after)

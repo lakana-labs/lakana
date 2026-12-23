@@ -19,6 +19,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
 
 from lakana_core.audit.service import (
     AUDIT_DEFAULT_SORT,
@@ -30,7 +31,7 @@ from lakana_core.audit.service import (
 from lakana_core.auth import PrincipalRef
 from lakana_core.errors import CursorInvalidError
 from lakana_core.models import AuditEventFilter, AuditEventType
-from lakana_core.pagination import decode_sorted_cursor, encode_sorted_cursor
+from lakana_core.pagination import decode_sorted_cursor, encode_sorted_cursor, stores_nul
 from lakana_server.api.platform.listing import (
     OrderParam,
     Paging,
@@ -41,7 +42,7 @@ from lakana_server.api.platform.namespace_forms import dotted_namespace
 from lakana_server.api.platform.schemas import AuditEventOut, AuditEventPage
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
-from lakana_server.deps import get_audit_service, get_principal
+from lakana_server.deps import get_audit_service, get_principal, get_session
 
 router = APIRouter(
     route_class=AuthenticateFirstRoute,
@@ -83,13 +84,15 @@ def _encode_cursor(position: AuditCursor) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
-def _decode_cursor(cursor: str) -> AuditCursor:
+def _decode_cursor(cursor: str, *, nul: bool) -> AuditCursor:
     """Decode a cursor produced by `_encode_cursor`.
 
     Parameters
     ----------
     cursor
         The `?cursor=` value a client sent back.
+    nul
+        Whether the database can hold a NUL in a name (`stores_nul`).
 
     Returns
     -------
@@ -110,7 +113,7 @@ def _decode_cursor(cursor: str) -> AuditCursor:
             sort = data.get("s")
             if not isinstance(sort, str):
                 raise CursorInvalidError(_BAD_CURSOR)
-            at = decode_sorted_cursor(_SORTED_KIND, sort, cursor, audit_cursor_types(sort))
+            at = decode_sorted_cursor(_SORTED_KIND, sort, cursor, audit_cursor_types(sort), nul=nul)
             occurred_at = at.values[-1]
             if not isinstance(occurred_at, datetime):
                 raise CursorInvalidError(_BAD_CURSOR)
@@ -184,6 +187,7 @@ def list_audit_events(
     order: OrderParam = None,
     p: PrincipalRef = Depends(get_principal),
     audit: AuditService = Depends(get_audit_service),
+    session: Session = Depends(get_session),
 ) -> AuditEventPage:
     """List audit events.
 
@@ -230,6 +234,8 @@ def list_audit_events(
         The acting principal.
     audit
         The audit service.
+    session
+        The request's database session, which says what a stored name may hold.
 
     Returns
     -------
@@ -259,7 +265,7 @@ def list_audit_events(
     `ACTIVITY_VIEWED` before it is returned.
     """
     cursor = paging.cursor
-    position = None if cursor is None else _decode_cursor(cursor)
+    position = None if cursor is None else _decode_cursor(cursor, nul=stores_nul(session))
     page = audit.query(
         p,
         event_type=None if event_type is None else AuditEventType(event_type.value),

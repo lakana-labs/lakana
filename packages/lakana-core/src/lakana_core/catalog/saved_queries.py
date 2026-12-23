@@ -70,6 +70,7 @@ from lakana_core.pagination import (
     parse_sort,
     sorted_order,
     sorted_page,
+    stores_nul,
 )
 
 SAVED_QUERY_NAME_MAX = 200
@@ -438,7 +439,7 @@ def by_code_point(dialect: str, column: ColumnElement[str]) -> ColumnElement[str
     return column
 
 
-def _position(kind: str, cursor: str) -> SortedPosition:
+def _position(kind: str, cursor: str, *, nul: bool) -> SortedPosition:
     """Read where the previous page of a list ended from its cursor.
 
     Parameters
@@ -448,6 +449,8 @@ def _position(kind: str, cursor: str) -> SortedPosition:
     cursor
         The `next_cursor` the client sent back: the folded name, the environment's name and the
         id of the page's last saved query.
+    nul
+        Whether the database can hold a NUL in a name (`stores_nul`).
 
     Returns
     -------
@@ -459,7 +462,7 @@ def _position(kind: str, cursor: str) -> SortedPosition:
     CursorInvalidError
         If `cursor` is not one this server could have issued, or belongs to the other list.
     """
-    key = decode_tuple_cursor(kind, cursor)
+    key = decode_tuple_cursor(kind, cursor, nul=nul)
     if len(key) != 3:
         raise CursorInvalidError(BAD_CURSOR)
     try:
@@ -788,7 +791,7 @@ class SavedQueryService:
             )
             rows, next_cursor = found.items, found.next_cursor
         else:
-            at = None if cursor is None else _position(kind, cursor)
+            at = None if cursor is None else _position(kind, cursor, nul=stores_nul(self._session))
             rows = self._session.execute(
                 listed.where(after_sorted(keys, row_id, False, at))
                 .order_by(*sorted_order(keys, row_id, False))

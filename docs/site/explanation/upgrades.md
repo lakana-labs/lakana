@@ -430,6 +430,9 @@ itself, no longer one of `GET /environments/{env}/connections`. A
 cursor from before the upgrade is refused: start that list again
 ([Paging](../reference/lists.md#paging)).
 
+**The namespaces a task token sees.** `GET /environments/{env}/namespaces` gives a task token the
+namespaces its scope covers. Before, it answered 403 as soon as a page held any other.
+
 **The count of hidden results.** `hidden` of `GET /environments/{env}/checks` counts the check
 results left out between the start of the page and its last entry, or up to the end of the list on
 the last page. Before, it counted those among a fixed number of results read. Added up over all

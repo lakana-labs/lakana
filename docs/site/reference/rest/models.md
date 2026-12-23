@@ -439,7 +439,7 @@ Answer fields: `AbTestHistoryPage`
 
 List the group sizes of each scoring run of an A/B test, newest recorded first
 
-One item is one arm of one run in one prediction table: the distinct entities and the rows the run acted on in that arm, as the run's task reported them. Items of prediction tables the caller may not read are left out, and `hidden_tables` counts those tables. A task token sees no run identifiers. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the test exists, 404 (`ab_test_not_found`) when the caller may read the name and no test of that name ever ran on the model in this environment, and 422 when the cursor is not one this list issued.
+One item is one arm of one run in one prediction table: the distinct entities and the rows the run acted on in that arm, as the run's task reported them. Items of prediction tables the caller may not read are left out, and `hidden_tables` counts those tables. A task token sees no run identifiers. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the test exists, 404 (`ab_test_not_found`) when the caller may read the name and no test of that name ever ran on the model in this environment, and 422 (`cursor_invalid`) when the cursor is not one this list issued, or the entry the last page ended with has left the list since: start again without `cursor`.
 
 Parameters:
 

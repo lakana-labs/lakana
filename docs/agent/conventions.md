@@ -531,7 +531,9 @@ the last, and a `next_cursor` says that something the reader may see follows. A 
 key of the last item shown, never of one left out, and only what the answer shows: a tie-break by
 an id that the answer withholds goes in as a digest (`ab/read.py`, `_digest_of`). A list that
 filters after reading reads batches of a fixed least size, not of `limit`, and asks the rights of a
-batch at once: else `limit=1` runs a statement for every hidden row.
+batch at once: else `limit=1` runs a statement for every hidden row. Reading a page in one statement
+never replaces the check of each object: a right on the environment does not reach every object in
+it for a task or CI token, so ask `permits_each` for each object the answer describes.
 
 A list accepts every cursor it issues, whatever a stored name holds: the codec refuses only a lone
 surrogate, which no database stores, and a NUL on Postgres, which stores none either (`stores_nul`).
