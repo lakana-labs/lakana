@@ -1479,9 +1479,12 @@ uv run python scripts/duplication_ratchet.py --update # lower the baseline after
 
 `--update` never records a rise. The one case for a higher baseline is a new jscpd that measures the
 same code differently: run the old and the new version on one commit, name the blocks that differ in
-the pull request, ask the maintainer, then delete the baseline and create it again with `--update`,
-in a pull request that changes nothing else (5.4.4, December 2026: 917 to 928 lines). To regenerate `tools/jscpd/package-lock.json` use npm 11 or
-later: older npm versions leave out the `license` fields that the licence check needs.
+the pull request, ask the maintainer, then delete the baseline and create it again with `--update`.
+That pull request changes nothing but the jscpd version and its baseline (5.4.4, December 2026: 917
+to 928 lines).
+
+To regenerate `tools/jscpd/package-lock.json` use npm 11 or later: older npm versions leave out the
+`license` fields that the licence check needs.
 How to handle a finding: "Duplicated code" in `docs/agent/conventions.md`.
 
 The interface gets a second run in `lint`, over `ui/src` with its tests left out, and its own

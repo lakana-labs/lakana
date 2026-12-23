@@ -177,7 +177,8 @@ ratchet" in `docs/agent/testing.md`). The message lists the new blocks as
    comment beside them that says why. Ignored blocks are not counted; the reason is reviewed in
    the pull request.
 3. **Never** raise `scripts/duplication-baseline.json` by hand. If duplication fell, lower it in
-   the same pull request: `uv run python scripts/duplication_ratchet.py --update`.
+   the same pull request: `uv run python scripts/duplication_ratchet.py --update`. The one exception,
+   a new jscpd version, is in `docs/agent/testing.md`, "The duplication ratchet".
 
 ## The `ui/` project
 
