@@ -362,6 +362,40 @@ def test_a_read_in_parts_over_its_total_fails_and_stores_nothing(
     assert list((tmp_path / "_artifacts" / "queries" / str(run.id)).glob("*")) == []
 
 
+def test_a_read_whose_stored_parts_pass_the_limit_fails_and_removes_them(
+    session: Session, principal: PrincipalRef, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The files count, with the names each of them repeats; none stays."""
+    _sales(session, principal, tmp_path)
+    run = QueryService(session, AllowAllAuthorization()).submit_query(
+        principal, "dev", f"SELECT {{'{'f' * 10_000}': x::TINYINT % 9}} AS s FROM range(100) t(x)"
+    )
+    run.batch_rows = 10  # the service asks for 1,000 or more
+    session.commit()
+    directory = tmp_path / "_artifacts" / "queries" / str(run.id)
+    most: list[int] = []
+    store = pipeline_module._store_result
+
+    def counting(storage: FsspecStorage, path: str, table: pa.Table) -> int:
+        size = store(storage, path, table)
+        most.append(len(list(directory.iterdir())))
+        return size
+
+    monkeypatch.setattr(pipeline_module, "_store_result", counting)
+    limits = QueryLimitsConfig(max_batched_result_bytes=50_000)
+
+    run_one(session, run.id, AllowAllAuthorization(), limits=limits)
+
+    session.refresh(run)
+    assert (run.status, run.error_cause) == (QueryRunStatus.FAILED, "result_too_large")
+    assert run.error_message is not None
+    assert run.error_message.startswith(
+        "Query result in parts exceeds max_batched_result_bytes (50000)."
+    )
+    assert most == [1, 2, 3]
+    assert list(directory.iterdir()) == []
+
+
 def test_the_parts_directory_is_committed_before_the_first_part(
     session: Session, principal: PrincipalRef, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

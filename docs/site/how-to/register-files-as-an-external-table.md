@@ -52,6 +52,10 @@ A location is a directory under `raw/` and a file pattern, such as `raw/orders/*
   `bronze.orders`.
 - **At least one file must match,** because Lakana reads one to learn the columns. Otherwise:
   `No file matches 'raw/returns/*.csv'.` Put the first file in place, then register.
+- **Only the start of a large file is read.** Lakana takes the columns from the first file by name:
+  from the first 4 MiB of a CSV file, from the first 256 MiB of a JSON file, and from the footer of a
+  Parquet file. A column or a type that first appears later in that file is not in the columns
+  Lakana shows. A query reads the whole files.
 
 ## Formats
 

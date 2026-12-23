@@ -134,6 +134,28 @@ Any other Arrow extension type is written as the type it is stored as: DuckDB's 
 is refused for both CSV and xlsx with a `422` of the type `ResultFileRefused` before anything is
 sent, and the message names the command that downloads the result as Arrow instead.
 
+A CSV or xlsx file holds at most 8 times `LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES` (2 GiB with the
+default). An xlsx file counts at the size of its sheet before it is compressed. One row may take at
+most 64 MiB of memory to write, which is counted before its text is made:
+
+| One row of a CSV file holds at most about | |
+|---|---|
+| Text | 64 MiB |
+| Binary data | 32 MiB |
+| Text inside a list, struct or map | 21 MiB |
+| Structs in one list, each with one number | 250,000 |
+| Numbers (`BIGINT`) in one list | 1,600,000 |
+
+A result over either limit is refused in the same way as a column no file holds; nothing is ever
+left out of a file.
+
+The names and types of a result's columns, the field names inside structs included, may take at most
+64 MiB, with what the types keep besides (the coordinate system of a geometry). A query whose result
+has more fails with a message that says so. A result with more that an earlier release stored is
+refused as a JSON page, a CSV and an xlsx file with a `422` of the type `ResultFileRefused`; its
+Arrow file can still be downloaded. On a JSON page, the cells of the columns whose types together
+take more than 4 MiB of text are `{"cut": true}`.
+
 A file is streamed, so there is no `Content-Length`. These headers say what it is:
 
 | Header | Meaning |

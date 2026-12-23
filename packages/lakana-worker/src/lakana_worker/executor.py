@@ -48,6 +48,7 @@ import pyarrow as pa
 from lakana_core.batches import PART_MAX_BYTES
 from lakana_core.config import QueryLimitsConfig
 from lakana_core.errors import ValidationError
+from lakana_core.result_size import MAX_SCHEMA_BYTES, decoded_size, schema_too_large
 from lakana_worker import query_process
 from lakana_worker.ca_bundle import query_ca_bundle
 from lakana_worker.query_process import ChildFailed, StopReason, Stops
@@ -568,6 +569,8 @@ def _child(
         to it.
     TypeError
         If starting the child raises a `TypeError` that is not about a query parameter.
+    ResultTooLarge
+        If the names and types of the result's columns pass `MAX_SCHEMA_BYTES`.
     """
 
     def make_request(temp_directory: str) -> Request:
@@ -633,6 +636,7 @@ def _child(
             if str(exc).startswith("Query parameter "):
                 raise ValidationError(str(exc)) from exc
             raise
+        _refuse_large_schema(schema)
         yield schema, _Translated(batches, limits, writing)
 
 
@@ -728,7 +732,8 @@ def execute_query(
         classifies the failure and this module raises the matching subclass.
     ResultTooLarge
         A `ValidationError` subclass: the result exceeds `limits.max_result_rows` or
-        `limits.max_result_bytes`. The child is ended at once.
+        `limits.max_result_bytes`, or its column names and types `MAX_SCHEMA_BYTES`. The
+        child is ended at once.
     QueryTimeout
         The query ran past `limits.timeout_seconds`.
     QueryCancelled
@@ -767,11 +772,57 @@ def execute_query(
 _WHOLE_TOO_LARGE = "Query result exceeds {setting} ({value}). Aggregate the result or add a LIMIT."
 """`ResultTooLarge`'s message for a result returned whole."""
 
+_COLUMNS_TOO_LARGE = (
+    f"The names and types of the result's columns take more than {MAX_SCHEMA_BYTES:,} bytes. "
+    "Select fewer columns, or give them and the fields inside them shorter names."
+)
+"""`ResultTooLarge`'s message for a schema past `MAX_SCHEMA_BYTES`."""
+
 PARTS_TOO_LARGE = (
     "Query result in parts exceeds {setting} ({value}). Narrow the input in an upstream SQL "
     "asset, or ask the operator to raise LAKANA_QUERY_LIMITS__{upper}."
 )
 """`ResultTooLarge`'s message for a result stored in parts."""
+
+
+def _check_total(total: int, setting: str, value: int, message: str) -> None:
+    """Refuse a result whose total passes a limit.
+
+    Parameters
+    ----------
+    total
+        The rows or bytes so far.
+    setting
+        The setting that bounds them.
+    value
+        Its value.
+    message
+        `_WHOLE_TOO_LARGE` or `PARTS_TOO_LARGE`.
+
+    Raises
+    ------
+    ResultTooLarge
+        If `total` is over `value`.
+    """
+    if total > value:
+        raise ResultTooLarge(message.format(setting=setting, value=value, upper=setting.upper()))
+
+
+def _refuse_large_schema(schema: pa.Schema) -> None:
+    """Refuse a result by its columns, once and before any of its rows is read.
+
+    Parameters
+    ----------
+    schema : pyarrow.Schema
+        The result's columns.
+
+    Raises
+    ------
+    ResultTooLarge
+        If their names and types pass `MAX_SCHEMA_BYTES`.
+    """
+    if schema_too_large(schema):
+        raise ResultTooLarge(_COLUMNS_TOO_LARGE)
 
 
 def _within(
@@ -790,7 +841,8 @@ def _within(
     rows
         The setting that bounds the rows, and its value.
     size
-        The setting that bounds the bytes of the batches in memory, and its value.
+        The setting that bounds the bytes of the batches once decoded (`decoded_size`), and its
+        value.
     message
         The refusal, with ``{setting}``, ``{value}`` and ``{upper}`` (the setting in capitals).
 
@@ -807,12 +859,10 @@ def _within(
     counted = [0, 0]
     for batch in batches:
         counted[0] += batch.num_rows
-        counted[1] += batch.nbytes
+        # The larger of the two: a dictionary may also hold values that no row names.
+        counted[1] += max(batch.nbytes, decoded_size(batch))
         for (setting, value), total in zip((rows, size), counted, strict=True):
-            if total > value:
-                raise ResultTooLarge(
-                    message.format(setting=setting, value=value, upper=setting.upper())
-                )
+            _check_total(total, setting, value, message)
         yield batch
 
 
@@ -832,8 +882,9 @@ def execute_query_parts(
     (exactly: a batch is split between two parts) or reaches `PART_MAX_BYTES` in memory (it may
     pass it by one batch), and handed to `store_part` at once; only the open part is held. A
     result without rows is one empty part with the result's columns. The totals are bounded by
-    `limits.max_write_rows` rows and `limits.max_batched_result_bytes` bytes, not by the
-    limits of a whole result: the parts are stored, not held.
+    `limits.max_write_rows` rows and `limits.max_batched_result_bytes` bytes, counted once
+    decoded and again as `store_part` reports them, not by the limits of a whole result: the
+    parts are stored, not held.
 
     The parts are handed over before the child's stream is proven complete. A caller keeps them
     only once this returns, and removes what it stored when this raises.
@@ -863,8 +914,8 @@ def execute_query_parts(
     Raises
     ------
     ResultTooLarge
-        The result passes `max_write_rows` or `max_batched_result_bytes`; the message names
-        the setting and what to do.
+        The result passes `max_write_rows` or `max_batched_result_bytes`, and the message names
+        the setting and what to do; or its column names and types pass `MAX_SCHEMA_BYTES`.
     ValidationError
         Any failure of the query, as for `execute_query`, and whatever `store_part` raises.
     TypeError
@@ -882,12 +933,15 @@ def execute_query_parts(
         batch_rows=_FETCH_BATCH_ROWS,
     ) as (schema, batches):
         parts = rows = stored = 0
+        size = ("max_batched_result_bytes", limits.max_batched_result_bytes)
         open_part: list[pa.RecordBatch] = []
         open_rows = open_bytes = 0
 
         def close() -> None:
             nonlocal parts, stored, open_rows, open_bytes
             stored += store_part(parts, pa.Table.from_batches(open_part, schema=schema))
+            # A part's file also holds the schema and its dictionaries, so the files count too.
+            _check_total(stored, *size, PARTS_TOO_LARGE)
             parts += 1
             open_part.clear()
             open_rows = open_bytes = 0
@@ -895,7 +949,7 @@ def execute_query_parts(
         for batch in _within(
             batches,
             rows=("max_write_rows", limits.max_write_rows),
-            size=("max_batched_result_bytes", limits.max_batched_result_bytes),
+            size=size,
             message=PARTS_TOO_LARGE,
         ):
             rows += batch.num_rows

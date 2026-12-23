@@ -131,6 +131,31 @@ class Storage(Protocol):
         """
         ...
 
+    def read_end(self, path: str, count: int) -> bytes:
+        """Read the last bytes of an object, without loading the rest.
+
+        Parameters
+        ----------
+        path
+            Root-relative path.
+        count
+            How many bytes, 1 or more.
+
+        Returns
+        -------
+        bytes
+            The object's last `count` bytes, or all of it when it holds fewer.
+
+        Raises
+        ------
+        NotFoundError
+            If no object exists at that path.
+        ValidationError
+            If the path contains a NUL byte, or escapes the configured storage
+            root.
+        """
+        ...
+
     def write(self, path: str, data: bytes) -> None:
         """Write an object, replacing any existing one.
 

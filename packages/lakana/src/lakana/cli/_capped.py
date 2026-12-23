@@ -64,7 +64,13 @@ def enforced() -> bool:
 
 
 def read(
-    path: Path, fmt: str, *, sheet: str | None, header_row: int, limit: int | None
+    path: Path,
+    fmt: str,
+    *,
+    sheet: str | None,
+    header_row: int,
+    limit: int | None,
+    as_read: bool = False,
 ) -> pa.Table:
     """Read a local file, a Parquet or Arrow file in a child process with capped memory.
 
@@ -80,6 +86,8 @@ def read(
         `--header-row`.
     limit
         The server's upload limit, or `None` when it does not say (nothing to cap to).
+    as_read
+        As for `lakana.cli.load.read_file`.
 
     Returns
     -------
@@ -95,13 +103,16 @@ def read(
     from lakana.cli.load import read_file
 
     if limit is None or fmt not in _CAPPED or not enforced():
-        return read_file(path, fmt, sheet=sheet, header_row=header_row, limit=limit)
+        return read_file(
+            path, fmt, sheet=sheet, header_row=header_row, limit=limit, as_read=as_read
+        )
     request = {
         "path": str(path),
         "format": fmt,
         "sheet": sheet,
         "header_row": header_row,
         "limit": limit,
+        "as_read": as_read,
     }
     command = [sys.executable, "-I", "-m", "lakana.cli._capped", json.dumps(request)]
     environment = {
@@ -191,7 +202,7 @@ def main(argv: list[str]) -> int:
     Parameters
     ----------
     argv
-        One argument: the request as JSON (path, format, sheet, header row, limit).
+        One argument: the request as JSON (path, format, sheet, header row, limit, as read).
 
     Returns
     -------
@@ -219,6 +230,7 @@ def main(argv: list[str]) -> int:
             sheet=request["sheet"],
             header_row=request["header_row"],
             limit=request["limit"],
+            as_read=request.get("as_read", False),
         )
         with ipc.new_stream(sys.stdout.buffer, table.schema) as writer:
             writer.write_table(table)

@@ -45,10 +45,12 @@ from lakana_core.auth import RunContext
 from lakana_core.catalog.append import validate_arrow_schema
 from lakana_core.catalog.attempt_stamp import TASK_RUN_PROPERTY
 from lakana_core.catalog.merge import (
+    MAX_OPEN_BYTES_SETTING,
     SDK_ADVICE,
     MergeAdvice,
     _delete_snapshot_files,
     _delete_staged,
+    _mib,
     _shown,
     _static,
     check_merge_batch,
@@ -1099,10 +1101,6 @@ def too_many_open_versions_message(
     )
 
 
-MAX_OPEN_BYTES_SETTING = "LAKANA_RUN__MAX_HISTORY_OPEN_BYTES"
-"""The setting that caps the bytes a history write reads its open versions into (`RunConfig`)."""
-
-
 @dataclass(frozen=True)
 class ByteCap:
     """A cap on the bytes of Arrow data a read may hold, with its refusal.
@@ -1117,22 +1115,6 @@ class ByteCap:
 
     cap: int
     message: Callable[[int, int], str]
-
-
-def _mib(count: int) -> str:
-    """Show a byte count with its MiB figure.
-
-    Parameters
-    ----------
-    count
-        The bytes.
-
-    Returns
-    -------
-    str
-        For example ``536993812 bytes (512.1 MiB)``.
-    """
-    return f"{count} bytes ({count / 1024**2:.1f} MiB)"
 
 
 def too_many_open_bytes_message(

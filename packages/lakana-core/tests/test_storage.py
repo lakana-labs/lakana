@@ -681,6 +681,18 @@ def test_read_chunks_raises_not_found_when_called(config: StorageConfig) -> None
         storage.read_chunks("d")
 
 
+def test_read_end_gives_the_last_bytes_or_all_of_a_shorter_object(config: StorageConfig) -> None:
+    storage = build_storage(config)
+    storage.write("a/b", b"hello")
+    storage.write("a/empty", b"")
+    assert storage.read_end("a/b", 2) == b"lo"
+    assert storage.read_end("a/b", 100) == b"hello"
+    assert storage.read_end("a/empty", 2) == b""
+    for missing in ("nope", "a"):
+        with pytest.raises(NotFoundError):
+            storage.read_end(missing, 2)
+
+
 def test_streaming_a_few_mebibytes_never_holds_the_whole_content(
     config: StorageConfig, tmp_path: Path
 ) -> None:
@@ -1179,12 +1191,14 @@ def _linked_root(tmp_path: Path) -> tuple[FsspecStorage, Path]:
 
 
 def test_reads_refuse_a_symbolic_link_in_a_directory_as_writes_do(tmp_path: Path) -> None:
-    """`read`, `read_chunks` and `delete` refuse a link on the way, as `open_write` does (#70)."""
+    """Every read and `delete` refuse a link on the way, as `open_write` does (#70)."""
     storage, outside = _linked_root(tmp_path)
     with pytest.raises(ValidationError, match="symbolic link"):
         storage.read("link/x")
     with pytest.raises(ValidationError, match="symbolic link"):
         storage.read_chunks("link/x")
+    with pytest.raises(ValidationError, match="symbolic link"):
+        storage.read_end("link/x", 1)
     with pytest.raises(ValidationError, match="symbolic link"):
         storage.delete("link/x")
     with pytest.raises(ValidationError, match="symbolic link"):
@@ -1202,6 +1216,8 @@ def test_a_read_never_follows_a_link_at_the_objects_own_name(tmp_path: Path) -> 
         storage.read("real/file-link")
     with pytest.raises(NotFoundError):
         storage.read_chunks("real/file-link")
+    with pytest.raises(NotFoundError):
+        storage.read_end("real/file-link", 1)
     assert storage.exists("real/file-link") is False
 
 

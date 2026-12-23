@@ -8,7 +8,6 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import IO, Any, Literal
 
-import pyarrow as pa
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.orm import Session
 
@@ -24,6 +23,7 @@ from lakana_core.catalog.query_service import (
 )
 from lakana_core.errors import ConflictError, NotFoundError, ResultGoneError, ValidationError
 from lakana_core.models import QueryOrigin, QueryRun, QueryRunStatus, WriteMode
+from lakana_core.result_size import MAX_SCHEMA_BYTES
 from lakana_core.runs.waiting import WaitReason
 from lakana_core.secrets.keys import KeyProvider
 from lakana_core.storage.base import Storage
@@ -57,9 +57,12 @@ from lakana_server.deps import (
 from lakana_server.errors import ResultFileLimitError, ResultPageLimitError
 from lakana_server.result_files import (
     CSV_MEDIA_TYPE,
+    FILE_END_BYTES,
     XLSX_MEDIA_TYPE,
     ResultFileResponse,
     file_pieces,
+    read_result,
+    refuse_large_schema,
     refuse_unwritable,
     result_file_name,
     write_csv,
@@ -685,8 +688,45 @@ def _duration_ms(run: QueryRun) -> int | None:
     return (run.finished_at - run.started_at) // timedelta(milliseconds=1)
 
 
+def _stored_file(storage: Storage, run: QueryRun, *, environment: str) -> bytes:
+    """Read the stored Arrow file of a result, refusing one by its end before the rest is read.
+
+    Parameters
+    ----------
+    storage
+        The environment's storage.
+    run
+        The run, with a `result_location`.
+    environment
+        The environment's name, for the refusal's Arrow command.
+
+    Returns
+    -------
+    bytes
+        The whole file.
+
+    Raises
+    ------
+    lakana_server.result_files.ResultFileRefused
+        If the result's column names and types pass `MAX_SCHEMA_BYTES`.
+    """
+    location = run.result_location
+    assert location is not None  # nosec B101 -- the route answered 409 for a run without one
+    # A smaller file cannot hold a schema over the limit, so it is not read twice.
+    if run.result_bytes is None or run.result_bytes > MAX_SCHEMA_BYTES:
+        end = storage.read_end(location, FILE_END_BYTES)
+        refuse_large_schema(end, run.result_bytes, query_id=str(run.id), environment=environment)
+    return storage.read(location)
+
+
 def _json_result(
-    content: bytes, run: QueryRun, *, offset: int, limit: int, preview: str | None
+    content: bytes,
+    run: QueryRun,
+    *,
+    environment: str,
+    offset: int,
+    limit: int,
+    preview: str | None,
 ) -> bytes:
     """Convert one page of a stored Arrow result to bounded JSON.
 
@@ -696,6 +736,8 @@ def _json_result(
         The stored Arrow IPC file.
     run
         The run it belongs to.
+    environment
+        The environment's name.
     offset
         The first row of the page.
     limit
@@ -708,7 +750,7 @@ def _json_result(
     bytes
         The page, as `json_page` writes it.
     """
-    result = pa.ipc.open_file(pa.BufferReader(content)).read_all()
+    result = read_result(content, query_id=str(run.id), environment=environment)
     return json_page(
         result,
         offset=offset,
@@ -764,18 +806,20 @@ def _whole_result(
     open_files: ThreadSafeConcurrencyLimiter,
     principal: PrincipalRef,
     queries: QueryService,
+    max_result_bytes: int,
 ) -> ResultFileResponse:
     """Prepare the whole result as a file, record the export, and stream it.
 
-    Every refusal is decided before the export is recorded, and the export is committed
-    before the first byte. The Arrow file is streamed from storage as it is stored and takes
-    no file slot. CSV and xlsx read the stored file whole, as a JSON page does (the worker
-    bounds its size), and are written whole into a temporary file while they hold one of the
-    caller's file slots; the slot is given back once the file is written, and the finished
-    file is then sent from disk in pieces without one. Each such file also counts as one of
-    the caller's open result files (`OPEN_RESULT_FILES_PER_PRINCIPAL`), from before it is read
-    until the temporary file is closed: when the body ends, fails or is never sent, or when
-    preparing it fails. That bounds what one person keeps in TMPDIR.
+    Every refusal is decided before the export is recorded, and the export is committed before
+    the first byte. The Arrow file is streamed from storage as it is stored and takes no file
+    slot. CSV and xlsx read the stored file whole, as a JSON page does (the worker bounds its
+    size), and are written slice by slice into a temporary file, whose size `max_result_bytes`
+    bounds, while they hold one of the caller's file slots; the slot is given back once the file
+    is written, and the finished file is then sent from disk in pieces without one. Each such
+    file also counts as one of the caller's open result files
+    (`OPEN_RESULT_FILES_PER_PRINCIPAL`), from before it is read until the temporary file is
+    closed: when the body ends, fails or is never sent, or when preparing it fails. That bounds
+    what one person keeps in TMPDIR.
 
     Parameters
     ----------
@@ -795,6 +839,9 @@ def _whole_result(
         The caller.
     queries
         Records the export.
+    max_result_bytes
+        `LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES`; a CSV or xlsx file holds at most
+        `lakana_server.result_files.FILE_SIZE_FACTOR` times as much.
 
     Returns
     -------
@@ -809,7 +856,8 @@ def _whole_result(
     lakana_server.result_files.XlsxRefused
         If one sheet cannot hold the result whole.
     lakana_server.result_files.ResultFileRefused
-        If a column has a type no CSV or spreadsheet file holds.
+        If a column has a type no CSV or spreadsheet file holds, or the file or one row would
+        pass its size limit.
     """
     location = run.result_location
     assert location is not None  # nosec B101 -- the route answered 409 for a run without one
@@ -842,17 +890,29 @@ def _whole_result(
         raise ResultFileLimitError(_OWN_FILE_BUSY if busy == "own" else _ALL_FILES_BUSY)
     target = None
     try:
-        content = storage.read(location)
-        table = pa.ipc.open_file(pa.BufferReader(content)).read_all()
+        content = _stored_file(storage, run, environment=env)
+        table = read_result(content, query_id=query_id, environment=env)
         refuse_unwritable(table, result_format, query_id=query_id, environment=env)
         # A route defined with `def` already runs in the threadpool, so the file is written
         # off the event loop; the temporary file follows TMPDIR.
         target = tempfile.TemporaryFile()  # ruff: ignore[open-file-without-context-manager] -- the response closes it
         if result_format == "csv":
-            write_csv(table, target)
+            write_csv(
+                table,
+                target,
+                query_id=query_id,
+                environment=env,
+                max_result_bytes=max_result_bytes,
+            )
             media_type = CSV_MEDIA_TYPE
         else:
-            write_xlsx(table, target, query_id=query_id, environment=env)
+            write_xlsx(
+                table,
+                target,
+                query_id=query_id,
+                environment=env,
+                max_result_bytes=max_result_bytes,
+            )
             media_type = XLSX_MEDIA_TYPE
         queries.record_export(
             principal,
@@ -932,30 +992,31 @@ def get_query_result(
     Returns the rows of a finished read as a whole file: an Arrow IPC file (the default), CSV
     (`format=csv`: RFC 4180, UTF-8 without a byte-order mark, values verbatim) or a spreadsheet
     (`format=xlsx`: one sheet below a header row; numbers a spreadsheet would round, NaN and
-    infinity are text, a timestamp with a time zone is in UTC). A file is always the whole
-    result, never a page; it is streamed, so no `Content-Length` is promised. It names itself
-    in `Content-Disposition` (`query-ID.arrow`, `.csv`, `.xlsx`) and carries the run's row
-    count and Arrow size as `X-Result-Rows` and `X-Result-Arrow-Bytes` when the run recorded
-    them. Each download of a file is audited as `QUERY_RESULT_EXPORTED`, except an Arrow
-    download by a token bound to a task attempt. With `format=json` it returns one page as
-    JSON: at most `limit` rows (1 to 1,000, 100 by default) from `offset`, and for a preview at
-    most its 100 rows.
-    The JSON page is bounded: at most 4 MiB, each cell at most 64 KiB, with cut values marked;
-    it names the columns masked for you and, for a preview, the table; it is not audited as an
-    export. Needs `SUBMIT_QUERY` on the environment. Only the submitter can fetch the result;
-    for anyone else the answer is 404. Answers 409 unless the query has succeeded, or when it
-    succeeded without being a read (it wrote to a table, created a view or was maintenance):
-    only a read has result rows. Answers 422 for `limit` or `offset` with a file, for a
-    preview's page longer than 100 rows, and for a spreadsheet of more than 1,048,575 rows or
-    16,384 columns or with a value longer than 32,767 characters, naming the CSV download
-    instead, and for a CSV or spreadsheet of a column whose type no file holds, naming the
-    Arrow download. A result a task's read stored in parts (`batch_rows`) is read one part at a
-    time with `part` (from 0), each an Arrow IPC file, only by the task's own token bound to its
-    attempt (anyone else gets 404); without `part` it answers 409 naming the parts, a part past
-    the last 404, and once the task ended and its parts were removed, 410. A part is not audited
-    as an export. Answers 503 with `Retry-After: 1` while you already have a JSON page or a CSV or
-    spreadsheet file being prepared, while 2 of your CSV or spreadsheet files are still being
-    downloaded, or while the server is preparing as many as it allows at once.
+    infinity are text, a timestamp with a time zone is in UTC). A file is always the whole result,
+    never a page; it is streamed, so no `Content-Length` is promised. It names itself in
+    `Content-Disposition` (`query-ID.arrow`, `.csv`, `.xlsx`) and carries the run's row count and
+    Arrow size as `X-Result-Rows` and `X-Result-Arrow-Bytes` when the run recorded them. Each
+    download of a file is audited as `QUERY_RESULT_EXPORTED`, except an Arrow download by a token
+    bound to a task attempt. With `format=json` it returns one page as JSON: at most `limit` rows (1
+    to 1,000, 100 by default) from `offset`, and for a preview at most its 100 rows. The JSON page
+    is bounded: at most 4 MiB, each cell at most 64 KiB, with cut values marked; it names the
+    columns masked for you and, for a preview, the table; it is not audited as an export. Needs
+    `SUBMIT_QUERY` on the environment. Only the submitter can fetch the result; for anyone else the
+    answer is 404. Answers 409 unless the query has succeeded, or when it succeeded without being a
+    read (it wrote to a table, created a view or was maintenance): only a read has result rows.
+    Answers 422 for `limit` or `offset` with a file, for a preview's page longer than 100 rows, and
+    for a spreadsheet of more than 1,048,575 rows or 16,384 columns or with a value longer than
+    32,767 characters, naming the CSV download instead, and for a CSV or spreadsheet of a column
+    whose type no file holds, of more than 8 times `LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES`, or with
+    a row that takes more than 64 MiB of memory to write, naming the Arrow download, and for a
+    page or a file of columns whose names and types take more than 64 MiB. A result a task's read
+    stored in parts (`batch_rows`) is read one part at a time with `part` (from 0), each an Arrow
+    IPC file, only by the task's own token bound to its attempt (anyone else gets 404); without
+    `part` it answers 409 naming the parts, a part past the last 404, and once the task ended and
+    its parts were removed, 410. A part is not audited as an export. Answers 503 with `Retry-After:
+    1` while you already have a JSON page or a CSV or spreadsheet file being prepared, while 2 of
+    your CSV or spreadsheet files are still being downloaded, or while the server is preparing as
+    many as it allows at once.
 
     Parameters
     ----------
@@ -1023,7 +1084,8 @@ def get_query_result(
         ``lakana query result ID --env ENV --format csv --out query-ID.csv`` instead.
     lakana_server.result_files.ResultFileRefused
         Mapped to 422, before the first byte and with no export recorded: a column has a type
-        that neither CSV nor a spreadsheet holds. The message names the Arrow download instead.
+        that neither CSV nor a spreadsheet holds, or the file or one row would pass its size
+        limit. The message names the Arrow download instead.
     lakana_server.errors.ResultPageLimitError
         Mapped to 503 with `Retry-After: 1`: the caller already has a JSON page being
         prepared, or every slot of this process is taken. The slot is given back once the
@@ -1080,6 +1142,7 @@ def get_query_result(
             open_files=request.app.state.open_result_file_limiter,
             principal=principal,
             queries=queries,
+            max_result_bytes=request.app.state.settings.query_limits.max_result_bytes,
         )
     preview = previewed_table(run)
     if preview is not None and limit is not None and limit > PREVIEW_ROW_LIMIT:
@@ -1091,8 +1154,9 @@ def get_query_result(
     try:
         resolved = StorageResolver(session, key_provider).for_environment(env)
         body = _json_result(
-            resolved.storage.read(run.result_location),
+            _stored_file(resolved.storage, run, environment=env),
             run,
+            environment=env,
             offset=0 if offset is None else offset,
             limit=DEFAULT_PAGE_ROWS if limit is None else limit,
             preview=preview,

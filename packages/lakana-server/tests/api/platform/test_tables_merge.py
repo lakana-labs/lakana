@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from lakana_core.config import RunConfig
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.models import AuditEvent, AuditEventType
 from lakana_server.app import create_app
@@ -189,6 +190,29 @@ def test_a_repeated_key_in_the_batch_is_422_with_the_count(client: TestClient) -
         "key `id` repeats in 2 rows of this batch; make it unique "
         "(for example with `unique(subset=['id'], keep='last')`)"
     )
+
+
+def test_the_servers_byte_cap_bounds_the_rows_a_merge_matches(settings: Settings) -> None:
+    """`LAKANA_RUN__MAX_HISTORY_OPEN_BYTES` refuses a merge that matches more, in words."""
+    capped = settings.model_copy(update={"run": RunConfig(max_history_open_bytes=1)})
+    with TestClient(create_app(capped)) as client:
+        _setup(client)
+        before = _current_snapshot(client)
+        new, matching = (
+            client.post(
+                f"{_TABLES}/customers/merge",
+                headers=_HEADERS,
+                params={"key": "id"},
+                content=_ipc(_rows([row])),
+            )
+            for row in ((3, "c"), (2, "B"))
+        )
+        after = _current_snapshot(client)
+
+    assert new.status_code == 200, new.text
+    assert matching.status_code == 422, matching.text
+    assert "LAKANA_RUN__MAX_HISTORY_OPEN_BYTES (1 bytes, 0.0 MiB)" in matching.json()["detail"]
+    assert after == new.json()["snapshot_id"] != before
 
 
 def test_a_composite_key_is_sent_as_a_repeated_parameter(client: TestClient) -> None:

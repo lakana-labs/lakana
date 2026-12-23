@@ -1,11 +1,12 @@
 r"""The whole result of a query as a file: CSV or a spreadsheet, every value exact.
 
-A download is always the whole result, never a page, and it never holds fewer rows or
-other values than the result. Both formats are written from the same flattened table
-(`file_cells`): a nested value becomes its compact JSON text, a binary value ``\x``
-and two lower-case hex digits per byte, a UUID its canonical text, a date or timestamp
-column with a value Python has no date for (DuckDB's ``infinity``, a year after 9999)
-the text DuckDB prints, and SQL NULL an empty field or an empty cell.
+A download is always the whole result, never a page, and it never holds fewer rows or other
+values than the result. Both formats are written from the same flattened table
+(`file_cells`), made and written one slice of rows at a time: a nested value becomes its
+compact JSON text, a binary value ``\x`` and two lower-case hex digits per byte, a UUID its
+canonical text, a date or timestamp column with a value Python has no date for (DuckDB's
+``infinity``, a year after 9999) the text DuckDB prints, and SQL NULL an empty field or an
+empty cell.
 
 - **CSV** (`csv_pieces`, `write_csv`) is RFC 4180 in UTF-8 without a byte-order mark,
   written by pyarrow in pieces of 10,000 rows. Values are verbatim: a text starting with
@@ -15,6 +16,9 @@ the text DuckDB prints, and SQL NULL an empty field or an empty cell.
   the number its shortest text names. What a sheet
   cannot hold at all (too many rows or columns, a value longer than a cell) is refused
   with `XlsxRefused` before a byte is written, naming the CSV command instead.
+
+Both are bounded by `LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES` (`_Bounds`): a file or a single row
+that would grow far past it is refused with `ResultFileRefused`, never cut.
 """
 
 from __future__ import annotations
@@ -22,12 +26,15 @@ from __future__ import annotations
 import io
 import json
 import math
+import os
 import shlex
 import struct
-from collections.abc import AsyncIterator, Callable, Iterator
+import tempfile
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import BinaryIO, cast
+from typing import IO, BinaryIO, NoReturn, cast
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -41,6 +48,7 @@ from xlsxwriter.worksheet import Worksheet
 
 from lakana_core.errors import ValidationError
 from lakana_core.identifiers import shown
+from lakana_core.result_size import MAX_SCHEMA_BYTES, Weights, decoded_size
 
 XLSX_MAX_ROWS = 1_048_575
 """The most rows of one sheet below its header row."""
@@ -58,7 +66,34 @@ XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 """The media type of a spreadsheet result."""
 
 CSV_BATCH_ROWS = 10_000
-"""The rows of one CSV piece."""
+"""The most rows flattened and written at a time: one CSV piece."""
+
+SLICE_BYTES = 32 * 1024 * 1024
+"""The bytes flattened and written at a time, counted with `TEXT_WEIGHTS`; a single row may take
+up to `ROW_BYTES`."""
+
+TEXT_WEIGHTS = Weights(value=32, struct=200, binary=2, nested_text=3)
+"""What a value counts in a slice besides its own bytes. `value` is about its text or its Python
+object, `struct` about a Python dictionary; a byte of a binary value is four characters of text,
+and a character inside a nested value up to six."""
+
+ROW_BYTES = 64 * 1024 * 1024
+"""The most bytes one row may count with `TEXT_WEIGHTS`."""
+
+CELL_BYTES = 22
+"""The fewest bytes a value takes in a sheet: its cell's tags, reference and one character."""
+
+FILE_SIZE_FACTOR = 8
+"""A file holds at most this many times `LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES`: text takes more
+room than Arrow, up to about five times for numbers, dates and binary values."""
+
+FILE_END_BYTES = 10
+"""The end of an Arrow file that `refuse_large_schema` reads: the length of the footer in four
+bytes, and ``ARROW1``."""
+
+MAX_FOOTER_BYTES = MAX_SCHEMA_BYTES + 1024 * 1024
+"""The most bytes the footer of a stored result may take: a schema at its limit, and 24 bytes for
+each of up to 43,690 batches."""
 
 FILE_PIECE_BYTES = 1024 * 1024
 """The bytes of one piece of a finished CSV or spreadsheet file sent to the client."""
@@ -268,13 +303,16 @@ def _as_text(column: pa.ChunkedArray, text: Callable[[object], str]) -> pa.Chunk
     )
 
 
-def _cell_column(column: pa.ChunkedArray) -> pa.ChunkedArray:
+def _cell_column(column: pa.ChunkedArray, moments_as_text: bool) -> pa.ChunkedArray:
     """Flatten one column into what a file cell holds.
 
     Parameters
     ----------
     column : pyarrow.ChunkedArray
-        A column of the result.
+        A column of the result, or a slice of it.
+    moments_as_text
+        Whether a date or timestamp column is written as the text DuckDB prints
+        (`_moments_as_text` of the whole column).
 
     Returns
     -------
@@ -283,17 +321,17 @@ def _cell_column(column: pa.ChunkedArray) -> pa.ChunkedArray:
     """
     kind = column.type
     if pa.types.is_dictionary(kind):
-        return _cell_column(column.cast(kind.value_type))
+        return _cell_column(column.cast(kind.value_type), moments_as_text)
     if isinstance(kind, pa.UuidType):
         return _as_text(column, str)
     if isinstance(kind, pa.BaseExtensionType):
         # Any other extension (DuckDB's opaque bignum, JSON, bool8 …) is its storage, written
         # by the rules of the storage's own type.
         storage = [chunk.storage for chunk in column.chunks]
-        return _cell_column(pa.chunked_array(storage, kind.storage_type))
+        return _cell_column(pa.chunked_array(storage, kind.storage_type), moments_as_text)
     if pa.types.is_run_end_encoded(kind):
         decoded = [pc.call_function("run_end_decode", [chunk]) for chunk in column.chunks]
-        return _cell_column(pa.chunked_array(decoded, kind.value_type))
+        return _cell_column(pa.chunked_array(decoded, kind.value_type), moments_as_text)
     if _is_binary(kind):
         return _as_text(column, lambda value: _hex(value) if isinstance(value, bytes) else "")
     if _is_nested(kind):
@@ -304,9 +342,54 @@ def _cell_column(column: pa.ChunkedArray) -> pa.ChunkedArray:
         return column.cast(pa.string())
     if pa.types.is_interval(kind):
         return _as_text(column, _interval_text)
-    if (pa.types.is_date(kind) or pa.types.is_timestamp(kind)) and _outside_python(column):
+    if moments_as_text and (pa.types.is_date(kind) or pa.types.is_timestamp(kind)):
         return _duckdb_moments(column)
     return column
+
+
+def _stored_values(column: pa.ChunkedArray) -> pa.ChunkedArray:
+    """List the values a column holds, each value of a dictionary or a run once.
+
+    Parameters
+    ----------
+    column : pyarrow.ChunkedArray
+        A column of the result.
+
+    Returns
+    -------
+    pyarrow.ChunkedArray
+        The values without their dictionary, run-end encoding or extension type (a UUID keeps
+        its own); not one per row, so only their type and extremes say something of the column.
+    """
+    kind = column.type
+    if pa.types.is_dictionary(kind):
+        named = [chunk.dictionary.take(chunk.indices.unique()) for chunk in column.chunks]
+        return _stored_values(pa.chunked_array(named, kind.value_type))
+    if isinstance(kind, pa.BaseExtensionType) and not isinstance(kind, pa.UuidType):
+        storage = [chunk.storage for chunk in column.chunks]
+        return _stored_values(pa.chunked_array(storage, kind.storage_type))
+    if pa.types.is_run_end_encoded(kind):
+        runs = [chunk.values for chunk in column.chunks]
+        return _stored_values(pa.chunked_array(runs, kind.value_type))
+    return column
+
+
+def _moments_as_text(column: pa.ChunkedArray) -> bool:
+    """Say whether a date or timestamp column is written as the text DuckDB prints.
+
+    Parameters
+    ----------
+    column : pyarrow.ChunkedArray
+        A whole column of the result: one value Python has no date for makes every row text.
+
+    Returns
+    -------
+    bool
+        False for a column of any other type.
+    """
+    kind = _stored_values(column.slice(0, 0)).type
+    is_moment = pa.types.is_date(kind) or pa.types.is_timestamp(kind)
+    return is_moment and _outside_python(_stored_values(column))
 
 
 _INFINITY = {32: 2**31 - 1, 64: 2**63 - 1}
@@ -484,13 +567,15 @@ def _interval_text(value: object) -> str:
     return _json_text({part: getattr(value, part, None) for part in parts})
 
 
-def file_cells(table: pa.Table) -> pa.Table:
+def file_cells(table: pa.Table, moments_as_text: Sequence[bool] | None = None) -> pa.Table:
     """Flatten a result into the cells of a CSV or spreadsheet file (R4).
 
     Parameters
     ----------
     table : pyarrow.Table
-        The result.
+        The result, or a slice of it.
+    moments_as_text
+        For a slice, `_moments_as_text` of each whole column; read from `table` when `None`.
 
     Returns
     -------
@@ -503,9 +588,235 @@ def file_cells(table: pa.Table) -> pa.Table:
         is its storage, and a run-end encoded column its values, each flattened by these same
         rules; every other column is unchanged.
     """
+    if moments_as_text is None:
+        moments_as_text = [_moments_as_text(column) for column in table.columns]
     return pa.Table.from_arrays(
-        [_cell_column(column) for column in table.columns], names=table.column_names
+        [
+            _cell_column(column, as_text)
+            for column, as_text in zip(table.columns, moments_as_text, strict=True)
+        ],
+        names=table.column_names,
     )
+
+
+# --- The bounds --------------------------------------------------------------------------------
+
+
+class ResultFileRefused(ValidationError):
+    """A result that a CSV or spreadsheet file cannot hold, even as text.
+
+    It has a column of a type no file holds, or the file or one row of it would pass the size
+    limit (`_Bounds`); or, for a JSON page too, its column names and types pass theirs
+    (`read_result`). Raised before the export is recorded and before the first byte is sent;
+    mapped to 422. The message names the command that downloads the result as Arrow instead.
+    """
+
+
+def _arrow_instead(query_id: str, environment: str) -> str:
+    """Name the command that downloads a refused result as Arrow.
+
+    Parameters
+    ----------
+    query_id
+        The query's id.
+    environment
+        The environment's name; quoted for a shell.
+
+    Returns
+    -------
+    str
+        ``lakana query result … --format arrow --out …``.
+    """
+    return (
+        f"lakana query result {query_id} --env {shlex.quote(environment)} --format arrow "
+        f"--out {result_file_name(query_id, 'arrow')}"
+    )
+
+
+def refuse_large_schema(end: bytes, size: int | None, *, query_id: str, environment: str) -> None:
+    """Refuse a stored result whose column names and types pass `MAX_SCHEMA_BYTES`.
+
+    Parameters
+    ----------
+    end
+        The last `FILE_END_BYTES` of the stored Arrow IPC file, or more of it. An end that is
+        not one of an Arrow file is left to the reader of the file, which says so.
+    size
+        The size of the file, `None` when it is not known.
+    query_id
+        The query's id, for the refusal's Arrow command.
+    environment
+        The environment's name, for the refusal's Arrow command.
+
+    Raises
+    ------
+    ResultFileRefused
+        If the footer of the file, which holds the schema, is over the limit.
+    """
+    footer = int.from_bytes(end[-FILE_END_BYTES:-6], "little", signed=True)
+    if not end.endswith(b"ARROW1") or (size is not None and footer > size):
+        return
+    if footer > MAX_FOOTER_BYTES:
+        raise ResultFileRefused(
+            f"The names and types of this result's columns take {footer:,} bytes; a page, a CSV or "
+            f"an xlsx file is made of a result with at most {MAX_SCHEMA_BYTES:,}. Select fewer "
+            "columns or give them and the fields inside them shorter names, or download it as "
+            f"Arrow instead: {_arrow_instead(query_id, environment)}"
+        )
+
+
+def read_result(content: bytes, *, query_id: str, environment: str) -> pa.Table:
+    """Decode a stored result, whose column names and types take at most `MAX_SCHEMA_BYTES`.
+
+    Parameters
+    ----------
+    content
+        The stored Arrow IPC file.
+    query_id
+        The query's id, for the refusal's Arrow command.
+    environment
+        The environment's name, for the refusal's Arrow command.
+
+    Returns
+    -------
+    pyarrow.Table
+        The whole result; its columns are views of `content`.
+
+    Raises
+    ------
+    ResultFileRefused
+        If the footer of the file, which holds the schema, is over the limit; nothing is decoded.
+    """
+    refuse_large_schema(content, len(content), query_id=query_id, environment=environment)
+    return pa.ipc.open_file(pa.BufferReader(content)).read_all()
+
+
+@dataclass(frozen=True)
+class _Bounds:
+    """How large a file, and one row of it, may get, with the refusals.
+
+    Parameters
+    ----------
+    result_format
+        ``CSV`` or ``xlsx``, for the messages.
+    query_id
+        The query's id, for the Arrow command.
+    environment
+        The environment's name, for the Arrow command.
+    max_result_bytes
+        `LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES`.
+    """
+
+    result_format: str
+    query_id: str
+    environment: str
+    max_result_bytes: int
+
+    def check_file(self, size: int) -> None:
+        """Refuse a file past `FILE_SIZE_FACTOR` times the limit of a result.
+
+        Parameters
+        ----------
+        size
+            The bytes of the file so far, or of the values it has to hold.
+
+        Raises
+        ------
+        ResultFileRefused
+            When `size` is over the limit.
+        """
+        most = FILE_SIZE_FACTOR * self.max_result_bytes
+        if size > most:
+            self._refuse(
+                f"The file would take more than {most:,} bytes, {FILE_SIZE_FACTOR} times "
+                f"LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES ({self.max_result_bytes:,})."
+            )
+
+    def check_row(self, size: int) -> None:
+        """Refuse a row past `ROW_BYTES`, before its text is made.
+
+        Parameters
+        ----------
+        size
+            What the row counts with `TEXT_WEIGHTS`.
+
+        Raises
+        ------
+        ResultFileRefused
+            When `size` is over the limit.
+        """
+        if size > ROW_BYTES:
+            self._refuse(f"One row would take more than {ROW_BYTES:,} bytes of memory to write.")
+
+    def _refuse(self, why: str) -> NoReturn:
+        """Refuse the file.
+
+        Parameters
+        ----------
+        why
+            The sentence that names the limit.
+
+        Raises
+        ------
+        ResultFileRefused
+            Always.
+        """
+        raise ResultFileRefused(
+            f"This result is too large for one {self.result_format} file. {why} Select fewer "
+            "columns or rows, or download it as Arrow instead: "
+            f"{_arrow_instead(self.query_id, self.environment)}"
+        )
+
+
+def _slices(table: pa.Table, bounds: _Bounds) -> Iterator[pa.Table]:
+    """Cut a result into slices that are small once decoded.
+
+    Parameters
+    ----------
+    table : pyarrow.Table
+        The result.
+    bounds
+        Refuses a row that is too large on its own.
+
+    Yields
+    ------
+    pyarrow.Table
+        The next rows: at most `CSV_BATCH_ROWS`, and `SLICE_BYTES` unless it is one row.
+    """
+    # A value of a primitive type takes the same room in every row, so only the others are measured.
+    kinds = table.schema.types
+    fixed = sum(
+        TEXT_WEIGHTS.value + kind.bit_width // 8 for kind in kinds if pa.types.is_primitive(kind)
+    )
+    varying = table.select([i for i, kind in enumerate(kinds) if not pa.types.is_primitive(kind)])
+
+    def size_of(start: int, rows: int) -> int:
+        """Measure some rows.
+
+        Parameters
+        ----------
+        start
+            The first row.
+        rows
+            How many.
+
+        Returns
+        -------
+        int
+            Their decoded size with `TEXT_WEIGHTS`.
+        """
+        return fixed * rows + decoded_size(varying.slice(start, rows), TEXT_WEIGHTS)
+
+    start, rows = 0, CSV_BATCH_ROWS
+    while start < table.num_rows:
+        rows = min(rows, table.num_rows - start)
+        while (size := size_of(start, rows)) > SLICE_BYTES and rows > 1:
+            rows //= 2
+        if rows == 1:
+            bounds.check_row(size)
+        yield table.slice(start, rows)
+        start += rows
+        rows = min(CSV_BATCH_ROWS, 2 * rows)
 
 
 # --- CSV ---------------------------------------------------------------------------------------
@@ -514,40 +825,61 @@ def file_cells(table: pa.Table) -> pa.Table:
 _CSV_OPTIONS = pa_csv.WriteOptions(include_header=True, eol="\r\n", quoting_style="needed")
 
 
-def csv_pieces(table: pa.Table) -> Iterator[bytes]:
+def csv_pieces(
+    table: pa.Table, *, query_id: str, environment: str, max_result_bytes: int
+) -> Iterator[bytes]:
     """Write a result as CSV, one piece at a time (R6).
 
-    The whole result is flattened, and the writer built and the header row written, before
-    this returns: a column the writer cannot hold fails here, before a caller records the
-    export or sends a byte, and a column's type is decided over all its rows (a date column
-    with one value Python has no date for is text in every row).
+    The writer is built and the header row written before this returns: a column the writer
+    cannot hold fails here, before a caller records the export or sends a byte. A column's type
+    is decided over all its rows (a date column with one value Python has no date for is text
+    in every row); its values are flattened piece by piece.
 
     Parameters
     ----------
     table : pyarrow.Table
         The result.
+    query_id
+        The query's id, for a refusal's Arrow command.
+    environment
+        The environment's name, for a refusal's Arrow command.
+    max_result_bytes
+        `LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES`, which bounds the file (`_Bounds`).
 
     Returns
     -------
     Iterator of bytes
-        The header row first, then one piece per `CSV_BATCH_ROWS` rows: RFC 4180 with CRLF row
-        ends, UTF-8 without a byte-order mark, NULL as an empty field, values verbatim.
+        The header row first, then one piece per slice of at most `CSV_BATCH_ROWS` rows: RFC
+        4180 with CRLF row ends, UTF-8 without a byte-order mark, NULL as an empty field, values
+        verbatim. It raises `ResultFileRefused` where the file or a row passes its limit.
     """
-    cells = file_cells(table)
+    bounds = _Bounds("CSV", query_id, environment, max_result_bytes)
+    bounds.check_file(decoded_size(table))
+    as_text = [_moments_as_text(column) for column in table.columns]
     sink = io.BytesIO()
-    writer = pa_csv.CSVWriter(sink, cells.schema, write_options=_CSV_OPTIONS)
-    return _csv_rows(cells, writer, sink, _drain(sink))
+    schema = file_cells(table.slice(0, 0), as_text).schema
+    writer = pa_csv.CSVWriter(sink, schema, write_options=_CSV_OPTIONS)
+    return _csv_rows(table, as_text, bounds, writer, sink, _drain(sink))
 
 
 def _csv_rows(
-    cells: pa.Table, writer: pa_csv.CSVWriter, sink: io.BytesIO, header: bytes
+    table: pa.Table,
+    moments_as_text: Sequence[bool],
+    bounds: _Bounds,
+    writer: pa_csv.CSVWriter,
+    sink: io.BytesIO,
+    header: bytes,
 ) -> Iterator[bytes]:
     """Yield the header made already, then the rows, closing the writer on every exit.
 
     Parameters
     ----------
-    cells : pyarrow.Table
-        The flattened result (`file_cells`).
+    table : pyarrow.Table
+        The result.
+    moments_as_text
+        `_moments_as_text` of each column.
+    bounds
+        The limits of the file.
     writer : pyarrow.csv.CSVWriter
         The writer, which has written the header into `sink`.
     sink
@@ -558,16 +890,22 @@ def _csv_rows(
     Yields
     ------
     bytes
-        The header, then one piece per `CSV_BATCH_ROWS` rows.
+        The header, then one piece per slice of rows.
     """
+    written = len(header)
     with writer:
         yield header
-        for start in range(0, cells.num_rows, CSV_BATCH_ROWS):
-            writer.write_table(cells.slice(start, CSV_BATCH_ROWS))
-            yield _drain(sink)
+        for part in _slices(table, bounds):
+            writer.write_table(file_cells(part, moments_as_text))
+            piece = _drain(sink)
+            written += len(piece)
+            bounds.check_file(written)
+            yield piece
 
 
-def write_csv(table: pa.Table, target: BinaryIO) -> None:
+def write_csv(
+    table: pa.Table, target: BinaryIO, *, query_id: str, environment: str, max_result_bytes: int
+) -> None:
     """Write a result as one CSV file (R6), as `csv_pieces` makes it.
 
     Parameters
@@ -575,18 +913,18 @@ def write_csv(table: pa.Table, target: BinaryIO) -> None:
     table : pyarrow.Table
         The result.
     target
-        A binary file the CSV is written to.
+        A binary file the CSV is written to; incomplete when a limit refuses the result.
+    query_id
+        As for `csv_pieces`.
+    environment
+        As for `csv_pieces`.
+    max_result_bytes
+        As for `csv_pieces`.
     """
-    for piece in csv_pieces(table):
+    for piece in csv_pieces(
+        table, query_id=query_id, environment=environment, max_result_bytes=max_result_bytes
+    ):
         target.write(piece)
-
-
-class ResultFileRefused(ValidationError):
-    """A result with a column that a CSV or spreadsheet file cannot hold, even as text.
-
-    Raised before the export is recorded and before the first byte; mapped to 422. The
-    message names the command that downloads the result as Arrow instead.
-    """
 
 
 def refuse_unwritable(
@@ -620,9 +958,8 @@ def refuse_unwritable(
         except (pa.ArrowInvalid, pa.ArrowNotImplementedError):
             raise ResultFileRefused(
                 f"Column {shown(field.name)!r} has the type {shown(str(field.type))}, which a "
-                f"{result_format} file cannot hold. Download it as Arrow instead: lakana query "
-                f"result {query_id} --env {shlex.quote(environment)} --format arrow "
-                f"--out {result_file_name(query_id, 'arrow')}"
+                f"{result_format} file cannot hold. Download it as Arrow instead: "
+                f"{_arrow_instead(query_id, environment)}"
             ) from None
 
 
@@ -669,41 +1006,156 @@ def _instead(query_id: str, environment: str) -> str:
     )
 
 
-def _longest_text(cells: pa.Table) -> tuple[str, int] | None:
-    """Find a column name or text value longer than a cell holds.
+def _nested_texts(
+    column: pa.ChunkedArray, name: str, bounds: _Bounds, written: int
+) -> tuple[pa.ChunkedArray | None, int, int]:
+    """Write a nested column as text to measure it, and keep the text when it is small.
 
     Parameters
     ----------
-    cells : pyarrow.Table
-        The flattened result.
+    column : pyarrow.ChunkedArray
+        A list, struct, map or union column.
+    name
+        Its name, for the refusal.
+    bounds
+        The limits of the file.
+    written
+        The bytes of the nested values' texts in the columns before this one; this column's
+        count against the file's limit with them, as they are made.
 
     Returns
     -------
-    tuple of (str, int) or None
-        The first such column and the length of its longest value, or `None`.
+    tuple
+        The column as text (`None` when the texts so far take more than `SLICE_BYTES`), the
+        characters of its longest value, and `written` with this column's texts.
     """
-    for name, column in zip(cells.column_names, cells.columns, strict=True):
-        longest = len(name)
-        if pa.types.is_string(column.type) or pa.types.is_large_string(column.type):
-            lengths = pc.call_function("utf8_length", [column])
-            values = pc.call_function("max", [lengths]).as_py()
-            longest = max(longest, values or 0)
-        if longest > XLSX_MAX_CELL_CHARS:
-            return name, longest
-    return None
+    longest = 0
+    texts: list[pa.Array] | None = []
+    for part in _slices(pa.table([column], names=[""]), bounds):
+        values = part.column(0)
+        if len(values) == 1:
+            _refuse_long_cell(_fewest_characters(values), name, bounds, at_least=True)
+        text = _cell_column(values, moments_as_text=False)
+        longest = max(longest, _most(pc.call_function("utf8_length", [text])))
+        written += text.nbytes
+        bounds.check_file(written)
+        if texts is not None:
+            texts = None if written > SLICE_BYTES else [*texts, *text.chunks]
+    kept = None if texts is None else pa.chunked_array(texts, pa.large_string())
+    return kept, longest, written
 
 
-def _refuse_what_a_sheet_cannot_hold(cells: pa.Table, query_id: str, environment: str) -> None:
+def _fewest_characters(values: pa.ChunkedArray | pa.Array) -> int:
+    """Count characters that the text of nested values has at least, without making it.
+
+    Parameters
+    ----------
+    values : pyarrow.ChunkedArray or pyarrow.Array
+        The values, or the elements inside them.
+
+    Returns
+    -------
+    int
+        The characters of the texts, and one for each other value that is not null.
+    """
+    if isinstance(values, pa.ChunkedArray):
+        return sum(_fewest_characters(chunk) for chunk in values.chunks)
+    kind = values.type
+    if pa.types.is_struct(kind):
+        return sum(_fewest_characters(field) for field in values.flatten())
+    if pa.types.is_map(kind):
+        return _fewest_characters(values.keys) + _fewest_characters(values.items)
+    if pa.types.is_list(kind) or pa.types.is_large_list(kind) or pa.types.is_fixed_size_list(kind):
+        return _fewest_characters(values.flatten())
+    if pa.types.is_string(kind) or pa.types.is_large_string(kind):
+        return pc.call_function("sum", [pc.call_function("utf8_length", [values])]).as_py() or 0
+    return len(values) - values.null_count
+
+
+def _refuse_long_cell(
+    characters: int, name: str, bounds: _Bounds, *, at_least: bool = False
+) -> None:
+    """Refuse a value longer than a cell.
+
+    Parameters
+    ----------
+    characters
+        The characters of the value.
+    name
+        Its column.
+    bounds
+        The query's id and the environment, for the CSV command.
+    at_least
+        Whether the value may have more characters than that.
+
+    Raises
+    ------
+    XlsxRefused
+        For more characters than `XLSX_MAX_CELL_CHARS`.
+    """
+    if characters > XLSX_MAX_CELL_CHARS:
+        raise XlsxRefused(
+            f"A value in column {shown(name)!r} is {'at least ' if at_least else ''}"
+            f"{characters:,} characters long; a spreadsheet cell holds at most "
+            f"{XLSX_MAX_CELL_CHARS:,}. {_instead(bounds.query_id, bounds.environment)}"
+        )
+
+
+def _longest_plain(column: pa.ChunkedArray) -> int:
+    """Measure the longest text of the cells of a column that is not nested.
+
+    Parameters
+    ----------
+    column : pyarrow.ChunkedArray
+        The column's `_stored_values`.
+
+    Returns
+    -------
+    int
+        Its characters; 0 for a column of a type whose text always fits a cell.
+    """
+    if pa.types.is_binary_view(column.type):
+        column = column.cast(pa.large_binary())
+    if _is_binary(column.type):
+        return len(_hex(b"0")) * _most(pc.call_function("binary_length", [column]))
+    if pa.types.is_string_view(column.type):
+        column = column.cast(pa.large_string())
+    if pa.types.is_string(column.type) or pa.types.is_large_string(column.type):
+        return _most(pc.call_function("utf8_length", [column]))
+    return 0
+
+
+def _most(lengths: pa.ChunkedArray) -> int:
+    """Return the largest of some lengths.
+
+    Parameters
+    ----------
+    lengths : pyarrow.ChunkedArray
+        The lengths; null for SQL NULL.
+
+    Returns
+    -------
+    int
+        The largest, 0 when there is none.
+    """
+    return pc.call_function("max", [lengths]).as_py() or 0
+
+
+def _refuse_what_a_sheet_cannot_hold(table: pa.Table, bounds: _Bounds) -> pa.Table:
     """Refuse a result one sheet cannot hold whole (R5).
 
     Parameters
     ----------
-    cells : pyarrow.Table
-        The flattened result.
-    query_id
-        The query's id, for the CSV command.
-    environment
-        The environment's name, for the CSV command.
+    table : pyarrow.Table
+        The result.
+    bounds
+        The limits of the file, with the query's id and the environment for the CSV command.
+
+    Returns
+    -------
+    pyarrow.Table
+        The result, with the nested columns that were written as text to measure them as that
+        text where it is small.
 
     Raises
     ------
@@ -711,24 +1163,30 @@ def _refuse_what_a_sheet_cannot_hold(cells: pa.Table, query_id: str, environment
         For more rows than `XLSX_MAX_ROWS`, more columns than `XLSX_MAX_COLUMNS`, or a value
         longer than `XLSX_MAX_CELL_CHARS`.
     """
-    instead = _instead(query_id, environment)
-    if cells.num_rows > XLSX_MAX_ROWS:
+    instead = _instead(bounds.query_id, bounds.environment)
+    if table.num_rows > XLSX_MAX_ROWS:
         raise XlsxRefused(
-            f"This result has {cells.num_rows:,} rows; a spreadsheet holds at most "
+            f"This result has {table.num_rows:,} rows; a spreadsheet holds at most "
             f"{XLSX_MAX_ROWS:,} below its header row. {instead}"
         )
-    if cells.num_columns > XLSX_MAX_COLUMNS:
+    if table.num_columns > XLSX_MAX_COLUMNS:
         raise XlsxRefused(
-            f"This result has {cells.num_columns:,} columns; a spreadsheet holds at most "
+            f"This result has {table.num_columns:,} columns; a spreadsheet holds at most "
             f"{XLSX_MAX_COLUMNS:,}. {instead}"
         )
-    too_long = _longest_text(cells)
-    if too_long is not None:
-        column, length = too_long
-        raise XlsxRefused(
-            f"A value in column {shown(column)!r} is {length:,} characters long; a spreadsheet "
-            f"cell holds at most {XLSX_MAX_CELL_CHARS:,}. {instead}"
-        )
+    values = sum(len(column) - column.null_count for column in table.columns)
+    bounds.check_file(max(CELL_BYTES * values, decoded_size(table)))
+    written = 0
+    for i, (name, column) in enumerate(zip(table.column_names, table.columns, strict=True)):
+        stored = _stored_values(column)
+        if _is_nested(stored.type):
+            text, longest, written = _nested_texts(stored, name, bounds, written)
+            if text is not None and stored is column:
+                table = table.set_column(i, name, text)
+        else:
+            longest = _longest_plain(stored)
+        _refuse_long_cell(max(longest, len(name)), name, bounds)
+    return table
 
 
 _Put = Callable[[Worksheet, int, int, object], object]
@@ -962,53 +1420,57 @@ def _put_boolean(sheet: Worksheet, row: int, col: int, value: object) -> object:
 
 
 def _sheet_column(
-    column: pa.ChunkedArray, formats: dict[str, Format]
-) -> tuple[pa.ChunkedArray, _Put]:
+    column: pa.ChunkedArray, kind: pa.DataType, formats: dict[str, Format]
+) -> tuple[pa.DataType, _Put]:
     """Choose how a flattened column is written into a sheet.
 
     Parameters
     ----------
     column : pyarrow.ChunkedArray
-        A column of `file_cells`.
+        The whole column of the result.
+    kind : pyarrow.DataType
+        Its type once flattened (`file_cells`).
     formats
         The workbook's number formats, by name: ``date``, ``timestamp`` and ``utc``.
 
     Returns
     -------
     tuple
-        The column as it is read row by row, and the writer of one of its values. A timestamp
+        The type the flattened values are read as, and the writer of one of them. A timestamp
         with a time zone is read in UTC; one in nanoseconds that a microsecond cannot hold is
         written as its text, and so is any type without a writer of its own.
     """
-    kind = column.type
     if pa.types.is_integer(kind):
-        return column, _put_integer
+        return kind, _put_integer
     if pa.types.is_float32(kind):
-        return column, _put_float32
+        return kind, _put_float32
     if pa.types.is_floating(kind):
-        return column.cast(pa.float64()), _put_float
+        return pa.float64(), _put_float
     if pa.types.is_decimal(kind):
-        return column, _put_decimal
+        return kind, _put_decimal
     if pa.types.is_boolean(kind):
-        return column, _put_boolean
+        return kind, _put_boolean
     if pa.types.is_date(kind):
-        return column, _put_moment(formats["date"])
+        return kind, _put_moment(formats["date"])
     if pa.types.is_timestamp(kind):
+        micro = pa.timestamp("us")
         try:
-            micro = column.cast(pa.timestamp("us"), safe=True)
+            _stored_values(column).cast(micro, safe=True)
         except pa.ArrowInvalid:
-            return column.cast(pa.string()), _put_text
+            return pa.string(), _put_text
         return micro, _put_moment(formats["timestamp" if kind.tz is None else "utc"])
     if pa.types.is_duration(kind):
-        return column.cast(pa.int64()), _put_integer
-    return column, _put_text
+        return pa.int64(), _put_integer
+    return kind, _put_text
 
 
-def write_xlsx(table: pa.Table, target: BinaryIO, *, query_id: str, environment: str) -> None:
+def write_xlsx(
+    table: pa.Table, target: BinaryIO, *, query_id: str, environment: str, max_result_bytes: int
+) -> None:
     """Write a result as one spreadsheet, or refuse it before writing anything (R4, R5).
 
     The workbook is built with XlsxWriter's constant memory mode, one row at a time; its
-    temporary files follow `TMPDIR`. The header row holds the column names.
+    temporary files are in a folder of their own in `TMPDIR`. The header row holds the column names.
 
     Parameters
     ----------
@@ -1020,37 +1482,55 @@ def write_xlsx(table: pa.Table, target: BinaryIO, *, query_id: str, environment:
         The query's id, for the refusal's CSV command.
     environment
         The environment's name, for the refusal's CSV command.
+    max_result_bytes
+        `LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES`, which bounds the file (`_Bounds`): a result
+        past it is refused with `ResultFileRefused`, also before anything is written.
 
     Raises
     ------
     XlsxRefused
         If one sheet cannot hold the result whole; nothing is written to `target`.
     """
-    cells = file_cells(table)
-    _refuse_what_a_sheet_cannot_hold(cells, query_id, environment)
-    workbook = xlsxwriter.Workbook(target, {"constant_memory": True})
-    try:
+    bounds = _Bounds("xlsx", query_id, environment, max_result_bytes)
+    table = _refuse_what_a_sheet_cannot_hold(table, bounds)
+    as_text = [_moments_as_text(column) for column in table.columns]
+    kinds = file_cells(table.slice(0, 0), as_text).schema.types
+    parts = list(_slices(table, bounds))
+    with tempfile.TemporaryDirectory(prefix="lakana-xlsx-") as folder:
+        workbook = xlsxwriter.Workbook(target, {"constant_memory": True, "tmpdir": folder})
         sheet = workbook.add_worksheet()
-        formats: dict[str, Format] = {
-            "date": workbook.add_format({"num_format": _DATE_FORMAT}),
-            "timestamp": workbook.add_format({"num_format": _TIMESTAMP_FORMAT}),
-            "utc": workbook.add_format({"num_format": _UTC_FORMAT}),
-        }
-        columns = [_sheet_column(column, formats) for column in cells.columns]
-        for col, name in enumerate(cells.column_names):
-            sheet.write_string(0, col, name)
-        row = 1
-        for start in range(0, cells.num_rows, CSV_BATCH_ROWS):
-            values = [column.slice(start, CSV_BATCH_ROWS).to_pylist() for column, _ in columns]
+        written = cast(IO[str], sheet.row_data_fh)  # the rows of the sheet so far
+        try:
+            formats: dict[str, Format] = {
+                "date": workbook.add_format({"num_format": _DATE_FORMAT}),
+                "timestamp": workbook.add_format({"num_format": _TIMESTAMP_FORMAT}),
+                "utc": workbook.add_format({"num_format": _UTC_FORMAT}),
+            }
+            columns = [
+                _sheet_column(column, kind, formats)
+                for column, kind in zip(table.columns, kinds, strict=True)
+            ]
+            for col, name in enumerate(table.column_names):
+                sheet.write_string(0, col, name)
             puts = [put for _, put in columns]
-            for offset in range(len(values[0]) if values else 0):
-                for col, put in enumerate(puts):
-                    value = values[col][offset]
-                    if value is not None:
-                        put(sheet, row, col, value)
-                row += 1
-    finally:
-        workbook.close()
+            row = 1
+            for part in parts:
+                cells = file_cells(part, as_text)
+                values = [
+                    column.cast(read_as).to_pylist()
+                    for column, (read_as, _) in zip(cells.columns, columns, strict=True)
+                ]
+                for offset in range(len(values[0]) if values else 0):
+                    for col, put in enumerate(puts):
+                        value = values[col][offset]
+                        if value is not None:
+                            put(sheet, row, col, value)
+                    row += 1
+                written.flush()
+                bounds.check_file(os.fstat(written.fileno()).st_size)
+            workbook.close()
+        finally:
+            written.close()  # still open when the result was refused
 
 
 # --- The response ------------------------------------------------------------------------------

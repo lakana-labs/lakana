@@ -115,6 +115,7 @@ the filter or mask for you.
 | `422` | a key column holding lists or structs | the column and its type |
 | `422` | a key column holding a uuid | ``key column `id` is a uuid, which a merge key cannot be; cast it in the SELECT, for example `CAST(id AS VARCHAR)`.`` |
 | `422` | a key of several columns with more than 5,000 rows | ``A merge on a key of several columns takes at most 5,000 rows per batch, and this batch has 12,000. Merge on one key column (a column that holds the whole key), or send batches of at most 5,000 rows.`` |
+| `422` | the rows of the table that the merge matches take more memory than the server allows | ``Reading the rows of bronze.customers that this merge matches passed 536993812 bytes (512.1 MiB) of Arrow data, more than LAKANA_RUN__MAX_HISTORY_OPEN_BYTES (536870912 bytes, 512.0 MiB) allows, so the read stopped and nothing was written. The setting bounds merges as well as history writes. Merge fewer rows at a time, or ask an operator to raise LAKANA_RUN__MAX_HISTORY_OPEN_BYTES if the memory the server has allows it.`` |
 | `422` | a row filter or column mask on the table applies to you | ``Merges into bronze.customers are refused while a row filter or column mask applies to you on it: a merge compares your rows with rows you can't see. Ask someone the table is not filtered or masked for to run it, or ask an owner to lift the filter or mask for you.`` |
 | `422` | rows that do not fit the table | the column that differs, as for an append |
 | `422` | no `key` parameter | the parameter that is missing |

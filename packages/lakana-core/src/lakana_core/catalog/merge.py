@@ -1,34 +1,43 @@
 """Merge: update the rows whose key matches, insert the rest, in one governed commit.
 
-pyiceberg's `Transaction.upsert` decides what changes: it reads the target's rows whose key
-the batch has into this process, compares them, rewrites the data files that hold the matched
-rows and writes the updated and the new rows. It stages that as up to three snapshots, each
-moving `main`, and the first of them is a table without the updated rows. `stage_upsert` folds
-them into one snapshot on the target's current one, from the data files pyiceberg wrote, so
-`CatalogService.merge` commits one snapshot through the governed compare-and-swap: a reader
-sees the table before or after, never a half, and no in-between snapshot exists to travel back
-to. No row is deleted.
+The target's rows whose key the batch has are read into this process, at most
+`LAKANA_RUN__MAX_HISTORY_OPEN_BYTES` of them (`_read_matching`). The steps after that are those of
+pyiceberg's `Transaction.upsert` (`_upsert`): it compares them, rewrites the data files that hold
+the matched rows and writes the updated and the new rows. It stages that as up to three snapshots,
+each moving `main`, and the first of them is a table without the updated rows. `stage_upsert`
+folds them into one snapshot on the target's current one, from the data files pyiceberg wrote, so
+`CatalogService.merge` commits one snapshot through the governed compare-and-swap: a reader sees
+the table before or after, never a half, and no in-between snapshot exists to travel back to. No
+row is deleted.
 """
 
 from __future__ import annotations
 
-import functools
 import logging
+import threading
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 import pyarrow as pa
 from pyiceberg.catalog.noop import NoopCatalog
-from pyiceberg.expressions import And, In
+from pyiceberg.expressions import BooleanExpression, Or
+from pyiceberg.expressions.visitors import bind
 from pyiceberg.io import FileIO
+from pyiceberg.io.pyarrow import (
+    ArrowScan,
+    _read_all_delete_files,
+    expression_to_pyarrow,
+    schema_to_pyarrow,
+)
 from pyiceberg.manifest import DataFile
-from pyiceberg.table import DataScan, StaticTable, Transaction
+from pyiceberg.table import DataScan, FileScanTask, StaticTable, Transaction
 from pyiceberg.table.metadata import TableMetadata
 from pyiceberg.table.snapshots import Snapshot
 from pyiceberg.table.update import AddSnapshotUpdate, TableRequirement, TableUpdate
-from pyiceberg.table.upsert_util import create_match_filter
+from pyiceberg.table.upsert_util import create_match_filter, get_rows_to_update
+from pyiceberg.utils.concurrent import ExecutorFactory
 
 from lakana_core.catalog.append import new_data_file_paths, new_manifest_paths
 from lakana_core.errors import ValidationError
@@ -301,18 +310,79 @@ def check_merge_batch(
         )
 
 
-def _check_target_keys(
+MAX_OPEN_BYTES_SETTING = "LAKANA_RUN__MAX_HISTORY_OPEN_BYTES"
+"""The setting that caps the bytes of a table's rows a history write or a merge reads into memory
+(`RunConfig`)."""
+
+
+def _mib(count: int) -> str:
+    """Show a byte count with its MiB figure.
+
+    Parameters
+    ----------
+    count
+        The bytes.
+
+    Returns
+    -------
+    str
+        For example ``536993812 bytes (512.1 MiB)``.
+    """
+    return f"{count} bytes ({count / 1024**2:.1f} MiB)"
+
+
+def too_many_matching_bytes_message(
+    table: str, read: int, cap: int, *, holder: Literal["worker", "server"]
+) -> str:
+    """Refuse a merge whose matching rows passed the byte cap while being read.
+
+    Parameters
+    ----------
+    table
+        The table's dotted name.
+    read
+        The bytes of Arrow data read so far; more than `cap`.
+    cap
+        `LAKANA_RUN__MAX_HISTORY_OPEN_BYTES`.
+    holder
+        The process that holds the rows: ``"worker"`` (a SQL asset's run) or ``"server"`` (a
+        write over the REST API).
+
+    Returns
+    -------
+    str
+        The message, naming the bytes, the setting, the process and the two next steps.
+    """
+    memory = (
+        "the worker's memory limit (LAKANA_WORKER__MEMORY_LIMIT)"
+        if holder == "worker"
+        else "the memory the server has"
+    )
+    shown_cap = _mib(cap).replace(" (", ", ").rstrip(")")
+    return (
+        f"Reading the rows of {table} that this merge matches passed {_mib(read)} of Arrow data, "
+        f"more than {MAX_OPEN_BYTES_SETTING} ({shown_cap}) allows, so the read stopped and "
+        "nothing was written. The setting bounds merges as well as history writes. Merge fewer "
+        f"rows at a time, or ask an operator to raise {MAX_OPEN_BYTES_SETTING} if {memory} "
+        "allows it."
+    )
+
+
+def _read_matching(
     metadata: TableMetadata,
     file_io: FileIO,
     data: pa.Table,
     key: Sequence[str],
-    table_name: str,
-) -> None:
-    """Refuse a merge whose keys match more than one row of the table.
+    *,
+    max_bytes: int,
+    refusal: Callable[[int, int], str],
+) -> list[pa.RecordBatch]:
+    """Read the target's rows whose key the batch has, refusing once they pass a byte limit.
 
-    pyiceberg would delete every matched row and write one, collapsing the repeats without a
-    word (and it checks only within each batch it reads). Only the key columns of the matched
-    rows are read.
+    The files are read by pyiceberg's thread pool, as its own reader does, but the threads share
+    one count: past the limit each stops at its next batch, so at most the limit and one batch
+    per thread are held. It goes through pyiceberg's `ArrowScan` internals (pinned below 0.13),
+    as `lakana_core.catalog.history._stream_batches` does.
 
     Parameters
     ----------
@@ -324,6 +394,83 @@ def _check_target_keys(
         The batch, checked by `check_merge_batch`.
     key
         The key columns.
+    max_bytes
+        Most bytes of Arrow data to read the rows into.
+    refusal
+        Builds the message from the bytes read and `max_bytes`.
+
+    Returns
+    -------
+    list of pa.RecordBatch
+        The matching rows in the table's Arrow schema, file by file; no empty batch.
+
+    Raises
+    ------
+    ValidationError
+        When the rows pass `max_bytes`, with `refusal`'s text.
+    """
+    if metadata.current_snapshot_id is None:
+        return []
+    scan = DataScan(
+        table_metadata=metadata, io=file_io, row_filter=create_match_filter(data, list(key))
+    )
+    projected = scan.projection()
+    target = schema_to_pyarrow(projected)
+    arrow = ArrowScan(metadata, file_io, projected, scan.row_filter, scan.case_sensitive)
+    tasks = list(scan.plan_files())
+    deletes = _read_all_delete_files(file_io, tasks)
+    lock = threading.Lock()
+    size = 0
+
+    def read(task: FileScanTask) -> list[pa.RecordBatch]:
+        """Read one file's matching rows, counting them with those of the other files.
+
+        Parameters
+        ----------
+        task
+            The file.
+
+        Returns
+        -------
+        list of pa.RecordBatch
+            Its matching rows.
+
+        Raises
+        ------
+        ValidationError
+            When the rows read from all files so far pass `max_bytes`.
+        """
+        nonlocal size
+        rows = []
+        for batch in arrow._record_batches_from_scan_tasks_and_deletes([task], deletes):
+            part = batch.cast(target)
+            with lock:
+                size += part.nbytes
+                read_so_far = size
+            if read_so_far > max_bytes:
+                raise ValidationError(refusal(read_so_far, max_bytes))
+            if part.num_rows:
+                rows.append(part)
+        return rows
+
+    files = ExecutorFactory.get_or_create().map(read, tasks)
+    return [batch for rows in files for batch in rows]
+
+
+def _check_target_keys(
+    matched: Sequence[pa.RecordBatch], key: Sequence[str], table_name: str
+) -> None:
+    """Refuse a merge whose keys match more than one row of the table.
+
+    An upsert would delete every matched row and write one, collapsing the repeats without a
+    word.
+
+    Parameters
+    ----------
+    matched
+        The rows of the table the batch's keys match (`_read_matching`).
+    key
+        The key columns.
     table_name
         The target's dotted name, for the message.
 
@@ -332,34 +479,9 @@ def _check_target_keys(
     ValidationError
         If a key of the batch matches two or more rows of the table.
     """
-    if metadata.current_snapshot_id is None:
+    if not matched:
         return
-    columns = list(key)
-    if len(columns) == 1:
-        matched = DataScan(
-            table_metadata=metadata,
-            io=file_io,
-            row_filter=create_match_filter(data, columns),
-            selected_fields=tuple(columns),
-        ).to_arrow()
-    else:
-        # One `In` per column selects a superset of the matched rows and the join keeps the
-        # exact matches: pyiceberg's own filter for a key of several columns, one `And` per
-        # row, takes time that grows with the square of the batch.
-        candidates = DataScan(
-            table_metadata=metadata,
-            io=file_io,
-            row_filter=functools.reduce(
-                And,
-                (In(term=column, literals=data[column].unique().to_pylist()) for column in columns),
-            ),
-            selected_fields=tuple(columns),
-        ).to_arrow()
-        wanted = data.select(columns).group_by(columns).aggregate([])
-        matched = candidates.join(
-            wanted.cast(candidates.select(columns).schema), keys=columns, join_type="left semi"
-        )
-    rows = _repeated_rows(matched, key)
+    rows = _repeated_rows(pa.Table.from_batches(matched).select(list(key)), key)
     if rows:
         listed = ", ".join(key)
         # The SELECT is advice for the reader of the message; nothing runs it.
@@ -431,14 +553,17 @@ def stage_upsert(
     key: Sequence[str],
     *,
     table_name: str,
+    max_matching_bytes: int,
+    holder: Literal["worker", "server"],
 ) -> StagedMerge:
     """Stage a merge as one snapshot, without a catalog behind it.
 
-    pyiceberg's upsert runs first and stages up to three snapshots. When it staged more than
-    one, the data files of its last snapshot are compared with the target's: one overwrite on
-    the target's current snapshot deletes the files that went and adds the ones that came. The
-    files of the folded snapshots (their manifests, manifest lists and any data file the last
-    one does not keep) are returned as `discarded`. Reads `Transaction`'s private
+    The rows whose key matches are read first, up to `max_matching_bytes`; then the updates and
+    inserts are staged as pyiceberg's upsert stages them, in up to three snapshots. When it staged
+    more than one, the data files of its last snapshot are compared with the target's: one
+    overwrite on the target's current snapshot deletes the files that went and adds the ones that
+    came. The files of the folded snapshots (their manifests, manifest lists and any data file the
+    last one does not keep) are returned as `discarded`. Reads `Transaction`'s private
     `_requirements`/`_updates`, as `build_transaction` and `stage_snapshot` do, because a
     `StaticTable`'s `NoopCatalog` refuses to commit.
 
@@ -456,6 +581,11 @@ def stage_upsert(
         The key columns.
     table_name
         The target's dotted name, for messages.
+    max_matching_bytes
+        Most bytes of Arrow data to read the target's matching rows into
+        (`RunConfig.max_history_open_bytes`).
+    holder
+        The process that holds them, for the message.
 
     Returns
     -------
@@ -465,12 +595,23 @@ def stage_upsert(
     Raises
     ------
     ValidationError
-        If a key of the batch matches two or more rows of the table.
+        If a key of the batch matches two or more rows of the table, or the matching rows
+        pass `max_matching_bytes`.
     """
-    _check_target_keys(metadata, file_io, data, key, table_name)
+    matched = _read_matching(
+        metadata,
+        file_io,
+        data,
+        key,
+        max_bytes=max_matching_bytes,
+        refusal=lambda read, cap: too_many_matching_bytes_message(
+            table_name, read, cap, holder=holder
+        ),
+    )
+    _check_target_keys(matched, key, table_name)
     tx = _static(metadata, metadata_location, file_io).transaction()
     try:
-        return _upsert_folded(tx, metadata, metadata_location, file_io, data, key)
+        return _upsert_folded(tx, metadata, metadata_location, file_io, data, key, matched)
     except Exception:
         _delete_staged(tx, file_io)
         raise
@@ -575,6 +716,54 @@ def fold_snapshots(
     return folded._requirements, folded._updates, discarded
 
 
+def _upsert(
+    tx: Transaction, data: pa.Table, key: Sequence[str], matched: Sequence[pa.RecordBatch]
+) -> MergeCounts:
+    """Stage the updates and inserts of a merge, as pyiceberg's `Transaction.upsert` does.
+
+    The same steps with the same helpers, over the matching rows that `_read_matching` read.
+
+    Parameters
+    ----------
+    tx
+        A transaction on the target's `StaticTable`.
+    data
+        The checked rows.
+    key
+        The key columns.
+    matched
+        The rows of the table the batch's keys match.
+
+    Returns
+    -------
+    MergeCounts
+        The rows staged.
+    """
+    columns = list(key)
+    schema = tx.table_metadata.schema()
+    updates: list[pa.Table] = []
+    replaced: list[BooleanExpression] = []
+    inserts = data
+    for batch in matched:
+        rows = pa.Table.from_batches([batch])
+        changed = get_rows_to_update(data, rows, columns)
+        if changed.num_rows:
+            updates.append(changed)
+            replaced.append(create_match_filter(changed, columns))
+        known = expression_to_pyarrow(bind(schema, create_match_filter(rows, columns), True))
+        inserts = inserts.filter(~known)
+    if updates:
+        tx.overwrite(
+            pa.concat_tables(updates),
+            overwrite_filter=Or(*replaced) if len(replaced) > 1 else replaced[0],
+        )
+    if inserts.num_rows:
+        tx.append(inserts)
+    return MergeCounts(
+        rows_inserted=inserts.num_rows, rows_updated=sum(part.num_rows for part in updates)
+    )
+
+
 def _upsert_folded(
     tx: Transaction,
     metadata: TableMetadata,
@@ -582,8 +771,9 @@ def _upsert_folded(
     file_io: FileIO,
     data: pa.Table,
     key: Sequence[str],
+    matched: Sequence[pa.RecordBatch],
 ) -> StagedMerge:
-    """Run pyiceberg's upsert and fold what it staged into one snapshot.
+    """Stage the merge's rows and fold what it staged into one snapshot.
 
     Parameters
     ----------
@@ -599,14 +789,15 @@ def _upsert_folded(
         The checked rows.
     key
         The key columns.
+    matched
+        The rows of the table the batch's keys match.
 
     Returns
     -------
     StagedMerge
         As `stage_upsert`.
     """
-    result = tx.upsert(data, join_cols=list(key))
-    counts = MergeCounts(rows_inserted=result.rows_inserted, rows_updated=result.rows_updated)
+    counts = _upsert(tx, data, key, matched)
     requirements, updates, discarded = fold_snapshots(tx, metadata, metadata_location, file_io)
     return StagedMerge(
         requirements=requirements, updates=updates, counts=counts, discarded=discarded

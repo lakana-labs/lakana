@@ -22,6 +22,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from lakana_core import result_size
 from lakana_core.config import QueryLimitsConfig
 from lakana_core.errors import ValidationError
 from lakana_core.models import QueryErrorCause
@@ -386,6 +387,112 @@ def test_result_over_the_byte_cap_fails() -> None:
             "SELECT repeat('x', 1000) AS s FROM range(100)",
             limits=QueryLimitsConfig(max_result_bytes=10_000),
         )
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        "x::ENUM('{label}')",
+        "[x::ENUM('{label}')]",
+        "{{'label': x::ENUM('{label}')}}",
+    ],
+    ids=["enum", "in a list", "in a struct"],
+)
+def test_a_result_is_counted_at_its_decoded_size(column: str) -> None:
+    """A label that each row repeats counts in each row, as its text would."""
+    label = "a label of thirty characters.."
+    select = (
+        f"SELECT {column.format(label=label)} AS c FROM (SELECT '{label}' AS x FROM range(100))"
+    )
+    allowed = QueryLimitsConfig(max_result_bytes=6_000)
+    assert execute_query(select, limits=allowed).num_rows == 100
+    with pytest.raises(ResultTooLarge, match=r"max_result_bytes \(3000\)"):
+        execute_query(select, limits=QueryLimitsConfig(max_result_bytes=3_000))
+    with pytest.raises(ResultTooLarge, match=r"max_batched_result_bytes \(3000\)"):
+        execute_query_parts(
+            select,
+            limits=QueryLimitsConfig(max_batched_result_bytes=3_000),
+            part_rows=1_000,
+            store_part=_Parts(),
+        )
+
+
+def test_the_field_names_of_a_struct_do_not_count_in_every_row() -> None:
+    """Arrow holds a name once, and so does whoever reads the result as Arrow."""
+    name = "a_field_name_of_thirty_letters"
+    select = f"SELECT {{'{name}': 1::TINYINT}} AS c FROM range(100)"
+    assert execute_query(select, limits=QueryLimitsConfig(max_result_bytes=500)).num_rows == 100
+
+
+def test_a_result_whose_names_and_types_pass_their_limit_is_refused_before_a_part_is_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The columns count once, even for a result without rows, and nested names count too."""
+    name = "f" * 3_000
+    select = f"SELECT v AS a, v AS b FROM (SELECT {{'{name}': 1}} AS v) WHERE false"
+    monkeypatch.setattr(result_size, "MAX_SCHEMA_BYTES", 8_000)
+    assert execute_query(select).num_columns == 2
+    monkeypatch.setattr(result_size, "MAX_SCHEMA_BYTES", 6_000)
+    refusal = r"names and types of the result's columns take more than .* bytes\. Select fewer"
+    with pytest.raises(ResultTooLarge, match=refusal):
+        execute_query(select)
+    parts = _Parts()
+    with pytest.raises(ResultTooLarge, match=refusal):
+        execute_query_parts(select, part_rows=10, store_part=parts)
+    assert parts.tables == []
+    with pytest.raises(ResultTooLarge, match=refusal):
+        describe_query(select, limits=QueryLimitsConfig())
+    with pytest.raises(ResultTooLarge, match=refusal), stream_query(select):
+        pass
+
+
+@pytest.mark.parametrize("column", ["{}", "[{}]", "{{'g': {}}}"], ids=["column", "list", "struct"])
+def test_the_metadata_of_a_geometry_counts_towards_the_limit_of_a_schema(
+    monkeypatch: pytest.MonkeyPatch, column: str
+) -> None:
+    """A coordinate system is kept with the column, not in its name or type."""
+    geometry = f"st_setcrs('POINT(0 0)'::GEOMETRY, '{'C' * 5_000}')"
+    select = f"SELECT {column.format(geometry)} AS g"
+    assert execute_query(select).num_rows == 1
+    monkeypatch.setattr(result_size, "MAX_SCHEMA_BYTES", 5_000)
+    with pytest.raises(ResultTooLarge, match="names and types of the result's columns"):
+        execute_query(select)
+
+
+def test_the_stored_bytes_of_the_parts_count_towards_their_limit() -> None:
+    """Each part is a file with the schema in it: what is stored is bounded, not only the rows."""
+    stored: list[int] = []
+
+    def store(number: int, table: pa.Table) -> int:
+        """Say that a part of a few bytes took 1,000.
+
+        Parameters
+        ----------
+        number
+            The part's number.
+        table
+            The part.
+
+        Returns
+        -------
+        int
+            The bytes "stored".
+        """
+        stored.append(table.nbytes)
+        return 1_000
+
+    select = "SELECT x::TINYINT AS x FROM range(50) t(x)"
+    limits = QueryLimitsConfig(max_batched_result_bytes=5_000)
+    assert execute_query_parts(select, limits=limits, part_rows=10, store_part=store) == (
+        5,
+        50,
+        5_000,
+    )
+    stored.clear()
+    limits = QueryLimitsConfig(max_batched_result_bytes=2_999)
+    with pytest.raises(ResultTooLarge, match=r"in parts exceeds max_batched_result_bytes \(2999\)"):
+        execute_query_parts(select, limits=limits, part_rows=10, store_part=store)
+    assert len(stored) == 3 and sum(stored) < 100
 
 
 def test_row_cap_is_enforced_across_batches() -> None:

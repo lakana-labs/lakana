@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef, Securable
 from lakana_core.catalog.json_schema import ColumnSpec
-from lakana_core.catalog.service import CatalogService
+from lakana_core.catalog.service import MAX_STORED_COLUMNS_BYTES, CatalogService
 from lakana_core.config import StorageConfig
 from lakana_core.errors import AlreadyExistsError, NotFoundError, PermissionDenied, ValidationError
 from lakana_core.identifiers import NamespacePath, TableRef
@@ -351,6 +351,32 @@ def test_dropping_a_view_keeps_its_edges(
 
     assert session.execute(select(Table).where(Table.name == "v")).first() is None
     assert session.execute(select(LineageEdge)).scalar_one().target_name == "gold.v"
+
+
+def test_a_view_whose_columns_take_too_much_is_refused_and_changes_nothing(
+    session: Session, principal: PrincipalRef, catalog: CatalogService
+) -> None:
+    """A long type counts as much as a name; a wide view of nested columns is still accepted."""
+    fields = ", ".join(f"field_number_{n} VARCHAR" for n in range(10))
+    wide = [ColumnSpec(name=f"c{n}", type=f"STRUCT({fields})", nullable=True) for n in range(2000)]
+    catalog.create_or_replace_view(
+        principal, _ref("gold.v"), sql="SELECT 1", references=[], columns=wide
+    )
+    long_name = "x" * MAX_STORED_COLUMNS_BYTES
+    for name in ("gold.v", "gold.new"):
+        with pytest.raises(ValidationError, match=f"columns of {name} take more than 1,048,576"):
+            catalog.create_or_replace_view(
+                principal,
+                _ref(name),
+                sql="SELECT 2",
+                references=[],
+                columns=[
+                    ColumnSpec(name="c", type=f'STRUCT("{long_name}" INTEGER)', nullable=True)
+                ],
+            )
+    session.expire_all()
+    rows = session.execute(select(Table).where(Table.table_type == TableType.VIEW)).scalars().all()
+    assert [(row.name, (row.view_definition or {})["sql"]) for row in rows] == [("v", "SELECT 1")]
 
 
 def test_a_new_view_rejects_a_dotted_name(
