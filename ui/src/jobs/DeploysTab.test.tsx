@@ -54,7 +54,7 @@ function renderTab(
 const list = (items: readonly DeployOut[], next?: string): FakeAnswer => ({
   status: 200,
   body: items,
-  ...(next === undefined ? {} : { headers: { "X-Next-Cursor": next } }),
+  ...(next === undefined ? {} : { next: next }),
 });
 
 /** The current deploy of `analytics`. */

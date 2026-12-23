@@ -156,7 +156,7 @@ export function permissionsOf(
     principal,
     active: true,
     scope: { kind: "INSTANCE", environment: null, namespace: null, table: null },
-    permissions: [
+    items: [
       ...allowed.map((action) => ({ action, allowed: true, via: [], reason: null })),
       ...refused.map((action) => ({ action, allowed: false, via: [], reason: "No grant." })),
     ],

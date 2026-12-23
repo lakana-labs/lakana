@@ -24,7 +24,7 @@ const when = (iso: string): string =>
  * @returns The route.
  */
 function failedRoute(items: readonly FailedRunOut[], truncated = false): FakeRoute {
-  return { status: 200, body: { items, truncated } };
+  return { status: 200, body: { items, next_cursor: truncated ? "f1" : null } };
 }
 
 /** A failed run of no job of the repository `finance` in `dev`, which failed to build. */
@@ -93,7 +93,7 @@ describe("FailedRuns", () => {
       "nightly_sales",
       "finance",
     ]);
-    expect(server.sent[0]?.path).toBe("/api/v1/runs/failed?environment=prod");
+    expect(server.sent[0]?.path).toBe("/api/v1/runs/failed?limit=50&environment=prod");
   });
 
   it("shows the code, the cause and the next step on the row", async () => {
@@ -196,7 +196,7 @@ describe("FailedRuns", () => {
     const { server } = renderFailed(failedRoute([]));
 
     expect(await screen.findByText("No job failed in the last 7 days.")).toBeInTheDocument();
-    expect(server.sent[0]?.path).toBe("/api/v1/runs/failed");
+    expect(server.sent[0]?.path).toBe("/api/v1/runs/failed?limit=50");
   });
 
   it("narrows the rows by the search only", async () => {

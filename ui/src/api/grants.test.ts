@@ -54,7 +54,7 @@ describe("grants", () => {
 
   it("sends the cursor and reads the next one", async () => {
     const server = fakeServer({
-      "GET /api/v1/grants": { status: 200, body: [], headers: { "X-Next-Cursor": "c3" } },
+      "GET /api/v1/grants": { status: 200, body: [], next: "c3" },
     });
 
     await expect(listGrants(NO_FILTER, "c2")).resolves.toEqual({ items: [], nextCursor: "c3" });

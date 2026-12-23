@@ -18,7 +18,7 @@ const TABLE = "DELETE /api/v1/environments/prod/namespaces/gold.sales/tables/old
  * @returns The answer.
  */
 function body(orphans: unknown[], hidden = 0, next: string | null = null) {
-  return { status: 200, body: { orphans, hidden, next_cursor: next } };
+  return { status: 200, body: { items: orphans, hidden, next_cursor: next } };
 }
 
 /**
@@ -324,7 +324,7 @@ describe("OrphansView", () => {
         "GET /api/v1/tables/tree": { status: 200, body: tree },
         "GET /api/v1/environments/pr\u2066od/orphans": {
           status: 200,
-          body: { orphans: [], hidden: 0, next_cursor: null },
+          body: { items: [], hidden: 0, next_cursor: null },
         },
       },
     });

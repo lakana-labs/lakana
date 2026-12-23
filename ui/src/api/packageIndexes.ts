@@ -79,7 +79,7 @@ function indexPath(name: string): string {
  * @returns The indexes.
  */
 export async function listPackageIndexes(): Promise<readonly PackageIndexOut[]> {
-  return api.request<readonly PackageIndexOut[]>("GET", "/api/v1/package-indexes");
+  return api.every<PackageIndexOut>("/api/v1/package-indexes");
 }
 
 /**

@@ -67,7 +67,7 @@ describe("ExpiringView", () => {
     expect(rows()[0]).toHaveTextContent("Due now");
   });
 
-  it("sends the namespace filter and pages with X-Next-Cursor", async () => {
+  it("sends the namespace filter and pages by the cursor", async () => {
     const { server, user } = renderShell(`${ADDRESS}&ns=gold.sales`, {
       routes: {
         ...manageRoutes(),
@@ -77,7 +77,7 @@ describe("ExpiringView", () => {
             : {
                 status: 200,
                 body: [retention({ name: "first", uuid: "u1" })],
-                headers: { "X-Next-Cursor": "c1" },
+                next: "c1",
               },
       },
     });
@@ -103,7 +103,7 @@ describe("ExpiringView", () => {
             : {
                 status: 200,
                 body: [retention({ name: "first", uuid: "u1" })],
-                headers: { "X-Next-Cursor": "c1" },
+                next: "c1",
               },
       },
     });
@@ -125,7 +125,7 @@ describe("ExpiringView", () => {
             : {
                 status: 200,
                 body: [retention({ name: "first", uuid: "u1" })],
-                headers: { "X-Next-Cursor": "c1" },
+                next: "c1",
               },
       },
     });
@@ -173,7 +173,7 @@ describe("ExpiringView", () => {
             : {
                 status: 200,
                 body: [retention({ expires_at: null })],
-                headers: { "X-Next-Cursor": "c1" },
+                next: "c1",
               },
       },
     });

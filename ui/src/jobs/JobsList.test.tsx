@@ -172,7 +172,7 @@ describe("JobsList", () => {
         "GET /api/v1/runs": (request) =>
           prodHeld(request) ?? { status: 200, body: { items: [devRun], next_cursor: null } },
         "GET /api/v1/runs/failed": (request) =>
-          prodHeld(request) ?? { status: 200, body: { items: [devFailed], truncated: false } },
+          prodHeld(request) ?? { status: 200, body: { items: [devFailed], next_cursor: null } },
         // Answered while all environments are shown, held once prod is chosen.
         "GET /api/v1/environments/prod/jobs": () =>
           chosen ? new Promise<never>(() => undefined) : { status: 200, body: [] },
@@ -204,7 +204,7 @@ describe("JobsList", () => {
     });
     const after = server.sent.slice(before).map((request) => request.path);
     expect(after).toContain("/api/v1/runs?environment=prod&status=queued%2Crunning&limit=50");
-    expect(after).toContain("/api/v1/runs/failed?environment=prod");
+    expect(after).toContain("/api/v1/runs/failed?limit=50&environment=prod");
     expect(after).toContain("/api/v1/environments/prod/jobs");
     expect(after.some((path) => path.includes("dev"))).toBe(false);
   });
@@ -250,7 +250,7 @@ describe("JobsList", () => {
     });
     await screen.findByRole("region", { name: "Every job listed" }).catch(() => undefined);
     expect(server.sent.filter((request) => request.path.includes("staging"))).toEqual([]);
-    expect(server.sent.map((request) => request.path)).toContain("/api/v1/runs/failed");
+    expect(server.sent.map((request) => request.path)).toContain("/api/v1/runs/failed?limit=50");
   });
 
   it("reads every section again on Refresh", async () => {

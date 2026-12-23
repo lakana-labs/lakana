@@ -77,7 +77,7 @@ export async function changeInterfaceState(
  * @returns At most 20 objects, newest first.
  */
 export async function listRecent(name: string): Promise<readonly RecentOut[]> {
-  return api.request<readonly RecentOut[]>("GET", own(name, "recent"));
+  return api.every<RecentOut>(own(name, "recent"));
 }
 
 /**

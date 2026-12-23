@@ -7,7 +7,7 @@ import { type FakeRoute, whoami } from "../test/server";
 
 const LANGUAGES = {
   status: 200,
-  body: { main_language: "en", languages: ["de", "en", "fr"] },
+  body: { main_language: "en", items: ["de", "en", "fr"] },
 } as const;
 
 /**
@@ -108,7 +108,7 @@ describe("TextLanguageDialog", () => {
     const { dialog } = await open({
       "GET /api/v1/tables/languages": {
         status: 200,
-        body: { main_language: "en", languages: ["en", "x-lab"] },
+        body: { main_language: "en", items: ["en", "x-lab"] },
       },
     });
 
@@ -264,7 +264,7 @@ describe("TextLanguageDialog", () => {
     );
 
     await screen.findByRole("radio", { name: /^German/u });
-    const languages = server.sent.filter((r) => r.path === "/api/v1/tables/languages");
+    const languages = server.sent.filter((r) => r.path.startsWith("/api/v1/tables/languages"));
     expect(languages).toHaveLength(1);
     expect(whoamiReads).toBe(1);
   });

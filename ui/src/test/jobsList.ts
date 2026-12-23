@@ -39,7 +39,7 @@ export function jobsListRoutes(answers: JobsListAnswers = {}): Record<string, Fa
     },
     "GET /api/v1/runs/failed": {
       status: 200,
-      body: { items: answers.failed ?? [], truncated: answers.truncated ?? false },
+      body: { items: answers.failed ?? [], next_cursor: answers.truncated === true ? "f1" : null },
     },
     "GET /api/v1/environments/dev/jobs": { status: 200, body: answers.dev ?? [] },
     "GET /api/v1/environments/prod/jobs": { status: 200, body: answers.prod ?? [] },

@@ -115,8 +115,7 @@ export function TableProvider({
   }, [readArtifact, environment, namespace, name]);
   const artifact = reread !== null && reread.base === readArtifact ? reread.next : readArtifact;
   const mayDrop =
-    permissions.data?.permissions.some((one) => one.action === "DROP_TABLE" && one.allowed) ??
-    false;
+    permissions.data?.items.some((one) => one.action === "DROP_TABLE" && one.allowed) ?? false;
   const value = useMemo<TableData>(
     () => ({
       ref: place,

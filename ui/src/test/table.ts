@@ -159,7 +159,7 @@ export function permissions(person: string, allowed: readonly string[]): Permiss
     principal: person,
     active: true,
     scope: { kind: "TABLE", environment: "prod", namespace: "gold.sales", table: "fact_sales" },
-    permissions: actions.map((action) => ({
+    items: actions.map((action) => ({
       action,
       allowed: allowed.includes(action),
       via: [],

@@ -177,7 +177,7 @@ export function usePreview(ref: TableRef): PreviewState & { readonly refresh: ()
         if (!alive) {
           return undefined;
         }
-        const mayQuery = answer.permissions.some(
+        const mayQuery = answer.items.some(
           (permission) => permission.action === "SUBMIT_QUERY" && permission.allowed,
         );
         if (!mayQuery) {

@@ -92,7 +92,7 @@ describe("GroupPage", () => {
         "GET /api/v1/grants": {
           status: 200,
           body: [aGrant()],
-          headers: { "X-Next-Cursor": "c2" },
+          next: "c2",
         },
       }),
     });

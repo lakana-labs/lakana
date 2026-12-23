@@ -11,7 +11,7 @@ export interface CatalogLanguagesOut {
   /** The instance's main language, which every text falls back to. */
   readonly main_language: string;
   /** The languages the reader's tables and glossary terms have texts in, sorted. */
-  readonly languages: readonly string[];
+  readonly items: readonly string[];
 }
 
 /** What `GET` and `PATCH /api/v1/whoami` answer, as far as the language goes. */
@@ -28,7 +28,7 @@ interface LanguageOwner {
  * @throws {ApiError} for a refusal or an unreachable server.
  */
 export async function getCatalogLanguages(): Promise<CatalogLanguagesOut> {
-  return api.request<CatalogLanguagesOut>("GET", "/api/v1/tables/languages");
+  return api.request<CatalogLanguagesOut>("GET", "/api/v1/tables/languages?limit=1000");
 }
 
 /**

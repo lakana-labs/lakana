@@ -61,6 +61,7 @@ import { MANAGE_STUBBED, stubGitOwned, stubManagement } from "./manage";
 import { MODELS_STUBBED, stubModels } from "./models";
 import { PLACES_STUBBED, stubPlaces } from "./places";
 import { ADMIN_SESSION, askJoinPath, signInAsAdmin, STUBBED } from "./session";
+import { listPage } from "./listPage";
 
 // Every stubbed answer carries a right-to-left override in each text field (e2e/hidden.ts); each
 // step names stubbed values its screen must show with the mark U+202E, and no screen may show the
@@ -447,20 +448,24 @@ const AT = "2026-11-09T10:00:00Z";
 async function stubAccounts(page: Page): Promise<void> {
   await page.route("**/api/v1/sign-in/notices", (route) =>
     route.fulfill({
-      json: [{ id: "n-1", kind: "recovery_used", subject: "kim.schulz", created_at: AT }],
+      json: listPage([{ id: "n-1", kind: "recovery_used", subject: "kim.schulz", created_at: AT }]),
     }),
   );
   await page.route("**/api/v1/invites", (route) =>
     route.fulfill({
-      json: [{ id: "i-1", name: "sam", display_name: "Sam Kay", created_at: AT, expires_at: AT }],
+      json: listPage([
+        { id: "i-1", name: "sam", display_name: "Sam Kay", created_at: AT, expires_at: AT },
+      ]),
     }),
   );
   await page.route("**/api/v1/recovery-links", (route) =>
-    route.fulfill({ json: [{ id: "r-1", name: "kim.schulz", created_at: AT, expires_at: AT }] }),
+    route.fulfill({
+      json: listPage([{ id: "r-1", name: "kim.schulz", created_at: AT, expires_at: AT }]),
+    }),
   );
   await page.route("**/api/v1/principals/admin/passkeys", (route) =>
     route.fulfill({
-      json: [
+      json: listPage([
         {
           id: "p-1",
           name: "Work laptop",
@@ -470,7 +475,7 @@ async function stubAccounts(page: Page): Promise<void> {
           disabled_reason: null,
           usable_here: true,
         },
-      ],
+      ]),
     }),
   );
   // One's own page reads one's principal for the link to the identity provider: none here.
@@ -482,11 +487,13 @@ async function stubAccounts(page: Page): Promise<void> {
       }),
   );
   // The person page's grants and groups: none, as for a new administrator's own page.
-  await page.route("**/api/v1/principals/admin/grants", (route) => route.fulfill({ json: [] }));
-  await page.route("**/api/v1/groups?*", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/v1/principals/admin/grants", (route) =>
+    route.fulfill({ json: listPage([]) }),
+  );
+  await page.route("**/api/v1/groups?*", (route) => route.fulfill({ json: listPage([]) }));
   await page.route("**/api/v1/principals/admin/sessions", (route) =>
     route.fulfill({
-      json: [
+      json: listPage([
         {
           id: "s-1",
           via: "passkey",
@@ -498,7 +505,7 @@ async function stubAccounts(page: Page): Promise<void> {
           peer: "127.0.0.1",
           current: true,
         },
-      ],
+      ]),
     }),
   );
 }

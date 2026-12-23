@@ -76,7 +76,7 @@ const OLDEST = aHistoryEntry({
  * @returns The answer.
  */
 function page(attempts: readonly TaskHistoryEntryOut[], next: string | null = null): FakeAnswer {
-  return { status: 200, body: { attempts, next_cursor: next } };
+  return { status: 200, body: { items: attempts, next_cursor: next } };
 }
 
 /**

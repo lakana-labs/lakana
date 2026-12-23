@@ -111,7 +111,7 @@ function ScopeSection({ scope, read, onRetry }: ScopeSectionProps): JSX.Element 
   if (read === undefined || (read.state === "reading" && !read.again)) return null;
   const allowed =
     read.state === "read"
-      ? read.answer.permissions
+      ? read.answer.items
           .filter((permission) => permission.allowed)
           .map((permission) => permission.action)
       : [];
@@ -208,9 +208,7 @@ export function WhatIMayDo(): JSX.Element {
     settled &&
     scopes.every((scope) => {
       const read = reads.get(scope);
-      return (
-        read?.state === "read" && !read.answer.permissions.some((permission) => permission.allowed)
-      );
+      return read?.state === "read" && !read.answer.items.some((permission) => permission.allowed);
     });
   return (
     <SettingsFrame title={t("settings.places.whatIMayDo")}>

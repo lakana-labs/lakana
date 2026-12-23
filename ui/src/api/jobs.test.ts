@@ -64,12 +64,12 @@ describe("the job calls", () => {
     expect(server.sent[0]?.path).toBe(`${JOBS}?repository=analytics`);
   });
 
-  it("lists a job's runs with status, since, limit 50 and the cursor from X-Next-Cursor", async () => {
+  it("lists a job's runs with status, since, limit 50 and the next cursor", async () => {
     const server = fakeServer({
       "GET /api/v1/environments/prod/runs": (request) =>
         request.path.includes("cursor=c1")
           ? { status: 200, body: [] }
-          : { status: 200, body: [aJobRun()], headers: { "X-Next-Cursor": "c1" } },
+          : { status: 200, body: [aJobRun()], next: "c1" },
     });
 
     const first = await listJobRuns("prod", "analytics", "nightly_sales", NO_FILTER, null);
@@ -129,8 +129,8 @@ describe("the job calls", () => {
         request,
       ) =>
         request.path.includes("cursor=c2")
-          ? { status: 200, body: { attempts: [older], next_cursor: null } }
-          : { status: 200, body: { attempts: [aHistoryEntry()], next_cursor: "c2" } },
+          ? { status: 200, body: { items: [older], next_cursor: null } }
+          : { status: 200, body: { items: [aHistoryEntry()], next_cursor: "c2" } },
     });
 
     const first = await listTaskHistory("prod", "analytics", "daily_sales", "silver.customers");
@@ -155,7 +155,7 @@ describe("the job calls", () => {
     const server = fakeServer({
       "GET /api/v1/environments/my env/jobs/a/b/tasks/raw/odd name/attempts": {
         status: 200,
-        body: { attempts: [], next_cursor: null },
+        body: { items: [], next_cursor: null },
       },
     });
 
@@ -435,7 +435,7 @@ describe("the Jobs list's calls", () => {
   });
 
   it("lists failed runs with and without an environment", async () => {
-    const body = { items: [aFailedRun()], truncated: true };
+    const body = { items: [aFailedRun()], next_cursor: "f1" };
     const server = fakeServer({
       "GET /api/v1/runs/failed": { status: 200, body },
     });
@@ -443,20 +443,20 @@ describe("the Jobs list's calls", () => {
     expect(await listFailedRuns(null)).toEqual(body);
     expect(await listFailedRuns("prod")).toEqual(body);
     expect(server.sent.map((request) => request.path)).toEqual([
-      "/api/v1/runs/failed",
-      "/api/v1/runs/failed?environment=prod",
+      "/api/v1/runs/failed?limit=50",
+      "/api/v1/runs/failed?limit=50&environment=prod",
     ]);
     expect(server.sent[1]?.headers["x-lakana-background"]).toBe("1");
   });
 });
 
 describe("the deploy calls", () => {
-  it("lists deploys of a repository with the cursor from X-Next-Cursor", async () => {
+  it("lists deploys of a repository with the next cursor", async () => {
     const server = fakeServer({
       "GET /api/v1/environments/my env/deploys": (request) =>
         request.path.includes("cursor=")
           ? { status: 200, body: [] }
-          : { status: 200, body: [aDeploy()], headers: { "X-Next-Cursor": "d2" } },
+          : { status: 200, body: [aDeploy()], next: "d2" },
     });
 
     expect(await listDeploys("my env", "team/analytics", null)).toEqual({

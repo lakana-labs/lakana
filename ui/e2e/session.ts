@@ -9,6 +9,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import type { GraphNodeOut, GraphOut } from "../src/api";
 import { stubNow } from "./clock";
 import { runAxe } from "./axe";
+import { listPage } from "./listPage";
 
 /** The session of a signed-in administrator, as `GET /api/v1/sign-in/session` answers it. */
 export const ADMIN_SESSION = {
@@ -130,7 +131,7 @@ const HOME: Record<string, unknown> = {
         since: null,
       },
     ],
-    truncated: false,
+    next_cursor: null,
   },
   "/api/v1/home/work": {
     repositories: [
@@ -1220,7 +1221,7 @@ const PERMISSIONS = {
   principal: "admin",
   active: true,
   scope: { kind: "TABLE", environment: "prod", namespace: "gold.sales", table: "fact_sales" },
-  permissions: ["READ_TABLE", "WRITE_TABLE", "DROP_TABLE", "SUBMIT_QUERY"].map((action) => ({
+  items: ["READ_TABLE", "WRITE_TABLE", "DROP_TABLE", "SUBMIT_QUERY"].map((action) => ({
     action,
     allowed: true,
     via: [
@@ -1234,6 +1235,7 @@ const PERMISSIONS = {
     ],
     reason: null,
   })),
+  next_cursor: null,
   note: null,
 };
 
@@ -1310,7 +1312,7 @@ export const STUBBED = [
  */
 export async function signInAsAdmin(page: Page): Promise<void> {
   await page.route("**/api/v1/sign-in/session", (route) => route.fulfill({ json: ADMIN_SESSION }));
-  await page.route("**/api/v1/sign-in/notices", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/v1/sign-in/notices", (route) => route.fulfill({ json: listPage([]) }));
   // No identity provider: the interface mentions none (`oidc.ts` stubs one).
   await page.route(
     (url) => url.pathname === "/api/v1/sign-in/oidc",
@@ -1319,7 +1321,9 @@ export async function signInAsAdmin(page: Page): Promise<void> {
   await page.route(
     (url) => url.pathname === "/api/v1/principals",
     (route) =>
-      route.fulfill({ json: [{ name: "admin", type: "USER", is_active: true, picture: "e1" }] }),
+      route.fulfill({
+        json: listPage([{ name: "admin", type: "USER", is_active: true, picture: "e1" }]),
+      }),
   );
   await page.route("**/api/v1/principals/admin/picture", (route) =>
     route.fulfill({ contentType: "image/png", body: Buffer.from(PICTURE, "base64") }),
@@ -1327,10 +1331,12 @@ export async function signInAsAdmin(page: Page): Promise<void> {
   await page.route("**/api/v1/settings/sign-in", (route) =>
     route.fulfill({ json: SIGN_IN_SETTINGS }),
   );
-  await page.route("**/api/v1/invites", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/v1/invites", (route) => route.fulfill({ json: listPage([]) }));
   // The account page's API tokens: none.
-  await page.route("**/api/v1/principals/admin/tokens", (route) => route.fulfill({ json: [] }));
-  await page.route("**/api/v1/recovery-links", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/v1/principals/admin/tokens", (route) =>
+    route.fulfill({ json: listPage([]) }),
+  );
+  await page.route("**/api/v1/recovery-links", (route) => route.fulfill({ json: listPage([]) }));
   // People asks whether an access file manages the instance before it offers a new service
   // account: none does (`access.ts` manages some).
   await page.route("**/api/v1/access/status", (route) =>
@@ -1431,16 +1437,16 @@ export async function signInAsAdmin(page: Page): Promise<void> {
     (route) =>
       // Only the table's own level has grants; the namespaces and the environment have none.
       route.fulfill({
-        json: new URL(route.request().url()).searchParams.has("table") ? GRANTS : [],
+        json: listPage(new URL(route.request().url()).searchParams.has("table") ? GRANTS : []),
       }),
   );
   await page.route(
     (url) => url.pathname === "/api/v1/row-filters",
-    (route) => route.fulfill({ json: ROW_FILTERS }),
+    (route) => route.fulfill({ json: listPage(ROW_FILTERS) }),
   );
   await page.route(
     (url) => url.pathname === "/api/v1/column-masks",
-    (route) => route.fulfill({ json: COLUMN_MASKS }),
+    (route) => route.fulfill({ json: listPage(COLUMN_MASKS) }),
   );
   await page.route(
     (url) => url.pathname === PREVIEW_PATH,
@@ -1467,22 +1473,22 @@ export async function signInAsAdmin(page: Page): Promise<void> {
   );
   await page.route(
     (url) => url.pathname === QUERY_ENVIRONMENTS,
-    (route) => route.fulfill({ json: [] }),
+    (route) => route.fulfill({ json: listPage([]) }),
   );
   await page.route(
     (url) => url.pathname === CONNECTION_ENVIRONMENTS,
-    (route) => route.fulfill({ json: [] }),
+    (route) => route.fulfill({ json: listPage([]) }),
   );
   await page.route(
     (url) => url.pathname === ENVIRONMENTS,
-    (route) => route.fulfill({ json: [] }),
+    (route) => route.fulfill({ json: listPage([]) }),
   );
   await page.route(
     (url) => url.pathname === SEARCH_KINDS_PATH,
     (route) =>
       route.fulfill({
         json: {
-          kinds: ["table", "column", "run", "principal", "term"].map((kind) => ({
+          items: ["table", "column", "run", "principal", "term"].map((kind) => ({
             kind,
             searched: true,
             count: 0,

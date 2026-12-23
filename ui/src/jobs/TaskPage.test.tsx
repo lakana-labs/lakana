@@ -54,7 +54,7 @@ function openTask(options: ShellOptions): RenderedShell {
   return renderShell(PAGE, {
     ...options,
     routes: {
-      [`GET ${HISTORY}`]: { status: 200, body: { attempts: [], next_cursor: null } },
+      [`GET ${HISTORY}`]: { status: 200, body: { items: [], next_cursor: null } },
       ...options.routes,
     },
   });
@@ -188,7 +188,7 @@ describe("TaskPage", () => {
         [`GET ${LOG}`]: { status: 200, body: aTaskLog({ attempts: [anAttempt()] }) },
         [`GET ${HISTORY}`]: {
           status: 200,
-          body: { attempts: [aHistoryEntry()], next_cursor: null },
+          body: { items: [aHistoryEntry()], next_cursor: null },
         },
       },
     });

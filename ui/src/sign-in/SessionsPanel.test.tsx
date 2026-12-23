@@ -78,7 +78,7 @@ describe("SessionsPanel", () => {
     let open: unknown[] = [THERE];
     const { user, server } = renderShell("/settings/access/people/kim", {
       routes: {
-        "GET /api/v1/principals/kim/permissions": { status: 200, body: { permissions: [] } },
+        "GET /api/v1/principals/kim/permissions": { status: 200, body: { items: [] } },
         "GET /api/v1/principals/kim/passkeys": { status: 200, body: [] },
         "GET /api/v1/principals/kim/sessions": () => ({ status: 200, body: open }),
         "DELETE /api/v1/principals/kim/sessions": () => {
@@ -104,7 +104,7 @@ describe("SessionsPanel", () => {
   it("ends nothing when the administrator cancels", async () => {
     const { user, server } = renderShell("/settings/access/people/kim", {
       routes: {
-        "GET /api/v1/principals/kim/permissions": { status: 200, body: { permissions: [] } },
+        "GET /api/v1/principals/kim/permissions": { status: 200, body: { items: [] } },
         "GET /api/v1/principals/kim/passkeys": { status: 200, body: [] },
         "GET /api/v1/principals/kim/sessions": { status: 200, body: [THERE] },
       },

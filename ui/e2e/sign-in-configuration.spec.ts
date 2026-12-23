@@ -12,6 +12,7 @@ import {
 import { apiPaths, rawOverrides } from "./hidden";
 import { addAdminPasskey, mutatingRequests, ORIGIN, stubStepUpCeremony } from "./manage";
 import { consoleErrors, signInAsAdmin, STUBBED, tabTo, violations } from "./session";
+import { listPage } from "./listPage";
 
 // Settings › Sign-in (the session lengths, Invites and Recovery links) and Settings ›
 // Configuration against stubbed routes, in both themes and densities.
@@ -349,7 +350,7 @@ for (const theme of ["light", "dark"] as const) {
       ]);
       await page.route("**/api/v1/invites", (route) =>
         route.fulfill({
-          json: [
+          json: listPage([
             {
               id: "i-9",
               name: "k‮im",
@@ -357,7 +358,7 @@ for (const theme of ["light", "dark"] as const) {
               created_at: "2026-11-18T09:00:00Z",
               expires_at: "2026-11-25T09:00:00Z",
             },
-          ],
+          ]),
         }),
       );
       await page.setViewportSize({ width: 1280, height: 800 });

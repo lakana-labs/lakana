@@ -87,7 +87,7 @@ describe("GrantsPage", () => {
         "GET /api/v1/grants": () => {
           reads += 1;
           if (reads === 1) {
-            return { status: 200, body: [aGrant()], headers: { "X-Next-Cursor": "c2" } };
+            return { status: 200, body: [aGrant()], next: "c2" };
           }
           return new Promise<FakeAnswer>((resolve) => {
             answer = resolve;
@@ -361,7 +361,7 @@ describe("GrantsPage", () => {
         "GET /api/v1/grants": (request) =>
           request.path.includes("cursor=c2")
             ? { status: 200, body: [aGrant({ id: "g-2", group: "ops" })] }
-            : { status: 200, body: [aGrant()], headers: { "X-Next-Cursor": "c2" } },
+            : { status: 200, body: [aGrant()], next: "c2" },
       }),
     });
 

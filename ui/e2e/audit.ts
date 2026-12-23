@@ -6,6 +6,7 @@
  * @packageDocumentation
  */
 import type { Page } from "@playwright/test";
+import { listPage } from "./listPage";
 
 /** The paths this file's stubs answer, beside those of `session.ts`. */
 export const AUDIT_STUBBED = ["/api/v1/audit-events"];
@@ -126,16 +127,18 @@ export async function stubAudit(
     (url) => url.pathname === "/api/v1/environments",
     (route) =>
       route.fulfill({
-        json: ["dev", "prod"].map((name) => ({
-          name,
-          storage_root: `file:///srv/lakana/${name}`,
-          storage_secret_ref: null,
-          is_protected: name === "prod",
-          properties: {},
-          retention_days: null,
-          deleted_at: null,
-          purge_after: null,
-        })),
+        json: listPage(
+          ["dev", "prod"].map((name) => ({
+            name,
+            storage_root: `file:///srv/lakana/${name}`,
+            storage_secret_ref: null,
+            is_protected: name === "prod",
+            properties: {},
+            retention_days: null,
+            deleted_at: null,
+            purge_after: null,
+          })),
+        ),
       }),
   );
 }

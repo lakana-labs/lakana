@@ -152,8 +152,8 @@ export async function listGrants(
   if (cursor !== null) {
     query.set("cursor", cursor);
   }
-  const page = await api.page(`/api/v1/grants?${query.toString()}`);
-  return { items: page.body as readonly GrantOut[], nextCursor: page.nextCursor };
+  const page = await api.page<GrantOut>(`/api/v1/grants?${query.toString()}`);
+  return { items: page.items, nextCursor: page.nextCursor };
 }
 
 /** A new grant, as `POST /api/v1/grants` takes it; a field left out is none. */
@@ -231,8 +231,5 @@ export interface HeldGrantOut {
  * @throws {ApiError} for a refusal.
  */
 export function listHeldGrants(name: string): Promise<readonly HeldGrantOut[]> {
-  return api.request<readonly HeldGrantOut[]>(
-    "GET",
-    `/api/v1/principals/${encodeURIComponent(name)}/grants`,
-  );
+  return api.every<HeldGrantOut>(`/api/v1/principals/${encodeURIComponent(name)}/grants`);
 }

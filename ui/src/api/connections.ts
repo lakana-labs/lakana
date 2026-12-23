@@ -241,10 +241,7 @@ export async function listConnections(
  * @throws {ApiError} for a refusal.
  */
 export function listConnectionEnvironments(): Promise<readonly ConnectionEnvironmentOut[]> {
-  return api.request<readonly ConnectionEnvironmentOut[]>(
-    "GET",
-    "/api/v1/connections/environments",
-  );
+  return api.every<ConnectionEnvironmentOut>("/api/v1/connections/environments");
 }
 
 /**

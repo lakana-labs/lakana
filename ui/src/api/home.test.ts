@@ -14,7 +14,7 @@ const ATTENTION = {
       at: "2026-11-10T08:00:00Z",
     },
   ],
-  truncated: false,
+  next_cursor: null,
 };
 const WORK = { repositories: [], jobs: [] };
 const GET_STARTED = {

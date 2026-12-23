@@ -61,9 +61,9 @@ describe("table", () => {
     const server = fakeServer({
       "GET /api/v1/principals/admin/permissions": {
         status: 200,
-        body: { permissions: [] },
+        body: { items: [] },
       },
-      "GET /api/v1/principals/kim lee/permissions": { status: 200, body: { permissions: [] } },
+      "GET /api/v1/principals/kim lee/permissions": { status: 200, body: { items: [] } },
     });
 
     await myPermissions("admin", {
@@ -81,7 +81,7 @@ describe("table", () => {
 
   it("asks about the instance when no object is named", async () => {
     const server = fakeServer({
-      "GET /api/v1/principals/kim/permissions": { status: 200, body: { permissions: [] } },
+      "GET /api/v1/principals/kim/permissions": { status: 200, body: { items: [] } },
     });
 
     await myPermissions("kim");
@@ -216,9 +216,7 @@ describe("table", () => {
       [`GET ${GRANTS_PATH}`]: (request) => ({
         status: 200,
         body: GRANTS,
-        ...(request.path.includes("namespace=gold&")
-          ? { headers: { "X-Next-Cursor": "abc" } }
-          : {}),
+        ...(request.path.includes("namespace=gold&") ? { next: "abc" } : {}),
       }),
     });
 

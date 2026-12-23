@@ -136,7 +136,7 @@ export function manageRoutes(): Record<string, FakeRoute> {
     "GET /api/v1/environments/prod/expiring-tables": { status: 200, body: [retention()] },
     "GET /api/v1/environments/prod/orphans": {
       status: 200,
-      body: { orphans: [orphan()], hidden: 0, next_cursor: null },
+      body: { items: [orphan()], hidden: 0, next_cursor: null },
     },
     [`GET ${table}/references`]: { status: 200, body: references() },
     [`GET ${table}/retention`]: { status: 200, body: retention() },

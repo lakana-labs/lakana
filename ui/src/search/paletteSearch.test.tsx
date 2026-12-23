@@ -13,14 +13,14 @@ describe("findForPalette", () => {
         status: 200,
         body: {
           // The server's order is not trusted: the kinds come back in the order of every screen.
-          kinds: [
+          items: [
             ...kindsOf({
               term: { count: 1, results: [aTermHit()] },
               column: { count: 1, results: [aColumnHit()] },
               table: { count: 2, results: [aTableHit()] },
               run: { count: 0 },
               principal: { searched: false, count: 0 },
-            }).kinds,
+            }).items,
           ].reverse(),
         },
       },

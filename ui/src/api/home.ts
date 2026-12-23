@@ -73,8 +73,8 @@ export interface AttentionItemOut {
 export interface AttentionOut {
   /** At most 50 rows, newest first. */
   readonly items: readonly AttentionItemOut[];
-  /** Whether more rows were left out. */
-  readonly truncated: boolean;
+  /** The cursor of the next page; null when no rows were left out. */
+  readonly next_cursor: string | null;
 }
 
 /** Where one of the person's repositories is deployed. */
@@ -156,7 +156,7 @@ export interface GetStartedOut {
  * @returns The rows and whether more were left out.
  */
 export async function getAttention(): Promise<AttentionOut> {
-  return api.request<AttentionOut>("GET", "/api/v1/home/attention", undefined, {
+  return api.request<AttentionOut>("GET", "/api/v1/home/attention?limit=50", undefined, {
     background: true,
   });
 }

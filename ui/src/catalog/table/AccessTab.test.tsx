@@ -59,7 +59,7 @@ const KIM_MAY: PermissionsOut = {
   principal: "kim.schulz",
   active: true,
   scope: TABLE_SCOPE,
-  permissions: [
+  items: [
     {
       action: "READ_TABLE",
       allowed: true,
@@ -334,7 +334,7 @@ describe("AccessTab", () => {
         [`GET ${GRANTS_PATH}`]: {
           status: 200,
           body: MANY,
-          headers: { "X-Next-Cursor": "eyJhZnRlciI6IjIwMCJ9" },
+          next: "eyJhZnRlciI6IjIwMCJ9",
         },
       },
     });
@@ -416,7 +416,7 @@ describe("AccessTab", () => {
         [`GET ${GRANTS_PATH}`]: {
           status: 200,
           body: MANY,
-          headers: { "X-Next-Cursor": "eyJhZnRlciI6IjIwMCJ9" },
+          next: "eyJhZnRlciI6IjIwMCJ9",
         },
       },
     });
@@ -438,7 +438,7 @@ describe("AccessTab", () => {
         [`GET ${GRANTS_PATH}`]: {
           status: 200,
           body: MANY,
-          headers: { "X-Next-Cursor": "eyJhZnRlciI6IjIwMCJ9" },
+          next: "eyJhZnRlciI6IjIwMCJ9",
         },
       },
     });
@@ -474,12 +474,12 @@ describe("AccessTab", () => {
         "GET /api/v1/row-filters": {
           status: 200,
           body: FILTERS,
-          headers: { "X-Next-Cursor": "c2" },
+          next: "c2",
         },
         "GET /api/v1/column-masks": {
           status: 200,
           body: MASKS,
-          headers: { "X-Next-Cursor": "c3" },
+          next: "c3",
         },
       },
     });

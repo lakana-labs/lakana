@@ -585,6 +585,32 @@ describe("api.upload and api.blob", () => {
   });
 });
 
+describe("api.every", () => {
+  it("reads a list to its end, each page from the cursor of the one before", async () => {
+    const server = fakeServer({
+      "GET /api/v1/things": (request) => {
+        const cursor = new URLSearchParams(request.path.split("?")[1]).get("cursor");
+        if (cursor === null) return { status: 200, body: [1, 2], next: "a&b" };
+        return cursor === "a&b"
+          ? { status: 200, body: [3], next: "c" }
+          : { status: 200, body: [4] };
+      },
+    });
+
+    await expect(api.every("/api/v1/things?kind=x", { background: true })).resolves.toEqual([
+      1, 2, 3, 4,
+    ]);
+    expect(server.sent.map((request) => request.path)).toEqual([
+      "/api/v1/things?kind=x",
+      "/api/v1/things?kind=x&limit=1000&cursor=a%26b",
+      "/api/v1/things?kind=x&limit=1000&cursor=c",
+    ]);
+    expect(new Set(server.sent.map((request) => request.headers["x-lakana-background"]))).toEqual(
+      new Set(["1"]),
+    );
+  });
+});
+
 describe("api.request", () => {
   const STEP_UP = {
     status: 403,

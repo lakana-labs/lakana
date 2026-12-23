@@ -9,6 +9,7 @@ import {
   stubProvider,
 } from "./oidc";
 import { consoleErrors, signInAsAdmin, STUBBED, tabTo, violations } from "./session";
+import { listPage } from "./listPage";
 
 const KEY = "lakana.preferences";
 
@@ -364,7 +365,7 @@ for (const theme of ["light", "dark"] as const) {
               json: { key_id: "k1", name: "laptop", token: "lak_k1_secret" },
             });
           }
-          return route.fulfill({ json: [] });
+          return route.fulfill({ json: listPage([]) });
         },
       );
       await page.goto("/account");

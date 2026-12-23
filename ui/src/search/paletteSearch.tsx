@@ -45,7 +45,7 @@ export async function findForPalette(
   q: string,
   signal: AbortSignal,
 ): Promise<PaletteMatches> {
-  const { kinds } = await searchKinds(environment, q, PER_KIND, signal);
+  const { items: kinds } = await searchKinds(environment, q, PER_KIND, signal);
   const groups = SEARCH_KINDS.flatMap((kind) =>
     kinds.filter((group) => group.kind === kind && group.searched && group.results.length > 0),
   );

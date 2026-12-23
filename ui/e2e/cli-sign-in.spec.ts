@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { ADMIN_SESSION, consoleErrors, tabTo, violations } from "./session";
+import { listPage } from "./listPage";
 
 const KEY = "lakana.preferences";
 const PORT = 49152;
@@ -37,7 +38,7 @@ async function stub(page: Page): Promise<string[]> {
     }
   });
   await page.route("**/api/v1/sign-in/session", (route) => route.fulfill({ json: KIM }));
-  await page.route("**/api/v1/sign-in/notices", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/v1/sign-in/notices", (route) => route.fulfill({ json: listPage([]) }));
   await page.route("**/api/v1/whoami", (route) =>
     route.fulfill({
       json: {

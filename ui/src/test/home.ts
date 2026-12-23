@@ -46,7 +46,7 @@ export const DONE = {
 export function homeRoutes(name: string): Record<string, FakeRoute> {
   return {
     "GET /api/v1/status": { status: 200, body: HEALTHY },
-    "GET /api/v1/home/attention": { status: 200, body: { items: [], truncated: false } },
+    "GET /api/v1/home/attention": { status: 200, body: { items: [], next_cursor: null } },
     "GET /api/v1/home/work": { status: 200, body: { repositories: [], jobs: [] } },
     "GET /api/v1/home/get-started": { status: 200, body: DONE },
     [`GET /api/v1/principals/${name}/interface-state`]: { status: 200, body: STATE },

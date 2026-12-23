@@ -218,7 +218,7 @@ export async function listMyQueries(
  * @throws {ApiError} for a refusal.
  */
 export function listQueryEnvironments(): Promise<readonly QueryEnvironmentOut[]> {
-  return api.request<readonly QueryEnvironmentOut[]>("GET", "/api/v1/queries/environments");
+  return api.every<QueryEnvironmentOut>("/api/v1/queries/environments");
 }
 
 /**

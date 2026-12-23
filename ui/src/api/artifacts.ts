@@ -171,7 +171,7 @@ export function getArtifact(ref: TableRef): Promise<ArtifactOut> {
  * @throws {ApiError} for a refusal.
  */
 export function listVersions(ref: TableRef): Promise<readonly ArtifactVersionOut[]> {
-  return api.request<readonly ArtifactVersionOut[]>("GET", artifactApiPath(ref, "/versions"));
+  return api.every<ArtifactVersionOut>(artifactApiPath(ref, "/versions"));
 }
 
 /**

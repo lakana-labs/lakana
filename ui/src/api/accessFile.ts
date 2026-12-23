@@ -70,7 +70,7 @@ export interface ManagedScopeBriefOut {
  * @throws {ApiError} for a refusal.
  */
 export function listManagedScopes(): Promise<readonly ManagedScopeBriefOut[]> {
-  return api.request<readonly ManagedScopeBriefOut[]>("GET", "/api/v1/access/managed-scopes");
+  return api.every<ManagedScopeBriefOut>("/api/v1/access/managed-scopes");
 }
 
 /**

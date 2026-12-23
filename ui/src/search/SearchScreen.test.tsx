@@ -130,14 +130,14 @@ describe("SearchScreen", () => {
 
   it("shows the sections in the order Tables, Columns, Runs, People, Terms", async () => {
     const shuffled: SearchKindsOut = {
-      kinds: [
+      items: [
         ...kindsOf({
           table: { count: 1, results: [aTableHit()] },
           column: { count: 1, results: [aColumnHit()] },
           run: { count: 1, results: [aRunHit()] },
           principal: { count: 1, results: [aPersonHit()] },
           term: { count: 1, results: [aTermHit()] },
-        }).kinds,
+        }).items,
       ].reverse(),
     };
     renderShell(ADDRESS, { routes: routes({ status: 200, body: shuffled }) });
@@ -174,7 +174,7 @@ describe("SearchScreen", () => {
       routes: routes({
         status: 200,
         body: {
-          kinds: answer.kinds.map((group) =>
+          items: answer.items.map((group) =>
             group.kind === "principal" ? { ...group, searched: false } : group,
           ),
         },
@@ -193,7 +193,7 @@ describe("SearchScreen", () => {
       routes: routes({
         status: 200,
         body: {
-          kinds: answer.kinds.map((group) =>
+          items: answer.items.map((group) =>
             group.kind === "principal" ? { ...group, searched: false } : group,
           ),
         },
@@ -213,7 +213,7 @@ describe("SearchScreen", () => {
     renderShell(ADDRESS, {
       routes: routes({
         status: 200,
-        body: { kinds: kindsOf({}).kinds.map((group) => ({ ...group, searched: false })) },
+        body: { items: kindsOf({}).items.map((group) => ({ ...group, searched: false })) },
       }),
     });
 
@@ -349,7 +349,7 @@ describe("SearchScreen", () => {
       routes: routes({
         status: 200,
         body: {
-          kinds: kindsOf({ table: { count: 100, results: [aTableHit()] } }).kinds.map((group) => ({
+          items: kindsOf({ table: { count: 100, results: [aTableHit()] } }).items.map((group) => ({
             ...group,
             capped: group.kind === "table",
           })),

@@ -181,7 +181,7 @@ function Results({ environment, q, announce }: ResultsProps): JSX.Element {
       };
     }
     // Not busy and not failed: the read has answered.
-    const { kinds: answered } = answer.data as SearchKindsOut;
+    const { items: answered } = answer.data as SearchKindsOut;
     // The server's order is the page's order, and a kind it did not search is never shown.
     const searched = SEARCH_KINDS.flatMap((kind) =>
       answered.filter((group) => group.kind === kind && group.searched),

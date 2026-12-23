@@ -14,6 +14,7 @@ import type { GraphOut } from "../src/api";
 
 import { mutatingRequests, stubStepUpCeremony } from "./manage";
 import { signInAsAdmin, STUBBED, TABLE_DETAIL, freshTouch } from "./session";
+import { listPage } from "./listPage";
 
 /** The path of the namespace `prod.ml`. */
 const ML = "/api/v1/environments/prod/namespaces/ml";
@@ -301,10 +302,12 @@ export async function stubArtifacts(page: Page): Promise<void> {
     deployed_at: null,
     browse_url: null,
   }));
-  await answer(page, `${MODEL_PATH}/versions`, () => [
-    version(2, state.current === null ? DELETED_NOW : null),
-    version(1, { at: "2026-11-10T09:00:00Z", by: "kim.schulz" }),
-  ]);
+  await answer(page, `${MODEL_PATH}/versions`, () =>
+    listPage([
+      version(2, state.current === null ? DELETED_NOW : null),
+      version(1, { at: "2026-11-10T09:00:00Z", by: "kim.schulz" }),
+    ]),
+  );
   await answer(page, CURRENT_PATH, () => version(2, null, true));
   for (const [index, path] of BLOBS.entries()) {
     await page.route(

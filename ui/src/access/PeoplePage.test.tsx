@@ -20,7 +20,7 @@ describe("PeoplePage", () => {
         "GET /api/v1/principals": { status: 200, body: PEOPLE },
         "GET /api/v1/principals/kim/permissions": {
           status: 200,
-          body: { permissions: [] },
+          body: { items: [] },
         },
         "GET /api/v1/principals/kim/passkeys": { status: 200, body: [] },
         "GET /api/v1/principals/kim/sessions": { status: 200, body: [] },
@@ -78,7 +78,7 @@ describe("PeoplePage", () => {
         "GET /api/v1/principals": {
           status: 200,
           body: many,
-          headers: { "X-Next-Cursor": "next" },
+          next: "next",
         },
       },
     });

@@ -45,7 +45,7 @@ describe("policies", () => {
 
   it("sends the cursor and reads the next one, for each kind", async () => {
     const server = fakeServer({
-      "GET /api/v1/row-filters": { status: 200, body: [], headers: { "X-Next-Cursor": "c3" } },
+      "GET /api/v1/row-filters": { status: 200, body: [], next: "c3" },
       "GET /api/v1/column-masks": { status: 200, body: [] },
     });
 

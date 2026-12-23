@@ -9,18 +9,18 @@ describe("text language api", () => {
     const server = fakeServer({
       "GET /api/v1/tables/languages": {
         status: 200,
-        body: { main_language: "en", languages: ["de", "en", "fr"] },
+        body: { main_language: "en", items: ["de", "en", "fr"] },
       },
     });
 
     expect(await getCatalogLanguages()).toEqual({
       main_language: "en",
-      languages: ["de", "en", "fr"],
+      items: ["de", "en", "fr"],
     });
 
     const [request] = withoutSessionReads(server);
     expect(request?.method).toBe("GET");
-    expect(request?.path).toBe("/api/v1/tables/languages");
+    expect(request?.path).toBe("/api/v1/tables/languages?limit=1000");
   });
 
   it("reads the stored language from whoami", async () => {

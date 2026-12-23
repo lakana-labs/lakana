@@ -24,7 +24,7 @@ describe("groups", () => {
       "GET /api/v1/groups": {
         status: 200,
         body: [{ name: "analysts" }],
-        headers: { "X-Next-Cursor": "c2" },
+        next: "c2",
       },
     });
 

@@ -560,6 +560,21 @@ function needsStepUp(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403 && error.code === "step_up_required";
 }
 
+/**
+ * One page of a list.
+ *
+ * @template T - One entry of the list.
+ */
+interface ListPage<T> {
+  /** The entries of the page. */
+  readonly items: readonly T[];
+  /** The cursor of the next page; null on the last. */
+  readonly nextCursor: string | null;
+}
+
+/** The most entries the server puts on one page of a list. */
+const LONGEST_PAGE = 1000;
+
 /** The interface's way into the REST API. */
 export const api = {
   /**
@@ -593,24 +608,50 @@ export const api = {
   },
 
   /**
-   * Reads one page of a list whose route names the next page in `X-Next-Cursor`. A read of a
-   * list never asks for a passkey touch, so there is no step-up retry.
+   * Reads one page of a list. A read of a list never asks for a passkey touch, so there is no
+   * step-up retry.
    *
+   * @template T - One entry of the list.
    * @param path - The path under the server, with its query.
    * @param options - Whether the read is a background poll; no by default.
-   * @returns The parsed page, for the caller to type, and the cursor of the next one, null on
-   *   the last.
+   * @returns The entries of the page, and the cursor of the next one, null on the last.
    * @throws {ApiError} for a refusal or an unreachable server.
    */
-  async page(
-    path: string,
-    options: RequestOptions = {},
-  ): Promise<{ readonly body: unknown; readonly nextCursor: string | null }> {
-    const response = await exchangeWith("GET", path, { accept: "application/json" }, options);
-    return {
-      body: await json<unknown>(response),
-      nextCursor: response.headers.get("X-Next-Cursor"),
-    };
+  async page<T>(path: string, options: RequestOptions = {}): Promise<ListPage<T>> {
+    const page = await send<{ readonly items: readonly T[]; readonly next_cursor: string | null }>(
+      "GET",
+      path,
+      undefined,
+      options,
+    );
+    return { items: page.items, nextCursor: page.next_cursor };
+  },
+
+  /**
+   * Reads a list to its end, for a screen that shows or searches all of it: a first page as
+   * long as the server likes, then the longest ones.
+   *
+   * @template T - One entry of the list.
+   * @param path - The path under the server, with its query but no `limit` or `cursor`.
+   * @param options - Whether the reads are a background poll; no by default.
+   * @returns Every entry, in the server's order.
+   * @throws {ApiError} for a refusal or an unreachable server.
+   */
+  async every<T>(path: string, options: RequestOptions = {}): Promise<readonly T[]> {
+    const first = await api.page<T>(path, options);
+    const items = [...first.items];
+    let cursor = first.nextCursor;
+    const more = path.includes("?") ? "&" : "?";
+    while (cursor !== null) {
+      // Each page starts where the one before it ended.
+      const page: ListPage<T> = await api.page<T>(
+        `${path}${more}limit=${String(LONGEST_PAGE)}&cursor=${encodeURIComponent(cursor)}`,
+        options,
+      );
+      items.push(...page.items);
+      cursor = page.nextCursor;
+    }
+    return items;
   },
 
   /**

@@ -37,6 +37,7 @@ import type {
 } from "../src/api/jobs";
 
 import { FAILED_RUN_ID, signInAsAdmin, STUBBED } from "./session";
+import { listPage } from "./listPage";
 
 /** The job's environment. */
 export const ENV = "prod";
@@ -872,7 +873,7 @@ async function stubDeploys(page: Page): Promise<void> {
       const only = new URL(route.request().url()).searchParams.get("repository");
       const deploys = [...(rolledBack ? [newRollback(Math.max(reads - 1, 0))] : []), ...DEPLOYS];
       return route.fulfill({
-        json: deploys.filter((one) => only === null || one.repository === only),
+        json: listPage(deploys.filter((one) => only === null || one.repository === only)),
       });
     },
   );
@@ -901,7 +902,7 @@ async function stubDeploys(page: Page): Promise<void> {
         updated_at: succeeded() ? "2026-11-17T11:00:30Z" : "2026-11-17T08:00:40Z",
         run_as: RUN_AS,
       };
-      return route.fulfill({ json: undeployed ? [] : [current] });
+      return route.fulfill({ json: listPage(undeployed ? [] : [current]) });
     },
   );
   await page.route(
@@ -916,7 +917,7 @@ async function stubDeploys(page: Page): Promise<void> {
   );
   await page.route(
     (url) => url.pathname === `${DEV_AT}/deploys` || url.pathname === `${DEV_AT}/deployments`,
-    (route) => route.fulfill({ json: [] }),
+    (route) => route.fulfill({ json: listPage([]) }),
   );
 }
 
@@ -1102,7 +1103,7 @@ export async function stubWaitingJob(page: Page): Promise<void> {
   };
   await page.route(
     (url) => url.pathname === `${AT}/jobs`,
-    (route) => route.fulfill({ json: [job(false), waiting] }),
+    (route) => route.fulfill({ json: listPage([job(false), waiting]) }),
   );
   await page.route(
     (url) => url.pathname === `${AT}/jobs/${WAITING_JOB}`,
@@ -1151,7 +1152,7 @@ export async function stubJobs(page: Page): Promise<string[]> {
         return route.fulfill({ status: 202, json: { delivery_id: TEST_DELIVERY_ID } });
       }
       if (/^\/tasks\/[^/]+\/attempts$/u.test(part)) {
-        return route.fulfill({ json: { attempts: HISTORY, next_cursor: null } });
+        return route.fulfill({ json: listPage(HISTORY) });
       }
       return route.fulfill({ json: job(state.paused) });
     },
@@ -1175,7 +1176,7 @@ export async function stubJobs(page: Page): Promise<string[]> {
           (one): one is RunOut => one !== undefined && (status === null || one.status === status),
         )
         .map((one) => ({ ...one, tasks: [] }));
-      return route.fulfill({ json: runs });
+      return route.fulfill({ json: listPage(runs) });
     },
   );
   await page.route(
@@ -1184,7 +1185,7 @@ export async function stubJobs(page: Page): Promise<string[]> {
   );
   await page.route(
     (url) => url.pathname === ENVIRONMENTS_PATH,
-    (route) => route.fulfill({ json: [environment(DEV, false), environment(ENV, true)] }),
+    (route) => route.fulfill({ json: listPage([environment(DEV, false), environment(ENV, true)]) }),
   );
   await page.route(
     (url) => url.pathname === ALL_RUNS,
@@ -1221,16 +1222,16 @@ export async function stubJobs(page: Page): Promise<string[]> {
     (route) => {
       const only = new URL(route.request().url()).searchParams.get("environment");
       const items = failedRows().filter((row) => only === null || row.run.environment === only);
-      return route.fulfill({ json: { items, truncated: false } });
+      return route.fulfill({ json: listPage(items) });
     },
   );
   await page.route(
     (url) => url.pathname === `${AT}/jobs`,
-    (route) => route.fulfill({ json: [job(state.paused)] }),
+    (route) => route.fulfill({ json: listPage([job(state.paused)]) }),
   );
   await page.route(
     (url) => url.pathname === `${DEV_AT}/jobs`,
-    (route) => route.fulfill({ json: [DEV_JOB_OUT] }),
+    (route) => route.fulfill({ json: listPage([DEV_JOB_OUT]) }),
   );
   await page.route(
     (url) => url.pathname === `${DEV_AT}/runs/${ADHOC_FAILED_ID}`,

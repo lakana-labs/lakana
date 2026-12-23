@@ -9,6 +9,7 @@ import {
   stubStepUpDrop,
 } from "./manage";
 import { consoleErrors, tabTo, TABLE_PATH, violations } from "./session";
+import { listPage } from "./listPage";
 
 const KEY = "lakana.preferences";
 const TABLE = "/catalog/prod/gold.sales/fact_sales";
@@ -400,7 +401,7 @@ test.describe("the views' times and links under the pointer", () => {
       (url) => url.pathname === "/api/v1/environments/prod/namespaces/gold.sales/dropped-tables",
       (route) =>
         route.fulfill({
-          json: [
+          json: listPage([
             {
               name: "station_ranking_by_region_and_hour_of_day",
               namespace: "gold.sales",
@@ -411,7 +412,7 @@ test.describe("the views' times and links under the pointer", () => {
               restorable: true,
               actions: ["undrop"],
             },
-          ],
+          ]),
         }),
     );
     await page.route(
@@ -419,7 +420,7 @@ test.describe("the views' times and links under the pointer", () => {
       (route) =>
         route.fulfill({
           json: {
-            orphans: [
+            items: [
               {
                 repository: "analytics_warehouse_models",
                 table: "silver.station_ranking_by_region_and_hour_of_day",

@@ -31,7 +31,7 @@ function permissions(roles: readonly (string | null)[]): unknown {
     principal: "kim",
     active: true,
     scope: { kind: "INSTANCE", environment: null, namespace: null, table: null },
-    permissions: [
+    items: [
       {
         action: "MANAGE_PRINCIPAL",
         allowed: roles.length > 0,

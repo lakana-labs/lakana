@@ -13,6 +13,7 @@ import type { Page, Route } from "@playwright/test";
 import { stubNow } from "./clock";
 import { stubStepUpCeremony } from "./manage";
 import { signInAsAdmin, STUBBED, freshTouch } from "./session";
+import { listPage } from "./listPage";
 
 /** The name of the connection the Add flow creates in these stubs. */
 export const CREATED = "events";
@@ -347,22 +348,24 @@ export async function stubConnections(page: Page): Promise<ConnectionsStub> {
 
   await page.route(
     (url) => url.pathname === LIST_ENVIRONMENTS,
-    (route) => route.fulfill({ json: ENVIRONMENTS }),
+    (route) => route.fulfill({ json: listPage(ENVIRONMENTS) }),
   );
   await page.route(
     (url) => url.pathname === READABLE,
     (route) =>
       route.fulfill({
-        json: ENVIRONMENTS.map(({ name }) => ({
-          name,
-          storage_root: `file:///srv/lakana/${name}`,
-          storage_secret_ref: null,
-          is_protected: name === PROD,
-          properties: {},
-          retention_days: null,
-          deleted_at: null,
-          purge_after: null,
-        })),
+        json: listPage(
+          ENVIRONMENTS.map(({ name }) => ({
+            name,
+            storage_root: `file:///srv/lakana/${name}`,
+            storage_secret_ref: null,
+            is_protected: name === PROD,
+            properties: {},
+            retention_days: null,
+            deleted_at: null,
+            purge_after: null,
+          })),
+        ),
       }),
   );
   await page.route(
