@@ -86,6 +86,7 @@ from lakana_core.errors import (
     LakanaError,
     NotFoundError,
     PermissionDenied,
+    StorageRefusedError,
     StorageUnavailableError,
     ValidationError,
 )
@@ -145,6 +146,7 @@ from lakana_core.projects.manifest import (
 )
 from lakana_core.projects.point_in_time import FeatureJoin, whole_table_columns
 from lakana_core.projects.training_sets import ResolvedTrainingSet
+from lakana_core.storage.unavailable import TABLE_STORAGE_REFUSED, storage_failure
 
 logger = logging.getLogger(__name__)
 
@@ -173,8 +175,8 @@ MODEL_FEATURE_COLUMNS = (
     "record names for it; a model records the columns its training read took."
 )
 MODEL_FEATURE_COLUMNS_ADDED = (
-    "Training set `{parameter}`: feature table `{table}` got new columns after this task started "
-    "and before it read the table, so the record does not name them; run the asset again."
+    "Training set `{parameter}`: feature table `{table}` got new columns after this task started, "
+    "and the record does not name them; run the asset again."
 )
 MODEL_FEATURE_COLUMNS_UNKNOWN = (
     "Training set `{parameter}`: the columns feature table `{table}` had when this task read it "
@@ -743,6 +745,8 @@ class MlModelService:
             may no longer describe it. Another attempt reads again.
         StorageUnavailableError
             When the table's metadata cannot be read from storage; another attempt may succeed.
+        StorageRefusedError
+            When the storage refused the environment's credentials (`TABLE_STORAGE_REFUSED`).
         """
         if join.columns is not None:
             return join.columns
@@ -763,7 +767,17 @@ class MlModelService:
                 columns = [column.name for column in described.columns] if read else None
         except (NotFoundError, PermissionDenied, ValidationError):
             raise unknown from None
-        except OSError as exc:
+        except Exception as exc:
+            # The catalog words a storage that did not answer; the error it met says whether
+            # that was a refusal of the credentials.
+            worded = isinstance(exc, StorageUnavailableError)
+            failure = storage_failure((exc.__context__ or exc) if worded else exc)
+            if failure == "refused":
+                raise StorageRefusedError(
+                    TABLE_STORAGE_REFUSED.format(environment=shown(environment))
+                ) from exc
+            if worded or (failure is None and not isinstance(exc, OSError)):
+                raise
             raise StorageUnavailableError(
                 MODEL_COLUMNS_STORAGE.format(table=shown(join.table))
             ) from exc
@@ -806,7 +820,9 @@ class MlModelService:
             `MODEL_FEATURE_COLUMNS_ADDED` when the only difference is that a table taken whole
             has columns the record does not name: the worker names the columns when it prepares
             the task, minutes before the read when an environment is built first, and a column
-            may be added in between. Another attempt names them anew.
+            may be added in between. For a view, or a read without a snapshot, the columns are
+            those of now, so one added after the read counts too. Another attempt names them
+            anew.
         """
         for training in record.training_sets:
             joins = {join.table: join for join in deployed[training.parameter].features}
@@ -963,13 +979,13 @@ class MlModelService:
         ConflictError
             As `ArtifactService.commit_upload`, with `MODEL_FEATURE_COLUMNS_UNKNOWN` when the
             columns a feature table had at its read cannot be found, and with
-            `MODEL_FEATURE_COLUMNS_ADDED` when a feature table taken whole got columns between
-            the task's start and its read.
+            `MODEL_FEATURE_COLUMNS_ADDED` when a feature table taken whole got columns after
+            the task's start (`_check_training_columns`).
         StorageUnavailableError
             When a feature table's metadata, or that of a table of the model's params or
             metrics, cannot be read from storage.
         StorageRefusedError
-            When the storage refused the environment's credentials for the latter.
+            When the storage refused the environment's credentials for either.
         """
         artifact = self._artifacts.authorize_commit(p, ref, sources)
         bound = model_task(p, ref)

@@ -138,8 +138,33 @@ TRACKING_UNREADABLE = (
     "whether it is a table of the model `{model}`. Ask the operator to check the files of "
     "{environment}'s storage, then deploy again."
 )
-"""The deploy's refusal when a table under a tracking name has metadata that is missing or broken.
-It says no more to a deployer who may not read the table than `TRACKING_TAKEN` does."""
+"""The deploy's refusal when a table under a tracking name has metadata that is missing or broken,
+for those who may read the table; anyone else is told `TRACKING_TAKEN`."""
+
+DROPPED_UNREADABLE = (
+    "`{name}` was dropped in {environment}, but its metadata cannot be read, so Lakana cannot tell "
+    "whether it held the params or metrics of a model. Ask the operator to check the files of "
+    "{environment}'s storage, or rename the asset."
+)
+"""The deploy's refusal of an asset under a reserved name whose dropped table has metadata that is
+missing or broken, for those who may read that name; anyone else is told that the name is
+reserved."""
+
+STORAGE_SECRET_UNUSABLE = (
+    "The storage credentials of environment '{environment}' could not be loaded, so `{name}` could "
+    "not be checked: the secret they come from is missing or revoked, or no secrets master key is "
+    "configured. Ask the operator to set the storage secret again, then deploy again."
+)
+"""The deploy's refusal when a table must be read and the environment's storage secret is missing,
+for those who may read the table. Neither the secret's name nor a value is in it."""
+
+NAME_UNCHECKED = (
+    "`{name}` could not be checked, because the storage of {environment} could not be read. Deploy "
+    "again in a moment; if it keeps failing, tell the operator."
+)
+"""What a deployer who may not read a table is told when the environment's storage could not be
+read at all: neither what holds the name nor what is wrong with the storage. `TRACKING_TAKEN`
+would ask for a table to be dropped that may be the model's own."""
 
 TRACKING_NOT_OWN = (
     "{name} holds a table that the model {model} did not create; its params and metrics are "

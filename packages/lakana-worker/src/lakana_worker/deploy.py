@@ -770,7 +770,8 @@ def run_deploy(
     authz
         Authorization service for the re-check and the environment checks.
     key_provider
-        Decrypts the repository credential.
+        Decrypts the repository credential, a package index's password and the environment's
+        storage secret, which the check of a model's tables of params and metrics may need.
     settings
         Repo roots, limits, git proxy and CA bundle; `None` uses `DeploySettings()`.
     clock

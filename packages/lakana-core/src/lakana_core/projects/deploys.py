@@ -99,6 +99,8 @@ from lakana_core.errors import (
     GraphBusyError,
     LakanaError,
     NotFoundError,
+    StorageRefusedError,
+    StorageUnavailableError,
     ValidationError,
 )
 from lakana_core.identifiers import (
@@ -131,6 +133,9 @@ from lakana_core.ml.pointers import (
     version_issues,
 )
 from lakana_core.ml.tracking import (
+    DROPPED_UNREADABLE,
+    NAME_UNCHECKED,
+    STORAGE_SECRET_UNUSABLE,
     TRACKING_CLASH,
     TRACKING_EXISTS,
     TRACKING_TAKEN,
@@ -287,8 +292,8 @@ from lakana_core.runs.waiting import (
     with_work,
 )
 from lakana_core.secrets.keys import KeyProvider
-from lakana_core.secrets.uses import SecretUse, bind_command, describe_use
-from lakana_core.storage.resolver import StorageResolver
+from lakana_core.secrets.uses import SecretUse, SecretUseRefused, bind_command, describe_use
+from lakana_core.storage.resolver import ResolvedStorage, StorageResolver
 
 logger = logging.getLogger(__name__)
 
@@ -755,6 +760,27 @@ def _keep_asked_content(
         return set()
     # The gate shows only an entry whose table and path are strings (`_gate_content`).
     return {(asked["table"], asked["path"])}
+
+
+class _Unsettled(Exception):
+    """Whose table holds a model's name cannot be told, because its metadata cannot be read.
+
+    Raised and caught within a deploy's validation, which makes an issue of it
+    (`DeployService._unsettled_issue`).
+
+    Parameters
+    ----------
+    message
+        What to tell a deployer who may read the table: the reason, with no path in it.
+    storage
+        Whether the environment's storage could not be read at all, rather than this table's
+        files: every further read would fail the same way.
+    """
+
+    def __init__(self, message: str, *, storage: bool) -> None:
+        super().__init__(message)
+        self.message = message
+        self.storage = storage
 
 
 class _ReadableNames:
@@ -5568,7 +5594,7 @@ class DeployService:
         for asset in ordered:
             issues.extend(self._kind_issues(p, environment, asset, artifacts, own))
         issues.extend(self._tracking_issues(p, environment, ordered, elsewhere))
-        issues.extend(self._new_name_issues(env, ordered, elsewhere))
+        issues.extend(self._new_name_issues(p, env, ordered, elsewhere))
         return issues
 
     def _tracking_issues(
@@ -5601,9 +5627,10 @@ class DeployService:
             (`TRACKING_EXISTS`: a view, an external table, an artifact, or a table that neither
             carries the model's mark nor is recorded by one of its versions, `_tracking_fits`).
             For an object `p` may not read the issue says only that the name is taken
-            (`TRACKING_TAKEN`).
+            (`TRACKING_TAKEN`). When the table's metadata cannot be read, `_unsettled_issue`.
         """
         issues: list[ProjectIssue] = []
+        down: _Unsettled | None = None
         by_name = {asset.table: asset for asset in assets}
         for model in assets:
             if model.output != "model":
@@ -5628,10 +5655,21 @@ class DeployService:
                             f"in {environment}",
                         )
                     )
-                elif not self._tracking_fits(environment, model.table, name):
+                else:
                     taken = TRACKING_TAKEN.format(
                         name=name, environment=environment, what=what, model=model.table
                     )
+                    try:
+                        if self._tracking_fits(environment, model.table, name, down):
+                            continue
+                    except _Unsettled as problem:
+                        down = problem if problem.storage else down
+                        issues.append(
+                            self._unsettled_issue(
+                                p, environment, model.path, model.body_line, name, problem, taken
+                            )
+                        )
+                        continue
                     existing = self._readable_type(p, environment, name)
                     issues.append(
                         ProjectIssue(
@@ -5652,7 +5690,101 @@ class DeployService:
                     )
         return issues
 
-    def _tracking_fits(self, environment: str, model: str, name: str) -> bool:
+    def _unsettled_issue(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        path: str,
+        line: int | None,
+        table: str,
+        problem: _Unsettled,
+        refusal: str,
+    ) -> ProjectIssue:
+        """Report a name whose table's metadata could not be read, by what a reader may know.
+
+        Parameters
+        ----------
+        p
+            The deploying principal.
+        environment
+            Environment name.
+        path
+            The asset's file.
+        line
+            Its line, if any.
+        table
+            The dotted name.
+        problem
+            Why its metadata could not be read.
+        refusal
+            What someone who may not read the table is told when only its own files are broken:
+            the text they get for any other object.
+
+        Returns
+        -------
+        ProjectIssue
+            The reason for a deployer who may read `table`, withheld from other readers of the
+            deploy. Otherwise `refusal`, or, when the storage could not be read at all,
+            `NAME_UNCHECKED`: it does not say what holds the name, and does not advise to drop
+            what may be the model's own table.
+        """
+        withheld = (
+            NAME_UNCHECKED.format(name=table, environment=environment)
+            if problem.storage
+            else refusal
+        )
+        if not self._may_read(p, environment, table):
+            return ProjectIssue(path, line, withheld)
+        return ProjectIssue(path, line, problem.message, targets=(table,), withheld=withheld)
+
+    def _tracking_storage(
+        self, environment: str, name: str, down: _Unsettled | None
+    ) -> ResolvedStorage:
+        """Resolve the storage a table's metadata is read from, its secret included.
+
+        Parameters
+        ----------
+        environment
+            Environment name.
+        name
+            The table's dotted name, for the message.
+        down
+            The storage problem this validation already met, or `None`.
+
+        Returns
+        -------
+        ResolvedStorage
+            The environment's storage.
+
+        Raises
+        ------
+        _Unsettled
+            `down`, so an unreachable storage is waited for once; or, when the storage secret is
+            missing or revoked, `STORAGE_SECRET_UNUSABLE`. A secret that is bound to another use
+            or cannot be decrypted keeps the text that says what to do about it.
+        """
+        if down is not None:
+            raise down
+        try:
+            return StorageResolver(self._session, self._key_provider).for_environment(environment)
+        except LakanaError as exc:
+            logger.warning(
+                "The storage credentials of environment %s could not be loaded while a deploy "
+                "was validated (%s).",
+                shown(environment),
+                type(exc).__name__,
+            )
+            unnamed = isinstance(exc, (NotFoundError, ValidationError))
+            message = (
+                STORAGE_SECRET_UNUSABLE.format(environment=environment, name=name)
+                if unnamed and not isinstance(exc, SecretUseRefused)
+                else str(exc)
+            )
+            raise _Unsettled(message, storage=True) from None
+
+    def _tracking_fits(
+        self, environment: str, model: str, name: str, down: _Unsettled | None = None
+    ) -> bool:
         """Say whether a model may take a name for its params or metrics in an environment.
 
         Read from the rows, whoever deploys: a table the deployer may not read counts as much as
@@ -5667,6 +5799,8 @@ class DeployService:
             The model's dotted name.
         name
             Its tracking table's dotted name.
+        down
+            The storage problem this validation already met, or `None`.
 
         Returns
         -------
@@ -5678,11 +5812,10 @@ class DeployService:
 
         Raises
         ------
-        ValidationError
-            `TRACKING_UNREADABLE`, when the table's metadata is missing or broken.
-        LakanaError
-            In words, when the storage did not answer (`StorageUnavailableError`: deploy again
-            later) or refused its credentials (`StorageRefusedError`).
+        _Unsettled
+            `TRACKING_UNREADABLE`, when the table's metadata is missing or broken; the storage's
+            problem when it did not answer, refused its credentials or has no usable secret
+            (`_tracking_storage`).
         """
         table_ref = TableRef.from_dotted(environment, name)
         model_ref = TableRef.from_dotted(environment, model)
@@ -5698,30 +5831,28 @@ class DeployService:
             return False
         if records_table(self._session, model_id, table_id):
             return True
-        catalog = CatalogService(
-            self._session, StorageResolver(self._session, self._key_provider), self._authz
-        )
+        resolved = self._tracking_storage(environment, name, down)
+        catalog = CatalogService(self._session, StorageResolver(self._session), self._authz)
         try:
-            state = catalog._tracking_state(table_ref)
+            state = catalog._tracking_state(table_ref, resolved=resolved)
         except NotFoundError:
             # A row without metadata (a create that never finished) is nobody's tracking table.
             return False
+        except (StorageUnavailableError, StorageRefusedError) as exc:
+            raise _Unsettled(str(exc), storage=True) from None
         except LakanaError:
-            raise
-        except Exception as exc:
-            logger.warning(
-                "The metadata of %s in %s could not be read while a deploy was validated (%s).",
-                shown(name),
-                shown(environment),
-                type(exc).__name__,
-            )
-            raise ValidationError(
-                TRACKING_UNREADABLE.format(name=name, environment=environment, model=model)
-            ) from exc
+            raise _Unsettled(
+                TRACKING_UNREADABLE.format(name=name, environment=environment, model=model),
+                storage=False,
+            ) from None
         return state is not None and owns_table(self._session, model_id, table_id, state[1])
 
     def _new_name_issues(
-        self, env: Environment, assets: Sequence[ParsedAsset], elsewhere: Collection[str]
+        self,
+        p: PrincipalRef,
+        env: Environment,
+        assets: Sequence[ParsedAsset],
+        elsewhere: Collection[str],
     ) -> list[ProjectIssue]:
         """Refuse at deploy a table or namespace name the run would refuse to create (#609).
 
@@ -5742,6 +5873,8 @@ class DeployService:
 
         Parameters
         ----------
+        p
+            The deploying principal.
         env
             The environment.
         assets
@@ -5753,9 +5886,12 @@ class DeployService:
         Returns
         -------
         list of ProjectIssue
-            One issue per asset whose new table or namespace name is refused.
+            One issue per asset whose new table or namespace name is refused, or whose reserved
+            name cannot be judged because the dropped table's metadata cannot be read
+            (`_unsettled_issue`).
         """
         issues: list[ProjectIssue] = []
+        down: _Unsettled | None = None
         namespaces = set(
             self._session.scalars(
                 select(Namespace.path).where(Namespace.environment_id == env.id)
@@ -5778,6 +5914,7 @@ class DeployService:
                 created.extend((asset, table, "tracking") for table in tracking_names(asset.table))
         for asset, table, kind in created:
             *parts, name = table.split(".")
+            problem: _Unsettled | None = None
             try:
                 namespace = NamespacePath.from_parts(parts, allow_dots=True)
                 if namespace.joined() in namespaces:
@@ -5790,11 +5927,16 @@ class DeployService:
                             Table.name == name,
                         )
                     )
-                    if taken is not None or (
-                        find_tombstone(self._session, env.id, namespace, name) is not None
-                        and not self._dropped_tracking_name(env, table, name, kind)
-                    ):
+                    if taken is not None:
                         continue
+                    if find_tombstone(self._session, env.id, namespace, name) is not None:
+                        try:
+                            if not self._dropped_tracking_name(env, table, name, kind, down):
+                                continue
+                        except _Unsettled as exc:
+                            # The name is a reserved one, so a check below refuses it.
+                            problem = exc
+                            down = exc if exc.storage else down
                 if kind == "artifact":
                     refuse_reserved_suffix(name, what="Artifact name")
                     continue
@@ -5806,7 +5948,13 @@ class DeployService:
                 else:
                     check_new_table_name(name)
             except ValidationError as exc:
-                issues.append(ProjectIssue(asset.path, None, str(exc)))
+                issues.append(
+                    ProjectIssue(asset.path, None, str(exc))
+                    if problem is None
+                    else self._unsettled_issue(
+                        p, env.name, asset.path, None, table, problem, str(exc)
+                    )
+                )
         return issues
 
     def _dropped_tracking_name(
@@ -5815,6 +5963,7 @@ class DeployService:
         table: str,
         name: str,
         kind: Literal["table", "artifact", "tracking"],
+        down: _Unsettled | None = None,
     ) -> bool:
         """Say whether a reserved name's tombstone was a model's table of params or metrics.
 
@@ -5835,6 +5984,8 @@ class DeployService:
             Its last part.
         kind
             What the deploy creates under it (`_new_name_issues`).
+        down
+            The storage problem this validation already met, or `None`.
 
         Returns
         -------
@@ -5842,16 +5993,28 @@ class DeployService:
             `True` when the name is reserved, the deploy does not create a model's tracking
             table under it, no current deployment declares it, and its newest tombstone
             carries a model's mark (`CatalogService._dropped_tracking_table`).
+
+        Raises
+        ------
+        _Unsettled
+            `DROPPED_UNREADABLE`, when the dropped table's metadata is missing or broken; the
+            storage's problem when it could not be read at all (`_tracking_storage`).
         """
         if kind == "tracking" or RESERVED_SUFFIX.search(name) is None:
             return False
         ref = TableRef.from_dotted(env.name, table)
         if definition_for(deployed_definitions(self._session, env.id), ref) is not None:
             return False
-        catalog = CatalogService(
-            self._session, StorageResolver(self._session, self._key_provider), self._authz
-        )
-        return catalog._dropped_tracking_table(env, ref)
+        resolved = self._tracking_storage(env.name, table, down)
+        catalog = CatalogService(self._session, StorageResolver(self._session), self._authz)
+        try:
+            return catalog._dropped_tracking_table(env, ref, resolved=resolved)
+        except (StorageUnavailableError, StorageRefusedError) as exc:
+            raise _Unsettled(str(exc), storage=True) from None
+        except LakanaError:
+            raise _Unsettled(
+                DROPPED_UNREADABLE.format(name=table, environment=env.name), storage=False
+            ) from None
 
     def validate_glossary(
         self,

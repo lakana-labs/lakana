@@ -3101,10 +3101,19 @@ the guard apply as to any write. What makes the two tables special, and who may 
   existing object of either name (`TRACKING_CLASH`, `TRACKING_EXISTS`, or `TRACKING_TAKEN` to a
   deployer who may not read it: the check reads the rows, and where they do not settle it the
   metadata, whoever deploys). The rows settle it for a model that has stored a version
-  (`records_table`), so such a deploy reads nothing from storage. Otherwise a storage that does not
-  answer or refuses the credentials fails the deploy in words (`TABLE_STORAGE_UNREACHABLE`,
-  `TABLE_STORAGE_REFUSED`), as do metadata that is missing or broken (`TRACKING_UNREADABLE`, which
-  tells a deployer without `READ_TABLE` no more than `TRACKING_TAKEN`). A
+  (`records_table`), so such a deploy reads nothing from storage. Otherwise the deploy fails when
+  the metadata cannot be read, and the reason goes only to those who may read the table, as a
+  `ProjectIssue` withheld from every other reader of the deploy: `TRACKING_UNREADABLE` for a missing
+  or broken file, `TABLE_STORAGE_UNREACHABLE`, `TABLE_STORAGE_REFUSED`, or `STORAGE_SECRET_UNUSABLE`
+  for a missing or revoked storage secret (`DeployService._unsettled_issue`). Anyone else gets
+  `TRACKING_TAKEN` for a broken file, and `NAME_UNCHECKED` whenever the storage could not be read:
+  one text for all its causes, which does not advise to drop what may be the model's own table. What
+  is left: since the files are read only for a managed table that no version records, `NAME_UNCHECKED`
+  lets its reader infer that such a table holds the name while the storage is down. A dropped table
+  of a reserved name is judged the same way (`_dropped_tracking_name`): the reason is
+  `DROPPED_UNREADABLE`, and anyone else is told that the name is reserved, as for a name nobody had.
+  `CatalogService._tracking_metadata` words every failure of these reads, for the model commit too;
+  no text or log line has a path, a host or any of the file's content. A
   table is the model's own only when it carries the model's mark (`TRACKING_OF_PROPERTY`,
   `lakana.tracking-of` = the artifact id, set by `write_tracking` in the create's own commit;
   `create_table` refuses a `lakana.*` property and `commit_table` refuses setting or removing

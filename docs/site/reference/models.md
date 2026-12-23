@@ -1329,7 +1329,7 @@ The refusals:
 | ``Query run <id> read <table>, which input `<parameter>` does not read; record each read under the input it read.`` | A read is recorded under an input whose tables it did not read. |
 | ``Training set `<parameter>` names other tables than the deployed project version records for it; deploy again and rerun.`` | The spine, the time column, the feature tables, or a feature table's key or time column differ from the deployed ones. |
 | ``Training set `<parameter>`: feature table `<table>` gave its read other columns than the record names for it; a model records the columns its training read took.`` | A feature table's columns differ, in names or order, from those the training set names, or for a table taken whole from those it had at the read's snapshot. |
-| ``Training set `<parameter>`: feature table `<table>` got new columns after this task started and before it read the table, so the record does not name them; run the asset again.`` | 409. The only difference is that a table taken whole has columns the record does not name: the columns are named when the task is prepared, before its Python environment is built and the other inputs are read. The harness retries the task, which names them anew. |
+| ``Training set `<parameter>`: feature table `<table>` got new columns after this task started, and the record does not name them; run the asset again.`` | 409. The only difference is that a table taken whole has columns the record does not name: the columns are named when the task is prepared, before its Python environment is built and the other inputs are read. The harness retries the task, which names them anew. |
 | ``Training set `<parameter>`: the columns feature table `<table>` had when this task read it cannot be found (its snapshot is gone, or no read of this task saw it); run the asset again.`` | 409. The snapshot the read saw has been expired since, no read of the run saw the table, or the run may no longer read it. The harness retries the task. |
 | ``The columns of feature table `<table>` could not be read (storage error); run the asset again.`` | 503. The table's metadata could not be read; the harness retries the task. |
 | ``Task '<asset>' trains a model and stores its versions with their training record; this task's lakana package is older than the server. Lock the project with the lakana of the server's release and deploy again.`` | A model task used the plain artifact commit. |
@@ -1378,11 +1378,21 @@ under either name is refused, and a tracking write never records or appends to o
 who may not read that object the deploy says only
 ``` `gold.churn_model__params` is taken in dev, and Lakana writes the params of the model `gold.churn_model` there; rename the model, or ask whoever may read `gold.churn_model__params` to drop it.```
 Once a version of the model has written the tables, a deploy tells from the database that they are the
-model's, so it passes while storage is down. Before that it reads the table's files, and says so when
-it cannot: `The storage of environment 'dev' could not be reached, so no table was read.` (deploy
-again in a moment), `The storage of environment 'dev' refused access, so no table was read.` (the
-operator checks the storage credentials), or, for a table whose files are missing or broken,
-``` `gold.churn_model__params` exists in dev, but its metadata cannot be read, so Lakana cannot tell whether it is a table of the model `gold.churn_model`. Ask the operator to check the files of dev's storage, then deploy again.```
+model's, so it passes while storage is down. Before that it reads the table's files, and fails when
+it cannot. Whoever may read the table is told why:
+
+- `The storage of environment 'dev' could not be reached, so no table was read.` Deploy again in a
+  moment.
+- `The storage of environment 'dev' refused access, so no table was read.` The operator checks the
+  storage credentials.
+- `The storage credentials of environment 'dev' could not be loaded, ...` The secret they come from
+  is missing or revoked; the operator sets it again.
+- ``` `gold.churn_model__params` exists in dev, but its metadata cannot be read, ...``` The table's
+  files are missing or broken; the operator checks them.
+
+Anyone else is told that the name is taken, as above, or, when the storage could not be read at all,
+``` `gold.churn_model__params` could not be checked, because the storage of dev could not be read. Deploy again in a moment; if it keeps failing, tell the operator.```
+
 Two commits of one version that write at the same time append its rows once. When
 the model leaves the
 project, the two tables are [orphans](cli/commands.md#lakana-orphans) like any table git no longer

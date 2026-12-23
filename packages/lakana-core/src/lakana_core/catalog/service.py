@@ -510,6 +510,7 @@ from lakana_core.storage.resolver import (
 from lakana_core.storage.unavailable import (
     ORPHANED_STORAGE_REFUSED,
     ORPHANED_STORAGE_UNREACHABLE,
+    TABLE_METADATA_UNREADABLE,
     TABLE_STORAGE_REFUSED,
     TABLE_STORAGE_UNREACHABLE,
     is_storage_unavailable,
@@ -4151,7 +4152,9 @@ class CatalogService:
             return stored
         return None
 
-    def _dropped_tracking_table(self, env: Environment, ref: TableRef) -> bool:
+    def _dropped_tracking_table(
+        self, env: Environment, ref: TableRef, *, resolved: ResolvedStorage | None = None
+    ) -> bool:
         """Say whether the newest dropped table of a name was a model's table of params or metrics.
 
         Such a name was Lakana's, not one a person named before #963, so its tombstone does not
@@ -4164,19 +4167,95 @@ class CatalogService:
             The environment.
         ref
             The name.
+        resolved
+            The environment's storage, already resolved; `None` resolves it.
 
         Returns
         -------
         bool
             `True` when the dropped table's metadata carries a model's mark
             (`TRACKING_OF_PROPERTY`).
+
+        Raises
+        ------
+        LakanaError
+            In words, when the metadata cannot be read (`_tracking_metadata`).
         """
         row = dropped_row(self._session, env.id, ref.namespace, ref.name)
         location = None if row is None else row.get("metadata_location")
         if not isinstance(location, str):
             return False
-        file_io = self._storage.for_environment(ref.environment).file_io
-        return TRACKING_OF_PROPERTY in self._stored_metadata(ref, file_io, location).properties
+        if resolved is None:
+            resolved = self._storage.for_environment(ref.environment)
+        metadata = self._tracking_metadata(ref, resolved.file_io, location)
+        return TRACKING_OF_PROPERTY in metadata.properties
+
+    @staticmethod
+    def _tracking_metadata(ref: TableRef, file_io: FileIO, location: str) -> TableMetadata:
+        """Read the metadata file of a table that may be a model's, every failure in words.
+
+        The one place that words what goes wrong for the readers of a tracking table: the
+        deploy, which stores the text, and the model commit. No text or log line has a path, a
+        host or any of the file's content.
+
+        Parameters
+        ----------
+        ref
+            The table, for the message and the log line.
+        file_io
+            Reads the environment's storage.
+        location
+            The metadata file.
+
+        Returns
+        -------
+        TableMetadata
+            The metadata.
+
+        Raises
+        ------
+        StorageUnavailableError
+            If the storage did not answer (`TABLE_STORAGE_UNREACHABLE`).
+        StorageRefusedError
+            If it refused the environment's credentials (`TABLE_STORAGE_REFUSED`).
+        LakanaError
+            If the file is missing or broken (`TABLE_METADATA_UNREADABLE`).
+        """
+        try:
+            return read_metadata(file_io, location)
+        except Exception as exc:
+            environment, cause = shown(ref.environment), type(exc).__name__
+            failure = storage_failure(exc)
+            if failure is None:
+                logger.warning(
+                    "The metadata of table %s in environment %s is missing or broken (%s).",
+                    shown(ref.dotted()),
+                    environment,
+                    cause,
+                )
+                raise LakanaError(
+                    TABLE_METADATA_UNREADABLE.format(
+                        table=shown(ref.dotted()), environment=environment
+                    )
+                ) from None
+            refused = failure == "refused"
+            logger.warning(
+                "The storage of environment %s %s while table %s was read (%s).",
+                environment,
+                "refused access" if refused else "could not be reached",
+                shown(ref.name),
+                cause,
+                extra=log_event(
+                    LogEvent.STORAGE_REFUSED if refused else LogEvent.STORAGE_UNREACHABLE
+                ),
+            )
+            if refused:
+                raise StorageRefusedError(
+                    TABLE_STORAGE_REFUSED.format(environment=environment)
+                ) from None
+            raise StorageUnavailableError(
+                TABLE_STORAGE_UNREACHABLE.format(environment=environment)
+            ) from None
 
     def _lookup_table(self, ns: Namespace, name: str) -> Table | None:
         """Look up a table row within a namespace, without authorizing.
@@ -6648,40 +6727,8 @@ class CatalogService:
             raise NotFoundError(f"Table {ref.name!r} has no metadata yet.")
         if resolved is None:
             resolved = self._storage.for_environment(ref.environment)
-        metadata = self._stored_metadata(ref, resolved.file_io, row.metadata_location)
-        return LoadedTable(
-            ref=ref,
-            uuid=row.id,
-            metadata_location=row.metadata_location,
-            metadata=metadata,
-            text_language=row.text_language,
-        )
-
-    @staticmethod
-    def _stored_metadata(ref: TableRef, file_io: FileIO, location: str) -> TableMetadata:
-        """Read a table's metadata file, and say in words when the storage did not answer.
-
-        Parameters
-        ----------
-        ref
-            The table, for the message and the log line.
-        file_io
-            Reads the environment's storage.
-        location
-            The metadata file.
-
-        Returns
-        -------
-        TableMetadata
-            The metadata.
-
-        Raises
-        ------
-        StorageUnavailableError
-            If the storage did not answer (`TABLE_STORAGE_UNREACHABLE`).
-        """
         try:
-            return read_metadata(file_io, location)
+            metadata = read_metadata(resolved.file_io, row.metadata_location)
         except Exception as exc:
             if not is_storage_unavailable(exc):
                 raise
@@ -6695,6 +6742,13 @@ class CatalogService:
             raise StorageUnavailableError(
                 TABLE_STORAGE_UNREACHABLE.format(environment=shown(ref.environment))
             ) from None
+        return LoadedTable(
+            ref=ref,
+            uuid=row.id,
+            metadata_location=row.metadata_location,
+            metadata=metadata,
+            text_language=row.text_language,
+        )
 
     def commit_table(
         self,
@@ -10174,7 +10228,9 @@ class CatalogService:
                 raise
         return result
 
-    def _tracking_state(self, ref: TableRef) -> tuple[SnapshotPin, Mapping[str, str]] | None:
+    def _tracking_state(
+        self, ref: TableRef, *, resolved: ResolvedStorage | None = None
+    ) -> tuple[SnapshotPin, Mapping[str, str]] | None:
         """Read a managed table's current snapshot and its properties, without authorization.
 
         For the server's own use only: the model commit's write of a model's tables, as the
@@ -10187,6 +10243,8 @@ class CatalogService:
         ----------
         ref
             The table.
+        resolved
+            The environment's storage, already resolved; `None` resolves it.
 
         Returns
         -------
@@ -10198,29 +10256,17 @@ class CatalogService:
         ------
         NotFoundError
             If no table has the name, or its create never finished.
-        StorageUnavailableError
-            If the environment's storage did not answer (`_to_loaded_table`).
-        StorageRefusedError
-            If it refused the environment's credentials (`TABLE_STORAGE_REFUSED`).
+        LakanaError
+            In words, when the metadata cannot be read (`_tracking_metadata`).
         """
         _, row = self._find_table(ref)
         if row.table_type is not TableType.ICEBERG:
             return None
-        try:
-            metadata = self._to_loaded_table(ref, row).metadata
-        except Exception as exc:
-            if storage_failure(exc) != "refused":
-                raise
-            logger.warning(
-                "The storage of environment %s refused access while table %s was read (%s).",
-                shown(ref.environment),
-                shown(ref.name),
-                type(exc).__name__,
-                extra=log_event(LogEvent.STORAGE_REFUSED),
-            )
-            raise StorageRefusedError(
-                TABLE_STORAGE_REFUSED.format(environment=shown(ref.environment))
-            ) from None
+        if row.metadata_location is None:
+            raise NotFoundError(f"Table {ref.name!r} has no metadata yet.")
+        if resolved is None:
+            resolved = self._storage.for_environment(ref.environment)
+        metadata = self._tracking_metadata(ref, resolved.file_io, row.metadata_location)
         return SnapshotPin(row.id, metadata.current_snapshot_id), dict(metadata.properties)
 
     def read_watermark(

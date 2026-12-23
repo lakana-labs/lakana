@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from botocore.exceptions import EndpointConnectionError
 from core_test_helpers import (
     ARTIFACT_REF,
     artifact_document,
@@ -42,6 +43,7 @@ from lakana_core.errors import (
     ConflictError,
     NotFoundError,
     PermissionDenied,
+    StorageRefusedError,
     StorageUnavailableError,
     ValidationError,
 )
@@ -50,6 +52,7 @@ from lakana_core.ml import identity
 from lakana_core.ml.identity import IS_A_MODEL, IS_A_MODEL_HIDDEN, MODEL_NEEDS_RECORD
 from lakana_core.ml.record import ModelRecord, TrainingRecord, TrainingTable, parse_model_record
 from lakana_core.ml.service import (
+    MODEL_COLUMNS_STORAGE,
     MODEL_COMMIT_TASK_ONLY,
     MODEL_FEATURE_COLUMNS,
     MODEL_FEATURE_COLUMNS_ADDED,
@@ -80,6 +83,7 @@ from lakana_core.models import (
     MlModelVersion,
     QueryRun,
     Run,
+    Table,
     TaskRun,
     TaskToken,
 )
@@ -87,6 +91,7 @@ from lakana_core.models.query_run import QueryOrigin, QueryRunStatus, WriteMode
 from lakana_core.pagination import PAGE_LIMIT_MAX
 from lakana_core.projects.point_in_time import FeatureJoin, point_in_time_sql
 from lakana_core.storage.resolver import StorageResolver
+from lakana_core.storage.unavailable import TABLE_STORAGE_REFUSED, TABLE_STORAGE_UNREACHABLE
 
 _FILES = {"model.pkl": b"\x80\x04K\x01."}
 _TRAINING = {
@@ -1455,6 +1460,61 @@ def test_a_feature_table_that_cannot_be_read_now_is_refused_for_another_attempt(
             "The columns of feature table `gold.usage` could not be read (storage error); run "
             "the asset again."
         )
+    assert session.scalars(select(MlModelVersion)).all() == []
+
+
+@pytest.mark.parametrize(
+    ("error", "refusal", "message"),
+    [
+        (
+            OSError("AWS Error ACCESS_DENIED during HeadObject operation: s3://lake/dev"),
+            StorageRefusedError,
+            TABLE_STORAGE_REFUSED.format(environment="dev"),
+        ),
+        (
+            PermissionError("s3://lake/dev"),
+            StorageRefusedError,
+            TABLE_STORAGE_REFUSED.format(environment="dev"),
+        ),
+        (
+            EndpointConnectionError(endpoint_url="http://10.0.0.7:8333"),
+            StorageUnavailableError,
+            MODEL_COLUMNS_STORAGE.format(table="gold.usage"),
+        ),
+        (
+            ConnectionRefusedError("10.0.0.7:8333"),
+            StorageUnavailableError,
+            TABLE_STORAGE_UNREACHABLE.format(environment="dev"),
+        ),
+    ],
+    ids=["s3-refused", "refused", "s3-down", "down"],
+)
+def test_a_commit_tells_refused_credentials_from_a_storage_that_is_down(
+    session: Session,
+    tmp_path: Path,
+    principal: PrincipalRef,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    refusal: type[Exception],
+    message: str,
+) -> None:
+    """The real catalog reads the metadata of `gold.usage` from a storage that fails."""
+    artifacts, models = _services(session, tmp_path)
+    trainer = _trainer(session, principal, training_sets=_WHOLE)
+    upload_id = _upload(artifacts, trainer.actor)
+    usage = session.scalars(select(Table).where(Table.name == "usage")).one()
+    usage.metadata_location = "s3://lake/dev/usage.metadata.json"
+    session.commit()
+
+    def failing(*args: object) -> None:
+        raise error
+
+    monkeypatch.setattr("lakana_core.catalog.service.read_metadata", failing)
+    with pytest.raises(refusal) as caught:
+        models.commit_model(
+            trainer.actor, ARTIFACT_REF, upload_id, _whole_record(trainer, ("minutes",))
+        )
+    assert str(caught.value) == message
     assert session.scalars(select(MlModelVersion)).all() == []
 
 
