@@ -9,6 +9,11 @@ updates:
       python:                       # one pull request per week, not one per package
         patterns: ["*"]
         exclude-patterns: ["ruff", "ty"]   # pinned exactly; each upgrades in its own pull request
+    ignore:
+      # sqlglot is held below 30.40 until Lakana is adapted to it; without this the group raises
+      # the bound itself (docs/agent/conventions.md, "Upper bounds").
+      - dependency-name: "sqlglot"
+        versions: [">=30.40"]
     commit-message:
       prefix: "deps"          # "Dependencies" section of the changelog
 

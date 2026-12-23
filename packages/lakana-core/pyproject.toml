@@ -54,7 +54,8 @@ dependencies = [
     # one dependency for all four. From 30.25 Lakana reads DuckDB through its own
     # parser (`lakana_core.sql_dialect`) and its guard skips the column qualifier
     # (#415); the lower bound is the release that was reviewed.
-    "sqlglot>=30.31.0,<31",
+    # Held below 30.40 until `lakana_core.sql_dialect` is adapted to it.
+    "sqlglot>=30.31.0,<30.40",
     # Apache-2.0 OR BSD-3-Clause. Envelope encryption for secrets: AES-256-GCM
     # via AESGCM, verified directly against this exact version during
     # plan-writing (see this plan's Global Constraints).

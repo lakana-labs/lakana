@@ -340,7 +340,7 @@ gates are in "The `ui/` gates" in `docs/agent/testing.md`.
 ## Upper bounds on the deeply used dependencies
 
 `sqlglot` and `pyiceberg` (`lakana-core`) and `duckdb` (`lakana-worker`) carry an upper bound:
-`sqlglot>=30.31.0,<31`, `pyiceberg>=0.12,<0.13`, `duckdb>=2.0.1,<3`. Lakana uses their APIs deeply
+`sqlglot>=30.31.0,<30.40`, `pyiceberg>=0.12,<0.13`, `duckdb>=2.0.1,<3`. Lakana uses their APIs deeply
 (`sqlglot` drives lineage and the query rewriter for row filters and column masks), and
 they change signatures in minor releases. The lock does not protect a user: `pip install` ignores
 it, so an unbounded requirement takes the newest release on the day it is installed (a `sqlglot`
@@ -360,7 +360,7 @@ the guard's ambiguity check skips the column step. When a minor release has to b
 until the guard is adapted, the hold below it is also an `ignore` in `.github/dependabot.yml`,
 or the weekly group raises the bound itself (#528 did); `scripts/tests/test_dependency_bounds.py`
 fails when the two disagree. Lift both together, once the guard is adapted without weakening a
-check.
+check. Today's hold is `<30.40`: Lakana's parser is not adapted to sqlglot 30.40 yet.
 
 To raise a bound: its own pull request (the Dependabot updates keep the lock current inside the
 bounds), after reading the upstream changelog, with the suite green on the new version.
