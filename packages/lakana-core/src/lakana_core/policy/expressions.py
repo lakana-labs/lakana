@@ -12,7 +12,7 @@ import sqlglot.expressions as exp
 from lakana_core import sql_dialect
 from lakana_core.errors import ValidationError
 from lakana_core.identifiers import shown
-from lakana_core.sql_syntax import syntax_problem
+from lakana_core.sql_syntax import nesting_reason, syntax_problem
 
 _FILTER_NODE_TYPES: tuple[type[exp.Expression], ...] = (
     exp.Column,
@@ -355,11 +355,12 @@ def validate_restricted_expression(
     allowed = _MASK_NODE_TYPES if kind == "mask" else _FILTER_NODE_TYPES
     try:
         parsed = sql_dialect.parse_one(sql_expr, dialect=dialect, into=exp.Condition)
+        sql_dialect.render(parsed, dialect)  # every read of the table writes it back
     except Exception as exc:
         reader_error = isinstance(exc, sqlglot.errors.SqlglotError)
         problem = syntax_problem(exc, sql_expr) if reader_error else None
         if isinstance(exc, RecursionError):
-            reason = "it is nested too deeply"
+            reason = f"it {nesting_reason(exc)}"
         elif problem is None:
             reason = "it could not be read"
         elif problem.line is None:
@@ -433,6 +434,6 @@ def normalized_expression(sql_expr: str) -> str:
         the problem).
     """
     try:
-        return sql_dialect.parse_one(sql_expr, dialect="duckdb").sql(dialect="duckdb")
+        return sql_dialect.render(sql_dialect.parse_one(sql_expr))
     except (sqlglot.errors.SqlglotError, RecursionError):
         return sql_expr

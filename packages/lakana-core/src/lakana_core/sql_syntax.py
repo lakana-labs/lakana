@@ -15,11 +15,13 @@ import sqlglot.errors
 from sqlglot import exp
 
 from lakana_core.errors import SqlPosition, SqlRefusal
+from lakana_core.sql_dialect import SqlTooComplexError
 
 SQL_SYNTAX_ERRORS = (sqlglot.errors.ParseError, sqlglot.errors.TokenError, RecursionError)
 """What a parse raises for SQL it cannot read; a fault of the query, not of the platform.
 
-`RecursionError` is the parser's own limit on nesting (a few hundred parentheses)."""
+`RecursionError` is the parser's own limit on nesting (a few hundred parentheses), and
+`SqlTooComplexError`, one kind of it, Lakana's limit on the work of reading the text."""
 
 MAX_MESSAGE_CHARS = 300
 """The longest message `describe_syntax_error` returns."""
@@ -212,6 +214,31 @@ def syntax_problem(
     )
 
 
+_FEWER_STEPS = (
+    "nest fewer function calls and subqueries inside each other, build fewer columns on each "
+    "other's aliases, or split it into several statements or views"
+)
+"""What to change in SQL that takes too many steps, nested or wide."""
+
+
+def nesting_reason(exc: RecursionError) -> str:
+    """Say which limit on nesting some SQL passed, to follow "the SQL" or "it".
+
+    Parameters
+    ----------
+    exc
+        What the parse raised.
+
+    Returns
+    -------
+    str
+        The rest of the sentence, without a full stop.
+    """
+    if isinstance(exc, SqlTooComplexError):
+        return f"takes too many steps to process: {_FEWER_STEPS}"
+    return "is nested too deeply"
+
+
 def describe_syntax_error(
     exc: sqlglot.errors.ParseError | sqlglot.errors.TokenError | RecursionError,
     sql: str | None = None,
@@ -237,6 +264,11 @@ def describe_syntax_error(
         A message naming what was expected, the line and column when known, a short
         quoted excerpt where the parser stopped, and what to do next.
     """
+    if isinstance(exc, SqlTooComplexError):
+        return (
+            f"The query takes too many steps to process. Simplify it: {_FEWER_STEPS}. "
+            "Then submit it again."
+        )
     if isinstance(exc, RecursionError):
         return (
             "SQL syntax error: the query is nested too deeply. "
