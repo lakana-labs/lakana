@@ -3649,7 +3649,7 @@ PYTHON_ASSET_FILES = (
     "packages/lakana-server/tests/test_python_assets_integration.py",
     "packages/lakana-server/tests/test_python_assets_models_integration.py",
 )
-"""The Python-asset exit tests: the only files of `integration (python assets, N/2)`."""
+"""The Python-asset exit tests: the only files of `integration (python assets)`."""
 
 
 def test_the_services_and_python_asset_tests_run_in_one_job_each_and_only_assets_build_index() -> (

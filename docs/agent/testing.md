@@ -2350,8 +2350,8 @@ server (uvicorn on a loopback port, `python_asset_helpers.serving`) on Postgres 
 - `test_python_assets_integration.py` and `test_python_assets_models_integration.py` run the
   real `uv` and the real harness in one in-process worker each (the stack, the deploy helper and
   the hold middleware are in `tests/python_asset_stack.py`; each module starts its own stack).
-  The second holds the models, artifacts and batched scoring; the first the rest, split by the
-  junit times of the first two-shard run (about 470 and 480 s of tests). Its packages come from a wheel directory, never from an index:
+  The second holds the models, artifacts and batched scoring; the first the rest. One job runs
+  both files. Their packages come from a wheel directory, never from an index:
   `scripts/build_wheelhouse.sh DIR` builds the `lakana` wheel of the working tree and downloads
   the locked wheels of `lakana[assets]`, checked against the hashes in `uv.lock`
   (`--require-hashes`). That is the only step that needs the network, and only for wheels the
@@ -2436,7 +2436,8 @@ migrations, 10 modules per process, one process after another. A purged module i
 libraries it imported keep its classes), so one process for all of them grew to 2.5 GB and, beside
 the two workers of `unit (3.14, 2/5)`, took the shard to 5.7 to 6.1 GB of its 6 GB memory limit
 (#1008). With 20 per process a child peaked at 0.85 GB and the shard at 4.8 GB; 10 per process
-peak at about 0.55 GB, in 131 s instead of 111 s for the single process. A package-level import cycle shows only when its first member is imported by itself
+peak at about 0.55 GB, in 131 s instead of 111 s for the single process. A process may take 120 s
+and all of them together 480 s (`_ALL_CHILDREN_SECONDS`), so a run that only gets slower fails too. A package-level import cycle shows only when its first member is imported by itself
 (the worker's console script could not start because of one), and every other test imports the
 catalog or a web application first. It lives under `scripts/` because it names modules of all
 four packages; it only starts subprocesses, so import-linter has nothing to object to. A new

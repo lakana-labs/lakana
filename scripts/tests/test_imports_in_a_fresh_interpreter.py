@@ -15,7 +15,9 @@ import os
 import signal
 import subprocess  # nosec B404 -- fixed argv in tests
 import sys
+import time
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -48,6 +50,12 @@ print(json.dumps(failures))
 # shard to the memory limit (#1008). 20 per child peaked at 0.85 GB and the shard at 4.8 GB;
 # 10 per child peak at about 0.55 GB, in 131 s instead of 111.
 _MODULES_PER_CHILD = 10
+
+# Seconds one child may take, and all of them together: without the second limit a run in which
+# every child is slow, but none hangs, could take two hours and still pass. They normally take
+# 130 to 250 s in CI.
+_CHILD_SECONDS = 120.0
+_ALL_CHILDREN_SECONDS = 480.0
 
 
 _DROPPED_PREFIXES = ("COV_CORE_", "COVERAGE_", "PYTEST_", "XDIST_")
@@ -150,6 +158,51 @@ def _every_module() -> list[str]:
     return names
 
 
+def _import_failures(
+    modules: list[str],
+    run: Callable[[list[str], float], subprocess.CompletedProcess[str]] = _run_isolated,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, str]:
+    """Import each module as a first import, in children of `_MODULES_PER_CHILD`, one by one.
+
+    Parameters
+    ----------
+    modules
+        Dotted module names.
+    run
+        Runs one child with a time limit.
+    clock
+        Tells the time, in seconds.
+
+    Returns
+    -------
+    dict
+        The end of the traceback of each module that did not import.
+
+    Raises
+    ------
+    AssertionError
+        If a child failed, or the children together took longer than `_ALL_CHILDREN_SECONDS`.
+    """
+    started = clock()
+    failures: dict[str, str] = {}
+    for start in range(0, len(modules), _MODULES_PER_CHILD):
+        left = _ALL_CHILDREN_SECONDS - (clock() - started)
+        if left <= 0:
+            raise AssertionError(
+                f"the imports took longer than {_ALL_CHILDREN_SECONDS:.0f} s together: only "
+                f"{start} of {len(modules)} modules were imported; has importing become slower?"
+            )
+        chunk = modules[start : start + _MODULES_PER_CHILD]
+        result = run(
+            [sys.executable, "-c", _EVERY_MODULE_SCRIPT, json.dumps(chunk)],
+            min(_CHILD_SECONDS, left),
+        )
+        assert result.returncode == 0, result.stderr[-2000:]
+        failures.update(json.loads(result.stdout.strip().splitlines()[-1]))
+    return failures
+
+
 def test_the_entry_points_are_found() -> None:
     """The declared scripts and the `python -m` modules are all found."""
     assert {
@@ -181,19 +234,29 @@ def test_every_module_imports_alone() -> None:
     """Import each module of the four packages as the first import of its process.
 
     The next cycle is caught whichever module it is in, not only in a listed entry point. The
-    modules go to children of `_MODULES_PER_CHILD` each, one child after another.
+    modules go to children of `_MODULES_PER_CHILD` each, one child after another, within
+    `_ALL_CHILDREN_SECONDS` in all.
     """
     modules = _every_module()
     assert len(modules) > 200, "the scan found too few modules; has the layout changed?"
-    failures: dict[str, str] = {}
-    for start in range(0, len(modules), _MODULES_PER_CHILD):
-        chunk = modules[start : start + _MODULES_PER_CHILD]
-        result = _run_isolated(
-            [sys.executable, "-c", _EVERY_MODULE_SCRIPT, json.dumps(chunk)], timeout=120
-        )
-        assert result.returncode == 0, result.stderr[-2000:]
-        failures.update(json.loads(result.stdout.strip().splitlines()[-1]))
+    failures = _import_failures(modules)
     assert not failures, "\n\n".join(f"{name}:\n{trace}" for name, trace in failures.items())
+
+
+def test_children_that_are_all_slow_but_never_hang_still_fail() -> None:
+    """Each child stays inside its own limit; together they pass the overall one and are cut."""
+    now = 0.0
+    limits: list[float] = []
+
+    def slow_child(argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        nonlocal now
+        limits.append(timeout)
+        now += 100.0
+        return subprocess.CompletedProcess(argv, 0, "{}\n", "")
+
+    with pytest.raises(AssertionError, match=r"longer than 480 s together: only 50 of 200"):
+        _import_failures([f"m{n}" for n in range(200)], run=slow_child, clock=lambda: now)
+    assert limits == [120, 120, 120, 120, 80], "the last child gets only the time that is left"
 
 
 @pytest.mark.slow
