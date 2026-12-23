@@ -8,6 +8,9 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route
 from starlette.types import Message, Receive, Scope, Send
 
 import lakana_server.ui
@@ -178,6 +181,24 @@ def test_every_refusal_below_v1_has_the_iceberg_shape(
     error = response.json()["error"]
     assert (set(response.json()), set(error)) == ({"error"}, {"message", "type", "code"})
     assert error["code"] == status
+
+
+def test_an_unexpected_failure_below_v1_has_the_iceberg_shape_and_hides_its_text(
+    settings: Settings,
+) -> None:
+    """A failure outside every route still answers an engine in its own shape, without details."""
+    app = create_app(settings)
+
+    def fail(request: Request) -> Response:
+        raise RuntimeError("private detail")
+
+    app.router.routes.insert(0, Route("/v1/config", fail))
+    client = TestClient(app, base_url=PUBLIC, raise_server_exceptions=False)
+    response = client.get("/v1/config")
+    assert response.status_code == 500
+    assert set(response.json()) == {"error"}
+    assert response.json()["error"]["code"] == 500
+    assert "private detail" not in response.text
 
 
 def test_sign_in_route_with_an_unknown_host_is_refused(client: TestClient) -> None:

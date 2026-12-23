@@ -8301,7 +8301,7 @@ in; linking, the token window and `lakana login` are the next pull requests of #
   The access log writes the callback's query (the code and the state) as `?…`
   (`test_callback_query_is_not_in_the_access_log`).
 - **Refusals and limits.** `start` has two limiters of its own with the passkey options' rates
-  (`test_start_is_rate_limited`). Every refusal is a 403 `OidcSignInRefused` with a `reason`
+  (`test_start_is_rate_limited`). Every refusal is a 403 `oidc_sign_in_refused` with a `reason`
   (`not_linked`, `deactivated`, `token_invalid`, `provider_unreachable`, `provider_refused`,
   `flow_expired`) and one `SIGN_IN_OIDC_REFUSED` row, written only when `auth_audit_limiter` admits
   the client (`test_refusal_rows_are_rate_limited`); a provider that answers badly (another issuer
@@ -8365,7 +8365,7 @@ token window. Threat model: "OIDC sign-in (#32)".
   `test_identity_taken_names_no_account`), `identity_mismatch`, `link_unusable`,
   `last_unlinked_admin`, `cannot_link_operator` (the bootstrap principal and service accounts,
   `test_bootstrap_principal_can_never_be_linked`), `already_linked`, `auth_too_old`. Each is a 403
-  `OidcSignInRefused` with one rate-limited `SIGN_IN_OIDC_REFUSED` row carrying `iss` and `sub`.
+  `oidc_sign_in_refused` with one rate-limited `SIGN_IN_OIDC_REFUSED` row carrying `iss` and `sub`.
 - **One identity per account.** `OidcLinkService.link` updates the row only while it is unlinked
   (`unlinked_clause`: no subject, or a link to another issuer, L9), so a second finish for one person never overwrites a link made
   meanwhile and is refused `already_linked` (`test_a_link_made_meanwhile_is_not_overwritten`, on
@@ -8422,7 +8422,7 @@ token window. Threat model: "OIDC sign-in (#32)".
 - **L4, linking keeps passkeys stored and ends no session**
   (`test_link_from_profile_links_and_keeps_passkeys_stored`).
 - **L5, recovery links.** An administrator's recovery link of a linked person answers 403
-  `ProviderSignInRequired` at `/links/redeem`, stays usable, and works through the provider only as
+  `provider_sign_in_required` at `/links/redeem`, stays usable, and works through the provider only as
   the same identity (`test_admin_recovery_link_for_linked_person_needs_the_provider`,
   `test_recovery_of_a_linked_person_needs_the_same_identity`); `/links/describe` says
   `provider_only`. Of an unlinked person it may link them
@@ -8455,7 +8455,7 @@ token window. Threat model: "OIDC sign-in (#32)".
   (`within_token_window`; `test_a_task_token_minted_with_a_linked_persons_token_ends_with_the_window`,
   `test_a_local_link_session_ends_with_the_window`).
 - **L8, one way in.** A passkey sign-in of a linked person verifies and then answers 403
-  `ProviderSignInRequired`, audited through the refusal limiter (an unknown passkey still reads as
+  `provider_sign_in_required`, audited through the refusal limiter (an unknown passkey still reads as
   today's 401); registering a passkey is refused the same way, also with a challenge issued before
   the link; passkey step-up answers 409 `provider_step_up_required`
   (`test_linked_person_passkey_sign_in_is_refused`, `test_linked_person_cannot_add_a_passkey`,
@@ -8719,7 +8719,7 @@ Threat model: "OIDC sign-in (#32)".
   `Trans`, never as markup (`marks hidden characters in the provider name`, and the walks of
   `hidden-characters.spec.ts`). With OIDC off nothing mentions it and nothing but
   `GET /api/v1/sign-in/oidc` is read (`nothing mentions a provider when it is off`).
-- **I6, refusals.** Each `OidcSignInRefused` reason has its own sentence with the next step, and
+- **I6, refusals.** Each `oidc_sign_in_refused` reason has its own sentence with the next step, and
   `identity_taken` names no account; an unknown reason shows the server's sentence, marked.
 
 ## Git fetch hardening (M5b)
