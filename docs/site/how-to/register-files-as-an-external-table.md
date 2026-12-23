@@ -166,7 +166,7 @@ next page.
   `{"path", "items": [{"name", "kind", "size", "claimed_by"}], "next_cursor"}`: `kind` is `folder`
   or `file`, `size` is `null` for a folder, and `claimed_by` is `null` for a free entry or
   `{"table": "bronze.orders"}` (`{"table": null}` for a table you may not read). It reads one
-  level of one folder and one page of it (1 to 200 entries, 100 by default); a path outside
+  level of one folder and one page of it (1 to 1,000 entries, 100 by default); a path outside
   `raw/` (a leading `/`, a `..`) is refused with 422, and a caller without `CREATE_TABLE` on any
   namespace of the environment gets 403. In the SDK: `client.raw.list(env, "raw/orders")`, or
   `client.raw.iter(env, "raw/orders")` for every entry.

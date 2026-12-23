@@ -243,8 +243,9 @@ with a 400, `client_newer_than_server`, whose message names both versions and ho
 upgrade the server, or install the `lakana` of the server's minor version. "Upgrade the server
 before the CLI and the SDK" has always been the order; it is now enforced, in words, instead of
 a missing route or field failing later. The SDK raises `lakana.errors.ServerTooOld` and the
-command line exits 16. A patch release of either side, an older client, the web interface and
-other engines are never refused ([Versions that work
+command line exits 16. A patch release of either side, the web interface and
+other engines are never refused, and an older client only by the server of a breaking release, such
+as [this one](#every-list-has-one-shape-and-one-paging-breaking) ([Versions that work
 together](../reference/stability.md#versions-that-work-together)). From v1.0.0 a project's
 `uv.lock` may also name an older minor `lakana` than the worker's.
 
@@ -373,6 +374,59 @@ print `{"status": "ok", "message": ...}` instead of the object when you may not 
 
 A script that only tells zero from non-zero keeps working. The whole table is in [the package's
 README](https://github.com/lakana-labs/lakana/blob/main/packages/lakana/README.md#command-line).
+
+### Every list has one shape and one paging (breaking)
+
+No migration. Upgrade the server, then the SDK and the command line: an SDK or command line before
+0.26 is refused with a 400, `client_older_than_server`, whose message names the version to
+install. A program that calls the REST API itself needs the changes below. The methods of the SDK
+and the JSON of the command line keep their shape.
+
+**The shape.** Every list answers `{"items": [...], "next_cursor": ...}`. The response header
+`X-Next-Cursor` is gone. Before, these answered a bare JSON array:
+
+| Area | Lists (under `/api/v1`) |
+|---|---|
+| Environments | `GET /environments`, and under `/environments/{env}`: `namespaces`, `namespaces/{path}/tables`, `namespaces/{path}/dropped-tables`, `expiring-tables`, `secrets`, `stored-credentials` |
+| Work | Under `/environments/{env}`: `queries`, `runs`, `runs/{run_id}/checks`, `jobs`, `deploys`, `deployments`; and `GET /queries/environments`, `GET /workers` |
+| Artifacts | Under `/environments/{env}`: `artifacts`, `namespaces/{path}/artifacts/{name}/versions` |
+| Access | `GET /principals`, `/principals/{name}/grants`, `/principals/{name}/tokens`, `/groups`, `/groups/{name}/members`, `/grants`, `/tokens`, `/task-tokens`, `/row-filters`, `/column-masks`, `/access/managed-scopes`, `/ci-trust-rules` |
+| Sign-in | `GET /sign-in/notices`, `/invites`, `/recovery-links`, `/principals/{name}/sessions`, `/principals/{name}/passkeys`, `/principals/{name}/recent` |
+| Instance | `GET /repositories`, `/package-indexes`, `/connections/environments`, `/settings/configuration` |
+
+These were objects already, and a field has another name:
+
+| List | Before | Now |
+|---|---|---|
+| `GET /environments/{env}/search` | `results`, `limit`, `offset`, `has_more` | `items`, `next_cursor`; the parameter `offset` is gone, send `cursor` |
+| `GET /environments/{env}/search/kinds` | `kinds` | `items`, `next_cursor` |
+| `GET /environments/{env}/orphans` | `orphans` | `items` |
+| `GET /environments/{env}/jobs/{job}/tasks/{task}/attempts` | `attempts` | `items` |
+| `GET /principals/{name}/permissions` | `permissions` | `items`, `next_cursor` |
+| `GET /tables/languages` | `languages` | `items`, `next_cursor` |
+| `GET /runs/failed`, `GET /home/attention` | `truncated` | `next_cursor`, which is `null` when nothing was cut |
+
+**The paging.** Every list takes `limit`, 1 to 1,000 and 100 by default, and `cursor`. So a list
+that answered everything in one request now answers its first 100 entries: follow `next_cursor`
+until it is `null`. The most was 200 on most lists, 500 on the audit log and an artifact's uploads
+and 100 in the search. These defaults changed:
+
+| List | Default before | Default now |
+|---|---|---|
+| `GET /tables`, `GET /saved-queries`, `GET /environments/{env}/saved-queries`, `GET /environments/{env}/checks`, `GET /runs/failed` | 50 | 100 |
+| `GET /home/attention` | 50, fixed | 100 |
+| The attempts of a task, `GET /environments/{env}/search` | 20 | 100 |
+
+`limit` of the [graph](../reference/graph.md) routes is 1 to 500 as before, now stated in the
+OpenAPI document.
+
+**The cursor.** A cursor belongs to its list, its filters, its order and the person who got it;
+with any other it is refused with 422, `cursor_mismatch`. `limit` may change between two pages. A
+cursor from before the upgrade is refused: start that list again
+([Paging](../reference/lists.md#paging)).
+
+**The command line.** `--limit` takes up to 1,000 on every paged list. `lakana table list` and
+`lakana runs failed` show 100 rows by default, no longer 50.
 
 ### Table names that end in two underscores and a word are Lakana's (breaking)
 

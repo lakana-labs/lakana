@@ -563,9 +563,9 @@ what to do next on standard error.
 | Route | Right | Answer |
 |---|---|---|
 | `POST /api/v1/environments/{env}/connections` | `MANAGE_CONNECTION` | 201 and the connection, whose `secret` is the name its new secret got; 409 when the name is taken; 422 naming the field that is not valid |
-| `GET /api/v1/environments/{env}/connections?limit=&cursor=` | `READ_ENVIRONMENT` | `{"items": [...], "next_cursor": ...}`, newest first, `limit` from 1 to 200 (default 100) |
+| `GET /api/v1/environments/{env}/connections?limit=&cursor=` | `READ_ENVIRONMENT` | `{"items": [...], "next_cursor": ...}`, newest first, `limit` from 1 to 1,000 (default 100) |
 | `GET /api/v1/connections?environment=&limit=&cursor=` | `READ_ENVIRONMENT` in each environment listed | the same body over every environment where you hold it, newest first over all of them; an environment without it is left out, never a 403 or 404. With `environment`, exactly the list of that environment, with its 403 and 404. Its `next_cursor` pages this list only: a cursor of the list of one environment is a 422 |
-| `GET /api/v1/connections/environments` | `READ_ENVIRONMENT` in each environment listed | `[{"name", "actions"}]`, sorted by name: every environment where you hold it. `actions` holds `create` and `test` with `MANAGE_CONNECTION` there, and `name_secret` (naming an existing secret for a connection) with `MANAGE_SECRET` too; `[]` for a reader |
+| `GET /api/v1/connections/environments` | `READ_ENVIRONMENT` in each environment listed | `{"items": [{"name", "actions"}], "next_cursor": ...}`, sorted by name: every environment where you hold it. `actions` holds `create` and `test` with `MANAGE_CONNECTION` there, and `name_secret` (naming an existing secret for a connection) with `MANAGE_SECRET` too; `[]` for a reader |
 | `GET /api/v1/environments/{env}/connections/{name}` | `READ_ENVIRONMENT` | the connection; 404 names no other connection |
 | `PATCH /api/v1/environments/{env}/connections/{name}` | `MANAGE_CONNECTION`, and `MANAGE_SECRET` as above | the connection |
 | `DELETE /api/v1/environments/{env}/connections/{name}` | `MANAGE_CONNECTION` | 204; 409 while a deployed project version declares it |

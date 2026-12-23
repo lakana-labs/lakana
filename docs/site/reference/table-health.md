@@ -315,7 +315,7 @@ observations, newest first.
 | `days` | How far back, from 1 to the kept period; 30 by default. A number outside the range is refused with `422` and the message names the range and `LAKANA_HEALTH__RETENTION_DAYS`. |
 | `signal` | Only this signal. An unknown name is refused with `422`. |
 | `column` | Only this column. |
-| `limit` | Observations per page, 1 to 200 (100 by default). |
+| `limit` | Observations per page, 1 to 1,000 (100 by default). |
 | `cursor` | The `next_cursor` of the previous page. |
 
 The answer is `{"items": [...], "next_cursor": ...}`; `next_cursor` is `null` on the last page.

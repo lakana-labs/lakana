@@ -129,7 +129,7 @@ line that is the command for the next page:
 More results: lakana runs list --env dev --status failed --limit 50 --cursor CURSOR
 ```
 
-Copy that line. The cursor goes with the same filters and the same limit. With `--output json`
+Copy that line. The cursor goes with the same filters. With `--output json`
 the line goes to stderr and stdout stays one list.
 
 ## Find the queries of one person

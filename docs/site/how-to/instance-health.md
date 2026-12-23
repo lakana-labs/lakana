@@ -382,7 +382,7 @@ A task whose memory climbs run over run reads from the bottom of the table upwar
 That is the time to raise its limit, or to read less of the data per run, before an attempt
 fails with `memory`.
 
-`--last` sets how many attempts to show (1 to 200, 20 by default); when older ones exist the
+`--last` sets how many attempts to show (1 to 1,000, 20 by default); when older ones exist the
 command says so. Name the repository with `--repo` when two repositories have a job with the
 same name, and the environment with `--env`. `--output json` prints every figure for a script.
 

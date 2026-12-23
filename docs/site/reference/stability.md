@@ -179,7 +179,10 @@ with `python -W default`. To find every deprecated call your program makes, run 
 line names its version in the header `X-Lakana-Client-Version`. Only the major and minor version
 count, so a patch release of either side passes both ways:
 
-- **An older SDK or command line works against a newer server.** Upgrade the server first.
+- **An older SDK or command line works against a newer server** of the same major version.
+  Upgrade the server first. Before v1.0.0 a breaking release may need a newer client: a server from
+  0.26 on refuses a client before 0.26 with a 400, `client_older_than_server`, whose message
+  names the `lakana` to install.
 - **A newer SDK or command line against an older server is refused in words**, once its
   credential is checked and before the request does anything else: a 400 with the code `client_newer_than_server`, whose message names both versions
   and both ways out ("This lakana 1.5.0 needs a server running 1.5 or later, and this server

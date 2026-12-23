@@ -142,7 +142,7 @@ the old one. Until you revoke the old one, the two masks on the column make it r
 commands are `client.column_masks.create(...)`, `.list(...)` and `.revoke(...)` in the Python SDK
 (each mask has `bound`, and the name of who it is for in `principal` or `group`; each is `None`
 from a server before this release) and `/api/v1/column-masks` in the REST API, which lists them
-100 at a time (follow the `X-Next-Cursor` header; the SDK's `list` reads every page).
+100 at a time ([Paging](../reference/lists.md#paging); the SDK's `list` reads every page).
 
 ## In the web interface
 
