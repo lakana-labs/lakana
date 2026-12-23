@@ -618,6 +618,7 @@ def orders(ctx) -> pl.DataFrame:
 
 ```python
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 import polars as pl
 from lakana import asset
@@ -626,14 +627,18 @@ from lakana import asset
 @asset
 def daily_orders(ctx) -> pl.DataFrame:
     due = ctx.run.scheduled_for or ctx.run.started_at
-    day = (due - timedelta(days=1)).date()
+    day = due.astimezone(ZoneInfo("Europe/Berlin")).date() - timedelta(days=1)
     return pl.read_parquet(f"exports/orders-{day}.parquet")
 ```
 
 - **Take the scheduled time, not the clock.** A scheduled run can start late, and a failed task is
   tried again later. `scheduled_for` and `started_at` stay the same for every attempt, so the
   function reads the same day each time.
-- **A run started by hand has no scheduled time.** The example falls back to its start.
+- **Convert before you take a date.** The times are in UTC; the example converts them to the time
+  zone of the job's schedule, so a run due at 00:30 in Berlin counts for the right day.
+- **A run started by hand has no scheduled time.** The example falls back to its start. A resumed
+  run (`lakana runs resume`) is a new run: it has its own id and start and no scheduled time. If
+  you resume it on a later day, the example reads that later day's file.
 - **One run can stand in for several times.** After downtime, one run covers the times that were
   missed, and `scheduled_for` names the newest. To load everything since the last write, use a
   `watermark` instead.

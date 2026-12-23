@@ -3565,6 +3565,8 @@ _ARTIFACT_INPUT = {
         ({"run": {}}, "run is malformed"),
         ({"run": {**_RUN, "attempt": True}}, "run is malformed"),
         ({"run": {**_RUN, "started_at": "soon"}}, "run is malformed"),
+        ({"run": {**_RUN, "scheduled_for": "2026-03-02T08:00:00"}}, "run is malformed"),
+        ({"run": {**_RUN, "attempt": 0}}, "run is malformed"),
         ({"output": "models"}, "output must be 'table', 'artifact' or 'model'"),
         ({"output": None}, "output must be 'table', 'artifact' or 'model'"),
         ({"output": ["table"]}, "output must be 'table', 'artifact' or 'model'"),
@@ -6850,7 +6852,12 @@ def _model_version(**changes: object) -> ModelVersion:
 
 
 def _scoring_world(
-    world: _World, body: str, *, load_pickle: bool = True, batched: int | None = None
+    world: _World,
+    body: str,
+    *,
+    load_pickle: bool = True,
+    batched: int | None = None,
+    signature: str = "model, rows",
 ) -> dict[str, object]:
     """Write an asset that scores `rows` with `model`; script the model and the read.
 
@@ -6864,6 +6871,8 @@ def _scoring_world(
         Whether the project lets the task load `gold.m` when stored with pickle.
     batched
         The rows of one batch of `rows`, or `None` to read it whole.
+    signature
+        The function's parameters.
 
     Returns
     -------
@@ -6876,7 +6885,7 @@ def _scoring_world(
     _write_asset(
         world,
         body,
-        signature="model, rows",
+        signature=signature,
         inputs=f"inputs={{'model': 'gold.m', 'rows': {rows}}}",
     )
     path = world.root / "assets" / "gold" / "scores.py"
@@ -6991,6 +7000,14 @@ def test_a_scoring_set_reaches_the_function_with_the_feature_columns(world: _Wor
     assert (_SCORE_SQL, "dev") in world.client.queries.submitted
     (call,) = world.client.tables.calls
     assert call["data"].to_pydict() == {"customer_id": [1, 2], "score": [20.0, 40.0]}  # ty: ignore[missing-attribute]
+
+
+def test_a_scoring_function_reads_its_run(world: _World) -> None:
+    body = "return rows.select('customer_id', score=pl.lit(float(ctx.run.attempt)))"
+    overrides = _scoring_world(world, body, signature="model, rows, ctx")
+    assert world.run(run=_RUN, **overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    assert call["data"].to_pydict() == {"customer_id": [1, 2], "score": [2.0, 2.0]}  # ty: ignore[missing-attribute]
 
 
 def test_a_batched_scoring_set_arrives_in_parts(world: _World) -> None:

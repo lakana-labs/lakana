@@ -1015,22 +1015,23 @@ def _run_info(document: dict[str, object], environment: str, table: str) -> RunI
         or not (scheduled is None or isinstance(scheduled, str))
         or not isinstance(attempt, int)
         or isinstance(attempt, bool)
+        or attempt < 1
     ):
         raise bad
     try:
-        started_at = dt.datetime.fromisoformat(started).astimezone(dt.UTC)
-        scheduled_for = (
-            None if scheduled is None else dt.datetime.fromisoformat(scheduled).astimezone(dt.UTC)
-        )
+        started_at = dt.datetime.fromisoformat(started)
+        scheduled_for = None if scheduled is None else dt.datetime.fromisoformat(scheduled)
     except ValueError:
         raise bad from None
+    if started_at.tzinfo is None or (scheduled_for is not None and scheduled_for.tzinfo is None):
+        raise bad
     return RunInfo(
         id=run_id,
         commit=commit,
         environment=environment,
         asset=table,
-        started_at=started_at,
-        scheduled_for=scheduled_for,
+        started_at=started_at.astimezone(dt.UTC),
+        scheduled_for=None if scheduled_for is None else scheduled_for.astimezone(dt.UTC),
         attempt=attempt,
     )
 
