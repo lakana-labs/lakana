@@ -7120,6 +7120,7 @@ def _shadow_world(
     batched: int | None = None,
     columns: dict[str, str] | None = None,
     challenger: int = 4,
+    signature: str = "model, rows",
 ) -> dict[str, object]:
     """Write an asset that scores with the champion (3) and shadows the challenger.
 
@@ -7137,13 +7138,15 @@ def _shadow_world(
         Lakana's columns; the defaults when `None`.
     challenger
         The challenger's version.
+    signature
+        The function's parameters.
 
     Returns
     -------
     dict
         The description overrides.
     """
-    overrides = _scoring_world(world, body, batched=batched)
+    overrides = _scoring_world(world, body, signature=signature, batched=batched)
     overrides["yields"] = yields
     world.client.artifacts.files[f"model.v{challenger}"] = pickle.dumps({"weights": [3]})
     world.client.artifacts.files["model.v3"] = pickle.dumps({"weights": [1, 2]})
@@ -7184,6 +7187,14 @@ _SCORE_BODY = (
     "return rows.select('customer_id', score=pl.lit(float(len(model.feature_names))), "
     "seen=pl.lit(model.pointer))"
 )
+
+
+def test_every_pointers_call_reads_the_same_run(world: _World) -> None:
+    body = "return rows.select('customer_id', score=pl.lit(float(ctx.run.attempt)))"
+    overrides = _shadow_world(world, body, signature="model, rows, ctx")
+    assert world.run(run=_RUN, **overrides) == 0, world.record()
+    (call,) = world.client.tables.calls
+    assert cast("pa.Table", call["data"]).column("score").to_pylist() == [2.0] * 4
 
 
 def test_one_call_per_pointer_with_its_model(world: _World) -> None:
