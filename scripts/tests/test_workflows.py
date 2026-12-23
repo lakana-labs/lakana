@@ -616,7 +616,7 @@ def test_no_release_step_points_at_the_test_index() -> None:
 
 
 def test_dependabot_groups_its_updates_and_keeps_the_pinned_tools_apart() -> None:
-    """One pull request per ecosystem and week; ruff and ty upgrade in their own."""
+    """One pull request per ecosystem and week; ruff and ty are proposed in their own."""
     config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text())
     # The interface's own entry has its own rules: see the test after the next one.
     rest = [entry for entry in config["updates"] if entry["directory"] != "/ui"]
@@ -1152,7 +1152,7 @@ UI_LOCKSTEP = {
 
 
 def test_dependabot_watches_ui_and_keeps_the_gate_tools_apart() -> None:
-    """Runtime packages move together; each gate tool moves alone, except exact lockstep pins.
+    """Runtime packages move together; each gate tool is proposed alone, except exact lockstep pins.
 
     ``typescript`` and ``typescript-eslint`` stay apart on purpose: TypeScript 7 is held back
     until typescript-eslint supports it.
