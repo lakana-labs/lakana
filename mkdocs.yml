@@ -127,6 +127,7 @@ nav:
           - how-to/models-with-scikit-learn.md
           - how-to/build-a-training-set.md
           - how-to/train-and-score-a-model.md
+          - how-to/forecast-with-statsforecast.md
           - how-to/score-a-large-table.md
           - how-to/look-at-a-model.md
           - how-to/inspect-and-download-artifact-versions.md

@@ -117,13 +117,16 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
-      - run: uv sync --all-packages --locked
+      # `forecasting`: the libraries whose real models test_forecasting_formats_integration.py stores.
+      - run: uv sync --all-packages --group forecasting --locked
       # One job: the full tier has time, and every job costs set-up (docs/agent/testing.md, "CI tiers").
       # The tests that install no packages and start no task container: a package index outage
       # must not take them down with the Python-asset tests.
       - name: Integration tests
+        env:
+          LAKANA_TEST_MODELS: "1"      # the forecasting libraries are there; a missing one fails
         run: >-
-          uv run pytest -m "integration and not docker" --basetemp "$RUNNER_TEMP/pytest-integration"
+          uv run --group forecasting pytest -m "integration and not docker" --basetemp "$RUNNER_TEMP/pytest-integration"
           --ignore=packages/lakana-server/tests/test_python_assets_integration.py
           --ignore=packages/lakana-server/tests/test_python_assets_models_integration.py
           --junitxml=junit-integration-services.xml -o junit_family=xunit1

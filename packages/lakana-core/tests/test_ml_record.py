@@ -8,7 +8,13 @@ import uuid
 import pytest
 
 from lakana_core.errors import ValidationError
-from lakana_core.ml.formats import MAX_FEATURES, MAX_METRICS, MAX_PARAMS, MAX_READS
+from lakana_core.ml.formats import (
+    MAX_FEATURES,
+    MAX_METRICS,
+    MAX_PARAMS,
+    MAX_READS,
+    RUNS_CODE_FORMATS,
+)
 from lakana_core.ml.record import (
     FORMAT_UNKNOWN,
     MODEL_CLASS_UNKNOWN,
@@ -84,6 +90,11 @@ def test_a_full_record_round_trips() -> None:
         metrics={"auc": 0.91, "rows": 1200.0},
     )
     assert isinstance(record.metrics["rows"], float)
+
+
+def test_a_record_may_name_skops_arrow() -> None:
+    assert parse_model_record({"format": "skops-arrow"}).format == "skops-arrow"
+    assert "skops-arrow" not in RUNS_CODE_FORMATS
 
 
 def test_only_the_format_is_required() -> None:
@@ -182,7 +193,9 @@ def test_a_name_outside_the_pattern_is_refused(name: str, shown: str, what: str)
 def test_an_unknown_format_or_class_is_refused() -> None:
     with pytest.raises(ValidationError) as caught:
         parse_model_record(_document(format="onnx"))
-    assert str(caught.value) == FORMAT_UNKNOWN.format(value="onnx")
+    assert str(caught.value) == (
+        "format must be one of skops, skops-arrow, lightgbm, xgboost or pickle, not onnx."
+    )
     with pytest.raises(ValidationError) as caught:
         parse_model_record(_document(format=["skops"]))
     assert str(caught.value) == FORMAT_UNKNOWN.format(value="list")

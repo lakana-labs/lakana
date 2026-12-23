@@ -1297,6 +1297,42 @@ def test_the_3_14_shards_hand_their_coverage_data_and_junit_reports_on() -> None
     assert test["Download the shards' junit reports"]["with"]["pattern"] == "junit-unit-*"
 
 
+def test_the_model_format_tests_run_in_one_shard_and_fail_without_their_libraries() -> None:
+    """They are skipped wherever the group `models` is missing, so one step must own every file.
+
+    It comes after the shard's own run, whose coverage it adds to, and before the data is kept.
+    """
+    steps = _test_steps("unit")
+    step = steps["Model format tests"]
+    assert step["if"] == "matrix.shard == 1"
+    assert step["env"] == {"LAKANA_TEST_MODELS": "1"}
+    command = step["run"].split()
+    assert command[:6] == ["uv", "run", "--group", "models", "pytest", "--cov"]
+    assert "--cov-append" in command
+    assert "--junitxml=junit-${{" in step["run"]
+    asking = {
+        str(path.relative_to(ROOT))
+        for path in (ROOT / "packages").glob("*/tests/**/test_*.py")
+        if "model_libraries import needs" in path.read_text()
+    }
+    owned = {part for part in command if part.endswith(".py")}
+    integration = "packages/lakana/tests/test_forecasting_formats_integration.py"
+    assert owned == asking - {integration}
+    names = list(steps)
+    assert (
+        names.index("Unit tests (with coverage)")
+        < names.index("Model format tests")
+        < names.index("Keep the coverage data of this shard")
+    )
+    junit = steps["Upload the junit report of this shard"]
+    assert junit["with"]["path"] == "junit-${{ matrix.shard }}*.xml"
+
+    services = _jobs("integration.yml")["integration-services"]["steps"]
+    run = next(s for s in services if s.get("name") == "Integration tests")
+    assert run["env"]["LAKANA_TEST_MODELS"] == "1"
+    assert run["run"].startswith("uv run --group forecasting pytest ")
+
+
 def test_the_required_test_checks_pass_only_when_every_shard_did() -> None:
     """``test (3.14)``, and the full run's ``test (3.11)``, fail on a shard that did not succeed."""
     job = _jobs("ci.yml")["test"]
@@ -3632,7 +3668,7 @@ def test_the_services_and_python_asset_tests_run_in_one_job_each_and_only_assets
     assert "strategy" not in services
     assert services["name"] == "integration (services)"
     step = next(s for s in services["steps"] if s.get("name") == "Integration tests")
-    assert "env" not in step
+    assert step["env"] == {"LAKANA_TEST_MODELS": "1"}  # one job: no shard
     assert "--junitxml=junit-integration-services.xml" in step["run"]
     for path in PYTHON_ASSET_FILES:
         assert f"--ignore={path}" in step["run"], path

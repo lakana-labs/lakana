@@ -3169,6 +3169,32 @@ checked and never from the file:
 - `skops`: `get_untrusted_types` first, then `skops.io.load(path, trusted=<this project's
   skops_trusted>)`; a type outside the consumer's own list is refused before `load`. The
   producer's list is not trusted by the consumer.
+- `skops-arrow` (`_load_skops_arrow`, `lakana._model_parts`): a zip file with skops's entries and
+  the model's pandas data as Arrow streams under `lakana/`. In this order, so that a crafted file is
+  refused before anything in it is built: skops older than 0.16 is refused (the review read 0.16);
+  two entries of one name are refused; so is a file that holds more than `MAX_UNPACKED` (2 GiB)
+  unpacked, by the sizes the zip file states, an array file that is a zip itself and an entry that
+  is read several times included (`check_size`; what skops builds from it may be larger, and the
+  task's memory limit bounds that); so is any skops protocol but the one the reviewed skops writes,
+  and any loader outside `_LOADERS`, because the names read in the file are the ones skops builds only
+  for those (`_stored`); every type is checked; the listing `lakana/parts.json` and the Arrow data
+  are read (exact keys and kinds, exactly the listed entries). The headers of an Arrow stream are
+  checked before any of its data is read (`check_stream`, `lakana._model_arrow`): only the types
+  and the one layout that `Table.from_pandas` and a plain write give, so no extension type but
+  pandas's periods and intervals at any depth, nothing compressed, one record batch, one dictionary
+  for each category column, no two columns on the same data, no other version of the format, and no
+  header field or metadata that Lakana's streams leave out (`_only`). A model's pandas data may hold
+  `SPARE` values (2 Mi) beyond eight for each byte of its streams, in all. Then
+  `table.validate(full=True)` checks every length and position. Never add a type that the writer
+  does not produce. Only then does skops build the model, and `put_back` fills in the data
+  without calling a method of it. Trusted without the project's word are the types of
+  `FORECAST_TYPES`, each with a review in `docs/agent/model-types.md`, only in the way skops was
+  seen to store it (`_FORECAST_LOADERS`: skops trusts a name for every use, so a file could
+  otherwise call a trusted class with arguments of its own), only with a version of the library that
+  was reviewed (`_REVIEWED`), and `StatsForecast` only when the file holds no object of a library
+  that only skops trusts. Never add a type without its review. A model is loaded once when it is
+  stored and compared with the original itself, never a copy of it (`lakana._model_same`), so a
+  version that would not load, or would load as something else, is never stored.
 - `lightgbm`: `lightgbm.Booster(model_file=)`. `xgboost`: the class from `XGBOOST_CLASSES` when
   the record names one, else `xgboost.Booster`; a recorded class is never imported by its path.
 - The reader never falls back to another format: a `skops` record on pickle bytes fails in
@@ -3178,7 +3204,24 @@ Every failure is an `InputError` at phase `inputs` naming the model and version;
 wrapped (`LOAD_FAILED`), never a traceback of the library. Pins:
 `test_a_pickle_is_never_opened_without_opt_in`, `test_a_pickle_is_not_fetched_without_the_projects_opt_in`,
 `test_a_skops_label_on_pickle_bytes_never_unpickles`, `test_a_consumer_checks_skops_trust_itself`,
-`test_an_xgboost_class_outside_the_map_loads_as_a_booster`.
+`test_an_xgboost_class_outside_the_map_loads_as_a_booster`,
+`test_an_untrusted_type_is_refused_before_anything_is_built`,
+`test_a_trusted_class_used_another_way_is_refused`, `test_a_file_with_two_schemas_is_refused`,
+`test_a_file_of_another_skops_protocol_is_refused_before_anything_is_built`,
+`test_an_unknown_way_to_store_an_object_is_refused_before_anything_is_built`,
+`test_a_library_of_another_version_is_trusted_only_by_the_project`,
+`test_a_statsforecast_with_an_object_of_another_library_needs_the_projects_word`,
+`test_a_model_too_large_once_unpacked_is_neither_stored_nor_loaded`,
+`test_a_file_too_large_once_unpacked_is_refused`,
+`test_a_type_pandas_data_never_has_is_refused`, `test_a_layout_lakana_never_writes_is_refused`,
+`test_a_stream_is_checked_before_its_data_is_read`,
+`test_missing_values_are_counted_over_the_whole_model`,
+`test_the_types_read_are_the_ones_pandas_data_is_written_as`,
+`test_a_file_without_its_pandas_data_is_refused_before_anything_is_built`,
+`test_a_pickle_renamed_to_the_format_is_refused`, `test_a_bad_parts_list_is_refused`,
+`test_a_position_outside_a_column_is_refused`, `test_columns_of_different_lengths_are_refused`,
+`test_a_model_is_compared_with_itself_and_not_with_a_copy`,
+`test_putting_back_calls_no_method_of_the_model`, `test_a_type_is_trusted_only_with_a_review`.
 
 **A scoring set's SQL is built from a record (`lakana_worker.python_tasks._scoring_set_reads`).**
 The record's feature names and training tables are the trainer's word. The worker places each

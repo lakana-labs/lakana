@@ -46086,7 +46086,7 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Record",
-            "description": "What the version was trained on and how it is stored: ``format`` (``skops``, ``lightgbm``, ``xgboost`` or ``pickle``), ``library``, ``library_version``, ``model_class``, ``features``, ``training_sets``, ``reads`` (each parameter to the query runs of this attempt that read it), ``params`` and ``metrics``. Checked whole by the server; whether the version runs code when loaded is the server's word, never the record's."
+            "description": "What the version was trained on and how it is stored: ``format`` (``skops``, ``skops-arrow``, ``lightgbm``, ``xgboost`` or ``pickle``), ``library``, ``library_version``, ``model_class``, ``features``, ``training_sets``, ``reads`` (each parameter to the query runs of this attempt that read it), ``params`` and ``metrics``. Checked whole by the server; whether the version runs code when loaded is the server's word, never the record's."
           },
           "sources": {
             "items": {
@@ -47377,7 +47377,7 @@
           "format": {
             "type": "string",
             "title": "Format",
-            "description": "``skops``, ``lightgbm``, ``xgboost`` or ``pickle``."
+            "description": "``skops``, ``skops-arrow``, ``lightgbm``, ``xgboost`` or ``pickle``."
           },
           "runs_code": {
             "type": "boolean",

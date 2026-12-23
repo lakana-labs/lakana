@@ -1,7 +1,7 @@
 """The model formats: chosen by type, written by the library's own writer, with stand-in modules.
 
-No model library is in the workspace: each test registers a stand-in module in `sys.modules`
-and asserts the calls it got and the file written.
+Each test registers a stand-in module in `sys.modules` and asserts the calls it got and the file
+written. `test_model_skops_arrow.py` stores with the real skops.
 """
 
 from __future__ import annotations
@@ -57,6 +57,8 @@ def _instance(module: str, name: str = "Model") -> object:
         ("lightgbm.basic", "lightgbm"),
         ("xgboost.core", "xgboost"),
         ("xgboost.sklearn", "xgboost"),
+        ("statsforecast.core", "skops-arrow"),
+        ("sktime.forecasting.naive._naive", "skops-arrow"),
     ],
 )
 def test_choose_format_by_type(module: str, expected: str) -> None:
@@ -164,6 +166,10 @@ def _xgboost() -> types.ModuleType:
 def test_save_model_calls_the_librarys_own_writer(
     skops: _Skops, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    def missing(name: str) -> str:
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", missing)
     pipeline = _instance("sklearn.pipeline", "Pipeline")
     saved = save_model(pipeline, "skops", tmp_path, skops_trusted=["mypackage.Clip"])
     assert saved == SavedModel(
@@ -209,6 +215,7 @@ def test_pickle_is_written_with_protocol_5(tmp_path: Path) -> None:
     assert pickle.loads(data) == model  # nosec B301 -- the test's own file
     assert FILES == {
         "skops": "model.skops",
+        "skops-arrow": "model.skops-arrow.zip",
         "lightgbm": "model.txt",
         "xgboost": "model.json",
         "pickle": "model.pkl",
@@ -234,6 +241,7 @@ def test_untrusted_skops_types_are_refused_in_words(skops: _Skops, tmp_path: Pat
     ("format", "module", "package"),
     [
         ("skops", "skops.io", "skops"),
+        ("skops-arrow", "skops.io", "skops"),
         ("lightgbm", "lightgbm", "lightgbm"),
         ("xgboost", "xgboost", "xgboost"),
     ],
@@ -482,6 +490,7 @@ def test_an_xgboost_class_outside_the_map_loads_as_a_booster(
     ("format", "module", "package"),
     [
         ("skops", "skops.io", "skops"),
+        ("skops-arrow", "skops.io", "skops"),
         ("lightgbm", "lightgbm", "lightgbm"),
         ("xgboost", "xgboost", "xgboost"),
     ],

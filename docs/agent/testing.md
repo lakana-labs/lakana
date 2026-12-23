@@ -2299,6 +2299,30 @@ digest.
 The module takes about 26 seconds once the image (about 470 MB) is pulled, 18 of them for
 Keycloak's start.
 
+## Forecasting models (#978)
+
+`packages/lakana/tests/test_forecasting_formats_integration.py` (`integration`, no service) fits
+thirteen real statsforecast and sktime models, stores each as `skops-arrow` and compares the
+forecasts of a new process that loaded it. It needs the dependency group `forecasting`, which only
+the job `integration (services)` installs. For a model with a type that
+`docs/agent/model-types.md` leaves out, it also checks that the refusal names exactly those types.
+What the format refuses in a crafted file, and what it refuses to store, is in the unit tests
+`test_model_arrow.py`, `test_model_parts.py`, `test_model_same.py` and
+`test_model_skops_arrow.py`. They need pandas and skops, about 280 MB with what those bring, so these are in the dependency group `models` and not in
+`dev`. A test module asks for them with `scripts.test_support.model_libraries.needs`: without the
+group it is skipped, and the reason names the command. In CI only the step "Model format tests" of
+`unit (3.14, 1/4)`, and of `unit (3.11)` at night, installs the group; it and the integration job set
+`LAKANA_TEST_MODELS=1`, with which a missing library fails. The step's coverage is part of the
+shard's. A new file that needs these libraries must be added to that step. `forecasting` includes
+`models`. The macOS job skips these tests.
+
+```bash
+uv run --group models pytest packages/lakana/tests/test_model_arrow.py \
+  packages/lakana/tests/test_model_parts.py \
+  packages/lakana/tests/test_model_same.py packages/lakana/tests/test_model_skops_arrow.py
+uv run --group forecasting pytest -m integration packages/lakana/tests/test_forecasting_formats_integration.py
+```
+
 ## Python assets in the two tiers (M5c2a)
 
 **Unit tier.** `uv` is a scripted stand-in (`packages/lakana-worker/tests/test_venvs.py`), the

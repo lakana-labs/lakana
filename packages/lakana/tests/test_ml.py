@@ -90,9 +90,12 @@ _VALUE = (
     [
         (
             {"format": "onnx"},
-            "format must be one of skops, lightgbm, xgboost or pickle, not onnx",
+            "format must be one of skops, skops-arrow, lightgbm, xgboost or pickle, not onnx",
         ),
-        ({"format": 3}, "format must be one of skops, lightgbm, xgboost or pickle, not int"),
+        (
+            {"format": 3},
+            "format must be one of skops, skops-arrow, lightgbm, xgboost or pickle, not int",
+        ),
         ({"params": {"a b": 1}}, _NAME.format(name="a b")),
         ({"params": {"x;drop": 1}}, _NAME.format(name="x;drop")),
         ({"params": {"x" * 129: 1}}, _NAME.format(name="x" * 129)),

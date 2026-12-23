@@ -7,6 +7,7 @@ import contextlib
 import dataclasses
 import datetime
 import errno
+import importlib.metadata
 import io
 import json
 import os
@@ -6445,6 +6446,7 @@ def test_a_model_is_saved_and_stored_with_its_record(
         "lakana.log_params(depth=3)\n"
         "return lakana.Model(Pipeline(), params={'C': 1.0})",
     )
+    monkeypatch.setattr(importlib.metadata, "version", lambda _distribution: "1.9.1")
     assert world.run(**_v7()) == 0, world.record()
     assert world.record() == {
         "status": "succeeded",
@@ -6460,7 +6462,7 @@ def test_a_model_is_saved_and_stored_with_its_record(
     assert record == {
         "format": "skops",
         "library": "scikit-learn",
-        "library_version": None,
+        "library_version": "1.9.1",
         "model_class": "sklearn.pipeline.Pipeline",
         "features": [{"name": "segment", "type": "string"}],
         "training_sets": [

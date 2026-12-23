@@ -31,7 +31,9 @@ from lakana._model_formats import (
 
 __all__ = ["Feature", "Model", "log_metrics", "log_params"]
 
-FORMAT_UNKNOWN = "format must be one of skops, lightgbm, xgboost or pickle, not {value}"
+FORMAT_UNKNOWN = (
+    "format must be one of skops, skops-arrow, lightgbm, xgboost or pickle, not {value}"
+)
 NAME_REFUSED = (
     "{what} name {name} must be 1 to 128 letters, digits or _ . : / -, starting with a letter, "
     "digit or _"
@@ -288,11 +290,12 @@ class Model:
     ``lakana.Model(model, *, params=None, format=None, features=None)``: `model` is the trained
     model; `params` its training settings by name (a text of at most 1,000 characters, a whole
     number, a finite number or `True`/`False` each, at most 256 with those `log_params` adds);
-    `format` one of ``skops``, ``lightgbm``, ``xgboost`` or ``pickle``, chosen by the model's type
-    when left out; `features` the columns the model takes, in order, which by default are every
-    feature column of the asset's one training set.
+    `format` one of ``skops``, ``skops-arrow``, ``lightgbm``, ``xgboost`` or ``pickle``, chosen by
+    the model's type when left out; `features` the columns the model takes, in order, which by
+    default are every feature column of the asset's one training set.
 
-    The format follows the model's type: skops for scikit-learn, LightGBM's text format,
+    The format follows the model's type: skops for scikit-learn, skops-arrow (skops, with
+    the model's pandas data as Arrow) for statsforecast and sktime, LightGBM's text format,
     XGBoost's JSON. Anything else needs ``format="pickle"``, which marks the version as code that
     runs when it is loaded.
 
@@ -305,7 +308,8 @@ class Model:
         1,000 characters, a whole number, a finite number or `True`/`False`. At most 256, with
         those `log_params` adds; a name may not be given in both.
     format
-        ``skops``, ``lightgbm``, ``xgboost`` or ``pickle``; `None` chooses by the model's type.
+        ``skops``, ``skops-arrow``, ``lightgbm``, ``xgboost`` or ``pickle``; `None` chooses by the
+        model's type.
     features
         The columns the model takes, in order: a subset of the training set's feature columns.
         `None` takes every feature column of the asset's one training set. An asset without a

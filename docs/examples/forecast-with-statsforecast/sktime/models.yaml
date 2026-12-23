@@ -1,0 +1,5 @@
+models:
+  skops_trusted:
+    - statsforecast.models.AutoETS
+    - sktime.forecasting.naive._naive.NaiveForecaster
+    - sktime.forecasting.base._fh.ForecastingHorizon

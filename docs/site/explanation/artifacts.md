@@ -112,10 +112,11 @@ A **model** is an artifact whose versions an asset declared with `output="model"
 with a record of what it was trained on (see [Models](../reference/models.md)). It keeps every rule
 above, and changes three of them:
 
-- **Only safe formats by default.** A scikit-learn model is stored with skops, a LightGBM model in
-  LightGBM's text format, an XGBoost model in XGBoost's JSON; their readers build the model from
-  data and run no code the file carries. skops loads only the types it knows and those a project
-  trusts by name (`models.skops_trusted` in `lakana.yaml`), checked when a version is stored and
+- **Only safe formats by default.** A scikit-learn model is stored with skops, a statsforecast or
+  sktime model with skops and its pandas data as Arrow, a LightGBM model in LightGBM's text format,
+  an XGBoost model in XGBoost's JSON; their readers build the model from data and run no code the
+  file carries. skops loads only the types it knows, a few forecasting types Lakana trusts, and
+  those a project trusts by name (`models.skops_trusted` in `lakana.yaml`), checked when a version is stored and
   again by every project that loads it. Pickle is stored only when the asset asks for it
   (`format="pickle"`), and such a version is marked `runs_code` wherever it is shown, and its
   storing is audited with who stored it.

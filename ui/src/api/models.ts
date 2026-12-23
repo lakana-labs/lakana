@@ -125,7 +125,7 @@ interface ModelInputOut {
 
 /** One version of a model with its training record, filtered for the reader. */
 export interface ModelVersionOut extends StoredVersionOut {
-  /** `skops`, `lightgbm`, `xgboost` or `pickle`; an open list. */
+  /** `skops`, `skops-arrow`, `lightgbm`, `xgboost` or `pickle`; an open list. */
   readonly format: string;
   /** Whether loading the file runs code it carries. */
   readonly runs_code: boolean;

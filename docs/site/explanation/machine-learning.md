@@ -74,8 +74,10 @@ moved which pointer when.
 Loading a pickle runs whatever the file holds (see [A pickled model is
 code](artifacts.md#a-pickled-model-is-code)). So Lakana stores a model in a format whose reader
 builds it from data: skops for scikit-learn (a format made to store scikit-learn models without
-pickle), which loads only the types it knows and those a project trusts by name; LightGBM's text
-format; XGBoost's JSON.
+pickle), which loads only the types it knows and those a project trusts by name; skops again for
+statsforecast and sktime, with the past values a forecaster keeps stored beside it as Arrow;
+LightGBM's text format; XGBoost's JSON. [Forecast with
+statsforecast](../how-to/forecast-with-statsforecast.md) shows such a forecaster from training to table.
 
 Pickle stays possible, because some libraries have nothing else, but only when the asset asks for
 it. Such a version is marked as running code when it is loaded, wherever it is shown, and storing

@@ -82,6 +82,7 @@ A how-to guide solves one task by the shortest path, for someone who knows what 
 - [Train a scikit-learn model and score with it](models-with-scikit-learn.md): store a model as an artifact and read it in another asset.
 - [Build a training set](build-a-training-set.md): join a spine to feature tables as of each row's time, so a model learns only from what was known then.
 - [Train a model and score with its features](train-and-score-a-model.md): store each model version with what it was trained on, and score with exactly its features.
+- [Forecast with statsforecast](forecast-with-statsforecast.md): train a forecasting model on past numbers, store it without pickle and write the months to come into a table; also with sktime.
 - [Score a large table in batches](score-a-large-table.md): read an input and write a result larger than the task's memory, one batch at a time, committed once.
 - [Look at a model in the web interface](look-at-a-model.md): see a model's pointers, versions, what a version was trained on, drift and A/B tests in the Models area.
 - [Inspect and download artifact versions](inspect-and-download-artifact-versions.md): see what an artifact holds and copy a version to your machine.

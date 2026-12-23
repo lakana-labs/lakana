@@ -1,0 +1,10 @@
+[project]
+name = "sales"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+  "lakana[assets]==<version>",
+  "statsforecast>=2.1,<2.2",
+  "pandas>=2.3,<2.4",
+  "skops>=0.16,<1",
+]

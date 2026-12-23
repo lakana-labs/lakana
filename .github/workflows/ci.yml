@@ -443,7 +443,11 @@ jobs:
         run: npm --prefix ui run build
       - if: steps.scope.outputs.run == 'true'
         name: Chromium
-        run: npx --prefix ui playwright install --with-deps chromium
+        # `--with-deps` adds fonts from Ubuntu's mirror, which now and then takes 6 minutes instead
+        # of 10 seconds. The runner has the libraries Chromium needs, so go on without the fonts.
+        run: >-
+          timeout -k 5 90 npx --prefix ui playwright install --with-deps chromium
+          || npx --prefix ui playwright install chromium
       - if: steps.scope.outputs.run == 'true'
         name: Playwright smoke test (Chromium)
         run: npm --prefix ui run e2e:smoke -- --shard=${{ matrix.shard }}/2
@@ -494,7 +498,11 @@ jobs:
         run: npm --prefix ui run build
       - if: steps.scope.outputs.run == 'true'
         name: Chromium
-        run: npx --prefix ui playwright install --with-deps chromium
+        # `--with-deps` adds fonts from Ubuntu's mirror, which now and then takes 6 minutes instead
+        # of 10 seconds. The runner has the libraries Chromium needs, so go on without the fonts.
+        run: >-
+          timeout -k 5 90 npx --prefix ui playwright install --with-deps chromium
+          || npx --prefix ui playwright install chromium
       - if: steps.scope.outputs.run == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       - if: steps.scope.outputs.run == 'true'
@@ -645,6 +653,20 @@ jobs:
             packages/lakana-worker/tests/test_runners.py \
             packages/lakana-worker/tests/test_harness_server_messages.py \
             packages/lakana-worker/tests/test_discovery_harness_parity.py
+      # The tests of the format `skops-arrow` need pandas and skops, about 280 MB that no other
+      # test uses: only this step of one shard installs them. Everywhere else the files are skipped;
+      # with LAKANA_TEST_MODELS a missing library fails here. Its coverage joins the shard's.
+      - name: Model format tests
+        if: matrix.shard == 1
+        env:
+          LAKANA_TEST_MODELS: "1"
+        run: >-
+          uv run --group models pytest --cov --cov-append --cov-report=
+          --junitxml=junit-${{ matrix.shard }}-models.xml -o junit_family=xunit1
+          packages/lakana/tests/test_model_arrow.py
+          packages/lakana/tests/test_model_parts.py
+          packages/lakana/tests/test_model_same.py
+          packages/lakana/tests/test_model_skops_arrow.py
       # Each shard's coverage data under a name of its own, for `coverage combine` in `test (3.14)`.
       - name: Keep the coverage data of this shard
         if: matrix.python-version == '3.14'
@@ -663,7 +685,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: junit-unit-${{ matrix.shard }}
-          path: junit-${{ matrix.shard }}.xml
+          path: junit-${{ matrix.shard }}*.xml
           if-no-files-found: warn
           retention-days: 7
 
@@ -733,6 +755,7 @@ jobs:
             packages/lakana/tests/cli/test_app.py
             packages/lakana/tests/cli/test_exit_codes_pinned.py
             packages/lakana/tests/cli/test_tables_cmd.py
+            packages/lakana/tests/test_model_types.py
           )
           ui_readers=(
             packages/lakana-server/tests/test_step_up_ui.py

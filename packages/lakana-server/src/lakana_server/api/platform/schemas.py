@@ -7209,11 +7209,11 @@ class ModelCommitIn(BaseModel):
     ----------
     record
         What the version was trained on and how it is stored: ``format`` (``skops``,
-        ``lightgbm``, ``xgboost`` or ``pickle``), ``library``, ``library_version``,
-        ``model_class``, ``features``, ``training_sets``, ``reads`` (each parameter to the query
-        runs of this attempt that read it), ``params`` and ``metrics``. Checked whole by the
-        server; whether the version runs code when loaded is the server's word, never the
-        record's.
+        ``skops-arrow``, ``lightgbm``, ``xgboost`` or ``pickle``), ``library``,
+        ``library_version``, ``model_class``, ``features``, ``training_sets``, ``reads`` (each
+        parameter to the query runs of this attempt that read it), ``params`` and ``metrics``.
+        Checked whole by the server; whether the version runs code when loaded is the server's
+        word, never the record's.
     sources
         What the version was made from, for lineage, as an artifact commit names them.
     """
@@ -7647,7 +7647,7 @@ class ModelVersionOut(ArtifactVersionOut):
     Parameters
     ----------
     format
-        ``skops``, ``lightgbm``, ``xgboost`` or ``pickle``.
+        ``skops``, ``skops-arrow``, ``lightgbm``, ``xgboost`` or ``pickle``.
     runs_code
         Whether loading the file runs code it carries (``pickle``); load such a version only
         when you trust whoever may deploy the asset that trains it.
