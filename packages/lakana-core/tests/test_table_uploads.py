@@ -1126,7 +1126,7 @@ def test_an_unknown_outcome_is_answered_even_when_it_cannot_be_recorded(
         service.commit(principal, "dev", "gold.t", upload.id, now=NOW)
     assert caught.value is failure
     monkeypatch.undo()
-    with pytest.raises(UploadCommitRunning, match="look at gold.t's latest snapshot"):
+    with pytest.raises(UploadCommitRunning, match=r"look at gold\.t's latest snapshot"):
         service.commit(principal, "dev", "gold.t", upload.id, now=NOW)
     assert _rows(catalog, principal, "gold.t") == [0]
 
