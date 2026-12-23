@@ -419,7 +419,7 @@ def test_the_gate_check_catches_a_broken_workflow(
     assert any(expected in problem for problem in _gate_violations(jobs))
 
 
-_SETUP_NODE = "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
+_SETUP_NODE = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
 
 
 def _step_index(steps: list[dict], predicate: Callable[[dict], bool], what: str) -> int:
@@ -717,7 +717,6 @@ UI_GATES = (
 UI_WORK_JOBS = (
     "ui-gates",
     "ui-unit",
-    "ui-coverage",
     "ui-gate-proofs",
     "ui-e2e-smoke",
     "ui-e2e-server",
@@ -725,7 +724,7 @@ UI_WORK_JOBS = (
 )
 """The jobs that run the interface's gates (#586, #506).
 
-``ui`` waits for all of them; Vitest and the two Playwright suites run in two shards each.
+``ui`` waits for all of them.
 """
 UI_E2E = {
     "ui-e2e-smoke": ("run e2e:smoke -- --shard=${{ matrix.shard }}/2",),
@@ -785,49 +784,12 @@ def test_the_ui_gates_job_runs_every_gate() -> None:
     assert not any("run test" in c for c in commands)
 
 
-def test_vitest_runs_in_two_shards_whose_coverage_one_job_judges() -> None:
-    """Each shard uploads its report; one job merges them and runs the thresholds and the gate.
-
-    The merge reads the folder the download fills, and the gate the reports the merge writes.
-    """
-    unit = _jobs("ci.yml")["ui-unit"]
-    assert unit["name"] == "ui (unit, ${{ matrix.shard }}/2)"
-    assert unit["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2]}}
-    (run,) = [c for c in _job_commands("ui-unit") if "run test" in c]
-    report = "coverage-shards/blob-${{ matrix.shard }}.json"
-    assert "run test:coverage:shard -- --shard=${{ matrix.shard }}/2 " in run
-    assert run.endswith(f"--outputFile.blob={report}")
-    upload = unit["steps"][_step_index(unit["steps"], _is("actions/upload-artifact"), "upload")]
-    assert upload["with"]["name"] == "ui-coverage-${{ matrix.shard }}"
-    assert upload["with"]["path"] == f"ui/{report}"
-    assert upload["with"]["if-no-files-found"] == "error"
-    assert upload["if"] == "${{ !cancelled() && steps.scope.outputs.run == 'true' }}"
-
-    whole = _jobs("ci.yml")["ui-coverage"]
-    assert whole["name"] == "ui (unit coverage)"
-    assert "ui-unit" in whole["needs"]
-    steps = whole["steps"]
-    download = _step_index(steps, _is("actions/download-artifact"), "the download")
-    assert steps[download]["with"] == {
-        "pattern": "ui-coverage-*",
-        "path": "ui/coverage-shards",
-        "merge-multiple": True,
-    }
-    merge = _step_index(
-        steps, _runs("npm --prefix ui run test:coverage:merge"), "the merged report"
-    )
-    gate = _step_index(steps, lambda step: step.get("name") == "Coverage gate", "the coverage gate")
-    assert download < merge < gate
-
-
-def test_only_a_shard_lifts_the_coverage_thresholds() -> None:
-    """A shard covers a part of the code; the merged report must meet the project's thresholds."""
+def test_vitest_measures_the_whole_suite_before_the_coverage_gate_reads_it() -> None:
+    """The gate reads the reports of the run before it: every test, held to the thresholds."""
+    commands = _job_commands("ui-unit")
+    whole_suite = commands.index("npm --prefix ui run test:coverage")
+    assert whole_suite < _first(commands, "scripts.coverage_gate --kind ui")
     scripts = json.loads((ROOT / "ui" / "package.json").read_text())["scripts"]
-    assert "thresholds" in scripts["test:coverage:shard"]
-    merge = scripts["test:coverage:merge"]
-    assert "--coverage" in merge.split()
-    assert "--merge-reports=coverage-shards" in merge.split()
-    assert "thresholds" not in merge
     assert "thresholds" not in scripts["test:coverage"]
 
 
@@ -875,18 +837,14 @@ def test_the_two_playwright_suites_and_the_gates_cover_what_one_ui_job_ran() -> 
     assert sum("run prove-gates" in c for c in everywhere) == 1
 
 
-def test_the_smoke_suite_runs_in_two_shards() -> None:
-    """Each shard is a job of its own, named for the budget, and none stops the other (#714)."""
-    job = _jobs("ci.yml")["ui-e2e-smoke"]
-    assert job["name"] == "ui (e2e smoke, ${{ matrix.shard }}/2)"
-    assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2]}}
-
-
-def test_the_server_suite_runs_in_two_shards() -> None:
-    """Each shard is a job of its own, named for the budget, and none stops the other (#832)."""
-    job = _jobs("ci.yml")["ui-e2e-server"]
-    assert job["name"] == "ui (e2e server, ${{ matrix.shard }}/2)"
-    assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2]}}
+@pytest.mark.parametrize("name", sorted(UI_E2E))
+def test_the_shards_of_a_playwright_suite_run_every_test(name: str) -> None:
+    """A shard missing from the matrix would leave its files unrun without any failure."""
+    strategy = _jobs("ci.yml")[name]["strategy"]
+    (suite,) = [c for c in _job_commands(name) if "--shard=" in c]
+    count = int(suite.rpartition("--shard=${{ matrix.shard }}/")[2])
+    assert strategy["matrix"]["shard"] == list(range(1, count + 1))
+    assert strategy["fail-fast"] is False
 
 
 def test_the_visual_job_compares_screenshots_in_the_image_and_keeps_the_differences() -> None:
@@ -928,12 +886,9 @@ def test_the_visual_image_is_the_version_of_playwright_the_interface_pins() -> N
 
 @pytest.mark.parametrize("name", UI_WORK_JOBS)
 def test_each_ui_job_waits_only_for_changes_and_has_a_timeout(name: str) -> None:
-    """The jobs start together, right after ``changes``, under ``ui``'s condition.
-
-    Only the job that merges the coverage of Vitest's shards waits for another: those shards.
-    """
+    """The jobs start together, right after ``changes``, under ``ui``'s condition."""
     job = _jobs("ci.yml")[name]
-    assert job["needs"] == (["changes", "ui-unit"] if name == "ui-coverage" else "changes")
+    assert job["needs"] == "changes"
     assert job["timeout-minutes"] == 15
     assert job["if"] == _jobs("ci.yml")["ui"]["if"]
     assert job["name"].startswith("ui (")
@@ -987,9 +942,7 @@ def test_the_ui_check_fails_and_names_a_job_that_did_not_succeed(name: str, resu
     done = _run_the_ui_check({name: result})
     assert done.returncode == 1
     (error,) = [line for line in done.stdout.splitlines() if line.startswith("::error::")]
-    assert f"'ui ({name.removeprefix('ui-').replace('-', ' ')})'" in error.replace(
-        "ui (unit coverage)", "ui (coverage)"
-    )
+    assert f"'ui ({name.removeprefix('ui-').replace('-', ' ')})'" in error
 
 
 @pytest.mark.parametrize("name", UI_WORK_JOBS)
@@ -1011,7 +964,7 @@ def test_the_ui_jobs_share_one_scope_step() -> None:
     assert all(scope == scopes[0] for scope in scopes)
 
 
-def _run_ui_scope_step(tmp_path: Path, changed: str) -> str:
+def _run_ui_scope_step(tmp_path: Path, changed: str, *, moved_from: str = "README.md") -> str:
     """Run the ``scope`` step of the ``ui`` jobs over a pull request that changes one file.
 
     Parameters
@@ -1020,6 +973,8 @@ def _run_ui_scope_step(tmp_path: Path, changed: str) -> str:
         Directory for the scratch repository and the output file.
     changed
         The file the pull request's one commit adds.
+    moved_from
+        The base's one file; any but the default is gone in the pull request.
 
     Returns
     -------
@@ -1047,8 +1002,10 @@ def _run_ui_scope_step(tmp_path: Path, changed: str) -> str:
         git("-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", name)
 
     git("init", "-q")
-    commit("README.md")
+    commit(moved_from)
     base = git("rev-parse", "HEAD")
+    if moved_from != "README.md":
+        git("rm", "-q", moved_from)
     commit(changed)
     env |= {"EVENT": "pull_request", "BASE_SHA": base}
     assert set(step["env"]) == {"EVENT", "BASE_SHA"}
@@ -1065,7 +1022,11 @@ def _run_ui_scope_step(tmp_path: Path, changed: str) -> str:
         ".github/workflows/ci.yml",
         "scripts/coverage_gate.py",
         "packages/lakana-server/src/lakana_server/ui.py",
+        "packages/lakana-server/tests/conftest.py",
+        "packages/lakana-server/tests/server_test_helpers.py",
         "packages/lakana-server/tests/test_ui_real_build.py",
+        "packages/lakana-server/pyproject.toml",
+        "packages/lakana-core/src/lakana_core/catalog/service.py",
     ],
 )
 def test_the_ui_job_runs_for_a_ui_change(path: str, tmp_path: Path) -> None:
@@ -1073,25 +1034,38 @@ def test_the_ui_job_runs_for_a_ui_change(path: str, tmp_path: Path) -> None:
     assert "run=true" in _run_ui_scope_step(tmp_path, path)
 
 
-@pytest.mark.parametrize("path", ["packages/lakana/src/lakana/cli.py", "docs/site/index.md"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "packages/lakana/src/lakana/cli.py",
+        "packages/lakana-core/tests/test_models.py",
+        "packages/lakana-server/tests/api/test_schemas_warnings.py",
+        "docs/site/index.md",
+    ],
+)
 def test_the_ui_job_skips_a_change_outside_ui(path: str, tmp_path: Path) -> None:
     """A pull request that provably touches nothing of the interface skips its gates."""
     assert _run_ui_scope_step(tmp_path, path) == ""
+
+
+def test_the_ui_job_runs_when_a_file_leaves_the_server(tmp_path: Path) -> None:
+    """Git shows a moved file under its new name only, unless it is told not to pair them."""
+    moved = "packages/lakana-server/src/lakana_server/api/errors.py"
+    changed = "packages/lakana-server/tests/errors.py"
+    assert "run=true" in _run_ui_scope_step(tmp_path, changed, moved_from=moved)
 
 
 @pytest.mark.parametrize("name", UI_WORK_JOBS)
 def test_every_ui_step_after_the_scope_waits_for_it(name: str) -> None:
     """A skipped scope skips everything but the checkout and the scope step itself.
 
-    The two uploads that run after a failure (the differences of ``ui (visual)``, the report of
-    a Vitest shard, whose failed tests the merged report then names) ask the scope too.
+    The upload that runs after a failure (the differences of ``ui (visual)``) asks the scope too.
     """
     steps = _jobs("ci.yml")[name]["steps"]
     scope = next(i for i, s in enumerate(steps) if s.get("id") == "scope")
     ran = "steps.scope.outputs.run == 'true'"
-    after_a_failure = {f"failure() && {ran}", f"${{{{ !cancelled() && {ran} }}}}"}
     assert all(
-        s["if"] == ran or (s["if"] in after_a_failure and "upload-artifact" in s["uses"])
+        s["if"] == ran or (s["if"] == f"failure() && {ran}" and "upload-artifact" in s["uses"])
         for s in steps[scope + 1 :]
     )
 
@@ -1241,33 +1215,43 @@ def test_the_3_14_run_uploads_its_coverage_report_also_when_the_gate_fails() -> 
     assert names.index("Upload the coverage report") > names.index("Coverage gate")
 
 
-UNIT_NAME = (
-    "unit (${{ matrix.python-version == '3.14' && format('3.14, {0}/6', matrix.shard) || '3.11' }})"
-)
-"""The name of ``unit``: six shards on 3.14, one job on 3.11."""
+def _lean_shards() -> list[int]:
+    """Read the shards ``changes`` hands the 3.14 ``unit`` run.
+
+    Returns
+    -------
+    list of int
+        The shard numbers.
+    """
+    return json.loads(_jobs("ci.yml")["changes"]["outputs"]["shards"].split("'")[-2])
 
 
-def test_the_unit_suite_runs_in_six_shards_on_3_14_and_one_job_on_3_11() -> None:
+def test_the_3_14_shards_together_run_the_whole_unit_suite() -> None:
     """The shards a version runs are exactly the ones it splits the files into.
 
     A shard missing from the matrix would leave its test files unrun without any failure. The
-    ``changes`` job hands the matrix the shards of the tier (six for the lean tier's 3.14, one
-    for the full run's 3.11), so no shard of the other version is ever left over.
+    ``changes`` job hands the matrix the shards of the tier (one job for the full run's 3.11), so
+    no shard of the other version is ever left over; an empty output (a failed ``changes`` job)
+    falls back to the lean tier's.
     """
+    shards = _lean_shards()
+    count = len(shards)
+    assert shards == list(range(1, count + 1))
     job = _jobs("ci.yml")["unit"]
     matrix = job["strategy"]["matrix"]
-    assert matrix["shard"] == "${{ fromJSON(needs.changes.outputs.shards || '[1,2,3,4,5,6]') }}"
+    fallback = json.dumps(shards, separators=(",", ":"))
+    assert matrix["shard"] == f"${{{{ fromJSON(needs.changes.outputs.shards || '{fallback}') }}}}"
     assert "include" not in matrix
     assert matrix["python-version"] == (
         "${{ fromJSON(needs.changes.outputs.python_versions || '[\"3.14\"]') }}"
     )
     assert job["timeout-minutes"] == "${{ matrix.python-version == '3.14' && 25 || 90 }}"
     assert job["strategy"]["fail-fast"] is False
-    assert job["name"] == UNIT_NAME
+    assert f"format('3.14, {{0}}/{count}', matrix.shard) || '3.11'" in job["name"]
     assert job["needs"] == "changes"
     steps = _test_steps("unit")
     assert steps["Unit tests (with coverage)"]["env"] == {
-        "LAKANA_TEST_SHARD": "${{ matrix.shard }}/6"
+        "LAKANA_TEST_SHARD": f"${{{{ matrix.shard }}}}/{count}"
     }
     assert "env" not in steps["Unit tests"]  # the one 3.11 job runs everything
     # The oldest-Polars step lists its files itself and must not be sharded.
@@ -1325,12 +1309,14 @@ def test_the_required_test_checks_pass_only_when_every_shard_did() -> None:
         "needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'"
     )
     assert first["env"] == {"RESULT": "${{ needs.unit.result }}"}
-    assert '[ "$RESULT" != "success" ]' in first["run"]
-    assert "exit 1" in first["run"]
+    for result in ("success", "failure", "cancelled", "skipped", ""):
+        env = {**os.environ, "RESULT": result}
+        done = subprocess.run(["bash", "-e", "-c", first["run"]], env=env, capture_output=True)
+        assert (done.returncode == 0) is (result == "success"), result
 
 
 def test_both_unit_runs_are_parallel_and_3_14_measures_with_the_c_tracer() -> None:
-    """3.11 runs with up to three processes, the 3.14 coverage run with up to two.
+    """Two processes in a 3.14 shard and three on 3.11 stay well inside the memory limit.
 
     On Python 3.14 coverage.py would choose its ``sysmon`` core, which keeps every code object
     the suite ever compiles: 4.8 GB serially and out of memory in parallel. ``core = "ctrace"``
@@ -1387,9 +1373,7 @@ def _gate_arguments(step: dict, tmp_path: Path, **env: str) -> list[str]:
         (lambda: _test_steps()["Coverage gate"], "python"),
         (
             lambda: next(
-                s
-                for s in _jobs("ci.yml")["ui-coverage"]["steps"]
-                if s.get("name") == "Coverage gate"
+                s for s in _jobs("ci.yml")["ui-unit"]["steps"] if s.get("name") == "Coverage gate"
             ),
             "ui",
         ),
@@ -1531,9 +1515,7 @@ def test_the_changes_job_reports_the_tier_and_the_version_to_test() -> None:
     assert outputs["python_versions"] == (
         "${{ steps.tier.outputs.full == 'true' && '[\"3.11\"]' || '[\"3.14\"]' }}"
     )
-    assert outputs["shards"] == (
-        "${{ steps.tier.outputs.full == 'true' && '[1]' || '[1,2,3,4,5,6]' }}"
-    )
+    assert outputs["shards"].startswith("${{ steps.tier.outputs.full == 'true' && '[1]' || '[")
     assert "draft" not in outputs
 
 
@@ -1684,7 +1666,7 @@ def test_a_scheduled_run_that_cannot_tell_tests_everything(tmp_path: Path, last_
 def test_the_python_versions_come_from_the_changes_job() -> None:
     """``test (3.14)`` is the pull request's required check; the version is never left to doubt.
 
-    The fallback is the lean tier (3.14, six shards): an empty output (the ``changes`` job
+    The fallback is the lean tier (3.14): an empty output (the ``changes`` job
     failed) must still leave the required check in place.
     """
     for name in ("unit", "test"):
@@ -1693,9 +1675,6 @@ def test_the_python_versions_come_from_the_changes_job() -> None:
             "${{ fromJSON(needs.changes.outputs.python_versions || '[\"3.14\"]') }}"
         )
         assert matrix["fail-fast"] is False
-    assert _jobs("ci.yml")["unit"]["strategy"]["matrix"]["shard"] == (
-        "${{ fromJSON(needs.changes.outputs.shards || '[1,2,3,4,5,6]') }}"
-    )
 
 
 FULL_ONLY = ("unit-macos", "test-macos", "five-minute", "compose-smoke")
@@ -1706,7 +1685,6 @@ LEAN = (
     "ui",
     "ui-gates",
     "ui-unit",
-    "ui-coverage",
     "ui-gate-proofs",
     "ui-e2e-smoke",
     "ui-e2e-server",
@@ -1932,7 +1910,6 @@ SKIPPED_WHEN_TESTED = (
     "ui",
     "ui-gates",
     "ui-unit",
-    "ui-coverage",
     "ui-gate-proofs",
     "ui-e2e-smoke",
     "ui-e2e-server",
@@ -2130,15 +2107,6 @@ def test_which_jobs_run_for_each_event(event: str) -> None:
     jobs = _jobs("ci.yml")
     ran = {name for name, job in jobs.items() if name != "changes" and runs(job, EVENTS[event])}
     assert ran == WHAT_RUNS[event]
-
-
-def test_the_full_run_tests_python_3_11_in_one_job_and_the_lean_run_3_14_in_six() -> None:
-    """The versions and shard counts follow the tier; the unit job's name carries the count."""
-    outputs = _jobs("ci.yml")["changes"]["outputs"]
-    assert "'[\"3.11\"]'" in outputs["python_versions"]
-    assert "'[1]'" in outputs["shards"]
-    assert "'[1,2,3,4,5,6]'" in outputs["shards"]
-    assert _jobs("ci.yml")["unit"]["name"] == UNIT_NAME
 
 
 def test_the_test_job_never_skips_on_a_pull_request() -> None:
@@ -3827,14 +3795,15 @@ def _check_names() -> list[str]:
         versions = ["3.11", "3.14"] if "python-version" in matrix else [None]
         for version in versions:
             shards = matrix.get("shard", [None])
-            if isinstance(shards, str):  # the tier's shards: six on 3.14, one job on 3.11
-                shards = [1, 2, 3, 4, 5, 6] if version == "3.14" else [1]
+            if isinstance(shards, str):  # the tier's shards; one job on 3.11
+                shards = _lean_shards() if version == "3.14" else [1]
             for shard in shards:
                 values = ", ".join(str(v) for v in (version, shard) if v is not None)
                 name = job.get("name", f"{key} ({values})" if values else key)
                 name = name.replace("${{ matrix.python-version }}", str(version))
-                if name == UNIT_NAME:
-                    name = f"unit (3.14, {shard}/6)" if version == "3.14" else "unit (3.11)"
+                if key == "unit":
+                    lean = f"unit (3.14, {shard}/{len(shards)})"
+                    name = lean if version == "3.14" else "unit (3.11)"
                 names.append(name.replace("${{ matrix.shard }}", str(shard)))
     return names
 
@@ -3845,7 +3814,7 @@ def test_every_ci_job_has_a_time_budget() -> None:
     names = [name for name in _check_names() if name != "time budgets"]
     assert "unit (3.11)" in names
     assert not any(n.startswith("unit (3.11,") for n in names)
-    assert "unit (3.14, 6/6)" in names
+    assert "unit (3.14, 1/4)" in names
     assert not any("${{" in name for name in names)
     assert "unit (macos)" in names
     assert "release gate" in names
@@ -3858,9 +3827,7 @@ def test_every_ci_job_has_a_time_budget() -> None:
     assert {
         "ui",
         "ui (gates)",
-        "ui (unit, 1/2)",
-        "ui (unit, 2/2)",
-        "ui (unit coverage)",
+        "ui (unit)",
         "ui (gate proofs)",
         "ui (e2e smoke, 1/2)",
         "ui (e2e smoke, 2/2)",

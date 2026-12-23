@@ -23,7 +23,6 @@ SKIPPED_JOBS = {
         "ui",
         "ui-gates",
         "ui-unit",
-        "ui-coverage",
         "ui-gate-proofs",
         "ui-e2e-smoke",
         "ui-e2e-server",

@@ -216,6 +216,21 @@ warning in its log at start, with what to do:
   in git and run it, or `lakana artifact upload`), then drop the old one with
   `lakana artifact drop models.churn__v2 --env prod`.
 
+### Building a project's environment is stricter about broken packages
+
+The images now carry uv 0.14, which refuses packages that uv 0.13 still installed. With the
+Compose bundle, the upgrade builds every project's environment anew at its next Python task, and a
+project that locks such a package fails then. Packages from PyPI are rarely affected, a private
+package index more likely. The task's log shows which case it is:
+
+- **`Size mismatch`:** the index reports a file size that is too small, and `uv.lock` has it as
+  `size`. Correct the size on the index and run `uv lock --refresh`, or delete the wrong `size`
+  from the file's entry in `uv.lock`; then commit and deploy. uv's setting `ignore-file-sizes` has
+  no effect here, because the worker does not read a project's uv settings.
+- **`multiple entries for the same output path`** or **`Invalid entry point name`:** the wheel
+  holds the same path twice, or a script with an invalid name. Publish a corrected version, or
+  choose another one, run `uv lock --upgrade-package NAME`, commit and deploy.
+
 ### Clients keep values they do not know
 
 Statuses, kinds, event types, reasons and formats are [open lists](../reference/stability.md#open-lists):
