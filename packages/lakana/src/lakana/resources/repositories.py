@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport
+from lakana._http import HttpTransport, whole_list
 from lakana._models import (
     DeployKey,
     DeployKeys,
@@ -212,8 +212,8 @@ class Repositories:
         list of Repository
             Sorted by name.
         """
-        response = self._transport.request(ROUTES["repositories.list"])
-        return [_repository_from_json(item) for item in response.json()]
+        found = whole_list(self._transport, ROUTES["repositories.list"])
+        return [_repository_from_json(item) for item in found.items]
 
     def get(self, name: str) -> Repository:
         """Show a repository.

@@ -117,7 +117,7 @@ def test_a_new_token_expires_after_90_days(client: TestClient) -> None:
     issued = _issue(client, {"name": "nightly"})
     ends = datetime.fromisoformat(issued["expires_at"])
     assert before + timedelta(days=90) <= ends <= datetime.now(UTC) + timedelta(days=90)
-    [row] = client.get("/api/v1/principals/loader/tokens", headers=AUTH_HEADER).json()
+    [row] = client.get("/api/v1/principals/loader/tokens", headers=AUTH_HEADER).json()["items"]
     assert datetime.fromisoformat(row["expires_at"]) == ends
     assert row["exceeds_policy"] is False
 
@@ -138,7 +138,7 @@ def test_past_the_maximum_is_422_naming_the_limit(client: TestClient) -> None:
     )
     assert refused.status_code == 422, refused.text
     assert "at most 90 days" in refused.text
-    assert client.get("/api/v1/principals/loader/tokens", headers=AUTH_HEADER).json() == []
+    assert client.get("/api/v1/principals/loader/tokens", headers=AUTH_HEADER).json()["items"] == []
 
 
 def test_no_expiry_needs_the_instance_to_allow_it_and_is_audited(
@@ -208,13 +208,13 @@ def test_the_lists_mark_a_token_past_the_policy(client: TestClient) -> None:
     old = _issue(client, {"name": "old"})
     _set_expiry(client, old["key_id"], None)
     for path in ("/api/v1/principals/loader/tokens", "/api/v1/tokens?owner=loader"):
-        rows = client.get(path, headers=AUTH_HEADER).json()
+        rows = client.get(path, headers=AUTH_HEADER).json()["items"]
         assert {row["name"]: row["exceeds_policy"] for row in rows} == {
             "fits": False,
             "old": True,
         }, path
     # The operator's bootstrap token is outside the policy.
-    admins = client.get("/api/v1/principals/admin/tokens", headers=AUTH_HEADER).json()
+    admins = client.get("/api/v1/principals/admin/tokens", headers=AUTH_HEADER).json()["items"]
     assert [row["exceeds_policy"] for row in admins] == [False]
     assert fits["key_id"] != old["key_id"]
 

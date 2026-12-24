@@ -19,7 +19,7 @@ describe("a saved language of table and column texts", () => {
         ...tableRoutes(),
         "GET /api/v1/tables/languages": {
           status: 200,
-          body: { main_language: "en", languages: ["de", "en"] },
+          body: { main_language: "en", items: ["de", "en"] },
         },
         "PATCH /api/v1/whoami": { status: 200, body: whoami("admin", true) },
       },
@@ -63,7 +63,7 @@ describe("a saved language of table and column texts", () => {
         [`GET ${TABLE_PATH}`]: { status: 200, body: view },
         "GET /api/v1/tables/languages": {
           status: 200,
-          body: { main_language: "en", languages: ["de", "en"] },
+          body: { main_language: "en", items: ["de", "en"] },
         },
         "PATCH /api/v1/whoami": { status: 200, body: whoami("admin", true) },
       },

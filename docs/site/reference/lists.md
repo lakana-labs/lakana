@@ -26,7 +26,7 @@ the list shows without it.
 |---|---|---|---|
 | Dropped tables of an environment | `lakana table list --dropped` | `READ_ENVIRONMENT`; a table you may not read is left out | drop time, newest first; equal times by table id |
 | Expiring tables | `lakana table expiring [--namespace NAMESPACE]` | `READ_ENVIRONMENT`; a table you may not read is left out | expiry time, soonest first; equal times by name, then id |
-| Namespaces | `lakana ns list [--parent PATH] [--depth 1]` | `READ_NAMESPACE` on the environment | the namespace's path parts, so `a`, `a.b`, then `ab` |
+| Namespaces | `lakana ns list [--parent PATH] [--depth 1]` | `READ_NAMESPACE` on the environment; a namespace you may not read is left out | the namespace's path parts, so `a`, `a.b`, then `ab` |
 | Orphans | `lakana orphans` | `READ_ENVIRONMENT`; an orphan you may not read is only counted as hidden | repository, then table name |
 | Artifacts | `lakana artifact list [--namespace NS]` | `READ_ENVIRONMENT`; an artifact you may not read is left out | namespace parts, then name |
 
@@ -41,11 +41,9 @@ request. See [What you may do with a table](table-list.md#what-you-may-do-with-a
 the parent at every depth, and `--depth 1` keeps only its direct children (the top level without a
 parent). They take `--limit` and `--cursor` like the lists above.
 
-A script that read one of these lists in one request now reads only its first 100 rows. Follow
-`X-Next-Cursor` (the expiring tables, the namespaces and the artifacts) or `next_cursor` (the
-dropped tables of an environment and the orphans), or use `client.tables.iter_dropped(env)`,
-`client.tables.iter_expiring(env)`, `client.namespaces.iter(env)`, `client.orphans.iter(env)` and
-`client.artifacts.iter(env)`, which walk every page.
+One request reads only the first page of these lists. Follow `next_cursor`, or use
+`client.tables.iter_dropped(env)`, `client.tables.iter_expiring(env)`, `client.namespaces.iter(env)`,
+`client.orphans.iter(env)` and `client.artifacts.iter(env)`, which walk every page.
 
 ## Filters
 
@@ -77,9 +75,17 @@ It does not take `--env`.
 
 ## Paging
 
-`--limit` (`limit`) is the most rows per page: 1 to 200, 100 by default. When more rows follow, the
-route answers with the header `X-Next-Cursor`, and the command prints the line that shows the next
-page:
+Every list of the platform API answers the same way, the short ones too, such as the environments or
+the members of a group:
+
+```json
+{"items": [], "next_cursor": null}
+```
+
+`limit` (`--limit`) is the most rows per page: 1 to 1,000, 100 by default. When more rows follow,
+`next_cursor` holds a text: send it as `cursor` with the same filters for the next page. It is
+`null` on the last page. A row you may not read is left out before the page is cut, so it never makes a
+page short. The command prints the line that shows the next page:
 
 <!-- output -->
 ```text
@@ -87,14 +93,26 @@ More results: lakana runs list --env dev --status failed --limit 50 --cursor eyJ
 ```
 
 With `--output json` the line goes to stderr, so the JSON on stdout stays one list. The cursor is
-opaque: pass it back unchanged, with the same filters and the same limit.
+opaque: pass it back unchanged, with the same filters and the same order. `limit` may change from one
+page to the next. Every page checks your rights again, so a cursor opens nothing.
 
 A page continues strictly after the last row of the previous one. A run, query or deploy that
 arrives while you page is never shown twice, and none that was there is skipped. The one exception
 is a query that changes from queued to running between two pages, which moves to another part of
-the order of queries. The cursor belongs to its list: the cursor of the runs list is refused by the
-queries list, with `422` and a message that names both lists, and so is the cursor of the queries of
-one environment by the list of every environment. Start again without `cursor`.
+the order of queries.
+
+A cursor belongs to its list, its filters, its order and the person who got it. The search, the
+glossary's terms and the lists of tables read texts in your language, so their cursor also belongs
+to the language: a program that pages sends the same `lang`, or the same `Accept-Language` header,
+with every page. With any other question a cursor is
+refused with `422` and the code `cursor_mismatch`; one that was cut short or changed has the code
+`cursor_invalid`. The runs of an A/B test also answer `cursor_invalid` when the entry the last page
+ended with has left the list since. Start again without `cursor`. An upgrade may end the cursors that were given out
+before it, so do not store one.
+
+These answers are not lists and do not page this way: the
+[graph](graph.md) routes, whose pages hold nodes and the edges between them, and
+`GET /api/v1/environments/{env}/orphaned-locations`, which reports what one look at the storage found.
 
 ## Sorting
 
@@ -157,7 +175,8 @@ direction, is `422` with the fields the list takes.
 |---|---|
 | a status, trigger, origin, `sort`, `order` or `limit` that is not allowed | `422`; the message names the parameter and the allowed values |
 | `since` without a time zone, or not a time | `422`; the message shows how to write it |
-| a cursor that was not issued, or came from another list or another order | `422` |
+| a cursor that was cut short, changed or never issued | `422`, `cursor_invalid` |
+| a cursor of another list, other filters, another order or another person | `422`, `cursor_mismatch` |
 | an unknown repository | `404` |
 | a caller who may not read the environment | `403` |
 | a manager's list that shows other people's queries, or a page of the audit log that shows other people's events, and could not be recorded in the audit log (see [Audit](#audit)) | `503` with `Retry-After`; nothing is listed, and the message names the cause |
@@ -252,14 +271,13 @@ How much text a new event stores is set on the server and every worker:
 | Every run that matches | `client.runs.iter(env, ...)` | the same route, page by page |
 | Queries | `client.queries.list(env, ...)`; `client.queries.list_page(env, ...)` | `GET /api/v1/environments/{env}/queries?include_ended=&status=&submitter=&origin=&since=&limit=&cursor=` |
 | Queries of every environment | `client.queries.list_all(...)`; `client.queries.iter_all(...)` | `GET /api/v1/queries?environment=&include_ended=&status=&submitter=&origin=&since=&limit=&cursor=`; answers `{"items": [...], "next_cursor": ...}` |
-| Environments where you may query | `client.queries.environments()` | `GET /api/v1/queries/environments`; answers `[{"name": ..., "protected": ...}]`, by name |
+| Environments where you may query | `client.queries.environments()` | `GET /api/v1/queries/environments`; answers `{"items": [{"name": ..., "protected": ...}], "next_cursor": ...}`, by name |
 | Deploys | `client.deploys.list(env, ...)`; `client.deploys.list_page(env, ...)` | `GET /api/v1/environments/{env}/deploys?repository=&limit=&cursor=` |
 | Dropped tables of an environment | `client.tables.list_dropped_page(env, ...)`; `client.tables.iter_dropped(env)` | `GET /api/v1/environments/{env}/dropped-tables?limit=&cursor=`; answers `{"items": [...], "next_cursor": ...}` |
 | Expiring tables | `client.tables.expiring(env, ...)`; `client.tables.expiring_page(env, ...)`; `client.tables.iter_expiring(env, ...)` | `GET /api/v1/environments/{env}/expiring-tables?within_days=&namespace=&limit=&cursor=` |
 | Namespaces | `client.namespaces.list(env, ...)`; `client.namespaces.list_page(env, ...)`; `client.namespaces.iter(env, ...)` | `GET /api/v1/environments/{env}/namespaces?parent=&depth=&limit=&cursor=` |
 
-The routes answer with a JSON list, as they did before they could be paged, and the cursor of the
-next page is in the `X-Next-Cursor` header (absent on the last page). `list` returns the rows of
+The routes answer `{"items": [...], "next_cursor": ...}` ([Paging](#paging)). `list` returns the rows of
 one page; `list_page` returns a page with `items` and `next_cursor`. The SDK takes a status or
 trigger as one word or a list of words, and `since` as a `datetime` with a time zone.
 

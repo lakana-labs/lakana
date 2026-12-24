@@ -140,6 +140,38 @@ export class ApiError extends Error {
   }
 }
 
+/** How many pages without an entry may follow each other before a list counts as endless. */
+const MOST_EMPTY_PAGES = 100;
+
+/**
+ * Guards one walk through the pages of a list against a list that never ends.
+ *
+ * @returns A function that takes the cursor and the number of entries of each page read, in
+ *   turn, and gives the cursor to read next, null after the last page. It throws an
+ *   {@link ApiError} when the server sends a cursor again, or page after page without an entry.
+ */
+export function pageWalk(): (nextCursor: string | null, entries: number) => string | null {
+  const seen = new Set<string>();
+  let empty = 0;
+  return (nextCursor, entries) => {
+    if (nextCursor === null) {
+      return null;
+    }
+    empty = entries === 0 ? empty + 1 : 0;
+    if (seen.has(nextCursor) || empty >= MOST_EMPTY_PAGES) {
+      throw new ApiError(
+        200,
+        "http_error",
+        seen.has(nextCursor)
+          ? "The server sent the same page cursor twice, so the list would never end. Reload the page; if it happens again, upgrade the server."
+          : `The server sent ${String(MOST_EMPTY_PAGES)} empty pages in a row, so the list might never end. Reload the page; if it happens again, upgrade the server.`,
+      );
+    }
+    seen.add(nextCursor);
+    return nextCursor;
+  };
+}
+
 /**
  * Keeps the session's CSRF token for the requests that follow, in every tab of this origin, or
  * forgets it.
@@ -560,6 +592,21 @@ function needsStepUp(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403 && error.code === "step_up_required";
 }
 
+/**
+ * One page of a list.
+ *
+ * @template T - One entry of the list.
+ */
+interface ListPage<T> {
+  /** The entries of the page. */
+  readonly items: readonly T[];
+  /** The cursor of the next page; null on the last. */
+  readonly nextCursor: string | null;
+}
+
+/** The most entries the server puts on one page of a list. */
+const LONGEST_PAGE = 1000;
+
 /** The interface's way into the REST API. */
 export const api = {
   /**
@@ -593,24 +640,51 @@ export const api = {
   },
 
   /**
-   * Reads one page of a list whose route names the next page in `X-Next-Cursor`. A read of a
-   * list never asks for a passkey touch, so there is no step-up retry.
+   * Reads one page of a list. A read of a list never asks for a passkey touch, so there is no
+   * step-up retry.
    *
+   * @template T - One entry of the list.
    * @param path - The path under the server, with its query.
    * @param options - Whether the read is a background poll; no by default.
-   * @returns The parsed page, for the caller to type, and the cursor of the next one, null on
-   *   the last.
+   * @returns The entries of the page, and the cursor of the next one, null on the last.
    * @throws {ApiError} for a refusal or an unreachable server.
    */
-  async page(
-    path: string,
-    options: RequestOptions = {},
-  ): Promise<{ readonly body: unknown; readonly nextCursor: string | null }> {
-    const response = await exchangeWith("GET", path, { accept: "application/json" }, options);
-    return {
-      body: await json<unknown>(response),
-      nextCursor: response.headers.get("X-Next-Cursor"),
-    };
+  async page<T>(path: string, options: RequestOptions = {}): Promise<ListPage<T>> {
+    const page = await send<{ readonly items: readonly T[]; readonly next_cursor: string | null }>(
+      "GET",
+      path,
+      undefined,
+      options,
+    );
+    return { items: page.items, nextCursor: page.next_cursor };
+  },
+
+  /**
+   * Reads a list to its end, for a screen that shows or searches all of it: a first page as
+   * long as the server likes, then the longest ones.
+   *
+   * @template T - One entry of the list.
+   * @param path - The path under the server, with its query but no `limit` or `cursor`.
+   * @param options - Whether the reads are a background poll; no by default.
+   * @returns Every entry, in the server's order.
+   * @throws {ApiError} for a refusal, an unreachable server, or a list that would never end.
+   */
+  async every<T>(path: string, options: RequestOptions = {}): Promise<readonly T[]> {
+    const first = await api.page<T>(path, options);
+    const items = [...first.items];
+    const walk = pageWalk();
+    let cursor = walk(first.nextCursor, first.items.length);
+    const more = path.includes("?") ? "&" : "?";
+    while (cursor !== null) {
+      // Each page starts where the one before it ended.
+      const page: ListPage<T> = await api.page<T>(
+        `${path}${more}limit=${String(LONGEST_PAGE)}&cursor=${encodeURIComponent(cursor)}`,
+        options,
+      );
+      items.push(...page.items);
+      cursor = walk(page.nextCursor, page.items.length);
+    }
+    return items;
   },
 
   /**

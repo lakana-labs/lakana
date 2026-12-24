@@ -193,7 +193,13 @@ def test_table_expiring_lists_what_is_due_with_the_rule(tmp_path: Path) -> None:
     api.on(
         "GET",
         "/api/v1/environments/dev/expiring-tables",
-        json=[_RETENTION, {**_RETENTION, "name": "daily", "source": "environment", "set_by": None}],
+        json={
+            "items": [
+                _RETENTION,
+                {**_RETENTION, "name": "daily", "source": "environment", "set_by": None},
+            ],
+            "next_cursor": None,
+        },
     )
     result = invoke(
         make_state(tmp_path, api), "table", "expiring", "--within", "14d", "--env", "dev"
@@ -209,7 +215,9 @@ def test_table_expiring_lists_what_is_due_with_the_rule(tmp_path: Path) -> None:
 
 def test_table_expiring_says_when_nothing_is_due(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", "/api/v1/environments/dev/expiring-tables", json=[])
+    api.on(
+        "GET", "/api/v1/environments/dev/expiring-tables", json={"items": [], "next_cursor": None}
+    )
     result = invoke(make_state(tmp_path, api), "table", "expiring", "--env", "dev")
     assert result.exit_code == 0, result.stderr
     assert "No table in dev expires within the warning window" in _plain(result.stdout)
@@ -229,13 +237,13 @@ def test_table_expiring_refuses_a_bad_window(tmp_path: Path, within: str) -> Non
 def test_table_list_shows_an_expires_column_only_when_one_expires_soon(tmp_path: Path) -> None:
     api = FakeApi()
     soon = {**_TABLE, "expires_at": "2026-10-23T12:00:00Z", "expires_soon": True}
-    api.on("GET", _BASE, json=[soon, {**_TABLE, "name": "other"}])
+    api.on("GET", _BASE, json={"items": [soon, {**_TABLE, "name": "other"}], "next_cursor": None})
     listed = invoke(make_state(tmp_path, api), "table", "list", "gold", "--env", "dev")
     assert listed.exit_code == 0, listed.stderr
     assert "expires" in _plain(listed.stdout) and "in 3 days" in _plain(listed.stdout)
 
     calm = FakeApi()
-    calm.on("GET", _BASE, json=[_TABLE])
+    calm.on("GET", _BASE, json={"items": [_TABLE], "next_cursor": None})
     plain = invoke(make_state(tmp_path, calm), "table", "list", "gold", "--env", "dev")
     assert "expires" not in _plain(plain.stdout)
 

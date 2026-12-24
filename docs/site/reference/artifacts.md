@@ -519,7 +519,7 @@ task attempt sees the uploads of its own attempt. An upload in an artifact you m
 write is left out, because you could not withdraw it. The list does not say how many files an
 upload has sent. A line below the table names the next step, `uploads abort`.
 
-`--limit` (1 to 500, default 100) is the page size, `--cursor` continues from the `More:
+`--limit` (1 to 1,000, default 100) is the page size, `--cursor` continues from the `More:
 --cursor ...` line of the previous page (with the same artifact name), and `--all` follows every
 page (not together with `--cursor`). `--output json` prints `items` (each `upload_id`,
 `artifact`, `created_at`, `expires_at`) and `next_cursor`; with `--all` it prints the list of
@@ -671,13 +671,13 @@ server's info route (`GET /api/v1/info`).
 | `POST /namespaces/{path}/artifacts/{name}/uploads` | Begin an upload: send the manifest; the answer lists the files the store does not have. Creates the artifact on first use. | `WRITE_TABLE`, and `CREATE_TABLE` for a new name |
 | `PUT /namespaces/{path}/artifacts/{name}/uploads/{upload_id}/blobs/{sha256}` | Send one file. | `WRITE_TABLE` |
 | `POST /namespaces/{path}/artifacts/{name}/uploads/{upload_id}/commit` | Turn the complete upload into the next version. Repeating it for the same upload returns the same version (the sources of the first commit stand). A model's upload is committed with its record through [the model's own route](models.md#rest) instead. | `WRITE_TABLE`, and `READ_TABLE` on each source |
-| `GET /artifacts/uploads` (optional `name`, `limit`, `cursor` queries) | List your own open uploads, newest first: `{items: [{upload_id, artifact, created_at, expires_at}], next_cursor}`. `name` is `namespace.name`; `limit` is 1 to 500 (default 100); `cursor` is the previous `next_cursor`. | `READ_ENVIRONMENT`, and `WRITE_TABLE` on each artifact |
+| `GET /artifacts/uploads` (optional `name`, `limit`, `cursor` queries) | List your own open uploads, newest first: `{items: [{upload_id, artifact, created_at, expires_at}], next_cursor}`. `name` is `namespace.name`; `limit` is 1 to 1,000 (default 100); `cursor` is the previous `next_cursor`. | `READ_ENVIRONMENT`, and `WRITE_TABLE` on each artifact |
 | `DELETE /namespaces/{path}/artifacts/{name}/uploads/{upload_id}` | Withdraw an open upload. | `WRITE_TABLE` |
 | `DELETE /namespaces/{path}/artifacts/{name}/versions/{version}` | Delete one version's files. The answer is `200` with the version and, added to its fields, `freed_files`, `freed_bytes`, `kept_files`, `kept_bytes` and `kept` (`reason`, `files`, `bytes`, `version`), as under `versions delete`. | `DROP_TABLE`; from the web interface also a passkey touch within the last 15 minutes (403 `step_up_required`) |
 | `DELETE /namespaces/{path}/artifacts/{name}` | Drop the artifact. | `DROP_TABLE`; from the web interface also a passkey touch within the last 15 minutes (403 `step_up_required`) |
-| `GET /artifacts` (optional `namespace`, `limit`, `cursor` queries) | List the artifacts you may read, as an array in namespace and name order. Each item has `defined_by` (`{repository, path}` or `null`), `keep_versions` (a number or `null`) and `actions` (see below). `limit` is 1 to 200 (default 100); the `X-Next-Cursor` header holds the `cursor` of the next page and is absent on the last. | `READ_ENVIRONMENT`, then `READ_TABLE` for each |
+| `GET /artifacts` (optional `namespace`, `limit`, `cursor` queries) | List the artifacts you may read, in namespace and name order: `{items: [...], next_cursor}`. Each item has `defined_by` (`{repository, path}` or `null`), `keep_versions` (a number or `null`) and `actions` (see below). `limit` is 1 to 1,000 (default 100); `cursor` is the previous `next_cursor`. | `READ_ENVIRONMENT`, then `READ_TABLE` for each |
 | `GET /namespaces/{path}/artifacts/{name}` | Show one artifact. | `READ_TABLE` |
-| `GET /namespaces/{path}/artifacts/{name}/versions` | List the versions, without files. | `READ_TABLE` |
+| `GET /namespaces/{path}/artifacts/{name}/versions` (optional `limit`, `cursor` queries) | List the versions, without files: `{items: [...], next_cursor}`. | `READ_TABLE` |
 | `GET /namespaces/{path}/artifacts/{name}/versions/{version}` | Show one version with its files; `{version}` is a number or `current`. | `READ_TABLE` |
 | `GET /namespaces/{path}/artifacts/{name}/versions/{version}/blobs/{sha256}` | Download one file. | `READ_TABLE` |
 

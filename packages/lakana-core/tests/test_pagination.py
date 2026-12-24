@@ -12,10 +12,14 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 
 from lakana_core.errors import ValidationError
+from lakana_core.models.namespace import NAMESPACE_PATH_MAX
 from lakana_core.pagination import (
     _BAD_CURSOR,
     _OTHER_LIST,
     BIGINT_KEY,
+    CURSOR_MAX_LENGTH,
+    LONGEST_KEY_CHARS,
+    NAMESPACE_CURSOR_MAX_LENGTH,
     SMALLINT_KEY,
     CursorValue,
     KeyType,
@@ -25,13 +29,16 @@ from lakana_core.pagination import (
     decode_cursor,
     decode_key_cursor,
     decode_sorted_cursor,
+    decode_tuple_cursor,
     encode_cursor,
     encode_key_cursor,
     encode_sorted_cursor,
+    encode_tuple_cursor,
     instant_key,
     last_if_missing,
     page_in_order,
     parse_choices,
+    stores_nul,
 )
 
 _AT = datetime(2026, 10, 11, 12, 0, tzinfo=UTC)
@@ -252,8 +259,6 @@ def test_a_sorted_cursor_that_was_not_issued_is_refused(body: bytes) -> None:
         ('["t", "not a time"]', datetime),
         ('["t", "9999-12-31T23:59:59-05:00"]', datetime),
         ('["t", "0001-01-01T00:00:00+05:00"]', datetime),
-        ('["s", "a\\tb"]', str),
-        ('["s", "a\\u007fb"]', str),
         ('["s", "a\\u0000b"]', str),
         ('["s", "a\\ud800"]', str),
         ('["s", 1]', str),
@@ -300,15 +305,77 @@ def test_an_integer_key_wants_the_integer_tag() -> None:
         decode_sorted_cursor("tables", "health:asc", c, (SMALLINT_KEY,))
 
 
-@pytest.mark.parametrize("character", ["\x00", "\t", "\x1f", "\x7f", "\ud800"])
-def test_both_cursor_decoders_refuse_the_same_characters(character: str) -> None:
-    text = f"a{character}b"
+def _read_back(text: str, *, nul: bool) -> list[str]:
+    """Send a stored name through the cursor of each kind of list and back.
+
+    Parameters
+    ----------
+    text
+        The name.
+    nul
+        Whether the database can hold a NUL.
+
+    Returns
+    -------
+    list of str
+        What a key cursor, a tuple cursor and a sorted cursor give back.
+    """
+    key = decode_key_cursor("terms", encode_key_cursor("terms", text), nul=nul)
+    several = decode_tuple_cursor("orphans", encode_tuple_cursor("orphans", (text, "z")), nul=nul)
+    ordered = encode_sorted_cursor("tables", "name:asc", (text,), ID)
+    values = decode_sorted_cursor("tables", "name:asc", ordered, (str,), nul=nul).values
+    return [key, several[0], str(values[0])]
+
+
+@pytest.mark.parametrize(
+    "character", ["\t", "\n", "\x01", "\x1f", "\x7f", "\x85", "\u202e", '"', "\\"]
+)
+def test_a_cursor_gives_back_every_name_a_list_may_hold(character: str) -> None:
+    """A list takes the cursor it issued, whatever the last name of the page holds."""
+    name = f"a{character}b"
+    assert _read_back(name, nul=False) == [name] * 3
+    first = _page([name, "z"], limit=1)
+    assert _page([name, "z"], limit=1, cursor=first.next_cursor).items == ["z"]
+
+
+def test_a_nul_is_taken_only_where_the_database_can_hold_one() -> None:
+    """SQLite stores a NUL and compares it; Postgres holds none and refuses it as a parameter."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    assert _read_back("a\x00b", nul=True) == ["a\x00b"] * 3
+    for decode in (
+        lambda: decode_key_cursor("terms", encode_key_cursor("terms", "a\x00b")),
+        lambda: decode_tuple_cursor("o", encode_tuple_cursor("o", ("a\x00b",))),
+        lambda: decode_sorted_cursor(
+            "tables", "name:asc", encode_sorted_cursor("tables", "name:asc", ("\x00",), ID), (str,)
+        ),
+    ):
+        with pytest.raises(ValidationError, match="cursor is not valid"):
+            decode()
+    for url, holds in (("sqlite://", True), ("postgresql+pg8000://lakana@localhost/l", False)):
+        engine = create_engine(url)
+        with Session(engine) as session:
+            assert stores_nul(session) is holds
+        engine.dispose()
+
+
+@pytest.mark.parametrize("nul", [False, True])
+def test_a_lone_surrogate_is_refused_everywhere(nul: bool) -> None:
+    """No database holds one, so no issued cursor does."""
     with pytest.raises(ValidationError, match="cursor is not valid"):
-        decode_key_cursor("terms", encode_key_cursor("terms", text))
-    with pytest.raises(ValidationError, match="cursor is not valid"):
-        decode_sorted_cursor(
-            "tables", "name:asc", encode_sorted_cursor("tables", "name:asc", (text,), ID), (str,)
-        )
+        _read_back("a\ud800", nul=nul)
+
+
+def test_the_longest_names_of_control_characters_fit_the_cursors_the_routes_take() -> None:
+    """The parameter's bound never refuses a cursor that the list issued."""
+    longest = encode_sorted_cursor(
+        "tables", "namespace:desc", ("\x01" * LONGEST_KEY_CHARS, "2" * 32), ID
+    )
+    assert len(longest) <= CURSOR_MAX_LENGTH
+    rows = ["\x01" * NAMESPACE_PATH_MAX, "\x02"]
+    issued = _page(rows, limit=1, kind="namespaces").next_cursor
+    assert issued is not None and len(issued) <= NAMESPACE_CURSOR_MAX_LENGTH
 
 
 def _page(
@@ -382,14 +449,34 @@ def test_page_in_order_breaks_equal_primary_keys_by_the_tiebreak() -> None:
     assert second == ([("t1", "c")], None)
 
 
+def test_page_in_order_runs_each_part_of_the_key_its_own_way() -> None:
+    rows = [("t2", "b"), ("t1", "a"), ("t2", "a"), ("t1", "b")]
+    seen: list[tuple[str, str]] = []
+    cursor: str | None = None
+    while True:
+        page = page_in_order(
+            rows,
+            kind="k",
+            key_of=lambda r: r,
+            limit=1,
+            cursor=cursor,
+            descending=(True, False),
+        )
+        seen += page.items
+        cursor = page.next_cursor
+        if cursor is None:
+            break
+    assert seen == [("t2", "a"), ("t2", "b"), ("t1", "a"), ("t1", "b")]
+
+
 def test_page_in_order_refuses_a_key_that_is_not_unique() -> None:
     with pytest.raises(ValueError, match="unique"):
         _page(["a", "a"])
 
 
-@pytest.mark.parametrize("limit", [0, -1, 201])
+@pytest.mark.parametrize("limit", [0, -1, 1001])
 def test_page_in_order_refuses_a_limit_out_of_range(limit: int) -> None:
-    with pytest.raises(ValidationError, match=rf"limit must be between 1 and 200; got {limit}\."):
+    with pytest.raises(ValidationError, match=rf"limit must be between 1 and 1000; got {limit}\."):
         _page(["a"], limit=limit)
 
 

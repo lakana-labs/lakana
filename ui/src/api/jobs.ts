@@ -395,8 +395,8 @@ export interface FailedRunOut {
 export interface FailedRunsOut {
   /** One row per job (or per repository, for its runs of no job), newest end first. */
   readonly items: readonly FailedRunOut[];
-  /** Whether the server left rows out; choosing an environment shows them. */
-  readonly truncated: boolean;
+  /** The cursor of the next page; null when no rows were left out. */
+  readonly next_cursor: string | null;
 }
 
 /** One page of the runs of every environment, as `GET /api/v1/runs` answers it. */
@@ -492,13 +492,15 @@ export async function listJobRuns(
   if (cursor !== null) {
     query.set("cursor", cursor);
   }
-  const page = await api.page(withQuery(environmentPath(environment, "/runs"), query), options);
-  return { items: page.body as readonly RunOut[], nextCursor: page.nextCursor };
+  const page = await api.page<RunOut>(
+    withQuery(environmentPath(environment, "/runs"), query),
+    options,
+  );
+  return { items: page.items, nextCursor: page.nextCursor };
 }
 
 /**
- * Lists an environment's jobs; a poll, so it never counts as the person's activity. Jobs are not
- * paged.
+ * Lists an environment's jobs; a poll, so it never counts as the person's activity.
  *
  * @param environment - The environment.
  * @param repository - Only this repository's jobs; all of them by default.
@@ -514,12 +516,7 @@ export function listJobs(
   const path = environmentPath(environment, "/jobs");
   const query = repository === undefined ? new URLSearchParams() : repositoryQuery(repository);
   setSort(query, sort);
-  return api.request<readonly JobOut[]>(
-    "GET",
-    query.size === 0 ? path : withQuery(path, query),
-    undefined,
-    { background: true },
-  );
+  return api.every<JobOut>(query.size === 0 ? path : withQuery(path, query), { background: true });
 }
 
 /**
@@ -583,13 +580,13 @@ export async function listAllRuns(
  * @throws {ApiError} for a refusal; with an environment, 403 or 404.
  */
 export function listFailedRuns(environment: string | null): Promise<FailedRunsOut> {
-  const path = "/api/v1/runs/failed";
-  return api.request<FailedRunsOut>(
-    "GET",
-    environment === null ? path : withQuery(path, new URLSearchParams({ environment })),
-    undefined,
-    { background: true },
-  );
+  const query = new URLSearchParams({ limit: String(RUNS_PAGE) });
+  if (environment !== null) {
+    query.set("environment", environment);
+  }
+  return api.request<FailedRunsOut>("GET", withQuery("/api/v1/runs/failed", query), undefined, {
+    background: true,
+  });
 }
 
 /**
@@ -656,13 +653,13 @@ export async function listTaskHistory(
     query.set("cursor", cursor);
   }
   const page = await api.request<{
-    readonly attempts: readonly TaskHistoryEntryOut[];
+    readonly items: readonly TaskHistoryEntryOut[];
     readonly next_cursor: string | null;
   }>(
     "GET",
     withQuery(jobApiPath(environment, job, `/tasks/${encodeURIComponent(task)}/attempts`), query),
   );
-  return { items: page.attempts, next_cursor: page.next_cursor };
+  return { items: page.items, next_cursor: page.next_cursor };
 }
 
 /**
@@ -871,7 +868,7 @@ const DEPLOYS_PAGE = 50;
  * @param repository - Only this repository's deploys; null for all.
  * @param cursor - The cursor of the page, or null for the first.
  * @param sort - The sort (`created`, `status`); null for the newest first.
- * @returns The page, with the cursor from `X-Next-Cursor`.
+ * @returns The page, with the cursor of the next one.
  * @throws {ApiError} for a refusal; 404 for an environment or a repository that does not exist.
  */
 export async function listDeploys(
@@ -889,8 +886,10 @@ export async function listDeploys(
   if (cursor !== null) {
     query.set("cursor", cursor);
   }
-  const page = await api.page(withQuery(environmentPath(environment, "/deploys"), query));
-  return { items: page.body as readonly DeployOut[], nextCursor: page.nextCursor };
+  const page = await api.page<DeployOut>(
+    withQuery(environmentPath(environment, "/deploys"), query),
+  );
+  return { items: page.items, nextCursor: page.nextCursor };
 }
 
 /**
@@ -919,7 +918,7 @@ export function getDeploy(environment: string, id: string): Promise<DeployOut> {
  * @throws {ApiError} for a refusal.
  */
 export function listDeployments(environment: string): Promise<readonly DeploymentOut[]> {
-  return api.request<readonly DeploymentOut[]>("GET", environmentPath(environment, "/deployments"));
+  return api.every<DeploymentOut>(environmentPath(environment, "/deployments"));
 }
 
 /**

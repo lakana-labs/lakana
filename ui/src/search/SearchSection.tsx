@@ -27,6 +27,9 @@ interface HitPage {
   readonly next_cursor: string | null;
 }
 
+/** The cursor of the page after the first hits: the search route is not asked yet, so it has none. */
+const NOT_READ = "not-read";
+
 /** Properties of {@link SearchSection}. */
 export interface SearchSectionProps {
   /** The environment searched. */
@@ -64,7 +67,7 @@ export function SearchSection({ environment, q, group, reload }: SearchSectionPr
   const first: Resource<HitPage> = {
     data: {
       items: group.results,
-      next_cursor: group.count > shown || group.capped ? String(shown) : null,
+      next_cursor: group.count > shown || group.capped ? NOT_READ : null,
     },
     error: null,
     failure: null,
@@ -75,8 +78,13 @@ export function SearchSection({ environment, q, group, reload }: SearchSectionPr
     useLaterPages(
       first,
       async (from) => {
-        const page = await searchKindPage(environment, q, group.kind, from as string);
-        return { items: page.items, next_cursor: page.nextCursor };
+        if (from !== NOT_READ) {
+          const page = await searchKindPage(environment, q, group.kind, from);
+          return { items: page.items, next_cursor: page.nextCursor };
+        }
+        // Its own list starts with the hits already shown, in the same order: read a page beyond them.
+        const page = await searchKindPage(environment, q, group.kind, null, shown);
+        return { items: page.items.slice(shown), next_cursor: page.nextCursor };
       },
       "tbody tr",
     );

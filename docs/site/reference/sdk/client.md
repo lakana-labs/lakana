@@ -128,8 +128,8 @@ Matching ignores case and finds the text anywhere in a name, label or descriptio
 | `q` | `str` | required | The text, 1 to 200 characters after trimming. |
 | `kind` | `str | None` | `None` | Only this kind of hit: ``table``, ``column``, ``run``, ``principal`` or ``term`` today. The list is open: a newer server may add kinds, and this method passes any value on. |
 | `model_kind` | `str | None` | `None` | Only tables whose asset header declares this ``kind``: ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature`` today (an open list too); other hits are left out. |
-| `limit` | `int` | `20` | Hits per page, 1 to 100. |
-| `offset` | `int` | `0` | Hits to skip, for the next page. |
+| `limit` | `int` | `20` | Hits per page, 1 to 1,000. |
+| `offset` | `int` | `0` | Hits to skip, for the next page. The hits before them are read again on every call: for a long list, ask for a larger `limit` instead. |
 | `lang` | `str | None` | `None` | The language to match translated texts in, such as ``de`` or ``fr-CH``; without it, your profile's language, else the instance's main language. |
 
 Returns: `SearchPage`. The page; ``has_more`` says whether to ask again with a larger ``offset``.

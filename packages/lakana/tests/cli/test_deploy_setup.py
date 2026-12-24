@@ -56,7 +56,7 @@ def test_first_run_creates_dev_then_the_secret_then_binds_it() -> None:
     api = FakeApi()
     api.on("GET", _ENV_PATH, status=404, json={"detail": "not found"})
     api.on("POST", "/api/v1/environments", status=201, json=_dev(None))
-    api.on("GET", _SECRETS_PATH, status=200, json=[])
+    api.on("GET", _SECRETS_PATH, status=200, json={"items": [], "next_cursor": None})
     api.on("POST", _SECRETS_PATH, status=201, json=_SECRET)
     api.on("PATCH", _STORAGE_PATH, status=200, json=_dev("seaweedfs-s3"))
 
@@ -94,7 +94,7 @@ def test_format_1_storage_secret_is_set_again_once() -> None:
     """The bundle's own secret at format 1 is rotated with its own values, and says so."""
     api = FakeApi()
     api.on("GET", _ENV_PATH, status=200, json=_dev("seaweedfs-s3"))
-    api.on("GET", _SECRETS_PATH, status=200, json=[_SECRET])
+    api.on("GET", _SECRETS_PATH, status=200, json={"items": [_SECRET], "next_cursor": None})
     api.on("PATCH", _ROTATE_PATH, status=200, json=_SECRET_2)
     out = io.StringIO()
 
@@ -113,7 +113,7 @@ def test_second_run_after_rotation_rotates_nothing() -> None:
     """Once the listing shows format 2, a restart rotates nothing."""
     api = FakeApi()
     api.on("GET", _ENV_PATH, status=200, json=_dev("seaweedfs-s3"))
-    api.on("GET", _SECRETS_PATH, status=200, json=[_SECRET_2])
+    api.on("GET", _SECRETS_PATH, status=200, json={"items": [_SECRET_2], "next_cursor": None})
     out = io.StringIO()
 
     setup.run_setup(api.client(), access_key="ak", secret_key="sk", out=out)
@@ -128,7 +128,9 @@ def test_other_secrets_at_format_1_are_left_alone() -> None:
     other = {**_SECRET, "name": "git-token", "id": "00000000-0000-0000-0000-000000000002"}
     api = FakeApi()
     api.on("GET", _ENV_PATH, status=200, json=_dev("seaweedfs-s3"))
-    api.on("GET", _SECRETS_PATH, status=200, json=[_SECRET_2, other])
+    api.on(
+        "GET", _SECRETS_PATH, status=200, json={"items": [_SECRET_2, other], "next_cursor": None}
+    )
 
     setup.run_setup(api.client(), access_key="ak", secret_key="sk", out=io.StringIO())
 
@@ -153,7 +155,7 @@ def test_listing_without_a_format_field_reads_as_format_1_and_is_rotated() -> No
     old = {k: v for k, v in _SECRET.items() if k not in ("format_version", "key_id")}
     api = FakeApi()
     api.on("GET", _ENV_PATH, status=200, json=_dev("seaweedfs-s3"))
-    api.on("GET", _SECRETS_PATH, status=200, json=[old])
+    api.on("GET", _SECRETS_PATH, status=200, json={"items": [old], "next_cursor": None})
     api.on("PATCH", _ROTATE_PATH, status=200, json=old)
 
     setup.run_setup(api.client(), access_key="ak", secret_key="sk", out=io.StringIO())
@@ -165,7 +167,7 @@ def test_rerun_creates_nothing() -> None:
     """Every step skips what exists."""
     api = FakeApi()
     api.on("GET", _ENV_PATH, status=200, json=_dev("seaweedfs-s3"))
-    api.on("GET", _SECRETS_PATH, status=200, json=[_SECRET_2])
+    api.on("GET", _SECRETS_PATH, status=200, json={"items": [_SECRET_2], "next_cursor": None})
 
     setup.run_setup(api.client(), access_key="ak", secret_key="sk", out=io.StringIO())
 
@@ -176,7 +178,7 @@ def test_existing_dev_without_secret_gets_secret_and_binding() -> None:
     """Resume after an interrupted first run."""
     api = FakeApi()
     api.on("GET", _ENV_PATH, status=200, json=_dev(None))
-    api.on("GET", _SECRETS_PATH, status=200, json=[])
+    api.on("GET", _SECRETS_PATH, status=200, json={"items": [], "next_cursor": None})
     api.on("POST", _SECRETS_PATH, status=201, json=_SECRET)
     api.on("PATCH", _STORAGE_PATH, status=200, json=_dev("seaweedfs-s3"))
 
@@ -196,7 +198,7 @@ def test_dev_recreated_with_another_endpoint_gets_the_bundles_endpoint_with_the_
     """
     api = FakeApi()
     api.on("GET", _ENV_PATH, status=200, json=_dev(None))
-    api.on("GET", _SECRETS_PATH, status=200, json=[_SECRET_2])
+    api.on("GET", _SECRETS_PATH, status=200, json={"items": [_SECRET_2], "next_cursor": None})
     api.on("PATCH", _STORAGE_PATH, status=200, json=_dev("seaweedfs-s3"))
     out = io.StringIO()
 
@@ -220,7 +222,7 @@ def test_secret_exists_but_unbound_only_binds() -> None:
     """
     api = FakeApi()
     api.on("GET", _ENV_PATH, status=200, json=_dev(None))
-    api.on("GET", _SECRETS_PATH, status=200, json=[_SECRET_2])
+    api.on("GET", _SECRETS_PATH, status=200, json={"items": [_SECRET_2], "next_cursor": None})
     api.on("PATCH", _STORAGE_PATH, status=200, json=_dev("seaweedfs-s3"))
 
     setup.run_setup(api.client(), access_key="ak", secret_key="sk", out=io.StringIO())
@@ -428,7 +430,7 @@ def test_main_succeeds_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None:
     _set_setup_env(monkeypatch)
     api = FakeApi()
     api.on("GET", _ENV_PATH, status=200, json=_dev("seaweedfs-s3"))
-    api.on("GET", _SECRETS_PATH, status=200, json=[_SECRET_2])
+    api.on("GET", _SECRETS_PATH, status=200, json={"items": [_SECRET_2], "next_cursor": None})
     _patch_client(monkeypatch, api)
 
     assert setup.main() == 0
@@ -524,7 +526,7 @@ def test_run_with_retry_forwards_out() -> None:
     api = FakeApi()
     api.on("GET", _ENV_PATH, status=404, json={"detail": "not found"})
     api.on("POST", "/api/v1/environments", status=201, json=_dev(None))
-    api.on("GET", _SECRETS_PATH, status=200, json=[])
+    api.on("GET", _SECRETS_PATH, status=200, json={"items": [], "next_cursor": None})
     api.on("POST", _SECRETS_PATH, status=201, json=_SECRET)
     api.on("PATCH", _STORAGE_PATH, status=200, json=_dev("seaweedfs-s3"))
     out = io.StringIO()
@@ -557,7 +559,7 @@ def test_main_writes_progress_to_the_live_stdout(
     api = FakeApi()
     api.on("GET", _ENV_PATH, status=404, json={"detail": "not found"})
     api.on("POST", "/api/v1/environments", status=201, json=_dev(None))
-    api.on("GET", _SECRETS_PATH, status=200, json=[])
+    api.on("GET", _SECRETS_PATH, status=200, json={"items": [], "next_cursor": None})
     api.on("POST", _SECRETS_PATH, status=201, json=_SECRET)
     api.on("PATCH", _STORAGE_PATH, status=200, json=_dev("seaweedfs-s3"))
     _patch_client(monkeypatch, api)

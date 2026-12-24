@@ -2162,12 +2162,12 @@ def test_a_listing_names_no_worker_of_the_kind_for_each_kind_of_row(
     assert "this maintenance run cannot start" in two.message
 
 
-@pytest.mark.parametrize("limit", [0, 201, -1])
-def test_a_limit_outside_1_to_200_is_refused(
+@pytest.mark.parametrize("limit", [0, 1001, -1])
+def test_a_limit_outside_1_to_1000_is_refused(
     session: Session, principal: PrincipalRef, tmp_path: Path, limit: int
 ) -> None:
     _env(session, principal, tmp_path, "dev")
-    with pytest.raises(ValidationError, match="between 1 and 200"):
+    with pytest.raises(ValidationError, match="between 1 and 1000"):
         QueryService(session, SUBMITTER).list_queries(principal, "dev", limit=limit)
 
 

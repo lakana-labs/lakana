@@ -8,10 +8,11 @@ from __future__ import annotations
 import dataclasses
 import uuid
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, Response
+from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import AuthorizationService, PrincipalRef
@@ -21,10 +22,11 @@ from lakana_core.runs.operator import operator_rights_each, run_actions
 from lakana_core.runs.selection import Selection
 from lakana_core.runs.service import RunService, RunView, TaskLogView, TaskRunView, WorkerView
 from lakana_server.api.platform.listing import (
-    CursorParam,
     OrderParam,
+    Page,
+    Paging,
     SortParam,
-    set_next_cursor,
+    get_paging,
     split_values,
 )
 from lakana_server.api.platform.schemas import (
@@ -216,39 +218,35 @@ def start_run(
     return run_out(view, run_words(authz, principal, [env])[env])
 
 
-@router.get("/runs", response_model=list[RunOut], responses=errors(403, 404))
-def list_runs(
-    env: str,
-    response: Response,
+@dataclass(frozen=True)
+class RunFilters:
+    """What a list of runs is narrowed to and sorted by.
+
+    The two lists take the same ones: `get_run_filters` declares and documents them once.
+    """
+
+    repository: str | None
+    status: list[str]
+    trigger: list[str]
+    job: str | None
+    since: datetime | None
+    sort: str | None
+    order: str | None
+
+
+def get_run_filters(
     repository: str | None = Query(default=None, max_length=255),
     status: list[str] = Query(default=[], max_length=16),
     trigger: list[str] = Query(default=[], max_length=16),
     job: str | None = Query(default=None, max_length=255),
     since: datetime | None = None,
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: CursorParam = None,
     sort: SortParam = None,
     order: OrderParam = None,
-    principal: PrincipalRef = Depends(get_principal),
-    service: RunService = Depends(get_run_service),
-    authz: AuthorizationService = Depends(get_grant_authorization),
-) -> list[RunOut]:
-    """List runs.
-
-    Lists runs, newest first, one page at a time, or in the order `sort` and `order` ask for:
-    runs of one name or state come newest first. The cursor of the next page is in the
-    `X-Next-Cursor` response header and is absent on the last page; send the same filters and
-    sort with every page. Needs `READ_ENVIRONMENT`. Answers 404 when the environment or
-    repository does not exist and 422 for a `limit` below 1, an unknown status, trigger, `sort`
-    or `order`, a `since` without a time zone, or a `cursor` this server did not issue for this
-    list in this order.
+) -> RunFilters:
+    """Read the filters and the sort of a list of runs.
 
     Parameters
     ----------
-    env
-        Environment name.
-    response
-        The response, to set the cursor header on.
     repository
         Only this repository's runs.
     status
@@ -262,10 +260,6 @@ def list_runs(
     since
         Only runs created at or after this ISO 8601 time, with a time zone
         (`2026-10-18T00:00:00Z`).
-    limit
-        Most runs returned (1 to 200).
-    cursor
-        The `X-Next-Cursor` of the previous page.
     sort
         What the list is sorted by: `created` (the default), `name` (the job's, else the
         repository's, in any letter case), `status`, `environment`, `trigger` (a run started
@@ -274,6 +268,99 @@ def list_runs(
     order
         `asc` or `desc`; by default `desc` for `created` (the newest first), `duration` (the
         longest first) and `tasks` (the most first), `asc` for the others.
+
+    Returns
+    -------
+    RunFilters
+        What the client asked for, its lists of values flattened.
+    """
+    return RunFilters(
+        repository=repository,
+        status=split_values(status),
+        trigger=split_values(trigger),
+        job=job,
+        since=since,
+        sort=sort,
+        order=order,
+    )
+
+
+def _run_page(
+    environment: str | None,
+    filters: RunFilters,
+    paging: Paging,
+    principal: PrincipalRef,
+    service: RunService,
+    authz: AuthorizationService,
+) -> RunPageOut:
+    """Answer one page of runs: of one environment, or of every one the caller may read.
+
+    Parameters
+    ----------
+    environment
+        Only this environment, refused when the caller may not read it; `None` for every one.
+    filters
+        The filters and the sort.
+    paging
+        The page size, and where in the list the page starts.
+    principal
+        The authenticated caller.
+    service
+        The run service.
+    authz
+        The authorization service, asked what the caller may do on each row.
+
+    Returns
+    -------
+    RunPageOut
+        The rows and the cursor of the next page.
+    """
+    views, next_cursor = service.list_all_runs_page(
+        principal,
+        environment=environment,
+        limit=paging.limit,
+        cursor=paging.cursor,
+        repository=filters.repository,
+        status=filters.status,
+        trigger=filters.trigger,
+        job=filters.job,
+        since=filters.since,
+        sort=filters.sort,
+        order=filters.order,
+    )
+    words = run_words(authz, principal, [view.environment for view in views])
+    return RunPageOut(
+        items=[run_out(view, words[view.environment]) for view in views],
+        next_cursor=paging.next(next_cursor),
+    )
+
+
+@router.get("/runs", response_model=RunPageOut, responses=errors(403, 404))
+def list_runs(
+    env: str,
+    filters: RunFilters = Depends(get_run_filters),
+    paging: Paging = Depends(get_paging),
+    principal: PrincipalRef = Depends(get_principal),
+    service: RunService = Depends(get_run_service),
+    authz: AuthorizationService = Depends(get_grant_authorization),
+) -> RunPageOut:
+    """List runs.
+
+    Lists runs, newest first, one page at a time, or in the order `sort` and `order` ask for: runs
+    of one name or state come newest first. `next_cursor` is the `cursor` of the next page and
+    `null` on the last; send the same filters and sort with every page. Needs `READ_ENVIRONMENT`.
+    Answers 404 when the environment or repository does not exist and 422 for a `limit` outside 1 to
+    1,000, an unknown status, trigger, `sort` or `order`, a `since` without a time zone, or a
+    `cursor` this server did not issue for this list in this order.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    filters
+        The filters and the sort, the same for one environment and for every one.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -283,25 +370,10 @@ def list_runs(
 
     Returns
     -------
-    list of RunOut
+    RunPageOut
         Without tasks.
     """
-    views, next_cursor = service.list_runs_page(
-        principal,
-        env,
-        repository=repository,
-        status=split_values(status),
-        trigger=split_values(trigger),
-        job=job,
-        since=since,
-        limit=limit,
-        cursor=cursor,
-        sort=sort,
-        order=order,
-    )
-    set_next_cursor(response, next_cursor)
-    words = run_words(authz, principal, [env])[env]
-    return [run_out(v, words) for v in views]
+    return _run_page(env, filters, paging, principal, service, authz)
 
 
 @router.get(
@@ -314,20 +386,19 @@ def task_history(
     job: Annotated[str, Path(min_length=1, max_length=255)],
     task: Annotated[str, Path(min_length=1, max_length=255)],
     repository: str | None = Query(default=None, max_length=255),
-    limit: int = Query(default=20),
-    cursor: str | None = Query(default=None, max_length=512),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: RunService = Depends(get_run_service),
 ) -> TaskHistoryPage:
     """List a task's attempts across runs.
 
-    Lists the attempts of one task of one job over all its runs, newest first, with what each
-    used (peak memory, processor time, bytes read), to see which task needs the most memory
-    or whether it grows from run to run. Needs `RUN` or `READ_ENVIRONMENT`. Answers an empty
-    list for a task the project declares that has not run yet, 404 when the environment or
-    repository does not exist or the job or task is unknown (no deployed project declares it
-    and no run attempted it), 409 when several repositories ran a job of this name and none was
-    named, and 422 for a `limit` outside 1 to 200 or a `cursor` this server did not issue.
+    Lists the attempts of one task of one job over all its runs, newest first, with what each used
+    (peak memory, processor time, bytes read), to see which task needs the most memory or whether it
+    grows from run to run. Needs `RUN` or `READ_ENVIRONMENT`. Answers an empty list for a task the
+    project declares that has not run yet, 404 when the environment or repository does not exist or
+    the job or task is unknown (no deployed project declares it and no run attempted it), 409 when
+    several repositories ran a job of this name and none was named, and 422 for a `limit` outside 1
+    to 1,000 or a `cursor` this server did not issue.
 
     Parameters
     ----------
@@ -339,10 +410,8 @@ def task_history(
         The task's name (its table, such as `silver.orders`).
     repository
         The repository; needed only when several repositories ran a job of this name.
-    limit
-        Most attempts returned (1 to 200).
-    cursor
-        The `next_cursor` of the previous page.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -354,11 +423,11 @@ def task_history(
         The attempts and the cursor of the next page.
     """
     entries, next_cursor = service.task_attempts(
-        principal, env, job, task, repository=repository, limit=limit, cursor=cursor
+        principal, env, job, task, repository=repository, limit=paging.limit, cursor=paging.cursor
     )
     return TaskHistoryPage(
-        attempts=[TaskHistoryEntryOut(**dataclasses.asdict(e)) for e in entries],
-        next_cursor=next_cursor,
+        items=[TaskHistoryEntryOut(**dataclasses.asdict(e)) for e in entries],
+        next_cursor=paging.next(next_cursor),
     )
 
 
@@ -398,14 +467,15 @@ def get_run(
 
 
 @router.get(
-    "/runs/{run_id}/checks", response_model=list[CheckResultOut], responses=errors(403, 404)
+    "/runs/{run_id}/checks", response_model=Page[CheckResultOut], responses=errors(403, 404)
 )
 def get_run_checks(
     env: str,
     run_id: uuid.UUID,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: RunService = Depends(get_run_service),
-) -> list[CheckResultOut]:
+) -> Page[CheckResultOut]:
     """List the check results of a run.
 
     Needs `RUN` or `READ_ENVIRONMENT`. Answers 404 when the run does not exist in the
@@ -417,6 +487,8 @@ def get_run_checks(
         Environment name.
     run_id
         The run's id.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -424,10 +496,11 @@ def get_run_checks(
 
     Returns
     -------
-    list of CheckResultOut
+    Page of CheckResultOut
         By task, then by check name.
     """
-    return [_check_out(v) for v in service.checks(principal, env, run_id)]
+    page = paging.cut(service.checks(principal, env, run_id), lambda v: (v.task, v.check))
+    return Page(items=[_check_out(v) for v in page.items], next_cursor=page.next_cursor)
 
 
 @router.post(
@@ -499,8 +572,7 @@ def list_checks(
         max_length=1024,
         description="Only this check's results, named `<namespace>.<table>/<check>`.",
     ),
-    limit: int = Query(default=50, ge=1, le=200),
-    cursor: str | None = Query(default=None, max_length=512),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: RunService = Depends(get_run_service),
 ) -> CheckResultPage:
@@ -519,11 +591,8 @@ def list_checks(
     check
         Only this check's results, named ``<namespace>.<table>/<check>`` as each result's
         `name` is.
-    limit
-        Most results returned (1 to 200).
-    cursor
-        The `next_cursor` of the previous page; send the same `table` and `check` with every
-        page.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -535,10 +604,10 @@ def list_checks(
         The page and the cursor of the next one.
     """
     items, next_cursor, hidden = service.list_checks(
-        principal, env, table=table, check=check, limit=limit, cursor=cursor
+        principal, env, table=table, check=check, limit=paging.limit, cursor=paging.cursor
     )
     return CheckResultPage(
-        items=[_check_out(v) for v in items], next_cursor=next_cursor, hidden=hidden
+        items=[_check_out(v) for v in items], next_cursor=paging.next(next_cursor), hidden=hidden
     )
 
 
@@ -685,11 +754,12 @@ def scheduler_status(
     return SchedulerOut(**dataclasses.asdict(service.scheduler_status(principal)))
 
 
-@scheduler_router.get("/workers", response_model=list[WorkerOut], responses=errors(403))
+@scheduler_router.get("/workers", response_model=Page[WorkerOut], responses=errors(403))
 def list_workers(
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: RunService = Depends(get_run_service),
-) -> list[WorkerOut]:
+) -> Page[WorkerOut]:
     """List the workers.
 
     Lists the registered workers and what each is doing. Needs `MANAGE_ENVIRONMENT` on the
@@ -697,6 +767,8 @@ def list_workers(
 
     Parameters
     ----------
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -704,70 +776,44 @@ def list_workers(
 
     Returns
     -------
-    list of WorkerOut
+    Page of WorkerOut
         By id. `status` is `alive` or `lost`; `takes` is `all`, `interactive` or `pipeline`;
         the three run ids say what it is doing; `caches` the sizes of its caches; `memory`
         the memory it last reported.
     """
-    return [worker_out(w) for w in service.list_workers(principal)]
+    page = paging.cut(service.list_workers(principal), lambda w: (w.id,))
+    return Page(items=[worker_out(w) for w in page.items], next_cursor=page.next_cursor)
 
 
-# Each list route declares and documents its own query parameters, which the OpenAPI document and
-# the REST reference are built from; these repeat those of `list_runs`, with `environment`.
-# jscpd:ignore-start
 @all_runs_router.get("", response_model=RunPageOut, responses=errors(403, 404))
 def list_all_runs(
     environment: str | None = Query(default=None, max_length=255),
-    repository: str | None = Query(default=None, max_length=255),
-    status: list[str] = Query(default=[], max_length=16),
-    trigger: list[str] = Query(default=[], max_length=16),
-    job: str | None = Query(default=None, max_length=255),
-    since: datetime | None = None,
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: CursorParam = None,
-    sort: SortParam = None,
-    order: OrderParam = None,
+    filters: RunFilters = Depends(get_run_filters),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: RunService = Depends(get_run_service),
     authz: AuthorizationService = Depends(get_grant_authorization),
 ) -> RunPageOut:
-    # jscpd:ignore-end
     """List the runs of every environment you may read.
 
-    Without `environment`, lists the runs of every environment where you hold
-    `READ_ENVIRONMENT`, newest first, in one list. An environment you may not read is left
-    out, so this is never a 403 or a 404. With `environment`, it answers exactly what
-    `GET /api/v1/environments/{env}/runs` answers, with its 403 and 404, in this body. Each run
-    names its `environment` and comes without tasks. `sort` and `order` order the list as on
-    the list of one environment. Send `next_cursor` back as `cursor` with the same filters and
-    sort for the next page; a cursor of the list of one environment is refused with 422 here.
-    Answers 404 when `repository` does not exist and 422 for a `limit` outside 1 to 200, an
-    unknown status, trigger, `sort` or `order`, a `since` without a time zone, or a `cursor`
-    this server did not issue for this list in this order.
+    Without `environment`, lists the runs of every environment where you hold `READ_ENVIRONMENT`,
+    newest first, in one list. An environment you may not read is left out, so this is never a 403
+    or a 404. With `environment`, it answers exactly what `GET /api/v1/environments/{env}/runs`
+    answers, with its 403 and 404, in this body. Each run names its `environment` and comes without
+    tasks. `sort` and `order` order the list as on the list of one environment. Send `next_cursor`
+    back as `cursor` with the same filters and sort for the next page; a cursor of the list of one
+    environment is refused with 422 here. Answers 404 when `repository` does not exist and 422 for a
+    `limit` outside 1 to 1,000, an unknown status, trigger, `sort` or `order`, a `since` without a
+    time zone, or a `cursor` this server did not issue for this list in this order.
 
     Parameters
     ----------
     environment
         Only this environment.
-    repository
-        Narrow to this repository.
-    status
-        Narrow to these statuses (`queued`, `running`, `succeeded`, `failed`, `cancelled`); repeat
-        the parameter or write them comma-separated.
-    trigger
-        Narrow to these triggers (`schedule`, `api`, `manual`, `deploy`), given as `status` is.
-    job
-        Narrow to this job.
-    since
-        Narrow to runs created at or after this ISO 8601 time; a time zone is required.
-    limit
-        Page size (1 to 200).
-    cursor
-        The `next_cursor` of the previous page.
-    sort
-        What the list is sorted by, with the fields of the list of one environment.
-    order
-        `asc` or `desc`, each field's way by default, as on the list of one environment.
+    filters
+        The filters and the sort, the same for one environment and for every one.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -780,51 +826,35 @@ def list_all_runs(
     RunPageOut
         The runs and the cursor of the next page (`null` on the last).
     """
-    views, next_cursor = service.list_all_runs_page(
-        principal,
-        environment=environment,
-        repository=repository,
-        status=split_values(status),
-        trigger=split_values(trigger),
-        job=job,
-        since=since,
-        limit=limit,
-        cursor=cursor,
-        sort=sort,
-        order=order,
-    )
-    words = run_words(authz, principal, [view.environment for view in views])
-    return RunPageOut(
-        items=[run_out(view, words[view.environment]) for view in views], next_cursor=next_cursor
-    )
+    return _run_page(environment, filters, paging, principal, service, authz)
 
 
 @all_runs_router.get("/failed", response_model=FailedRunsOut, responses=errors(403, 404))
 def list_failed_runs(
     environment: str | None = Query(default=None, max_length=255),
-    limit: int = Query(default=50, ge=1, le=200),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: RunService = Depends(get_run_service),
     authz: AuthorizationService = Depends(get_grant_authorization),
 ) -> FailedRunsOut:
     """List the jobs whose newest finished run failed.
 
-    Lists, for every environment you may read (`READ_ENVIRONMENT`), each job whose newest
-    finished run within the last seven days failed (or, for runs outside a job, each
-    repository's), newest end first: the same rule as Home's Needs your attention, so the two
-    never disagree. A later success or a later cancelled run hides an earlier failure. Each row
-    names the run's first failed task and why it failed; a run that failed without a failed task
-    has `task` and `failure` null and says why in `run.error_message`. An environment you may
-    not read is left out, never refused. With `environment`, only its runs: 403 without
-    `READ_ENVIRONMENT` on it and 404 when it does not exist. Answers 422 for a `limit` outside
-    1 to 200. `truncated` says more rows were left out.
+    Lists, for every environment you may read (`READ_ENVIRONMENT`), each job whose newest finished
+    run within the last seven days failed (or, for runs outside a job, each repository's), newest
+    end first: the same rule as Home's Needs your attention, so the two never disagree. A later
+    success or a later cancelled run hides an earlier failure. Each row names the run's first failed
+    task and why it failed; a run that failed without a failed task has `task` and `failure` null
+    and says why in `run.error_message`. An environment you may not read is left out, never refused.
+    With `environment`, only its runs: 403 without `READ_ENVIRONMENT` on it and 404 when it does not
+    exist. `next_cursor` is the `cursor` of the next page and `null` on the last. Answers 422 for a
+    `limit` outside 1 to 1,000 or a `cursor` this server did not issue for this list.
 
     Parameters
     ----------
     environment
         Only this environment's runs.
-    limit
-        Most rows returned (1 to 200).
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -837,7 +867,9 @@ def list_failed_runs(
     FailedRunsOut
         The rows and whether more were left out.
     """
-    views, truncated = service.failed_page(principal, environment=environment, limit=limit)
+    views, next_cursor = service.failed_page(
+        principal, environment=environment, limit=paging.limit, cursor=paging.cursor
+    )
     words = run_words(authz, principal, [view.run.environment for view in views])
     return FailedRunsOut(
         items=[
@@ -850,7 +882,7 @@ def list_failed_runs(
             )
             for view in views
         ],
-        truncated=truncated,
+        next_cursor=paging.next(next_cursor),
     )
 
 

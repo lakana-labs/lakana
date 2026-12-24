@@ -75,9 +75,13 @@ from lakana_core.models.run import (
 )
 from lakana_core.notifications.views import NotificationView, notification_view
 from lakana_core.pagination import (
+    LIST_LIMIT_DEFAULT,
     ListSort,
+    Page,
+    Position,
     SortField,
     SortKey,
+    check_list_limit,
     decode_cursor,
     elapsed_ms,
     encode_cursor,
@@ -108,7 +112,6 @@ from lakana_core.runs.checks import (
     view_of,
 )
 from lakana_core.runs.failed import (
-    FAILED_RUN_LIMIT,
     FAILED_RUN_WINDOW,
     failed_runs,
     run_environments,
@@ -142,6 +145,9 @@ NO_RUN_PRINCIPAL_MESSAGE = (
     "No run principal is bound to {repository} in protected environment {environment!r}; an "
     "admin can set one with `lakana deployments set-run-as`."
 )
+_CHECKS_AT_ONCE = 500
+"""How many check results a page reads at a time once hidden ones have left it short."""
+
 _INACTIVE_MESSAGE = (
     "The run principal {name!r} is deactivated or deleted; an admin can bind another with "
     "`lakana deployments set-run-as`."
@@ -2545,8 +2551,13 @@ class RunService:
         return page, next_cursor
 
     def failed_page(
-        self, p: PrincipalRef, *, environment: str | None = None, limit: int = 50
-    ) -> tuple[list[FailedRunView], bool]:
+        self,
+        p: PrincipalRef,
+        *,
+        environment: str | None = None,
+        limit: int = LIST_LIMIT_DEFAULT,
+        cursor: str | None = None,
+    ) -> Page[FailedRunView]:
         """List the jobs whose newest finished run within seven days failed, with the first cause.
 
         The rule is Home's (`lakana_core.runs.failed.failed_runs`): the newest finished run of
@@ -2562,12 +2573,14 @@ class RunService:
         environment
             Only this environment's runs; `None` for every environment the caller may read.
         limit
-            Most rows returned, 1 to `FAILED_RUN_LIMIT`.
+            Most rows returned, 1 to `LIST_LIMIT_MAX`.
+        cursor
+            The `next_cursor` of the previous page.
 
         Returns
         -------
-        tuple of (list of FailedRunView, bool)
-            The rows, newest end first, without tasks; and whether the rule found more.
+        Page of FailedRunView
+            The rows, newest end first, equal ends by id, without tasks.
 
         Raises
         ------
@@ -2576,7 +2589,7 @@ class RunService:
         NotFoundError
             With `environment`, if it does not exist.
         ValidationError
-            If `limit` is outside 1 to `FAILED_RUN_LIMIT`.
+            If `limit` is out of range or `cursor` is not one this list issued.
         """
         environment_ids = None
         if environment is not None:
@@ -2584,8 +2597,8 @@ class RunService:
                 p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment)
             )
             environment_ids = [self._environment(environment).id]
-        if not 1 <= limit <= FAILED_RUN_LIMIT:
-            raise ValidationError(f"limit must be between 1 and {FAILED_RUN_LIMIT}, got {limit}.")
+        check_list_limit(limit)
+        after = None if cursor is None else decode_cursor("failed-runs", cursor)
         since = db_now(self._session) - FAILED_RUN_WINDOW
         found = failed_runs(
             self._session,
@@ -2594,10 +2607,11 @@ class RunService:
             since=since,
             environment_ids=environment_ids,
             limit=limit + 1,
+            after=after,
         )
         page = [row.run_id for row in found[:limit]]
         if not page:
-            return [], False
+            return Page([], None)
         runs = {run.id: run for run in self._session.scalars(select(Run).where(Run.id.in_(page)))}
         envs = {
             env.id: env
@@ -2641,7 +2655,11 @@ class RunService:
                     failure=None if task is None else task_failure(task),
                 )
             )
-        return rows, len(found) > limit
+        last = found[len(page) - 1]
+        more = len(found) > limit
+        return Page(
+            rows, encode_cursor("failed-runs", last.finished_at, last.run_id) if more else None
+        )
 
     # -- check results -------------------------------------------------------
 
@@ -2694,7 +2712,7 @@ class RunService:
         *,
         table: str | None = None,
         check: str | None = None,
-        limit: int = 50,
+        limit: int = LIST_LIMIT_DEFAULT,
         cursor: str | None = None,
     ) -> tuple[list[CheckResultView], str | None, int]:
         """List the check results of an environment, newest first, one page at a time.
@@ -2719,9 +2737,10 @@ class RunService:
         -------
         tuple of (list of CheckResultView, str or None, int)
             The page, ordered by finish time and then id, newest first; the cursor of the
-            next page, or `None` on the last; and how many results of the page were left out
-            because they are generated reference checks whose target `p` may not read. A page
-            can therefore hold fewer than `limit` results and still have a next one.
+            next page, or `None` on the last; and how many results were left out on the way to
+            the page's last one because they are generated reference checks whose target `p` may
+            not read. They are left out before the page is cut, so a page is short only when it
+            is the last, and a cursor says that a result `p` may read follows.
 
         Raises
         ------
@@ -2730,11 +2749,10 @@ class RunService:
         NotFoundError
             If the environment does not exist.
         ValidationError
-            If `limit` is below 1 or `cursor` is not one this server issued.
+            If `limit` is outside 1 to `LIST_LIMIT_MAX`, or `cursor` is not one this server issued.
         """
         self._authz.authorize(p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment))
-        if limit < 1:
-            raise ValidationError(f"limit must be at least 1, got {limit}.")
+        check_list_limit(limit)
         env = self._environment(environment)
         query = (
             select(CheckResult, TaskRun.asset, Principal.name)
@@ -2747,31 +2765,49 @@ class RunService:
             query = query.where(CheckResult.table_name == table)
         if check is not None:
             query = query.where(CheckResult.check_name == check)
-        if cursor is not None:
-            position = decode_cursor("checks", cursor)
-            query = query.where(
-                or_(
-                    CheckResult.finished_at < position.at,
-                    and_(CheckResult.finished_at == position.at, CheckResult.id < position.id),
-                )
-            )
-        rows = self._session.execute(
-            query.order_by(CheckResult.finished_at.desc(), CheckResult.id.desc())
-            .limit(limit + 1)
-            .execution_options(populate_existing=True)
-        ).all()
-        page = rows[:limit]
-        next_cursor = None
-        if len(rows) > limit:
-            last = page[-1][0]
-            next_cursor = encode_cursor("checks", last.finished_at, last.id)
+        query = query.order_by(CheckResult.finished_at.desc(), CheckResult.id.desc())
+        # A page's worth first; when hidden results leave it short, many at a time, so a small
+        # `limit` does not cost a statement for every few of them.
+        batch = limit + 1
+        position = None if cursor is None else decode_cursor("checks", cursor)
         withheld = ReferenceCheckFilter(self._session, self._authz, p, env.name)
-        shown = [
-            view_of(result, asset, run_as)
-            for result, asset, run_as in page
-            if not withheld.hides(result.run_id, result.check_name, result.generated)
-        ]
-        return shown, next_cursor, len(page) - len(shown)
+        shown: list[CheckResultView] = []
+        last = position
+        hidden = waiting = 0
+        while True:
+            rows = self._session.execute(
+                (
+                    query
+                    if position is None
+                    else query.where(
+                        or_(
+                            CheckResult.finished_at < position.at,
+                            and_(
+                                CheckResult.finished_at == position.at,
+                                CheckResult.id < position.id,
+                            ),
+                        )
+                    )
+                )
+                .limit(batch)
+                .execution_options(populate_existing=True)
+            ).all()
+            withheld.prepare([result for result, _, _ in rows])
+            for result, asset, run_as in rows:
+                position = Position(result.finished_at, result.id)
+                if withheld.hides(result.run_id, result.check_name, result.generated):
+                    waiting += 1
+                    continue
+                if len(shown) == limit:
+                    # A result `p` may read follows: those left out since the last one shown are
+                    # counted on the page that shows it.
+                    assert last is not None  # nosec B101 -- a full page showed one
+                    return shown, encode_cursor("checks", last.at, last.id), hidden
+                shown.append(view_of(result, asset, run_as))
+                hidden, waiting, last = hidden + waiting, 0, position
+            if len(rows) < batch:
+                return shown, None, hidden + waiting
+            batch = max(batch, _CHECKS_AT_ONCE)
 
     # -- cancel and resume -------------------------------------------------
 
@@ -2977,7 +3013,7 @@ class RunService:
         task: str,
         *,
         repository: str | None = None,
-        limit: int = 20,
+        limit: int = LIST_LIMIT_DEFAULT,
         cursor: str | None = None,
     ) -> tuple[list[TaskHistoryEntry], str | None]:
         """List the attempts of one task of one job across runs, newest first.
@@ -2995,7 +3031,7 @@ class RunService:
         repository
             The repository; needed only when several repositories ran a job of this name.
         limit
-            Most attempts returned (1 to 200).
+            Most attempts returned (1 to `LIST_LIMIT_MAX`).
         cursor
             The cursor of the previous page. Attempts are ordered by start time, then id.
 
@@ -3015,12 +3051,11 @@ class RunService:
         ConflictError
             If several repositories ran the job and none was named.
         ValidationError
-            If `limit` is outside 1 to 200 or `cursor` is not one this server issued for this
+            If `limit` is out of range or `cursor` is not one this server issued for this
             list.
         """
         env = self._authorize_read(p, environment)
-        if not 1 <= limit <= 200:
-            raise ValidationError(f"limit must be between 1 and 200, got {limit}.")
+        check_list_limit(limit)
         position = None if cursor is None else decode_cursor("task-history", cursor)
         scope = [
             Run.environment_id == env.id,

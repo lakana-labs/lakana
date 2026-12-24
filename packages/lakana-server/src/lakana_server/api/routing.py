@@ -126,6 +126,28 @@ def parameter_docs(doc: str | None) -> dict[str, str]:
     return section_docs(doc, "Parameters")
 
 
+def _route_parameter_docs(dependant: Dependant) -> dict[str, str]:
+    """Read the ``Parameters`` of a route's function and of every function it depends on.
+
+    So parameters that several routes share (the filters of a list, its paging) are declared and
+    documented once, in the dependency that reads them. A route's own entry wins.
+
+    Parameters
+    ----------
+    dependant
+        The route's function, or one it depends on.
+
+    Returns
+    -------
+    dict of str to str
+        Each parameter's text by its name.
+    """
+    texts: dict[str, str] = {}
+    for dependency in dependant.dependencies:
+        texts |= _route_parameter_docs(dependency)
+    return texts | parameter_docs(inspect.getdoc(dependant.call))
+
+
 def public_text(doc: str) -> str:
     """Keep the part of a docstring before its first numpydoc section.
 
@@ -326,9 +348,10 @@ def describe_openapi(app: FastAPI, routers: Iterable[APIRouter]) -> None:
     because FastAPI builds a route's parameters from the signature in ways that change between
     versions. A description set in the code (``Query(description=...)``, ``Field(description=
     ...)``, a ``responses`` entry) is kept. A path or query parameter takes its entry of the
-    route's ``Parameters`` section; a successful answer the ``Returns`` text (else its status's
-    name) instead of "Successful Response"; a 422 `VALIDATION_MEANING` instead of "Validation
-    Error"; a model's field its entry of the model's ``Parameters`` section, and the model only
+    ``Parameters`` section of the route or of the dependency that reads it; a successful answer
+    the ``Returns`` text (else its status's name) instead of "Successful Response"; a 422
+    `VALIDATION_MEANING` instead of "Validation Error"; a model's field its entry of the model's
+    ``Parameters`` section, and the model only
     its public text (`public_text`), in the components and in a body written in place. Every
     route documents a 429 with `Retry-After` (`document_every_route`).
 
@@ -367,7 +390,13 @@ def describe_openapi(app: FastAPI, routers: Iterable[APIRouter]) -> None:
             if isinstance(route, APIRoute)
             for method in route.methods or ()
         }
-        docs = {key: parameter_docs(doc) for key, doc in endpoints.items()}
+        docs = {
+            (route.path, method.lower()): _route_parameter_docs(route.dependant)
+            for router in routers
+            for route in router.routes
+            if isinstance(route, APIRoute)
+            for method in route.methods or ()
+        }
         returns = {
             key: " ".join(text for text in section_docs(doc, "Returns").values() if text) or None
             for key, doc in endpoints.items()

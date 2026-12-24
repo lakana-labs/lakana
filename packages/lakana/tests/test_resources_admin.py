@@ -104,7 +104,13 @@ def test_principals_list_parses_every_item() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/v1/principals"
-        return httpx.Response(200, json=[{"name": "admin", "type": "USER", "is_active": True}])
+        return httpx.Response(
+            200,
+            json={
+                "items": [{"name": "admin", "type": "USER", "is_active": True}],
+                "next_cursor": None,
+            },
+        )
 
     principals = Principals(_transport(handler))
     result = principals.list()
@@ -118,12 +124,20 @@ def test_principals_read_whether_someone_holds_or_held_admin() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
-            json=[
-                {"name": "dave", "type": "USER", "is_active": True, "held_admin": True},
-                {"name": "erin", "type": "USER", "is_active": True, "held_admin": False},
-                {"name": "bot", "type": "SERVICE_ACCOUNT", "is_active": True, "held_admin": None},
-                {"name": "old", "type": "USER", "is_active": True},
-            ],
+            json={
+                "items": [
+                    {"name": "dave", "type": "USER", "is_active": True, "held_admin": True},
+                    {"name": "erin", "type": "USER", "is_active": True, "held_admin": False},
+                    {
+                        "name": "bot",
+                        "type": "SERVICE_ACCOUNT",
+                        "is_active": True,
+                        "held_admin": None,
+                    },
+                    {"name": "old", "type": "USER", "is_active": True},
+                ],
+                "next_cursor": None,
+            },
         )
 
     result = Principals(_transport(handler)).list()
@@ -144,11 +158,14 @@ def test_principals_read_the_link_to_the_identity_provider() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
-            json=[
-                {"name": "carol", "type": "USER", "is_active": True, "provider_link": link},
-                {"name": "dave", "type": "USER", "is_active": True, "provider_link": None},
-                {"name": "old", "type": "USER", "is_active": True},
-            ],
+            json={
+                "items": [
+                    {"name": "carol", "type": "USER", "is_active": True, "provider_link": link},
+                    {"name": "dave", "type": "USER", "is_active": True, "provider_link": None},
+                    {"name": "old", "type": "USER", "is_active": True},
+                ],
+                "next_cursor": None,
+            },
         )
 
     carol, dave, old = Principals(_transport(handler)).list()
@@ -215,7 +232,7 @@ def test_groups_list_parses_every_item() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/v1/groups"
-        return httpx.Response(200, json=[{"name": "engineers"}])
+        return httpx.Response(200, json={"items": [{"name": "engineers"}], "next_cursor": None})
 
     groups = Groups(_transport(handler))
     result = groups.list()
@@ -229,7 +246,13 @@ def test_groups_list_members_parses_each_principal() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.method == "GET"
         assert request.url.path == "/api/v1/groups/engineers/members"
-        return httpx.Response(200, json=[{"name": "bob", "type": "USER", "is_active": True}])
+        return httpx.Response(
+            200,
+            json={
+                "items": [{"name": "bob", "type": "USER", "is_active": True}],
+                "next_cursor": None,
+            },
+        )
 
     result = Groups(_transport(handler)).list_members("engineers")
 
@@ -310,10 +333,13 @@ def test_tokens_list_parses_every_item_including_last_used_at() -> None:
         assert request.url.path == "/api/v1/principals/bob/tokens"
         return httpx.Response(
             200,
-            json=[
-                {"key_id": "k1", "name": "laptop", "last_used_at": "2024-01-01T00:00:00+00:00"},
-                {"key_id": "k2", "name": "ci", "last_used_at": None},
-            ],
+            json={
+                "items": [
+                    {"key_id": "k1", "name": "laptop", "last_used_at": "2024-01-01T00:00:00+00:00"},
+                    {"key_id": "k2", "name": "ci", "last_used_at": None},
+                ],
+                "next_cursor": None,
+            },
         )
 
     tokens = Tokens(_transport(handler))
@@ -451,7 +477,7 @@ def test_grants_list_sends_only_the_given_filters() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         seen["path"] = request.url.path
         seen["params"] = dict(request.url.params)
-        return httpx.Response(200, json=[])
+        return httpx.Response(200, json={"items": [], "next_cursor": None})
 
     grants = Grants(_transport(handler))
     grants.list(principal_name="bob")
@@ -526,7 +552,7 @@ def test_row_filters_list_sends_only_the_given_filters() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen["params"] = dict(request.url.params)
-        return httpx.Response(200, json=[])
+        return httpx.Response(200, json={"items": [], "next_cursor": None})
 
     row_filters = RowFilters(_transport(handler))
     row_filters.list(environment="dev", namespace="gold", table="customers")
@@ -555,7 +581,13 @@ def test_a_listed_policy_carries_bound_and_one_from_an_older_server_has_none() -
     masks = [{**row, "column": "ssn"} for row in rows]
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=masks if "column-masks" in request.url.path else rows)
+        return httpx.Response(
+            200,
+            json={
+                "items": masks if "column-masks" in request.url.path else rows,
+                "next_cursor": None,
+            },
+        )
 
     transport = _transport(handler)
 
@@ -636,7 +668,7 @@ def test_column_masks_list_sends_only_the_given_filters() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen["params"] = dict(request.url.params)
-        return httpx.Response(200, json=[])
+        return httpx.Response(200, json={"items": [], "next_cursor": None})
 
     column_masks = ColumnMasks(_transport(handler))
     column_masks.list(group_name="admins")
@@ -657,7 +689,7 @@ def test_column_masks_revoke_sends_a_delete() -> None:
 
 
 def _policy_pages(row: dict[str, Any]) -> tuple[list[dict[str, str]], HttpTransport]:
-    """Serve two pages of policies, the first naming the second in `X-Next-Cursor`.
+    """Serve two pages of policies, the first naming the second in `next_cursor`.
 
     Parameters
     ----------
@@ -677,10 +709,9 @@ def _policy_pages(row: dict[str, Any]) -> tuple[list[dict[str, str]], HttpTransp
         if "cursor" not in params:
             return httpx.Response(
                 200,
-                json=[{**row, "id": "a"}, {**row, "id": "b"}],
-                headers={"X-Next-Cursor": "c2"},
+                json={"items": [{**row, "id": "a"}, {**row, "id": "b"}], "next_cursor": "c2"},
             )
-        return httpx.Response(200, json=[{**row, "id": "c"}])
+        return httpx.Response(200, json={"items": [{**row, "id": "c"}], "next_cursor": None})
 
     return seen, _transport(handler)
 
@@ -784,17 +815,20 @@ def test_secrets_list_parses_every_item() -> None:
         assert request.url.path == "/api/v1/environments/dev/secrets"
         return httpx.Response(
             200,
-            json=[
-                {
-                    "id": "s1",
-                    "name": "s3-creds",
-                    "environment": "dev",
-                    "created_by": "admin1",
-                    "created_at": "2024-01-01T00:00:00+00:00",
-                    "format_version": 1,
-                    "key_id": "env",
-                }
-            ],
+            json={
+                "items": [
+                    {
+                        "id": "s1",
+                        "name": "s3-creds",
+                        "environment": "dev",
+                        "created_by": "admin1",
+                        "created_at": "2024-01-01T00:00:00+00:00",
+                        "format_version": 1,
+                        "key_id": "env",
+                    }
+                ],
+                "next_cursor": None,
+            },
         )
 
     secrets = Secrets(_transport(handler))
@@ -849,7 +883,9 @@ def test_secrets_read_a_response_from_a_server_that_predates_the_format_fields(c
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=[body] if call == "list" else body)
+        return httpx.Response(
+            200, json={"items": [body], "next_cursor": None} if call == "list" else body
+        )
 
     secrets = Secrets(_transport(handler))
     if call == "create":
@@ -1070,7 +1106,7 @@ def test_sdk_reads_when_a_secret_was_rotated() -> None:
     ]
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=answers)
+        return httpx.Response(200, json={"items": answers, "next_cursor": None})
 
     listed = Secrets(_transport(handler)).list("dev")
 
@@ -1115,7 +1151,7 @@ def test_sdk_reads_the_subject_and_tolerates_an_older_server() -> None:
             index = {"grants": 0, "row-filters": 1, "column-masks": 2}[
                 request.url.path.split("/")[-1]
             ]
-            return httpx.Response(200, json=[answers[index]])
+            return httpx.Response(200, json={"items": [answers[index]], "next_cursor": None})
 
         transport = _transport(handler)
         return (

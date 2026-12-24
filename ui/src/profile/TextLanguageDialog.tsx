@@ -149,7 +149,7 @@ export function TextLanguageDialog({ onClose, onSaved }: TextLanguageDialogProps
   const { t } = useTranslation();
   const load = useCallback(async (): Promise<Read> => {
     const [stored, catalog] = await Promise.all([getTextLanguage(), getCatalogLanguages()]);
-    return { stored, main: catalog.main_language, languages: catalog.languages };
+    return { stored, main: catalog.main_language, languages: catalog.items };
   }, []);
   const resource = useRecordedRead(load);
   return (

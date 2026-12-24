@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, query_params
+from lakana._http import HttpTransport, every_page, query_params
 from lakana._models import AuditEvent, AuditEventPage
 from lakana._routes import ROUTES
 
@@ -161,7 +161,7 @@ class AuditEvents:
         until
             Only yield events at or before this time, if given.
         page_size
-            Events per request, between 1 and 500 inclusive.
+            Events per request, between 1 and 1,000 inclusive.
         kind
             Only yield events of this kind, if given: ``connection`` is every
             ``CONNECTION_*`` type.
@@ -180,9 +180,8 @@ class AuditEvents:
         lakana.errors.PermissionDenied
             If the caller may not read the audit log.
         """
-        cursor: str | None = None
-        while True:
-            page = self.list(
+        yield from every_page(
+            lambda cursor: self.list(
                 event_type=event_type,
                 environment=environment,
                 principal_id=principal_id,
@@ -194,7 +193,4 @@ class AuditEvents:
                 sort=sort,
                 order=order,
             )
-            yield from page.items
-            if page.next_cursor is None:
-                return
-            cursor = page.next_cursor
+        )

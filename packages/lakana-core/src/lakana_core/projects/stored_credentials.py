@@ -40,7 +40,7 @@ from lakana_core.models import (
 )
 
 GROUP_LIMIT = 200
-"""The most groups one answer holds, newest first."""
+"""The most groups Home reads, newest first."""
 
 
 @dataclass(frozen=True)
@@ -84,7 +84,7 @@ class StoredCredentialGroup:
 
 
 def unrotated_groups(
-    session: Session, environment_ids: Collection[uuid.UUID]
+    session: Session, environment_ids: Collection[uuid.UUID], *, limit: int | None = GROUP_LIMIT
 ) -> list[StoredCredentialGroup]:
     """Read the groups no one has marked rotated, newest first.
 
@@ -98,11 +98,13 @@ def unrotated_groups(
         Database session.
     environment_ids
         The live environments to read.
+    limit
+        The most groups returned; `None` for every one.
 
     Returns
     -------
     list of StoredCredentialGroup
-        One per environment, repository, file, line and rule; at most `GROUP_LIMIT`.
+        One per environment, repository, file, line and rule; at most `limit`.
     """
     if not environment_ids:
         return []
@@ -150,7 +152,7 @@ def unrotated_groups(
         select(ranked)
         .where(ranked.c.rank == 1)
         .order_by(ranked.c.found_at.desc(), ranked.c.id)
-        .limit(GROUP_LIMIT)
+        .limit(limit)
     ).all()
     return [
         StoredCredentialGroup(
@@ -233,7 +235,7 @@ class StoredCredentialService:
         """
         self._authz.authorize(p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment))
         env = self._environment(environment)
-        return unrotated_groups(self._session, [env.id])
+        return unrotated_groups(self._session, [env.id], limit=None)
 
     def mark_rotated(self, p: PrincipalRef, environment: str, credential_id: uuid.UUID) -> int:
         """Record that the credential of a group was rotated, so its rows go away.

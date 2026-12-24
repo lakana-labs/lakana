@@ -24,7 +24,7 @@ Both need a signed-in caller (`401` otherwise) and take no environment in the pa
 | `model_kind` | any | Only tables whose asset header declares this kind: `fact`, `dimension`, `wide`, `staging` or `feature`. |
 | `sort` | `name` | What to sort by: `name`, `owner`, `health`, `rows`, `size`, `last_write`, `last_read` or `created`. |
 | `order` | by sort | `asc` or `desc`. |
-| `limit` | `50` | Tables per page, 1 to 200. |
+| `limit` | `100` | Tables per page, 1 to 1,000. |
 | `cursor` | first page | The `next_cursor` of the previous page. |
 | `lang` | your profile's language | The language in which translated texts are matched, as in [Search](search.md#languages). |
 
@@ -263,7 +263,7 @@ lakana table list --search order --under silver
 | `--all-environments` | Every environment you may read; cannot be combined with `--env`. |
 | `--model-kind KIND` | The `model_kind` parameter. |
 | `--sort KEY`, `--order asc\|desc` | The `sort` and `order` parameters. |
-| `--limit N` | Tables per page, 1 to 200; 50 by default. |
+| `--limit N` | Tables per page, 1 to 1,000; 100 by default. |
 | `--cursor TEXT` | The cursor of the previous page. The command prints the full command for the next page. |
 | `--lang LANG` | The `lang` parameter: the language in which `--search` matches translated texts. |
 

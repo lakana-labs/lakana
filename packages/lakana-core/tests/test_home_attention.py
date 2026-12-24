@@ -33,7 +33,6 @@ from lakana_core.grants.roles import Role
 from lakana_core.grants.service import GrantService
 from lakana_core.home import attention as attention_module
 from lakana_core.home.attention import (
-    ATTENTION_LIMIT,
     AttentionItem,
     AttentionService,
     StoredCredentialItem,
@@ -259,12 +258,12 @@ def test_admin_sees_a_job_whose_newest_run_failed(
     whole = finished_run(
         session, repo, version, job=None, status=RunStatus.FAILED, finished_at=_ago(hours=2)
     )
-    items, truncated = svc.for_caller(admin)
+    items, next_cursor = svc.for_caller(admin)
     assert items == [
         AttentionItem("run_failed", "dev", "nightly", str(run.id), _ago(hours=1)),
         AttentionItem("run_failed", "dev", "shop", str(whole.id), _ago(hours=2)),
     ]
-    assert truncated is False
+    assert next_cursor is None
 
 
 def test_a_failed_run_followed_by_a_success_is_not_listed(
@@ -280,7 +279,7 @@ def test_a_failed_run_followed_by_a_success_is_not_listed(
     finished_run(
         session, repo, version, job="weekly", status=RunStatus.FAILED, finished_at=_ago(days=8)
     )
-    assert svc.for_caller(admin) == ([], False)
+    assert svc.for_caller(admin) == ([], None)
 
 
 def test_a_reader_of_the_environment_sees_its_failed_jobs(
@@ -298,7 +297,7 @@ def test_a_reader_of_the_environment_sees_its_failed_jobs(
     )
     assert svc.for_caller(reader) == (
         [AttentionItem("run_failed", "dev", "nightly", str(run.id), _ago(hours=1))],
-        False,
+        None,
     )
 
 
@@ -319,12 +318,12 @@ def test_home_and_the_failed_list_agree_for_a_reader_of_one_environment(
                 finished_at=_ago(hours=hours),
             )
     runs = RunService(session, GrantAuthorization(session))
-    listed, truncated = runs.failed_page(reader)
+    listed, next_cursor = runs.failed_page(reader)
     home = [item for item in svc.for_caller(reader)[0] if item.kind == "run_failed"]
     assert [item.ref for item in home] == [str(row.run.id) for row in listed]
     assert {row.run.environment for row in listed} == {"dev"}
     assert [item.title for item in home] == ["nightly", "shop_dev"]
-    assert truncated is False
+    assert next_cursor is None
     with pytest.raises(PermissionDenied):
         runs.failed_page(reader, environment="prod")
 
@@ -453,7 +452,7 @@ def test_attention_drops_a_table_the_person_can_no_longer_read(
         update(Grant).where(Grant.principal_id == analyst.id).values(revoked_at=datetime.now(UTC))
     )
     session.commit()
-    assert svc.for_caller(analyst) == ([], False)
+    assert svc.for_caller(analyst) == ([], None)
 
 
 def test_reader_sees_no_check_without_reading_the_environment(
@@ -552,7 +551,7 @@ def test_attention_hides_rows_of_a_deleted_environment(
     _late(session, "sales")
     session.execute(update(Environment).values(deleted_at=datetime.now(UTC)))
     session.commit()
-    assert svc.for_caller(admin) == ([], False)
+    assert svc.for_caller(admin) == ([], None)
 
 
 def test_attention_writes_no_audit_event(
@@ -601,26 +600,29 @@ def test_attention_titles_carry_no_values_or_sql(
     assert not [item for item in shown if "4711" in item.title + item.ref]
 
 
-def test_attention_is_cut_at_fifty_and_says_so(
+def test_the_list_pages_newest_first_and_keeps_its_place_when_a_row_goes(
     svc: AttentionService, admin: PrincipalRef, session: Session
 ) -> None:
     repo, version = deployed_job(session, "dev", "shop", "nightly")
-    for minute in range(ATTENTION_LIMIT + 5):
+    runs = [
         finished_run(
             session,
             repo,
             version,
-            job=f"job{minute:02d}",
+            job=f"job{minute}",
             status=RunStatus.FAILED,
             finished_at=_ago(minutes=minute + 1),
         )
-    items, truncated = svc.for_caller(admin)
-    assert (len(items), truncated, items[0].title, items[-1].title) == (
-        ATTENTION_LIMIT,
-        True,
-        "job00",
-        f"job{ATTENTION_LIMIT - 1:02d}",
-    )
+        for minute in range(5)
+    ]
+    first, cursor = svc.for_caller(admin, limit=2)
+    assert [item.title for item in first] == ["job0", "job1"]
+    session.delete(runs[1])
+    session.commit()
+    second, cursor = svc.for_caller(admin, limit=2, cursor=cursor)
+    assert [item.title for item in second] == ["job2", "job3"]
+    third, cursor = svc.for_caller(admin, limit=2, cursor=cursor)
+    assert ([item.title for item in third], cursor) == (["job4"], None)
 
 
 def test_admin_sees_their_own_failed_queries(
@@ -902,7 +904,7 @@ def test_a_deploy_that_succeeded_after_a_failure_hides_it(
         finished_at=_ago(hours=1),
         kind=DeployKind.DRY_RUN,
     )
-    assert svc.for_caller(admin) == ([], False)
+    assert svc.for_caller(admin) == ([], None)
 
 
 def test_a_reader_sees_failed_deploys_only_where_they_may_read_the_environment(
@@ -920,7 +922,7 @@ def test_a_reader_sees_failed_deploys_only_where_they_may_read_the_environment(
     )
     assert svc.for_caller(reader) == (
         [AttentionItem("deploy_failed", "dev", "shop", str(seen.id), _ago(hours=1))],
-        False,
+        None,
     )
 
 
@@ -1087,7 +1089,7 @@ def test_a_reader_sees_stored_credentials_only_where_they_may_read_the_environme
     assert items[0].stored is not None
     assert items[0].stored.actions == ()
     nobody = person(session, "nora")
-    assert svc.for_caller(nobody) == ([], False)
+    assert svc.for_caller(nobody) == ([], None)
 
 
 def test_admin_sees_each_name_to_rename_with_its_command(
@@ -1102,13 +1104,28 @@ def test_admin_sees_each_name_to_rename_with_its_command(
 
     legacy = [item for item in items if item.kind == "legacy_name"]
     assert [(item.environment, item.title, item.ref, item.command) for item in legacy] == [
-        ("dev", "le.gacy", "le.gacy", "lakana ns rename --parts le.gacy --to le_gacy --env dev"),
         (
             "dev",
             "gold.a.b",
             "gold.a.b",
             "lakana table rename --parts gold a.b --to a_b --env dev",
         ),
+        ("dev", "le.gacy", "le.gacy", "lakana ns rename --parts le.gacy --to le_gacy --env dev"),
     ]
     assert all(item.at >= _NOW[0] for item in legacy)
     assert not [item for item in others if item.kind == "legacy_name"]
+
+
+def test_names_to_rename_are_paged_though_each_read_dates_them_anew(
+    svc: AttentionService, admin: PrincipalRef, session: Session
+) -> None:
+    for name in ("a.b", "c.d", "e.f"):
+        ensure_table(session, "dev", "gold", name)
+    seen: list[str] = []
+    cursor = None
+    while True:
+        page, cursor = svc.for_caller(admin, limit=1, cursor=cursor)
+        seen += [item.title for item in page]
+        if cursor is None:
+            break
+    assert seen == ["gold.a.b", "gold.c.d", "gold.e.f"]

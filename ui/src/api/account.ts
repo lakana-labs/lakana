@@ -70,7 +70,7 @@ function principalPath(name: string, rest: string): string {
  * @returns The passkeys.
  */
 export async function listPasskeys(name: string): Promise<readonly PasskeyOut[]> {
-  return api.request<readonly PasskeyOut[]>("GET", principalPath(name, "/passkeys"));
+  return api.every<PasskeyOut>(principalPath(name, "/passkeys"));
 }
 
 /**
@@ -90,7 +90,7 @@ export async function removePasskey(name: string, id: string): Promise<void> {
  * @returns The sessions, oldest first.
  */
 export async function listSessions(name: string): Promise<readonly BrowserSessionOut[]> {
-  return api.request<readonly BrowserSessionOut[]>("GET", principalPath(name, "/sessions"));
+  return api.every<BrowserSessionOut>(principalPath(name, "/sessions"));
 }
 
 /**

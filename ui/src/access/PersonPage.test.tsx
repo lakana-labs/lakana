@@ -106,7 +106,7 @@ describe("PersonPage", () => {
         "GET /api/v1/principals/ada": principal("ada", true),
         "GET /api/v1/principals/ada/permissions": {
           status: 200,
-          body: { permissions: [{ via: [] }] },
+          body: { items: [{ via: [] }] },
         },
         "GET /api/v1/principals/ada/passkeys": { status: 200, body: [] },
         "GET /api/v1/principals/ada/sessions": { status: 200, body: [] },
@@ -668,7 +668,7 @@ describe("PersonPage", () => {
         "GET /api/v1/principals/admin/sessions": { status: 200, body: [] },
         "GET /api/v1/principals/admin/permissions": {
           status: 200,
-          body: { permissions: [{ via: [{ role: "ADMIN" }] }] },
+          body: { items: [{ via: [{ role: "ADMIN" }] }] },
         },
       },
     });

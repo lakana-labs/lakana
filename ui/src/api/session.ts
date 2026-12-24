@@ -143,7 +143,7 @@ export async function myAccess(): Promise<AccessOut> {
  * @returns The notices, newest first.
  */
 export async function listNotices(): Promise<readonly NoticeOut[]> {
-  return api.request<readonly NoticeOut[]>("GET", "/api/v1/sign-in/notices", undefined, {
+  return api.every<NoticeOut>("/api/v1/sign-in/notices", {
     background: true,
   });
 }

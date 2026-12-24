@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any, Unpack
 
-from lakana._http import NEXT_CURSOR_HEADER, HttpTransport, every_page, query_params
+from lakana._http import HttpTransport, every_page, json_page, query_params
 from lakana._models import ColumnMask, ColumnMaskPage
 from lakana._routes import ROUTES
 from lakana.resources._override import override_params
@@ -194,7 +194,7 @@ class ColumnMasks:
         table
             Only the column masks on this table; needs `namespace`.
         limit
-            Most column masks returned (1 to 200); `None` leaves it to the server (100).
+            Most column masks returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same filters with every page.
 
@@ -215,9 +215,10 @@ class ColumnMasks:
                 cursor=cursor,
             ),
         )
+        page = json_page(response)
         return ColumnMaskPage(
-            items=[_column_mask_from_json(item) for item in response.json()],
-            next_cursor=response.headers.get(NEXT_CURSOR_HEADER),
+            items=[_column_mask_from_json(item) for item in page.items],
+            next_cursor=page.next_cursor,
         )
 
     def iter(
@@ -228,7 +229,7 @@ class ColumnMasks:
         Parameters
         ----------
         page_size
-            Column masks per request (1 to 200).
+            Column masks per request (1 to 1,000).
         **filters
             The filters of `list_page`: `principal_name` or `group_name`, and `environment`,
             `namespace`, `table`.

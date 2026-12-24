@@ -1095,7 +1095,7 @@ def test_get_all_connections_answers_items_and_next_cursor(client_as: ClientAs) 
     per_environment = admin.get(_BASE, params={"limit": 1}).json()["next_cursor"]
     assert admin.get(_ALL, params={"cursor": per_environment}).status_code == 422
     assert admin.get(_ALL, params={"limit": 0}).status_code == 422
-    assert admin.get(_ALL, params={"limit": 201}).status_code == 422
+    assert admin.get(_ALL, params={"limit": 1001}).status_code == 422
 
 
 def test_get_all_connections_without_any_right_is_an_empty_page(
@@ -1131,11 +1131,11 @@ def test_get_connection_environments(client_as: ClientAs) -> None:
     """Where you may read, by name, with what you may do there."""
     url = f"{_ALL}/environments"
 
-    assert client_as("analyst").get(url).json() == [{"name": "prod", "actions": []}]
-    assert client_as("data_engineer").get(url).json() == [
+    assert client_as("analyst").get(url).json()["items"] == [{"name": "prod", "actions": []}]
+    assert client_as("data_engineer").get(url).json()["items"] == [
         {"name": "prod", "actions": ["create", "test"]}
     ]
-    assert client_as("admin").get(url).json() == [
+    assert client_as("admin").get(url).json()["items"] == [
         {"name": "dev", "actions": ["create", "test", "name_secret"]},
         {"name": "prod", "actions": ["create", "test", "name_secret"]},
     ]
@@ -1182,7 +1182,7 @@ def test_post_connection_tests_is_202_with_items_and_next_cursor(client_as: Clie
     shown = engineer.get(f"{_BASE}/p-2/tests/{items[1]['test_id']}")
     assert shown.status_code == 200 and shown.json()["state"] == "queued"
     assert engineer.post(_TEST_ALL, params={"limit": 0}).status_code == 422
-    assert engineer.post(_TEST_ALL, params={"limit": 201}).status_code == 422
+    assert engineer.post(_TEST_ALL, params={"limit": 1001}).status_code == 422
     for who in ("analyst", "viewer", "other"):
         assert client_as(who).post(_TEST_ALL).status_code == 403, who
 

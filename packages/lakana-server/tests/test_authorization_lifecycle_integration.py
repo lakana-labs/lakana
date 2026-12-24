@@ -199,7 +199,7 @@ def test_grants_roles_task_scope_and_the_lockout_guard() -> None:
                 params={"principal_name": "admin"},
                 timeout=10,
             ).json()
-            admin_grant_id = next(g["id"] for g in admin_grants if g["role"] == "ADMIN")
+            admin_grant_id = next(g["id"] for g in admin_grants["items"] if g["role"] == "ADMIN")
             lockout = requests.delete(
                 f"{base_url}/api/v1/grants/{admin_grant_id}", headers=admin_headers, timeout=10
             )

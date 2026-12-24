@@ -17,6 +17,7 @@ from lakana_core.home.attention import AttentionService, StoredCredentialItem
 from lakana_core.home.get_started import get_started
 from lakana_core.home.work import your_work
 from lakana_core.jobs.service import JobService
+from lakana_server.api.platform.listing import Paging, get_paging
 from lakana_server.api.platform.schemas import (
     AttentionItemOut,
     AttentionOut,
@@ -120,6 +121,7 @@ def _stored_out(stored: StoredCredentialItem) -> StoredCredentialOut:
 
 @router.get("/attention", response_model=AttentionOut, responses=errors(403))
 def read_attention(
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: AttentionService = Depends(get_attention_service),
 ) -> AttentionOut:
@@ -146,6 +148,8 @@ def read_attention(
 
     Parameters
     ----------
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -156,7 +160,7 @@ def read_attention(
     AttentionOut
         The rows and whether more were left out.
     """
-    items, truncated = service.for_caller(principal)
+    items, next_cursor = service.for_caller(principal, limit=paging.limit, cursor=paging.cursor)
     return AttentionOut(
         items=[
             AttentionItemOut(
@@ -172,7 +176,7 @@ def read_attention(
             )
             for item in items
         ],
-        truncated=truncated,
+        next_cursor=paging.next(next_cursor),
     )
 
 

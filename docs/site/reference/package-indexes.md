@@ -175,7 +175,7 @@ Five routes under `/api/v1/package-indexes`. The CLI and the SDK use only these.
 | Method and path | Body | Answer |
 |---|---|---|
 | `POST /api/v1/package-indexes` | `{"name", "url", "credential_secret"}`; the secret is optional | `201` and the index |
-| `GET /api/v1/package-indexes` | | `200` and a list of indexes, sorted by name |
+| `GET /api/v1/package-indexes` | | `200` and `{"items": [...], "next_cursor": ...}`, sorted by name ([Paging](lists.md#paging)) |
 | `GET /api/v1/package-indexes/{name}` | | `200` and the index |
 | `PATCH /api/v1/package-indexes/{name}` | `{"url"}` and `{"credential_secret"}`, either or both; `null` clears the secret | `200` and the index |
 | `DELETE /api/v1/package-indexes/{name}` | | `204` |

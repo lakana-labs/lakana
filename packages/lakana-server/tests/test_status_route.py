@@ -158,7 +158,7 @@ def test_status_reuses_the_readiness_answer(client: TestClient) -> None:
 def test_worker_list_carries_memory(client: TestClient) -> None:
     _add_worker(client, "w-1", used=_GIB, limit=None)
     _add_worker(client, "w-2")
-    rows = client.get("/api/v1/workers", headers=AUTH_HEADER).json()
+    rows = client.get("/api/v1/workers", headers=AUTH_HEADER).json()["items"]
     memory = {row["id"]: row["memory"] for row in rows}
     assert memory["w-2"] is None
     assert memory["w-1"] is not None

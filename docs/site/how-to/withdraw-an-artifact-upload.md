@@ -103,7 +103,7 @@ again.`, and reads the list again.
 | `This upload has expired or does not exist; start the upload again.` | The id is wrong, the upload is another person's, or it expired or was committed meanwhile. One text for every case, so nothing is revealed. | List again and copy the id. |
 | `--cursor and --all can't be combined` | You gave both. | Use one. |
 
-With more than 100 uploads, `--limit` (1 to 500) sets the page size, the last line names the
+With more than 100 uploads, `--limit` (1 to 1,000) sets the page size, the last line names the
 `--cursor` for the next page, and `--all` follows every page. `--output json` gives `items` (each
 with `upload_id`, `artifact`, `created_at` and `expires_at`) and `next_cursor`, or, with `--all`,
 the list of items. Every option is in the [reference](../reference/artifacts.md#uploads-list).

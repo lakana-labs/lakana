@@ -941,6 +941,7 @@ _NOTHING_OF_A_KEPT_TABLE = {
     ),
     "table_exists": "a boolean",
     "list_tables": "names",
+    "list_table_page": "names, one page of them",
     "commit_table": _OWN_ASSET,
     "rename_table": _OWN_ASSET,
     "rename_in_place": _OWN_ASSET,

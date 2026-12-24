@@ -20,7 +20,7 @@ Lists the tokens neither revoked nor expired, with the principal each signs in a
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `--env` | text | none | Only this environment's tokens. Without it, every environment: the profile's default environment is not applied. |
-| `--limit` | whole number, 1 to 200 | none | Most rows to list (default 100). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 
 ## `lakana task-token mint`

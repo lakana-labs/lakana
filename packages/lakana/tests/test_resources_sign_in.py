@@ -90,7 +90,9 @@ def _recording(
         seen.append(request)
         if body is None:
             return httpx.Response(status)
-        return httpx.Response(status, json=body)
+        return httpx.Response(
+            status, json={"items": body, "next_cursor": None} if isinstance(body, list) else body
+        )
 
     return handler
 
@@ -495,7 +497,7 @@ def test_poll_device_raises_any_other_refusal() -> None:
     "answer",
     [
         httpx.Response(200, text="<html>Sign in to the guest network</html>"),
-        httpx.Response(200, json=[True]),
+        httpx.Response(200, json={"items": [True], "next_cursor": None}),
         httpx.Response(200, json={"display_name": "Keycloak"}),
         httpx.Response(200, json={"enabled": "yes", "display_name": None}),
     ],

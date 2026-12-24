@@ -6,6 +6,7 @@
  * @packageDocumentation
  */
 import type { Page, Route } from "@playwright/test";
+import { listPage } from "./listPage";
 
 const AT = "2026-11-18T08:00:00Z";
 
@@ -206,21 +207,23 @@ export async function stubRepositories(page: Page): Promise<void> {
     (route) =>
       answer(
         route,
-        ["dev", "prod"].map((name) => ({
-          name,
-          storage_root: `s3://lakana/${name}`,
-          storage_secret_ref: null,
-          is_protected: false,
-          properties: {},
-          retention_days: null,
-          deleted_at: null,
-          purge_after: null,
-        })),
+        listPage(
+          ["dev", "prod"].map((name) => ({
+            name,
+            storage_root: `s3://lakana/${name}`,
+            storage_secret_ref: null,
+            is_protected: false,
+            properties: {},
+            retention_days: null,
+            deleted_at: null,
+            purge_after: null,
+          })),
+        ),
       ),
   );
   await page.route(
     (url) => url.pathname === "/api/v1/repositories",
-    (route) => answer(route, repositories),
+    (route) => answer(route, listPage(repositories)),
   );
   await page.route("**/api/v1/repositories/analytics", (route) => {
     if (route.request().method() === "DELETE") {

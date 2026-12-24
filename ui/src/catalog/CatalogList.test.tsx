@@ -363,6 +363,33 @@ describe("CatalogList", () => {
     expect(screen.getByRole("status")).toHaveTextContent("3 tables");
   });
 
+  it("asks for the rest of a namespace's tables with the same filters and the cursor", async () => {
+    const asked: string[] = [];
+    const { user } = renderShell("/catalog?env=prod&ns=gold", {
+      routes: {
+        "GET /api/v1/tables": (request) => {
+          asked.push(request.path);
+          return {
+            status: 200,
+            body: request.path.includes("cursor=c2")
+              ? { items: [item({ name: "c" })], next_cursor: null, capped: false }
+              : { items: [item({ name: "a" })], next_cursor: "c2", capped: false },
+          };
+        },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Show more" }));
+
+    await screen.findByRole("link", { name: "c" });
+    expect(screen.getByRole("link", { name: "a" })).toBeInTheDocument();
+    const [first, next] = asked.map((path) => new URL(path, "http://lakana").searchParams);
+    expect(first?.get("namespace")).toBe("gold");
+    expect(next?.get("cursor")).toBe("c2");
+    next?.delete("cursor");
+    expect(next?.toString()).toBe(first?.toString());
+  });
+
   it("names the cause beside Show more when a later page fails", async () => {
     const first = { items: [item({ name: "a" })], next_cursor: "c2", capped: false };
     const { user } = renderShell("/catalog", {

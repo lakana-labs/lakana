@@ -260,9 +260,16 @@ def test_managed_scopes_reads_the_scope_the_file_and_the_time() -> None:
         seen.append(request)
         return httpx.Response(
             200,
-            json=[
-                {"scope": "prod", "file_name": "team.yaml", "applied_at": "2026-11-05T10:00:00Z"}
-            ],
+            json={
+                "items": [
+                    {
+                        "scope": "prod",
+                        "file_name": "team.yaml",
+                        "applied_at": "2026-11-05T10:00:00Z",
+                    }
+                ],
+                "next_cursor": None,
+            },
         )
 
     [brief] = _access(handler).managed_scopes()

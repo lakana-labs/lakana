@@ -621,7 +621,7 @@ def test_a_commit_that_completes_while_the_sweep_runs_loses_nothing(
     )
     assert _sweep(session, datetime.now(UTC)) == SweepReport()
     assert _storage(session).exists(manifest_path(artifact_id, 2))
-    assert [v.version for v in service.list_versions(principal, ARTIFACT_REF)] == [2, 1]
+    assert [v.version for v in service.list_versions(principal, ARTIFACT_REF).items] == [2, 1]
     assert b"".join(service.open_blob(principal, ARTIFACT_REF, 2, _sha(b"b")).chunks) == b"b"
 
 

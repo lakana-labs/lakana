@@ -68,7 +68,7 @@ from lakana_core.secrets.service import SecretService
 from lakana_core.statement_limit import check_statement_length
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.browser_session import BACKGROUND_HEADER, CSRF_HEADER, read_session_cookie
-from lakana_server.client_version import refuse_newer_client
+from lakana_server.client_version import refuse_unfit_client
 from lakana_server.errors import CsrfRefused, PasskeyRequired, TokenOnlyRoute
 from lakana_server.sign_in_audit import Credential
 
@@ -588,12 +588,14 @@ def get_principal(
     ClientNewerThanServer
         Once the caller is authenticated, if its client (`X-Lakana-Client-Version`) is newer
         than the server by ``major.minor`` (400, `lakana_server.client_version`).
+    ClientOlderThanServer
+        The same, if its client is older than the oldest the server answers.
     """
     already = getattr(request.state, PRINCIPAL_STATE_KEY, None)
     if isinstance(already, PrincipalRef):
         return already
     principal = _verified_principal(request, authorization, session, pats, task_tokens)
-    refuse_newer_client(request)
+    refuse_unfit_client(request)
     return principal
 
 

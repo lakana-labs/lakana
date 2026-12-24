@@ -108,7 +108,7 @@ export interface ProviderLinkOut {
 /** What the permissions route answers, as far as finding an administrator goes. */
 interface PermissionsOut {
   /** One entry per action, with the grants that give it. */
-  readonly permissions: readonly { readonly via: readonly { readonly role: string | null }[] }[];
+  readonly items: readonly { readonly via: readonly { readonly role: string | null }[] }[];
 }
 
 /** How many people the list shows at most. */
@@ -131,7 +131,7 @@ function principalPath(name: string, rest = ""): string {
  * @returns The invites.
  */
 export async function listInvites(): Promise<readonly OpenInviteOut[]> {
-  return api.request<readonly OpenInviteOut[]>("GET", "/api/v1/invites");
+  return api.every<OpenInviteOut>("/api/v1/invites");
 }
 
 /**
@@ -149,7 +149,7 @@ export async function withdrawInvite(id: string): Promise<void> {
  * @returns The links.
  */
 export async function listRecoveryLinks(): Promise<readonly OpenRecoveryLinkOut[]> {
-  return api.request<readonly OpenRecoveryLinkOut[]>("GET", "/api/v1/recovery-links");
+  return api.every<OpenRecoveryLinkOut>("/api/v1/recovery-links");
 }
 
 /**
@@ -171,7 +171,7 @@ interface PeoplePage {
 
 /**
  * Lists the first {@link PEOPLE_LIMIT} people and service accounts, newest first. Whether more
- * exist comes from the server's `X-Next-Cursor`, not from a full page: exactly
+ * exist comes from the server's `next_cursor`, not from a full page: exactly
  * {@link PEOPLE_LIMIT} people are all of them.
  *
  * @param words - Only those whose name contains this text; blank for all.
@@ -187,8 +187,8 @@ export async function listPeople(
     query.set("q", words);
   }
   setSort(query, sort);
-  const page = await api.page(`/api/v1/principals?${query.toString()}`);
-  return { people: page.body as readonly PrincipalOut[], more: page.nextCursor !== null };
+  const page = await api.page<PrincipalOut>(`/api/v1/principals?${query.toString()}`);
+  return { people: page.items, more: page.nextCursor !== null };
 }
 
 /**
@@ -209,7 +209,5 @@ export async function getPrincipal(name: string): Promise<PrincipalOut> {
  */
 export async function isAdministrator(name: string): Promise<boolean> {
   const explained = await api.request<PermissionsOut>("GET", principalPath(name, "/permissions"));
-  return explained.permissions.some((permission) =>
-    permission.via.some((via) => via.role === "ADMIN"),
-  );
+  return explained.items.some((permission) => permission.via.some((via) => via.role === "ADMIN"));
 }

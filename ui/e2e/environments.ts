@@ -8,6 +8,7 @@
  * @packageDocumentation
  */
 import type { Page, Route } from "@playwright/test";
+import { listPage } from "./listPage";
 
 const AT = "2026-11-18T08:00:00Z";
 
@@ -168,7 +169,9 @@ export async function stubEnvironments(page: Page): Promise<void> {
       const url = new URL(request.url());
       return answer(
         route,
-        url.searchParams.get("deleted") === "true" ? [...deleted.values()] : [...live.values()],
+        listPage(
+          url.searchParams.get("deleted") === "true" ? [...deleted.values()] : [...live.values()],
+        ),
       );
     },
   );
@@ -248,9 +251,9 @@ export async function stubEnvironments(page: Page): Promise<void> {
         });
       }
       if (part === "storage") return answer(route, known);
-      if (part === "secrets") return answer(route, []);
+      if (part === "secrets") return answer(route, listPage([]));
       if (part === "deployments") {
-        return answer(route, runAs.has(name) ? [deployment(name)] : []);
+        return answer(route, listPage(runAs.has(name) ? [deployment(name)] : []));
       }
       if (part === "deployments/analytics/run-as") {
         runAs.set(

@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from typing import Any
 
-from lakana._http import NEXT_CURSOR_HEADER, HttpTransport, every_page, query_params
+from lakana._http import HttpTransport, every_page, json_page, query_params
 from lakana._models import Namespace, NamespacePage
 from lakana._routes import ROUTES
 from lakana.errors import ValidationError
@@ -143,7 +143,7 @@ class Namespaces:
         depth
             ``1`` keeps only the direct children of `parent` (the top level without one).
         limit
-            Most namespaces returned (1 to 200); `None` leaves it to the server (100).
+            Most namespaces returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same `parent` and `depth`.
 
@@ -182,7 +182,7 @@ class Namespaces:
             ``1`` keeps the direct children of `parent` only (the top level when there is no
             `parent`).
         limit
-            Page size, 1 to 200; `None` takes the server's default of 100.
+            Page size, 1 to 1,000; `None` takes the server's default of 100.
         cursor
             The `next_cursor` of the page before this one, with the same `parent` and `depth`.
 
@@ -203,9 +203,10 @@ class Namespaces:
             path_params={"env": environment},
             params=query_params(parent=parent, depth=depth, limit=limit, cursor=cursor),
         )
+        page = json_page(response)
         return NamespacePage(
-            items=[_namespace_from_json(item) for item in response.json()],
-            next_cursor=response.headers.get(NEXT_CURSOR_HEADER),
+            items=[_namespace_from_json(item) for item in page.items],
+            next_cursor=page.next_cursor,
         )
 
     def iter(
@@ -227,7 +228,7 @@ class Namespaces:
         depth
             ``1`` keeps only the direct children of `parent` (the top level without one).
         page_size
-            Namespaces per request (1 to 200).
+            Namespaces per request (1 to 1,000).
 
         Returns
         -------

@@ -28,9 +28,15 @@ from sqlalchemy.orm import Session
 
 from lakana_core.drift.profile import ColumnProfile, Profile, parse_profile
 from lakana_core.drift.queue import DONE, DUE, FAILED, TABLE, TRAINING
-from lakana_core.errors import NotFoundError, ValidationError
+from lakana_core.errors import CursorInvalidError, NotFoundError, ValidationError
 from lakana_core.models import ArtifactVersion, DriftProfile, MlDriftResult, MlModelVersion
-from lakana_core.pagination import BAD_CURSOR, Page, decode_tuple_cursor, encode_tuple_cursor
+from lakana_core.pagination import (
+    BAD_CURSOR,
+    Page,
+    decode_tuple_cursor,
+    encode_tuple_cursor,
+    stores_nul,
+)
 from lakana_core.projects.drift import entry_drift, stored_drift
 
 if TYPE_CHECKING:
@@ -302,6 +308,8 @@ def list_table_profiles(
 
     Raises
     ------
+    CursorInvalidError
+        If `cursor` is not one this server could have issued for this list.
     ValidationError
         If `limit` is below 1 or the cursor is not one of this list.
     """
@@ -314,7 +322,7 @@ def list_table_profiles(
             raw_sequence, raw_created, raw_id = decode_tuple_cursor(PROFILES_KIND, cursor)
             after = (int(raw_sequence), datetime.fromisoformat(raw_created), uuid.UUID(raw_id))
         except ValueError as exc:
-            raise ValidationError(BAD_CURSOR) from exc
+            raise CursorInvalidError(BAD_CURSOR) from exc
         query = query.where(
             or_(
                 sequence < after[0],
@@ -617,7 +625,7 @@ def list_model_drift(
 
     Raises
     ------
-    ValidationError
+    CursorInvalidError
         If the cursor is not one of this list.
     """
     query = select(MlDriftResult).where(
@@ -635,7 +643,7 @@ def list_model_drift(
     if cursor is not None:
         try:
             raw_at, raw_version, kind, column, raw_id = decode_tuple_cursor(
-                MODEL_DRIFT_KIND, cursor
+                MODEL_DRIFT_KIND, cursor, nul=stores_nul(session)
             )
             at, version, row_id = (
                 datetime.fromisoformat(raw_at),
@@ -643,7 +651,7 @@ def list_model_drift(
                 uuid.UUID(raw_id),
             )
         except ValueError as exc:
-            raise ValidationError(BAD_CURSOR) from exc
+            raise CursorInvalidError(BAD_CURSOR) from exc
         same_run = MlDriftResult.observed_at == at
         query = query.where(
             or_(

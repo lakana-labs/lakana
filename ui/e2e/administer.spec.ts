@@ -3,6 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { expect, type Page, type Request, test } from "@playwright/test";
 
 import { signInAsAdmin, violations } from "./session";
+import { listPage } from "./listPage";
 
 // Passkeys need a domain as relying-party id, never an IP address: the same preview server,
 // reached by its loopback name.
@@ -39,7 +40,7 @@ async function fakeAdministration(page: Page): Promise<{ sent: Request[] }> {
   await signInAsAdmin(page);
   await page.route("**/api/v1/invites", (route) => {
     if (route.request().method() === "GET") {
-      return route.fulfill({ json: invites });
+      return route.fulfill({ json: listPage(invites) });
     }
     if (!touched) {
       return route.fulfill({
@@ -103,7 +104,7 @@ async function fakeAdministration(page: Page): Promise<{ sent: Request[] }> {
   );
   await page.route("**/api/v1/principals/admin/passkeys", (route) => {
     if (route.request().method() === "GET") {
-      return route.fulfill({ json: passkeys });
+      return route.fulfill({ json: listPage(passkeys) });
     }
     passkeys = [
       {
@@ -119,11 +120,11 @@ async function fakeAdministration(page: Page): Promise<{ sent: Request[] }> {
     return route.fulfill({ status: 201, json: passkeys[0] });
   });
   await page.route("**/api/v1/principals/admin/permissions", (route) =>
-    route.fulfill({ json: { permissions: [{ via: [{ kind: "grant", role: "ADMIN" }] }] } }),
+    route.fulfill({ json: listPage([{ via: [{ kind: "grant", role: "ADMIN" }] }]) }),
   );
   await page.route("**/api/v1/principals/admin/sessions", (route) =>
     route.fulfill({
-      json: [
+      json: listPage([
         {
           id: "s-1",
           via: "passkey",
@@ -135,7 +136,7 @@ async function fakeAdministration(page: Page): Promise<{ sent: Request[] }> {
           peer: "127.0.0.1",
           current: true,
         },
-      ],
+      ]),
     }),
   );
   return { sent };
@@ -255,10 +256,14 @@ test("a person's page has a breadcrumb that fits 320 px and passes axe", async (
   await signInAsAdmin(page);
   const name = "a-person-with-a-rather-long-principal-name";
   await page.route(`**/api/v1/principals/${name}/permissions`, (route) =>
-    route.fulfill({ json: { permissions: [] } }),
+    route.fulfill({ json: listPage([]) }),
   );
-  await page.route(`**/api/v1/principals/${name}/passkeys`, (route) => route.fulfill({ json: [] }));
-  await page.route(`**/api/v1/principals/${name}/sessions`, (route) => route.fulfill({ json: [] }));
+  await page.route(`**/api/v1/principals/${name}/passkeys`, (route) =>
+    route.fulfill({ json: listPage([]) }),
+  );
+  await page.route(`**/api/v1/principals/${name}/sessions`, (route) =>
+    route.fulfill({ json: listPage([]) }),
+  );
   await page.route(`**/api/v1/principals/${name}`, (route) =>
     route.fulfill({ json: { name, type: "USER" } }),
   );

@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport
+from lakana._http import HttpTransport, every_page, whole_list
 from lakana._models import (
     CatalogLanguages,
     HealthSummary,
@@ -117,7 +117,7 @@ class Catalog:
             ``asc`` or ``desc``; by default ``asc`` for name, owner and health, ``desc`` for
             the rest.
         limit
-            Tables per page, 1 to 200; the server's default (50) without it.
+            Tables per page, 1 to 1,000; the server's default (100) without it.
         cursor
             The ``next_cursor`` of the previous page, sent with the same filters and sort.
         lang
@@ -190,7 +190,7 @@ class Catalog:
         order
             ``asc`` or ``desc``.
         limit
-            Tables per request, 1 to 200.
+            Tables per request, 1 to 1,000.
         lang
             The language to match translated texts in.
 
@@ -199,9 +199,8 @@ class Catalog:
         TableListItem
             Each table, once.
         """
-        cursor: str | None = None
-        while True:
-            page = self.list(
+        yield from every_page(
+            lambda cursor: self.list(
                 environment=environment,
                 namespace=namespace,
                 q=q,
@@ -213,10 +212,7 @@ class Catalog:
                 cursor=cursor,
                 lang=lang,
             )
-            yield from page.items
-            if page.next_cursor is None:
-                return
-            cursor = page.next_cursor
+        )
 
     def languages(self, *, environment: str | None = None) -> CatalogLanguages:
         """List the languages the catalog has texts in.
@@ -241,8 +237,8 @@ class Catalog:
             If ``environment`` does not exist.
         """
         params = None if environment is None else {"environment": environment}
-        body = self._transport.request(ROUTES["catalog.languages"], params=params).json()
-        return CatalogLanguages(body["main_language"], tuple(body["languages"]))
+        found = whole_list(self._transport, ROUTES["catalog.languages"], params=params)
+        return CatalogLanguages(found.body["main_language"], tuple(found.items))
 
     def tree(self) -> TableTree:
         """Count the tables you may read, by environment and namespace.

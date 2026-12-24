@@ -41,19 +41,21 @@ from sqlalchemy import (
     case,
     cast,
     exists,
+    false,
     func,
     literal,
     literal_column,
     null,
     or_,
     select,
+    true,
     union_all,
 )
 from sqlalchemy.orm import InstrumentedAttribute, Session, aliased
 
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
 from lakana_core.catalog.glossary import MAIN_TEXT_LANGUAGE
-from lakana_core.errors import NotFoundError, ValidationError
+from lakana_core.errors import CursorInvalidError, NotFoundError, ValidationError
 from lakana_core.identifiers import NAMESPACE_SEPARATOR, NamespacePath
 from lakana_core.languages import DEFAULT_MAIN_LANGUAGE, lookup_chain
 from lakana_core.models import (
@@ -76,15 +78,24 @@ from lakana_core.models import (
     TextTranslation,
 )
 from lakana_core.models.table import table_kind
-from lakana_core.pagination import escape_like
+from lakana_core.pagination import (
+    BAD_CURSOR,
+    LIST_LIMIT_DEFAULT,
+    Page,
+    check_list_limit,
+    decode_tuple_cursor,
+    encode_tuple_cursor,
+    escape_like,
+    stores_nul,
+)
 from lakana_core.projects.asset_model import require_model_kind
 from lakana_core.projects.project_config import unsafe_identifier
 
 MAX_QUERY_LENGTH = 200
 """The most characters a query may have."""
 
-MAX_LIMIT = 100
-"""The most hits one page may hold."""
+_CURSOR_KIND = "search"
+"""The list a search's cursor names."""
 
 SNIPPET_LENGTH = 160
 """The most characters of a description a hit shows."""
@@ -118,9 +129,15 @@ _Candidates = Select[tuple[Any, ...]]
 class _Candidate(Protocol):
     """A row of the ranked union, as the checks and `_hit` read it."""
 
+    rank: int
     kind_order: int
+    sort_name: str
     sort_id: str
     """The table's id for a table or column row, the row's own id otherwise."""
+    item: str
+    """The column's name for a column row, empty otherwise: with the ones above, the item."""
+    after: int
+    """1 when the row comes after the place a page starts from, else 0."""
     sort_source: int
     """0 for a row of a main arm, more for a translation."""
     matched: str
@@ -239,28 +256,6 @@ class SearchHit:
 
 
 # jscpd:ignore-end
-
-
-@dataclass(frozen=True)
-class SearchPage:
-    """A page of hits.
-
-    Parameters
-    ----------
-    results
-        The hits, best first.
-    limit
-        The page size asked for.
-    offset
-        How many permitted hits came before this page.
-    has_more
-        Whether a permitted hit follows this page.
-    """
-
-    results: list[SearchHit]
-    limit: int
-    offset: int
-    has_more: bool
 
 
 @dataclass(frozen=True)
@@ -612,10 +607,10 @@ class CatalogSearch:
         *,
         kind: SearchKind | None = None,
         model_kind: str | None = None,
-        limit: int = 20,
-        offset: int = 0,
+        limit: int = LIST_LIMIT_DEFAULT,
+        cursor: str | None = None,
         languages: Sequence[str] = (),
-    ) -> SearchPage:
+    ) -> Page[SearchHit]:
         """Find tables, columns, labels, descriptions, runs, principals and terms that match a text.
 
         Rights are those of the listings. A table or column appears only where `READ_TABLE` is
@@ -639,22 +634,25 @@ class CatalogSearch:
             ``wide``, ``staging`` or ``feature``. Columns, runs, principals and terms have none, so
             they are left out.
         limit
-            The page size, 1 to 100.
-        offset
-            How many permitted hits to skip.
+            The page size, 1 to `LIST_LIMIT_MAX`.
+        cursor
+            The `next_cursor` of the previous page, sent with the same question. A hit keeps its
+            place between pages unless it changes; how hits are ranked may change in any release.
         languages
             The reader's canonical languages, most wanted first; translated texts match only in
             these (and their shorter forms), main-language texts always.
 
         Returns
         -------
-        SearchPage
-            The page; a table or column found by several texts is one hit, the best ranked.
+        Page of SearchHit
+            The page, best first; a table or column found by several texts is one hit, the best
+            ranked.
 
         Raises
         ------
         ValidationError
-            If the text, `limit` or `offset` is out of range, or `model_kind` is not a kind.
+            If the text or `limit` is out of range, `model_kind` is not a kind, or `cursor` is
+            not one this list issued.
         NotFoundError
             If the environment does not exist and `p` may read environments. A caller who may
             not gets an empty page, as for an environment that exists.
@@ -662,10 +660,10 @@ class CatalogSearch:
         needle = _normalized_query(q)
         if model_kind is not None:
             require_model_kind(model_kind)
-        if not 1 <= limit <= MAX_LIMIT:
-            raise ValidationError(f"limit must be between 1 and {MAX_LIMIT}; got {limit}.")
-        if offset < 0:
-            raise ValidationError(f"offset must be 0 or more; got {offset}.")
+        check_list_limit(limit)
+        after = None
+        if cursor is not None:
+            after = _place(decode_tuple_cursor(_CURSOR_KIND, cursor, nul=stores_nul(self._session)))
         environment_id = self._environment_id(p, environment)
         wanted = {kind} if kind is not None else set(SearchKind)
         if model_kind is not None:
@@ -678,10 +676,18 @@ class CatalogSearch:
             p, environment, environment_id, needle, wanted, model_kind, languages
         )
         if not selects:
-            return SearchPage([], limit, offset, False)
-        hits = self._permitted(p, environment, needle, selects, offset + limit + 1, offset)
-        page = _with_run_times(self._session, hits[:limit])
-        return SearchPage(page, limit, offset, len(hits) > limit)
+            return Page([], None)
+        may_see = partial(self._may_see, p, environment, readable={})
+        walk = _walk(self._session, selects, may_see, max_scanned=MAX_SCANNED, after=after)
+        with closing(walk):
+            rows = list(islice(walk, limit + 1))
+        next_cursor = None
+        if len(rows) > limit:
+            last = rows[limit - 1]
+            place = (last.rank, last.kind_order, last.sort_name, last.sort_id, last.item)
+            next_cursor = encode_tuple_cursor(_CURSOR_KIND, tuple(str(part) for part in place))
+        hits = [_hit(row, needle) for row in rows[:limit]]
+        return Page(_with_run_times(self._session, hits), next_cursor)
 
     def kinds(
         self,
@@ -700,8 +706,8 @@ class CatalogSearch:
         searched kind has passed the cap, or at `MAX_SCANNED` candidates. At that cut a kind is
         `capped` only if its permitted count had reached `COUNT_CAP`; otherwise its count is
         what was found, since the candidates scanned include ones the caller may not read and
-        say nothing about them. Page one kind with `search`, its `kind` and `offset`: a kind's hits
-        come in the walk's order.
+        say nothing about them. Page one kind with `search` and its `kind`: a kind's hits come in
+        the walk's order.
 
         Parameters
         ----------
@@ -911,42 +917,6 @@ class CatalogSearch:
             selects.append(_principals(match))
         return selects, searched
 
-    def _permitted(
-        self,
-        p: PrincipalRef,
-        environment: str,
-        needle: str,
-        selects: list[_Candidates],
-        wanted: int,
-        offset: int,
-    ) -> list[SearchHit]:
-        """Walk the ranked candidates and keep the ones `p` may read, past `offset`.
-
-        Parameters
-        ----------
-        p
-            The acting principal.
-        environment
-            Environment name.
-        needle
-            The trimmed query.
-        selects
-            The candidate selects of the kinds asked for.
-        wanted
-            Stop once this many permitted candidates have been counted.
-        offset
-            How many permitted candidates to leave out first.
-
-        Returns
-        -------
-        list of SearchHit
-            The permitted candidates after the first `offset`, best first.
-        """
-        readable: dict[tuple[str, str], bool] = {}
-        may_see = partial(self._may_see, p, environment, readable=readable)
-        with closing(_walk(self._session, selects, may_see, max_scanned=MAX_SCANNED)) as walk:
-            return [_hit(row, needle) for row in islice(walk, offset, wanted)]
-
     def table_matches(
         self,
         environment_ids: Sequence[uuid.UUID],
@@ -1097,6 +1067,56 @@ class CatalogSearch:
         return readable[key]
 
 
+_Place = tuple[int, int, str, str, str]
+"""Where an item stands: its rank, its kind, the name it sorts by, its id and, for a column, its
+name."""
+
+
+def _place(parts: tuple[str, ...]) -> _Place:
+    """Read a place out of a cursor's key.
+
+    Parameters
+    ----------
+    parts
+        The key.
+
+    Returns
+    -------
+    tuple
+        The place.
+
+    Raises
+    ------
+    CursorInvalidError
+        If it is not one this list issued.
+    """
+    if len(parts) != 5 or not all(re.fullmatch(r"[0-9]{1,3}", p) for p in parts[:2]):
+        raise CursorInvalidError(BAD_CURSOR)
+    rank, kind, name, row_id, item = parts
+    return int(rank), int(kind), name, row_id, item
+
+
+def _beyond(place: Sequence[ColumnElement[Any]], after: _Place) -> ColumnElement[bool]:
+    """Compare where a candidate stands with a place, as the walk orders them.
+
+    Parameters
+    ----------
+    place
+        The columns the walk orders by.
+    after
+        The place.
+
+    Returns
+    -------
+    ColumnElement
+        True for a candidate that comes strictly after it.
+    """
+    condition: ColumnElement[bool] = false()
+    for column, value in reversed(list(zip(place, after, strict=True))):
+        condition = or_(column > value, and_(column == value, condition))
+    return condition
+
+
 def _walk(
     session: Session,
     selects: Sequence[_Candidates],
@@ -1104,6 +1124,7 @@ def _walk(
     *,
     max_scanned: int | None,
     on_cut: Callable[[], None] | None = None,
+    after: _Place | None = None,
 ) -> Generator[_Candidate]:
     """Walk the ranked candidates, best first, and yield the ones the caller may see.
 
@@ -1122,6 +1143,9 @@ def _walk(
         Stop after examining this many candidates; `None` walks them all.
     on_cut
         Called once when the walk stops at `max_scanned` with candidates left.
+    after
+        Yield only the candidates after this place. The walk still starts at the best one, so an
+        item an earlier page gave by a better text is not given again.
 
     Yields
     ------
@@ -1131,11 +1155,16 @@ def _walk(
         `may_see`, as a hidden one would be.
     """
     union = union_all(*selects).subquery("hits")
-    ranked = select(union).order_by(
-        union.c.rank,
-        union.c.kind_order,
-        union.c.sort_name,
-        union.c.sort_id,
+    column = case(
+        (union.c.kind_order == _KIND_ORDER[SearchKind.COLUMN], func.coalesce(union.c.f3, "")),
+        else_="",
+    )
+    place = (union.c.rank, union.c.kind_order, union.c.sort_name, union.c.sort_id, column)
+    beyond = true() if after is None else _beyond(place, after)
+    ranked = select(
+        union, column.label("item"), case((beyond, 1), else_=0).label("after")
+    ).order_by(
+        *place,
         # An item's own text, translated or not, comes before a term's at the same rank;
         # then its main-language row before a translation; then, for rows still tied, the
         # smallest term key and the matched text (f3 of a term, f4 of a table or column;
@@ -1169,7 +1198,7 @@ def _walk(
                 if identity in seen:
                     continue
                 seen.add(identity)
-            if may_see(row):
+            if row.after and may_see(row):
                 yield row
     finally:
         result.close()

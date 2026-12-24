@@ -100,7 +100,7 @@ def test_the_newest_attempts_come_first_and_the_cursor_continues(
     """25 attempts over 3 runs: 20 newest, then the other 5, none twice."""
     runs, task = _history(session, principal, run_id)
     service = _service(session)
-    first, cursor = service.task_attempts(principal, "dev", "nightly", task)
+    first, cursor = service.task_attempts(principal, "dev", "nightly", task, limit=20)
     assert len(first) == 20
     assert isinstance(first[0], TaskHistoryEntry)
     assert [e.started_at for e in first] == sorted((e.started_at for e in first), reverse=True)
@@ -146,12 +146,12 @@ def test_an_attempt_without_an_end_is_running(
     assert (entry.status, entry.duration_seconds) == ("running", None)
 
 
-@pytest.mark.parametrize("limit", [0, 201])
-def test_the_limit_is_between_1_and_200(
+@pytest.mark.parametrize("limit", [0, 1001])
+def test_the_limit_is_between_1_and_1000(
     session: Session, run_id: uuid.UUID, principal: PrincipalRef, limit: int
 ) -> None:
     """Outside the range: a plain message."""
-    with pytest.raises(ValidationError, match="between 1 and 200"):
+    with pytest.raises(ValidationError, match="between 1 and 1000"):
         _service(session).task_attempts(principal, "dev", "nightly", "silver.a", limit=limit)
 
 

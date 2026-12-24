@@ -113,7 +113,7 @@ def test_recent_records_and_lists_what_the_person_may_read(client: TestClient) -
         _RECENT, headers=AUTH_HEADER, json={"kind": "table", "environment": "dev", "ref": table}
     )
     assert recorded.status_code == 204, recorded.text
-    rows = client.get(_RECENT, headers=AUTH_HEADER).json()
+    rows = client.get(_RECENT, headers=AUTH_HEADER).json()["items"]
     assert [(r["kind"], r["environment"], r["ref"]) for r in rows] == [("table", "dev", table)]
     assert rows[0]["opened_at"]
 

@@ -559,10 +559,14 @@ def test_a_table_dropped_below_a_renamed_namespace_is_listed_and_restored_there(
     catalog.rename_namespace(principal, "dev", NamespacePath(("gold", "team")), "people")
 
     people = NamespacePath(("gold", "people"))
-    assert [d.name for d in catalog.list_dropped_tables(principal, "dev", people)] == ["orders"]
+    assert [d.name for d in catalog.list_dropped_tables(principal, "dev", people).items] == [
+        "orders"
+    ]
     assert [
         d.name
-        for d in catalog.list_dropped_tables(principal, "dev", NamespacePath(("gold", "other")))
+        for d in catalog.list_dropped_tables(
+            principal, "dev", NamespacePath(("gold", "other"))
+        ).items
     ] == ["kept"]
     restored = catalog.undrop_table(principal, _ref("gold.people.orders"))
     assert restored.ref == _ref("gold.people.orders")

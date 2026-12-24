@@ -83,7 +83,7 @@ def test_patch_sets_a_table_description_and_null_resets_it(client: TestClient) -
     set_ = client.patch(f"{_TABLES}/t", headers=AUTH_HEADER, json={"description": "Orders"})
     assert set_.status_code == 200, set_.text
     assert (set_.json()["description"], set_.json()["description_source"]) == ("Orders", "edited")
-    listed = client.get(_TABLES, headers=AUTH_HEADER).json()
+    listed = client.get(_TABLES, headers=AUTH_HEADER).json()["items"]
     assert listed[0]["description"] == "Orders"
 
     reset = client.patch(f"{_TABLES}/t", headers=AUTH_HEADER, json={"description": None})

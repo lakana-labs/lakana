@@ -33,7 +33,7 @@ List groups, newest first.
 |---|---|---|---|
 | `--search` | text | none | Only names that contain this text, in any letter case. |
 | `--member` | text | none | Only the groups this principal belongs to. |
-| `--limit` | whole number, 1 to 200 | none | Most rows to list (default 100). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 
 ## `lakana group delete`

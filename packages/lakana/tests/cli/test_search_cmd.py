@@ -8,6 +8,7 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+import httpx
 from conftest import FakeApi, invoke, make_state
 from typer.testing import Result
 
@@ -74,15 +75,35 @@ def _plain(text: str) -> str:
     return re.sub(r"\s+", " ", plain)
 
 
-def _search(tmp_path: Path, body: dict[str, Any], *args: str) -> tuple[FakeApi, Result]:
+def _serve(api: FakeApi, hits: list[dict[str, Any]]) -> None:
+    """Answer the search route like a server that has `hits`: `limit` of them, then a cursor.
+
+    Parameters
+    ----------
+    api
+        The fake to add the route to.
+    hits
+        Every hit of the search.
+    """
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        start = int(request.url.params.get("cursor", "0"))
+        end = start + int(request.url.params["limit"])
+        cursor = str(end) if len(hits) > end else None
+        return httpx.Response(200, json={"items": hits[start:end], "next_cursor": cursor})
+
+    api.routes["GET", _ROUTE] = respond
+
+
+def _search(tmp_path: Path, hits: list[dict[str, Any]], *args: str) -> tuple[FakeApi, Result]:
     """Run `lakana search` against a canned answer.
 
     Parameters
     ----------
     tmp_path
         Pytest's per-test directory.
-    body
-        The route's JSON answer.
+    hits
+        Every hit of the search.
     *args
         Arguments for the command.
 
@@ -92,26 +113,26 @@ def _search(tmp_path: Path, body: dict[str, Any], *args: str) -> tuple[FakeApi, 
         The fake API and the result.
     """
     api = FakeApi()
-    api.on("GET", _ROUTE, json=body)
+    _serve(api, hits)
     return api, invoke(make_state(tmp_path, api), "search", *args, "--env", "dev")
 
 
-def _page(*results: dict[str, Any], has_more: bool = False) -> dict[str, Any]:
-    """Wrap hits in a page.
+def _page(*results: dict[str, Any], has_more: bool = False) -> list[dict[str, Any]]:
+    """List the hits of a search.
 
     Parameters
     ----------
     *results
         The hits.
     has_more
-        Whether the server says more follow.
+        Whether many more follow the given ones.
 
     Returns
     -------
-    dict
-        The page.
+    list
+        The hits.
     """
-    return {"results": list(results), "limit": 20, "offset": 0, "has_more": has_more}
+    return [*results, *[_hit("column", f"silver.more.c{n}") for n in range(100 * has_more)]]
 
 
 def test_search_lists_each_kind_with_what_matched(tmp_path: Path) -> None:
@@ -149,7 +170,6 @@ def test_search_sends_kind_and_limit(tmp_path: Path) -> None:
         "q": "x",
         "kind": "column",
         "limit": "5",
-        "offset": "0",
     }
 
 
@@ -186,19 +206,19 @@ def test_search_hint_for_text_that_starts_with_a_dash_runs_and_asks_the_same_que
 ) -> None:
     body = _page(_hit("table", "silver.orders"), has_more=True)
     api = FakeApi()
-    api.on("GET", _ROUTE, json=body)
+    _serve(api, body)
     first = invoke(make_state(tmp_path, api), "search", "--env", "dev", "--", "-x")
     assert first.exit_code == 0, first.stderr
     argv = shlex.split(_plain(first.stdout).split("More results: ")[1].strip())
     assert argv[0] == "lakana" and "--" in argv
 
     api = FakeApi()
-    api.on("GET", _ROUTE, json=_page())
+    _serve(api, _page())
     again = invoke(make_state(tmp_path, api), *argv[1:])
 
     assert again.exit_code == 0, again.stderr
     assert api.requests[-1].url.params["q"] == "-x"
-    assert api.requests[-1].url.params["offset"] == "20"
+    assert api.requests[-1].url.params["limit"] == "40"
 
 
 def test_search_keeps_the_default_limit_out_of_the_hint(tmp_path: Path) -> None:
@@ -213,9 +233,13 @@ def test_search_gives_no_hint_when_nothing_follows(tmp_path: Path) -> None:
     assert "More results" not in _plain(result.stdout)
 
 
-def test_search_passes_the_offset_on_and_refuses_a_negative_one(tmp_path: Path) -> None:
-    api, result = _search(tmp_path, _page(), "x", "--offset", "40")
-    assert api.requests[-1].url.params["offset"] == "40"
+def test_search_skips_the_offset_and_refuses_a_negative_one(tmp_path: Path) -> None:
+    """`--offset` is the client's: it reads up to the last hit wanted and leaves the first out."""
+    hits = [_hit("table", f"silver.t{n:02}") for n in range(43)]
+    _, result = _search(tmp_path, hits, "x", "--offset", "40", "--limit", "2")
+    assert "silver.t40" in result.stdout and "silver.t41" in result.stdout
+    assert "silver.t39" not in result.stdout and "silver.t42" not in result.stdout
+    assert "--limit 2 --offset 42" in _plain(result.stdout)
 
     refused = invoke(make_state(tmp_path, FakeApi()), "search", "x", "--offset", "-1")
     assert result.exit_code == 0 and refused.exit_code == 2
@@ -225,7 +249,7 @@ def test_search_refuses_a_limit_outside_the_range(tmp_path: Path) -> None:
     api = FakeApi()
     state = make_state(tmp_path, api)
 
-    for args in (("x", "--limit", "0"), ("x", "--limit", "101")):
+    for args in (("x", "--limit", "0"), ("x", "--limit", "1001")):
         result = invoke(state, "search", *args, "--env", "dev")
         assert result.exit_code == 2, args
     assert api.requests == []
@@ -233,10 +257,18 @@ def test_search_refuses_a_limit_outside_the_range(tmp_path: Path) -> None:
 
 def test_search_as_json_gives_the_whole_page(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _ROUTE, json=_page(_hit("table", "silver.orders"), has_more=True))
+    _serve(api, _page(_hit("table", "silver.orders"), has_more=True))
 
     result = invoke(
-        make_state(tmp_path, api), "--output", "json", "search", "order", "--env", "dev"
+        make_state(tmp_path, api),
+        "--output",
+        "json",
+        "search",
+        "order",
+        "--limit",
+        "1",
+        "--env",
+        "dev",
     )
 
     body = json.loads(result.stdout)
@@ -339,7 +371,7 @@ def test_search_shows_a_term_hit_with_its_repository(tmp_path: Path) -> None:
 
     _, result = _search(tmp_path, _page(found, term), "fulfilment")
     api = FakeApi()
-    api.on("GET", _ROUTE, json=_page(found, term))
+    _serve(api, _page(found, term))
     as_json = invoke(
         make_state(tmp_path, api), "--output", "json", "search", "fulfilment", "--env", "dev"
     )
@@ -413,7 +445,7 @@ def _kinds(tmp_path: Path, groups: list[dict[str, Any]], *args: str) -> tuple[Fa
         The fake API and the result.
     """
     api = FakeApi()
-    api.on("GET", _KINDS_ROUTE, json={"kinds": groups})
+    api.on("GET", _KINDS_ROUTE, json={"items": groups, "next_cursor": None})
     return api, invoke(make_state(tmp_path, api), "search", *args, "--by-kind", "--env", "dev")
 
 
@@ -438,7 +470,7 @@ def test_search_by_kind_counts_each_kind_and_names_the_next_command(tmp_path: Pa
     api, result = _kinds(tmp_path, _all_kinds(), "my text")
 
     assert result.exit_code == 0, result.stderr
-    assert dict(api.requests[-1].url.params) == {"q": "my text", "per_kind": "5"}
+    assert dict(api.requests[-1].url.params) == {"q": "my text", "per_kind": "5", "limit": "1000"}
     plain = _plain(result.stdout)
     assert "table 2 silver.orders [fact]" in plain
     assert "column 7 silver.orders.order_id" in plain
@@ -466,7 +498,7 @@ def test_search_by_kind_with_nothing_found_says_so(tmp_path: Path) -> None:
 
 def test_search_by_kind_hint_for_text_that_starts_with_a_dash(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _KINDS_ROUTE, json={"kinds": _all_kinds()})
+    api.on("GET", _KINDS_ROUTE, json={"items": _all_kinds(), "next_cursor": None})
 
     result = invoke(
         make_state(tmp_path, api),
@@ -498,7 +530,7 @@ def test_search_by_kind_refuses_kind_and_paging(tmp_path: Path) -> None:
 
 def test_search_by_kind_json_emits_every_kind(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _KINDS_ROUTE, json={"kinds": _all_kinds()})
+    api.on("GET", _KINDS_ROUTE, json={"items": _all_kinds(), "next_cursor": None})
 
     result = invoke(
         make_state(tmp_path, api),

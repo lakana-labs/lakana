@@ -70,7 +70,7 @@ export function FailedRuns({
       scroll="jobs-failed-scroll"
       note={note}
       after={
-        poll.data?.truncated === true && (
+        typeof poll.data?.next_cursor === "string" && (
           <p className="jobs-list-more">{t("jobs.list.failed.truncated")}</p>
         )
       }

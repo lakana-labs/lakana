@@ -36,7 +36,7 @@ The groups of one page; `list_page` also returns the cursor of the next one, and
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `limit` | `int | None` | `None` | Most groups returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most groups returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
 | `**filters` | `Unpack[GroupFilters]` | any number | The filters of `list_page`: `search`, `member`. |
 
@@ -52,7 +52,7 @@ List one page of groups, newest first, with the cursor of the next page.
 |---|---|---|---|
 | `search` | `str | None` | `None` | Only groups whose name contains this text, in any letter case. |
 | `member` | `str | None` | `None` | Only the groups this principal belongs to. |
-| `limit` | `int | None` | `None` | Most groups returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most groups returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `search` and `member` with every page. |
 
 Returns: `GroupPage`. The groups, and the cursor for the next page (`None` on the last).
@@ -65,7 +65,7 @@ Yield every matching group, newest first, fetching pages as needed.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `page_size` | `int` | `100` | Groups per request (1 to 200). |
+| `page_size` | `int` | `100` | Groups per request (1 to 1,000). |
 | `**filters` | `Unpack[GroupFilters]` | any number | The filters of `list_page`: `search`, `member`. |
 
 Returns: `Iterator of Group`. Each group, once.

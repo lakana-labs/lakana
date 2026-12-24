@@ -333,15 +333,15 @@ def test_invites_are_listed_without_their_url_and_withdrawn(ui_client: TestClien
     assert set(invite) == {"id", "name", "display_name", "url", "expires_at"}
     r = ui_client.get("/api/v1/invites", headers=AUTH_HEADER)
     assert r.status_code == 200, r.text
-    assert [(i["name"], i["display_name"]) for i in r.json()] == [("carol", "Carol C.")]
-    assert "url" not in r.json()[0]
+    assert [(i["name"], i["display_name"]) for i in r.json()["items"]] == [("carol", "Carol C.")]
+    assert "url" not in r.json()["items"][0]
     assert _parts(invite["url"])[1] not in r.text
     again = ui_client.post("/api/v1/invites", headers=AUTH_HEADER, json={"name": "Carol"})
     assert again.status_code == 409, again.text
     assert (
         ui_client.delete(f"/api/v1/invites/{invite['id']}", headers=AUTH_HEADER).status_code == 204
     )
-    assert ui_client.get("/api/v1/invites", headers=AUTH_HEADER).json() == []
+    assert ui_client.get("/api/v1/invites", headers=AUTH_HEADER).json()["items"] == []
 
 
 def test_principal_create_refuses_a_case_variant_over_rest(ui_client: TestClient) -> None:
@@ -373,8 +373,8 @@ def test_recovery_links_notify_and_can_be_listed_and_withdrawn(ui_client: TestCl
     assert r.status_code == 201, r.text
     assert set(r.json()) == {"id", "name", "url", "expires_at"}
     listed = ui_client.get("/api/v1/recovery-links", headers=AUTH_HEADER)
-    assert [(i["id"], i["name"]) for i in listed.json()] == [(r.json()["id"], "alice")]
-    assert "url" not in listed.json()[0]
+    assert [(i["id"], i["name"]) for i in listed.json()["items"]] == [(r.json()["id"], "alice")]
+    assert "url" not in listed.json()["items"][0]
     redeemed = _redeem(ui_client, r.json()["url"])
     assert redeemed.status_code == 200, redeemed.text
     value = redeemed.headers["set-cookie"].split(";", 1)[0].split("=", 1)[1]
@@ -385,16 +385,18 @@ def test_recovery_links_notify_and_can_be_listed_and_withdrawn(ui_client: TestCl
     _add_passkey(ui_client, "alice", session_headers("lakana_session_8000", value, csrf))
     notices = ui_client.get("/api/v1/sign-in/notices", headers=headers)
     assert notices.status_code == 200, notices.text
-    assert [(n["kind"], n["subject"]) for n in notices.json()] == [("recovery_used", "alice")]
-    operator = ui_client.get("/api/v1/sign-in/notices", headers=AUTH_HEADER).json()
+    assert [(n["kind"], n["subject"]) for n in notices.json()["items"]] == [
+        ("recovery_used", "alice")
+    ]
+    operator = ui_client.get("/api/v1/sign-in/notices", headers=AUTH_HEADER).json()["items"]
     assert len(operator) == 1
-    notice_id = notices.json()[0]["id"]
+    notice_id = notices.json()["items"][0]["id"]
     gone = ui_client.delete(
         f"/api/v1/sign-in/notices/{notice_id}",
         headers=session_headers("lakana_session_8000", value, csrf),
     )
     assert gone.status_code == 204, gone.text
-    assert ui_client.get("/api/v1/sign-in/notices", headers=headers).json() == []
+    assert ui_client.get("/api/v1/sign-in/notices", headers=headers).json()["items"] == []
     second = ui_client.post("/api/v1/principals/alice/recovery-link", headers=AUTH_HEADER)
     r = ui_client.delete(f"/api/v1/recovery-links/{second.json()['id']}", headers=AUTH_HEADER)
     assert r.status_code == 204, r.text
@@ -423,7 +425,9 @@ def test_a_setup_link_is_refused_once_the_operators_token_is_revoked(
     url = r.json()["url"]
     [token] = [
         t
-        for t in ui_client.get("/api/v1/principals/admin/tokens", headers=AUTH_HEADER).json()
+        for t in ui_client.get("/api/v1/principals/admin/tokens", headers=AUTH_HEADER).json()[
+            "items"
+        ]
         if t["name"] == "bootstrap"
     ]
     revoked = ui_client.delete(

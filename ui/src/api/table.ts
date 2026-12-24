@@ -300,7 +300,7 @@ export interface PermissionsOut {
   /** The object asked about. */
   readonly scope: ScopeOut;
   /** One per action asked for on an object of this kind. */
-  readonly permissions: readonly PermissionOut[];
+  readonly items: readonly PermissionOut[];
   /** Set for a deactivated person. */
   readonly note: string | null;
 }
@@ -505,8 +505,8 @@ async function firstGrants(
 ): Promise<GrantPage> {
   query.set("limit", String(MOST_GRANTS));
   setSort(query, sort);
-  const page = await api.page(`/api/v1/grants?${query.toString()}`);
-  return { grants: page.body as readonly GrantOut[], more: page.nextCursor !== null };
+  const page = await api.page<GrantOut>(`/api/v1/grants?${query.toString()}`);
+  return { grants: page.items, more: page.nextCursor !== null };
 }
 
 /**

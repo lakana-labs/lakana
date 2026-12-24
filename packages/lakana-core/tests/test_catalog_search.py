@@ -21,7 +21,7 @@ from lakana_core.catalog import search as search_module
 from lakana_core.catalog.glossary import write_glossary
 from lakana_core.catalog.glossary_read import GlossaryService
 from lakana_core.catalog.json_schema import ColumnSpec
-from lakana_core.catalog.search import CatalogSearch, SearchKind, SearchKinds, SearchPage
+from lakana_core.catalog.search import CatalogSearch, SearchHit, SearchKind, SearchKinds
 from lakana_core.catalog.service import CatalogService
 from lakana_core.errors import NotFoundError, ValidationError
 from lakana_core.grants.authorization import GrantAuthorization
@@ -45,6 +45,7 @@ from lakana_core.models import (
     TableType,
     TextTranslation,
 )
+from lakana_core.pagination import Page
 from lakana_core.policy.column_masks import ColumnMaskService
 
 _SILVER = NamespacePath.from_parts(["silver"])
@@ -158,8 +159,8 @@ class World:
         *,
         kind: SearchKind | None = None,
         limit: int = 20,
-        offset: int = 0,
-    ) -> SearchPage:
+        cursor: str | None = None,
+    ) -> Page[SearchHit]:
         """Search `dev` as a caller, under the real grants.
 
         Parameters
@@ -172,16 +173,16 @@ class World:
             Only this kind.
         limit
             The page size.
-        offset
-            How many to skip.
+        cursor
+            The `next_cursor` of the page before.
 
         Returns
         -------
-        SearchPage
+        Page of SearchHit
             The page.
         """
         return CatalogSearch(self.session, GrantAuthorization(self.session)).search(
-            who, "dev", q, kind=kind, limit=limit, offset=offset
+            who, "dev", q, kind=kind, limit=limit, cursor=cursor
         )
 
     def kinds(self, who: PrincipalRef, q: str, *, per_kind: int = 5) -> SearchKinds:
@@ -222,7 +223,7 @@ class World:
         list of str
             ``kind:name`` of each hit.
         """
-        return [f"{h.kind}:{h.name}" for h in self.search(who, q, kind=kind).results]
+        return [f"{h.kind}:{h.name}" for h in self.search(who, q, kind=kind).items]
 
 
 @pytest.fixture
@@ -279,14 +280,14 @@ def test_two_callers_with_different_rights_see_different_tables_and_columns(worl
 def test_what_a_caller_may_not_read_never_appears_not_even_in_a_snippet(world: World) -> None:
     for query in ("salary", "payroll", "employee", "confidential"):
         page = world.search(world.alice, query)
-        assert page.results == []
-        assert not page.has_more
-    visible = world.search(world.alice, "customers").results
+        assert page.items == []
+        assert page.next_cursor is None
+    visible = world.search(world.alice, "customers").items
     assert [h.name for h in visible] == ["silver.orders"]
     assert visible[0].matched == "description"
     assert visible[0].snippet == "Purchases by customers"
-    assert "salary" not in repr(world.search(world.alice, "s").results)
-    assert [h.name for h in world.search(world.bob, "salary").results] == [
+    assert "salary" not in repr(world.search(world.alice, "s").items)
+    assert [h.name for h in world.search(world.bob, "salary").items] == [
         "silver.payroll.salary",
         "silver.payroll",
     ]
@@ -305,7 +306,7 @@ def test_the_edited_description_is_shown_and_searched_instead_of_the_project_tex
     world.session.commit()
 
     assert world.names(world.bob, "customers") == []
-    hit = world.search(world.bob, "shipping").results[0]
+    hit = world.search(world.bob, "shipping").items[0]
     assert (hit.name, hit.matched, hit.snippet) == (
         "silver.orders",
         "description",
@@ -338,10 +339,10 @@ def test_a_column_matches_its_description_and_a_dropped_columns_text_does_not(
 
     page = world.search(world.alice, "parcel")
 
-    assert [(h.kind, h.name, h.matched, h.snippet) for h in page.results] == [
+    assert [(h.kind, h.name, h.matched, h.snippet) for h in page.items] == [
         ("column", "silver.orders.status", "description", "Where the parcel is")
     ]
-    assert page.results[0].column_type == "string"
+    assert page.items[0].column_type == "string"
 
 
 def test_a_long_description_gives_a_snippet_of_at_most_160_characters_around_the_hit(
@@ -351,7 +352,7 @@ def test_a_long_description_gives_a_snippet_of_at_most_160_characters_around_the
     row.description_project = "a" * 300 + " needle " + "b" * 300
     world.session.commit()
 
-    snippet = world.search(world.alice, "needle").results[0].snippet
+    snippet = world.search(world.alice, "needle").items[0].snippet
 
     assert snippet is not None
     assert len(snippet) <= 160
@@ -365,7 +366,7 @@ def test_a_hit_near_the_start_of_a_description_starts_the_snippet_at_the_start(
     row.description_project = "needle " + "b" * 300
     world.session.commit()
 
-    snippet = world.search(world.alice, "needle").results[0].snippet
+    snippet = world.search(world.alice, "needle").items[0].snippet
 
     assert snippet is not None and snippet.startswith("needle")
 
@@ -425,24 +426,43 @@ def test_the_kind_filter_keeps_one_kind(world: World) -> None:
     assert world.names(world.bob, "bob", kind=SearchKind.PRINCIPAL) == []
 
 
-def test_paging_walks_the_results_with_has_more(world: World) -> None:
-    first = world.search(world.bob, "o", limit=2)
-    second = world.search(world.bob, "o", limit=2, offset=2)
-    third = world.search(world.bob, "o", limit=2, offset=4)
+def test_paging_walks_the_results_by_the_cursor(world: World) -> None:
+    first = world.search(world.bob, "o", limit=3)
+    assert [h.name for h in first.items] == [
+        "silver.orders",
+        "silver.orders.order_id",
+        "silver.payroll",
+    ]
+    second = world.search(world.bob, "o", limit=3, cursor=first.next_cursor)
+    assert ([h.name for h in second.items], second.next_cursor) == (
+        ["silver.payroll.employee"],
+        None,
+    )
 
-    assert [h.name for h in first.results] == ["silver.orders", "silver.orders.order_id"]
-    assert (first.limit, first.offset, first.has_more) == (2, 0, True)
-    assert [h.name for h in second.results] == ["silver.payroll", "silver.payroll.employee"]
-    assert second.has_more is False
-    assert third.results == []
-    assert (third.offset, third.has_more) == (4, False)
+
+def test_a_page_of_hits_neither_repeats_nor_skips_when_a_table_goes_between_pages(
+    world: World,
+) -> None:
+    _zq(world, {"zq_a": 0, "zq_b": 0, "zq_c": 0, "zq_d": 0})
+    first = world.search(world.root, "zq", kind=SearchKind.TABLE, limit=2)
+    assert [h.name for h in first.items] == ["silver.zq_a", "silver.zq_b"]
+    world.session.delete(world.session.scalars(select(Table).where(Table.name == "zq_a")).one())
+    world.session.commit()
+    second = world.search(
+        world.root, "zq", kind=SearchKind.TABLE, limit=2, cursor=first.next_cursor
+    )
+    assert ([h.name for h in second.items], second.next_cursor) == (
+        ["silver.zq_c", "silver.zq_d"],
+        None,
+    )
 
 
-def test_paging_counts_only_what_the_caller_may_read(world: World) -> None:
+def test_paging_never_says_that_a_hit_the_caller_may_not_read_follows(world: World) -> None:
     page = world.search(world.alice, "o", limit=1)
-    assert [h.name for h in page.results] == ["silver.orders"]
-    assert page.has_more is True
-    assert world.search(world.alice, "o", limit=1, offset=1).has_more is False
+    assert [h.name for h in page.items] == ["silver.orders"]
+    assert page.next_cursor is not None
+    last = world.search(world.alice, "o", limit=1, cursor=page.next_cursor)
+    assert (len(last.items), last.next_cursor) == (1, None)
 
 
 def test_the_query_and_the_page_are_validated_with_a_message_that_says_what_to_do(
@@ -452,13 +472,13 @@ def test_the_query_and_the_page_are_validated_with_a_message_that_says_what_to_d
         world.search(world.bob, "   ")
     with pytest.raises(ValidationError, match="between 1 and 200 characters"):
         world.search(world.bob, "x" * 201)
-    with pytest.raises(ValidationError, match="limit must be between 1 and 100"):
+    with pytest.raises(ValidationError, match="limit must be between 1 and 1000"):
         world.search(world.bob, "o", limit=0)
-    with pytest.raises(ValidationError, match="limit must be between 1 and 100"):
-        world.search(world.bob, "o", limit=101)
-    with pytest.raises(ValidationError, match="offset must be 0 or more"):
-        world.search(world.bob, "o", offset=-1)
-    assert world.search(world.bob, "  order ").results[0].name == "silver.orders"
+    with pytest.raises(ValidationError, match="limit must be between 1 and 1000"):
+        world.search(world.bob, "o", limit=1001)
+    with pytest.raises(ValidationError, match="cursor is not valid"):
+        world.search(world.bob, "o", cursor="nonsense")
+    assert world.search(world.bob, "  order ").items[0].name == "silver.orders"
 
 
 def test_an_artifact_is_found_by_name_as_the_table_listing_shows_it(world: World) -> None:
@@ -473,7 +493,7 @@ def test_an_artifact_is_found_by_name_as_the_table_listing_shows_it(world: World
     )
     world.session.commit()
 
-    hits = world.search(world.bob, "weights").results
+    hits = world.search(world.bob, "weights").items
 
     assert [(h.kind, h.name, h.table_kind) for h in hits] == [
         ("table", "silver.model_weights", "ARTIFACT")
@@ -489,7 +509,7 @@ def test_a_view_is_found_with_its_columns(world: World) -> None:
         columns=[ColumnSpec("recency", "long", True)],
     )
 
-    hits = world.search(world.bob, "recen").results
+    hits = world.search(world.bob, "recen").items
 
     assert [(h.kind, h.name, h.table_kind) for h in hits] == [
         ("table", "gold.recent", "VIEW"),
@@ -562,15 +582,15 @@ def test_runs_are_found_by_id_prefix_job_and_repository(world: World) -> None:
     nightly = _run(world, job="nightly-load")
     adhoc = _run(world, job=None, repository="reports")
 
-    by_prefix = world.search(world.bob, str(nightly.id)[:8]).results
+    by_prefix = world.search(world.bob, str(nightly.id)[:8]).items
     assert [(h.kind, h.run_id, h.matched, h.job, h.repository, h.status) for h in by_prefix] == [
         ("run", nightly.id, "id", "nightly-load", "analytics", "succeeded")
     ]
-    assert world.search(world.bob, nightly.id.hex[:6]).results[0].run_id == nightly.id
-    assert world.search(world.bob, str(nightly.id)).results[0].run_id == nightly.id
-    by_job = world.search(world.bob, "nightly").results
+    assert world.search(world.bob, nightly.id.hex[:6]).items[0].run_id == nightly.id
+    assert world.search(world.bob, str(nightly.id)).items[0].run_id == nightly.id
+    by_job = world.search(world.bob, "nightly").items
     assert [(h.run_id, h.matched) for h in by_job] == [(nightly.id, "job")]
-    by_repository = world.search(world.bob, "report", kind=SearchKind.RUN).results
+    by_repository = world.search(world.bob, "report", kind=SearchKind.RUN).items
     assert [(h.run_id, h.matched, h.job) for h in by_repository] == [(adhoc.id, "repository", None)]
 
 
@@ -578,23 +598,23 @@ def test_a_run_id_needs_four_hex_characters_to_match(world: World) -> None:
     run = _run(world, job="x-load")
     prefix = run.id.hex[:3]
 
-    assert world.search(world.bob, prefix, kind=SearchKind.RUN).results == []
-    assert world.search(world.bob, run.id.hex[:4], kind=SearchKind.RUN).results[0].run_id == run.id
+    assert world.search(world.bob, prefix, kind=SearchKind.RUN).items == []
+    assert world.search(world.bob, run.id.hex[:4], kind=SearchKind.RUN).items[0].run_id == run.id
 
 
 def test_runs_need_read_environment(world: World) -> None:
     _run(world, job="nightly-load")
 
-    assert world.search(world.alice, "nightly").results == []
-    assert world.search(world.alice, "nightly", kind=SearchKind.RUN).results == []
-    assert len(world.search(world.bob, "nightly").results) == 1
+    assert world.search(world.alice, "nightly").items == []
+    assert world.search(world.alice, "nightly", kind=SearchKind.RUN).items == []
+    assert len(world.search(world.bob, "nightly").items) == 1
 
 
 def test_a_run_hit_carries_its_start_time(world: World) -> None:
     started = datetime(2026, 11, 3, 4, 5, 6, tzinfo=UTC)
     run = _run(world, job="nightly-load", started_at=started)
 
-    (hit,) = world.search(world.bob, "nightly", kind=SearchKind.RUN).results
+    (hit,) = world.search(world.bob, "nightly", kind=SearchKind.RUN).items
 
     assert hit.run_id == run.id
     assert hit.started_at == started
@@ -603,10 +623,10 @@ def test_a_run_hit_carries_its_start_time(world: World) -> None:
 def test_a_run_not_yet_started_has_no_start_time(world: World) -> None:
     _run(world, job="nightly-load")
 
-    (hit,) = world.search(world.bob, "nightly", kind=SearchKind.RUN).results
+    (hit,) = world.search(world.bob, "nightly", kind=SearchKind.RUN).items
 
     assert hit.started_at is None
-    assert all(h.started_at is None for h in world.search(world.bob, "o").results)
+    assert all(h.started_at is None for h in world.search(world.bob, "o").items)
 
 
 def test_a_page_without_runs_asks_no_run_times(world: World) -> None:
@@ -639,8 +659,8 @@ def test_a_page_without_runs_asks_no_run_times(world: World) -> None:
         times_without_run = sum("started_at" in statement for statement in statements)
     finally:
         event.remove(engine, "before_cursor_execute", _keep)
-    assert any(h.kind is SearchKind.RUN for h in with_run.results)
-    assert all(h.kind is not SearchKind.RUN for h in without_run.results)
+    assert any(h.kind is SearchKind.RUN for h in with_run.items)
+    assert all(h.kind is not SearchKind.RUN for h in without_run.items)
     assert (times_with_run, times_without_run) == (1, 0)
 
 
@@ -706,15 +726,15 @@ def test_principals_are_listed_only_to_a_caller_who_may_list_them(world: World) 
     _person(world.session, "etl-bot", PrincipalType.SERVICE_ACCOUNT)
 
     assert world.names(world.root, "bot") == ["principal:etl-bot"]
-    hit = world.search(world.root, "bot").results[0]
+    hit = world.search(world.root, "bot").items[0]
     assert (hit.principal, hit.principal_type, hit.matched) == (
         "etl-bot",
         "SERVICE_ACCOUNT",
         "name",
     )
     assert world.names(world.root, "bob", kind=SearchKind.PRINCIPAL) == ["principal:bob"]
-    assert world.search(world.bob, "bot").results == []
-    assert world.search(world.alice, "bot", kind=SearchKind.PRINCIPAL).results == []
+    assert world.search(world.bob, "bot").items == []
+    assert world.search(world.alice, "bot", kind=SearchKind.PRINCIPAL).items == []
 
 
 def test_an_environment_that_does_not_exist_is_a_404_for_a_caller_who_may_read_environments(
@@ -725,7 +745,7 @@ def test_an_environment_that_does_not_exist_is_a_404_for_a_caller_who_may_read_e
         allow.search(world.admin, "nope", "x")
 
     grants = CatalogSearch(session, GrantAuthorization(session))
-    assert grants.search(world.alice, "nope", "x").results == []
+    assert grants.search(world.alice, "nope", "x").items == []
 
 
 def test_a_search_gives_up_after_looking_at_a_bounded_number_of_matches(world: World) -> None:
@@ -735,12 +755,12 @@ def test_a_search_gives_up_after_looking_at_a_bounded_number_of_matches(world: W
     ):
         page = world.search(world.bob, "o", limit=5)
 
-    assert [h.name for h in page.results] == [
+    assert [h.name for h in page.items] == [
         "silver.orders",
         "silver.orders.order_id",
         "silver.payroll",
     ]
-    assert page.has_more is False
+    assert page.next_cursor is None
 
 
 def test_a_search_reads_the_ranked_union_once_whatever_the_chunk(world: World) -> None:
@@ -770,7 +790,7 @@ def test_a_search_reads_the_ranked_union_once_whatever_the_chunk(world: World) -
             page = world.search(world.bob, "o", limit=5)
     finally:
         event.remove(engine, "before_cursor_execute", _keep)
-    assert len(page.results) > 1
+    assert len(page.items) > 1
     assert page == whole
     assert sum("ORDER BY hits.rank" in s for s in statements) == 1
 
@@ -806,7 +826,7 @@ def _set_model(world: World, name: str, *, kind: str, grain: str) -> None:
 
 def test_a_grain_matches_and_shows_its_snippet(world: World) -> None:
     _set_model(world, "orders", kind="fact", grain="One row per store and calendar day.")
-    (hit,) = world.search(world.bob, "calendar day").results
+    (hit,) = world.search(world.bob, "calendar day").items
     assert (hit.name, hit.matched, hit.model_kind) == ("silver.orders", "grain", "fact")
     assert "calendar day" in (hit.snippet or "")
 
@@ -816,20 +836,20 @@ def test_a_grain_matches_on_a_table_without_a_description(world: World) -> None:
     row = world.session.scalars(select(Table).where(Table.name == "orders")).one()
     row.description_project = None
     world.session.commit()
-    (hit,) = world.search(world.bob, "calendar day").results
+    (hit,) = world.search(world.bob, "calendar day").items
     assert (hit.name, hit.matched) == ("silver.orders", "grain")
     assert hit.snippet == "One row per store and calendar day."
 
 
 def test_a_name_or_description_match_still_shows_the_kind(world: World) -> None:
     _set_model(world, "orders", kind="fact", grain="One row per order.")
-    hit = world.search(world.bob, "orders", kind=SearchKind.TABLE).results[0]
+    hit = world.search(world.bob, "orders", kind=SearchKind.TABLE).items[0]
     assert (hit.matched, hit.model_kind) == ("name", "fact")
-    assert world.search(world.bob, "customers").results[0].matched == "description"
+    assert world.search(world.bob, "customers").items[0].matched == "description"
 
 
 def test_a_table_without_a_model_has_no_kind(world: World) -> None:
-    assert world.search(world.bob, "orders").results[0].model_kind is None
+    assert world.search(world.bob, "orders").items[0].model_kind is None
 
 
 def test_model_kind_keeps_only_tables_of_that_kind(world: World) -> None:
@@ -838,7 +858,7 @@ def test_model_kind_keeps_only_tables_of_that_kind(world: World) -> None:
     page = CatalogSearch(world.session, AllowAllAuthorization()).search(
         world.admin, "dev", "order", model_kind="dimension"
     )
-    assert [h.name for h in page.results] == ["silver.orders"]
+    assert [h.name for h in page.items] == ["silver.orders"]
 
 
 def test_a_bad_model_kind_is_refused(world: World) -> None:
@@ -851,14 +871,14 @@ def test_a_bad_model_kind_is_refused(world: World) -> None:
 def test_the_grain_and_kind_of_a_table_the_reader_may_not_read_never_appear(world: World) -> None:
     _set_model(world, "payroll", kind="fact", grain="One row per secret bonus.")
     _set_model(world, "orders", kind="fact", grain="One row per order; see silver.payroll.")
-    assert world.search(world.alice, "secret bonus").results == []
-    assert world.search(world.alice, "bonus", kind=SearchKind.TABLE).results == []
-    assert world.search(world.alice, "payroll").results[0].name == "silver.orders"
+    assert world.search(world.alice, "secret bonus").items == []
+    assert world.search(world.alice, "bonus", kind=SearchKind.TABLE).items == []
+    assert world.search(world.alice, "payroll").items[0].name == "silver.orders"
     only = CatalogSearch(world.session, GrantAuthorization(world.session)).search(
         world.alice, "dev", "bonus", model_kind="fact"
     )
-    assert only.results == []
-    assert [h.name for h in world.search(world.bob, "secret bonus").results] == ["silver.payroll"]
+    assert only.items == []
+    assert [h.name for h in world.search(world.bob, "secret bonus").items] == ["silver.payroll"]
 
 
 def test_a_column_hit_matches_its_measure_label_and_description(world: World) -> None:
@@ -880,20 +900,20 @@ def test_a_column_hit_matches_its_measure_label_and_description(world: World) ->
         )
     )
     world.session.commit()
-    (by_label,) = world.search(world.bob, "gross pay").results
+    (by_label,) = world.search(world.bob, "gross pay").items
     assert (by_label.kind, by_label.name, by_label.matched, by_label.snippet) == (
         "column",
         "silver.payroll.salary",
         "measure",
         "Gross pay",
     )
-    (by_description,) = world.search(world.bob, "deductions").results
+    (by_description,) = world.search(world.bob, "deductions").items
     assert (by_description.matched, by_description.snippet) == (
         "measure",
         "Paid before deductions.",
     )
-    assert world.search(world.alice, "gross pay").results == []
-    assert world.search(world.alice, "deductions").results == []
+    assert world.search(world.alice, "gross pay").items == []
+    assert world.search(world.alice, "deductions").items == []
 
 
 def _translate(
@@ -941,7 +961,9 @@ def _translate(
     world.session.commit()
 
 
-def _search(world: World, who: PrincipalRef, q: str, languages: tuple[str, ...] = ()) -> SearchPage:
+def _search(
+    world: World, who: PrincipalRef, q: str, languages: tuple[str, ...] = ()
+) -> Page[SearchHit]:
     """Search `dev` under the real grants, in the given reader languages.
 
     Parameters
@@ -957,7 +979,7 @@ def _search(world: World, who: PrincipalRef, q: str, languages: tuple[str, ...] 
 
     Returns
     -------
-    SearchPage
+    Page[SearchHit]
         The page.
     """
     return CatalogSearch(world.session, GrantAuthorization(world.session)).search(
@@ -969,7 +991,7 @@ def test_a_label_matches_like_a_name_in_the_main_language(world: World) -> None:
     row = world.session.scalars(select(Table).where(Table.name == "orders")).one()
     row.label_project = "Revenue"
     world.session.commit()
-    (hit,) = _search(world, world.bob, "revenue").results
+    (hit,) = _search(world, world.bob, "revenue").items
     assert (hit.name, hit.matched, hit.language, hit.snippet) == (
         "silver.orders",
         "label",
@@ -984,42 +1006,42 @@ def test_a_label_says_the_tables_own_main_language_and_ranks_like_a_name(world: 
     row.text_language = "de"
     world.session.commit()
     search = CatalogSearch(world.session, GrantAuthorization(world.session), main_language="fr")
-    (hit,) = search.search(world.bob, "dev", "lohn").results
+    (hit,) = search.search(world.bob, "dev", "lohn").items
     assert (hit.matched, hit.language) == ("label", "de")
     world.session.scalars(
         select(Table).where(Table.name == "orders")
     ).one().description_project = "Lohn and more"
     world.session.commit()
-    assert [h.name for h in search.search(world.bob, "dev", "lohn").results] == [
+    assert [h.name for h in search.search(world.bob, "dev", "lohn").items] == [
         "silver.payroll",
         "silver.orders",
     ]
 
 
 def test_a_description_match_says_the_main_language_and_a_name_match_none(world: World) -> None:
-    (hit,) = _search(world, world.bob, "customers").results
+    (hit,) = _search(world, world.bob, "customers").items
     assert (hit.matched, hit.language) == ("description", "en")
-    assert _search(world, world.bob, "payroll").results[0].language is None
+    assert _search(world, world.bob, "payroll").items[0].language is None
 
 
 def test_a_translated_label_matches_only_in_the_readers_language(world: World) -> None:
     _translate(world, "orders", "fr", "label", "Chiffre d'affaires")
-    (hit,) = _search(world, world.bob, "chiffre", ("fr-CH",)).results
+    (hit,) = _search(world, world.bob, "chiffre", ("fr-CH",)).items
     assert (hit.name, hit.matched, hit.language) == ("silver.orders", "label", "fr")
-    assert _search(world, world.bob, "chiffre", ("de",)).results == []
-    assert _search(world, world.bob, "chiffre").results == []
+    assert _search(world, world.bob, "chiffre", ("de",)).items == []
+    assert _search(world, world.bob, "chiffre").items == []
 
 
 def test_a_translated_description_and_grain_match_with_a_snippet(world: World) -> None:
     _translate(world, "orders", "fr", "description", "Achats des clients")
     _translate(world, "orders", "fr", "grain", "Une ligne par commande")
-    (description,) = _search(world, world.bob, "achats", ("fr",)).results
+    (description,) = _search(world, world.bob, "achats", ("fr",)).items
     assert (description.matched, description.language, description.snippet) == (
         "description",
         "fr",
         "Achats des clients",
     )
-    (grain,) = _search(world, world.bob, "par commande", ("fr",)).results
+    (grain,) = _search(world, world.bob, "par commande", ("fr",)).items
     assert (grain.matched, grain.language) == ("grain", "fr")
 
 
@@ -1027,22 +1049,22 @@ def test_an_edited_translation_is_searched_instead_of_the_project_text(world: Wo
     _translate(world, "orders", "fr", "label", "Commandes")
     world.session.execute(update(TextTranslation).values(text_edited="Ventes"))
     world.session.commit()
-    assert _search(world, world.bob, "commandes", ("fr",)).results == []
-    (hit,) = _search(world, world.bob, "ventes", ("fr",)).results
+    assert _search(world, world.bob, "commandes", ("fr",)).items == []
+    (hit,) = _search(world, world.bob, "ventes", ("fr",)).items
     assert (hit.snippet, hit.language) == ("Ventes", "fr")
 
 
 def test_a_table_found_twice_is_one_hit(world: World) -> None:
     _translate(world, "orders", "fr", "label", "Orders")
     page = _search(world, world.bob, "orders", ("fr",))
-    tables = [h for h in page.results if h.kind is SearchKind.TABLE]
+    tables = [h for h in page.items if h.kind is SearchKind.TABLE]
     assert [(h.name, h.matched, h.language) for h in tables] == [("silver.orders", "name", None)]
-    assert not page.has_more
+    assert page.next_cursor is None
 
 
 def test_a_better_translated_match_wins_over_a_description_match(world: World) -> None:
     _translate(world, "orders", "fr", "label", "Customers")
-    (hit,) = _search(world, world.bob, "customers", ("fr",)).results
+    (hit,) = _search(world, world.bob, "customers", ("fr",)).items
     assert (hit.name, hit.matched, hit.language) == ("silver.orders", "label", "fr")
 
 
@@ -1050,11 +1072,11 @@ def test_a_repeat_is_not_counted_twice_by_paging(world: World) -> None:
     _translate(world, "orders", "fr", "label", "Orders")
     _translate(world, "orders", "de", "label", "Orders")
     first = _search(world, world.bob, "orders", ("fr", "de"))
-    assert [h.name for h in first.results] == ["silver.orders"]
+    assert [h.name for h in first.items] == ["silver.orders"]
     page = CatalogSearch(world.session, GrantAuthorization(world.session)).search(
         world.bob, "dev", "orders", languages=("fr", "de"), limit=1
     )
-    assert ([h.name for h in page.results], page.has_more) == (["silver.orders"], False)
+    assert ([h.name for h in page.items], page.next_cursor) == (["silver.orders"], None)
 
 
 def test_a_translated_column_label_and_measure_text_match(world: World) -> None:
@@ -1062,9 +1084,9 @@ def test_a_translated_column_label_and_measure_text_match(world: World) -> None:
     _translate(
         world, "orders", "fr", "label", "Commandes vendues", subject="measure", column="order_id"
     )
-    (column,) = _search(world, world.bob, "statut", ("fr",)).results
+    (column,) = _search(world, world.bob, "statut", ("fr",)).items
     assert (column.name, column.matched, column.language) == ("silver.orders.status", "label", "fr")
-    (measure,) = _search(world, world.bob, "vendues", ("fr",)).results
+    (measure,) = _search(world, world.bob, "vendues", ("fr",)).items
     assert (measure.name, measure.matched, measure.language) == (
         "silver.orders.order_id",
         "measure",
@@ -1079,13 +1101,13 @@ def test_a_translated_column_description_matches_and_a_gone_columns_text_does_no
         world, "orders", "fr", "description", "Où elle en est", subject="column", column="status"
     )
     _translate(world, "orders", "fr", "label", "Disparue", subject="column", column="gone")
-    (hit,) = _search(world, world.bob, "elle en", ("fr",)).results
+    (hit,) = _search(world, world.bob, "elle en", ("fr",)).items
     assert (hit.name, hit.matched, hit.snippet) == (
         "silver.orders.status",
         "description",
         "Où elle en est",
     )
-    assert _search(world, world.bob, "disparue", ("fr",)).results == []
+    assert _search(world, world.bob, "disparue", ("fr",)).items == []
 
 
 def test_a_column_label_in_the_main_language_matches(world: World) -> None:
@@ -1098,7 +1120,7 @@ def test_a_column_label_in_the_main_language_matches(world: World) -> None:
         )
     )
     world.session.commit()
-    (hit,) = _search(world, world.bob, "state").results
+    (hit,) = _search(world, world.bob, "state").items
     assert (hit.name, hit.matched, hit.language, hit.snippet) == (
         "silver.orders.status",
         "label",
@@ -1110,8 +1132,8 @@ def test_a_column_label_in_the_main_language_matches(world: World) -> None:
 def test_a_translated_label_of_a_table_the_reader_cannot_read_is_not_found(world: World) -> None:
     _translate(world, "payroll", "fr", "label", "Salaires secrets")
     page = _search(world, world.alice, "secrets", ("fr",))
-    assert page.results == [] and not page.has_more
-    assert [h.name for h in _search(world, world.bob, "secrets", ("fr",)).results] == [
+    assert page.items == [] and page.next_cursor is None
+    assert [h.name for h in _search(world, world.bob, "secrets", ("fr",)).items] == [
         "silver.payroll"
     ]
 
@@ -1134,9 +1156,9 @@ def test_no_label_or_translation_of_a_hidden_tables_column_appears_not_even_as_a
     )
     for query in ("hidden", "cachée", "caché", "texte"):
         page = _search(world, world.alice, query, ("fr",))
-        assert page.results == [] and not page.has_more, query
-    assert "cach" not in repr(_search(world, world.alice, "c", ("fr",)).results)
-    assert {h.name for h in _search(world, world.bob, "caché", ("fr",)).results} == {
+        assert page.items == [] and page.next_cursor is None, query
+    assert "cach" not in repr(_search(world, world.alice, "c", ("fr",)).items)
+    assert {h.name for h in _search(world, world.bob, "caché", ("fr",)).items} == {
         "silver.payroll.salary"
     }
 
@@ -1155,10 +1177,8 @@ def test_a_masked_columns_label_is_found_as_its_name_is(world: World) -> None:
         expression="NULL",
     )
     _translate(world, "orders", "fr", "label", "Statut", subject="column", column="status")
-    assert [h.name for h in _search(world, world.alice, "status").results] == [
-        "silver.orders.status"
-    ]
-    assert [h.name for h in _search(world, world.alice, "statut", ("fr",)).results] == [
+    assert [h.name for h in _search(world, world.alice, "status").items] == ["silver.orders.status"]
+    assert [h.name for h in _search(world, world.alice, "statut", ("fr",)).items] == [
         "silver.orders.status"
     ]
 
@@ -1200,18 +1220,18 @@ def test_a_leftover_translation_in_the_tables_main_language_is_never_found(world
     """A row in the main language is a leftover from before it changed; `table get` ignores it."""
     _translate(world, "orders", "de", "label", "Alte Bestellungen")
     _translate(world, "orders", "de", "label", "Alter Status", subject="column", column="status")
-    assert len(_search(world, world.bob, "alte", ("de",)).results) == 2
+    assert len(_search(world, world.bob, "alte", ("de",)).items) == 2
     row = world.session.scalars(select(Table).where(Table.name == "orders")).one()
     row.text_language = "de"
     row.label_project = "Bestellungen"
     world.session.commit()
-    assert _search(world, world.bob, "alte", ("de",)).results == []
+    assert _search(world, world.bob, "alte", ("de",)).items == []
     row.text_language = None
     world.session.commit()
     by_instance = CatalogSearch(
         world.session, GrantAuthorization(world.session), main_language="de"
     ).search(world.bob, "dev", "alte", languages=("de",))
-    assert by_instance.results == []
+    assert by_instance.items == []
 
 
 def test_of_two_matching_translations_the_readers_first_language_is_shown(world: World) -> None:
@@ -1220,12 +1240,12 @@ def test_of_two_matching_translations_the_readers_first_language_is_shown(world:
     _translate(world, "orders", "fr", "label", "Statut fr", subject="column", column="status")
     _translate(world, "orders", "de", "label", "Statut de", subject="column", column="status")
     for languages, expected in ((("fr", "de"), "fr"), (("de", "fr"), "de")):
-        (table,) = _search(world, world.bob, "ventes", languages).results
+        (table,) = _search(world, world.bob, "ventes", languages).items
         assert (table.language, table.snippet) == (
             expected,
             {"fr": "Ventes en France", "de": "Ventes en Allemagne"}[expected],
         )
-        (column,) = _search(world, world.bob, "statut", languages).results
+        (column,) = _search(world, world.bob, "statut", languages).items
         assert column.language == expected
 
 
@@ -1237,9 +1257,9 @@ def test_a_regional_tag_and_its_language_are_ordered_by_the_reader_not_by_spelli
     world.session.commit()
     _translate(world, "orders", "en-US", "label", "Sales US")
     _translate(world, "orders", "en", "label", "Sales EN")
-    (regional,) = _search(world, world.bob, "sales", ("en-US",)).results
+    (regional,) = _search(world, world.bob, "sales", ("en-US",)).items
     assert regional.language == "en-US"
-    (plain,) = _search(world, world.bob, "sales", ("en", "en-US")).results
+    (plain,) = _search(world, world.bob, "sales", ("en", "en-US")).items
     assert plain.language == "en"
 
 
@@ -1250,16 +1270,16 @@ def test_matched_says_label_when_the_label_decided_the_rank(world: World) -> Non
         ColumnDescription(id=uuid.uuid4(), table_id=row.id, column="status", label_project="Stat")
     )
     world.session.commit()
-    table = _search(world, world.bob, "ord").results[0]
+    table = _search(world, world.bob, "ord").items[0]
     assert (table.name, table.matched, table.language, table.snippet) == (
         "silver.orders",
         "label",
         "en",
         "Ord",
     )
-    (column,) = _search(world, world.bob, "stat").results
+    (column,) = _search(world, world.bob, "stat").items
     assert (column.name, column.matched, column.language) == ("silver.orders.status", "label", "en")
-    by_name = _search(world, world.bob, "orders").results[0]
+    by_name = _search(world, world.bob, "orders").items[0]
     assert (by_name.matched, by_name.language) == ("name", None)
 
 
@@ -1269,13 +1289,13 @@ def test_a_hit_says_whether_a_translation_matched(world: World) -> None:
     world.session.commit()
     _translate(world, "orders", "fr", "description", "Chiffre d'affaires")
     _translate(world, "orders", "fr", "label", "Statut", subject="column", column="status")
-    (header,) = _search(world, world.bob, "revenue", ("fr",)).results
+    (header,) = _search(world, world.bob, "revenue", ("fr",)).items
     assert (header.language, header.translated) == ("en", False)
-    (table,) = _search(world, world.bob, "chiffre", ("fr",)).results
+    (table,) = _search(world, world.bob, "chiffre", ("fr",)).items
     assert (table.language, table.translated) == ("fr", True)
-    (column,) = _search(world, world.bob, "statut", ("fr",)).results
+    (column,) = _search(world, world.bob, "statut", ("fr",)).items
     assert (column.language, column.translated) == ("fr", True)
-    assert _search(world, world.bob, "payroll").results[0].translated is False
+    assert _search(world, world.bob, "payroll").items[0].translated is False
 
 
 def _glossary(world: World) -> None:
@@ -1357,31 +1377,31 @@ def _environment_reader(world: World, name: str, *tables: str) -> PrincipalRef:
 
 def test_a_synonym_finds_the_term_ranked_and_matched(world: World) -> None:
     _glossary(world)
-    hits = world.search(world.bob, "fulfilment", kind=SearchKind.TERM).results
+    hits = world.search(world.bob, "fulfilment", kind=SearchKind.TERM).items
     assert [(h.name, h.matched, h.term, h.repository, h.snippet) for h in hits] == [
         ("order_state", "synonym", "order_state", "shop", "fulfilment"),
         ("progress", "synonym", "progress", "shop", "fulfilment stage"),
     ]
     assert {(h.kind, h.language, h.translated) for h in hits} == {(SearchKind.TERM, None, False)}
-    by_definition = world.search(world.bob, "stands", kind=SearchKind.TERM).results
+    by_definition = world.search(world.bob, "stands", kind=SearchKind.TERM).items
     assert {(h.matched, h.snippet) for h in by_definition} == {
         ("definition", "Where an order stands.")
     }
-    (by_name,) = world.search(world.bob, "order state", kind=SearchKind.TERM).results
+    (by_name,) = world.search(world.bob, "order state", kind=SearchKind.TERM).items
     assert (by_name.name, by_name.matched, by_name.snippet) == (
         "order_state",
         "name",
         "Order state",
     )
-    (by_key,) = world.search(world.bob, "order_state", kind=SearchKind.TERM).results
+    (by_key,) = world.search(world.bob, "order_state", kind=SearchKind.TERM).items
     assert by_key.matched == "name"
 
 
 def test_a_name_wins_a_tie_with_a_synonym_and_ranks_before_a_definition(world: World) -> None:
     _glossary(world)
-    hits = world.search(world.bob, "progress", kind=SearchKind.TERM).results
+    hits = world.search(world.bob, "progress", kind=SearchKind.TERM).items
     assert [(h.name, h.matched) for h in hits] == [("progress", "name")]
-    ordered = world.search(world.bob, "order", kind=SearchKind.TERM).results
+    ordered = world.search(world.bob, "order", kind=SearchKind.TERM).items
     assert [(h.name, h.matched) for h in ordered] == [
         ("order_state", "name"),
         ("progress", "definition"),
@@ -1390,7 +1410,7 @@ def test_a_name_wins_a_tie_with_a_synonym_and_ranks_before_a_definition(world: W
 
 def test_a_term_finds_its_column_once_and_only_for_a_reader_of_the_table(world: World) -> None:
     _glossary(world)
-    bob = world.search(world.bob, "fulfilment").results
+    bob = world.search(world.bob, "fulfilment").items
     assert [(h.kind, h.name, h.matched, h.term) for h in bob] == [
         ("column", "silver.orders.status", "term", "order_state"),
         ("term", "order_state", "synonym", "order_state"),
@@ -1404,9 +1424,9 @@ def test_a_term_finds_its_column_once_and_only_for_a_reader_of_the_table(world: 
         "TABLE",
         False,
     )
-    assert world.search(world.alice, "fulfilment").results == []
+    assert world.search(world.alice, "fulfilment").items == []
     dave = _environment_reader(world, "dave", "orders")
-    seen = [(h.kind, h.name) for h in world.search(dave, "fulfilment").results]
+    seen = [(h.kind, h.name) for h in world.search(dave, "fulfilment").items]
     assert seen == [
         ("column", "silver.orders.status"),
         ("term", "order_state"),
@@ -1422,10 +1442,10 @@ def test_a_term_found_table_keeps_its_own_better_match_and_the_kind_filters(worl
     ]
     assert world.names(world.bob, "progress", kind=SearchKind.TABLE) == ["table:silver.payroll"]
     search = CatalogSearch(world.session, GrantAuthorization(world.session))
-    assert search.search(world.bob, "dev", "fulfilment", model_kind="fact").results == []
+    assert search.search(world.bob, "dev", "fulfilment", model_kind="fact").items == []
     world.session.execute(update(Table).where(Table.name == "payroll").values(model_kind="fact"))
     world.session.commit()
-    (fact,) = search.search(world.bob, "dev", "fulfilment", model_kind="fact").results
+    (fact,) = search.search(world.bob, "dev", "fulfilment", model_kind="fact").items
     assert (fact.name, fact.matched, fact.term, fact.model_kind) == (
         "silver.payroll",
         "term",
@@ -1440,16 +1460,16 @@ def test_translated_synonyms_match_only_in_the_reader_language(world: World) -> 
     german = search.search(
         world.bob, "dev", "Erfüllung", kind=SearchKind.TERM, languages=("de-AT",)
     )
-    assert [(h.name, h.matched, h.language, h.translated) for h in german.results] == [
+    assert [(h.name, h.matched, h.language, h.translated) for h in german.items] == [
         ("progress", "synonym", "de", True)
     ]
-    assert search.search(world.bob, "dev", "Erfüllung", kind=SearchKind.TERM).results == []
-    found = search.search(world.bob, "dev", "Erfüllung", languages=("de",)).results
+    assert search.search(world.bob, "dev", "Erfüllung", kind=SearchKind.TERM).items == []
+    found = search.search(world.bob, "dev", "Erfüllung", languages=("de",)).items
     assert [(h.kind, h.name, h.matched, h.term) for h in found if h.kind != "term"] == [
         ("table", "silver.payroll", "term", "progress"),
         ("column", "silver.orders.status", "term", "progress"),
     ]
-    assert search.search(world.bob, "dev", "Erfüllung").results == []
+    assert search.search(world.bob, "dev", "Erfüllung").items == []
 
 
 def test_a_translated_synonym_matches_exactly_when_the_term_shows_it(world: World) -> None:
@@ -1457,7 +1477,7 @@ def test_a_translated_synonym_matches_exactly_when_the_term_shows_it(world: Worl
     search = CatalogSearch(world.session, GrantAuthorization(world.session))
     terms = GlossaryService(world.session, GrantAuthorization(world.session))
     for languages, shown in ((("de", "en"), True), (("en", "de"), False), (("fr", "de"), True)):
-        hits = search.search(world.bob, "dev", "Erfüllung", languages=languages).results
+        hits = search.search(world.bob, "dev", "Erfüllung", languages=languages).items
         synonyms = terms.get(world.bob, "dev", "progress", languages=languages).synonyms
         assert ("Erfüllung" in synonyms) is shown, languages
         assert bool(hits) is shown, languages
@@ -1471,7 +1491,7 @@ def test_a_translated_name_or_definition_finds_the_term_in_the_reader_language(
     german = ("de",)
     (name,) = search.search(
         world.bob, "dev", "fortschritt", kind=SearchKind.TERM, languages=german
-    ).results
+    ).items
     assert (name.name, name.matched, name.snippet, name.language) == (
         "progress",
         "name",
@@ -1480,19 +1500,19 @@ def test_a_translated_name_or_definition_finds_the_term_in_the_reader_language(
     )
     (definition,) = search.search(
         world.bob, "dev", "bestellung", kind=SearchKind.TERM, languages=german
-    ).results
+    ).items
     assert (definition.matched, definition.language, definition.translated) == (
         "definition",
         "de",
         True,
     )
-    by_name = search.search(world.bob, "dev", "fortschritt", languages=german).results
+    by_name = search.search(world.bob, "dev", "fortschritt", languages=german).items
     assert {(h.kind, h.matched) for h in by_name} == {
         ("term", "name"),
         ("table", "term"),
         ("column", "term"),
     }
-    assert search.search(world.bob, "dev", "fortschritt").results == []
+    assert search.search(world.bob, "dev", "fortschritt").items == []
 
 
 def test_a_translated_name_the_term_view_does_not_show_does_not_match(world: World) -> None:
@@ -1511,16 +1531,16 @@ def test_a_translated_name_the_term_view_does_not_show_does_not_match(world: Wor
     terms = GlossaryService(world.session, GrantAuthorization(world.session))
     shown = terms.get(world.bob, "dev", "nrv", languages=("de", "fr"))
     assert (shown.name, shown.language) == ("Net revenue", "de")
-    assert search.search(world.bob, "dev", "chiffre", languages=("de", "fr")).results == []
+    assert search.search(world.bob, "dev", "chiffre", languages=("de", "fr")).items == []
     (definition,) = search.search(
         world.bob, "dev", "umsatz", kind=SearchKind.TERM, languages=("de", "fr")
-    ).results
+    ).items
     assert (definition.matched, definition.language) == ("definition", "de")
     (name,) = search.search(
         world.bob, "dev", "chiffre", kind=SearchKind.TERM, languages=("fr",)
-    ).results
+    ).items
     assert (name.matched, name.language) == ("name", "fr")
-    by_name = search.search(world.bob, "dev", "chiffre", languages=("fr",)).results
+    by_name = search.search(world.bob, "dev", "chiffre", languages=("fr",)).items
     assert {(h.kind, h.matched) for h in by_name} == {
         ("term", "name"),
         ("column", "term"),
@@ -1539,9 +1559,9 @@ def test_without_read_environment_there_are_no_terms_and_no_term_matches(world: 
         namespace="silver",
         table="orders",
     )
-    assert world.search(carol, "fulfilment").results == []
-    assert world.search(carol, "fulfilment", kind=SearchKind.TERM).results == []
-    assert [h.name for h in world.search(carol, "status").results] == ["silver.orders.status"]
+    assert world.search(carol, "fulfilment").items == []
+    assert world.search(carol, "fulfilment", kind=SearchKind.TERM).items == []
+    assert [h.name for h in world.search(carol, "status").items] == ["silver.orders.status"]
 
 
 def _deploy(world: World, glossary: dict[str, dict[str, object]]) -> None:
@@ -1588,7 +1608,7 @@ def _linked(name: str, synonyms: list[str], links: dict[str, list[str]]) -> dict
     }
 
 
-def _both_scan_orders(world: World, q: str, kind: SearchKind) -> list[SearchPage]:
+def _both_scan_orders(world: World, q: str, kind: SearchKind) -> list[Page[SearchHit]]:
     """Search twice, with SQLite scanning tables forwards and then backwards.
 
     `reverse_unordered_selects` reverses what an unordered scan returns, so rows that tie on
@@ -1605,7 +1625,7 @@ def _both_scan_orders(world: World, q: str, kind: SearchKind) -> list[SearchPage
 
     Returns
     -------
-    list of SearchPage
+    list of Page[SearchHit]
         The page of each scan order.
     """
     pages = []
@@ -1627,13 +1647,13 @@ def test_two_terms_at_one_rank_give_a_column_the_smaller_key_every_time(world: W
         },
     )
     for page in _both_scan_orders(world, "fulfilment", SearchKind.COLUMN):
-        assert [(h.name, h.term, h.snippet) for h in page.results] == [
+        assert [(h.name, h.term, h.snippet) for h in page.items] == [
             ("silver.orders.status", "alpha", "fulfilment")
         ]
-    (mid,) = world.search(world.bob, "mid", kind=SearchKind.TERM).results
+    (mid,) = world.search(world.bob, "mid", kind=SearchKind.TERM).items
     assert mid.matched == "name"
     for page in _both_scan_orders(world, "fulfil", SearchKind.TERM):
-        assert [(h.name, h.matched, h.snippet) for h in page.results if h.name == "mid"] == [
+        assert [(h.name, h.matched, h.snippet) for h in page.items if h.name == "mid"] == [
             ("mid", "synonym", "fulfil")
         ]
 
@@ -1641,7 +1661,7 @@ def test_two_terms_at_one_rank_give_a_column_the_smaller_key_every_time(world: W
 def test_a_column_named_like_a_synonym_is_matched_by_its_name(world: World) -> None:
     _deploy(world, {"state": _linked("State", ["status"], {"silver.orders": ["status"]})})
     for page in _both_scan_orders(world, "status", SearchKind.COLUMN):
-        assert [(h.name, h.matched, h.term) for h in page.results] == [
+        assert [(h.name, h.matched, h.term) for h in page.items] == [
             ("silver.orders.status", "name", None)
         ]
 
@@ -1660,12 +1680,12 @@ def test_a_term_with_many_synonyms_is_one_candidate_of_the_bounded_scan(world: W
         },
     )
     with mock.patch.object(search_module, "MAX_SCANNED", 2):
-        terms = world.search(world.bob, "order", kind=SearchKind.TERM).results
-        columns = world.search(world.bob, "order st", kind=SearchKind.COLUMN).results
+        terms = world.search(world.bob, "order", kind=SearchKind.TERM).items
+        columns = world.search(world.bob, "order st", kind=SearchKind.COLUMN).items
     assert [h.name for h in terms] == ["order_state", "progress"]
     assert [(h.name, h.term) for h in columns] == [("silver.orders.status", "order_state")]
     with mock.patch.object(search_module, "MAX_SCANNED", 1):
-        assert [h.name for h in world.search(world.bob, "o", kind=SearchKind.TERM).results] == [
+        assert [h.name for h in world.search(world.bob, "o", kind=SearchKind.TERM).items] == [
             "order_state"
         ]
 
@@ -1705,9 +1725,7 @@ def test_rows_that_tie_on_rank_and_item_are_ordered_by_the_tie_breaks(world: Wor
 def test_a_columns_translated_label_wins_over_a_term_at_the_same_rank(world: World) -> None:
     _deploy(world, {"state": _linked("State", ["etat"], {"silver.orders": ["status"]})})
     _translate(world, "orders", "fr", "label", "Etat", subject="column", column="status")
-    (column,) = [
-        h for h in _search(world, world.bob, "etat", ("fr",)).results if h.kind == "column"
-    ]
+    (column,) = [h for h in _search(world, world.bob, "etat", ("fr",)).items if h.kind == "column"]
     assert (column.name, column.matched, column.language, column.term) == (
         "silver.orders.status",
         "label",
@@ -1731,11 +1749,11 @@ def test_many_terms_on_one_column_do_not_crowd_another_column_out_of_the_scan(
 
     found = world.search(world.bob, "sal", kind=SearchKind.COLUMN, limit=10)
 
-    assert [(h.name, h.matched, h.term) for h in found.results] == [
+    assert [(h.name, h.matched, h.term) for h in found.items] == [
         ("silver.orders.order_id", "term", "k000"),
         ("silver.payroll.salary", "name", None),
     ]
-    assert found.has_more is False
+    assert found.next_cursor is None
 
 
 def _zq(world: World, tables: dict[str, int]) -> None:
@@ -1823,19 +1841,20 @@ def test_kinds_answers_every_kind_in_order_with_its_first_hits(world: World) -> 
     assert [g.capped for g in found.kinds] == [False] * 5
     columns = found.kinds[1]
     assert len(columns.results) == 3
-    assert (
-        columns.results == world.search(world.root, "zq", kind=SearchKind.COLUMN, limit=3).results
-    )
+    assert columns.results == world.search(world.root, "zq", kind=SearchKind.COLUMN, limit=3).items
     assert found.kinds[2].results[0].started_at == datetime(2026, 11, 3, 4, 5, 6, tzinfo=UTC)
     assert found.kinds[4].results == []
 
 
-def test_a_kinds_page_two_continues_with_search_by_offset(world: World) -> None:
+def test_a_kinds_first_hits_are_the_first_page_of_its_search(world: World) -> None:
     _zq(world, {"zq_a": 4, "zq_b": 3})
 
     first = world.kinds(world.root, "zq", per_kind=3).kinds[1].results
-    rest = world.search(world.root, "zq", kind=SearchKind.COLUMN, offset=3, limit=4).results
-    everything = world.search(world.root, "zq", kind=SearchKind.COLUMN, limit=7).results
+    page = world.search(world.root, "zq", kind=SearchKind.COLUMN, limit=3)
+    rest = world.search(
+        world.root, "zq", kind=SearchKind.COLUMN, limit=4, cursor=page.next_cursor
+    ).items
+    everything = world.search(world.root, "zq", kind=SearchKind.COLUMN, limit=7).items
 
     assert len(rest) == 4
     assert first + rest == everything
@@ -1924,8 +1943,8 @@ def test_a_cut_walk_does_not_reveal_hidden_candidates(world: World) -> None:
 
     assert [(g.count, g.capped) for g in found.kinds[:2]] == [(1, False), (0, False)]
     assert [h.name for h in found.kinds[0].results] == ["silver.zq_z"]
-    assert [h.name for h in page.results] == ["silver.zq_z"]
-    assert not page.has_more
+    assert [h.name for h in page.items] == ["silver.zq_z"]
+    assert page.next_cursor is None
 
 
 def test_the_walk_stops_once_every_kind_is_past_the_cap(world: World) -> None:
@@ -2026,8 +2045,8 @@ def test_a_person_search_answers_alike_for_a_missing_and_an_existing_environment
         missing = grants.search(clerk, "nope", "bob", kind=kind)
         existing = grants.search(clerk, "other", "bob", kind=kind)
         assert missing == existing
-        assert [(h.kind, h.principal) for h in missing.results] == [(SearchKind.PRINCIPAL, "bob")]
-    assert grants.search(clerk, "nope", "bob", kind=SearchKind.TABLE).results == []
+        assert [(h.kind, h.principal) for h in missing.items] == [(SearchKind.PRINCIPAL, "bob")]
+    assert grants.search(clerk, "nope", "bob", kind=SearchKind.TABLE).items == []
     found = grants.kinds(clerk, "nope", "bob")
     assert found == grants.kinds(clerk, "other", "bob")
     assert _counts(found) == [0, 0, 0, 1, 0]

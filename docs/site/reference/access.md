@@ -42,8 +42,7 @@ AND.
 
 The order is the time a grant was made, newest first; equal times by id. `--limit` and `--cursor`
 page through the list as they do for the [runs, queries and deploys lists](lists.md#paging): 1 to
-200 grants per page, 100 by default, and the cursor of the next page in the `X-Next-Cursor`
-header. The cursor of one list is refused by every other list.
+1,000 grants per page, 100 by default, and the cursor of the next page in `next_cursor`. The cursor of one list is refused by every other list.
 
 ## Permissions
 
@@ -243,7 +242,7 @@ token's task tokens.
 | a namespace without its environment, a table without its namespace | `422`; the message names what is missing |
 | an unknown action | `422`; the message lists the actions |
 | `READ_QUERY_TEXT` granted on an environment, a namespace or a table | `422`; it is given on the instance only, and the message shows the command |
-| a `limit` outside 1 to 200, a cursor that was not issued or came from another list | `422` |
+| a `limit` outside 1 to 1,000, a cursor that was not issued or came from another list | `422` |
 | a caller without the right in "Who may read what" | `403`, audited |
 | an unknown principal, group, environment, namespace or table, for an administrator | `404` |
 | an unknown principal, for anyone else | `403`, audited |
@@ -261,8 +260,9 @@ token's task tokens.
 | Groups | `client.groups.list(search=)`, `list_page`, `iter` | `GET /api/v1/groups?q=&limit=&cursor=` |
 | Every owner's live tokens | `client.tokens.list_all(owner=)`, `list_all_page`, `iter_all` | `GET /api/v1/tokens?owner=&limit=&cursor=` |
 
-The lists answer with a JSON list and put the cursor of the next page in the `X-Next-Cursor`
-header (absent on the last page). The permissions route answers with one object, the fields above.
+The lists answer `{"items": [...], "next_cursor": ...}` ([Paging](lists.md#paging)). The
+permissions route has the same two fields, with the entries in `items`, beside `principal`,
+`active`, `scope` and `note`.
 
 ```python
 import lakana

@@ -355,7 +355,7 @@ def test_bad_parameters_are_422_with_the_next_step(client: TestClient) -> None:
         (
             "lineage",
             {"node": "gold.dim_store", "limit": 501},
-            "The page size must be between 1 and 500 (`limit` in the REST API, `page_size` in",
+            "limit: Input should be less than or equal to 500",
         ),
         ("neighbours", {"node": "gold.dim_store", "kinds": "nope"}, "`nope` is not an edge kind."),
         ("lineage", {"node": "term:x"}, "Lineage starts at a table, a column or an asset"),

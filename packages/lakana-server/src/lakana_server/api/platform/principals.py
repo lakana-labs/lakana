@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Iterable
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query
 
 from lakana_core.auth import PrincipalRef, Securable
 from lakana_core.grants.admin import ineffective_note
@@ -13,8 +14,15 @@ from lakana_core.identity.oidc_links import OidcLinkService, ProviderLink
 from lakana_core.identity.pictures import PictureService
 from lakana_core.identity.principals import PrincipalService
 from lakana_core.models import Principal, PrincipalType
+from lakana_core.pagination import instant_key
 from lakana_server.api.platform.grants import permissions_out
-from lakana_server.api.platform.listing import CursorParam, OrderParam, SortParam, set_next_cursor
+from lakana_server.api.platform.listing import (
+    OrderParam,
+    Page,
+    Paging,
+    SortParam,
+    get_paging,
+)
 from lakana_server.api.platform.namespace_forms import dotted_namespace
 from lakana_server.api.platform.schemas import (
     HeldGrantOut,
@@ -196,6 +204,7 @@ def explain_permissions(
     environment: str | None = Query(default=None, max_length=255),
     namespace: str | None = Query(default=None, max_length=1024),
     table: str | None = Query(default=None, max_length=255),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: GrantService = Depends(get_grant_service),
 ) -> PermissionsOut:
@@ -217,6 +226,8 @@ def explain_permissions(
         The object's dot-joined namespace.
     table
         The object's table.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -235,15 +246,20 @@ def explain_permissions(
         Mapped to 404, for an administrator: no such principal or object.
     """
     scope = scope_filter(environment, namespace, table) or Securable.instance_scope()
-    return permissions_out(service.explain(principal, name, scope))
+    report = service.explain(principal, name, scope)
+    # In the order of the actions, which their names alone would not give.
+    page = paging.cut(list(enumerate(report.permissions)), lambda numbered: (f"{numbered[0]:06}",))
+    shown = dataclasses.replace(report, permissions=[p for _, p in page.items])
+    return permissions_out(shown, page.next_cursor)
 
 
-@router.get("/{name}/grants", response_model=list[HeldGrantOut], responses=errors(403, 404))
+@router.get("/{name}/grants", response_model=Page[HeldGrantOut], responses=errors(403, 404))
 def list_held_grants(
     name: str,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: GrantService = Depends(get_grant_service),
-) -> list[HeldGrantOut]:
+) -> Page[HeldGrantOut]:
     """List the grants a principal holds.
 
     The live grants naming the principal and those of every group it belongs to now, newest
@@ -258,6 +274,8 @@ def list_held_grants(
     ----------
     name
         The principal asked about.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -265,8 +283,8 @@ def list_held_grants(
 
     Returns
     -------
-    list of HeldGrantOut
-        The grants, not paged: one person's are few.
+    Page of HeldGrantOut
+        One page of the grants, the newest first.
 
     Raises
     ------
@@ -275,53 +293,54 @@ def list_held_grants(
     lakana_core.errors.NotFoundError
         Mapped to 404, for an administrator: no such principal.
     """
-    return [
-        HeldGrantOut(
-            id=held.grant.id,
-            role=held.grant.role,
-            action=held.grant.action,
-            kind=held.grant.kind,
-            environment=held.grant.environment,
-            namespace=dotted_namespace(held.grant.namespace),
-            table=held.grant.table,
-            granted_at=held.grant.granted_at,
-            note=ineffective_note(held.grant.action),
-            group=held.group,
-        )
-        for held in service.held_grants(principal, name)
-    ]
+    page = paging.cut(
+        service.held_grants(principal, name),
+        lambda held: (instant_key(held.grant.granted_at), str(held.grant.id)),
+        descending=True,
+    )
+    return Page(
+        items=[
+            HeldGrantOut(
+                id=held.grant.id,
+                role=held.grant.role,
+                action=held.grant.action,
+                kind=held.grant.kind,
+                environment=held.grant.environment,
+                namespace=dotted_namespace(held.grant.namespace),
+                table=held.grant.table,
+                granted_at=held.grant.granted_at,
+                note=ineffective_note(held.grant.action),
+                group=held.group,
+            )
+            for held in page.items
+        ],
+        next_cursor=page.next_cursor,
+    )
 
 
-@router.get("", response_model=list[PrincipalOut], responses=errors(403))
+@router.get("", response_model=Page[PrincipalOut], responses=errors(403))
 def list_principals(
-    response: Response,
     q: str | None = Query(default=None, max_length=255),
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: CursorParam = None,
+    paging: Paging = Depends(get_paging),
     sort: SortParam = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: PrincipalService = Depends(get_principal_service),
     pictures: PictureService = Depends(get_picture_service),
-) -> list[PrincipalOut]:
+) -> Page[PrincipalOut]:
     """List principals.
 
     Lists the principals, newest first, or in the order `sort` and `order` ask for. Needs
-    `MANAGE_PRINCIPAL` on the instance. The cursor of the next page is in the `X-Next-Cursor`
-    response header and is absent on the last page; send the same `q` and sort with every
-    page. Answers 422 for an unknown `sort` or `order`, or a cursor this list did not issue in
-    this order.
+    `MANAGE_PRINCIPAL` on the instance. `next_cursor` is the `cursor` of the next page and `null` on
+    the last; send the same `q` and sort with every page. Answers 422 for an unknown `sort` or
+    `order`, or a cursor this list did not issue in this order.
 
     Parameters
     ----------
-    response
-        The response, for the cursor header.
     q
         Only principals whose name contains this text, in any letter case.
-    limit
-        Most principals returned (1 to 200).
-    cursor
-        The `X-Next-Cursor` of the previous page; send the same `q`.
+    paging
+        The page size, and where in the list the page starts.
     sort
         What the list is sorted by: `created` (the default), `name` (in any letter case) or
         `status`, the active first, each by name.
@@ -337,14 +356,16 @@ def list_principals(
 
     Returns
     -------
-    list of PrincipalOut
+    Page of PrincipalOut
         The principals of this page.
     """
     page = service.list_principals(
-        principal, q=q, limit=limit, cursor=cursor, sort=sort, order=order
+        principal, q=q, limit=paging.limit, cursor=paging.cursor, sort=sort, order=order
     )
-    set_next_cursor(response, page.next_cursor)
-    return principals_out(page.items, pictures, service, principal)
+    return Page(
+        items=principals_out(page.items, pictures, service, principal),
+        next_cursor=paging.next(page.next_cursor),
+    )
 
 
 @router.delete("/{name}", status_code=204, responses=errors(403, 404, 409))

@@ -25,7 +25,7 @@ List audit events, newest first (oldest first with --order asc).
 | `--principal-id` | text | none | Only this principal's events. |
 | `--since` | text | none | ISO 8601; UTC if no offset. |
 | `--until` | text | none | ISO 8601; UTC if no offset. |
-| `--limit` | whole number, 1 to 500 | `100` | Events per page. |
+| `--limit` | whole number, 1 to 1000 | `100` | Events per page. |
 | `--cursor` | text | none | Continue from a previous page. |
 | `--all` | flag | off | Follow every page. |
 | `--order` | text | none | desc (the default, newest first) or asc (oldest first). |

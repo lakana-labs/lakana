@@ -15,7 +15,7 @@ function ownRoutes(admin: boolean): Record<string, { status: number; body: unkno
   return {
     "GET /api/v1/principals/admin/permissions": {
       status: 200,
-      body: { permissions: [{ via: admin ? [{ kind: "grant", role: "ADMIN" }] : [] }] },
+      body: { items: [{ via: admin ? [{ kind: "grant", role: "ADMIN" }] : [] }] },
     },
     "GET /api/v1/principals/admin/passkeys": { status: 200, body: [] },
     "GET /api/v1/principals/admin/sessions": { status: 200, body: [] },

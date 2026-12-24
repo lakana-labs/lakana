@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Query
 from lakana_core.access.plan import AccessPlan, PlannedChange
 from lakana_core.access.service import AccessService
 from lakana_core.auth import PrincipalRef
+from lakana_server.api.platform.listing import Page, Paging, get_paging
 from lakana_server.api.platform.schemas import (
     AccessApplyIn,
     AccessApplyOut,
@@ -196,11 +197,12 @@ def apply_access(
     )
 
 
-@router.get("/managed-scopes", response_model=list[ManagedScopeBriefOut], responses=errors(403))
+@router.get("/managed-scopes", response_model=Page[ManagedScopeBriefOut], responses=errors(403))
 def managed_scopes(
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: AccessService = Depends(get_access_service),
-) -> list[ManagedScopeBriefOut]:
+) -> Page[ManagedScopeBriefOut]:
     """List the scopes access files manage, for whoever manages row filters and masks.
 
     Each scope with the name of the file that manages it and when that file was applied, sorted
@@ -210,6 +212,8 @@ def managed_scopes(
 
     Parameters
     ----------
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -217,13 +221,17 @@ def managed_scopes(
 
     Returns
     -------
-    list of ManagedScopeBriefOut
+    Page of ManagedScopeBriefOut
         Each managed scope.
     """
-    return [
-        ManagedScopeBriefOut(scope=s.scope, file_name=s.file_name, applied_at=s.applied_at)
-        for s in service.managed_scopes(principal)
-    ]
+    page = paging.cut(service.managed_scopes(principal), lambda s: (s.scope,))
+    return Page(
+        items=[
+            ManagedScopeBriefOut(scope=s.scope, file_name=s.file_name, applied_at=s.applied_at)
+            for s in page.items
+        ],
+        next_cursor=page.next_cursor,
+    )
 
 
 @router.get("/status", response_model=AccessStatusOut, responses=errors(403))

@@ -101,7 +101,7 @@ def test_secret_values_are_absent_from_the_secrets_routes_audit_log_row_and_log(
             listed = client.get(base, headers=AUTH_HEADER)
             assert listed.status_code == 200
             seen(listed, {200})
-            assert [set(s) for s in listed.json()] == [set(created.json())]
+            assert [set(s) for s in listed.json()["items"]] == [set(created.json())]
 
             patched = client.patch(
                 f"{base}/s3-creds", headers=AUTH_HEADER, json={"values": {"access_key_id": rotated}}

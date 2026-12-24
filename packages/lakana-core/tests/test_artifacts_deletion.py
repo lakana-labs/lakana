@@ -216,7 +216,8 @@ def test_deleting_a_version_keeps_a_file_another_version_shares(
     )
     assert service.get_version(principal, ARTIFACT_REF, 1).files == ()
     assert [
-        (v.version, v.deleted_at is None) for v in service.list_versions(principal, ARTIFACT_REF)
+        (v.version, v.deleted_at is None)
+        for v in service.list_versions(principal, ARTIFACT_REF).items
     ] == [
         (2, True),
         (1, False),

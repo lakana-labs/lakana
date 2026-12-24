@@ -11,7 +11,7 @@ import typer
 
 from lakana._models import AbTest, AbTestHistoryEntry
 from lakana.cli import _output
-from lakana.cli._paging import CURSOR, PAGE_LIMIT, more_results
+from lakana.cli._paging import CURSOR, LIMIT, more_results
 from lakana.cli._state import resolve_environment, state_of
 from lakana.cli.deploys import _share
 
@@ -131,7 +131,7 @@ def list_ab_tests(
         str | None, typer.Option("--status", help="Only running or only ended tests.")
     ] = None,
     env: _ENV = None,
-    limit: PAGE_LIMIT = None,
+    limit: LIMIT = None,
     cursor: CURSOR = None,
 ) -> None:
     """List the A/B tests of model NAME (namespace.name), the newest started first.
@@ -293,7 +293,7 @@ def ab_test_history(
     name: _NAME,
     test: _TEST,
     env: _ENV = None,
-    limit: PAGE_LIMIT = None,
+    limit: LIMIT = None,
     cursor: CURSOR = None,
 ) -> None:
     """List every change of A/B test TEST of model NAME (namespace.name), newest first.
@@ -356,7 +356,7 @@ def list_ab_test_runs(
     name: _NAME,
     test: _TEST,
     env: _ENV = None,
-    limit: PAGE_LIMIT = None,
+    limit: LIMIT = None,
     cursor: CURSOR = None,
 ) -> None:
     """List the group sizes of each scoring run of A/B test TEST of model NAME, newest first.

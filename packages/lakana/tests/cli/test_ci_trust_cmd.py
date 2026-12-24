@@ -88,7 +88,7 @@ def test_create_takes_both_kinds_and_refuses_a_claim_without_a_value(tmp_path: P
 
 def test_list_show_enable_disable_delete(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _BASE, json=[_RULE])
+    api.on("GET", _BASE, json={"items": [_RULE], "next_cursor": None})
     api.on("GET", f"{_BASE}/{_ID}", json=_RULE)
     api.on("POST", f"{_BASE}/{_ID}/enable", json=_RULE)
     api.on("POST", f"{_BASE}/{_ID}/disable", json={**_RULE, "enabled": False})

@@ -56,7 +56,7 @@ The deploys of one page; `list_page` also returns the cursor of the next one.
 |---|---|---|---|
 | `environment` | `str` | required | Environment name. |
 | `repository` | `str | None` | `None` | Only this repository's deploys. |
-| `limit` | `int | None` | `None` | Most deploys returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most deploys returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `repository` with every page. |
 | `sort` | `str | None` | `None` | The sort, as `list_page` takes it. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``, as `list_page` takes it. |
@@ -65,7 +65,7 @@ Returns: `list of Deploy`. Newest first.
 
 | Error | When |
 |---|---|
-| `lakana.ValidationError` | If `limit` is outside 1 to 200 or `cursor` is not one the server issued for the deploys list. |
+| `lakana.ValidationError` | If `limit` is outside 1 to 1,000 or `cursor` is not one the server issued for the deploys list. |
 
 ### `client.deploys.list_page`
 
@@ -77,7 +77,7 @@ List one page of an environment's deploy history, with the cursor of the next pa
 |---|---|---|---|
 | `environment` | `str` | required | Environment name. |
 | `repository` | `str | None` | `None` | Only this repository's deploys. |
-| `limit` | `int | None` | `None` | Most deploys returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most deploys returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `repository` with every page. |
 | `sort` | `str | None` | `None` | What the deploys are sorted by: ``created`` (the default), ``status``, ``kind``, ``repository`` or ``who`` (whoever asked for it); the deploys of one value come newest first. Send the same sort with every page. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for ``status``. |
@@ -86,7 +86,7 @@ Returns: `DeployPage`. The deploys, newest first, and the cursor for the next pa
 
 | Error | When |
 |---|---|
-| `lakana.ValidationError` | If `limit` is outside 1 to 200 or `cursor` is not one the server issued for the deploys list. |
+| `lakana.ValidationError` | If `limit` is outside 1 to 1,000 or `cursor` is not one the server issued for the deploys list. |
 
 ### `client.deploys.list_all`
 
@@ -100,7 +100,7 @@ The environments are those where you hold `READ_ENVIRONMENT`; one where you do n
 |---|---|---|---|
 | `environment` | `str | None` | `None` | Only this environment; then a missing right or environment is refused as by `list`. |
 | `repository` | `str | None` | `None` | Only this repository's deploys. |
-| `limit` | `int | None` | `None` | Most deploys returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most deploys returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor` of this list. Send the same `repository` with every page. |
 | `sort` | `str | None` | `None` | The sort, as `list_page` takes it. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``, as `list_page` takes it. |
@@ -111,7 +111,7 @@ Returns: `DeployPage`. The deploys, newest first, and the cursor for the next pa
 |---|---|
 | `lakana.PermissionDenied` | With `environment`, if you may not read it. |
 | `lakana.NotFound` | If `environment` or `repository` does not exist; or, with a sentence saying so, if the server is older than this package and has no `GET /api/v1/deploys`. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 200 or `cursor` is not one the server issued for this list. |
+| `lakana.ValidationError` | If `limit` is outside 1 to 1,000 or `cursor` is not one the server issued for this list. |
 
 ### `client.deploys.iter_all`
 
@@ -125,7 +125,7 @@ Yield every deploy of every environment you may read, fetching pages as needed.
 | `repository` | `str | None` | `None` | Only this repository's deploys. |
 | `sort` | `str | None` | `None` | The sort, as `list_page` takes it. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``, as `list_page` takes it. |
-| `page_size` | `int` | `100` | Deploys per request (1 to 200). |
+| `page_size` | `int` | `100` | Deploys per request (1 to 1,000). |
 
 Yields: `Deploy`. Each deploy, once, in the order of `list_all`.
 
@@ -247,7 +247,7 @@ An orphan that was dropped and can still be restored is listed with ``exists=Fal
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str` | required | Environment name. |
-| `limit` | `int | None` | `None` | Most orphans returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most orphans returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
 Returns: `Orphans`. Readable orphans, a hidden count and the cursor of the next page.
@@ -261,7 +261,7 @@ Yield every orphan visible to the caller, fetching pages as needed.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str` | required | Environment name. |
-| `page_size` | `int` | `100` | Orphans per request (1 to 200). |
+| `page_size` | `int` | `100` | Orphans per request (1 to 1,000). |
 
 Returns: `Iterator of Orphan`. Each orphan, once, in repository and table order.
 

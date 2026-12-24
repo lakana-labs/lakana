@@ -26,7 +26,7 @@ def test_create_group_and_add_member(client: TestClient) -> None:
     assert add.status_code in (200, 204)
 
     listed = client.get("/api/v1/groups", headers=AUTH_HEADER)
-    assert {g["name"] for g in listed.json()} == {"engineers"}
+    assert {g["name"] for g in listed.json()["items"]} == {"engineers"}
 
 
 def test_list_members_returns_principals_sorted_by_name(client: TestClient) -> None:
@@ -41,7 +41,7 @@ def test_list_members_returns_principals_sorted_by_name(client: TestClient) -> N
 
     assert response.status_code == 200, response.text
     member = {"type": "USER", "is_active": True, "picture": None, "provider_link": None}
-    assert response.json() == [
+    assert response.json()["items"] == [
         {"name": "admin", **member, "held_admin": True},
         {"name": "alice", **member, "held_admin": False},
         {"name": "bob", **member, "held_admin": False},
@@ -71,7 +71,7 @@ def test_delete_group(client: TestClient) -> None:
     client.post("/api/v1/groups", headers=AUTH_HEADER, json={"name": "engineers"})
     response = client.delete("/api/v1/groups/engineers", headers=AUTH_HEADER)
     assert response.status_code == 204
-    assert client.get("/api/v1/groups", headers=AUTH_HEADER).json() == []
+    assert client.get("/api/v1/groups", headers=AUTH_HEADER).json()["items"] == []
 
 
 def test_delete_group_with_an_active_grant_is_409(client: TestClient, storage_root: str) -> None:
@@ -102,7 +102,7 @@ def test_delete_group_with_an_active_grant_is_409(client: TestClient, storage_ro
     response = client.delete("/api/v1/groups/analysts", headers=AUTH_HEADER)
 
     assert response.status_code == 409
-    remaining = client.get("/api/v1/groups", headers=AUTH_HEADER).json()
+    remaining = client.get("/api/v1/groups", headers=AUTH_HEADER).json()["items"]
     assert "analysts" in [g["name"] for g in remaining]
 
 
@@ -174,8 +174,8 @@ def test_list_groups_by_member(client: TestClient) -> None:
     ben = client.get("/api/v1/groups", headers=AUTH_HEADER, params={"member": "ben", "q": "op"})
     unknown = client.get("/api/v1/groups", headers=AUTH_HEADER, params={"member": "nobody"})
 
-    assert {g["name"] for g in maria.json()} == {"analysts", "ops"}
-    assert [g["name"] for g in ben.json()] == ["ops"]
+    assert {g["name"] for g in maria.json()["items"]} == {"analysts", "ops"}
+    assert [g["name"] for g in ben.json()["items"]] == ["ops"]
     assert unknown.status_code == 404, unknown.text
     assert "nobody" in unknown.json()["detail"]
 

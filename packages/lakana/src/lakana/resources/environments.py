@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport
+from lakana._http import HttpTransport, whole_list
 from lakana._models import (
     Environment,
     EnvironmentStorage,
@@ -180,8 +180,8 @@ class Environments:
             Every readable environment.
         """
         params = {"deleted": "true"} if deleted else None
-        response = self._transport.request(ROUTES["environments.list"], params=params)
-        return [_environment_from_json(item) for item in response.json()]
+        found = whole_list(self._transport, ROUTES["environments.list"], params=params)
+        return [_environment_from_json(item) for item in found.items]
 
     def delete(self, name: str, *, purge: bool = False) -> None:
         """Delete an environment: its tables can be restored with `restore` for a while.

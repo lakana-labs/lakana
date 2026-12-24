@@ -130,7 +130,7 @@ function rulePath(id: string, suffix = ""): string {
  * @throws {ApiError} for a refusal.
  */
 export function listCiTrustRules(): Promise<readonly CiTrustRuleOut[]> {
-  return api.request<readonly CiTrustRuleOut[]>("GET", RULES);
+  return api.every<CiTrustRuleOut>(RULES);
 }
 
 /**

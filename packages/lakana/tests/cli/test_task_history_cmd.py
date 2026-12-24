@@ -57,7 +57,7 @@ def _api(*entries: dict[str, Any]) -> FakeApi:
         The fake API.
     """
     api = FakeApi()
-    api.on("GET", _URL, json={"attempts": list(entries), "next_cursor": None})
+    api.on("GET", _URL, json={"items": list(entries), "next_cursor": None})
     return api
 
 
@@ -102,21 +102,21 @@ def test_task_history_default_is_20_and_last_and_repo_are_passed(tmp_path: Path)
 
 def test_task_history_refuses_last_out_of_range(tmp_path: Path) -> None:
     """Exit 2 and the range in the message, before any request."""
-    for last in ("0", "201"):
+    for last in ("0", "1001"):
         api = _api()
         result = invoke(
             make_state(tmp_path, api),
             *("task", "history", "nightly", "orders", "--env", "dev", "--last", last),
         )
         assert result.exit_code == 2
-        assert "--last must be between 1 and 200" in _plain(result.stderr)
+        assert "--last must be between 1 and 1000" in _plain(result.stderr)
         assert api.requests == []
 
 
 def test_task_history_json_keeps_the_cursor_so_a_script_can_page(tmp_path: Path) -> None:
     """`--output json` prints the entries and `next_cursor`; `--cursor` is sent back."""
     api = FakeApi()
-    api.on("GET", _URL, json={"attempts": [_entry(1)], "next_cursor": "abc"})
+    api.on("GET", _URL, json={"items": [_entry(1)], "next_cursor": "abc"})
     result = invoke(
         make_state(tmp_path, api),
         *("--output", "json", "task", "history", "nightly", "orders", "--env", "dev"),
@@ -132,10 +132,12 @@ def test_task_history_json_keeps_the_cursor_so_a_script_can_page(tmp_path: Path)
     assert api.requests[1].url.params["cursor"] == "abc"
 
 
-def test_task_history_points_at_last_below_200_and_at_the_cursor_at_200(tmp_path: Path) -> None:
-    """More attempts exist: a larger `--last` helps below 200, only `--cursor` pages at 200."""
+def test_task_history_points_at_last_below_the_most_and_at_the_cursor_at_the_most(
+    tmp_path: Path,
+) -> None:
+    """More attempts exist: a larger `--last` helps below 1,000, only `--cursor` pages at 1,000."""
     api = FakeApi()
-    api.on("GET", _URL, json={"attempts": [_entry(1)], "next_cursor": "abc"})
+    api.on("GET", _URL, json={"items": [_entry(1)], "next_cursor": "abc"})
     below = _plain(
         invoke(
             make_state(tmp_path, api), "task", "history", "nightly", "orders", "--env", "dev"
@@ -143,14 +145,14 @@ def test_task_history_points_at_last_below_200_and_at_the_cursor_at_200(tmp_path
     )
     assert "Older attempts exist" in below
     assert "larger --last" in below
-    at_200 = _plain(
+    at_most = _plain(
         invoke(
             make_state(tmp_path, api),
-            *("task", "history", "nightly", "orders", "--env", "dev", "--last", "200"),
+            *("task", "history", "nightly", "orders", "--env", "dev", "--last", "1000"),
         ).stdout
     )
-    assert "--cursor abc" in at_200
-    assert "larger --last" not in at_200
+    assert "--cursor abc" in at_most
+    assert "larger --last" not in at_most
 
 
 def test_task_history_of_a_task_that_never_ran_says_so(tmp_path: Path) -> None:

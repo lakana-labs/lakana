@@ -42,7 +42,7 @@ List one page of an environment's connections, newest first.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str` | required | The environment. |
-| `limit` | `int | None` | `None` | Most connections returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most connections returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 | `sort` | `str | None` | `None` | What the connections are sorted by: ``created`` (the default), ``name`` (in any letter case), ``status`` (the last test: failed first, then queued or running, then passed, never tested last), ``kind`` or ``environment``; the connections of one value by name. Send the same sort with every page. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others. |
@@ -58,7 +58,7 @@ Yield every connection of an environment, newest first, fetching pages as needed
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str` | required | The environment. |
-| `page_size` | `int` | `100` | Connections per request (1 to 200). |
+| `page_size` | `int` | `100` | Connections per request (1 to 1,000). |
 | `sort` | `str | None` | `None` | The sort, as `list` takes it. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``, as `list` takes it. |
 
@@ -75,7 +75,7 @@ The environments are those where you hold `READ_ENVIRONMENT`; one where you do n
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str | None` | `None` | Only this environment; then a missing right or environment is refused as by `list`. |
-| `limit` | `int | None` | `None` | Most connections returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most connections returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor` of this list. |
 | `sort` | `str | None` | `None` | The sort, as `list` takes it. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``, as `list` takes it. |
@@ -86,7 +86,7 @@ Returns: `ConnectionPage`. The connections, and the cursor of the next page (`No
 |---|---|
 | `lakana.PermissionDenied` | With a task's token; with `environment`, also if you may not read it. |
 | `lakana.NotFound` | With `environment`, if it does not exist; or, with a sentence saying so, if the server is older than this package and has no `GET /api/v1/connections`. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 200 or `cursor` is not one the server issued for this list. |
+| `lakana.ValidationError` | If `limit` is outside 1 to 1,000 or `cursor` is not one the server issued for this list. |
 
 ### `client.connections.iter_all`
 
@@ -97,7 +97,7 @@ Yield every connection of every environment you may read, fetching pages as need
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str | None` | `None` | Only this environment. |
-| `page_size` | `int` | `100` | Connections per request (1 to 200). |
+| `page_size` | `int` | `100` | Connections per request (1 to 1,000). |
 | `sort` | `str | None` | `None` | The sort, as `list` takes it. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``, as `list` takes it. |
 
@@ -202,13 +202,13 @@ Signature: `client.connections.queue_tests(environment: str, *, limit: int | Non
 
 Queue a test of every connection on one page of an environment's list (Test all).
 
-Needs `MANAGE_CONNECTION` in the environment. The page is the one `list` gives for the same `limit` and `cursor`, newest first. A connection whose test is queued or running and under 10 minutes old is not queued again: its open test is named, with ``queued`` false, so this is never refused for an open test. `test_all` walks every page and waits.
+Needs `MANAGE_CONNECTION` in the environment. The pages go in the order of `list`, newest first. A connection whose test is queued or running and under 10 minutes old is not queued again: its open test is named, with ``queued`` false, so this is never refused for an open test. `test_all` walks every page and waits.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str` | required | The environment. |
 | `limit` | `int | None` | `None` | Most connections tested (1 to 200); `None` leaves it to the server (200). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`, of this call or of `list`. |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor` of this call; a cursor of `list` is refused. |
 
 Returns: `QueuedConnectionTestPage`. A test for each connection of the page, and the cursor of the next (`None` on the last).
 
@@ -217,7 +217,7 @@ Returns: `QueuedConnectionTestPage`. A test for each connection of the page, and
 | `lakana.PermissionDenied` | Without `MANAGE_CONNECTION` in the environment. |
 | `lakana.Conflict` | If a connection changed at the same time; the ones before it stay queued, and calling again returns their tests as already open. |
 | `lakana.NotFound` | If the environment does not exist; or, with a sentence saying so, if the server is older than this package and has no Test all. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 200 or `cursor` is not one the server issued for the environment's connection list. |
+| `lakana.ValidationError` | If `limit` is outside 1 to 200 or `cursor` is not one the server issued for this call. |
 
 ### `client.connections.test_all`
 

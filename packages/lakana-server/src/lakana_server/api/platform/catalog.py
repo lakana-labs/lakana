@@ -8,16 +8,16 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.table_listing import (
-    DEFAULT_LIMIT,
-    MAX_LIMIT,
     SortOrder,
     TableListing,
     TableSort,
 )
 from lakana_core.errors import ValidationError
 from lakana_server.api.platform.languages import LANG_DESCRIPTION, reader_languages
+from lakana_server.api.platform.listing import Paging, get_paging
 from lakana_server.api.platform.schemas import (
     CatalogLanguagesOut,
+    TableListItemOut,
     TableListPageOut,
     TableTreeOut,
 )
@@ -121,11 +121,7 @@ def list_tables(
         default=None,
         description="asc or desc; by default asc for name, owner and health, desc for the rest.",
     ),
-    limit: int = Query(default=DEFAULT_LIMIT, description=f"Tables per page, 1 to {MAX_LIMIT}."),
-    cursor: str | None = Query(
-        default=None,
-        description="The `next_cursor` of the previous page, sent with the same filters and sort.",
-    ),
+    paging: Paging = Depends(get_paging),
     lang: str | None = Query(default=None, description=LANG_DESCRIPTION),
     principal: PrincipalRef = Depends(get_principal),
     service: TableListing = Depends(get_table_listing),
@@ -166,10 +162,8 @@ def list_tables(
         What the list is sorted by.
     order
         Which way; the sort's default without it.
-    limit
-        Tables per page, 1 to 200.
-    cursor
-        The cursor of the page to show.
+    paging
+        The page size, and where in the list the page starts.
     lang
         The language to match translated texts in; see `reader_languages`.
     principal
@@ -196,6 +190,8 @@ def list_tables(
     _no_nul("q", q)
     _no_nul("name", name)
     chosen_sort = _choice(TableSort, "sort", sort) or TableSort.NAME
+    languages = reader_languages(request, lang, principal, main_language)
+    paging = paging.in_languages(languages)
     page = service.list(
         principal,
         environment=environment,
@@ -205,16 +201,21 @@ def list_tables(
         model_kind=model_kind,
         sort=chosen_sort,
         order=_choice(SortOrder, "order", order),
-        limit=limit,
-        cursor=cursor,
-        languages=reader_languages(request, lang, principal, main_language),
+        limit=paging.limit,
+        cursor=paging.cursor,
+        languages=languages,
     )
-    return TableListPageOut.model_validate(page, from_attributes=True)
+    return TableListPageOut(
+        items=[TableListItemOut.model_validate(t, from_attributes=True) for t in page.items],
+        next_cursor=paging.next(page.next_cursor),
+        capped=page.capped,
+    )
 
 
 @router.get("/languages", response_model=CatalogLanguagesOut, responses=errors(404))
 def catalog_languages(
     environment: str | None = Query(default=None, description="Only this environment."),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: TableListing = Depends(get_table_listing),
     main_language: str = Depends(get_main_language),
@@ -229,6 +230,8 @@ def catalog_languages(
     ----------
     environment
         Only this environment.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -242,7 +245,10 @@ def catalog_languages(
         The main language and the sorted tags.
     """
     found = service.text_languages(principal, environment=environment, main_language=main_language)
-    return CatalogLanguagesOut.model_validate(found, from_attributes=True)
+    page = paging.cut(found.languages, lambda tag: (tag,))
+    return CatalogLanguagesOut(
+        main_language=found.main_language, items=page.items, next_cursor=page.next_cursor
+    )
 
 
 @router.get("/tree", response_model=TableTreeOut)

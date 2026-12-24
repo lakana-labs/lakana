@@ -237,7 +237,7 @@ def search(
         ),
     ] = None,
     limit: Annotated[
-        int, typer.Option("--limit", min=1, max=100, help="Most results to show (1 to 100).")
+        int, typer.Option("--limit", min=1, max=1000, help="Most results to show (1 to 1,000).")
     ] = 20,
     offset: Annotated[
         int, typer.Option("--offset", min=0, help="Results to skip, to show the next page.")

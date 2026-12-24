@@ -20,7 +20,6 @@ from lakana_core.models import (
     RunStatus,
     RunTrigger,
 )
-from lakana_server.api.platform.listing import NEXT_CURSOR_HEADER
 from tests.api.platform.test_deployments_run_as import _deploy
 from tests.api.platform.test_deploys import _setup as _deploys_setup
 from tests.api.platform.test_queries import _environment, _submit
@@ -101,7 +100,7 @@ def test_runs_filter_by_status_trigger_job_and_since(client: TestClient) -> None
     def ids(**params: object) -> list[str]:
         response = client.get(_RUNS, headers=AUTH_HEADER, params=params)
         assert response.status_code == 200, response.text
-        return [r["id"] for r in response.json()]
+        return [r["id"] for r in response.json()["items"]]
 
     assert ids(status="failed") == [bad]
     assert ids(status="failed,cancelled") == [gone, bad]
@@ -125,10 +124,10 @@ def test_runs_filter_by_the_trigger_deploy(client: TestClient) -> None:
     )
     response = client.get(_RUNS, headers=AUTH_HEADER, params={"trigger": "deploy"})
     assert response.status_code == 200, response.text
-    assert [(r["id"], r["trigger"]) for r in response.json()] == [(by_deploy, "deploy")]
+    assert [(r["id"], r["trigger"]) for r in response.json()["items"]] == [(by_deploy, "deploy")]
 
 
-def test_runs_page_with_a_header_cursor(client: TestClient) -> None:
+def test_runs_page_with_a_cursor(client: TestClient) -> None:
     _deploy(client)
     made = _make_runs(client, [_Spec(minutes=5)] * 3 + [_Spec(minutes=1), _Spec(minutes=9)])
     seen: list[str] = []
@@ -137,8 +136,8 @@ def test_runs_page_with_a_header_cursor(client: TestClient) -> None:
     while True:
         response = client.get(_RUNS, headers=AUTH_HEADER, params=params)
         assert response.status_code == 200, response.text
-        seen += [r["id"] for r in response.json()]
-        cursor = response.headers.get(NEXT_CURSOR_HEADER)
+        seen += [r["id"] for r in response.json()["items"]]
+        cursor = response.json()["next_cursor"]
         headers.append(cursor)
         if cursor is None:
             break
@@ -150,11 +149,11 @@ def test_runs_page_with_a_header_cursor(client: TestClient) -> None:
     assert headers[-1] is None
 
 
-def test_the_last_page_and_an_unpaged_list_have_no_cursor_header(client: TestClient) -> None:
+def test_the_last_page_has_no_cursor(client: TestClient) -> None:
     _deploy(client)
     _make_runs(client, [_Spec(minutes=1)])
     response = client.get(_RUNS, headers=AUTH_HEADER)
-    assert NEXT_CURSOR_HEADER not in response.headers
+    assert response.json()["next_cursor"] is None
 
 
 def test_invalid_run_filters_are_422_and_name_the_parameter(client: TestClient) -> None:
@@ -176,18 +175,18 @@ def test_invalid_run_filters_are_422_and_name_the_parameter(client: TestClient) 
     assert "since" in str(garbled.json()["detail"])
     cursor = client.get(_RUNS, headers=AUTH_HEADER, params={"cursor": "nonsense"})
     assert cursor.status_code == 422
-    assert "Start the listing again" in cursor.json()["detail"]
+    assert "The cursor is not valid" in cursor.json()["detail"]
 
 
 def test_a_cursor_of_another_list_is_refused_on_every_list(client: TestClient) -> None:
     _deploy(client)
     _make_runs(client, [_Spec(minutes=1), _Spec(minutes=2)])
     runs = client.get(_RUNS, headers=AUTH_HEADER, params={"limit": 1})
-    cursor = runs.headers[NEXT_CURSOR_HEADER]
+    cursor = runs.json()["next_cursor"]
     for url in (_QUERIES, _DEPLOYS):
         refused = client.get(url, headers=AUTH_HEADER, params={"cursor": cursor})
         assert refused.status_code == 422, url
-        assert "came from the `runs` list" in refused.json()["detail"]
+        assert refused.json()["code"] == "cursor_mismatch"
     checks = client.get(
         "/api/v1/environments/dev/checks", headers=AUTH_HEADER, params={"cursor": cursor}
     )
@@ -210,7 +209,7 @@ def test_queries_filter_by_status_and_submitter_and_page(client: TestClient) -> 
     def ids(headers: dict[str, str] = AUTH_HEADER, **params: object) -> list[str]:
         response = client.get(_QUERIES, headers=headers, params=params)
         assert response.status_code == 200, response.text
-        return [r["id"] for r in response.json()]
+        return [r["id"] for r in response.json()["items"]]
 
     assert sorted(ids(status="queued")) == sorted([mine, theirs])
     assert ids(status="failed") == [done]
@@ -223,8 +222,8 @@ def test_queries_filter_by_status_and_submitter_and_page(client: TestClient) -> 
     params: dict[str, object] = {"limit": 1}
     while True:
         response = client.get(_QUERIES, headers=AUTH_HEADER, params=params)
-        paged += [r["id"] for r in response.json()]
-        cursor = response.headers.get(NEXT_CURSOR_HEADER)
+        paged += [r["id"] for r in response.json()["items"]]
+        cursor = response.json()["next_cursor"]
         if cursor is None:
             break
         params = {"limit": 1, "cursor": cursor}
@@ -256,21 +255,21 @@ def test_deploys_filter_by_repository_and_page(client: TestClient) -> None:
             session.commit()
         made[repository].append(deploy_id)
 
-    only = client.get(_DEPLOYS, headers=AUTH_HEADER, params={"repository": "ml"}).json()
+    only = client.get(_DEPLOYS, headers=AUTH_HEADER, params={"repository": "ml"}).json()["items"]
     assert [d["id"] for d in only] == made["ml"]
     seen: list[str] = []
     params: dict[str, object] = {"repository": "analytics", "limit": 2}
     while True:
         response = client.get(_DEPLOYS, headers=AUTH_HEADER, params=params)
-        seen += [d["id"] for d in response.json()]
-        cursor = response.headers.get(NEXT_CURSOR_HEADER)
+        seen += [d["id"] for d in response.json()["items"]]
+        cursor = response.json()["next_cursor"]
         if cursor is None:
             break
         params["cursor"] = cursor
     assert seen == list(reversed(made["analytics"]))
     ghost = client.get(_DEPLOYS, headers=AUTH_HEADER, params={"repository": "ghost"})
     assert ghost.status_code == 404
-    assert client.get(_DEPLOYS, headers=AUTH_HEADER, params={"limit": "201"}).status_code == 422
+    assert client.get(_DEPLOYS, headers=AUTH_HEADER, params={"limit": "1001"}).status_code == 422
 
 
 _SORTABLE = {
@@ -328,7 +327,7 @@ def test_every_sortable_list_takes_its_fields_and_refuses_any_other(
     assert direction.json()["detail"] == "`order` must be asc or desc; got 'sideways'.", url
 
 
-def test_runs_sorted_by_a_column_page_with_the_header_cursor(client: TestClient) -> None:
+def test_runs_sorted_by_a_column_page_with_their_cursor(client: TestClient) -> None:
     _deploy(client)
     made = _make_runs(
         client,
@@ -349,14 +348,8 @@ def test_runs_sorted_by_a_column_page_with_the_header_cursor(client: TestClient)
             while True:
                 response = client.get(url, headers=AUTH_HEADER, params=params)
                 assert response.status_code == 200, response.text
-                body = response.json()
-                items = body if isinstance(body, list) else body["items"]
-                seen += [r["id"] for r in items]
-                cursor = (
-                    response.headers.get(NEXT_CURSOR_HEADER)
-                    if isinstance(body, list)
-                    else body["next_cursor"]
-                )
+                seen += [r["id"] for r in response.json()["items"]]
+                cursor = response.json()["next_cursor"]
                 if cursor is None:
                     break
                 params["cursor"] = cursor
@@ -365,10 +358,10 @@ def test_runs_sorted_by_a_column_page_with_the_header_cursor(client: TestClient)
     other = client.get(
         _RUNS,
         headers=AUTH_HEADER,
-        params={"cursor": first.headers[NEXT_CURSOR_HEADER], "sort": "status"},
+        params={"cursor": first.json()["next_cursor"], "sort": "status"},
     )
     assert other.status_code == 422
-    assert "came from the list sorted by `name:asc`" in other.json()["detail"]
+    assert other.json()["code"] == "cursor_mismatch"
 
 
 _WIDE = "\U0001d538"
@@ -399,14 +392,8 @@ def _walk_ids(client: TestClient, url: str, headers: dict[str, str], **params: o
     while True:
         response = client.get(url, headers=headers, params=query)
         assert response.status_code == 200, (url, response.text)
-        body = response.json()
-        items = body if isinstance(body, list) else body["items"]
-        seen += [str(item.get("id", item.get("name"))) for item in items]
-        cursor = (
-            response.headers.get(NEXT_CURSOR_HEADER)
-            if isinstance(body, list)
-            else body["next_cursor"]
-        )
+        seen += [str(item.get("id", item.get("name"))) for item in response.json()["items"]]
+        cursor = response.json()["next_cursor"]
         if cursor is None:
             return seen
         query["cursor"] = cursor

@@ -57,7 +57,7 @@ def test_env_create_refuses_a_root_without_a_supported_scheme(tmp_path: Path) ->
 def test_env_list_and_get(tmp_path: Path) -> None:
     """`env list` renders a table; `env get` a single environment."""
     api = FakeApi()
-    api.on("GET", "/api/v1/environments", json=[_DEV])
+    api.on("GET", "/api/v1/environments", json={"items": [_DEV], "next_cursor": None})
     api.on("GET", "/api/v1/environments/dev", json=_DEV)
 
     listed = invoke(make_state(tmp_path, api), "env", "list")
@@ -85,7 +85,11 @@ def test_env_delete_requires_confirmation(tmp_path: Path) -> None:
     """Without a TTY, `env delete` refuses unless `--yes` is given."""
     api = FakeApi()
     api.on("DELETE", "/api/v1/environments/dev", status=204)
-    api.on("GET", "/api/v1/environments", json=[{**_DELETED, "name": "other"}, _DELETED])
+    api.on(
+        "GET",
+        "/api/v1/environments",
+        json={"items": [{**_DELETED, "name": "other"}, _DELETED], "next_cursor": None},
+    )
 
     refused = invoke(make_state(tmp_path, api), "env", "delete", "dev")
     deleted = invoke(make_state(tmp_path, api), "env", "delete", "dev", "--yes")
@@ -102,7 +106,11 @@ def test_env_delete_purge_asks_differently_and_sends_purge(tmp_path: Path) -> No
     """`--purge` says it cannot be undone, and sends `purge=true`."""
     api = FakeApi()
     api.on("DELETE", "/api/v1/environments/dev", status=204)
-    api.on("GET", "/api/v1/environments", json=[{**_DELETED, "name": "other"}, _DELETED])
+    api.on(
+        "GET",
+        "/api/v1/environments",
+        json={"items": [{**_DELETED, "name": "other"}, _DELETED], "next_cursor": None},
+    )
 
     asked = invoke(make_state(tmp_path, api), "env", "delete", "dev", "--purge")
     deleted = invoke(make_state(tmp_path, api), "env", "delete", "dev", "--purge", "--yes")
@@ -131,7 +139,7 @@ def test_env_restore_and_list_deleted(tmp_path: Path) -> None:
     """`env restore` POSTs `/restore`; `env list --deleted` shows until when."""
     api = FakeApi()
     api.on("POST", "/api/v1/environments/dev/restore", json={**_DELETED, "deleted_at": None})
-    api.on("GET", "/api/v1/environments", json=[_DELETED])
+    api.on("GET", "/api/v1/environments", json={"items": [_DELETED], "next_cursor": None})
 
     restored = invoke(make_state(tmp_path, api), "env", "restore", "dev")
     listed = invoke(make_state(tmp_path, api), "env", "list", "--deleted")
@@ -149,7 +157,7 @@ def test_env_purge_rows_only_asks_first_and_says_files_are_not_touched(tmp_path:
     The deleted list does not name it here, so the lines leave the storage root out.
     """
     api = FakeApi()
-    api.on("GET", "/api/v1/environments", json=[])
+    api.on("GET", "/api/v1/environments", json={"items": [], "next_cursor": None})
     api.on("POST", "/api/v1/environments/old/purge-rows", status=204)
 
     asked = invoke(make_state(tmp_path, api), "env", "purge", "old", "--rows-only")
@@ -170,7 +178,7 @@ def test_env_purge_names_the_storage_root_in_the_question_and_the_answer(tmp_pat
     """The root, from the deleted list, is where any files are; it is shown escaped."""
     api = FakeApi()
     old = {**_DELETED, "name": "old", "storage_root": "local:///da\x1bta"}
-    api.on("GET", "/api/v1/environments", json=[old])
+    api.on("GET", "/api/v1/environments", json={"items": [old], "next_cursor": None})
     api.on("POST", "/api/v1/environments/old/purge-rows", status=204)
 
     asked = invoke(make_state(tmp_path, api), "env", "purge", "old", "--rows-only")
@@ -649,7 +657,7 @@ def test_env_usage_ignores_a_field_of_a_part_it_does_not_know(tmp_path: Path) ->
     usage["tables"] = {"count": 2, "bytes": 3 * 1024**3, "unmeasured": 0, "added_later": 1}
     api = FakeApi()
     api.on("GET", "/api/v1/environments/dev/usage", json=usage)
-    api.on("GET", "/api/v1/workers", json=[])
+    api.on("GET", "/api/v1/workers", json={"items": [], "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "env", "usage", "dev", env={"COLUMNS": "200"})
     assert result.exit_code == 0, result.stderr
     assert "3.0 GiB in 2" in result.stdout
@@ -661,7 +669,10 @@ def test_env_usage_of_one_environment_and_the_workers_caches(tmp_path: Path) -> 
     api.on(
         "GET",
         "/api/v1/workers",
-        json=[_measured_worker(), _measured_worker("box:2:cd", caches=None)],
+        json={
+            "items": [_measured_worker(), _measured_worker("box:2:cd", caches=None)],
+            "next_cursor": None,
+        },
     )
     result = invoke(make_state(tmp_path, api), "env", "usage", "dev", env={"COLUMNS": "200"})
     assert result.exit_code == 0, result.stderr
@@ -681,7 +692,10 @@ def test_env_usage_without_a_name_shows_each_environment_you_may_manage(tmp_path
     api.on(
         "GET",
         "/api/v1/environments",
-        json=[_DEV, {**_DEV, "name": "prod"}, {**_DEV, "name": "staging"}],
+        json={
+            "items": [_DEV, {**_DEV, "name": "prod"}, {**_DEV, "name": "staging"}],
+            "next_cursor": None,
+        },
     )
     api.on("GET", "/api/v1/environments/dev/usage", json=_usage())
     api.on("GET", "/api/v1/environments/prod/usage", status=403, json={"detail": "No."})
@@ -696,7 +710,7 @@ def test_env_usage_without_a_name_shows_each_environment_you_may_manage(tmp_path
 
 def test_env_usage_with_no_environment_you_may_manage_says_so(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", "/api/v1/environments", json=[_DEV])
+    api.on("GET", "/api/v1/environments", json={"items": [_DEV], "next_cursor": None})
     api.on("GET", "/api/v1/environments/dev/usage", status=403, json={"detail": "No."})
     result = invoke(make_state(tmp_path, api), "env", "usage")
     assert result.exit_code != 0
@@ -706,7 +720,7 @@ def test_env_usage_with_no_environment_you_may_manage_says_so(tmp_path: Path) ->
 def test_env_usage_as_json_has_the_environments_and_the_workers(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", "/api/v1/environments/dev/usage", json=_usage())
-    api.on("GET", "/api/v1/workers", json=[_measured_worker()])
+    api.on("GET", "/api/v1/workers", json={"items": [_measured_worker()], "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "--output", "json", "env", "usage", "dev")
     assert result.exit_code == 0, result.stderr
     body = json.loads(result.stdout)
@@ -727,7 +741,7 @@ def test_env_usage_of_an_environment_you_may_not_manage_is_refused(tmp_path: Pat
 def test_env_usage_without_a_worker_says_no_cache_is_shown(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", "/api/v1/environments/dev/usage", json=_usage())
-    api.on("GET", "/api/v1/workers", json=[])
+    api.on("GET", "/api/v1/workers", json={"items": [], "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "env", "usage", "dev")
     assert result.exit_code == 0, result.stderr
     assert "No worker is registered, so no cache is shown." in result.stdout

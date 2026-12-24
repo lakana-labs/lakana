@@ -30,11 +30,16 @@ interface SentRequest {
 export interface FakeAnswer {
   /** The status code. */
   readonly status: number;
-  /** The JSON body. */
+  /**
+   * The JSON body. An array is a page of a list and is sent as one, `{items, next_cursor}`: no
+   * route of the API answers a bare array.
+   */
   readonly body?: unknown;
+  /** The cursor of the next page of an array body; the last page without one. */
+  readonly next?: string | undefined;
   /** A file to answer instead of JSON, such as a picture. */
   readonly blob?: Blob;
-  /** Response headers, such as `X-Next-Cursor`. */
+  /** Response headers, such as `Retry-After`. */
   readonly headers?: Record<string, string>;
 }
 
@@ -183,7 +188,10 @@ export function fakeServer(routes: Record<string, FakeRoute> = {}): FakeServer {
         headers: { "Content-Type": answer.blob.type || "application/octet-stream" },
       });
     }
-    return new Response(JSON.stringify(answer.body ?? null), {
+    const body = Array.isArray(answer.body)
+      ? { items: answer.body as unknown[], next_cursor: answer.next ?? null }
+      : (answer.body ?? null);
+    return new Response(JSON.stringify(body), {
       status: answer.status,
       headers: { "Content-Type": "application/json", ...answer.headers },
     });

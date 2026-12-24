@@ -352,17 +352,26 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Artifact name. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The versions. | list of `ArtifactVersionOut` |
+| `200` | The versions. | `Page_ArtifactVersionOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_ArtifactVersionOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `ArtifactVersionOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/versions/{version}/blobs/{sha256}`
 
@@ -404,8 +413,8 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `name` | query | no | text or null | Only this artifact, as ``namespace.name``. |
-| `limit` | query | no | whole number | Most uploads in the page (1 to 500). |
-| `cursor` | query | no | text or null | A previous page's `next_cursor`, to fetch the page after it. The same `name` must be sent with every page. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -429,7 +438,7 @@ Answer fields: `ArtifactUploadPage`
 
 List the artifacts of an environment, one page at a time
 
-Lists the artifacts of the environment that the caller may read. A caller who may read the environment but no artifact gets an empty list, so that an empty list reveals nothing. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 when the namespace path is malformed or the cursor is not one this list issued. The cursor of the next page is in the `X-Next-Cursor` response header and is absent on the last page.
+Lists the artifacts of the environment that the caller may read. A caller who may read the environment but no artifact gets an empty list, so that an empty list reveals nothing. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 when the namespace path is malformed or the cursor is not one this list issued. `next_cursor` is the `cursor` of the next page and `null` on the last.
 
 Parameters:
 
@@ -437,16 +446,23 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `namespace` | query | no | text or null | Only this dot-joined namespace path. |
-| `limit` | query | no | whole number | Most artifacts returned (1 to 200). |
-| `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same `namespace`. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | This page, ordered by namespace and name. | list of `ArtifactOut` |
+| `200` | This page, ordered by namespace and name. | `Page_ArtifactOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_ArtifactOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `ArtifactOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |

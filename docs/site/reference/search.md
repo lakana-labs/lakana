@@ -77,9 +77,10 @@ a line separator (such as NUL) is refused with `422`: no name or text holds one.
 ## Ranking and paging
 
 Results are ordered by: how well the name or a label matched (0 exact, 1 starts with, 2 contains,
-3 only a description, grain or measure text matched), then the kind (tables, columns, runs, principals, terms), then the name. A match in a grain ranks as a match in the description. A synonym of a term ranks like a name, and a term's key like its name (when both match equally, `name` is reported); the term's definition ranks like a description. This does not reorder different items. When the same table or column is found both by its own text and through one or more terms, it is one result, and its report is decided by the own text first, then by the smallest term key. A page has
-`limit` results (1 to 100, 20 by default) after `offset` (0 or more). Both count only what you may
-read.
+3 only a description, grain or measure text matched), then the kind (tables, columns, runs, principals, terms), then the name. A match in a grain ranks as a match in the description. A synonym of a term ranks like a name, and a term's key like its name (when both match equally, `name` is reported); the term's definition ranks like a description. This does not reorder different items. When the same table or column is found both by its own text and through one or more terms, it is one result, and its report is decided by the own text first, then by the smallest term key. A page has at most
+`limit` results (1 to 1,000, 100 by default), and `next_cursor` continues the list
+([Paging](lists.md#paging)). Both count only what you may read: a page is never short because of a result you
+may not see.
 
 ## Who sees what
 
@@ -97,7 +98,7 @@ not read finds nothing, not even the table. A column mask hides a column's value
 environments; for anyone else the answer is an empty page, as for an environment that exists.
 
 The search examines at most 5,000 candidate matches in the order above, and then stops; what it
-found by then is the answer, and `has_more` says only whether a further result was among them. A
+found by then is the answer, and `next_cursor` is `null` when no further result was among them. A
 candidate is one matching row, not one result: a table found by its name or header texts is one
 candidate, and each matching translation of it one more, so a table found by its name and two
 translations is three candidates, and the two repeats count against the 5,000 like a result you
@@ -116,8 +117,7 @@ the first `per_kind` of them (1 to 20, 5 by default), ranked as the search ranks
 search stops at its 5,000 candidates, a kind is `capped` only if you had already read 100 of it;
 any other kind keeps the count found so far, because the candidates examined include ones you may
 not read and the count says nothing about them. To see more of
-one kind, ask the search itself for that `kind` with an `offset`: its page 2 continues the first results
-exactly where they ended.
+one kind, ask the search itself for that `kind`: it lists them from the first, in the same order.
 
 Each kind comes with `searched`, which says whether you may find that kind here at all: runs and terms
 need `READ_ENVIRONMENT`, people the right to list principals. A kind that was not searched has no
@@ -126,12 +126,12 @@ writing "0". A count counts only what you may read, so it tells you nothing a pa
 not. A text with a hidden character, or a `per_kind` out of range, is `422`; an environment that does
 not exist is `404` for a caller who may read environments.
 
-The answer is `{"kinds": [{"kind": "table", "searched": true, "count": 2, "capped": false, "results": [...]}, ...]}`,
+The answer is `{"items": [{"kind": "table", "searched": true, "count": 2, "capped": false, "results": [...]}, ...], "next_cursor": null}`,
 and each result has the fields of a search result.
 
 ## REST
 
-`GET /api/v1/environments/{env}/search?q=TEXT&kind=&model_kind=&lang=&limit=&offset=`
+`GET /api/v1/environments/{env}/search?q=TEXT&kind=&model_kind=&lang=&limit=&cursor=`
 
 | Parameter | Meaning |
 |---|---|
@@ -139,10 +139,10 @@ and each result has the fields of a search result.
 | `kind` | Optional: `table`, `column`, `run`, `principal` or `term`. |
 | `model_kind` | Optional: `fact`, `dimension`, `wide`, `staging` or `feature`. Only tables whose asset header declares this kind; columns, runs, principals and terms are left out. Another value is `422`. |
 | `lang` | Optional: the language to match translated texts in, any case (`de`, `fr-CH`). Without it, your profile's language, then `Accept-Language`, then the instance's main language. A value that is not a language tag is `422` and names the tag. |
-| `limit` | Results per page, 1 to 100 (20). |
-| `offset` | Results to skip (0). |
+| `limit` | Results per page, 1 to 1,000 (100). |
+| `cursor` | The `next_cursor` of the previous page, sent with the same `q`, `kind`, `model_kind` and `lang`. |
 
-The answer is `{"results": [...], "limit": N, "offset": N, "has_more": true|false}`. Every result has
+The answer is `{"items": [...], "next_cursor": ...}`. Every result has
 `kind`, `name` (`silver.orders`, `silver.orders.status`, the run id, the principal's name, or the term's key),
 `matched`, `snippet`, `language` and `translated`; the rest depends on the kind and is `null` (`false` for `translated`) otherwise.
 
@@ -156,7 +156,7 @@ The answer is `{"results": [...], "limit": N, "offset": N, "has_more": true|fals
 
 `snippet` is set when `matched` is `label`, `description`, `grain` or `measure`, and for every term and every `matched: term` hit: at most 160 characters of that text around
 the first hit. `language` is set on a table or column result that a text matched, and `translated` is `true` when that text is a translation rather than a header text (see [Languages](#languages)). A bad `q` (empty, too long, or with a hidden character),
-`limit`, `offset` or `kind` is `422` and says the range. `matched` may gain values in a later release; a client should treat
+`limit`, `cursor` or `kind` is `422` and says the range. `matched` may gain values in a later release; a client should treat
 one it does not know as a match in a text.
 
 ## Command and SDK
@@ -166,7 +166,7 @@ than 100) and shows the first of each kind that has one, then names the command 
 does not take `--kind`, `--model-kind`, `--limit` or `--offset`. `lakana search TEXT [--kind KIND] [--model-kind MODEL_KIND] [--lang LANG] [--limit N] [--offset N] [--env ENV]` shows one page and, when more follow, the command for the next; a table that declares a kind shows it as `name [kind]`; a translated text shows its language after the field, `label [fr]`, while a text in the table's main language shows the field alone, `grain`; with `--output json`
 it prints the whole answer. `client.search(environment, q, kind=None, model_kind=None, limit=20, offset=0, lang=None)` returns a
 `SearchPage` with `results` (`SearchHit` objects with the fields above), `limit`, `offset` and
-`has_more`. `client.search_kinds(environment, q, per_kind=5, lang=None)` returns `SearchKinds`, whose `kinds` are
+`has_more`; it reads the pages up to `offset` for you, so to read many results take a larger `limit`. `client.search_kinds(environment, q, per_kind=5, lang=None)` returns `SearchKinds`, whose `kinds` are
 `SearchKindGroup` objects with `kind`, `searched`, `count`, `capped` and `results`; against a server older than
 this route it raises `lakana.errors.NotFound`.
 

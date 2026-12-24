@@ -48,14 +48,14 @@ The runs of one page; `list_page` also returns the cursor of the next one, and `
 | `since` | `datetime | None` | `None` | Only runs created at or after this time, which needs a time zone. |
 | `sort` | `str | None` | `None` | What the runs are sorted by: ``created`` (the default), ``name`` (the job's, else the repository's, in any letter case), ``status``, ``environment``, ``trigger``, ``duration`` (the longest first) or ``tasks`` (the most first); runs of one value come newest first. Send the same sort with every page. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others. |
-| `limit` | `int | None` | `None` | Most runs returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most runs returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
 
 Returns: `list of Run`. Newest first.
 
 | Error | When |
 |---|---|
-| `lakana.ValidationError` | If `limit` is outside 1 to 200, a filter value is unknown, `since` has no time zone, or `cursor` is not one the server issued for the runs list. |
+| `lakana.ValidationError` | If `limit` is outside 1 to 1,000, a filter value is unknown, `since` has no time zone, or `cursor` is not one the server issued for the runs list. |
 
 ### `client.runs.list_page`
 
@@ -73,14 +73,14 @@ List one page of runs, newest first, with the cursor of the next page.
 | `since` | `datetime | None` | `None` | Only runs created at or after this time, which needs a time zone. |
 | `sort` | `str | None` | `None` | What the runs are sorted by: ``created`` (the default), ``name`` (the job's, else the repository's, in any letter case), ``status``, ``environment``, ``trigger``, ``duration`` (the longest first) or ``tasks`` (the most first); runs of one value come newest first. Send the same sort with every page. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others. |
-| `limit` | `int | None` | `None` | Most runs returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most runs returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
 
 Returns: `RunPage`. The runs, and the cursor for the next page (`None` on the last).
 
 | Error | When |
 |---|---|
-| `lakana.ValidationError` | If `limit` is outside 1 to 200, a filter value is unknown, `since` has no time zone, or `cursor` is not one the server issued for the runs list. |
+| `lakana.ValidationError` | If `limit` is outside 1 to 1,000, a filter value is unknown, `since` has no time zone, or `cursor` is not one the server issued for the runs list. |
 
 ### `client.runs.iter`
 
@@ -98,7 +98,7 @@ Yield every matching run, newest first, fetching pages as needed.
 | `since` | `datetime | None` | `None` | Only runs created at or after this time, which needs a time zone. |
 | `sort` | `str | None` | `None` | What the runs are sorted by: ``created`` (the default), ``name`` (the job's, else the repository's, in any letter case), ``status``, ``environment``, ``trigger``, ``duration`` (the longest first) or ``tasks`` (the most first); runs of one value come newest first. Send the same sort with every page. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others. |
-| `page_size` | `int` | `100` | Runs per request (1 to 200). |
+| `page_size` | `int` | `100` | Runs per request (1 to 1,000). |
 
 Yields: `Run`. Each run, once.
 
@@ -120,7 +120,7 @@ The environments are those where you hold `READ_ENVIRONMENT`; one where you do n
 | `since` | `datetime | None` | `None` | Only runs created at or after this time, which needs a time zone. |
 | `sort` | `str | None` | `None` | What the runs are sorted by: ``created`` (the default), ``name`` (the job's, else the repository's, in any letter case), ``status``, ``environment``, ``trigger``, ``duration`` (the longest first) or ``tasks`` (the most first); runs of one value come newest first. Send the same sort with every page. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others. |
-| `limit` | `int | None` | `None` | Most runs returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most runs returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor` of this list. Send the same filters with every page. |
 
 Returns: `RunPage`. The runs, and the cursor for the next page (`None` on the last).
@@ -129,7 +129,7 @@ Returns: `RunPage`. The runs, and the cursor for the next page (`None` on the la
 |---|---|
 | `lakana.PermissionDenied` | With `environment`, if you may not read it. |
 | `lakana.NotFound` | If `environment` or `repository` does not exist; or, with a sentence saying so, if the server is older than this package and has no `GET /api/v1/runs`. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 200, a filter value is unknown, `since` has no time zone, or `cursor` is not one the server issued for this list. |
+| `lakana.ValidationError` | If `limit` is outside 1 to 1,000, a filter value is unknown, `since` has no time zone, or `cursor` is not one the server issued for this list. |
 
 ### `client.runs.iter_all`
 
@@ -147,7 +147,7 @@ Yield every matching run of every environment you may read, fetching pages as ne
 | `since` | `datetime | None` | `None` | Only runs created at or after this time, which needs a time zone. |
 | `sort` | `str | None` | `None` | What the runs are sorted by: ``created`` (the default), ``name`` (the job's, else the repository's, in any letter case), ``status``, ``environment``, ``trigger``, ``duration`` (the longest first) or ``tasks`` (the most first); runs of one value come newest first. Send the same sort with every page. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others. |
-| `page_size` | `int` | `100` | Runs per request (1 to 200). |
+| `page_size` | `int` | `100` | Runs per request (1 to 1,000). |
 
 Yields: `Run`. Each run, once, in the order of `list_all`.
 
@@ -166,7 +166,7 @@ The rule is Home's "Needs your attention": per job (or per repository, for runs 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str | None` | `None` | Only this environment; then a missing right or environment is refused as by `list`. |
-| `limit` | `int | None` | `None` | Most entries returned (1 to 200); `None` leaves it to the server (50). |
+| `limit` | `int | None` | `None` | Most entries returned (1 to 1,000); `None` leaves it to the server (100). |
 
 Returns: `FailedRuns`. The entries, newest end first, and whether more were left out.
 
@@ -174,7 +174,7 @@ Returns: `FailedRuns`. The entries, newest end first, and whether more were left
 |---|---|
 | `lakana.PermissionDenied` | With `environment`, if you may not read it. |
 | `lakana.NotFound` | If `environment` does not exist; or, with a sentence saying so, if the server is older than this package and has no `GET /api/v1/runs/failed`. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 200. |
+| `lakana.ValidationError` | If `limit` is outside 1 to 1,000. |
 
 ### `client.runs.get`
 
@@ -229,7 +229,7 @@ Each entry carries what the attempt used, so a task whose memory climbs from run
 | `job` | `str` | required | The job's name. |
 | `task` | `str` | required | The task's dotted table name. |
 | `repository` | `str | None` | `None` | The repository; needed only when several repositories ran a job of this name. |
-| `limit` | `int | None` | `None` | Most attempts returned (1 to 200); `None` leaves it to the server (20). |
+| `limit` | `int | None` | `None` | Most attempts returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
 Returns: `TaskHistoryPage`. The attempts, and the cursor for the next page (`None` on the last).
@@ -238,7 +238,7 @@ Returns: `TaskHistoryPage`. The attempts, and the cursor for the next page (`Non
 |---|---|
 | `lakana.NotFound` | If the job or task is unknown: no deployed project declares it and no run attempted it. A declared task that has not run yet gives an empty page. |
 | `lakana.Conflict` | If several repositories ran the job and none was named. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 200 or `cursor` is not one the server issued. |
+| `lakana.ValidationError` | If `limit` is outside 1 to 1,000 or `cursor` is not one the server issued. |
 
 ### `client.runs.log`
 

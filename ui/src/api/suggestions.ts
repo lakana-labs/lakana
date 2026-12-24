@@ -36,8 +36,8 @@ export async function suggestPrincipals(
   if (text !== "") {
     query.set("q", text);
   }
-  const page = await api.page(`/api/v1/principals?${query.toString()}`, { signal });
-  return { people: page.body as readonly PrincipalOut[], more: page.nextCursor !== null };
+  const page = await api.page<PrincipalOut>(`/api/v1/principals?${query.toString()}`, { signal });
+  return { people: page.items, more: page.nextCursor !== null };
 }
 
 /**
@@ -59,9 +59,11 @@ export async function suggestGroups(
   if (text !== "") {
     query.set("q", text);
   }
-  const page = await api.page(`/api/v1/groups?${query.toString()}`, { signal });
+  const page = await api.page<{ readonly name: string }>(`/api/v1/groups?${query.toString()}`, {
+    signal,
+  });
   return {
-    names: (page.body as readonly { readonly name: string }[]).map((group) => group.name),
+    names: page.items.map((group) => group.name),
     more: page.nextCursor !== null,
   };
 }

@@ -10,7 +10,7 @@ import typer
 
 from lakana._models import ModelDriftResult, ModelDriftSummary, ModelProfile
 from lakana.cli import _output
-from lakana.cli._paging import CURSOR, PAGE_LIMIT, more_results
+from lakana.cli._paging import CURSOR, LIMIT, more_results
 from lakana.cli._state import resolve_environment, state_of
 from lakana.cli.table_profiles import column_line
 
@@ -123,7 +123,7 @@ def list_drift(
             ),
         ),
     ] = None,
-    limit: PAGE_LIMIT = None,
+    limit: LIMIT = None,
     cursor: CURSOR = None,
 ) -> None:
     """List the drift results of model NAME (namespace.name), newest first.

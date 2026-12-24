@@ -90,7 +90,7 @@ what matched, such as `column store_id: joins dim_store`:
 lakana table list --search order --under silver
 ```
 
-The command prints at most 50 tables (`--limit`, at most 200). When there are more, the last line
+The command prints at most 100 tables (`--limit`, at most 1,000). When there are more, the last line
 is the exact command for the next page. The list shows only what you may read and leaves the rest
 out without saying that anything is missing. Every column, the sorts, the REST routes and the SDK
 calls are in [Table list](../reference/table-list.md).
@@ -247,7 +247,7 @@ lakana --output json search status --kind column
 
 The JSON has `results`, `limit`, `offset` and `has_more`. When `has_more` is `true`, ask for the
 next page with `--offset`; the command prints the exact command to run. It shows 20 results unless
-you pass `--limit` (at most 100).
+you pass `--limit` (at most 1,000).
 
 ## What you see
 

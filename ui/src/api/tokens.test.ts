@@ -55,7 +55,7 @@ describe("tokens", () => {
 
   it("pages both lists", async () => {
     const server = fakeServer({
-      "GET /api/v1/tokens": { status: 200, body: [], headers: { "X-Next-Cursor": "c2" } },
+      "GET /api/v1/tokens": { status: 200, body: [], next: "c2" },
       "GET /api/v1/task-tokens": { status: 200, body: [] },
     });
 

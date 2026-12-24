@@ -130,7 +130,7 @@ function pageQuery(
  * @throws {ApiError} for a refusal.
  */
 export function listOwnTokens(name: string): Promise<readonly TokenOut[]> {
-  return api.request<readonly TokenOut[]>("GET", tokensApiPath(name));
+  return api.every<TokenOut>(tokensApiPath(name));
 }
 
 /**
@@ -182,8 +182,10 @@ export async function listAllTokens(
   cursor: string | null,
   sort: ListSortChoice | null = null,
 ): Promise<CursorPage<TokenOut>> {
-  const page = await api.page(`/api/v1/tokens?${pageQuery(["owner", owner], cursor, sort)}`);
-  return { items: page.body as readonly TokenOut[], nextCursor: page.nextCursor };
+  const page = await api.page<TokenOut>(
+    `/api/v1/tokens?${pageQuery(["owner", owner], cursor, sort)}`,
+  );
+  return { items: page.items, nextCursor: page.nextCursor };
 }
 
 /**
@@ -200,10 +202,10 @@ export async function listTaskTokens(
   cursor: string | null,
   sort: ListSortChoice | null = null,
 ): Promise<CursorPage<TaskTokenOut>> {
-  const page = await api.page(
+  const page = await api.page<TaskTokenOut>(
     `/api/v1/task-tokens?${pageQuery(["environment", environment], cursor, sort)}`,
   );
-  return { items: page.body as readonly TaskTokenOut[], nextCursor: page.nextCursor };
+  return { items: page.items, nextCursor: page.nextCursor };
 }
 
 /**

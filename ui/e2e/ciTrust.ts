@@ -7,6 +7,7 @@
  * @packageDocumentation
  */
 import type { Page, Route } from "@playwright/test";
+import { listPage } from "./listPage";
 
 const AT = "2026-11-20T09:00:00Z";
 
@@ -150,38 +151,43 @@ export async function stubCiTrust(page: Page, managed: readonly string[] = []): 
   await page.route(
     (url) => url.pathname === "/api/v1/repositories",
     (route) =>
-      answer(route, [
-        { ...REPOSITORY, id: "r-1", name: "analytics", url: "git@github.com:corp/analytics.git" },
-        {
-          ...REPOSITORY,
-          id: "r-2",
-          name: "dbt-models",
-          url: "git@github.com:corp/dbt-models.git",
-        },
-      ]),
+      answer(
+        route,
+        listPage([
+          { ...REPOSITORY, id: "r-1", name: "analytics", url: "git@github.com:corp/analytics.git" },
+          {
+            ...REPOSITORY,
+            id: "r-2",
+            name: "dbt-models",
+            url: "git@github.com:corp/dbt-models.git",
+          },
+        ]),
+      ),
   );
   await page.route(
     (url) => url.pathname === "/api/v1/environments",
     (route) =>
       answer(
         route,
-        ["dev", "prod"].map((name) => ({
-          name,
-          storage_root: `s3://corp-lake/${name}`,
-          storage_secret_ref: null,
-          is_protected: name === "prod",
-          properties: {},
-          retention_days: null,
-          deleted_at: null,
-          purge_after: null,
-        })),
+        listPage(
+          ["dev", "prod"].map((name) => ({
+            name,
+            storage_root: `s3://corp-lake/${name}`,
+            storage_secret_ref: null,
+            is_protected: name === "prod",
+            properties: {},
+            retention_days: null,
+            deleted_at: null,
+            purge_after: null,
+          })),
+        ),
       ),
   );
   await page.route(
     (url) => url.pathname === "/api/v1/ci-trust-rules",
     (route) => {
       const request = route.request();
-      if (request.method() !== "POST") return answer(route, rules);
+      if (request.method() !== "POST") return answer(route, listPage(rules));
       const body = request.postDataJSON() as Omit<Rule, "id" | "enabled" | "issuer"> & {
         issuer: string;
       };

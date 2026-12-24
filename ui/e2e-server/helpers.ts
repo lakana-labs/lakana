@@ -465,10 +465,10 @@ export async function artifactState(
   }
   const response = await request.get(`${base}/versions`, { headers });
   await ensureOk(`GET ${base}/versions`, response);
-  return {
-    status,
-    versions: (await response.json()) as { version: number; deleted_at: string | null }[],
+  const { items } = (await response.json()) as {
+    items: { version: number; deleted_at: string | null }[];
   };
+  return { status, versions: items };
 }
 
 /**
@@ -686,8 +686,8 @@ export async function cancelRuns(request: APIRequestContext, environment: string
   const headers = { Authorization: `Bearer ${BOOTSTRAP_TOKEN}` };
   const listed = await request.get(base, { headers });
   await ensureOk(`GET ${base}`, listed);
-  const runs = (await listed.json()) as { id: string; status: string }[];
-  for (const run of runs.filter((each) => each.status === "queued" || each.status === "running")) {
+  const { items } = (await listed.json()) as { items: { id: string; status: string }[] };
+  for (const run of items.filter((each) => each.status === "queued" || each.status === "running")) {
     const path = `${base}/${run.id}/cancel`;
     await ensureOk(`POST ${path}`, await request.post(path, { headers }));
   }
@@ -1715,7 +1715,7 @@ export async function jobNames(request: APIRequestContext, environment: string):
     headers: { Authorization: `Bearer ${BOOTSTRAP_TOKEN}` },
   });
   await ensureOk(`GET ${path}`, response);
-  return ((await response.json()) as { name: string }[]).map((job) => job.name);
+  return ((await response.json()) as { items: { name: string }[] }).items.map((job) => job.name);
 }
 
 /** One audit event, as much of it as the tests read. */

@@ -74,7 +74,9 @@ def _client(body: Any, seen: list[httpx.Request] | None = None) -> httpx.Client:
             seen.append(request)
         if isinstance(body, bytes):
             return httpx.Response(200, content=body)
-        return httpx.Response(200, json=body)
+        return httpx.Response(
+            200, json={"items": body, "next_cursor": None} if isinstance(body, list) else body
+        )
 
     return httpx.Client(transport=httpx.MockTransport(handler), base_url=_CONFIG.url)
 

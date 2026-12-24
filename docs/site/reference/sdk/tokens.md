@@ -58,7 +58,7 @@ The tokens of one page; `list_all_page` also returns the cursor of the next one,
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `owner` | `str | None` | `None` | Only this principal's tokens. |
-| `limit` | `int | None` | `None` | Most tokens returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most tokens returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `owner` with every page. |
 
 Returns: `list of Token`. Newest first, each with its owner.
@@ -77,7 +77,7 @@ List one page of every owner's live PATs, with the cursor of the next page.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `owner` | `str | None` | `None` | Only this principal's tokens. |
-| `limit` | `int | None` | `None` | Most tokens returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most tokens returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `owner` with every page. |
 
 Returns: `TokenPage`. The tokens, and the cursor for the next page (`None` on the last).
@@ -96,7 +96,7 @@ Yield every owner's live PATs, newest first, fetching pages as needed.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `owner` | `str | None` | `None` | Only this principal's tokens. |
-| `page_size` | `int` | `100` | Tokens per request (1 to 200). |
+| `page_size` | `int` | `100` | Tokens per request (1 to 1,000). |
 
 Returns: `Iterator of Token`. Each token, once.
 

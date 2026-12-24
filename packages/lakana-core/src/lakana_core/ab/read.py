@@ -16,17 +16,19 @@ from __future__ import annotations
 
 import enum
 import functools
+import hashlib
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Any
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import ColumnElement, Select, and_, or_, select
 from sqlalchemy.orm import Session
 
 from lakana_core.ab.assign import moved_share
 from lakana_core.ab.tests import AbTestChangeKind
-from lakana_core.errors import NotFoundError, ValidationError
+from lakana_core.errors import CursorInvalidError, NotFoundError
 from lakana_core.identifiers import NamespacePath, TableRef, shown
 from lakana_core.models import JobVersion, MlAbTest, MlAbTestRun, Namespace, Principal, Table
 from lakana_core.pagination import (
@@ -53,6 +55,12 @@ AB_TEST_NOT_FOUND = (
 
 _NEWEST_FIRST = (MlAbTestRun.seq.desc(), MlAbTestRun.task_run_id.desc(), MlAbTestRun.id.desc())
 """The order of a test's group sizes: the latest recording first, each recording's rows together."""
+
+ROW_GONE = (
+    "The entry the last page ended with is no longer in this list, so the next page cannot be "
+    "found. Start the listing again without `cursor`."
+)
+"""Why the group sizes of a test's runs do not go on after a row that is deleted or hidden."""
 
 CanRead = Callable[[Sequence[str]], Sequence[bool]]
 """Whether the reader may read each of some tables, by dotted name, in order."""
@@ -406,7 +414,6 @@ def list_ab_tests(
     status: AbTestStatus | None,
     limit: int,
     cursor: str | None,
-    limit_max: int,
 ) -> Page[AbTestView]:
     """List a model's A/B tests, the newest started first.
 
@@ -429,8 +436,6 @@ def list_ab_tests(
         Most tests returned.
     cursor
         The `next_cursor` of the previous page.
-    limit_max
-        The largest `limit`.
 
     Returns
     -------
@@ -457,7 +462,6 @@ def list_ab_tests(
         limit=limit,
         cursor=cursor,
         descending=True,
-        limit_max=limit_max,
     )
     return Page(
         [_view(session, ref.environment, periods, can_read) for periods in page.items],
@@ -691,7 +695,6 @@ def ab_test_history(
     *,
     limit: int,
     cursor: str | None,
-    limit_max: int,
 ) -> Page[AbTestHistoryEntry]:
     """List every change of one A/B test, newest first.
 
@@ -709,8 +712,6 @@ def ab_test_history(
         Most changes returned.
     cursor
         The `next_cursor` of the previous page.
-    limit_max
-        The largest `limit`.
 
     Returns
     -------
@@ -742,9 +743,72 @@ def ab_test_history(
         limit=limit,
         cursor=cursor,
         descending=True,
-        limit_max=limit_max,
     )
     return Page([entry for _, entry in page.items], page.next_cursor)
+
+
+def _digest_of(row_id: uuid.UUID) -> str:
+    """Name a recorded size in a cursor without giving its id.
+
+    Parameters
+    ----------
+    row_id
+        The row's id.
+
+    Returns
+    -------
+    str
+        The first 32 hexadecimal characters of its SHA-256.
+    """
+    return hashlib.sha256(row_id.bytes).hexdigest()[:32]
+
+
+def _sizes_after(session: Session, query: Select[Any], cursor: str) -> ColumnElement[bool]:
+    """Keep the group sizes that come after the last one of the previous page.
+
+    The order goes by numbers the answer does not show, so the cursor holds the row's time and a
+    digest of its id, and the row is found again by them.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    query
+        The rows of the list.
+    cursor
+        The `next_cursor` of the previous page.
+
+    Returns
+    -------
+    ColumnElement
+        True for the rows after it, in the list's own order.
+
+    Raises
+    ------
+    CursorInvalidError
+        If `cursor` is not one this list issued, or its row is deleted or no longer one the
+        reader may see: the same answer for both, as where the next page starts is not known.
+    """
+    try:
+        raw_at, digest = decode_tuple_cursor(RUNS_KIND, cursor)
+        at = datetime.fromisoformat(raw_at)
+        if at.tzinfo is None:
+            raise CursorInvalidError(BAD_CURSOR)
+        at = at.astimezone(UTC)
+    except (ValueError, OverflowError) as exc:
+        raise CursorInvalidError(BAD_CURSOR) from exc
+    same_time = session.scalars(query.where(MlAbTestRun.recorded_at == at))
+    last: MlAbTestRun | None = next(
+        (row for row in same_time if _digest_of(row.id) == digest), None
+    )
+    if last is None:
+        raise CursorInvalidError(ROW_GONE)
+    same_run = and_(MlAbTestRun.seq == last.seq, MlAbTestRun.task_run_id == last.task_run_id)
+    return or_(
+        MlAbTestRun.seq < last.seq,
+        and_(MlAbTestRun.seq == last.seq, MlAbTestRun.task_run_id < last.task_run_id),
+        and_(same_run, MlAbTestRun.id < last.id),
+    )
 
 
 def ab_test_runs(
@@ -756,7 +820,6 @@ def ab_test_runs(
     *,
     limit: int,
     cursor: str | None,
-    limit_max: int,
 ) -> AbTestRunPage:
     """List the group sizes of every run of one A/B test, newest recorded first.
 
@@ -780,8 +843,6 @@ def ab_test_runs(
         Most items returned.
     cursor
         The `next_cursor` of the previous page.
-    limit_max
-        The largest `limit`.
 
     Returns
     -------
@@ -792,10 +853,10 @@ def ab_test_runs(
     ------
     NotFoundError
         If no test of that name stood on the model (`ab_test_not_found`).
-    ValidationError
+    CursorInvalidError
         If `limit` is out of range or `cursor` is not one this list issued.
     """
-    check_list_limit(limit, limit_max)
+    check_list_limit(limit)
     periods = _test_periods(session, ref, artifact_id, test)
     tables = _Tables(session, ref.environment, periods, can_read)
     query = select(MlAbTestRun).where(
@@ -803,29 +864,14 @@ def ab_test_runs(
         MlAbTestRun.table_id.in_(list(tables.names)),
     )
     if cursor is not None:
-        try:
-            raw_seq, raw_task_run, raw_id = decode_tuple_cursor(RUNS_KIND, cursor)
-            seq, task_run_id, row_id = int(raw_seq), uuid.UUID(raw_task_run), uuid.UUID(raw_id)
-        except ValueError as exc:
-            raise ValidationError(BAD_CURSOR) from exc
-        query = query.where(
-            or_(
-                MlAbTestRun.seq < seq,
-                and_(MlAbTestRun.seq == seq, MlAbTestRun.task_run_id < task_run_id),
-                and_(
-                    MlAbTestRun.seq == seq,
-                    MlAbTestRun.task_run_id == task_run_id,
-                    MlAbTestRun.id < row_id,
-                ),
-            )
-        )
+        query = query.where(_sizes_after(session, query, cursor))
     rows = list(session.scalars(query.order_by(*_NEWEST_FIRST).limit(limit + 1)))
     page = rows[:limit]
     next_cursor = None
     if len(rows) > limit:
         last = page[-1]
         next_cursor = encode_tuple_cursor(
-            RUNS_KIND, (str(last.seq), str(last.task_run_id), str(last.id))
+            RUNS_KIND, (last.recorded_at.isoformat(), _digest_of(last.id))
         )
     return AbTestRunPage(
         items=[

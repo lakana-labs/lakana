@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any, TypedDict, Unpack
 
-from lakana._http import NEXT_CURSOR_HEADER, HttpTransport, every_page, query_params
+from lakana._http import HttpTransport, every_page, json_page, query_params
 from lakana._models import Grant, GrantPage
 from lakana._routes import ROUTES
 from lakana.resources._override import override_params
@@ -177,7 +177,7 @@ class Grants:
         Parameters
         ----------
         limit
-            Most grants returned (1 to 200); `None` leaves it to the server (100).
+            Most grants returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same filters with every page.
         **filters
@@ -238,7 +238,7 @@ class Grants:
             the whole instance, which apply to everything in it), `ENVIRONMENT`, `NAMESPACE` or
             `TABLE`. With an object filter it must be that object's kind.
         limit
-            Most grants returned (1 to 200); `None` leaves it to the server (100).
+            Most grants returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same filters with every page.
 
@@ -262,9 +262,10 @@ class Grants:
                 cursor=cursor,
             ),
         )
+        page = json_page(response)
         return GrantPage(
-            items=[_grant_from_json(item) for item in response.json()],
-            next_cursor=response.headers.get(NEXT_CURSOR_HEADER),
+            items=[_grant_from_json(item) for item in page.items],
+            next_cursor=page.next_cursor,
         )
 
     def iter(self, *, page_size: int = 100, **filters: Unpack[GrantFilters]) -> Iterator[Grant]:
@@ -273,7 +274,7 @@ class Grants:
         Parameters
         ----------
         page_size
-            Grants per request (1 to 200).
+            Grants per request (1 to 1,000).
         **filters
             The filters of `list_page`: `principal_name`, `group_name`, `action`, `role`,
             `environment`, `namespace`, `table`, `kind`.

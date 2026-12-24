@@ -820,7 +820,7 @@ def test_a_task_token_reads_only_declared_inputs_and_writes_only_its_own_asset(
     service = ArtifactService(session, StorageResolver(session), authz)
     assert service.get_version(p, ARTIFACT_REF).version == 3
     assert b"".join(service.open_blob(p, ARTIFACT_REF, 1, _SHA).chunks) == b"{}"
-    assert [v.version for v in service.list_versions(p, ARTIFACT_REF)] == [3, 2, 1]
+    assert [v.version for v in service.list_versions(p, ARTIFACT_REF).items] == [3, 2, 1]
     for write in writes:
         with pytest.raises(PermissionDenied, match="own asset"):
             write(service, p)

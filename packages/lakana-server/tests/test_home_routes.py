@@ -42,7 +42,7 @@ def test_an_administrator_sees_a_lost_worker(client: TestClient) -> None:
     response = client.get(_ATTENTION, headers=AUTH_HEADER)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["truncated"] is False
+    assert body["next_cursor"] is None
     assert [
         (item["kind"], item["environment"], item["title"], item["ref"]) for item in body["items"]
     ] == [("worker_lost", None, "box", "w-1")]
@@ -94,7 +94,7 @@ def test_a_person_without_access_has_nothing_to_attend_to_and_no_work(
     client: TestClient,
 ) -> None:
     header = _new_person(client, "kim")
-    assert client.get(_ATTENTION, headers=header).json() == {"items": [], "truncated": False}
+    assert client.get(_ATTENTION, headers=header).json() == {"items": [], "next_cursor": None}
     assert client.get(_WORK, headers=header).json() == {"repositories": [], "jobs": []}
 
 
@@ -254,7 +254,7 @@ def test_stored_credentials_are_listed_and_marked_rotated_through_the_api(
     base = "/api/v1/environments/prod/stored-credentials"
     listed = client.get(base, headers=AUTH_HEADER)
     assert listed.status_code == 200, listed.text
-    [item] = listed.json()
+    [item] = listed.json()["items"]
     assert (item["id"], item["path"], item["commit"], item["versions"]) == (
         row_id,
         "assets/gold/f.sql",
@@ -265,6 +265,6 @@ def test_stored_credentials_are_listed_and_marked_rotated_through_the_api(
     assert attention[0]["credential"]["actions"] == ["rotate"]
     marked = client.post(f"{base}/{row_id}/rotated", headers=AUTH_HEADER)
     assert (marked.status_code, marked.json()) == (200, {"marked": 1})
-    assert client.get(base, headers=AUTH_HEADER).json() == []
+    assert client.get(base, headers=AUTH_HEADER).json()["items"] == []
     missing = client.post(f"{base}/{uuid.uuid4()}/rotated", headers=AUTH_HEADER)
     assert missing.status_code == 404

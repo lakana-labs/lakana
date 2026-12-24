@@ -15,13 +15,14 @@ import pyarrow.ipc
 from lakana import _http, _usage
 from lakana._http import (
     BUSY_ATTEMPTS,
-    NEXT_CURSOR_HEADER,
     HttpTransport,
     csv_param,
     every_page,
+    json_page,
     query_params,
     retry_wait,
     route_of_a_newer_server,
+    whole_list,
 )
 from lakana._models import (
     MaskedColumn,
@@ -739,7 +740,7 @@ class Queries:
             List the queries that ended at or after this time, of any age, instead of those
             of the last 24 hours, with or without `include_ended`. It needs a time zone.
         limit
-            Most entries returned (1 to 200).
+            Most entries returned (1 to 1,000).
         cursor
             A previous page's `next_cursor`. Send the same filters with every page.
 
@@ -755,7 +756,7 @@ class Queries:
         lakana.errors.NotFound
             If the environment does not exist.
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 200, a status or an origin is unknown, `since` has no
+            If `limit` is outside 1 to 1,000, a status or an origin is unknown, `since` has no
             time zone, or `cursor` is not one the server issued for the queries list.
         """
         return self.list_page(
@@ -801,7 +802,7 @@ class Queries:
             List the queries that ended at or after this time, of any age, instead of those
             of the last 24 hours, with or without `include_ended`. It needs a time zone.
         limit
-            Most entries returned (1 to 200).
+            Most entries returned (1 to 1,000).
         cursor
             A previous page's `next_cursor`. Send the same filters with every page.
 
@@ -818,7 +819,7 @@ class Queries:
         lakana.errors.NotFound
             If the environment does not exist.
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 200, a status or an origin is unknown, `since` has no
+            If `limit` is outside 1 to 1,000, a status or an origin is unknown, `since` has no
             time zone, or `cursor` is not one the server issued for the queries list.
         """
         response = self._transport.request(
@@ -826,9 +827,10 @@ class Queries:
             path_params={"env": environment},
             params=_list_params(include_ended, status, submitter, origin, since, limit, cursor),
         )
+        page = json_page(response)
         return QueryListPage(
-            items=[_entry_from_json(item) for item in response.json()],
-            next_cursor=response.headers.get(NEXT_CURSOR_HEADER),
+            items=[_entry_from_json(item) for item in page.items],
+            next_cursor=page.next_cursor,
         )
 
     def list_all(
@@ -869,7 +871,7 @@ class Queries:
             List the queries that ended at or after this time, of any age, instead of those
             of the last 24 hours, with or without `include_ended`. It needs a time zone.
         limit
-            Most entries returned (1 to 200).
+            Most entries returned (1 to 1,000).
         cursor
             A previous page's `next_cursor` of this list. Send the same filters with every page.
 
@@ -886,7 +888,7 @@ class Queries:
             With `environment`, if it does not exist; or, with a sentence saying so, if the
             server is older than this package and has no `GET /api/v1/queries`.
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 200, a status or an origin is unknown, `since` has no
+            If `limit` is outside 1 to 1,000, a status or an origin is unknown, `since` has no
             time zone, or `cursor` is not one the server issued for this list.
         """
         params = _list_params(include_ended, status, submitter, origin, since, limit, cursor)
@@ -930,7 +932,7 @@ class Queries:
             The queries that ended at or after this time, of any age, with or without
             `include_ended`. It needs a time zone.
         page_size
-            Entries per request (1 to 200).
+            Entries per request (1 to 1,000).
 
         Yields
         ------
@@ -973,10 +975,9 @@ class Queries:
             `GET /api/v1/queries/environments`.
         """
         with route_of_a_newer_server("GET /api/v1/queries/environments", _ENVIRONMENTS_INSTEAD):
-            response = self._transport.request(ROUTES["queries.environments"])
+            found = whole_list(self._transport, ROUTES["queries.environments"])
         return [
-            QueryEnvironment(name=item["name"], protected=item["protected"])
-            for item in response.json()
+            QueryEnvironment(name=item["name"], protected=item["protected"]) for item in found.items
         ]
 
     def submit(

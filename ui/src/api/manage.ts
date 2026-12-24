@@ -374,7 +374,7 @@ export async function listDropped(
       environment,
       `/namespaces/${encodeURIComponent(namespace)}/dropped-tables`,
     );
-    const items = await api.request<readonly DroppedTableOut[]>("GET", withQuery(path, sorted));
+    const items = await api.every<DroppedTableOut>(withQuery(path, sorted));
     return { items, nextCursor: null };
   }
   const path = withQuery(
@@ -410,8 +410,10 @@ export async function listExpiring(
   }
   setSort(query, sort);
   pageQuery(cursor, query);
-  const page = await api.page(withQuery(environmentPath(environment, "/expiring-tables"), query));
-  return { items: page.body as readonly TableRetentionOut[], nextCursor: page.nextCursor };
+  const page = await api.page<TableRetentionOut>(
+    withQuery(environmentPath(environment, "/expiring-tables"), query),
+  );
+  return { items: page.items, nextCursor: page.nextCursor };
 }
 
 /**
@@ -431,9 +433,9 @@ export async function listOrphans(
   const query = new URLSearchParams();
   setSort(query, sort);
   const body = await api.request<{
-    orphans: readonly OrphanOut[];
+    items: readonly OrphanOut[];
     hidden: number;
     next_cursor: string | null;
   }>("GET", withQuery(environmentPath(environment, "/orphans"), pageQuery(cursor, query)));
-  return { items: body.orphans, hidden: body.hidden, nextCursor: body.next_cursor };
+  return { items: body.items, hidden: body.hidden, nextCursor: body.next_cursor };
 }

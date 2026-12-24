@@ -15,7 +15,7 @@ from lakana_core.pagination import encode_sorted_cursor
 from tests.api.platform.test_tables_descriptions import _person
 from tests.api.platform.test_tables_health import _add_reads, _health, _table
 from tests.conftest import AUTH_HEADER
-from tests.server_test_helpers import create_environment, create_table, deploy_file
+from tests.server_test_helpers import create_environment, create_table, deploy_file, sealed_like
 
 _TABLE = "/api/v1/environments/dev/namespaces/gold/tables/t"
 
@@ -106,9 +106,9 @@ def test_the_list_pages_with_next_cursor_and_capped(client: TestClient) -> None:
     ("params", "needle"),
     [
         ({"sort": "colour"}, "name, owner, health, rows, size, last_write, last_read, created"),
-        ({"limit": 201}, "200"),
+        ({"limit": 1001}, "1000"),
         ({"q": " "}, "between 1 and 200 characters"),
-        ({"cursor": "not-a-cursor"}, "Start the listing again without `cursor`"),
+        ({"cursor": "not-a-cursor"}, "The cursor is not valid"),
         ({"environment": "a\x00b"}, "environment"),
         ({"namespace": "a\x00b"}, "namespace"),
         ({"q": "a\x00b"}, "`q`"),
@@ -130,7 +130,7 @@ def test_a_cursor_of_another_sort_is_422(client: TestClient) -> None:
         "/api/v1/tables", params={"sort": "rows", "limit": 1}, headers=AUTH_HEADER
     ).json()["next_cursor"]
     r = client.get("/api/v1/tables", params={"sort": "size", "cursor": c}, headers=AUTH_HEADER)
-    assert r.status_code == 422 and "Start the listing again without `cursor`" in r.text
+    assert r.status_code == 422 and r.json()["code"] == "cursor_mismatch"
 
 
 @pytest.mark.parametrize(
@@ -139,13 +139,17 @@ def test_a_cursor_of_another_sort_is_422(client: TestClient) -> None:
 def test_a_forged_integer_cursor_is_422(client: TestClient, sort: str, value: int) -> None:
     _table(client, "a")
     key, order = sort.split(":")
-    cursor = encode_sorted_cursor("tables", sort, (value,), uuid.uuid4())
+    forged = encode_sorted_cursor("tables", sort, (value,), uuid.uuid4())
+    _table(client, "b")
+    asked = {"sort": key, "order": order, "limit": 1}
+    issued = client.get("/api/v1/tables", params=asked, headers=AUTH_HEADER).json()["next_cursor"]
+    cursor = sealed_like(issued, forged)
     r = client.get(
         "/api/v1/tables",
         params={"sort": key, "order": order, "cursor": cursor},
         headers=AUTH_HEADER,
     )
-    assert r.status_code == 422 and "Start the listing again without `cursor`" in r.text
+    assert r.status_code == 422 and r.json()["code"] == "cursor_invalid"
 
 
 def test_reader_names_stay_with_administrators(client: TestClient) -> None:
@@ -343,16 +347,19 @@ def test_the_languages_route_answers_the_readers_languages(client: TestClient) -
     rita = _person(client, "rita", "READ_TABLE")
     assert client.get("/api/v1/tables/languages", headers=AUTH_HEADER).json() == {
         "main_language": "en",
-        "languages": ["de", "en", "fr"],
+        "items": ["de", "en", "fr"],
+        "next_cursor": None,
     }
     assert client.get("/api/v1/tables/languages", headers=rita).json() == {
         "main_language": "en",
-        "languages": ["de", "en", "fr"],
+        "items": ["de", "en", "fr"],
+        "next_cursor": None,
     }
     nobody = _person(client, "nobody")
     assert client.get("/api/v1/tables/languages", headers=nobody).json() == {
         "main_language": "en",
-        "languages": ["en"],
+        "items": ["en"],
+        "next_cursor": None,
     }
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from lakana._http import HttpTransport
+from lakana._http import HttpTransport, whole_list
 from lakana._models import ConfiguredSetting
 from lakana._routes import ROUTES
 
@@ -40,7 +40,7 @@ class Configuration:
         lakana.errors.PermissionDenied
             If you do not hold the ADMIN role on the instance with a personal credential.
         """
-        response = self._transport.request(ROUTES["configuration.list"])
+        found = whole_list(self._transport, ROUTES["configuration.list"])
         return [
             ConfiguredSetting(
                 name=item["name"],
@@ -49,5 +49,5 @@ class Configuration:
                 has_value=item["has_value"],
                 source=item["source"],
             )
-            for item in response.json()
+            for item in found.items
         ]

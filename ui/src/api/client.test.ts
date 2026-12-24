@@ -585,6 +585,63 @@ describe("api.upload and api.blob", () => {
   });
 });
 
+describe("api.every", () => {
+  it("reads a list to its end, each page from the cursor of the one before", async () => {
+    const server = fakeServer({
+      "GET /api/v1/things": (request) => {
+        const cursor = new URLSearchParams(request.path.split("?")[1]).get("cursor");
+        if (cursor === null) return { status: 200, body: [1, 2], next: "a&b" };
+        return cursor === "a&b"
+          ? { status: 200, body: [3], next: "c" }
+          : { status: 200, body: [4] };
+      },
+    });
+
+    await expect(api.every("/api/v1/things?kind=x", { background: true })).resolves.toEqual([
+      1, 2, 3, 4,
+    ]);
+    expect(server.sent.map((request) => request.path)).toEqual([
+      "/api/v1/things?kind=x",
+      "/api/v1/things?kind=x&limit=1000&cursor=a%26b",
+      "/api/v1/things?kind=x&limit=1000&cursor=c",
+    ]);
+    expect(new Set(server.sent.map((request) => request.headers["x-lakana-background"]))).toEqual(
+      new Set(["1"]),
+    );
+  });
+
+  it("stops when a cursor comes again, also from pages without an entry", async () => {
+    const server = fakeServer({
+      "GET /api/v1/things": (request) => {
+        const cursor = new URLSearchParams(request.path.split("?")[1]).get("cursor");
+        return { status: 200, body: [], next: cursor === "a" ? "b" : "a" };
+      },
+    });
+
+    await expect(api.every("/api/v1/things")).rejects.toThrow("the same page cursor twice");
+    expect(server.sent).toHaveLength(3);
+  });
+
+  it("stops after a hundred empty pages in a row, and goes on past fewer", async () => {
+    let read = 0;
+    let filled = 60;
+    fakeServer({
+      "GET /api/v1/things": () => {
+        read += 1;
+        return read === 150
+          ? { status: 200, body: ["last"] }
+          : { status: 200, body: read === filled ? ["one"] : [], next: String(read) };
+      },
+    });
+
+    await expect(api.every("/api/v1/things")).resolves.toEqual(["one", "last"]);
+    read = 0;
+    filled = 0;
+    await expect(api.every("/api/v1/things")).rejects.toThrow("100 empty pages in a row");
+    expect(read).toBe(100);
+  });
+});
+
 describe("api.request", () => {
   const STEP_UP = {
     status: 403,

@@ -28,7 +28,7 @@ from lakana._arrow import (
     normalize_view_columns,
     schema_to_columns,
 )
-from lakana._http import NEXT_CURSOR_HEADER, HttpTransport, every_page, query_params
+from lakana._http import HttpTransport, every_page, json_page, query_params, whole_list
 from lakana._languages import canonical_language
 from lakana._models import (
     AppendResult,
@@ -1318,12 +1318,13 @@ class Tables:
             for key, value in (("model_kind", model_kind), ("lang", lang))
             if value is not None
         }
-        response = self._transport.request(
+        found = whole_list(
+            self._transport,
             ROUTES["tables.list"],
             path_params={"env": environment, "path": namespace},
             params=params or None,
         )
-        return [_table_from_json(item) for item in response.json()]
+        return [_table_from_json(item) for item in found.items]
 
     def get(self, environment: str, qualified_name: str, *, lang: str | None = None) -> Table:
         """Fetch a table by its `"namespace.table"` name.
@@ -1440,7 +1441,7 @@ class Tables:
         column
             Only this column.
         limit
-            Most observations returned (1 to 200); the server's default (100) when `None`.
+            Most observations returned (1 to 1,000); the server's default (100) when `None`.
         cursor
             A previous page's `next_cursor`.
 
@@ -1926,7 +1927,7 @@ class Tables:
         namespace
             Only the tables of this dot-joined namespace and of the ones beneath it.
         limit
-            Most tables returned (1 to 200); `None` leaves it to the server (100).
+            Most tables returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same `within_days` and `namespace`.
 
@@ -1966,7 +1967,7 @@ class Tables:
         namespace
             Only the tables of this dot-joined namespace and of the ones beneath it.
         limit
-            Most tables returned (1 to 200); `None` leaves it to the server (100).
+            Most tables returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same `within_days` and `namespace`.
 
@@ -1989,9 +1990,10 @@ class Tables:
                 within_days=within_days, namespace=namespace, limit=limit, cursor=cursor
             ),
         )
+        page = json_page(response)
         return TableRetentionPage(
-            items=[_retention_from_json(item) for item in response.json()],
-            next_cursor=response.headers.get(NEXT_CURSOR_HEADER),
+            items=[_retention_from_json(item) for item in page.items],
+            next_cursor=page.next_cursor,
         )
 
     def iter_expiring(
@@ -2013,7 +2015,7 @@ class Tables:
         namespace
             Only the tables of this dot-joined namespace and of the ones beneath it.
         page_size
-            Tables per request (1 to 200).
+            Tables per request (1 to 1,000).
 
         Returns
         -------
@@ -2050,10 +2052,12 @@ class Tables:
         lakana.errors.NotFound
             If the namespace does not exist.
         """
-        response = self._transport.request(
-            ROUTES["tables.list_dropped"], path_params={"env": environment, "path": namespace}
+        found = whole_list(
+            self._transport,
+            ROUTES["tables.list_dropped"],
+            path_params={"env": environment, "path": namespace},
         )
-        return [_dropped_from_json(item) for item in response.json()]
+        return [_dropped_from_json(item) for item in found.items]
 
     def list_dropped_page(
         self, environment: str, *, limit: int | None = None, cursor: str | None = None
@@ -2065,7 +2069,7 @@ class Tables:
         environment
             The environment name.
         limit
-            Most tables returned (1 to 200); `None` leaves it to the server (100).
+            Most tables returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`.
 
@@ -2101,7 +2105,7 @@ class Tables:
         environment
             The environment name.
         page_size
-            Tables per request (1 to 200).
+            Tables per request (1 to 1,000).
 
         Returns
         -------

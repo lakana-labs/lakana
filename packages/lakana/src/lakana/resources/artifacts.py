@@ -69,11 +69,12 @@ from lakana._artifact_tree import TreeWriter, check_manifest, check_target_name
 from lakana._http import (
     BUSY_ATTEMPTS,
     BUSY_BACKOFF_SECONDS,
-    NEXT_CURSOR_HEADER,
     HttpTransport,
     every_page,
+    json_page,
     query_params,
     retry_wait,
+    whole_list,
 )
 from lakana._models import (
     Artifact,
@@ -292,35 +293,6 @@ def _object(response: Any, what: str) -> dict[str, Any]:  # ruff: ignore[any-typ
     except ValueError:
         data = None
     if not isinstance(data, dict):
-        raise InvalidResponse(_ODD_ANSWER.format(what=what))
-    return data
-
-
-def _array(response: Any, what: str) -> list[Any]:  # ruff: ignore[any-type]
-    """Read a response's JSON array, or say that the server did not answer like a server.
-
-    Parameters
-    ----------
-    response
-        The `httpx.Response`.
-    what
-        What was asked, for the message.
-
-    Returns
-    -------
-    list
-        The decoded array.
-
-    Raises
-    ------
-    InvalidResponse
-        If the body is not a JSON array.
-    """
-    try:
-        data = response.json()
-    except ValueError:
-        data = None
-    if not isinstance(data, list):
         raise InvalidResponse(_ODD_ANSWER.format(what=what))
     return data
 
@@ -1327,7 +1299,7 @@ class Artifacts:
         qualified_name
             Only this artifact, dot-joined ``"namespace.name"``; every artifact when `None`.
         limit
-            Uploads per page, 1 to 500; the server refuses a value outside that with a 422.
+            Uploads per page, 1 to 1,000; the server refuses a value outside that with a 422.
         cursor
             A previous page's `next_cursor`, to fetch the page after it. Pass the same
             `qualified_name` with every page; `iter_uploads` does this for you.
@@ -1373,7 +1345,7 @@ class Artifacts:
         qualified_name
             Only this artifact, dot-joined ``"namespace.name"``; every artifact when `None`.
         page_size
-            Uploads per request, 1 to 500.
+            Uploads per request, 1 to 1,000.
 
         Yields
         ------
@@ -1387,13 +1359,11 @@ class Artifacts:
         lakana.errors.NotFound
             If the environment does not exist.
         """
-        cursor: str | None = None
-        while True:
-            page = self.list_uploads(environment, qualified_name, limit=page_size, cursor=cursor)
-            yield from page.items
-            if page.next_cursor is None:
-                return
-            cursor = page.next_cursor
+        yield from every_page(
+            lambda cursor: self.list_uploads(
+                environment, qualified_name, limit=page_size, cursor=cursor
+            )
+        )
 
     def delete_version(
         self,
@@ -1595,11 +1565,13 @@ class Artifacts:
         lakana.errors.InvalidResponse
             If the server's answer is not what a Lakana server sends.
         """
-        response = self._transport.request(
+        found = whole_list(
+            self._transport,
             ROUTES["artifacts.versions"],
             path_params=self._path_params(environment, qualified_name),
+            what="the list of versions",
         )
-        return [version_from_json(item) for item in _array(response, "the list of versions")]
+        return [version_from_json(item) for item in found.items]
 
     def version(
         self, environment: str, qualified_name: str, version: int | None = None
@@ -1884,7 +1856,7 @@ class Artifacts:
         namespace
             Only this dot-joined namespace path; every namespace when `None`.
         limit
-            Most artifacts returned (1 to 200); `None` leaves it to the server (100).
+            Most artifacts returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same `namespace`.
 
@@ -1923,7 +1895,7 @@ class Artifacts:
         namespace
             Only this dot-joined namespace path; every namespace when `None`.
         limit
-            Most artifacts returned (1 to 200); `None` leaves it to the server (100).
+            Most artifacts returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same `namespace`.
 
@@ -1948,9 +1920,10 @@ class Artifacts:
             path_params={"env": environment},
             params=query_params(namespace=namespace, limit=limit, cursor=cursor),
         )
+        page = json_page(response, "the list of artifacts")
         return ArtifactPage(
-            items=[artifact_from_json(item) for item in _array(response, "the list of artifacts")],
-            next_cursor=response.headers.get(NEXT_CURSOR_HEADER),
+            items=[artifact_from_json(item) for item in page.items],
+            next_cursor=page.next_cursor,
         )
 
     def iter(
@@ -1965,7 +1938,7 @@ class Artifacts:
         namespace
             Only this dot-joined namespace path; every namespace when `None`.
         page_size
-            Artifacts per request (1 to 200).
+            Artifacts per request (1 to 1,000).
 
         Returns
         -------

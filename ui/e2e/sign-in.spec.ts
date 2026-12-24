@@ -1,6 +1,7 @@
 import { expect, type Page, type Request, test } from "@playwright/test";
 
 import { ADMIN_SESSION, violations } from "./session";
+import { listPage } from "./listPage";
 
 // Passkeys need a domain as relying-party id, never an IP address: the same preview server,
 // reached by its loopback name.
@@ -48,7 +49,7 @@ async function fakeServer(page: Page): Promise<{ sent: Request[] }> {
         })
       : route.fulfill({ json: session }),
   );
-  await page.route("**/api/v1/sign-in/notices", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/v1/sign-in/notices", (route) => route.fulfill({ json: listPage([]) }));
   await page.route("**/api/v1/sign-in/oidc", (route) =>
     route.fulfill({ json: { enabled: false, display_name: null } }),
   );

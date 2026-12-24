@@ -78,7 +78,7 @@ def test_held_admin_marks_current_and_former_administrators(client: TestClient) 
         f"/api/v1/grants/{_grant(client, principal='dave', role='ADMIN')}", headers=AUTH_HEADER
     )
     assert revoked.status_code == 204, revoked.text
-    listed = client.get("/api/v1/principals", headers=AUTH_HEADER).json()
+    listed = client.get("/api/v1/principals", headers=AUTH_HEADER).json()["items"]
     held = {row["name"]: row["held_admin"] for row in listed}
     assert held == {"admin": True, "carol": True, "dave": True, "erin": False}
     for name, expected in held.items():
@@ -93,7 +93,7 @@ def test_held_admin_is_only_for_administrators(client: TestClient) -> None:
     headers = _token(client, "hr-bot")
     listed = client.get("/api/v1/principals", headers=headers)
     assert listed.status_code == 200, listed.text
-    assert {row["held_admin"] for row in listed.json()} == {None}
+    assert {row["held_admin"] for row in listed.json()["items"]} == {None}
     assert client.get("/api/v1/principals/admin", headers=headers).json()["held_admin"] is None
 
 
@@ -144,7 +144,7 @@ def test_list_principals_includes_the_bootstrap_admin(client: TestClient) -> Non
     """The bootstrap admin, created at startup, appears in the list."""
     response = client.get("/api/v1/principals", headers=AUTH_HEADER)
     assert response.status_code == 200
-    assert "admin" in {p["name"] for p in response.json()}
+    assert "admin" in {p["name"] for p in response.json()["items"]}
 
 
 def test_delete_principal_deactivates_rather_than_removes(client: TestClient) -> None:
@@ -215,7 +215,7 @@ def test_get_own_grants_has_no_other_persons_id(client: TestClient) -> None:
     bob = _token(client, "bob")
     response = client.get("/api/v1/principals/bob/grants", headers=bob)
     assert response.status_code == 200, response.text
-    items = response.json()
+    items = response.json()["items"]
     assert len(items) == 1
     assert set(items[0]) == _OWN_KEYS
     assert (items[0]["role"], items[0]["environment"], items[0]["group"]) == (
@@ -252,5 +252,5 @@ def test_get_own_grants_from_a_browser_session(browser_client: TestClient) -> No
         "/api/v1/principals/bob/grants", headers=session_headers(name, value, csrf)
     )
     assert response.status_code == 200, response.text
-    items = response.json()
+    items = response.json()["items"]
     assert [(i["group"], i["namespace"]) for i in items] == [("analysts", "sales.eu"), (None, None)]

@@ -66,8 +66,8 @@ export async function listGroups(
   if (cursor !== null) {
     params.set("cursor", cursor);
   }
-  const page = await api.page(`/api/v1/groups?${params.toString()}`);
-  return { items: page.body as readonly GroupOut[], nextCursor: page.nextCursor };
+  const page = await api.page<GroupOut>(`/api/v1/groups?${params.toString()}`);
+  return { items: page.items, nextCursor: page.nextCursor };
 }
 
 /**
@@ -99,7 +99,7 @@ export async function deleteGroup(name: string): Promise<void> {
  * @throws {ApiError} for a refusal, such as 404 for an unknown group.
  */
 export function listMembers(name: string): Promise<readonly PrincipalOut[]> {
-  return api.request<readonly PrincipalOut[]>("GET", groupApiPath(name, "/members"));
+  return api.every<PrincipalOut>(groupApiPath(name, "/members"));
 }
 
 /**

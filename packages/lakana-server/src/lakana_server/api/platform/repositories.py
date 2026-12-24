@@ -13,6 +13,7 @@ from lakana_core.models import Repository, RepositoryKind
 from lakana_core.projects.deploy_keys import DeployKeyService
 from lakana_core.projects.probes import known_host_keys
 from lakana_core.projects.repositories import RepositoryService
+from lakana_server.api.platform.listing import Page, Paging, get_paging
 from lakana_server.api.platform.schemas import (
     DeployKeyIn,
     DeployKeyMadeOut,
@@ -131,18 +132,21 @@ def create_repository(
     return _to_out([repo], principal, keys)[0]
 
 
-@router.get("", response_model=list[RepositoryOut], responses=errors(403))
+@router.get("", response_model=Page[RepositoryOut], responses=errors(403))
 def list_repositories(
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: RepositoryService = Depends(get_repository_service),
     keys: DeployKeyService = Depends(get_deploy_key_service),
-) -> list[RepositoryOut]:
+) -> Page[RepositoryOut]:
     """List repositories.
 
     Needs `MANAGE_REPOSITORY` on the instance, or `READ_ENVIRONMENT` on any environment.
 
     Parameters
     ----------
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -152,10 +156,11 @@ def list_repositories(
 
     Returns
     -------
-    list of RepositoryOut
+    Page of RepositoryOut
         Sorted by name.
     """
-    return _to_out(service.list_repositories(principal), principal, keys)
+    page = paging.cut(service.list_repositories(principal), lambda repo: (repo.name,))
+    return Page(items=_to_out(page.items, principal, keys), next_cursor=page.next_cursor)
 
 
 @router.get("/{name}", response_model=RepositoryOut, responses=errors(403, 404))

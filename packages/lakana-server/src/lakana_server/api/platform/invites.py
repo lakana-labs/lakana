@@ -15,6 +15,8 @@ from fastapi import APIRouter, Depends, Response
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.identity.links import LinkService
+from lakana_core.pagination import instant_key
+from lakana_server.api.platform.listing import Page, Paging, get_paging
 from lakana_server.api.platform.schemas import InviteIn, InviteOut, OpenInviteOut
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
@@ -68,17 +70,20 @@ def create_invite(
     )
 
 
-@router.get("", response_model=list[OpenInviteOut])
+@router.get("", response_model=Page[OpenInviteOut])
 def list_invites(
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     links: LinkService = Depends(get_link_service),
-) -> list[OpenInviteOut]:
+) -> Page[OpenInviteOut]:
     """List the open invites, oldest first.
 
     Without their links, which are shown only when issued. Needs the ADMIN role.
 
     Parameters
     ----------
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     links
@@ -86,19 +91,26 @@ def list_invites(
 
     Returns
     -------
-    list of OpenInviteOut
+    Page of OpenInviteOut
         Invites neither used, withdrawn nor expired.
     """
-    return [
-        OpenInviteOut(
-            id=row.id,
-            name=row.invite_name or "",
-            display_name=row.invite_display_name,
-            created_at=row.created_at,
-            expires_at=row.expires_at,
-        )
-        for row in links.list_open(principal, "invite")
-    ]
+    page = paging.cut(
+        links.list_open(principal, "invite"),
+        lambda row: (instant_key(row.created_at), str(row.id)),
+    )
+    return Page(
+        items=[
+            OpenInviteOut(
+                id=row.id,
+                name=row.invite_name or "",
+                display_name=row.invite_display_name,
+                created_at=row.created_at,
+                expires_at=row.expires_at,
+            )
+            for row in page.items
+        ],
+        next_cursor=page.next_cursor,
+    )
 
 
 @router.delete("/{invite_id}", status_code=204, response_class=Response, responses=errors(404))

@@ -628,14 +628,14 @@ def test_restart_does_not_restore_revoked_bootstrap_admin(
             "/api/v1/grants",
             headers=carol_headers,
             params={"principal_name": settings.bootstrap_admin},
-        ).json()
+        ).json()["items"]
         admin_grant_id = next(g["id"] for g in bootstrap_grants if g["role"] == "ADMIN")
         revoke_grant = client.delete(f"/api/v1/grants/{admin_grant_id}", headers=carol_headers)
         assert revoke_grant.status_code == 204, revoke_grant.text
 
         bootstrap_pats = client.get(
             f"/api/v1/principals/{settings.bootstrap_admin}/tokens", headers=carol_headers
-        ).json()
+        ).json()["items"]
         for pat in bootstrap_pats:
             revoke_pat = client.delete(
                 f"/api/v1/principals/{settings.bootstrap_admin}/tokens/{pat['key_id']}",

@@ -6,6 +6,7 @@
  * @packageDocumentation
  */
 import type { Page, Route } from "@playwright/test";
+import { listPage } from "./listPage";
 
 /** A name that is long enough to make a table wider than a phone. */
 export const LONG_NAME = `maria_${"x".repeat(294)}`;
@@ -185,16 +186,18 @@ export async function stubAccess(page: Page, options: AccessStubOptions = {}): P
     (route) =>
       answer(
         route,
-        ["dev", "prod"].map((name) => ({
-          name,
-          storage_root: `file:///srv/lakana/${name}`,
-          storage_secret_ref: null,
-          is_protected: name === "prod",
-          properties: {},
-          retention_days: null,
-          deleted_at: null,
-          purge_after: null,
-        })),
+        listPage(
+          ["dev", "prod"].map((name) => ({
+            name,
+            storage_root: `file:///srv/lakana/${name}`,
+            storage_secret_ref: null,
+            is_protected: name === "prod",
+            properties: {},
+            retention_days: null,
+            deleted_at: null,
+            purge_after: null,
+          })),
+        ),
       ),
   );
   await page.route("**/api/v1/access/status", (route) =>
@@ -223,7 +226,7 @@ export async function stubAccess(page: Page, options: AccessStubOptions = {}): P
       const q = new URL(request.url()).searchParams.get("q") ?? "";
       return answer(
         route,
-        groups.filter((group) => group.includes(q)).map((name) => ({ name })),
+        listPage(groups.filter((group) => group.includes(q)).map((name) => ({ name }))),
       );
     },
   );
@@ -246,9 +249,11 @@ export async function stubAccess(page: Page, options: AccessStubOptions = {}): P
         }
         return answer(
           route,
-          [...list]
-            .sort((a, b) => a.name.localeCompare(b.name))
-            .map((one) => ({ ...one, is_active: true, picture: null })),
+          listPage(
+            [...list]
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((one) => ({ ...one, is_active: true, picture: null })),
+          ),
         );
       }
       if (request.method() === "PUT") {
@@ -289,44 +294,49 @@ export async function stubAccess(page: Page, options: AccessStubOptions = {}): P
       const group = url.searchParams.get("group_name");
       const person = url.searchParams.get("principal_name");
       // The table page's Access tab asks for one table's grants: it has none here.
-      if (url.searchParams.has("table")) return answer(route, []);
+      if (url.searchParams.has("table")) return answer(route, listPage([]));
       return answer(
         route,
-        grants.filter(
-          (one) =>
-            (group === null || one["group"] === group) &&
-            (person === null || (one["principal"] as { name: string } | null)?.name === person),
+        listPage(
+          grants.filter(
+            (one) =>
+              (group === null || one["group"] === group) &&
+              (person === null || (one["principal"] as { name: string } | null)?.name === person),
+          ),
         ),
       );
     },
   );
   await page.route("**/api/v1/principals/*/grants", (route) =>
-    answer(route, [
-      {
-        id: "g-3",
-        role: "ADMIN",
-        action: null,
-        kind: "INSTANCE",
-        environment: null,
-        namespace: null,
-        table: null,
-        granted_at: AT,
-        note: null,
-        group: null,
-      },
-      {
-        id: "g-1",
-        role: "ANALYST",
-        action: null,
-        kind: "ENVIRONMENT",
-        environment: "dev",
-        namespace: null,
-        table: null,
-        granted_at: AT,
-        note: null,
-        group: "analysts",
-      },
-    ]),
+    answer(
+      route,
+      listPage([
+        {
+          id: "g-3",
+          role: "ADMIN",
+          action: null,
+          kind: "INSTANCE",
+          environment: null,
+          namespace: null,
+          table: null,
+          granted_at: AT,
+          note: null,
+          group: null,
+        },
+        {
+          id: "g-1",
+          role: "ANALYST",
+          action: null,
+          kind: "ENVIRONMENT",
+          environment: "dev",
+          namespace: null,
+          table: null,
+          granted_at: AT,
+          note: null,
+          group: "analysts",
+        },
+      ]),
+    ),
   );
   await page.route("**/api/v1/principals/admin/permissions*", (route) => {
     const environment = new URL(route.request().url()).searchParams.get("environment");
@@ -343,10 +353,11 @@ export async function stubAccess(page: Page, options: AccessStubOptions = {}): P
         namespace: null,
         table: null,
       },
-      permissions: [
+      items: [
         ...allowed.map((action) => ({ action, allowed: true, via: [], reason: null })),
         { action: "READ_QUERY_TEXT", allowed: false, via: [], reason: "No grant gives it." },
       ],
+      next_cursor: null,
       note: null,
     });
   });
@@ -366,10 +377,10 @@ export async function stubAccess(page: Page, options: AccessStubOptions = {}): P
       if (new URL(request.url()).searchParams.has("q") || created.length === 0) {
         return route.fallback();
       }
-      return answer(route, [
-        ...created,
-        { name: "admin", type: "USER", is_active: true, picture: "e1" },
-      ]);
+      return answer(
+        route,
+        listPage([...created, { name: "admin", type: "USER", is_active: true, picture: "e1" }]),
+      );
     },
   );
   let mariaActive = true;
@@ -407,8 +418,12 @@ export async function stubAccess(page: Page, options: AccessStubOptions = {}): P
         }),
   );
   for (const name of ["maria", "ben", "admin"]) {
-    await page.route(`**/api/v1/principals/${name}/passkeys`, (route) => answer(route, []));
-    await page.route(`**/api/v1/principals/${name}/sessions`, (route) => answer(route, []));
+    await page.route(`**/api/v1/principals/${name}/passkeys`, (route) =>
+      answer(route, listPage([])),
+    );
+    await page.route(`**/api/v1/principals/${name}/sessions`, (route) =>
+      answer(route, listPage([])),
+    );
   }
 }
 
@@ -559,8 +574,7 @@ export async function stubTokensSecrets(page: Page): Promise<void> {
       const second = url.searchParams.get("cursor") === "c2";
       const page = second ? mine.slice(2) : mine.slice(0, 2);
       return route.fulfill({
-        json: page,
-        headers: !second && mine.length > 2 ? { "X-Next-Cursor": "c2" } : {},
+        json: listPage(page, !second && mine.length > 2 ? "c2" : null),
       });
     },
   );
@@ -586,12 +600,14 @@ export async function stubTokensSecrets(page: Page): Promise<void> {
       const environment = url.searchParams.get("environment");
       return answer(
         route,
-        tasks.filter((task) => environment === null || task["environment"] === environment),
+        listPage(
+          tasks.filter((task) => environment === null || task["environment"] === environment),
+        ),
       );
     },
   );
-  await page.route("**/api/v1/principals/admin/passkeys", (route) => answer(route, []));
-  await page.route("**/api/v1/principals/admin/sessions", (route) => answer(route, []));
+  await page.route("**/api/v1/principals/admin/passkeys", (route) => answer(route, listPage([])));
+  await page.route("**/api/v1/principals/admin/sessions", (route) => answer(route, listPage([])));
   await page.route(
     (url) => url.pathname.startsWith("/api/v1/principals/admin/tokens"),
     (route) => {
@@ -607,7 +623,7 @@ export async function stubTokensSecrets(page: Page): Promise<void> {
         if (found !== undefined) found["revoked_at"] = "2026-11-18T09:00:00Z";
         return route.fulfill({ status: 204 });
       }
-      return answer(route, own);
+      return answer(route, listPage(own));
     },
   );
   await page.route(
@@ -631,7 +647,7 @@ export async function stubTokensSecrets(page: Page): Promise<void> {
           secrets.set(environment, [...list, made]);
           return answer(route, made, 201);
         }
-        return answer(route, list);
+        return answer(route, listPage(list));
       }
       const found = list.find((one) => one["name"] === name);
       if (found === undefined) {
@@ -804,16 +820,18 @@ export async function stubPolicies(page: Page, options: PoliciesStubOptions = {}
     (route) =>
       answer(
         route,
-        ["dev", "prod"].map((name) => ({
-          name,
-          storage_root: `file:///srv/lakana/${name}`,
-          storage_secret_ref: null,
-          is_protected: name === "prod",
-          properties: {},
-          retention_days: null,
-          deleted_at: null,
-          purge_after: null,
-        })),
+        listPage(
+          ["dev", "prod"].map((name) => ({
+            name,
+            storage_root: `file:///srv/lakana/${name}`,
+            storage_secret_ref: null,
+            is_protected: name === "prod",
+            properties: {},
+            retention_days: null,
+            deleted_at: null,
+            purge_after: null,
+          })),
+        ),
       ),
   );
   // Who a policy is for: an administrator's Name suggests the groups.
@@ -823,14 +841,14 @@ export async function stubPolicies(page: Page, options: PoliciesStubOptions = {}
       const q = new URL(route.request().url()).searchParams.get("q") ?? "";
       return answer(
         route,
-        GROUPS.filter((group) => group.includes(q)).map((name) => ({ name })),
+        listPage(GROUPS.filter((group) => group.includes(q)).map((name) => ({ name }))),
       );
     },
   );
   await page.route("**/api/v1/access/managed-scopes", (route) =>
     answer(
       route,
-      managed.map((scope) => ({ scope, file_name: "access.yaml", applied_at: AT })),
+      listPage(managed.map((scope) => ({ scope, file_name: "access.yaml", applied_at: AT }))),
     ),
   );
   await page.route("**/api/v1/access/status", (route) =>
@@ -903,12 +921,11 @@ export async function stubPolicies(page: Page, options: PoliciesStubOptions = {}
         const found = read().filter(
           (one) => environment === null || one["environment"] === environment,
         );
-        if (!paged || environment !== null) return answer(route, found);
-        if (url.searchParams.get("cursor") === "c2") return answer(route, found.slice(2));
+        if (!paged || environment !== null) return answer(route, listPage(found));
+        if (url.searchParams.get("cursor") === "c2") return answer(route, listPage(found.slice(2)));
         return route.fulfill({
           status: 200,
-          json: found.slice(0, 2),
-          ...(found.length > 2 ? { headers: { "X-Next-Cursor": "c2" } } : {}),
+          json: listPage(found.slice(0, 2), found.length > 2 ? "c2" : null),
         });
       },
     );
@@ -1060,7 +1077,7 @@ export async function stubSignInAndConfiguration(page: Page): Promise<void> {
   });
   await page.route("**/api/v1/invites", async (route) => {
     if (route.request().method() !== "POST") {
-      await route.fulfill({ json: invites });
+      await route.fulfill({ json: listPage(invites) });
       return;
     }
     const body = route.request().postDataJSON() as { name: string; display_name: string | null };
@@ -1083,7 +1100,7 @@ export async function stubSignInAndConfiguration(page: Page): Promise<void> {
       },
     });
   });
-  await page.route("**/api/v1/recovery-links", (route) => route.fulfill({ json: links }));
+  await page.route("**/api/v1/recovery-links", (route) => route.fulfill({ json: listPage(links) }));
   await page.route("**/api/v1/principals/kim.schulz", (route) =>
     route.fulfill({
       json: { name: "kim.schulz", type: "USER", is_active: true, picture: null, held_admin: false },
@@ -1116,6 +1133,6 @@ export async function stubConfiguration(
   settings: readonly unknown[] = CONFIGURATION,
 ): Promise<void> {
   await page.route("**/api/v1/settings/configuration", (route) =>
-    route.fulfill({ json: settings }),
+    route.fulfill({ json: listPage(settings) }),
   );
 }

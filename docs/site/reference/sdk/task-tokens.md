@@ -20,7 +20,7 @@ The tokens of one page; `list_page` also returns the cursor of the next one, and
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str | None` | `None` | Only this environment's tokens; every environment when `None`. |
-| `limit` | `int | None` | `None` | Most tokens returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most tokens returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `environment` with every page. |
 
 Returns: `list of TaskToken`. Newest first, each with its principal and, for a token bound to a task, its run.
@@ -38,7 +38,7 @@ List one page of the live task tokens, with the cursor of the next page.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str | None` | `None` | Only this environment's tokens; every environment when `None`. |
-| `limit` | `int | None` | `None` | Most tokens returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most tokens returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `environment` with every page. |
 
 Returns: `TaskTokenPage`. The tokens, and the cursor for the next page (`None` on the last).
@@ -56,7 +56,7 @@ Yield every live task token, newest first, fetching pages as needed.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str | None` | `None` | Only this environment's tokens; every environment when `None`. |
-| `page_size` | `int` | `100` | Tokens per request (1 to 200). |
+| `page_size` | `int` | `100` | Tokens per request (1 to 1,000). |
 
 Returns: `Iterator of TaskToken`. Each token, once.
 

@@ -36,7 +36,7 @@ The last line names the command for the next page when there is one.
 | `--env` | text | none | Environment (default: the profile's). |
 | `--parent` | text | none | Only the namespaces below this one, such as gold. |
 | `--depth` | whole number, 1 to 1 | none | 1 lists only the direct children of --parent (the top level without it). |
-| `--limit` | whole number, 1 to 200 | none | Most rows to list (default 100). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 
 ## `lakana ns get`

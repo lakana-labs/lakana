@@ -26,7 +26,7 @@ def test_list_reads_name_value_secret_has_value_and_source() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(200, json=body)
+        return httpx.Response(200, json={"items": body, "next_cursor": None})
 
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url=_CONFIG.url)
     settings = Configuration(HttpTransport(_CONFIG, http_client=client)).list()

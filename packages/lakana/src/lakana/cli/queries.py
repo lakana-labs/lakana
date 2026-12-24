@@ -70,7 +70,7 @@ _ALL_COLUMNS = ["id", "environment", "submitter", "kind", "status", "age", "wait
 """The columns of `query list --all-environments`: the environment follows the id."""
 _LIST_DROPPABLE = ["age", "kind", "submitter"]
 """What `query list` leaves out first on a narrow terminal: the id, status and reason stay."""
-_LIST_MOST = 200
+_LIST_MOST = 1000
 """The most rows the server returns; the `--limit` bound."""
 
 
@@ -1012,7 +1012,7 @@ def list_queries(
         The oldest end time of a listed ended query; given, the ended queries are listed
         without `--all`.
     limit
-        Most queries listed (1 to 200).
+        Most queries listed (1 to 1,000).
     cursor
         The cursor of the page to show.
 

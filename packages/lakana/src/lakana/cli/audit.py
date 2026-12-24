@@ -105,7 +105,7 @@ def list_events(
     until: Annotated[
         str | None, typer.Option("--until", help="ISO 8601; UTC if no offset.")
     ] = None,
-    limit: Annotated[int, typer.Option("--limit", min=1, max=500, help="Events per page.")] = 100,
+    limit: Annotated[int, typer.Option("--limit", min=1, max=1000, help="Events per page.")] = 100,
     cursor: Annotated[
         str | None, typer.Option("--cursor", help="Continue from a previous page.")
     ] = None,

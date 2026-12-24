@@ -30,6 +30,7 @@ import type { ModelDriftOut } from "../src/api/models";
 import type { FakeAnswer } from "../src/test/server";
 import { assetNode, graphEdge, graphNode, LINEAGE_PATH, queryStatus } from "../src/test/table";
 
+import { listPage } from "./listPage";
 import { signInAsAdmin, STUBBED } from "./session";
 
 /** The environment of the model. */
@@ -187,7 +188,9 @@ export async function stubModels(page: Page): Promise<void> {
         url.pathname === `${MODEL_API}/drift`
           ? driftAnswer(url.searchParams)
           : (ANSWERS.get(url.pathname) ?? { status: 200, body: { items: [], next_cursor: null } });
-      return route.fulfill({ status: answer.status, json: answer.body });
+      // The fixtures it shares with the unit tests write a list as its entries.
+      const json: unknown = Array.isArray(answer.body) ? listPage(answer.body) : answer.body;
+      return route.fulfill({ status: answer.status, json });
     },
   );
   await page.route(

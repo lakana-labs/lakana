@@ -158,7 +158,7 @@ def _object_without_version(request: httpx.Request) -> httpx.Response:
 
 
 def _list(request: httpx.Request) -> httpx.Response:
-    return httpx.Response(200, json=[1])
+    return httpx.Response(200, json={"items": [1], "next_cursor": None})
 
 
 def _non_string_version(request: httpx.Request) -> httpx.Response:

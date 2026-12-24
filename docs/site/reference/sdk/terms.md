@@ -22,7 +22,7 @@ List one page of an environment's glossary terms, sorted by key.
 | `repository` | `str | None` | `None` | Only terms this repository defines. |
 | `q` | `str | None` | `None` | Only terms whose key, name, synonym or definition contains this text, ignoring case; 1 to 200 characters. A term's texts in your language count too. |
 | `lang` | `str | None` | `None` | Show the texts in this language, such as ``de`` or ``fr-CH``; your profile's language by default. |
-| `limit` | `int | None` | `None` | Most terms returned (1 to 200); `None` leaves it to the server (100). |
+| `limit` | `int | None` | `None` | Most terms returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
 Returns: `TermPage`. The terms, and the cursor of the next page (`None` on the last).
@@ -44,7 +44,7 @@ Yield every term of an environment, sorted by key, fetching pages as needed.
 | `repository` | `str | None` | `None` | Only terms this repository defines. |
 | `q` | `str | None` | `None` | Only terms whose key, name, synonym or definition contains this text, ignoring case; 1 to 200 characters. A term's texts in your language count too. |
 | `lang` | `str | None` | `None` | Show the texts in this language. |
-| `page_size` | `int` | `100` | Terms per request (1 to 200). |
+| `page_size` | `int` | `100` | Terms per request (1 to 1,000). |
 
 Returns: `Iterator of Term`. Each term, once.
 

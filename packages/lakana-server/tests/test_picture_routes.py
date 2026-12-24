@@ -230,7 +230,7 @@ def test_principal_and_whoami_carry_the_etag(client: TestClient) -> None:
     kims = _put(client, "/api/v1/principals/kim/picture", kim, _jpeg("blue"), "image/jpeg")
     assert client.get("/api/v1/whoami", headers=AUTH_HEADER).json()["picture"] == etag
     assert client.get("/api/v1/whoami", headers=kim).json()["picture"] == kims.json()["etag"]
-    listed = client.get("/api/v1/principals", headers=AUTH_HEADER).json()
+    listed = client.get("/api/v1/principals", headers=AUTH_HEADER).json()["items"]
     assert {p["name"]: p["picture"] for p in listed} == {
         "admin": etag,
         "kim": kims.json()["etag"],
@@ -246,7 +246,7 @@ def test_group_members_carry_the_etag(client: TestClient) -> None:
     assert client.post("/api/v1/groups", headers=AUTH_HEADER, json={"name": "team"}).is_success
     added = client.put("/api/v1/groups/team/members/admin", headers=AUTH_HEADER)
     assert added.is_success, added.text
-    members = client.get("/api/v1/groups/team/members", headers=AUTH_HEADER).json()
+    members = client.get("/api/v1/groups/team/members", headers=AUTH_HEADER).json()["items"]
     assert [(m["name"], m["picture"]) for m in members] == [("admin", etag)]
 
 

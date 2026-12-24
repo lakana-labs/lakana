@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, query_params
+from lakana._http import HttpTransport, query_params, whole_list
 from lakana._models import Delivery, Job, JobNotify, JobStart, Trigger, WaitingStart
 from lakana._routes import ROUTES
 from lakana.resources.queries import waiting_for_from_json
@@ -180,12 +180,13 @@ class Jobs:
         list of Job
             By repository, then name, unless sorted otherwise.
         """
-        response = self._transport.request(
+        found = whole_list(
+            self._transport,
             ROUTES["jobs.list"],
             path_params={"env": environment},
             params=query_params(repository=repository, sort=sort, order=order) or None,
         )
-        return [job_from_json(item) for item in response.json()]
+        return [job_from_json(item) for item in found.items]
 
     def get(self, environment: str, job: str, *, repository: str | None = None) -> Job:
         """Show one job with its triggers (needs `READ_ENVIRONMENT`).

@@ -11,7 +11,7 @@ Every route on this page takes the `authorization` header, which the parameter t
 
 List jobs
 
-Lists the jobs of the repositories deployed in the environment, by repository and then name, or in the order `sort` and `order` ask for; the list is not paged. Needs `READ_ENVIRONMENT`. Answers 404 when the environment or the repository asked for does not exist, and 422 for an unknown `sort` or `order`.
+Lists the jobs of the repositories deployed in the environment, by repository and then name, or in the order `sort` and `order` ask for. Needs `READ_ENVIRONMENT`. Answers 404 when the environment or the repository asked for does not exist, and 422 for an unknown `sort` or `order`.
 
 Parameters:
 
@@ -21,17 +21,26 @@ Parameters:
 | `repository` | query | no | text or null | Only this repository's jobs. |
 | `sort` | query | no | text or null | What the list is sorted by: `name`, `status` (the last run's), `last_run` or `next_run`; by repository, then name, when absent. A job without a value comes last. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `last_run` (the latest first), `asc` for the others. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | By repository, then job name, unless sorted otherwise. | list of `JobOut` |
+| `200` | By repository, then job name, unless sorted otherwise. | `Page_JobOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_JobOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `JobOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `GET /api/v1/environments/{env}/jobs/{job}`
 

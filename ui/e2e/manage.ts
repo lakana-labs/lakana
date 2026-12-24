@@ -10,6 +10,7 @@ import { generateKeyPairSync } from "node:crypto";
 import type { BrowserContext, Page, Request } from "@playwright/test";
 
 import { signInAsAdmin, STUBBED, TABLE_DETAIL, TABLE_PATH, freshTouch } from "./session";
+import { listPage } from "./listPage";
 
 /** Where the browser reaches the preview server: passkeys need a domain, never an address. */
 export const ORIGIN = "http://localhost:4173";
@@ -68,7 +69,7 @@ const EXPIRING = [
 
 /** One orphan that exists, one already dropped, and one the person may not read. */
 const ORPHANS = {
-  orphans: [
+  items: [
     {
       repository: "analytics",
       table: "silver.clean",
@@ -265,7 +266,7 @@ export async function stubManagement(page: Page): Promise<void> {
   await freshTouch(page);
   await page.route(
     (url) => url.pathname === `${ENV_PATH}/expiring-tables`,
-    (route) => route.fulfill({ json: EXPIRING }),
+    (route) => route.fulfill({ json: listPage(EXPIRING) }),
   );
   await page.route(
     (url) => url.pathname === `${ENV_PATH}/orphans`,
@@ -275,7 +276,7 @@ export async function stubManagement(page: Page): Promise<void> {
     (url) => url.pathname === NAMESPACE_DROPPED,
     (route) =>
       route.fulfill({
-        json: [
+        json: listPage([
           {
             name: "fact_sales",
             namespace: "gold.sales",
@@ -296,7 +297,7 @@ export async function stubManagement(page: Page): Promise<void> {
             restorable: true,
             actions: ["undrop"],
           },
-        ],
+        ]),
       }),
   );
   await page.route(

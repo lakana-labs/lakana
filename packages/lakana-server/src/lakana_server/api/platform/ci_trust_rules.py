@@ -12,6 +12,8 @@ from fastapi import APIRouter, Depends
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.ci_oidc.rules import CiTrustRuleService, CiTrustRuleView
+from lakana_core.pagination import instant_key
+from lakana_server.api.platform.listing import Page, Paging, get_paging
 from lakana_server.api.platform.schemas import (
     CiTrustExplainIn,
     CiTrustExplainOut,
@@ -94,17 +96,20 @@ def create_ci_trust_rule(
     )
 
 
-@router.get("", response_model=list[CiTrustRuleOut], responses=errors(403))
+@router.get("", response_model=Page[CiTrustRuleOut], responses=errors(403))
 def list_ci_trust_rules(
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: CiTrustRuleService = Depends(get_ci_trust_rule_service),
-) -> list[CiTrustRuleOut]:
+) -> Page[CiTrustRuleOut]:
     """List CI trust rules.
 
     Lists every rule, oldest first. Needs the `ADMIN` role on the instance.
 
     Parameters
     ----------
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -112,10 +117,11 @@ def list_ci_trust_rules(
 
     Returns
     -------
-    list of CiTrustRuleOut
+    Page of CiTrustRuleOut
         The rules.
     """
-    return [_out(view) for view in service.list(principal)]
+    page = paging.cut(service.list(principal), lambda v: (instant_key(v.created_at), str(v.id)))
+    return Page(items=[_out(view) for view in page.items], next_cursor=page.next_cursor)
 
 
 @router.post("/explain", response_model=CiTrustExplainOut, responses=errors(403))

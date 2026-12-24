@@ -14,6 +14,7 @@ from lakana_core.auth import PrincipalRef
 from lakana_core.errors import NotFoundError
 from lakana_core.models import Secret, SecretUseKind
 from lakana_core.secrets.service import SecretService
+from lakana_server.api.platform.listing import Page, Paging, get_paging
 from lakana_server.api.platform.schemas import (
     SecretBind,
     SecretCreate,
@@ -154,12 +155,13 @@ def create_secret(
     return _to_out(created, environment_name, service)
 
 
-@router.get("", response_model=list[SecretOut], responses=errors(403, 404))
+@router.get("", response_model=Page[SecretOut], responses=errors(403, 404))
 def list_secrets(
     environment_name: str,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: SecretService = Depends(get_secret_service),
-) -> list[SecretOut]:
+) -> Page[SecretOut]:
     """List the secrets of an environment.
 
     Lists the active secrets by name and use. Values are never included. Needs
@@ -169,6 +171,8 @@ def list_secrets(
     ----------
     environment_name
         The environment whose secrets to list.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -176,7 +180,7 @@ def list_secrets(
 
     Returns
     -------
-    list of SecretOut
+    Page of SecretOut
         Every active secret in this environment.
 
     Raises
@@ -184,10 +188,14 @@ def list_secrets(
     lakana_core.errors.NotFoundError
         Mapped to 404 by `install_exception_handlers`.
     """
-    return [
-        _to_out(secret, environment_name, service)
-        for secret in service.list_for_environment(principal, environment_name)
-    ]
+    page = paging.cut(
+        service.list_for_environment(principal, environment_name),
+        lambda secret: (secret.name, str(secret.id)),
+    )
+    return Page(
+        items=[_to_out(secret, environment_name, service) for secret in page.items],
+        next_cursor=page.next_cursor,
+    )
 
 
 @router.patch("/{secret_name}", response_model=SecretOut, responses=errors(403, 404))

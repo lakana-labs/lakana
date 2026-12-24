@@ -51,6 +51,7 @@ from lakana_core.pagination import (
     ListSort,
     Position,
     SortKey,
+    check_list_limit,
     decode_cursor,
     encode_cursor,
     encode_sorted_cursor,
@@ -58,6 +59,7 @@ from lakana_core.pagination import (
     parse_choices,
     parse_sort,
     read_sorted_position,
+    stores_nul,
 )
 from lakana_core.runs import pools
 from lakana_core.runs.lockdown import (
@@ -100,9 +102,6 @@ BATCH_ROWS_READ_ONLY = "batch_rows is for a read; a write run stores no result. 
 QUERY_LIST_ENDED_SECONDS = 86_400
 """How long a run stays in `list_queries(include_ended=True)` after it ended: 24 hours, unless the
 caller names an older `since`."""
-
-QUERY_LIST_MAX = 200
-"""The most rows `list_queries` returns."""
 
 _RUNNING, _QUEUED, _ENDED = 0, 1, 2
 """The parts a listing is read in, in order; a cursor names the part of its last row."""
@@ -303,12 +302,11 @@ class _ListFilters:
         Raises
         ------
         ValidationError
-            If `limit` is outside 1 to 200, a status or an origin is unknown, `since` has no
+            If `limit` is out of range, a status or an origin is unknown, `since` has no
             time zone, `sort` or `order` is unknown, or `cursor` is not one this server issued
             for the list `kind` in its own order (a sorted cursor is read later).
         """
-        if not 1 <= limit <= QUERY_LIST_MAX:
-            raise ValidationError(f"limit must be between 1 and {QUERY_LIST_MAX}, not {limit}.")
+        check_list_limit(limit)
         statuses = parse_choices("status", status, QueryRunStatus, any_case=True)
         origins = parse_choices("origin", origin, QueryOrigin)
         if since is not None and since.tzinfo is None:
@@ -781,7 +779,7 @@ class QueryService:
         include_ended
             Also list the runs that ended in the last 24 hours.
         limit
-            Most rows returned (1 to 200).
+            Most rows returned (1 to 1,000).
 
         Returns
         -------
@@ -795,7 +793,7 @@ class QueryService:
         NotFoundError
             If the environment does not exist.
         ValidationError
-            If `limit` is outside 1 to 200.
+            If `limit` is out of range.
         """
         return self.list_queries_page(p, environment, include_ended=include_ended, limit=limit)[0]
 
@@ -875,7 +873,7 @@ class QueryService:
             instead of those of the last 24 hours; given, they are listed with or without
             `include_ended`. It must have a time zone.
         limit
-            Most rows returned (1 to 200).
+            Most rows returned (1 to 1,000).
         cursor
             The `next_cursor` of the previous page. Send the same filters with every page.
         sort
@@ -896,7 +894,7 @@ class QueryService:
         NotFoundError
             If the environment does not exist.
         ValidationError
-            If `limit` is outside 1 to 200, a status or an origin is unknown, `since` has no
+            If `limit` is out of range, a status or an origin is unknown, `since` has no
             time zone, or `cursor` is not one this server issued for the queries list.
         """
         scope = Securable.environment_scope(environment)
@@ -979,7 +977,7 @@ class QueryService:
             The ended runs listed are those that ended at or after this time, of any age,
             whether `include_ended` is set or not. A time zone is required.
         limit
-            Most rows returned (1 to 200).
+            Most rows returned (1 to 1,000).
         cursor
             The `next_cursor` of the previous page. Send the same filters with every page.
         sort
@@ -999,7 +997,7 @@ class QueryService:
         NotFoundError
             With `environment` only, if it does not exist.
         ValidationError
-            If `limit` is outside 1 to 200, a status or an origin is unknown, `since` has no
+            If `limit` is out of range, a status or an origin is unknown, `since` has no
             time zone, or `cursor` is not one this server issued for this list.
         AuditUnavailableError
             If a manager's page could not be audited; the page is not returned.
@@ -1239,7 +1237,9 @@ class QueryService:
         at = (
             None
             if filters.cursor is None
-            else read_sorted_position(filters.kind, sort, filters.cursor, keys)
+            else read_sorted_position(
+                filters.kind, sort, filters.cursor, keys, nul=stores_nul(self._session)
+            )
         )
         query = _listed_columns().where(*conditions, or_(false(), *parts))
         ordered = keyset_sorted(query, keys, QueryRun.id, sort.descending, at)

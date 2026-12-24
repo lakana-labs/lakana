@@ -138,13 +138,15 @@ def test_list_and_describe(stored: TestClient) -> None:
     assert listed.status_code == 200
     assert [
         (a["name"], a["namespace"], a["kind"], a["current_version"], a["versions"])
-        for a in listed.json()
+        for a in listed.json()["items"]
     ] == [
         ("churn", "models", "ARTIFACT", 2, 2),
         ("other", "models", "ARTIFACT", 1, 1),
     ]
     assert (
-        stored.get(f"{_ENV}/artifacts", params={"namespace": "gold"}, headers=AUTH_HEADER).json()
+        stored.get(f"{_ENV}/artifacts", params={"namespace": "gold"}, headers=AUTH_HEADER).json()[
+            "items"
+        ]
         == []
     )
     one = stored.get(_BASE, headers=AUTH_HEADER).json()
@@ -165,22 +167,25 @@ def test_list_and_describe(stored: TestClient) -> None:
 
 
 def test_the_artifact_list_pages_and_says_what_defines_each(stored: TestClient) -> None:
-    """`limit` pages with `X-Next-Cursor`; each item has `defined_by` and `keep_versions`."""
+    """`limit` and `next_cursor` page; each item has `defined_by` and `keep_versions`."""
     first = stored.get(f"{_ENV}/artifacts", params={"limit": 1}, headers=AUTH_HEADER)
-    assert [a["name"] for a in first.json()] == ["churn"]
-    assert (first.json()[0]["defined_by"], first.json()[0]["keep_versions"]) == (None, None)
-    cursor = first.headers["X-Next-Cursor"]
+    assert [a["name"] for a in first.json()["items"]] == ["churn"]
+    assert (first.json()["items"][0]["defined_by"], first.json()["items"][0]["keep_versions"]) == (
+        None,
+        None,
+    )
+    cursor = first.json()["next_cursor"]
     second = stored.get(
         f"{_ENV}/artifacts", params={"limit": 1, "cursor": cursor}, headers=AUTH_HEADER
     )
-    assert [a["name"] for a in second.json()] == ["other"]
-    assert "X-Next-Cursor" not in second.headers
+    assert [a["name"] for a in second.json()["items"]] == ["other"]
+    assert second.json()["next_cursor"] is None
     bad = stored.get(f"{_ENV}/artifacts", params={"cursor": "nonsense"}, headers=AUTH_HEADER)
     assert bad.status_code == 422
 
 
 def test_versions_and_one_version(stored: TestClient) -> None:
-    versions = stored.get(f"{_BASE}/versions", headers=AUTH_HEADER).json()
+    versions = stored.get(f"{_BASE}/versions", headers=AUTH_HEADER).json()["items"]
     assert [(v["version"], v["files"]) for v in versions] == [(2, []), (1, [])]
     current = stored.get(f"{_BASE}/versions/current", headers=AUTH_HEADER).json()
     assert current["version"] == 2
@@ -276,7 +281,7 @@ def test_an_artifact_without_a_version_says_what_to_do(client: TestClient) -> No
 def test_a_deleted_version_lists_without_files_and_its_bytes_are_gone(stored: TestClient) -> None:
     deleted = stored.delete(f"{_BASE}/versions/1", headers=AUTH_HEADER)
     assert deleted.status_code == 200, deleted.text
-    versions = stored.get(f"{_BASE}/versions", headers=AUTH_HEADER).json()
+    versions = stored.get(f"{_BASE}/versions", headers=AUTH_HEADER).json()["items"]
     assert [(v["version"], v["deleted_at"] is not None) for v in versions] == [
         (2, False),
         (1, True),
@@ -362,10 +367,10 @@ def test_a_list_shows_only_what_the_caller_may_read_and_hides_the_rest_alike(
     stored: TestClient,
 ) -> None:
     blind = _token_for(stored, "blind", [_READ_ENV])
-    assert stored.get(f"{_ENV}/artifacts", headers=blind).json() == []
+    assert stored.get(f"{_ENV}/artifacts", headers=blind).json()["items"] == []
     for namespace in ("models", "nowhere", "gold"):
         listed = stored.get(f"{_ENV}/artifacts", params={"namespace": namespace}, headers=blind)
-        assert (listed.status_code, listed.json()) == (200, [])
+        assert (listed.status_code, listed.json()["items"]) == (200, [])
     nobody = _token_for(stored, "nobody", [])
     refused = stored.get(f"{_ENV}/artifacts", headers=nobody)
     unknown = stored.get("/api/v1/environments/unknown/artifacts", headers=nobody)
@@ -375,7 +380,9 @@ def test_a_list_shows_only_what_the_caller_may_read_and_hides_the_rest_alike(
 
 def test_a_grant_on_one_artifact_shows_only_that_one(stored: TestClient) -> None:
     reader = _token_for(stored, "reader", [_READ_ENV, _read_table("churn")])
-    assert [a["name"] for a in stored.get(f"{_ENV}/artifacts", headers=reader).json()] == ["churn"]
+    assert [a["name"] for a in stored.get(f"{_ENV}/artifacts", headers=reader).json()["items"]] == [
+        "churn"
+    ]
     assert (
         stored.get(f"{_BASE}/versions/1/blobs/{_SHA}", headers=reader).content
         == _FILES["model.json"]
@@ -391,7 +398,7 @@ def test_an_environment_wide_reader_sees_every_artifact(stored: TestClient) -> N
     viewer = _token_for(
         stored, "viewer", [{"role": "VIEWER", "kind": "ENVIRONMENT", "environment": "dev"}]
     )
-    assert [a["name"] for a in stored.get(f"{_ENV}/artifacts", headers=viewer).json()] == [
+    assert [a["name"] for a in stored.get(f"{_ENV}/artifacts", headers=viewer).json()["items"]] == [
         "churn",
         "other",
     ]
@@ -435,15 +442,15 @@ def test_the_table_listing_leaves_out_what_a_narrow_token_may_not_read(client: T
     only_a = _task_token(client, ["gold.a"])
     listed = client.get(listing, headers=only_a)
     assert listed.status_code == 200, listed.text
-    assert [t["name"] for t in listed.json()] == ["a"]
+    assert [t["name"] for t in listed.json()["items"]] == ["a"]
     upload_artifact(client, "dev", "gold.model", {"m": b"m"}, is_directory=False)
     upload_artifact(client, "dev", "gold.other", {"m": b"m"}, is_directory=False)
-    assert [t["name"] for t in client.get(listing, headers=only_a).json()] == ["a"]
+    assert [t["name"] for t in client.get(listing, headers=only_a).json()["items"]] == ["a"]
     narrow = _task_token(client, ["gold.model"])
     listed = client.get(listing, headers=narrow)
     assert listed.status_code == 200, listed.text
-    assert [(t["name"], t["kind"]) for t in listed.json()] == [("model", "ARTIFACT")]
-    everything = client.get(listing, headers=AUTH_HEADER).json()
+    assert [(t["name"], t["kind"]) for t in listed.json()["items"]] == [("model", "ARTIFACT")]
+    everything = client.get(listing, headers=AUTH_HEADER).json()["items"]
     assert [t["name"] for t in everything] == ["a", "b", "model", "other"]
 
 
@@ -457,7 +464,9 @@ def test_a_name_that_is_a_table_is_not_an_artifact(stored: TestClient) -> None:
     wrong = stored.get(f"{_ENV}/namespaces/silver/artifacts/rows", headers=AUTH_HEADER)
     assert wrong.status_code == 422
     assert "is a table, not an artifact" in wrong.json()["detail"]
-    assert [a["name"] for a in stored.get(f"{_ENV}/artifacts", headers=AUTH_HEADER).json()] == [
+    assert [
+        a["name"] for a in stored.get(f"{_ENV}/artifacts", headers=AUTH_HEADER).json()["items"]
+    ] == [
         "churn",
         "other",
     ]
@@ -637,10 +646,12 @@ def test_a_bound_token_reads_a_declared_input_without_the_run_identifiers(
         assert body["commit_sha"] == ("b" * 40 if suffix.endswith("1") else None)
         assert body["created_by"] == "admin"
         assert [f["path"] for f in body["files"]] == ["docs/notes.txt", "model.json"]
-    listed = stored.get(f"{_BASE}/versions", headers=token).json()
+    listed = stored.get(f"{_BASE}/versions", headers=token).json()["items"]
     assert [[v[k] for k in _PRODUCER] for v in listed] == [[None] * 3, [None] * 3]
     assert [v["commit_sha"] for v in listed] == [None, "b" * 40]
-    assert [a["name"] for a in stored.get(f"{_ENV}/artifacts", headers=token).json()] == ["churn"]
+    assert [a["name"] for a in stored.get(f"{_ENV}/artifacts", headers=token).json()["items"]] == [
+        "churn"
+    ]
     downloaded = stored.get(f"{_BASE}/versions/1/blobs/{_SHA}", headers=token)
     assert downloaded.content == _FILES["model.json"]
 
@@ -1238,7 +1249,7 @@ def test_an_unbound_task_token_does_not_see_the_run_identifiers_either(stored: T
     assert [one.json()[k] for k in _PRODUCER] == [None, None, None]
     assert one.json()["commit_sha"] == "b" * 40
     assert one.json()["created_by"] == "admin"
-    listed = stored.get(f"{_BASE}/versions", headers=token).json()
+    listed = stored.get(f"{_BASE}/versions", headers=token).json()["items"]
     assert [[v[k] for k in _PRODUCER] for v in listed] == [[None] * 3, [None] * 3]
 
 
@@ -1279,9 +1290,9 @@ def test_a_nul_character_in_a_name_is_refused_before_it_reaches_sql(
 def test_an_artifact_and_its_live_versions_offer_what_the_caller_may_do(
     stored: TestClient,
 ) -> None:
-    (churn, _) = stored.get(f"{_ENV}/artifacts", headers=AUTH_HEADER).json()
+    (churn, _) = stored.get(f"{_ENV}/artifacts", headers=AUTH_HEADER).json()["items"]
     assert churn["actions"] == ["drop"]
-    versions = stored.get(f"{_BASE}/versions", headers=AUTH_HEADER).json()
+    versions = stored.get(f"{_BASE}/versions", headers=AUTH_HEADER).json()["items"]
     assert [v["actions"] for v in versions] == [["delete"], ["delete"]]
     one = stored.get(f"{_BASE}/versions/1", headers=AUTH_HEADER).json()
     assert one["actions"] == ["delete"]

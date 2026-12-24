@@ -49,7 +49,7 @@ Answer fields: `GroupOut`
 
 List groups
 
-Lists the groups, newest first, or in the order `sort` and `order` ask for. `member` lists only the groups that principal belongs to now, and answers 404 when no principal has that name. Needs the `ADMIN` role on the instance. The cursor of the next page is in the `X-Next-Cursor` response header and is absent on the last page. Answers 422 for an unknown `sort` or `order`, or a cursor this list did not issue in this order; send the same sort with every page.
+Lists the groups, newest first, or in the order `sort` and `order` ask for. `member` lists only the groups that principal belongs to now, and answers 404 when no principal has that name. Needs the `ADMIN` role on the instance. `next_cursor` is the `cursor` of the next page and `null` on the last. Answers 422 for an unknown `sort` or `order`, or a cursor this list did not issue in this order; send the same sort with every page.
 
 Parameters:
 
@@ -57,21 +57,28 @@ Parameters:
 |---|---|---|---|---|
 | `q` | query | no | text or null | Only groups whose name contains this text, in any letter case. |
 | `member` | query | no | text or null | Only the groups this principal belongs to. |
-| `limit` | query | no | whole number | Most groups returned (1 to 200). |
-| `cursor` | query | no | text or null | The `X-Next-Cursor` of the previous page; send the same `q` and `member`. |
 | `sort` | query | no | text or null | What the list is sorted by: `created` (the default) or `name`. |
 | `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created`, `asc` for `name`. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The groups of this page. | list of `GroupOut` |
+| `200` | The groups of this page. | `Page_GroupOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_GroupOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `GroupOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `DELETE /api/v1/groups/{name}`
 
@@ -114,17 +121,26 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `name` | path | yes | text | The group's name. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | Every member of the group, ordered by name. | list of `PrincipalOut` |
+| `200` | Every member of the group, ordered by name. | `Page_PrincipalOut_` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `Page_PrincipalOut_`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | list of `PrincipalOut` | yes | The entries of this page, at most `limit`. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `PUT /api/v1/groups/{name}/members/{principal_name}`
 

@@ -20,6 +20,8 @@ from lakana_core.auth import PrincipalRef
 from lakana_core.errors import PermissionDenied
 from lakana_core.identity.passkeys import PasskeyService
 from lakana_core.models import Passkey
+from lakana_core.pagination import instant_key
+from lakana_server.api.platform.listing import Page, Paging, get_paging
 from lakana_server.api.platform.schemas import PasskeyOptionsOut, PasskeyOut, PasskeyRegisterIn
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
@@ -86,13 +88,14 @@ def _own(principal: PrincipalRef, name: str) -> None:
         raise PermissionDenied(OWN_ONLY.format(name=name))
 
 
-@router.get("/{name}/passkeys", response_model=list[PasskeyOut], responses=errors(403, 404))
+@router.get("/{name}/passkeys", response_model=Page[PasskeyOut], responses=errors(403, 404))
 def list_passkeys(
     name: str,
     request: Request,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     passkeys: PasskeyService = Depends(get_passkey_service),
-) -> list[PasskeyOut]:
+) -> Page[PasskeyOut]:
     """List a person's passkeys.
 
     Anyone may list their own; another person's needs the ADMIN role on the instance (403
@@ -105,6 +108,8 @@ def list_passkeys(
         The person's principal name.
     request
         The request, for the settings.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     passkeys
@@ -112,11 +117,15 @@ def list_passkeys(
 
     Returns
     -------
-    list of PasskeyOut
+    Page of PasskeyOut
         The passkeys, oldest first.
     """
     rp_id = request.app.state.settings.public_origin().host
-    return [_out(row, rp_id) for row in passkeys.list_passkeys(principal, name)]
+    page = paging.cut(
+        passkeys.list_passkeys(principal, name),
+        lambda row: (instant_key(row.created_at), str(row.id)),
+    )
+    return Page(items=[_out(row, rp_id) for row in page.items], next_cursor=page.next_cursor)
 
 
 @router.post("/{name}/passkeys/options", response_model=PasskeyOptionsOut, responses=errors(403))

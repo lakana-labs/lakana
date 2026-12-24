@@ -9,7 +9,7 @@ describe("suggestions", () => {
       "GET /api/v1/principals": {
         status: 200,
         body: [{ name: "maria", type: "USER", is_active: true, picture: null }],
-        headers: { "X-Next-Cursor": "c2" },
+        next: "c2",
       },
       "GET /api/v1/groups": { status: 200, body: [{ name: "analysts" }] },
       "GET /api/v1/tables": { status: 200, body: { items: [], next_cursor: null, capped: false } },

@@ -9,8 +9,9 @@
  */
 import type { Page, Route } from "@playwright/test";
 
-import type { SearchHitOut, SearchKind, SearchKindOut } from "../src/api/search";
+import type { SearchHitOut, SearchKind, SearchKindOut, SearchKindsOut } from "../src/api/search";
 import { stubNow } from "./clock";
+import { listPage } from "./listPage";
 
 /** The kinds in the order of every screen. */
 const KINDS: readonly SearchKind[] = ["table", "column", "run", "principal", "term"];
@@ -110,7 +111,7 @@ const COLUMN_HITS: readonly SearchHitOut[] = [
  * @param perKind - How many hits of each kind to read.
  * @returns The kinds.
  */
-function prodKinds(perKind: number): { kinds: SearchKindOut[] } {
+function prodKinds(perKind: number): SearchKindsOut {
   // A little over two hours, since the page reads the time a moment before the stub does.
   const twoHoursAgo = new Date(stubNow() - 125 * 60_000).toISOString();
   const found: Record<SearchKind, Partial<SearchKindOut>> = {
@@ -173,7 +174,7 @@ function prodKinds(perKind: number): { kinds: SearchKindOut[] } {
     },
   };
   return {
-    kinds: KINDS.map((kind) => {
+    items: KINDS.map((kind) => {
       const group = found[kind];
       return {
         kind,
@@ -192,9 +193,9 @@ function prodKinds(perKind: number): { kinds: SearchKindOut[] } {
  *
  * @returns The kinds.
  */
-function nothingKinds(): { kinds: SearchKindOut[] } {
+function nothingKinds(): SearchKindsOut {
   return {
-    kinds: KINDS.map((kind) => ({ kind, searched: true, count: 0, capped: false, results: [] })),
+    items: KINDS.map((kind) => ({ kind, searched: true, count: 0, capped: false, results: [] })),
   };
 }
 
@@ -250,7 +251,7 @@ const REFUSED = { detail: "The search text may not contain control characters." 
 export async function stubSearch(page: Page): Promise<void> {
   await page.route(
     (url) => url.pathname === "/api/v1/environments",
-    (route) => answer(route, ENVIRONMENTS),
+    (route) => answer(route, listPage(ENVIRONMENTS)),
   );
   await page.route(
     (url) => url.pathname === "/api/v1/environments/prod/search/kinds",
@@ -270,12 +271,12 @@ export async function stubSearch(page: Page): Promise<void> {
     (url) => url.pathname === "/api/v1/environments/prod/search",
     (route) => {
       const query = new URL(route.request().url()).searchParams;
-      const offset = Number(query.get("offset") ?? "0");
-      const limit = Number(query.get("limit") ?? "20");
-      return answer(route, {
-        results: COLUMN_HITS.slice(offset, offset + limit),
-        has_more: offset + limit < COLUMNS,
-      });
+      const from = Number(query.get("cursor") ?? "0");
+      const end = from + Number(query.get("limit") ?? "20");
+      return answer(
+        route,
+        listPage(COLUMN_HITS.slice(from, end), end < COLUMNS ? String(end) : null),
+      );
     },
   );
   await page.route(

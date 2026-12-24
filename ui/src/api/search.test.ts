@@ -42,33 +42,32 @@ describe("search calls", () => {
     ]);
   });
 
-  it("pages one kind from an offset, the next cursor only while there are more", async () => {
+  it("pages one kind by the cursor", async () => {
     const server = fakeServer({
       [HITS]: (request) => ({
         status: 200,
-        body: {
-          results: [KIND_HIT],
-          limit: 20,
-          offset: 0,
-          has_more: request.path.includes("offset=0"),
-        },
+        body: [KIND_HIT],
+        next: request.path.includes("cursor=") ? undefined : "c1",
       }),
     });
 
-    const first = await searchKindPage("prod", "station", "table", "0");
-    const last = await searchKindPage("prod", "station", "table", "20");
+    const first = await searchKindPage("prod", "station", "table", null);
+    const last = await searchKindPage("prod", "station", "table", first.nextCursor);
 
-    expect(first).toEqual({ items: [KIND_HIT], nextCursor: "20" });
+    expect(first).toEqual({ items: [KIND_HIT], nextCursor: "c1" });
     expect(last).toEqual({ items: [KIND_HIT], nextCursor: null });
     expect(server.sent.map((request) => request.path)).toEqual([
-      "/api/v1/environments/prod/search?q=station&kind=table&offset=0&limit=20",
-      "/api/v1/environments/prod/search?q=station&kind=table&offset=20&limit=20",
+      "/api/v1/environments/prod/search?q=station&kind=table&limit=20",
+      "/api/v1/environments/prod/search?q=station&kind=table&limit=20&cursor=c1",
     ]);
   });
 
   it("encodes the environment and the text", async () => {
     const server = fakeServer({
-      "GET /api/v1/environments/a/b/search/kinds": { status: 200, body: { kinds: [] } },
+      "GET /api/v1/environments/a/b/search/kinds": {
+        status: 200,
+        body: { items: [], next_cursor: null },
+      },
     });
 
     await searchKinds("a/b", "50% & more", 5);
@@ -79,7 +78,7 @@ describe("search calls", () => {
   });
 
   it("cancels a read when its signal aborts", async () => {
-    const server = fakeServer({ [KINDS]: { status: 200, body: { kinds: [] } } });
+    const server = fakeServer({ [KINDS]: { status: 200, body: { items: [], next_cursor: null } } });
     const controller = new AbortController();
 
     await searchKinds("prod", "station", 5, controller.signal);
@@ -89,12 +88,12 @@ describe("search calls", () => {
 
   it("never asks for a language", async () => {
     const server = fakeServer({
-      [KINDS]: { status: 200, body: { kinds: [] } },
-      [HITS]: { status: 200, body: { results: [], limit: 20, offset: 0, has_more: false } },
+      [KINDS]: { status: 200, body: { items: [], next_cursor: null } },
+      [HITS]: { status: 200, body: { items: [], next_cursor: null } },
     });
 
     await searchKinds("prod", "station", 5);
-    await searchKindPage("prod", "station", "run", "0");
+    await searchKindPage("prod", "station", "run", null);
 
     expect(server.sent.map((request) => request.path).join("\n")).not.toContain("lang");
   });

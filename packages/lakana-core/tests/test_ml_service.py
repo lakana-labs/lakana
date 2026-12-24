@@ -88,7 +88,7 @@ from lakana_core.models import (
     TaskToken,
 )
 from lakana_core.models.query_run import QueryOrigin, QueryRunStatus, WriteMode
-from lakana_core.pagination import PAGE_LIMIT_MAX
+from lakana_core.pagination import LIST_LIMIT_MAX
 from lakana_core.projects.point_in_time import FeatureJoin, point_in_time_sql
 from lakana_core.storage.resolver import StorageResolver
 from lakana_core.storage.unavailable import TABLE_STORAGE_REFUSED, TABLE_STORAGE_UNREACHABLE
@@ -937,9 +937,9 @@ def test_versions_are_paged_newest_first(
     assert first.next_cursor is not None
     rest = models.list_versions(principal, ARTIFACT_REF, limit=2, cursor=first.next_cursor)
     assert ([v.version.version for v in rest.items], rest.next_cursor) == ([1], None)
-    whole = models.list_versions(principal, ARTIFACT_REF, limit=PAGE_LIMIT_MAX)
+    whole = models.list_versions(principal, ARTIFACT_REF, limit=LIST_LIMIT_MAX)
     assert [v.version.version for v in whole.items] == [3, 2, 1]
-    for limit in (0, PAGE_LIMIT_MAX + 1):
+    for limit in (0, LIST_LIMIT_MAX + 1):
         with pytest.raises(ValidationError) as caught:
             models.list_versions(principal, ARTIFACT_REF, limit=limit)
         assert str(caught.value) == f"limit must be between 1 and 1000; got {limit}."
@@ -951,9 +951,9 @@ def test_models_take_a_page_of_up_to_1000(
     session: Session, tmp_path: Path, principal: PrincipalRef
 ) -> None:
     _, models = _services(session, tmp_path)
-    assert models.list_models(principal, "dev", limit=PAGE_LIMIT_MAX).items == []
+    assert models.list_models(principal, "dev", limit=LIST_LIMIT_MAX).items == []
     with pytest.raises(ValidationError) as caught:
-        models.list_models(principal, "dev", limit=PAGE_LIMIT_MAX + 1)
+        models.list_models(principal, "dev", limit=LIST_LIMIT_MAX + 1)
     assert str(caught.value) == "limit must be between 1 and 1000; got 1001."
 
 

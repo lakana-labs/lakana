@@ -62,7 +62,7 @@ import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator, Sequence
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Path, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from starlette.requests import ClientDisconnect
@@ -79,9 +79,13 @@ from lakana_core.artifacts.service import (
     VersionView,
 )
 from lakana_core.auth import PrincipalRef
-from lakana_core.errors import ConflictError, ValidationError
+from lakana_core.errors import ConflictError, CursorInvalidError, ValidationError
 from lakana_core.identifiers import NamespacePath, TableRef, shown
-from lakana_server.api.platform.listing import TableCursorParam, set_next_cursor
+from lakana_server.api.platform.listing import (
+    Page,
+    Paging,
+    get_paging,
+)
 from lakana_server.api.platform.schemas import (
     ArtifactBlobOut,
     ArtifactCommitIn,
@@ -1050,7 +1054,7 @@ def _decode_cursor(text: str) -> UploadCursor:
 
     Raises
     ------
-    lakana_core.errors.ValidationError
+    lakana_core.errors.CursorInvalidError
         Mapped to 422, if `text` is not a cursor this server could have issued: not base64url or
         JSON, not an object with a string time and a string id, a time without a zone or one that
         cannot be converted to UTC, or an id that is not a UUID. It is never echoed.
@@ -1062,15 +1066,15 @@ def _decode_cursor(text: str) -> UploadCursor:
             and isinstance(data.get("c"), str)
             and isinstance(data.get("i"), str)
         ):
-            raise ValidationError(_BAD_CURSOR)
+            raise CursorInvalidError(_BAD_CURSOR)
         created_at = datetime.fromisoformat(data["c"])
         if created_at.tzinfo is None:
-            raise ValidationError(_BAD_CURSOR)
+            raise CursorInvalidError(_BAD_CURSOR)
         # the database binds UTC: a time that cannot be converted would fail there, as a 500
         created_at = created_at.astimezone(UTC)
         upload_id = uuid.UUID(data["i"])
     except (binascii.Error, ValueError, OverflowError) as exc:
-        raise ValidationError(_BAD_CURSOR) from exc
+        raise CursorInvalidError(_BAD_CURSOR) from exc
     return UploadCursor(created_at, upload_id)
 
 
@@ -1078,8 +1082,7 @@ def _decode_cursor(text: str) -> UploadCursor:
 def list_uploads(
     env: str,
     name: str | None = Query(default=None, max_length=1400),
-    limit: int = Query(default=100, ge=1, le=500),
-    cursor: str | None = Query(default=None, max_length=512),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: ArtifactService = Depends(get_artifact_service),
 ) -> ArtifactUploadPage:
@@ -1098,11 +1101,8 @@ def list_uploads(
         Environment name.
     name
         Only this artifact, as ``namespace.name``.
-    limit
-        Most uploads in the page (1 to 500).
-    cursor
-        A previous page's `next_cursor`, to fetch the page after it. The same `name` must be sent
-        with every page.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -1123,8 +1123,9 @@ def list_uploads(
         Mapped to 422, if `name` is not ``namespace.name`` or `cursor` is not one this server
         issued.
     """
+    cursor = paging.cursor
     position = None if cursor is None else _decode_cursor(cursor)
-    page = service.list_uploads(principal, env, name=name, limit=limit, after=position)
+    page = service.list_uploads(principal, env, name=name, limit=paging.limit, after=position)
     return ArtifactUploadPage(
         items=[
             ArtifactUploadItemOut(
@@ -1135,41 +1136,34 @@ def list_uploads(
             )
             for u in page.items
         ],
-        next_cursor=None if page.next is None else _encode_cursor(page.next),
+        next_cursor=paging.next(None if page.next is None else _encode_cursor(page.next)),
     )
 
 
-@environment_router.get("", response_model=list[ArtifactOut], responses=errors(403, 404))
+@environment_router.get("", response_model=Page[ArtifactOut], responses=errors(403, 404))
 def list_artifacts(
     env: str,
-    response: Response,
     namespace: str | None = Query(default=None, max_length=1024),
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: TableCursorParam = None,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: ArtifactService = Depends(get_artifact_service),
-) -> list[ArtifactOut]:
+) -> Page[ArtifactOut]:
     """List the artifacts of an environment, one page at a time.
 
-    Lists the artifacts of the environment that the caller may read. A caller who may read
-    the environment but no artifact gets an empty list, so that an empty list reveals
-    nothing. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and
-    422 when the namespace path is malformed or the cursor is not one this list issued. The
-    cursor of the next page is in the `X-Next-Cursor` response header and is absent on the
-    last page.
+    Lists the artifacts of the environment that the caller may read. A caller who may read the
+    environment but no artifact gets an empty list, so that an empty list reveals nothing. Needs
+    `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 when the namespace
+    path is malformed or the cursor is not one this list issued. `next_cursor` is the `cursor` of
+    the next page and `null` on the last.
 
     Parameters
     ----------
     env
         Environment name.
-    response
-        The response, for the cursor header.
     namespace
         Only this dot-joined namespace path.
-    limit
-        Most artifacts returned (1 to 200).
-    cursor
-        The `X-Next-Cursor` of the previous page; send the same `namespace`.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -1177,7 +1171,7 @@ def list_artifacts(
 
     Returns
     -------
-    list of ArtifactOut
+    Page of ArtifactOut
         This page, ordered by namespace and name.
 
     Raises
@@ -1190,9 +1184,10 @@ def list_artifacts(
         Mapped to 422, if the namespace path is malformed or the cursor is not valid.
     """
     parsed = None if namespace is None else NamespacePath.from_parts(namespace.split("."))
-    page = service.list_artifacts(principal, env, parsed, limit=limit, cursor=cursor)
-    set_next_cursor(response, page.next_cursor)
-    return [artifact_out(view) for view in page.items]
+    page = service.list_artifacts(principal, env, parsed, limit=paging.limit, cursor=paging.cursor)
+    return Page(
+        items=[artifact_out(view) for view in page.items], next_cursor=paging.next(page.next_cursor)
+    )
 
 
 @router.get("/{name}", response_model=ArtifactOut, responses=errors(403, 404))
@@ -1239,14 +1234,15 @@ def get_artifact(
     return artifact_out(service.get_artifact(principal, artifact_ref(env, path, name)))
 
 
-@router.get("/{name}/versions", response_model=list[ArtifactVersionOut], responses=errors(403, 404))
+@router.get("/{name}/versions", response_model=Page[ArtifactVersionOut], responses=errors(403, 404))
 def list_versions(
     env: str,
     path: str,
     name: str,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: ArtifactService = Depends(get_artifact_service),
-) -> list[ArtifactVersionOut]:
+) -> Page[ArtifactVersionOut]:
     """List the versions of an artifact.
 
     Lists the versions newest first, deleted ones included, without their files. A task
@@ -1262,6 +1258,8 @@ def list_versions(
         Dot-joined namespace path.
     name
         Artifact name.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -1269,7 +1267,7 @@ def list_versions(
 
     Returns
     -------
-    list of ArtifactVersionOut
+    Page of ArtifactVersionOut
         The versions.
 
     Raises
@@ -1280,10 +1278,13 @@ def list_versions(
         Mapped to 404, if the caller may read the name and no artifact has it.
     """
     withhold = is_task_caller(principal)
-    return [
-        version_out(view, withhold_producer=withhold)
-        for view in service.list_versions(principal, artifact_ref(env, path, name))
-    ]
+    page = service.list_versions(
+        principal, artifact_ref(env, path, name), limit=paging.limit, cursor=paging.cursor
+    )
+    return Page(
+        items=[version_out(view, withhold_producer=withhold) for view in page.items],
+        next_cursor=paging.next(page.next_cursor),
+    )
 
 
 @router.get(

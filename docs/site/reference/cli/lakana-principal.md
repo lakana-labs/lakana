@@ -33,7 +33,7 @@ List principals, newest first, or sorted by --sort and --order.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `--search` | text | none | Only names that contain this text, in any letter case. |
-| `--limit` | whole number, 1 to 200 | none | Most rows to list (default 100). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 | `--sort` | text | none | What to sort by: created (the default, newest first), name or status (the active first). |
 | `--order` | text | none | asc or desc; without it, the direction each --sort field has by default. |

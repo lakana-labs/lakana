@@ -19,6 +19,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
 
 from lakana_core.audit.service import (
     AUDIT_DEFAULT_SORT,
@@ -28,15 +29,20 @@ from lakana_core.audit.service import (
     audit_cursor_types,
 )
 from lakana_core.auth import PrincipalRef
-from lakana_core.errors import ValidationError
+from lakana_core.errors import CursorInvalidError
 from lakana_core.models import AuditEventFilter, AuditEventType
-from lakana_core.pagination import decode_sorted_cursor, encode_sorted_cursor
-from lakana_server.api.platform.listing import OrderParam, PlaceCursorParam, SortParam
+from lakana_core.pagination import decode_sorted_cursor, encode_sorted_cursor, stores_nul
+from lakana_server.api.platform.listing import (
+    OrderParam,
+    Paging,
+    SortParam,
+    get_paging,
+)
 from lakana_server.api.platform.namespace_forms import dotted_namespace
 from lakana_server.api.platform.schemas import AuditEventOut, AuditEventPage
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
-from lakana_server.deps import get_audit_service, get_principal
+from lakana_server.deps import get_audit_service, get_principal, get_session
 
 router = APIRouter(
     route_class=AuthenticateFirstRoute,
@@ -78,13 +84,15 @@ def _encode_cursor(position: AuditCursor) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
-def _decode_cursor(cursor: str) -> AuditCursor:
+def _decode_cursor(cursor: str, *, nul: bool) -> AuditCursor:
     """Decode a cursor produced by `_encode_cursor`.
 
     Parameters
     ----------
     cursor
         The `?cursor=` value a client sent back.
+    nul
+        Whether the database can hold a NUL in a name (`stores_nul`).
 
     Returns
     -------
@@ -93,7 +101,7 @@ def _decode_cursor(cursor: str) -> AuditCursor:
 
     Raises
     ------
-    ValidationError
+    CursorInvalidError
         If `cursor` is not one this server could have issued: not base64url,
         not the expected JSON shape, or carrying a timestamp without an
         offset or one that cannot be converted to UTC.
@@ -104,11 +112,11 @@ def _decode_cursor(cursor: str) -> AuditCursor:
         if isinstance(data, dict) and data.get("k") == _SORTED_KIND:
             sort = data.get("s")
             if not isinstance(sort, str):
-                raise ValidationError(_BAD_CURSOR)
-            at = decode_sorted_cursor(_SORTED_KIND, sort, cursor, audit_cursor_types(sort))
+                raise CursorInvalidError(_BAD_CURSOR)
+            at = decode_sorted_cursor(_SORTED_KIND, sort, cursor, audit_cursor_types(sort), nul=nul)
             occurred_at = at.values[-1]
             if not isinstance(occurred_at, datetime):
-                raise ValidationError(_BAD_CURSOR)
+                raise CursorInvalidError(_BAD_CURSOR)
             return AuditCursor(occurred_at=occurred_at, id=at.id, sort=sort, values=at.values)
         if not (
             isinstance(data, dict)
@@ -116,15 +124,15 @@ def _decode_cursor(cursor: str) -> AuditCursor:
             and isinstance(data.get("i"), str)
             and isinstance(data.get("s", AUDIT_DEFAULT_SORT), str)
         ):
-            raise ValidationError(_BAD_CURSOR)
+            raise CursorInvalidError(_BAD_CURSOR)
         occurred_at = datetime.fromisoformat(data["o"])
         if occurred_at.tzinfo is None:
-            raise ValidationError(_BAD_CURSOR)
+            raise CursorInvalidError(_BAD_CURSOR)
         # the database binds UTC: a time that cannot be converted would fail there, as a 500
         occurred_at = occurred_at.astimezone(UTC)
         event_id = uuid.UUID(data["i"])
     except (binascii.Error, ValueError, OverflowError) as exc:
-        raise ValidationError(_BAD_CURSOR) from exc
+        raise CursorInvalidError(_BAD_CURSOR) from exc
     return AuditCursor(occurred_at=occurred_at, id=event_id, sort=data.get("s", AUDIT_DEFAULT_SORT))
 
 
@@ -174,12 +182,12 @@ def list_audit_events(
     ),
     since: datetime | None = None,
     until: datetime | None = None,
-    limit: int = Query(default=100, ge=1, le=500),
-    cursor: PlaceCursorParam = None,
+    paging: Paging = Depends(get_paging),
     sort: SortParam = None,
     order: OrderParam = None,
     p: PrincipalRef = Depends(get_principal),
     audit: AuditService = Depends(get_audit_service),
+    session: Session = Depends(get_session),
 ) -> AuditEventPage:
     """List audit events.
 
@@ -213,12 +221,8 @@ def list_audit_events(
         Only return events at or after this time, if given.
     until
         Only return events at or before this time, if given.
-    limit
-        The maximum number of events to return. Defaults to 100, must be
-        between 1 and 500 inclusive; an out-of-range value is rejected with
-        a 422 rather than silently clamped or ignored.
-    cursor
-        A previous page's `next_cursor`, to fetch the page after it.
+    paging
+        The page size, and where in the list the page starts.
     sort
         What the log is sorted by: `occurred` (the default), `event` (the type), `who` (the
         principal's name; an event of none last) or `on` (the environment, namespace and
@@ -230,6 +234,8 @@ def list_audit_events(
         The acting principal.
     audit
         The audit service.
+    session
+        The request's database session, which says what a stored name may hold.
 
     Returns
     -------
@@ -258,7 +264,8 @@ def list_audit_events(
     A page that shows or filters on another principal's events is recorded as
     `ACTIVITY_VIEWED` before it is returned.
     """
-    position = None if cursor is None else _decode_cursor(cursor)
+    cursor = paging.cursor
+    position = None if cursor is None else _decode_cursor(cursor, nul=stores_nul(session))
     page = audit.query(
         p,
         event_type=None if event_type is None else AuditEventType(event_type.value),
@@ -268,10 +275,12 @@ def list_audit_events(
         principal_name=principal_name,
         since=since,
         until=until,
-        limit=limit,
+        limit=paging.limit,
         cursor=position,
         sort=sort,
         order=order,
     )
     next_cursor = None if page.next_cursor is None else _encode_cursor(page.next_cursor)
-    return AuditEventPage(items=[_to_out(event) for event in page.items], next_cursor=next_cursor)
+    return AuditEventPage(
+        items=[_to_out(event) for event in page.items], next_cursor=paging.next(next_cursor)
+    )

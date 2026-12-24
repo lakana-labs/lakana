@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport
+from lakana._http import HttpTransport, whole_list
 from lakana._models import (
     AccessApplyResult,
     AccessChange,
@@ -327,7 +327,7 @@ class Access:
         InvalidResponse
             If the answer is not a list of managed scopes.
         """
-        data = self._transport.request(ROUTES["access.managed_scopes"]).json()
+        data = whole_list(self._transport, ROUTES["access.managed_scopes"]).items
         try:
             return [
                 ManagedScopeBrief(

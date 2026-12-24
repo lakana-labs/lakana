@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any, TypedDict, Unpack
 
-from lakana._http import NEXT_CURSOR_HEADER, HttpTransport, every_page, query_params
+from lakana._http import HttpTransport, every_page, json_page, query_params, whole_list
 from lakana._models import Group, GroupPage, Principal
 from lakana._routes import ROUTES
 from lakana.resources._override import override_params
@@ -101,7 +101,7 @@ class Groups:
         Parameters
         ----------
         limit
-            Most groups returned (1 to 200); `None` leaves it to the server (100).
+            Most groups returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same filters with every page.
         **filters
@@ -131,7 +131,7 @@ class Groups:
         member
             Only the groups this principal belongs to.
         limit
-            Most groups returned (1 to 200); `None` leaves it to the server (100).
+            Most groups returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same `search` and `member` with every
             page.
@@ -145,9 +145,10 @@ class Groups:
             ROUTES["groups.list"],
             params=query_params(q=search, member=member, limit=limit, cursor=cursor),
         )
+        page = json_page(response)
         return GroupPage(
-            items=[_group_from_json(item) for item in response.json()],
-            next_cursor=response.headers.get(NEXT_CURSOR_HEADER),
+            items=[_group_from_json(item) for item in page.items],
+            next_cursor=page.next_cursor,
         )
 
     def iter(self, *, page_size: int = 100, **filters: Unpack[GroupFilters]) -> Iterator[Group]:
@@ -156,7 +157,7 @@ class Groups:
         Parameters
         ----------
         page_size
-            Groups per request (1 to 200).
+            Groups per request (1 to 1,000).
         **filters
             The filters of `list_page`: `search`, `member`.
 
@@ -210,10 +211,10 @@ class Groups:
         lakana.errors.NotFound
             If no group of this name exists.
         """
-        response = self._transport.request(
-            ROUTES["groups.list_members"], path_params={"name": name}
+        found = whole_list(
+            self._transport, ROUTES["groups.list_members"], path_params={"name": name}
         )
-        return [_principal_from_json(item) for item in response.json()]
+        return [_principal_from_json(item) for item in found.items]
 
     def _membership(
         self, route: str, name: str, principal_name: str, override_reason: str | None

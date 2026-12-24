@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -10,10 +10,14 @@ import httpx
 import pytest
 
 from lakana._config import ResolvedConfig
-from lakana._http import NEXT_CURSOR_HEADER, HttpTransport, csv_param
-from lakana.errors import NotFound
+from lakana._http import HttpTransport, csv_param
+from lakana.cli.checks import _listed
+from lakana.client import Client
+from lakana.errors import InvalidResponse, NotFound
 from lakana.resources.artifacts import Artifacts
 from lakana.resources.audit_events import AuditEvents
+from lakana.resources.catalog import Catalog
+from lakana.resources.checks import Checks
 from lakana.resources.connections import Connections
 from lakana.resources.deploys import Deploys, OrphanTables
 from lakana.resources.jobs import Jobs
@@ -22,7 +26,9 @@ from lakana.resources.principals import Principals
 from lakana.resources.queries import Queries
 from lakana.resources.runs import Runs
 from lakana.resources.saved_queries import SavedQueries
+from lakana.resources.secrets import Secrets
 from lakana.resources.tables import Tables
+from lakana.resources.tokens import Tokens
 
 _CONFIG = ResolvedConfig(url="http://api.example", token="lakana_pat_abc_supersecret")
 _RUN: dict[str, Any] = {
@@ -76,16 +82,20 @@ _DEPLOY: dict[str, Any] = {
 
 
 def _transport(
-    pages: list[tuple[list[dict[str, Any]], str | None]], seen: list[httpx.Request]
+    pages: list[tuple[list[dict[str, Any]], str | None]],
+    seen: list[httpx.Request],
+    more: dict[str, Any] | None = None,
 ) -> HttpTransport:
     """Build a transport that answers successive requests with successive pages.
 
     Parameters
     ----------
     pages
-        The body and the `X-Next-Cursor` header (or `None`) of each answer; the last repeats.
+        The items and the next cursor (or `None`) of each answer; the last repeats.
     seen
         Where to record the requests.
+    more
+        What else every body says.
 
     Returns
     -------
@@ -96,8 +106,7 @@ def _transport(
     def handler(request: httpx.Request) -> httpx.Response:
         body, cursor = pages[min(len(seen), len(pages) - 1)]
         seen.append(request)
-        headers = {} if cursor is None else {NEXT_CURSOR_HEADER: cursor}
-        return httpx.Response(200, json=body, headers=headers)
+        return httpx.Response(200, json={"items": body, "next_cursor": cursor, **(more or {})})
 
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url=_CONFIG.url)
     return HttpTransport(_CONFIG, http_client=client)
@@ -277,7 +286,9 @@ def test_query_environments_reads_name_and_protection() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(200, json=[{"name": "prod", "protected": True}])
+        return httpx.Response(
+            200, json={"items": [{"name": "prod", "protected": True}], "next_cursor": None}
+        )
 
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url=_CONFIG.url)
     found = Queries(HttpTransport(_CONFIG, http_client=client)).environments()
@@ -522,7 +533,7 @@ _ARTIFACT: dict[str, Any] = {
 def test_orphans_list_says_kind_and_existence_and_reads_the_cursor_of_the_body() -> None:
     seen: list[httpx.Request] = []
     body = {
-        "orphans": [{**_ORPHAN, "exists": False}],
+        "items": [{**_ORPHAN, "exists": False}],
         "hidden": 2,
         "next_cursor": "o1",
     }
@@ -535,8 +546,8 @@ def test_orphans_list_says_kind_and_existence_and_reads_the_cursor_of_the_body()
 def test_orphans_iter_walks_every_page() -> None:
     seen: list[httpx.Request] = []
     bodies = [
-        {"orphans": [{**_ORPHAN, "exists": True}], "hidden": 0, "next_cursor": "o1"},
-        {"orphans": [{**_ORPHAN, "exists": True}], "hidden": 0, "next_cursor": None},
+        {"items": [{**_ORPHAN, "exists": True}], "hidden": 0, "next_cursor": "o1"},
+        {"items": [{**_ORPHAN, "exists": True}], "hidden": 0, "next_cursor": None},
     ]
     assert len(list(OrphanTables(_object_transport(bodies, seen)).iter("dev", page_size=1))) == 2
     assert [r.url.params.get("cursor") for r in seen] == [None, "o1"]
@@ -655,7 +666,9 @@ def test_every_sortable_list_sends_the_sort_and_the_order(
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(200, json=body)
+        return httpx.Response(
+            200, json={"items": body, "next_cursor": None} if isinstance(body, list) else body
+        )
 
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url=_CONFIG.url)
     call(HttpTransport(_CONFIG, http_client=client))
@@ -668,3 +681,93 @@ def test_a_list_without_a_sort_sends_none() -> None:
     seen: list[httpx.Request] = []
     Runs(_transport([([], None)], seen)).list("dev")
     assert "sort" not in seen[0].url.params and "order" not in seen[0].url.params
+
+
+_SECRET: dict[str, Any] = {
+    "id": "s1",
+    "name": "s3-creds",
+    "environment": "dev",
+    "created_by": "admin1",
+    "created_at": "2024-01-01T00:00:00+00:00",
+}
+
+
+@pytest.mark.parametrize(
+    ("read", "row"),
+    [
+        (lambda http: Queries(http).environments(), {"name": "dev", "protected": False}),
+        (lambda http: Secrets(http).list("dev"), _SECRET),
+        (lambda http: Tokens(http).list("ada"), {"key_id": "k", "name": "n", "last_used_at": None}),
+        (lambda http: Catalog(http).languages().languages, "de"),
+    ],
+    ids=["environments", "secrets", "tokens", "languages"],
+)
+def test_a_whole_list_longer_than_one_page_is_complete(
+    read: Callable[[HttpTransport], Sequence[object]],
+    row: object,
+) -> None:
+    """A method that promises the whole list reads page after page until no cursor comes."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        page = len(seen)
+        seen.append(request)
+        body = {"items": [row] * 2, "next_cursor": f"c{page + 1}" if page < 2 else None}
+        return httpx.Response(200, json={**body, "main_language": "en"})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler), base_url=_CONFIG.url)
+    assert len(read(HttpTransport(_CONFIG, http_client=client))) == 6
+    assert [r.url.params.get("cursor") for r in seen] == [None, "c1", "c2"]
+    assert {r.url.params["limit"] for r in seen} == {"1000"}
+
+
+def _search(transport: HttpTransport) -> list[Any]:
+    """Search through a transport, for more hits than one page holds.
+
+    Parameters
+    ----------
+    transport
+        The transport.
+
+    Returns
+    -------
+    list
+        The hits.
+    """
+    client = Client(url=_CONFIG.url, token=_CONFIG.token, http_client=transport._client)
+    return client.search("dev", "orders", limit=1000).results
+
+
+_READERS: dict[str, Callable[[HttpTransport], Any]] = {
+    "search": _search,
+    "checks": lambda t: list(Checks(t).iter("dev")),
+    "audit events": lambda t: list(AuditEvents(t).iter()),
+    "tables": lambda t: list(Catalog(t).iter()),
+    "runs": lambda t: list(Runs(t).iter("dev")),
+    "uploads": lambda t: list(Artifacts(t).iter_uploads("dev")),
+    "the command's checks": lambda t: _listed(Checks(t), "dev", None, 50),
+}
+"""What reads a list to its end, by the list."""
+
+_REST: dict[str, Any] = {"total": 0, "capped": False, "hidden": 0}
+"""What some lists say beside their page."""
+
+
+@pytest.mark.parametrize("reader", _READERS)
+def test_a_reader_stops_when_the_server_repeats_a_cursor(reader: str) -> None:
+    """Also when the pages are empty, which no count of rows would ever end."""
+    seen: list[httpx.Request] = []
+    transport = _transport([([], "a"), ([], "b"), ([], "a")], seen, _REST)
+    with pytest.raises(InvalidResponse, match="same page cursor twice"):
+        _READERS[reader](transport)
+    assert len(seen) == 3
+
+
+@pytest.mark.parametrize("reader", ["search", "checks"])
+def test_a_reader_stops_after_a_hundred_empty_pages(reader: str) -> None:
+    """A server that counts its cursors up without a row does not hold a client for ever."""
+    seen: list[httpx.Request] = []
+    transport = _transport([([], str(n)) for n in range(200)], seen, _REST)
+    with pytest.raises(InvalidResponse, match="100 empty pages in a row"):
+        _READERS[reader](transport)
+    assert len(seen) == 100

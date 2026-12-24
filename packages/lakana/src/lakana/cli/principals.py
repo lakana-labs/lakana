@@ -87,7 +87,7 @@ def list_principals(
     search
         Only names that contain this text.
     limit
-        Most principals returned (1 to 200); the server's default when omitted.
+        Most principals returned (1 to 1,000); the server's default when omitted.
     cursor
         The cursor of the page to show.
     sort

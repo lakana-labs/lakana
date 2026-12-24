@@ -35,7 +35,7 @@ Each row says when the token expires, and exceeds_policy is True for a working t
 |---|---|---|---|
 | `PRINCIPAL` | text | none | Whose tokens to list; yours when left out. |
 | `--all` | flag | off | List every owner's live tokens, with an owner column (admin only). |
-| `--limit` | whole number, 1 to 200 | none | Most rows to list (default 100). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 
 ## `lakana token revoke`

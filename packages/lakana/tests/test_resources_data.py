@@ -169,15 +169,18 @@ def test_environments_list_parses_every_item() -> None:
         assert request.url.path == "/api/v1/environments"
         return httpx.Response(
             200,
-            json=[
-                {
-                    "name": "dev",
-                    "storage_root": "file:///tmp/dev",
-                    "storage_secret_ref": None,
-                    "is_protected": False,
-                    "properties": {},
-                }
-            ],
+            json={
+                "items": [
+                    {
+                        "name": "dev",
+                        "storage_root": "file:///tmp/dev",
+                        "storage_secret_ref": None,
+                        "is_protected": False,
+                        "properties": {},
+                    }
+                ],
+                "next_cursor": None,
+            },
         )
 
     environments = Environments(_transport(handler))
@@ -234,7 +237,7 @@ def test_environments_restore_posts_and_list_deleted_asks_for_them() -> None:
             return httpx.Response(
                 200, json={**_DELETED_ENV, "deleted_at": None, "purge_after": None}
             )
-        return httpx.Response(200, json=[_DELETED_ENV])
+        return httpx.Response(200, json={"items": [_DELETED_ENV], "next_cursor": None})
 
     environments = Environments(_transport(handler))
     restored = environments.restore("dev")
@@ -242,7 +245,7 @@ def test_environments_restore_posts_and_list_deleted_asks_for_them() -> None:
 
     assert seen == [
         ("POST", "/api/v1/environments/dev/restore", ""),
-        ("GET", "/api/v1/environments", "deleted=true"),
+        ("GET", "/api/v1/environments", "deleted=true&limit=1000"),
     ]
     assert (restored.deleted_at, restored.purge_after) == (None, None)
     assert listed.purge_after == datetime(2026, 10, 27, 10, tzinfo=UTC)
@@ -369,7 +372,9 @@ def test_namespaces_list_parses_every_item() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/v1/environments/dev/namespaces"
-        return httpx.Response(200, json=[{"path": "gold", "properties": {}}])
+        return httpx.Response(
+            200, json={"items": [{"path": "gold", "properties": {}}], "next_cursor": None}
+        )
 
     namespaces = Namespaces(_transport(handler))
     result = namespaces.list("dev")
@@ -426,15 +431,18 @@ def test_tables_list_sends_the_namespace_path() -> None:
         assert request.url.path == "/api/v1/environments/dev/namespaces/gold/tables"
         return httpx.Response(
             200,
-            json=[
-                {
-                    "name": "sales",
-                    "namespace": "gold",
-                    "uuid": "u1",
-                    "metadata_location": "loc1",
-                    "schema": [],
-                }
-            ],
+            json={
+                "items": [
+                    {
+                        "name": "sales",
+                        "namespace": "gold",
+                        "uuid": "u1",
+                        "metadata_location": "loc1",
+                        "schema": [],
+                    }
+                ],
+                "next_cursor": None,
+            },
         )
 
     tables = Tables(_transport(handler))
@@ -856,17 +864,20 @@ def test_tables_list_dropped_reads_the_dropped_tables_route() -> None:
         seen.append(request.url.path)
         return httpx.Response(
             200,
-            json=[
-                {
-                    "name": "sales",
-                    "namespace": "bronze",
-                    "uuid": "u1",
-                    "kind": "TABLE",
-                    "dropped_at": "2026-10-19T12:00:00Z",
-                    "purge_after": "2026-10-26T12:00:00Z",
-                    "restorable": True,
-                }
-            ],
+            json={
+                "items": [
+                    {
+                        "name": "sales",
+                        "namespace": "bronze",
+                        "uuid": "u1",
+                        "kind": "TABLE",
+                        "dropped_at": "2026-10-19T12:00:00Z",
+                        "purge_after": "2026-10-26T12:00:00Z",
+                        "restorable": True,
+                    }
+                ],
+                "next_cursor": None,
+            },
         )
 
     (dropped,) = Tables(_transport(handler)).list_dropped("dev", "bronze")
@@ -3911,7 +3922,7 @@ def test_tables_list_sends_the_model_kind_and_lang_only_when_given() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(200, json=[_MODEL_TABLE])
+        return httpx.Response(200, json={"items": [_MODEL_TABLE], "next_cursor": None})
 
     tables = Tables(_transport(handler))
     tables.list("dev", "gold")
@@ -3919,9 +3930,9 @@ def test_tables_list_sends_the_model_kind_and_lang_only_when_given() -> None:
     tables.list("dev", "gold", model_kind="fact", lang="de")
 
     assert [dict(r.url.params) for r in seen] == [
-        {},
-        {"model_kind": "fact"},
-        {"model_kind": "fact", "lang": "de"},
+        {"limit": "1000"},
+        {"model_kind": "fact", "limit": "1000"},
+        {"model_kind": "fact", "lang": "de", "limit": "1000"},
     ]
     assert fact.model is not None
 

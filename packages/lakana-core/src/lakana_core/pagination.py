@@ -21,10 +21,10 @@ from __future__ import annotations
 import base64
 import binascii
 import enum
+import functools
 import itertools
 import json
 import math
-import unicodedata
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -45,7 +45,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
-from lakana_core.errors import ValidationError
+from lakana_core.errors import CursorInvalidError, CursorMismatchError, ValidationError
 from lakana_core.models.namespace import NAMESPACE_PATH_MAX
 from lakana_core.models.repository import REPOSITORY_NAME_MAX
 from lakana_core.models.table import TABLE_NAME_MAX
@@ -157,32 +157,24 @@ def decode_cursor(kind: str, cursor: str) -> Position:
 
     Raises
     ------
-    ValidationError
-        If `cursor` is not one this server could have issued, belongs to another list, or came
-        from the list sorted by a chosen key (`sorted_page`).
+    CursorInvalidError
+        If `cursor` is not one this server could have issued for this list.
+    CursorMismatchError
+        If it came from another list or another sort; the message says to start again.
     """
+    data = _cursor_body(kind, cursor)
+    if isinstance(data.get("s"), str):
+        raise CursorMismatchError(_SORTED_NOT_DEFAULT.format(actual=data["s"]))
+    created, row_id, part = data.get("o"), data.get("i"), data.get("p", 0)
+    if not (isinstance(created, str) and isinstance(row_id, str) and isinstance(part, int)):
+        raise CursorInvalidError(_BAD_CURSOR)
     try:
-        data = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
-        if isinstance(data, dict) and data.get("k") == kind and isinstance(data.get("s"), str):
-            raise ValidationError(_SORTED_NOT_DEFAULT.format(actual=data["s"]))
-        if not (
-            isinstance(data, dict)
-            and isinstance(data.get("k"), str)
-            and isinstance(data.get("o"), str)
-            and isinstance(data.get("i"), str)
-            and isinstance(data.get("p", 0), int)
-        ):
-            raise ValidationError(_BAD_CURSOR)
-        at = datetime.fromisoformat(data["o"])
+        at = datetime.fromisoformat(created)
         if at.tzinfo is None:
-            raise ValidationError(_BAD_CURSOR)
-        at = at.astimezone(UTC)
-        row_id = uuid.UUID(data["i"])
-    except (binascii.Error, ValueError, OverflowError) as exc:
-        raise ValidationError(_BAD_CURSOR) from exc
-    if data["k"] != kind:
-        raise ValidationError(_OTHER_LIST.format(expected=kind, actual=data["k"]))
-    return Position(at=at, id=row_id, part=data.get("p", 0))
+            raise CursorInvalidError(_BAD_CURSOR)
+        return Position(at=at.astimezone(UTC), id=uuid.UUID(row_id), part=part)
+    except (ValueError, OverflowError) as exc:
+        raise CursorInvalidError(_BAD_CURSOR) from exc
 
 
 def parse_choices(
@@ -297,17 +289,19 @@ def _cursor_body(kind: str, cursor: str) -> dict[str, object]:
 
     Raises
     ------
-    ValidationError
-        If `cursor` is no base64url JSON object naming a list, or names another list.
+    CursorInvalidError
+        If `cursor` is not one this server could have issued for this list.
+    CursorMismatchError
+        If it came from another list or another sort; the message says to start again.
     """
     try:
         data = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
     except (binascii.Error, ValueError) as exc:
-        raise ValidationError(_BAD_CURSOR) from exc
+        raise CursorInvalidError(_BAD_CURSOR) from exc
     if not isinstance(data, dict) or not isinstance(data.get("k"), str):
-        raise ValidationError(_BAD_CURSOR)
+        raise CursorInvalidError(_BAD_CURSOR)
     if data["k"] != kind:
-        raise ValidationError(_OTHER_LIST.format(expected=kind, actual=data["k"]))
+        raise CursorMismatchError(_OTHER_LIST.format(expected=kind, actual=data["k"]))
     return data
 
 
@@ -333,7 +327,7 @@ def encode_key_cursor(kind: str, key: str) -> str:
     return base64.urlsafe_b64encode(body.encode("utf-8", "surrogatepass")).rstrip(b"=").decode()
 
 
-def decode_key_cursor(kind: str, cursor: str) -> str:
+def decode_key_cursor(kind: str, cursor: str, *, nul: bool = False) -> str:
     """Decode a cursor produced by `encode_key_cursor` for the list `kind`.
 
     Parameters
@@ -342,6 +336,9 @@ def decode_key_cursor(kind: str, cursor: str) -> str:
         The list being read.
     cursor
         The value a client sent back.
+    nul
+        Whether a stored text may hold a NUL here: never in PostgreSQL, which would refuse to
+        compare with one.
 
     Returns
     -------
@@ -350,26 +347,33 @@ def decode_key_cursor(kind: str, cursor: str) -> str:
 
     Raises
     ------
-    ValidationError
-        If `cursor` is not one this server could have issued, belongs to another list, or came
-        from the list sorted by a chosen key (`sorted_page`).
+    CursorInvalidError
+        If `cursor` is not one this server could have issued for this list.
+    CursorMismatchError
+        If it came from another list or another sort; the message says to start again.
     """
     body = _cursor_body(kind, cursor)
     if isinstance(body.get("s"), str):
-        raise ValidationError(_SORTED_NOT_DEFAULT.format(actual=body["s"]))
+        raise CursorMismatchError(_SORTED_NOT_DEFAULT.format(actual=body["s"]))
     key = body.get("n")
     if not isinstance(key, str):
-        raise ValidationError(_BAD_CURSOR)
-    return _stored_text(key)
+        raise CursorInvalidError(_BAD_CURSOR)
+    return _stored_text(key, nul=nul)
 
 
-def _stored_text(value: str) -> str:
+def _stored_text(value: str, *, nul: bool) -> str:
     """Refuse a cursor's text that no stored name or key can hold.
+
+    A control character is none of these: a name from before names were checked may hold one,
+    and a list accepts every cursor it issues.
 
     Parameters
     ----------
     value
         A text a client sent back in a cursor.
+    nul
+        Whether a stored text may hold a NUL here: never in PostgreSQL, which would refuse to
+        compare with one.
 
     Returns
     -------
@@ -378,13 +382,29 @@ def _stored_text(value: str) -> str:
 
     Raises
     ------
-    ValidationError
-        If it holds a control character or a lone surrogate: names and keys never do, and a NUL
-        or a lone surrogate is one the database driver could not take.
+    CursorInvalidError
+        If it holds a lone surrogate, which neither database stores, or a NUL where none is
+        stored: the driver could not take it.
     """
-    if any(unicodedata.category(c) in ("Cc", "Cs") for c in value):
-        raise ValidationError(_BAD_CURSOR)
+    if any("\ud800" <= c <= "\udfff" for c in value) or ("\x00" in value and not nul):
+        raise CursorInvalidError(_BAD_CURSOR)
     return value
+
+
+def stores_nul(session: Session) -> bool:
+    """Say whether a text of this database may hold a NUL.
+
+    Parameters
+    ----------
+    session
+        The session the list is read in.
+
+    Returns
+    -------
+    bool
+        True for SQLite, which stores and compares one like any character; PostgreSQL refuses it.
+    """
+    return session.get_bind().dialect.name == "sqlite"
 
 
 def by_key(
@@ -431,7 +451,7 @@ def by_key(
     if limit < 1:
         raise ValidationError(f"limit must be at least 1, got {limit}.")
     if cursor is not None:
-        query = query.where(key > decode_key_cursor(kind, cursor))
+        query = query.where(key > decode_key_cursor(kind, cursor, nul=stores_nul(session)))
     rows = list(session.execute(query.order_by(key).limit(limit + 1)).scalars())
     page = rows[:limit]
     next_cursor = encode_key_cursor(kind, key_of(page[-1])) if len(rows) > limit else None
@@ -464,6 +484,9 @@ class IntegerKey(NamedTuple):
 
 SMALLINT_KEY = IntegerKey(-(2**15), 2**15 - 1)
 """A key stored as a ``SMALLINT``."""
+
+INTEGER_KEY = IntegerKey(-(2**31), 2**31 - 1)
+"""A key stored as an ``INTEGER``."""
 
 BIGINT_KEY = IntegerKey(-(2**63), 2**63 - 1)
 """A key stored as a ``BIGINT``; a key given as plain `int` holds this range too."""
@@ -553,7 +576,7 @@ def encode_sorted_cursor(
     return base64.urlsafe_b64encode(text.encode("utf-8", "surrogatepass")).rstrip(b"=").decode()
 
 
-def _untagged(item: object, wanted: KeyType) -> CursorValue:
+def _untagged(item: object, wanted: KeyType, *, nul: bool) -> CursorValue:
     """Read one tagged sort key back, as the type the list expects.
 
     Parameters
@@ -562,6 +585,9 @@ def _untagged(item: object, wanted: KeyType) -> CursorValue:
         The ``[tag, value]`` pair a client sent back.
     wanted
         The type of the key at this place; an integer's range, or `int` for a ``BIGINT``.
+    nul
+        Whether a stored text may hold a NUL here: never in PostgreSQL, which would refuse to
+        compare with one.
 
     Returns
     -------
@@ -570,11 +596,11 @@ def _untagged(item: object, wanted: KeyType) -> CursorValue:
 
     Raises
     ------
-    ValidationError
+    CursorInvalidError
         If the pair is malformed, of another type, or holds what no stored key does.
     """
     if not isinstance(item, list) or len(item) != 2:
-        raise ValidationError(_BAD_CURSOR)
+        raise CursorInvalidError(_BAD_CURSOR)
     tag, value = item
     if tag == "n" and value is None:
         return None
@@ -587,21 +613,21 @@ def _untagged(item: object, wanted: KeyType) -> CursorValue:
             and span.low <= value <= span.high
         ):
             return value
-        raise ValidationError(_BAD_CURSOR)
+        raise CursorInvalidError(_BAD_CURSOR)
     if tag != _TAGS[wanted]:
-        raise ValidationError(_BAD_CURSOR)
+        raise CursorInvalidError(_BAD_CURSOR)
     if not isinstance(value, str):
-        raise ValidationError(_BAD_CURSOR)
+        raise CursorInvalidError(_BAD_CURSOR)
     if wanted is str:
-        return _stored_text(value)
+        return _stored_text(value, nul=nul)
     try:
         at = datetime.fromisoformat(value)
         if at.tzinfo is None:
-            raise ValidationError(_BAD_CURSOR)
+            raise CursorInvalidError(_BAD_CURSOR)
         # A zone that moves a time past the first or last day the calendar holds overflows.
         return at.astimezone(UTC)
     except (ValueError, OverflowError) as exc:
-        raise ValidationError(_BAD_CURSOR) from exc
+        raise CursorInvalidError(_BAD_CURSOR) from exc
 
 
 def decode_sorted_cursor(
@@ -609,6 +635,8 @@ def decode_sorted_cursor(
     sort: str,
     cursor: str,
     types: Sequence[KeyType],
+    *,
+    nul: bool = False,
 ) -> SortedPosition:
     """Decode a cursor produced by `encode_sorted_cursor` for the list `kind` in the sort `sort`.
 
@@ -622,6 +650,9 @@ def decode_sorted_cursor(
         The value a client sent back.
     types
         The type of each sort key, in order; an integer as the range of its column.
+    nul
+        Whether a stored text may hold a NUL here: never in PostgreSQL, which would refuse to
+        compare with one.
 
     Returns
     -------
@@ -630,24 +661,25 @@ def decode_sorted_cursor(
 
     Raises
     ------
-    ValidationError
-        If `cursor` is not one this server could have issued for these keys, or belongs to
-        another list or another sort; the message says to start again without it.
+    CursorInvalidError
+        If `cursor` is not one this server could have issued for this list.
+    CursorMismatchError
+        If it came from another list or another sort; the message says to start again.
     """
     data = _cursor_body(kind, cursor)
     if not isinstance(data.get("s"), str):
-        raise ValidationError(_BAD_CURSOR)
+        raise CursorInvalidError(_BAD_CURSOR)
     if data["s"] != sort:
-        raise ValidationError(_OTHER_SORT.format(expected=sort, actual=data["s"]))
+        raise CursorMismatchError(_OTHER_SORT.format(expected=sort, actual=data["s"]))
     values, raw_id = data.get("v"), data.get("i")
     if not isinstance(values, list) or len(values) != len(types) or not isinstance(raw_id, str):
-        raise ValidationError(_BAD_CURSOR)
+        raise CursorInvalidError(_BAD_CURSOR)
     try:
         row_id = uuid.UUID(raw_id)
     except ValueError as exc:
-        raise ValidationError(_BAD_CURSOR) from exc
+        raise CursorInvalidError(_BAD_CURSOR) from exc
     return SortedPosition(
-        tuple(_untagged(v, t) for v, t in zip(values, types, strict=True)), row_id
+        tuple(_untagged(v, t, nul=nul) for v, t in zip(values, types, strict=True)), row_id
     )
 
 
@@ -739,9 +771,10 @@ falls back to its task's asset (1,024). The others are shorter: a saved query's 
 (`NAME_KEY_MAX`, 600) with its environment's name (255), a run's job or repository name and a
 principal's name (255 each), a connection's (63)."""
 
-CURSOR_MAX_LENGTH = 4 * math.ceil((4 * LONGEST_KEY_CHARS + 512) / 3)
-"""The longest cursor a list issues: base64 of the keys' text at four UTF-8 bytes a character, and
-512 bytes for the JSON around them (the list's kind, the sort, a time, an id). The routes of the
+CURSOR_MAX_LENGTH = 4 * math.ceil((6 * LONGEST_KEY_CHARS + 512) / 3)
+"""The longest cursor a list issues: base64 of the keys' text at six bytes a character (a
+control character's JSON escape; any other takes four at most), and 512 bytes for the JSON around
+them (the list's kind, the sort, a time, an id). The routes of the
 lists whose cursors hold names take a `cursor` this long."""
 
 
@@ -749,19 +782,19 @@ PLACE_KEY_CHARS = 255 + NAMESPACE_PATH_MAX + TABLE_NAME_MAX
 """The most characters the keys of a sort by place hold (`place_keys`): an environment's name,
 a namespace's path and a table's name."""
 
-PLACE_CURSOR_MAX_LENGTH = 4 * math.ceil((4 * PLACE_KEY_CHARS + 512) / 3)
+PLACE_CURSOR_MAX_LENGTH = 4 * math.ceil((6 * PLACE_KEY_CHARS + 512) / 3)
 """The longest cursor of a list sorted by place (grants, row filters, column masks, the audit
-log): the three names at four UTF-8 bytes a character, and 512 bytes for the rest. The routes of
+log): the three names at six bytes a character, and 512 bytes for the rest. The routes of
 these lists take a `cursor` this long."""
 
-_BYTES_A_CHARACTER = 6
+_BYTES_A_CHARACTER = 7
 """The most bytes one character of a key's names takes in a key cursor of a list ordered in the
 database, the parts' own quotes and separators counted in. A letter is at most four bytes of
 UTF-8, and so is a quote or a backslash once the JSON of the key is a string in the cursor's
-JSON. Each part adds six bytes (two quotes, each escaped again, and the `, ` between parts), so
-the worst key is a path of one-character parts: ten bytes for each two characters, which is
-five a character exactly. Six a character leaves room above that. A control character never
-counts: `decode_key_cursor` refuses one."""
+JSON. A control character, which only an old name holds, is seven: the six of its escape, whose
+backslash is escaped again. Each part adds six bytes (two quotes, each escaped again, and the `, `
+between parts), so a path of one-character parts takes at most thirteen bytes for each two
+characters, less than seven a character."""
 
 
 def key_cursor_max_length(chars: int) -> int:
@@ -974,7 +1007,7 @@ def sorted_cursor_anchor(kind: str, cursor: str | None) -> datetime | None:
 
     Raises
     ------
-    ValidationError
+    CursorInvalidError
         If `cursor` is not one this server issued for `kind`, or its anchor is not a time with
         a zone.
     """
@@ -984,18 +1017,18 @@ def sorted_cursor_anchor(kind: str, cursor: str | None) -> datetime | None:
     if raw is None:
         return None
     if not isinstance(raw, str):
-        raise ValidationError(_BAD_CURSOR)
+        raise CursorInvalidError(_BAD_CURSOR)
     try:
         at = datetime.fromisoformat(raw)
         if at.tzinfo is None:
-            raise ValidationError(_BAD_CURSOR)
+            raise CursorInvalidError(_BAD_CURSOR)
         return at.astimezone(UTC)
     except (ValueError, OverflowError) as exc:
-        raise ValidationError(_BAD_CURSOR) from exc
+        raise CursorInvalidError(_BAD_CURSOR) from exc
 
 
 def read_sorted_position(
-    kind: str, sort: ListSort, cursor: str, keys: Sequence[SortKey]
+    kind: str, sort: ListSort, cursor: str, keys: Sequence[SortKey], *, nul: bool = False
 ) -> SortedPosition:
     """Read where the previous page of a list sorted by a chosen field ended.
 
@@ -1009,6 +1042,9 @@ def read_sorted_position(
         The `next_cursor` of the previous page.
     keys
         The field's keys, whose types the cursor holds.
+    nul
+        Whether a stored text may hold a NUL here: never in PostgreSQL, which would refuse to
+        compare with one.
 
     Returns
     -------
@@ -1017,13 +1053,12 @@ def read_sorted_position(
 
     Raises
     ------
-    ValidationError
-        If `cursor` is not one this server issued for this list in this sort; a cursor of the
-        list's default order says so.
+    CursorMismatchError
+        If it came from another list or another sort; the message says to start again.
     """
     if "s" not in _cursor_body(kind, cursor):
-        raise ValidationError(_DEFAULT_NOT_SORTED.format(expected=sort.name))
-    return decode_sorted_cursor(kind, sort.name, cursor, [k.type for k in keys])
+        raise CursorMismatchError(_DEFAULT_NOT_SORTED.format(expected=sort.name))
+    return decode_sorted_cursor(kind, sort.name, cursor, [k.type for k in keys], nul=nul)
 
 
 def keyset_sorted(
@@ -1120,7 +1155,11 @@ def sorted_page(
         raise ValidationError(f"limit must be at least 1, got {limit}.")
     width = len(query.column_descriptions)
     keys = field.keys
-    at = None if cursor is None else read_sorted_position(kind, sort, cursor, keys)
+    at = (
+        None
+        if cursor is None
+        else read_sorted_position(kind, sort, cursor, keys, nul=stores_nul(session))
+    )
     ordered = keyset_sorted(query, keys, row_id, sort.descending, at)
     rows = list(session.execute(ordered.limit(limit + 1)).all())
     page = rows[:limit]
@@ -1349,14 +1388,10 @@ def name_contains(column: InstrumentedAttribute[str], text: str) -> ColumnElemen
 
 
 LIST_LIMIT_DEFAULT = 100
-"""The page size of a list sorted in Python when the caller names none."""
+"""The page size of every list when the caller names none (the house rules for lists)."""
 
-LIST_LIMIT_MAX = 200
-"""The largest page size of a list sorted in Python."""
-
-PAGE_LIMIT_MAX = 1000
-"""The largest page size of a list that follows the house rules for lists (the models and their
-versions): 1 to 1,000, 100 by default. The older lists keep `LIST_LIMIT_MAX`."""
+LIST_LIMIT_MAX = 1000
+"""The largest page size of every list."""
 
 
 def instant_key(moment: datetime) -> str:
@@ -1375,6 +1410,33 @@ def instant_key(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def _comes_after(
+    key: tuple[str, ...], other: tuple[str, ...], descending: bool | tuple[bool, ...]
+) -> bool:
+    """Say whether a key comes after another in a list's order.
+
+    Parameters
+    ----------
+    key
+        The key asked about.
+    other
+        The key it is compared with.
+    descending
+        The list's direction, or one for each part of the key.
+
+    Returns
+    -------
+    bool
+        Whether `key` comes strictly after `other`.
+    """
+    if isinstance(descending, bool):
+        return key < other if descending else key > other
+    for part, against, down in zip(key, other, descending, strict=False):
+        if part != against:
+            return part < against if down else part > against
+    return False
+
+
 def page_in_order(
     items: Sequence[_T],
     *,
@@ -1382,8 +1444,7 @@ def page_in_order(
     key_of: Callable[[_T], tuple[str, ...]],
     limit: int,
     cursor: str | None,
-    descending: bool = False,
-    limit_max: int = LIST_LIMIT_MAX,
+    descending: bool | tuple[bool, ...] = False,
 ) -> Page[_T]:
     """Page a list that is sorted in Python, by a cursor of the last item's key.
 
@@ -1404,10 +1465,8 @@ def page_in_order(
     cursor
         The `next_cursor` of the previous page, or `None` for the first.
     descending
-        Whether the list runs from the largest key down.
-    limit_max
-        The largest `limit`: `LIST_LIMIT_MAX`, or `PAGE_LIMIT_MAX` for a list that follows the
-        house rules.
+        Whether the list runs from the largest key down; one answer for each part of the key when
+        the parts run in different directions (the newest first, equal times by name).
 
     Returns
     -------
@@ -1422,15 +1481,27 @@ def page_in_order(
     ValueError
         If two items have the same key, which would make a page skip or repeat items.
     """
-    check_list_limit(limit, limit_max)
+    check_list_limit(limit)
     after: tuple[str, ...] | None = None
     if cursor is not None:
-        after = decode_tuple_cursor(kind, cursor)
-    keyed = sorted(((key_of(item), item) for item in items), key=lambda p: p[0], reverse=descending)
+        # Compared here, never in the database: any text will do.
+        after = decode_tuple_cursor(kind, cursor, nul=True)
+    keyed = [(key_of(item), item) for item in items]
+    if isinstance(descending, bool):
+        keyed.sort(key=lambda p: p[0], reverse=descending)
+    else:
+        directions = descending
+        keyed.sort(
+            key=functools.cmp_to_key(
+                lambda a, b: (
+                    _comes_after(a[0], b[0], directions) - _comes_after(b[0], a[0], directions)
+                )
+            )
+        )
     if any(a[0] == b[0] for a, b in itertools.pairwise(keyed)):
         raise ValueError(f"The keys of the `{kind}` list are not unique; a page would skip items.")
     if after is not None:
-        keyed = [p for p in keyed if (p[0] < after if descending else p[0] > after)]
+        keyed = [p for p in keyed if _comes_after(p[0], after, descending)]
     page = keyed[:limit]
     next_cursor = None
     if len(keyed) > limit:
@@ -1495,8 +1566,7 @@ def table_name_key(name: str, namespace: str, table_id: uuid.UUID) -> tuple[str,
     name
         The table's name.
     namespace
-        Its namespace, dotted (a cursor holds no control character, so not the separator
-        the catalog joins the parts with).
+        Its namespace, dotted.
     table_id
         Its id, which keeps the key unique.
 
@@ -1508,23 +1578,21 @@ def table_name_key(name: str, namespace: str, table_id: uuid.UUID) -> tuple[str,
     return (name.lower(), namespace.lower(), str(table_id))
 
 
-def check_list_limit(limit: int, limit_max: int = LIST_LIMIT_MAX) -> None:
-    """Refuse the page size of a list sorted by a tuple key, as `page_in_order` does.
+def check_list_limit(limit: int) -> None:
+    """Refuse a page size no list takes.
 
     Parameters
     ----------
     limit
         The page size.
-    limit_max
-        The largest page size the list takes.
 
     Raises
     ------
     ValidationError
-        If it is not 1 to `limit_max`.
+        If it is not 1 to `LIST_LIMIT_MAX`.
     """
-    if not 1 <= limit <= limit_max:
-        raise ValidationError(f"limit must be between 1 and {limit_max}; got {limit}.")
+    if not 1 <= limit <= LIST_LIMIT_MAX:
+        raise ValidationError(f"limit must be between 1 and {LIST_LIMIT_MAX}; got {limit}.")
 
 
 def encode_tuple_cursor(kind: str, key: tuple[str, ...]) -> str:
@@ -1548,7 +1616,7 @@ def encode_tuple_cursor(kind: str, key: tuple[str, ...]) -> str:
     return encode_key_cursor(kind, json.dumps(list(key), ensure_ascii=False))
 
 
-def decode_tuple_cursor(kind: str, cursor: str) -> tuple[str, ...]:
+def decode_tuple_cursor(kind: str, cursor: str, *, nul: bool = False) -> tuple[str, ...]:
     """Read the tuple key out of a cursor made by `encode_tuple_cursor`.
 
     Parameters
@@ -1557,6 +1625,9 @@ def decode_tuple_cursor(kind: str, cursor: str) -> tuple[str, ...]:
         The list being read.
     cursor
         The value a client sent back.
+    nul
+        Whether a stored text may hold a NUL here: never in PostgreSQL, which would refuse to
+        compare with one.
 
     Returns
     -------
@@ -1565,13 +1636,13 @@ def decode_tuple_cursor(kind: str, cursor: str) -> tuple[str, ...]:
 
     Raises
     ------
-    ValidationError
+    CursorInvalidError
         If `cursor` is not one this server could have issued, or belongs to another list.
     """
     try:
         parts = json.loads(decode_key_cursor(kind, cursor))
     except ValueError as exc:
-        raise ValidationError(_BAD_CURSOR) from exc
+        raise CursorInvalidError(_BAD_CURSOR) from exc
     if not isinstance(parts, list) or not all(isinstance(p, str) for p in parts):
-        raise ValidationError(_BAD_CURSOR)
-    return tuple(_stored_text(p) for p in parts)
+        raise CursorInvalidError(_BAD_CURSOR)
+    return tuple(_stored_text(p, nul=nul) for p in parts)

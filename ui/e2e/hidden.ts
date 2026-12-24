@@ -126,9 +126,6 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["attempts","created_at","delivered_at","event","id","job","last_result","max_attempts","next_attempt_at","repository","state"]':
     "DeliveryOut",
   '["delivery_id"]': "-",
-  // A page of a task's history as the server sends it: its cursor is null, its attempts are
-  // read on their own (TaskHistoryEntryOut).
-  '["attempts","next_cursor"]': "WirePage",
   '["attempt","bytes_read","cpu_seconds","duration_seconds","failure_code","finished_at","peak_memory_bytes","run_id","started_at","status"]':
     "TaskHistoryEntryOut",
   '["actions","commit_sha","created_at","created_by","deleted_at","deleted_by","deleted_versions","file_count","files","is_directory","manifest_sha256","project_version_id","run_id","size_bytes","task_run_id","version"]':
@@ -147,7 +144,7 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["actions","dropped_at","kind","name","namespace","purge_after","restorable","uuid"]':
     "DroppedTableOut",
   '["actions","exists","kind","repository","table"]': "OrphanOut",
-  '["active","note","permissions","principal","scope"]': "PermissionsOut",
+  '["active","items","next_cursor","note","principal","scope"]': "PermissionsOut",
   '["admin","ci_token","has_access","instance_actions","language","manage_policy","managed_environments","may_deploy","name","picture","reads_environments","secret_environments","task_token","type"]':
     "WhoamiOut",
   '["artifacts","code_archives","complete","dropped_tables","environment","tables","total_bytes"]':
@@ -240,7 +237,7 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["get_started_hidden","tour_seen","update_note_seen"]': "InterfaceStateOut",
   '["grant_id","group","kind","role","scope"]': "ViaOut",
   '["has_value","name","secret","source","value"]': "ConfigurationSettingOut",
-  '["hidden","next_cursor","orphans"]': "CheckResultPageOut",
+  '["hidden","items","next_cursor"]': "CheckResultPageOut",
   '["hidden_incoming","hidden_outgoing","incoming","outgoing","table"]': "TableReferencesOut",
   '["high","low","max","min"]': "HealthBandOut",
   '["high","low","median"]': "HealthBandOut",
@@ -251,7 +248,6 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["item","others","state","text"]': "HealthSummaryOut",
   '["items","next_cursor","path"]': "RawPageOut",
   '["items","next_cursor"]': "WirePage",
-  '["items","truncated"]': "AttentionOut",
   '["job","last_commit_at","seconds","source"]': "HealthObservedOut",
   '["jobs","repositories"]': "WorkOut",
   '["keys","notes","replaced","secret","skipped"]': "DeployKeyOut",
@@ -339,7 +335,6 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["steps"]': "JoinPathsOut.paths",
   '["direction","fans_out","from_columns","from_grain","from_model_kind","from_name","from_table","reference","to_columns","to_grain","to_model_kind","to_name","to_table"]':
     "JoinStepOut",
-  '["hidden","items","next_cursor"]': "CheckResultPageOut",
   // A history's result fits a table's newest result as well; both read only `outcome` as a code.
   '["error","failing_rows","finished_at","generated","name","outcome","run_id"]': "CheckHealthOut",
   '["added","total"]': "HealthObservedOut",
@@ -352,7 +347,7 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["column","kind","missing","table"]': "TermLinkOut",
   '["key","missing","name"]': "RelatedTermOut",
   // The search (#832): the kinds of an answer, one kind's hits and a hit.
-  '["kinds"]': "SearchKindsOut",
+  '["items"]': "SearchKindsOut",
   '["capped","count","kind","results","searched"]': "SearchKindOut",
   '["column","column_type","job","kind","language","matched","model_kind","name","namespace","principal","principal_type","repository","run_id","snippet","started_at","status","table","table_kind","term","translated"]':
     "SearchHitOut",

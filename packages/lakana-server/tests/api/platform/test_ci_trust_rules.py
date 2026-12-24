@@ -68,7 +68,9 @@ def test_create_list_show_update_enable_disable_delete(rules_client: TestClient)
         "admin",
     )
     rule = f"{_RULES}/{body['id']}"
-    assert [r["id"] for r in rules_client.get(_RULES, headers=AUTH_HEADER).json()] == [body["id"]]
+    assert [r["id"] for r in rules_client.get(_RULES, headers=AUTH_HEADER).json()["items"]] == [
+        body["id"]
+    ]
     assert rules_client.get(rule, headers=AUTH_HEADER).json()["principal"] == "deployer"
     patched = rules_client.patch(rule, headers=AUTH_HEADER, json={"kinds": ["deploy", "dry_run"]})
     assert patched.status_code == 200, patched.text

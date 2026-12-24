@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import NEXT_CURSOR_HEADER, HttpTransport, every_page, query_params
+from lakana._http import HttpTransport, every_page, json_page, query_params
 from lakana._models import MintedTaskToken, TaskToken, TaskTokenPage
 from lakana._routes import ROUTES
 
@@ -66,7 +66,7 @@ class TaskTokens:
         environment
             Only this environment's tokens; every environment when `None`.
         limit
-            Most tokens returned (1 to 200); `None` leaves it to the server (100).
+            Most tokens returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same `environment` with every page.
 
@@ -92,7 +92,7 @@ class TaskTokens:
         environment
             Only this environment's tokens; every environment when `None`.
         limit
-            Most tokens returned (1 to 200); `None` leaves it to the server (100).
+            Most tokens returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same `environment` with every page.
 
@@ -110,9 +110,10 @@ class TaskTokens:
             ROUTES["task_tokens.list"],
             params=query_params(environment=environment, limit=limit, cursor=cursor),
         )
+        page = json_page(response)
         return TaskTokenPage(
-            items=[_task_token_from_json(item) for item in response.json()],
-            next_cursor=response.headers.get(NEXT_CURSOR_HEADER),
+            items=[_task_token_from_json(item) for item in page.items],
+            next_cursor=page.next_cursor,
         )
 
     def iter(self, *, environment: str | None = None, page_size: int = 100) -> Iterator[TaskToken]:
@@ -123,7 +124,7 @@ class TaskTokens:
         environment
             Only this environment's tokens; every environment when `None`.
         page_size
-            Tokens per request (1 to 200).
+            Tokens per request (1 to 1,000).
 
         Returns
         -------

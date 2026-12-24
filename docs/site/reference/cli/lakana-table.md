@@ -63,7 +63,7 @@ Without NAMESPACE: one page of the tables you may read in the environment (or in
 | `--all-environments` | flag | off | List the tables of every environment you may read. |
 | `--sort` | text | none | What to sort by: name (the default), owner, health, rows, size, last_write, last_read or created. A table with no value comes last. |
 | `--order` | text | none | asc or desc (default: asc for name, owner and health, desc for the rest). |
-| `--limit` | whole number, 1 to 200 | none | Most rows to list (default 50, at most 200). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (default 100, at most 1,000). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 | `--lang` | text | none | Show the texts in this language, such as de or fr-CH. |
 | `--env` | text | none | Environment (default: the profile's). |
@@ -97,7 +97,7 @@ Readers are counted from the queries that succeeded, per person and day. You see
 | `--signals` | flag | off | Show the history of the health signals instead. |
 | `--signal` | text | none | Only this signal: freshness, volume, null_rate, range, schema or drift. |
 | `--column` | text | none | Only this column. |
-| `--limit` | whole number, 1 to 200 | none | Most rows to list (default 100). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 | `--env` | text | none | Environment (default: the profile's). |
 
@@ -344,7 +344,7 @@ Each row says when, the rule (and whether the table or its environment sets it) 
 |---|---|---|---|
 | `--within` | text | none | List what expires within this many days, such as 7d (default: the server's warning window, 7 days). |
 | `--namespace` | text | none | Only this namespace and the ones beneath it, such as silver. |
-| `--limit` | whole number, 1 to 200 | none | Most rows to list (default 100). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 | `--env` | text | none | Environment (default: the profile's). |
 

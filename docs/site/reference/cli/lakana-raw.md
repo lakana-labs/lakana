@@ -21,5 +21,5 @@ A folder or file inside an external table's folder names the table (when you may
 |---|---|---|---|
 | `PATH` | text | `raw` | The folder: raw, or a folder below it, such as raw/orders. |
 | `--env` | text | none | Environment (default: the profile's). |
-| `--limit` | whole number, 1 to 200 | none | Most rows to list (default 100). |
+| `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |

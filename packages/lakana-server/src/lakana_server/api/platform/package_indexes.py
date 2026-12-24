@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends
 from lakana_core.auth import PrincipalRef
 from lakana_core.models import PackageIndex
 from lakana_core.projects.package_indexes import IndexCredential, PackageIndexService
+from lakana_server.api.platform.listing import Page, Paging, get_paging
 from lakana_server.api.platform.schemas import (
     PackageIndexCreate,
     PackageIndexCredentialOut,
@@ -120,11 +121,12 @@ def create_package_index(
     return _one(service, principal, index)
 
 
-@router.get("", response_model=list[PackageIndexOut], responses=errors(403))
+@router.get("", response_model=Page[PackageIndexOut], responses=errors(403))
 def list_package_indexes(
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: PackageIndexService = Depends(get_package_index_service),
-) -> list[PackageIndexOut]:
+) -> Page[PackageIndexOut]:
     """List package indexes.
 
     Needs `MANAGE_PACKAGE_INDEX` on the instance, or `READ_ENVIRONMENT` on any environment.
@@ -133,6 +135,8 @@ def list_package_indexes(
 
     Parameters
     ----------
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -140,12 +144,15 @@ def list_package_indexes(
 
     Returns
     -------
-    list of PackageIndexOut
+    Page of PackageIndexOut
         Sorted by name.
     """
-    indexes = service.list_indexes(principal)
-    credentials = service.credentials(principal, indexes)
-    return [_to_out(index, credentials[index.id]) for index in indexes]
+    page = paging.cut(service.list_indexes(principal), lambda index: (index.name,))
+    credentials = service.credentials(principal, page.items)
+    return Page(
+        items=[_to_out(index, credentials[index.id]) for index in page.items],
+        next_cursor=page.next_cursor,
+    )
 
 
 @router.get("/{name}", response_model=PackageIndexOut, responses=errors(403, 404))

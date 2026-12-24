@@ -215,13 +215,13 @@ describe("manage api", () => {
     );
   });
 
-  it("lists expiring tables with the namespace and the cursor from X-Next-Cursor", async () => {
+  it("lists expiring tables with the namespace and the next cursor", async () => {
     const server = fakeServer({
       ...manageRoutes(),
       "GET /api/v1/environments/prod/expiring-tables": {
         status: 200,
         body: [retention()],
-        headers: { "X-Next-Cursor": "e2" },
+        next: "e2",
       },
     });
 
@@ -246,7 +246,7 @@ describe("manage api", () => {
       ...manageRoutes(),
       "GET /api/v1/environments/prod/orphans": {
         status: 200,
-        body: { orphans: [orphan()], hidden: 2, next_cursor: "o2" },
+        body: { items: [orphan()], hidden: 2, next_cursor: "o2" },
       },
     });
 

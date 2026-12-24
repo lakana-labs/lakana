@@ -523,16 +523,16 @@ def test_get_task_tokens_never_holds_a_secret(client: TestClient) -> None:
     assert response.status_code == 200, response.text
     assert "lakana_task_" not in response.text
     assert minted["token"] not in response.text
-    [row] = response.json()
+    [row] = response.json()["items"]
     assert "secret_hash" not in row
     assert row["key_id"] == minted["key_id"]
     assert row["principal"] == "admin"
     assert (row["run_id"], row["job"], row["asset"]) == (None, None, None)
-    assert response.headers.get("X-Next-Cursor") is None
+    assert response.json()["next_cursor"] is None
 
 
 def test_get_task_tokens_pages_and_filters_by_environment(client: TestClient) -> None:
-    """`limit` pages with `X-Next-Cursor`; an environment no token names answers `[]`."""
+    """`limit` and `next_cursor` page; an environment no token names answers no row."""
     for environment in ("dev", "dev", "prod"):
         minted = client.post(
             "/api/v1/task-tokens",
@@ -547,18 +547,21 @@ def test_get_task_tokens_pages_and_filters_by_environment(client: TestClient) ->
         assert minted.status_code == 201, minted.text
 
     first = client.get("/api/v1/task-tokens", headers=AUTH_HEADER, params={"limit": 2})
-    cursor = first.headers["X-Next-Cursor"]
+    cursor = first.json()["next_cursor"]
     second = client.get(
         "/api/v1/task-tokens", headers=AUTH_HEADER, params={"limit": 2, "cursor": cursor}
     )
-    assert [len(first.json()), len(second.json())] == [2, 1]
-    assert "X-Next-Cursor" not in second.headers
+    assert [len(first.json()["items"]), len(second.json()["items"])] == [2, 1]
+    assert second.json()["next_cursor"] is None
     dev = client.get("/api/v1/task-tokens", headers=AUTH_HEADER, params={"environment": "dev"})
-    assert [row["environment"] for row in dev.json()] == ["dev", "dev"]
+    assert [row["environment"] for row in dev.json()["items"]] == ["dev", "dev"]
     nowhere = client.get(
         "/api/v1/task-tokens", headers=AUTH_HEADER, params={"environment": "nowhere"}
     )
-    assert (nowhere.status_code, nowhere.json()) == (200, [])
+    assert (nowhere.status_code, nowhere.json()) == (
+        200,
+        {"items": [], "next_cursor": None},
+    )
 
 
 def test_get_task_tokens_from_a_browser_session(browser_client: TestClient) -> None:
@@ -569,7 +572,7 @@ def test_get_task_tokens_from_a_browser_session(browser_client: TestClient) -> N
     response = browser_client.get("/api/v1/task-tokens", headers=session_headers(name, value, csrf))
 
     assert response.status_code == 200, response.text
-    assert len(response.json()) == 1
+    assert len(response.json()["items"]) == 1
 
 
 def test_an_administrator_revokes_a_task_token_from_a_browser_session(
@@ -588,7 +591,7 @@ def test_an_administrator_revokes_a_task_token_from_a_browser_session(
         "/api/v1/principals", headers={"Authorization": f"Bearer {minted['token']}"}
     )
     assert denied.status_code == 401
-    assert browser_client.get("/api/v1/task-tokens", headers=AUTH_HEADER).json() == []
+    assert browser_client.get("/api/v1/task-tokens", headers=AUTH_HEADER).json()["items"] == []
 
 
 def test_minting_from_a_browser_is_still_refused(browser_client: TestClient) -> None:
@@ -637,7 +640,7 @@ def test_a_non_administrators_session_cannot_revoke_anothers_task_token(
         response = browser_client.delete(f"/api/v1/task-tokens/{key_id}", headers=headers)
         assert response.status_code == 403, response.text
     assert browser_client.get("/api/v1/task-tokens", headers=headers).status_code == 403
-    assert len(browser_client.get("/api/v1/task-tokens", headers=AUTH_HEADER).json()) == 1
+    assert len(browser_client.get("/api/v1/task-tokens", headers=AUTH_HEADER).json()["items"]) == 1
 
 
 def test_revoking_the_personal_token_that_minted_a_task_token_ends_it(

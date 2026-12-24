@@ -53,15 +53,18 @@ from lakana_core.models import (
 from lakana_core.models.table import TABLE_NAME_MAX, table_kind
 from lakana_core.pagination import (
     BIGINT_KEY,
+    LIST_LIMIT_DEFAULT,
     SMALLINT_KEY,
     CursorValue,
     KeyType,
     SortedPosition,
     after_sorted,
+    check_list_limit,
     decode_sorted_cursor,
     encode_sorted_cursor,
     name_contains,
     sorted_order,
+    stores_nul,
 )
 from lakana_core.projects.asset_model import require_model_kind
 from lakana_core.projects.definition import (
@@ -74,9 +77,7 @@ from lakana_core.runs.hidden_checks import ReferenceCheckFilter
 
 __all__ = [
     "CURSOR_KIND",
-    "DEFAULT_LIMIT",
     "DEFAULT_ORDER",
-    "MAX_LIMIT",
     "READERS_DAYS",
     "SCAN_CHUNK",
     "SortOrder",
@@ -126,12 +127,6 @@ DEFAULT_ORDER: Mapping[TableSort, SortOrder] = {
 }
 """The order of each sort when none is asked: names and the worst health first, the most of the
 rest first."""
-
-DEFAULT_LIMIT = 50
-"""The page size when none is asked."""
-
-MAX_LIMIT = 200
-"""The largest page."""
 
 SCAN_CHUNK = 500
 """How many rows the scan reads at a time before it keeps the readable ones."""
@@ -665,7 +660,7 @@ class TableListing:
         model_kind: str | None = None,
         sort: TableSort = TableSort.NAME,
         order: SortOrder | None = None,
-        limit: int = DEFAULT_LIMIT,
+        limit: int = LIST_LIMIT_DEFAULT,
         cursor: str | None = None,
         languages: Sequence[str] = (),
     ) -> TableListPage:
@@ -694,7 +689,7 @@ class TableListing:
         order
             Which way; `None` for the sort's default (`DEFAULT_ORDER`).
         limit
-            The page size, 1 to `MAX_LIMIT`.
+            The page size, 1 to `LIST_LIMIT_MAX`.
         cursor
             The `next_cursor` of the previous page, sent with the same filters and sort.
         languages
@@ -714,8 +709,7 @@ class TableListing:
             If `environment` does not exist and `p` may read environments; anyone else gets an
             empty page, as for an environment that exists.
         """
-        if not 1 <= limit <= MAX_LIMIT:
-            raise ValidationError(f"limit must be between 1 and {MAX_LIMIT}; got {limit}.")
+        check_list_limit(limit)
         if q is not None:
             _normalized_query(q)
         needle = None if name is None else _name_needle(name)
@@ -725,7 +719,13 @@ class TableListing:
         sort_name = f"{sort.value}:{order.value}"
         at = None
         if cursor is not None:
-            at = decode_sorted_cursor(CURSOR_KIND, sort_name, cursor, _KEY_TYPES[sort])
+            at = decode_sorted_cursor(
+                CURSOR_KIND,
+                sort_name,
+                cursor,
+                _KEY_TYPES[sort],
+                nul=stores_nul(self._session),
+            )
         environments = self._environments(p, environment)
         filters: list[ColumnElement[bool]] = [Namespace.environment_id.in_(environments)]
         if namespace is not None:

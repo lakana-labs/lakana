@@ -11,7 +11,7 @@ import typer
 
 from lakana._models import ColumnProfile, TableDrift, TableProfile
 from lakana.cli import _output
-from lakana.cli._paging import CURSOR, PAGE_LIMIT, more_results
+from lakana.cli._paging import CURSOR, LIMIT, more_results
 from lakana.cli._state import CliError, resolve_environment, state_of
 
 profile_app = typer.Typer(
@@ -53,7 +53,7 @@ def list_profiles(
     ctx: typer.Context,
     name: _NAME,
     env: _ENV = None,
-    limit: PAGE_LIMIT = None,
+    limit: LIMIT = None,
     cursor: CURSOR = None,
 ) -> None:
     """List table NAME's drift profiles (namespace.name), newest snapshot first.

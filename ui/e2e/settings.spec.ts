@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { consoleErrors, signInAsAdmin, STUBBED, tabTo, violations } from "./session";
+import { listPage } from "./listPage";
 
 const KEY = "lakana.preferences";
 const PLACES = "Settings places";
@@ -151,17 +152,17 @@ for (const theme of ["light", "dark"] as const) {
       ];
       // The person's grants and groups.
       await page.route(`**/api/v1/principals/${name}/grants`, (route) =>
-        route.fulfill({ json: [] }),
+        route.fulfill({ json: listPage([]) }),
       );
-      await page.route("**/api/v1/groups?*", (route) => route.fulfill({ json: [] }));
+      await page.route("**/api/v1/groups?*", (route) => route.fulfill({ json: listPage([]) }));
       await page.route(`**/api/v1/principals/${name}/permissions`, (route) =>
-        route.fulfill({ json: { permissions: [] } }),
+        route.fulfill({ json: { items: [], next_cursor: null } }),
       );
       await page.route(`**/api/v1/principals/${name}/passkeys`, (route) =>
-        route.fulfill({ json: [] }),
+        route.fulfill({ json: listPage([]) }),
       );
       await page.route(`**/api/v1/principals/${name}/sessions`, (route) =>
-        route.fulfill({ json: [] }),
+        route.fulfill({ json: listPage([]) }),
       );
       await page.route(`**/api/v1/principals/${name}`, (route) =>
         route.fulfill({ json: { name, type: "USER" } }),

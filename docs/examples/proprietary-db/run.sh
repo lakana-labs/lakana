@@ -21,7 +21,7 @@ python3 -c 'import json, os; print(json.dumps({"user": "lakana_reader", "passwor
 # docs:end connection
 out=$(lakana --output json connection show erp-db --env dev)
 python3 -c 'import json,sys; c=json.loads(sys.argv[1]); assert (c["kind"], c["address"]) == ("tcp", {"host": "erp-db.example.internal", "port": 1433}), c' "$out"
-if lakana --output json connection show erp-db --env dev | grep -Fq "$ERP_DB_PASSWORD"; then
+if grep -Fq -e "$ERP_DB_PASSWORD" <<< "$out"; then
   echo "the connection shows the password" >&2
   exit 1
 fi
@@ -71,4 +71,5 @@ if lakana run --env dev --select bronze.erp_customers >/dev/null 2>&1; then
 fi
 out=$(lakana --output json runs list --env dev --limit 1 2>/dev/null)
 run_id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[0]["id"])' "$out")
-lakana runs logs "$run_id" --env dev | grep -Fq "erp-db: no CA to check the server's certificate"
+out=$(lakana runs logs "$run_id" --env dev)
+grep -Fq "erp-db: no CA to check the server's certificate" <<< "$out"

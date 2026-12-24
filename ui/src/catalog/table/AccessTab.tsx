@@ -187,7 +187,7 @@ function Mine(): JSX.Element {
       resource={permissions}
       reading={t("table.access.mine.reading")}
     >
-      {(answer) => <Answers permissions={answer.permissions} />}
+      {(answer) => <Answers permissions={answer.items} />}
     </ListSection>
   );
 }

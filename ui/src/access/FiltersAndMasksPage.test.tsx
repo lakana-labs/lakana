@@ -126,7 +126,7 @@ describe("FiltersAndMasksPage", () => {
         "GET /api/v1/column-masks": (request) =>
           request.path.includes("cursor=c2")
             ? { status: 200, body: [aColumnMask({ id: "m-2", group: "ops" })] }
-            : { status: 200, body: [aColumnMask()], headers: { "X-Next-Cursor": "c2" } },
+            : { status: 200, body: [aColumnMask()], next: "c2" },
       }),
     });
 
@@ -297,7 +297,7 @@ describe("FiltersAndMasksPage", () => {
           if (deleted) return { status: 200, body: [] };
           return request.path.includes("cursor=c2")
             ? { status: 200, body: [aColumnMask({ id: "m-2", group: "ops" })] }
-            : { status: 200, body: [aColumnMask()], headers: { "X-Next-Cursor": "c2" } };
+            : { status: 200, body: [aColumnMask()], next: "c2" };
         },
       }),
     });

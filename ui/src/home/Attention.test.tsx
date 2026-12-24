@@ -38,7 +38,12 @@ const ITEMS = [
  * @returns The route.
  */
 function answering(items: readonly object[], truncated = false) {
-  return { "GET /api/v1/home/attention": { status: 200, body: { items, truncated } } };
+  return {
+    "GET /api/v1/home/attention": {
+      status: 200,
+      body: { items, next_cursor: truncated ? "n1" : null },
+    },
+  };
 }
 
 /**
@@ -185,7 +190,7 @@ describe("Attention", () => {
       routes: {
         "GET /api/v1/home/attention": () => {
           reads += 1;
-          return { status: 200, body: { items: reads === 1 ? [row] : [], truncated: false } };
+          return { status: 200, body: { items: reads === 1 ? [row] : [], next_cursor: null } };
         },
         [rotated]: { status: 200, body: { marked: 1 } },
       },
@@ -355,7 +360,7 @@ describe("Attention", () => {
     let items: object[] = ITEMS;
     const { user } = renderShell("/", {
       routes: {
-        "GET /api/v1/home/attention": () => ({ status: 200, body: { items, truncated: false } }),
+        "GET /api/v1/home/attention": () => ({ status: 200, body: { items, next_cursor: null } }),
       },
     });
 
@@ -434,7 +439,7 @@ describe("Attention", () => {
     const { server } = renderShell("/");
     await within(await region()).findByText("Nothing needs your attention.");
     const polls = (): number =>
-      server.sent.filter((request) => request.path === "/api/v1/home/attention").length;
+      server.sent.filter((request) => request.path === "/api/v1/home/attention?limit=50").length;
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(59_000);
@@ -444,7 +449,9 @@ describe("Attention", () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
     expect(polls()).toBe(2);
-    const sent = server.sent.filter((request) => request.path === "/api/v1/home/attention");
+    const sent = server.sent.filter(
+      (request) => request.path === "/api/v1/home/attention?limit=50",
+    );
     expect(sent.every((request) => request.headers["x-lakana-background"] === "1")).toBe(true);
   });
 });

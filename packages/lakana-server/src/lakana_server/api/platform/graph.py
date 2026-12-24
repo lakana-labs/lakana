@@ -43,7 +43,7 @@ LIMIT_DESCRIPTION = "Most nodes per page, 1 to 500."
 CURSOR_DESCRIPTION = "The `next_cursor` of the previous page, sent with the same question."
 
 _LANG = Query(default=None, description=LANG_DESCRIPTION)
-_LIMIT = Query(default=MAX_GRAPH_PAGE, description=LIMIT_DESCRIPTION)
+_LIMIT = Query(default=MAX_GRAPH_PAGE, ge=1, le=MAX_GRAPH_PAGE, description=LIMIT_DESCRIPTION)
 _CURSOR = Query(default=None, max_length=MAX_GRAPH_CURSOR, description=CURSOR_DESCRIPTION)
 _PRINCIPAL = Depends(get_principal)
 _SERVICE = Depends(get_graph_service)

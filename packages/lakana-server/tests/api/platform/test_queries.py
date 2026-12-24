@@ -850,7 +850,7 @@ def test_a_managers_listing_never_shows_how_many_another_principal_runs(
         _put_status(client, _submit(client, bob), "RUNNING")
     queued = _submit(client, bob)
     manager_row = next(
-        r for r in client.get(_list_url(), headers=carol).json() if r["id"] == queued
+        r for r in client.get(_list_url(), headers=carol).json()["items"] if r["id"] == queued
     )
     assert manager_row["waiting_for"] == {
         "code": "user_limit",
@@ -862,7 +862,9 @@ def test_a_managers_listing_never_shows_how_many_another_principal_runs(
     }
     assert "running" not in manager_row["waiting_for"]
     assert "3" not in str(manager_row["waiting_for"])
-    own_row = next(r for r in client.get(_list_url(), headers=bob).json() if r["id"] == queued)
+    own_row = next(
+        r for r in client.get(_list_url(), headers=bob).json()["items"] if r["id"] == queued
+    )
     assert (own_row["waiting_for"]["running"], own_row["waiting_for"]["limit"]) == (3, 1)
 
 
@@ -946,7 +948,7 @@ def test_the_list_never_contains_sql(client: TestClient) -> None:
         session.commit()
     listed = client.get(_list_url(), params={"include_ended": "true"}, headers=AUTH_HEADER)
     assert listed.status_code == 200, listed.text
-    rows = listed.json()
+    rows = listed.json()["items"]
     assert {row["id"] for row in rows} == {submitted, failed}
     for row in rows:
         assert set(row) == {
@@ -980,18 +982,18 @@ def test_the_list_shows_a_manager_another_users_row_and_the_status_read_still_re
     orphan = _submit(client, bob)
     foreign = _submit(client, env="other")
     _orphan(client, orphan)
-    manager_rows = client.get(_list_url(), headers=carol).json()
+    manager_rows = client.get(_list_url(), headers=carol).json()["items"]
     assert [(row["id"], row["submitter"], row["kind"]) for row in manager_rows] == [
         (query_id, "bob", "read"),
         (orphan, None, "read"),
     ]
     assert foreign not in {row["id"] for row in manager_rows}
     assert client.get(f"{_list_url()}/{query_id}", headers=carol).status_code == 404
-    assert client.get(_list_url(), headers=dave).json() == []
-    assert [row["id"] for row in client.get(_list_url(), headers=bob).json()] == [query_id]
-    assert [row["id"] for row in client.get(_list_url("other"), headers=AUTH_HEADER).json()] == [
-        foreign
-    ]
+    assert client.get(_list_url(), headers=dave).json()["items"] == []
+    assert [row["id"] for row in client.get(_list_url(), headers=bob).json()["items"]] == [query_id]
+    assert [
+        row["id"] for row in client.get(_list_url("other"), headers=AUTH_HEADER).json()["items"]
+    ] == [foreign]
 
 
 def test_the_list_of_another_environments_manager_is_the_status_reads_403(
@@ -1035,17 +1037,17 @@ def test_a_task_token_lists_only_its_own_queries(client: TestClient) -> None:
     token = {"Authorization": f"Bearer {minted.json()['token']}"}
     _submit(client)
     own = _submit(client, token)
-    assert [row["id"] for row in client.get(_list_url(), headers=token).json()] == [own]
-    assert len(client.get(_list_url(), headers=AUTH_HEADER).json()) == 2
+    assert [row["id"] for row in client.get(_list_url(), headers=token).json()["items"]] == [own]
+    assert len(client.get(_list_url(), headers=AUTH_HEADER).json()["items"]) == 2
 
 
 def test_limit_is_bounded(client: TestClient) -> None:
     _environment(client)
-    for bad in ("0", "-1", "201", "x"):
+    for bad in ("0", "-1", "1001", "x"):
         assert (
             client.get(_list_url(), params={"limit": bad}, headers=AUTH_HEADER).status_code == 422
         )
-    for good in ("1", "200"):
+    for good in ("1", "1000"):
         assert (
             client.get(_list_url(), params={"limit": good}, headers=AUTH_HEADER).status_code == 200
         )
@@ -1061,12 +1063,12 @@ def test_a_queued_row_carries_its_reason_and_the_default_leaves_out_ended_runs(
     done = _submit(client)
     queued = _submit(client)
     _put_status(client, done, "SUCCEEDED")
-    rows = client.get(_list_url(), headers=AUTH_HEADER).json()
+    rows = client.get(_list_url(), headers=AUTH_HEADER).json()["items"]
     assert [row["id"] for row in rows] == [queued]
     assert rows[0]["waiting_for"]["code"] == "no_worker"
     assert rows[0]["status"] == "QUEUED"
     with_ended = client.get(_list_url(), params={"include_ended": "true"}, headers=AUTH_HEADER)
-    assert {row["id"]: row["waiting_for"] for row in with_ended.json()}[done] is None
+    assert {row["id"]: row["waiting_for"] for row in with_ended.json()["items"]}[done] is None
 
 
 _NO_RESULT_CLAUSE = {
@@ -1647,7 +1649,7 @@ _ALL = "/api/v1/queries"
 
 
 def test_get_all_queries_answers_items_and_next_cursor(client: TestClient) -> None:
-    """The cross-environment list has the body of a new paged list, not the header."""
+    """The cross-environment list has the body of every list."""
     _environment(client)
     _environment(client, "other")
     first = _submit(client)
@@ -1655,7 +1657,6 @@ def test_get_all_queries_answers_items_and_next_cursor(client: TestClient) -> No
     third = _submit(client)
     page = client.get(_ALL, params={"limit": 2}, headers=AUTH_HEADER)
     assert page.status_code == 200, page.text
-    assert "X-Next-Cursor" not in page.headers
     body = page.json()
     assert set(body) == {"items", "next_cursor"}
     assert [row["id"] for row in body["items"]] == [first, second]
@@ -1668,7 +1669,7 @@ def test_get_all_queries_answers_items_and_next_cursor(client: TestClient) -> No
     assert [row["id"] for row in only["items"]] == [second]
     per_env = client.get(_list_url(), params={"limit": 1}, headers=AUTH_HEADER)
     refused = client.get(
-        _ALL, params={"cursor": per_env.headers["X-Next-Cursor"]}, headers=AUTH_HEADER
+        _ALL, params={"cursor": per_env.json()["next_cursor"]}, headers=AUTH_HEADER
     )
     assert refused.status_code == 422
 
@@ -1714,7 +1715,7 @@ def test_since_alone_lists_the_runs_that_ended_since(client: TestClient, route: 
     _edit_run(client, older, finished_at=datetime.now(UTC) - timedelta(days=10))
     week = (datetime.now(UTC) - timedelta(days=7)).isoformat()
     if route == "one":
-        rows = client.get(_list_url(), params={"since": week}, headers=AUTH_HEADER).json()
+        rows = client.get(_list_url(), params={"since": week}, headers=AUTH_HEADER).json()["items"]
     else:
         rows = client.get(_ALL, params={"since": week}, headers=AUTH_HEADER).json()["items"]
     assert [row["id"] for row in rows] == [old]
@@ -1729,7 +1730,7 @@ def test_get_all_queries_without_any_right_is_an_empty_page(client: TestClient) 
     listed = client.get(_ALL, headers=reader)
     assert listed.status_code == 200, listed.text
     assert listed.json() == {"items": [], "next_cursor": None}
-    assert client.get(f"{_ALL}/environments", headers=reader).json() == []
+    assert client.get(f"{_ALL}/environments", headers=reader).json()["items"] == []
     assert client.get(_ALL).status_code == 401
 
 
@@ -1738,7 +1739,7 @@ def test_rows_carry_environment_and_origin(client: TestClient) -> None:
     written = _submit(client)
     task = _submit(client)
     _edit_run(client, task, origin=QueryOrigin.TASK)
-    rows = client.get(_list_url(), headers=AUTH_HEADER).json()
+    rows = client.get(_list_url(), headers=AUTH_HEADER).json()["items"]
     assert [(row["id"], row["environment"], row["origin"]) for row in rows] == [
         (written, "dev", "written"),
         (task, "dev", "task"),
@@ -1748,14 +1749,14 @@ def test_rows_carry_environment_and_origin(client: TestClient) -> None:
         (task, "dev", "task")
     ]
     by_origin = client.get(_list_url(), params={"origin": "written,task"}, headers=AUTH_HEADER)
-    assert len(by_origin.json()) == 2
+    assert len(by_origin.json()["items"]) == 2
     unknown = client.get(_list_url(), params={"origin": "typed"}, headers=AUTH_HEADER)
     assert unknown.status_code == 422
     assert "`origin` must be one of written, preview" in unknown.text
     _put_status(client, written, "SUCCEEDED")
     _edit_run(client, written, finished_at=datetime.now(UTC) - timedelta(days=3))
     params = {"include_ended": "true", "status": "succeeded"}
-    assert client.get(_list_url(), params=params, headers=AUTH_HEADER).json() == []
+    assert client.get(_list_url(), params=params, headers=AUTH_HEADER).json()["items"] == []
     week = (datetime.now(UTC) - timedelta(days=7)).isoformat()
     old = client.get(_ALL, params={**params, "since": week}, headers=AUTH_HEADER).json()
     assert [row["id"] for row in old["items"]] == [written]
@@ -1777,13 +1778,13 @@ def test_get_query_environments(client: TestClient) -> None:
         session.commit()
     answer = client.get(f"{_ALL}/environments", headers=AUTH_HEADER)
     assert answer.status_code == 200, answer.text
-    assert answer.json() == [
+    assert answer.json()["items"] == [
         {"name": "dev", "protected": False},
         {"name": "prod", "protected": True},
         {"name": "stage", "protected": False},
     ]
     analyst = person(client, "ana", "ANALYST", env="stage")
-    assert client.get(f"{_ALL}/environments", headers=analyst).json() == [
+    assert client.get(f"{_ALL}/environments", headers=analyst).json()["items"] == [
         {"name": "stage", "protected": False}
     ]
 

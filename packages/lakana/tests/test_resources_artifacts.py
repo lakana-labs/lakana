@@ -1064,7 +1064,7 @@ def _answering(begin: httpx.Response, commit: httpx.Response) -> Artifacts:
     "begin",
     [
         httpx.Response(201, content=b"<html>proxy error</html>"),
-        httpx.Response(201, json=["not", "an", "object"]),
+        httpx.Response(201, json={"items": ["not", "an", "object"], "next_cursor": None}),
         httpx.Response(201, json={"missing": []}),
         httpx.Response(201, json={"upload_id": "u", "missing": "abc"}),
         httpx.Response(201, json={"upload_id": "u", "missing": [1]}),
@@ -1358,9 +1358,9 @@ def test_list_get_and_versions_parse() -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         seen.append((request.url.path, dict(request.url.params)))
         if request.url.path.endswith("/artifacts"):
-            return httpx.Response(200, json=[_ARTIFACT])
+            return httpx.Response(200, json={"items": [_ARTIFACT], "next_cursor": None})
         if request.url.path.endswith("/versions"):
-            return httpx.Response(200, json=gaps)
+            return httpx.Response(200, json={"items": gaps, "next_cursor": None})
         return httpx.Response(200, json=_ARTIFACT)
 
     http = httpx.Client(transport=httpx.MockTransport(handle), base_url=_CONFIG.url)
@@ -1375,7 +1375,7 @@ def test_list_get_and_versions_parse() -> None:
         ("/api/v1/environments/dev/artifacts", {}),
         ("/api/v1/environments/dev/artifacts", {"namespace": "models"}),
         (_BASE, {}),
-        (f"{_BASE}/versions", {}),
+        (f"{_BASE}/versions", {"limit": "1000"}),
     ]
 
 
@@ -1488,7 +1488,11 @@ def test_an_uploads_answer_that_is_not_json_is_an_invalid_response() -> None:
 def test_an_answer_that_is_not_an_artifact_is_an_invalid_response() -> None:
     for answer in ([{"name": "x"}], {"name": "x"}, "text", None):
         http = httpx.Client(
-            transport=httpx.MockTransport(lambda request, a=answer: httpx.Response(200, json=a)),
+            transport=httpx.MockTransport(
+                lambda request, a=answer: httpx.Response(
+                    200, json={"items": a, "next_cursor": None}
+                )
+            ),
             base_url=_CONFIG.url,
         )
         artifacts = Artifacts(HttpTransport(_CONFIG, http_client=http))
@@ -1565,7 +1569,7 @@ def test_an_info_route_that_fails_or_is_not_a_server_means_the_defaults(tmp_path
         httpx.Response(404, json={"detail": "no"}),
         httpx.Response(403, json={"detail": "no"}),
         httpx.Response(200, content=b"<html>"),
-        httpx.Response(200, json=["not", "an", "object"]),
+        httpx.Response(200, json={"items": ["not", "an", "object"], "next_cursor": None}),
     ):
         http = httpx.Client(transport=_Streaming(handle(answer)), base_url=_CONFIG.url)
         artifacts = Artifacts(HttpTransport(_CONFIG, http_client=http))

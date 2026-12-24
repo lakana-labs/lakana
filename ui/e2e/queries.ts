@@ -10,6 +10,7 @@
 import type { Page, Route } from "@playwright/test";
 
 import { signInAsAdmin, STUBBED } from "./session";
+import { listPage } from "./listPage";
 
 /** The environments where the administrator may run a query; `prod` is protected. */
 const ENVIRONMENTS = [
@@ -317,7 +318,7 @@ export async function stubQueries(page: Page): Promise<string[]> {
 
   await page.route(
     (url) => url.pathname === QUERY_ENVIRONMENTS,
-    (route) => route.fulfill({ json: ENVIRONMENTS }),
+    (route) => route.fulfill({ json: listPage(ENVIRONMENTS) }),
   );
   await page.route(
     (url) => url.pathname === QUERIES,

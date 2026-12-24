@@ -12,7 +12,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -52,7 +52,13 @@ from lakana_core.models.base import utcnow
 from lakana_core.models.run import ACTIVE_RUN_STATUSES
 from lakana_core.notifications.events import new_delivery
 from lakana_core.notifications.views import DeliveryView, delivery_view
-from lakana_core.pagination import parse_sort
+from lakana_core.pagination import (
+    LIST_LIMIT_DEFAULT,
+    Page,
+    instant_key,
+    page_in_order,
+    parse_sort,
+)
 from lakana_core.projects.browse import browse_url
 from lakana_core.projects.deploys import DeploymentMoved, DeployService
 from lakana_core.projects.lookups import deployment_row, environment_by_name, repository_by_name
@@ -325,16 +331,23 @@ names, repositories, environments and the last run's state from A, the latest la
 run first, the soonest next run first."""
 
 
-def sorted_jobs(views: Sequence[JobView], sort: str | None, order: str | None) -> Sequence[JobView]:
-    """Sort an environment's jobs by a field of the list.
+def page_of_jobs(
+    views: Sequence[JobView],
+    *,
+    sort: str | None = None,
+    order: str | None = None,
+    limit: int = LIST_LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> Page[JobView]:
+    """Give one page of an environment's jobs, in the order asked for.
 
-    The list is not paged: it is sorted whole, a job without a value (never run, no next run)
-    last in either direction, equal values by name in any letter case and then repository.
+    A job without a value (never run, no next run) comes last in either direction; equal values
+    run by name in any letter case, then by repository.
 
     Parameters
     ----------
     views
-        The jobs, in the list's own order.
+        Every job of the list (`JobService.list`).
     sort
         ``name``, ``status`` (the last run's state), ``last_run``, ``next_run``,
         ``repository`` or ``environment``; with `order` also `None`, the list's own order: by
@@ -342,36 +355,59 @@ def sorted_jobs(views: Sequence[JobView], sort: str | None, order: str | None) -
         something.
     order
         ``asc`` or ``desc``; by default ``desc`` for ``last_run``, ``asc`` for the others.
+    limit
+        Most jobs returned (1 to `LIST_LIMIT_MAX`).
+    cursor
+        The `next_cursor` of the previous page.
 
     Returns
     -------
-    Sequence of JobView
-        The jobs in that order.
-
-    Raises
-    ------
-    ValidationError
-        If `sort` or `order` is unknown; the message names the choices.
+    Page of JobView
+        The jobs of the page. `ValidationError` for an unknown `sort` or `order`, a `limit` out
+        of range or a cursor of another list or order.
     """
     if sort is None and order is None:
-        return views
+        return page_in_order(
+            views,
+            kind="jobs",
+            key_of=lambda v: (v.repository, v.name),
+            limit=limit,
+            cursor=cursor,
+        )
     chosen = parse_sort(sort, order, JOB_SORTS, "name")
-    ties = sorted(views, key=lambda v: (v.name.casefold(), v.name, v.repository))
-    if chosen.field == "name":
-        return sorted(ties, key=lambda v: v.name.casefold(), reverse=chosen.descending)
-    value_of: Callable[[JobView], object] = {
-        "status": lambda v: v.last_run_status,
-        "last_run": lambda v: v.last_run_at,
-        "next_run": lambda v: v.next_run_at,
-        "repository": lambda v: v.repository.casefold(),
-        "environment": lambda v: v.environment.casefold(),
-    }[chosen.field]
-    known = [v for v in ties if value_of(v) is not None]
-    unknown = [v for v in ties if value_of(v) is None]
-    # A sort is stable, also in reverse: equal values keep the order of `ties`.
-    # The values of one field are of one type, which compares: names or times.
-    by_value = cast("Callable[[JobView], str]", value_of)
-    return [*sorted(known, key=by_value, reverse=chosen.descending), *unknown]
+
+    def key_of(view: JobView) -> tuple[str, ...]:
+        """Give a job's key: no value last, the value, then what breaks a tie.
+
+        Parameters
+        ----------
+        view
+            The job.
+
+        Returns
+        -------
+        tuple of str
+            The key.
+        """
+        value = {
+            "name": view.name.casefold(),
+            "status": view.last_run_status,
+            "last_run": None if view.last_run_at is None else instant_key(view.last_run_at),
+            "next_run": None if view.next_run_at is None else instant_key(view.next_run_at),
+            "repository": view.repository.casefold(),
+            "environment": view.environment.casefold(),
+        }[chosen.field]
+        ties = (view.name.casefold(), view.name, view.repository)
+        return ("1" if value is None else "0", value or "", *ties)
+
+    return page_in_order(
+        views,
+        kind=f"jobs:{chosen.name}",
+        key_of=key_of,
+        limit=limit,
+        cursor=cursor,
+        descending=(False, chosen.descending, False, False, False),
+    )
 
 
 PROBLEM_NONE = "none"
@@ -1622,11 +1658,8 @@ class JobService:
         p: PrincipalRef,
         environment: str,
         repository: str | None = None,
-        *,
-        sort: str | None = None,
-        order: str | None = None,
     ) -> Sequence[JobView]:
-        """List the jobs of the deployed repositories of an environment.
+        """List every job of the deployed repositories of an environment (`page_of_jobs`).
 
         Filtered as the deploy views are: anyone who may read the environment sees every job in it.
 
@@ -1638,16 +1671,11 @@ class JobService:
             Environment name.
         repository
             Only this repository's jobs.
-        sort
-            What the list is sorted by (`sorted_jobs`): ``name``, ``status``, ``last_run`` or
-            ``next_run``.
-        order
-            ``asc`` or ``desc``; the field's own direction without it.
 
         Returns
         -------
         Sequence of JobView
-            By repository name, then job name, unless `sort` or `order` is given.
+            By repository name, then job name.
 
         Raises
         ------
@@ -1655,12 +1683,8 @@ class JobService:
             Without READ_ENVIRONMENT.
         NotFoundError
             If the environment (or the repository asked for) does not exist.
-        ValidationError
-            If `sort` or `order` is unknown.
         """
         self._authz.authorize(p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment))
-        if sort is not None or order is not None:
-            parse_sort(sort, order, JOB_SORTS, "name")
         env = environment_by_name(self._session, environment)
         query = (
             select(Repository, JobVersion)
@@ -1683,7 +1707,7 @@ class JobService:
         for repo, version in self._session.execute(query).all():
             for name, entry in sorted(manifest_jobs(version.manifest_json).items()):
                 views.append(self._view(env, repo, name, entry, rows.get((repo.id, name)), version))
-        return sorted_jobs(views, sort, order)
+        return views
 
     def get(
         self, p: PrincipalRef, environment: str, job: str, repository: str | None = None

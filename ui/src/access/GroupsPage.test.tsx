@@ -175,7 +175,7 @@ describe("GroupsPage", () => {
         "GET /api/v1/groups": (request) =>
           request.path.includes("cursor=c2")
             ? { status: 200, body: [{ name: "ops" }] }
-            : { status: 200, body: [{ name: "analysts" }], headers: { "X-Next-Cursor": "c2" } },
+            : { status: 200, body: [{ name: "analysts" }], next: "c2" },
       }),
     });
 

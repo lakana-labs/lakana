@@ -132,7 +132,7 @@ export async function stubGlossary(
   );
   await page.route(
     (url) => url.pathname === "/api/v1/tables/languages",
-    (route) => answer(route, { main_language: "en", languages: ["de", "en", "fr"] }),
+    (route) => answer(route, { main_language: "en", items: ["de", "en", "fr"], next_cursor: null }),
   );
   // The session's own answer of whoami says `language: null`; this one is the person's stored
   // language, which a save changes.

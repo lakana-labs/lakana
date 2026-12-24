@@ -201,7 +201,8 @@ class ServerTooOld(LakanaError):
     The server compares ``major.minor`` only: it refuses a client whose minor version is
     newer than its own, because such a client may call routes or send fields the server does
     not have. The message names both versions and both ways out: upgrade the server, or install
-    the `lakana` of the server's minor version. An older client is never refused.
+    the `lakana` of the server's minor version. A client too old for the
+    server is refused with the code ``client_older_than_server`` instead.
     """
 
 

@@ -225,7 +225,11 @@ def test_page_of_a_body_that_is_not_json_names_the_cause() -> None:
 
 def test_page_of_a_json_body_that_is_not_a_page_names_the_cause() -> None:
     with pytest.raises(InvalidResponse, match="not what a Lakana server sends"):
-        _run(lambda _r: httpx.Response(200, json=["not", "a", "page"])).page()
+        _run(
+            lambda _r: httpx.Response(
+                200, json={"items": ["not", "a", "page"], "next_cursor": None}
+            )
+        ).page()
 
 
 def test_page_reads_next_offset() -> None:

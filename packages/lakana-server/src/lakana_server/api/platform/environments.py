@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from typing import cast
+
 from fastapi import APIRouter, Depends, Query, Response
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.orphaned_locations import DEFAULT_OLDER_THAN_DAYS
 from lakana_core.catalog.service import CatalogService
 from lakana_core.config import StorageConfig
+from lakana_core.pagination import instant_key
+from lakana_server.api.platform.listing import Page, Paging, get_paging
 from lakana_server.api.platform.schemas import (
     EnvironmentCreate,
     EnvironmentOut,
@@ -272,12 +277,13 @@ def get_environment(
     return EnvironmentOut.model_validate(catalog.get_environment(principal, name))
 
 
-@router.get("", response_model=list[EnvironmentOut])
+@router.get("", response_model=Page[EnvironmentOut])
 def list_environments(
     deleted: bool = False,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     catalog: CatalogService = Depends(get_catalog),
-) -> list[EnvironmentOut]:
+) -> Page[EnvironmentOut]:
     """List environments.
 
     Lists the environments the caller may read. With `deleted` set, lists instead the
@@ -289,6 +295,8 @@ def list_environments(
     deleted
         `true` lists the deleted environments whose files are not deleted yet, oldest
         deletion first, each with its `purge_after`, instead.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     catalog
@@ -296,19 +304,27 @@ def list_environments(
 
     Returns
     -------
-    list of EnvironmentOut
+    Page of EnvironmentOut
         Every environment the caller may read.
 
     Notes
     -----
     The list is filtered by `CatalogService.list_environments`.
     """
-    found = (
-        catalog.list_deleted_environments(principal)
-        if deleted
-        else catalog.list_environments(principal)
+    if deleted:
+        page = paging.cut(
+            catalog.list_deleted_environments(principal),
+            lambda env: (instant_key(cast("datetime", env.deleted_at)), str(env.id)),
+        )
+    else:
+        page = paging.cut(
+            catalog.list_environments(principal),
+            lambda env: (instant_key(env.created_at), str(env.id)),
+        )
+    return Page(
+        items=[EnvironmentOut.model_validate(env) for env in page.items],
+        next_cursor=page.next_cursor,
     )
-    return [EnvironmentOut.model_validate(env) for env in found]
 
 
 @router.delete("/{name}", status_code=204, responses=errors(403, 404, 409))
@@ -585,8 +601,7 @@ def list_raw(
     path: str = Query(
         default="raw", max_length=1024, description="The folder: raw, or a folder below it."
     ),
-    cursor: str | None = Query(default=None, max_length=4096),
-    limit: int = Query(default=100, ge=1, le=200),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     catalog: CatalogService = Depends(get_catalog),
 ) -> RawPageOut:
@@ -609,10 +624,8 @@ def list_raw(
         Environment name.
     path
         The folder, such as ``raw/orders``.
-    cursor
-        The `next_cursor` of the previous page.
-    limit
-        Most entries returned (1 to 200).
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     catalog
@@ -623,7 +636,7 @@ def list_raw(
     RawPageOut
         The folder, its entries and the next cursor.
     """
-    page = catalog.list_raw(principal, env, path=path, cursor=cursor, limit=limit)
+    page = catalog.list_raw(principal, env, path=path, cursor=paging.cursor, limit=paging.limit)
     return RawPageOut(
         path=page.path,
         items=[
@@ -635,5 +648,5 @@ def list_raw(
             )
             for item in page.items
         ],
-        next_cursor=page.next_cursor,
+        next_cursor=paging.next(page.next_cursor),
     )

@@ -134,7 +134,7 @@ def test_list_shows_the_jobs_and_their_state(client: TestClient) -> None:
     _deploy_jobs(client)
     listed = client.get(f"{_ENV}/jobs", headers=AUTH_HEADER, params={"repository": "analytics"})
     assert listed.status_code == 200, listed.text
-    by_name = {j["name"]: j for j in listed.json()}
+    by_name = {j["name"]: j for j in listed.json()["items"]}
     assert set(by_name) == {"daily", "manual"}
     daily = by_name["daily"]
     assert (daily["cron"], daily["timezone"], daily["select"]) == (
@@ -166,7 +166,7 @@ def test_start_is_201_then_202_while_the_project_is_busy(client: TestClient) -> 
     assert waiting["waits_for_run_id"] == run["id"]
     assert (waiting["merged"], waiting["job"]) == (1, "daily")
     assert f"lakana runs show {run['id']} --env dev" in waiting["message"]
-    listed = {j["name"]: j for j in client.get(f"{_ENV}/jobs", headers=AUTH_HEADER).json()}
+    listed = {j["name"]: j for j in client.get(f"{_ENV}/jobs", headers=AUTH_HEADER).json()["items"]}
     assert listed["daily"]["state"] == "waiting"
     assert listed["daily"]["waits_for_run_id"] == run["id"]
     assert listed["manual"]["last_run_id"] == run["id"]
@@ -399,7 +399,9 @@ def test_a_scheduled_job_lists_its_schedule_then_on_demand(client: TestClient) -
     """A schedule carries its cron, zone, pause state and next time; every job can be started."""
     _deploy_jobs(client)
     _set_schedule_row(client, "daily", next_fire_at=datetime(2026, 7, 1, 1, 0, tzinfo=UTC))
-    by_name = {j["name"]: j for j in client.get(f"{_ENV}/jobs", headers=AUTH_HEADER).json()}
+    by_name = {
+        j["name"]: j for j in client.get(f"{_ENV}/jobs", headers=AUTH_HEADER).json()["items"]
+    }
     schedule, on_demand = by_name["daily"]["triggers"]
     assert schedule["kind"] == "schedule"
     assert (schedule["cron"], schedule["timezone"], schedule["paused"]) == (
@@ -434,7 +436,9 @@ def test_a_job_without_a_schedule_has_only_on_demand(client: TestClient) -> None
 def test_a_job_that_starts_after_each_deploy_lists_the_deploy_trigger(client: TestClient) -> None:
     """The deploy trigger comes after a schedule and before on demand, which is always last."""
     _deploy_jobs(client, on_deploy=True)
-    by_name = {j["name"]: j for j in client.get(f"{_ENV}/jobs", headers=AUTH_HEADER).json()}
+    by_name = {
+        j["name"]: j for j in client.get(f"{_ENV}/jobs", headers=AUTH_HEADER).json()["items"]
+    }
     assert [t["kind"] for t in by_name["daily"]["triggers"]] == ["schedule", "deploy", "on_demand"]
     assert by_name["manual"]["triggers"] == [{"kind": "deploy"}, {"kind": "on_demand"}]
     assert "on_deploy" not in by_name["manual"]
@@ -444,7 +448,7 @@ def test_the_list_and_the_detail_agree(client: TestClient) -> None:
     """`GET /jobs/{job}` answers the same body as its entry in `GET /jobs`."""
     _deploy_jobs(client)
     _set_schedule_row(client, "daily", next_fire_at=datetime(2026, 7, 1, 1, 0, tzinfo=UTC))
-    listed = {j["name"]: j for j in client.get(f"{_ENV}/jobs", headers=AUTH_HEADER).json()}
+    listed = {j["name"]: j for j in client.get(f"{_ENV}/jobs", headers=AUTH_HEADER).json()["items"]}
     for name in ("daily", "manual"):
         shown = client.get(f"{_ENV}/jobs/{name}", headers=AUTH_HEADER)
         assert shown.status_code == 200, shown.text
@@ -481,7 +485,7 @@ def test_job_actions_follow_the_callers_rights(client: TestClient) -> None:
     reader = _reader(client)
     for header, words in ((AUTH_HEADER, ["run", "pause", "resume", "notify_test"]), (reader, [])):
         listed = client.get(f"{_ENV}/jobs", headers=header)
-        assert [j["actions"] for j in listed.json()] == [words, words]
+        assert [j["actions"] for j in listed.json()["items"]] == [words, words]
         assert client.get(f"{_ENV}/jobs/daily", headers=header).json()["actions"] == words
     paused = client.post(f"{_ENV}/jobs/daily/pause", headers=AUTH_HEADER, json=_BODY)
     assert paused.json()["actions"] == ["run", "pause", "resume", "notify_test"]
@@ -566,7 +570,10 @@ def test_notify_secret_is_absent_not_null_without_deploy(client: TestClient) -> 
         shown = client.get(f"{_ENV}/jobs/alerting", headers=header)
         assert listed.status_code == shown.status_code == 200
         body = shown.json()
-        assert next(j for j in listed.json() if j["name"] == "alerting")["notify"] == body["notify"]
+        assert (
+            next(j for j in listed.json()["items"] if j["name"] == "alerting")["notify"]
+            == body["notify"]
+        )
         seen[who] = body["notify"]
         assert "hooks.example.test" not in shown.text + listed.text
     assert "secret" not in seen["reader"]
@@ -628,7 +635,7 @@ def test_a_waiting_job_shows_since_when_and_how_but_never_who_asked(client: Test
     asked = waiting["waiting"]["requested_at"]
     reader = _reader(client)
     for header in (AUTH_HEADER, reader):
-        listed = {j["name"]: j for j in client.get(f"{_ENV}/jobs", headers=header).json()}
+        listed = {j["name"]: j for j in client.get(f"{_ENV}/jobs", headers=header).json()["items"]}
         shown = client.get(f"{_ENV}/jobs/daily", headers=header).json()
         for daily in (listed["daily"], shown):
             assert daily["state"] == "waiting"
@@ -658,7 +665,7 @@ def test_a_paused_job_names_who_paused_it_and_since_when_to_every_reader(
     for header in (reader, AUTH_HEADER):
         shown = client.get(f"{_ENV}/jobs/daily", headers=header).json()
         assert (shown["paused_by"], shown["paused_at"]) == ("pauser", paused["paused_at"])
-        listed = {j["name"]: j for j in client.get(f"{_ENV}/jobs", headers=header).json()}
+        listed = {j["name"]: j for j in client.get(f"{_ENV}/jobs", headers=header).json()["items"]}
         assert (listed["manual"]["paused_by"], listed["manual"]["paused_at"]) == (None, None)
     resumed = client.post(f"{_ENV}/jobs/daily/resume", headers=deployer, json=_BODY).json()
     assert (resumed["paused_by"], resumed["paused_at"]) == (None, None)

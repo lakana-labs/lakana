@@ -9,6 +9,7 @@
 import type { Page, Route } from "@playwright/test";
 
 import type { PackageIndexOut } from "../src/api/packageIndexes";
+import { listPage } from "./listPage";
 
 /** The index with a credential. */
 export const CORP = "corp";
@@ -82,7 +83,7 @@ export async function stubPackageIndexes(page: Page): Promise<void> {
     (url) => url.pathname === "/api/v1/package-indexes",
     (route) => {
       const request = route.request();
-      if (request.method() !== "POST") return answer(route, indexes);
+      if (request.method() !== "POST") return answer(route, listPage(indexes));
       const body = request.postDataJSON() as {
         name: string;
         url: string;

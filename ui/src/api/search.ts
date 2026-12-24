@@ -87,7 +87,7 @@ export interface SearchKindOut {
 /** The hits of every kind. */
 export interface SearchKindsOut {
   /** Every kind, in the order of {@link SEARCH_KINDS}. */
-  readonly kinds: readonly SearchKindOut[];
+  readonly items: readonly SearchKindOut[];
 }
 
 /** How many hits a page of one kind holds. */
@@ -125,8 +125,9 @@ export function searchKinds(
  * @param environment - The environment.
  * @param q - The text to find.
  * @param kind - The kind.
- * @param cursor - Where the page starts: the offset, as digits; `"0"` for the first.
- * @returns The page; its cursor is the next offset while more hits follow.
+ * @param cursor - The cursor of the page, or null for the first.
+ * @param more - Hits to ask for beyond a page's size, such as those already shown.
+ * @returns The page.
  * @throws {ApiError} for a refusal: 422 for a text the server refuses, 404 for an environment
  *   that does not exist.
  */
@@ -134,18 +135,16 @@ export async function searchKindPage(
   environment: string,
   q: string,
   kind: SearchKind,
-  cursor: string,
+  cursor: string | null,
+  more = 0,
 ): Promise<CursorPage<SearchHitOut>> {
-  const offset = Number(cursor);
   const query = new URLSearchParams({
     q,
     kind,
-    offset: String(offset),
-    limit: String(SEARCH_PAGE),
+    limit: String(SEARCH_PAGE + more),
   });
-  const body = await api.request<{ results: readonly SearchHitOut[]; has_more: boolean }>(
-    "GET",
-    withQuery(environmentPath(environment, "/search"), query),
-  );
-  return { items: body.results, nextCursor: body.has_more ? String(offset + SEARCH_PAGE) : null };
+  if (cursor !== null) {
+    query.set("cursor", cursor);
+  }
+  return api.page<SearchHitOut>(withQuery(environmentPath(environment, "/search"), query));
 }

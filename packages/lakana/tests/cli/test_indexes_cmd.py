@@ -179,7 +179,7 @@ def test_index_add_with_a_secret_keeps_json_stdout_one_document(tmp_path: Path) 
 
 def test_index_list_and_show(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _BASE, json=[_INDEX])
+    api.on("GET", _BASE, json={"items": [_INDEX], "next_cursor": None})
     api.on("GET", f"{_BASE}/team", json=_INDEX)
     state = make_state(tmp_path, api)
     env = {"GITHUB_ACTIONS": "true"}

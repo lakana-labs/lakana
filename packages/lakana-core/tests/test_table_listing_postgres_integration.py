@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef, SecurableKind
 from lakana_core.catalog import search
-from lakana_core.catalog.search import CatalogSearch, SearchPage
+from lakana_core.catalog.search import CatalogSearch, SearchHit
 from lakana_core.catalog.table_listing import DEFAULT_ORDER, SortOrder, TableListing, TableSort
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
@@ -26,7 +26,7 @@ from lakana_core.grants.roles import Role
 from lakana_core.grants.service import GrantService
 from lakana_core.identifiers import NAMESPACE_SEPARATOR
 from lakana_core.models import Namespace, Table, TableColumn, TableType
-from lakana_core.pagination import encode_sorted_cursor
+from lakana_core.pagination import Page, encode_sorted_cursor
 
 pytestmark = pytest.mark.integration
 
@@ -164,9 +164,9 @@ def test_a_streamed_search_asks_the_rights_while_it_reads(
     monkeypatch.setattr(search, "CHUNK", 2)
     admin, reader = _world(session)
     found = CatalogSearch(session, GrantAuthorization(session))
-    pages: list[SearchPage] = []
+    pages: list[Page[SearchHit]] = []
     assert _ranked(engine, lambda: pages.append(found.search(reader, "dev", "c", limit=30))) == 1
-    names = {h.name.split(".")[0] for h in pages[0].results}
+    names = {h.name.split(".")[0] for h in pages[0].items}
     assert names == {"silver"}
     listing = TableListing(session, GrantAuthorization(session))
     listed: list[list[str]] = []
@@ -300,7 +300,7 @@ def test_a_run_hit_reads_its_start_time_and_a_nul_in_the_text_never_reaches_the_
     session.commit()
     found = CatalogSearch(session, GrantAuthorization(session))
 
-    hits = found.search(admin, "dev", "nightly", kind=search.SearchKind.RUN).results
+    hits = found.search(admin, "dev", "nightly", kind=search.SearchKind.RUN).items
 
     assert {h.run_id: h.started_at for h in hits} == {
         started.id: datetime(2026, 11, 3, 4, 5, 6, tzinfo=UTC),

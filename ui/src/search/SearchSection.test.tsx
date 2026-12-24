@@ -97,7 +97,7 @@ function renderSection(
  * @returns The answer.
  */
 function page(results: SearchHitOut[], more: boolean): FakeAnswer {
-  return { status: 200, body: { results, has_more: more } };
+  return { status: 200, body: results, ...(more ? { next: "c1" } : {}) };
 }
 
 /**
@@ -167,10 +167,10 @@ describe("SearchSection", () => {
     expect(screen.getByTestId("where")).toHaveTextContent("/settings/access/people/ada.berg");
   });
 
-  it("shows all in place, then more, with the focus on the first new row", async () => {
+  it("shows all in place, the first hits once, then more, with the focus on the first new row", async () => {
     const { sent, user } = renderSection(group({ count: 100, capped: true }), [
-      page(hits(5, 20), true),
-      page(hits(25, 3), false),
+      page(hits(0, 20), true),
+      page(hits(20, 3), false),
     ]);
 
     const button = screen.getByRole("button", { name: "Show all 100+" });
@@ -178,11 +178,9 @@ describe("SearchSection", () => {
     await user.click(button);
 
     await waitFor(() => {
-      expect(rows()).toHaveLength(25);
+      expect(rows()).toHaveLength(20);
     });
-    expect(sent.at(-1)?.path).toBe(
-      "/api/v1/environments/prod/search?q=rank&kind=table&offset=5&limit=20",
-    );
+    expect(sent.at(-1)?.path).toBe("/api/v1/environments/prod/search?q=rank&kind=table&limit=25");
     expect(rows()[5]).toHaveFocus();
     expect(screen.getByRole("button", { name: "Show fewer" })).toHaveAttribute(
       "aria-expanded",
@@ -192,15 +190,15 @@ describe("SearchSection", () => {
     await user.click(screen.getByRole("button", { name: "Show more" }));
 
     await waitFor(() => {
-      expect(rows()).toHaveLength(28);
+      expect(rows()).toHaveLength(23);
     });
-    expect(sent.at(-1)?.path).toContain("offset=25&limit=20");
-    expect(rows()[25]).toHaveFocus();
+    expect(sent.at(-1)?.path).toContain("limit=20&cursor=c1");
+    expect(rows()[20]).toHaveFocus();
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 
   it("shows fewer without reading again", async () => {
-    const { sent, user } = renderSection(group(), [page(hits(5, 7), false)]);
+    const { sent, user } = renderSection(group(), [page(hits(0, 12), false)]);
     await user.click(screen.getByRole("button", { name: "Show all 12" }));
     await waitFor(() => {
       expect(rows()).toHaveLength(12);
@@ -217,17 +215,17 @@ describe("SearchSection", () => {
   });
 
   it("offers more after fewer when the later pages are not all read", async () => {
-    const { user } = renderSection(group({ count: 100, capped: true }), [page(hits(5, 20), true)]);
+    const { user } = renderSection(group({ count: 100, capped: true }), [page(hits(0, 20), true)]);
     await user.click(screen.getByRole("button", { name: "Show all 100+" }));
     await waitFor(() => {
-      expect(rows()).toHaveLength(25);
+      expect(rows()).toHaveLength(20);
     });
 
     await user.click(screen.getByRole("button", { name: "Show fewer" }));
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Show all 100+" }));
 
-    expect(rows()).toHaveLength(25);
+    expect(rows()).toHaveLength(20);
     expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument();
   });
 
@@ -240,7 +238,7 @@ describe("SearchSection", () => {
   it("keeps the first rows when a later page fails, with Try again", async () => {
     const { user } = renderSection(group(), [
       { status: 503, body: { detail: "down" } },
-      page(hits(5, 7), false),
+      page(hits(0, 12), false),
     ]);
 
     await user.click(screen.getByRole("button", { name: "Show all 12" }));
@@ -261,7 +259,7 @@ describe("SearchSection", () => {
   it("hides the error of a failed later page after Show fewer", async () => {
     const { user } = renderSection(group(), [
       { status: 503, body: { detail: "down" } },
-      page(hits(5, 7), false),
+      page(hits(0, 12), false),
     ]);
     await user.click(screen.getByRole("button", { name: "Show all 12" }));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
@@ -284,7 +282,7 @@ describe("SearchSection", () => {
     await user.click(screen.getByRole("button", { name: "Show fewer" }));
     await user.click(screen.getByRole("button", { name: "Show all 12" }));
     await act(async () => {
-      release(page(hits(5, 7), false));
+      release(page(hits(0, 12), false));
       await slow;
     });
 

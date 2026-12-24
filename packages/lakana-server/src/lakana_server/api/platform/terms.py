@@ -8,6 +8,7 @@ from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.glossary_read import GlossaryService, TermView
 from lakana_core.errors import NotFoundError, PermissionDenied
 from lakana_server.api.platform.languages import LANG_DESCRIPTION, reader_languages
+from lakana_server.api.platform.listing import Paging, get_paging
 from lakana_server.api.platform.schemas import (
     RelatedTermOut,
     TermLinkOut,
@@ -76,8 +77,7 @@ def list_terms(
         ),
     ),
     lang: str | None = Query(default=None, description=LANG_DESCRIPTION),
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: str | None = Query(default=None, max_length=512),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: GlossaryService = Depends(get_glossary_service),
     main_language: str = Depends(get_main_language),
@@ -108,10 +108,8 @@ def list_terms(
         Only terms whose text contains this.
     lang
         The language of the texts.
-    limit
-        Most terms returned (1 to 200).
-    cursor
-        The `next_cursor` of the previous page.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -124,6 +122,8 @@ def list_terms(
     TermPage
         The terms and the next cursor.
     """
+    languages = reader_languages(request, lang, principal, main_language)
+    paging = paging.in_languages(languages)
     try:
         page = service.list(
             principal,
@@ -131,13 +131,13 @@ def list_terms(
             owner=owner,
             repository=repository,
             q=q,
-            languages=reader_languages(request, lang, principal, main_language),
-            limit=limit,
-            cursor=cursor,
+            languages=languages,
+            limit=paging.limit,
+            cursor=paging.cursor,
         )
     except PermissionDenied:
         return TermPage(items=[], next_cursor=None)
-    return TermPage(items=[_out(v) for v in page.items], next_cursor=page.next_cursor)
+    return TermPage(items=[_out(v) for v in page.items], next_cursor=paging.next(page.next_cursor))
 
 
 @router.get("/terms/{key}", response_model=TermOut, responses=errors(403, 404))

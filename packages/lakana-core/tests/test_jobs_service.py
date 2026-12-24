@@ -25,7 +25,7 @@ from lakana_core.errors import ConflictError, NotFoundError, PermissionDenied, V
 from lakana_core.grants.roles import Role
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.jobs.cron import next_fire_after
-from lakana_core.jobs.service import JobService, JobView, sorted_jobs
+from lakana_core.jobs.service import JobService, JobView, page_of_jobs
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
@@ -1600,9 +1600,14 @@ def test_jobs_sort_by_each_field_with_the_unknown_last() -> None:
         list of tuple of (str, str)
             Each job's name and repository, in order.
         """
-        return [(v.name, v.repository) for v in sorted_jobs(jobs, sort, order)]
+        return [(v.name, v.repository) for v in page_of_jobs(jobs, sort=sort, order=order).items]
 
-    assert names(None) == [(v.name, v.repository) for v in jobs]
+    assert names(None) == [
+        ("Beta", "analytics"),
+        ("alpha", "analytics"),
+        ("gamma", "analytics"),
+        ("alpha", "ml"),
+    ]
     assert names("name") == [
         ("alpha", "analytics"),
         ("alpha", "ml"),
@@ -1649,7 +1654,7 @@ def test_jobs_sort_by_each_field_with_the_unknown_last() -> None:
         ValidationError,
         match="`sort` must be one of: environment, last_run, name, next_run, repository, status",
     ):
-        sorted_jobs(jobs, "trigger", None)
+        page_of_jobs(jobs, sort="trigger")
 
 
 def test_jobs_sort_by_repository_and_environment_and_not_by_schedule() -> None:
@@ -1673,23 +1678,46 @@ def test_jobs_sort_by_repository_and_environment_and_not_by_schedule() -> None:
         list of str
             Each job's name, in order.
         """
-        return [v.name for v in sorted_jobs(jobs, sort, order)]
+        return [v.name for v in page_of_jobs(jobs, sort=sort, order=order).items]
 
     assert names("repository") == ["hourly", "backfill", "nightly"]
     assert names("repository", "desc") == ["nightly", "backfill", "hourly"]
     assert names("environment") == ["hourly", "backfill", "nightly"]
     # Cron text has no order that means something: the schedule does not sort.
     with pytest.raises(ValidationError, match="got 'schedule'"):
-        sorted_jobs(jobs, "schedule", None)
+        page_of_jobs(jobs, sort="schedule")
 
 
-def test_list_takes_the_sort(
-    session: Session, deployed: Repository, principal: PrincipalRef
-) -> None:
-    service = _service(session)
-    assert [v.name for v in service.list(principal, "dev", sort="name", order="desc")] == sorted(
-        (v.name for v in service.list(principal, "dev")), key=str.casefold, reverse=True
-    )
+def test_jobs_page_by_a_cursor_in_either_direction_and_none_is_skipped() -> None:
+    jobs = [
+        _job_view(name, repository)
+        for name, repository in [("a", "x"), ("a", "y"), ("b", "x"), ("c", "x"), ("c", "y")]
+    ]
+
+    def walk(order: str) -> list[tuple[str, str]]:
+        """Read every page of two jobs, sorted by name.
+
+        Parameters
+        ----------
+        order
+            The direction.
+
+        Returns
+        -------
+        list of tuple of (str, str)
+            Each job's name and repository, as the pages gave them.
+        """
+        seen: list[tuple[str, str]] = []
+        cursor = None
+        while True:
+            page = page_of_jobs(jobs, sort="name", order=order, limit=2, cursor=cursor)
+            seen.extend((v.name, v.repository) for v in page.items)
+            cursor = page.next_cursor
+            if cursor is None:
+                return seen
+
+    assert walk("asc") == [("a", "x"), ("a", "y"), ("b", "x"), ("c", "x"), ("c", "y")]
+    assert walk("desc") == [("c", "x"), ("c", "y"), ("b", "x"), ("a", "x"), ("a", "y")]
 
 
 def test_a_waiting_job_says_since_when_and_how_it_was_first_asked_for(

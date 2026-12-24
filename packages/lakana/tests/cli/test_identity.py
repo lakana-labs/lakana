@@ -34,7 +34,7 @@ def test_principal_create_maps_the_type_flag(tmp_path: Path) -> None:
 def test_principal_list_get_and_deactivate(tmp_path: Path) -> None:
     """Listing and reading need no confirmation; deactivation does."""
     api = FakeApi()
-    api.on("GET", "/api/v1/principals", json=[_BOB])
+    api.on("GET", "/api/v1/principals", json={"items": [_BOB], "next_cursor": None})
     api.on("GET", "/api/v1/principals/bob", json=_BOB)
     api.on("DELETE", "/api/v1/principals/bob", status=204)
 
@@ -56,7 +56,7 @@ def test_group_membership_commands(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("POST", "/api/v1/groups", status=201, json={"name": "eng"})
     api.on("PUT", "/api/v1/groups/eng/members/bob", status=204)
-    api.on("GET", "/api/v1/groups/eng/members", json=[_BOB])
+    api.on("GET", "/api/v1/groups/eng/members", json={"items": [_BOB], "next_cursor": None})
     api.on("DELETE", "/api/v1/groups/eng/members/bob", status=204)
 
     assert invoke(make_state(tmp_path, api), "group", "create", "eng").exit_code == 0
@@ -75,7 +75,7 @@ def test_group_membership_commands(tmp_path: Path) -> None:
 def test_group_list_and_delete(tmp_path: Path) -> None:
     """`group list` shows groups; `group delete` asks first."""
     api = FakeApi()
-    api.on("GET", "/api/v1/groups", json=[{"name": "eng"}])
+    api.on("GET", "/api/v1/groups", json={"items": [{"name": "eng"}], "next_cursor": None})
     api.on("DELETE", "/api/v1/groups/eng", status=204)
 
     assert "eng" in invoke(make_state(tmp_path, api), "group", "list").stdout
@@ -156,7 +156,7 @@ def test_token_list_and_revoke(tmp_path: Path) -> None:
     api.on(
         "GET",
         "/api/v1/principals/bob/tokens",
-        json=[{"key_id": "k9", "name": "ci", "last_used_at": None}],
+        json={"items": [{"key_id": "k9", "name": "ci", "last_used_at": None}], "next_cursor": None},
     )
     api.on("DELETE", "/api/v1/principals/bob/tokens/k9", status=204)
 
@@ -184,7 +184,9 @@ def test_token_list_without_a_name_lists_your_own(tmp_path: Path) -> None:
         "/api/v1/whoami",
         json={"name": "bob", "type": "USER", "task_token": None, "ci_token": None},
     )
-    api.on("GET", "/api/v1/principals/bob/tokens", json=[_TOKEN_ROW])
+    api.on(
+        "GET", "/api/v1/principals/bob/tokens", json={"items": [_TOKEN_ROW], "next_cursor": None}
+    )
 
     result = invoke(make_state(tmp_path, api), "token", "list")
 
@@ -198,7 +200,7 @@ def test_token_list_all_has_an_owner_column(tmp_path: Path) -> None:
     api = FakeApi()
 
     def respond(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=[_TOKEN_ROW], headers={"X-Next-Cursor": "n1"})
+        return httpx.Response(200, json={"items": [_TOKEN_ROW], "next_cursor": "n1"})
 
     api.routes["GET", "/api/v1/tokens"] = respond
 
@@ -244,7 +246,7 @@ def test_task_token_list_without_env_lists_every_environment(tmp_path: Path) -> 
     api = FakeApi()
 
     def respond(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=[_TASK_TOKEN_ROW], headers={"X-Next-Cursor": "n1"})
+        return httpx.Response(200, json={"items": [_TASK_TOKEN_ROW], "next_cursor": "n1"})
 
     api.routes["GET", "/api/v1/task-tokens"] = respond
 
@@ -262,7 +264,7 @@ def test_task_token_list_with_env(tmp_path: Path) -> None:
     api = FakeApi()
 
     def respond(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=[_TASK_TOKEN_ROW], headers={"X-Next-Cursor": "n2"})
+        return httpx.Response(200, json={"items": [_TASK_TOKEN_ROW], "next_cursor": "n2"})
 
     api.routes["GET", "/api/v1/task-tokens"] = respond
 
@@ -416,7 +418,7 @@ def test_token_list_marks_a_token_past_the_policy(tmp_path: Path) -> None:
     api.on(
         "GET",
         "/api/v1/principals/bob/tokens",
-        json=[{**_TOKEN_ROW, "exceeds_policy": True}],
+        json={"items": [{**_TOKEN_ROW, "exceeds_policy": True}], "next_cursor": None},
     )
     result = invoke(make_state(tmp_path, api), "token", "list", "bob")
     assert result.exit_code == 0, result.stderr

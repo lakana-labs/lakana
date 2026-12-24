@@ -429,14 +429,17 @@ from lakana_core.models.run import TERMINAL_TASK_STATUSES
 from lakana_core.models.table import table_kind
 from lakana_core.pagination import (
     LIST_LIMIT_DEFAULT,
-    LIST_LIMIT_MAX,
     ListSort,
     Page,
+    check_list_limit,
+    decode_key_cursor,
+    encode_key_cursor,
     escape_like,
     instant_key,
     page_in_order,
     page_sorted_in_python,
     parse_sort,
+    stores_nul,
     table_name_key,
 )
 from lakana_core.policy.resolver import PolicyResolver
@@ -446,7 +449,7 @@ from lakana_core.policy.schema_change import (
     broken_policies,
     changed_columns,
 )
-from lakana_core.projects.asset_model import TRACKING_OF_PROPERTY
+from lakana_core.projects.asset_model import TRACKING_OF_PROPERTY, require_model_kind
 from lakana_core.projects.credential_scan import Span, hidden_message
 from lakana_core.projects.credential_texts import hide_once, store_spans
 from lakana_core.projects.definition import (
@@ -1489,6 +1492,10 @@ def _reserved_property_in_commit(updates: Sequence[TableUpdate]) -> str | None:
     return _reserved_property(keys)
 
 
+_NAMES_AT_ONCE = 500
+"""How many table names a page of a namespace's tables reads at a time, to keep the readable
+ones."""
+
 _MAX_LONG = 2**63 - 1
 """The largest snapshot id or sequence number: Iceberg stores both as a signed 64-bit long."""
 
@@ -2309,8 +2316,7 @@ class CatalogService:
             If the `ACTIVITY_VIEWED` row could not be written; nothing is returned.
         """
         folder = parse_raw_folder(path)
-        if not 1 <= limit <= LIST_LIMIT_MAX:
-            raise ValidationError(f"limit must be between 1 and {LIST_LIMIT_MAX}; got {limit}.")
+        check_list_limit(limit)
         after = decode_raw_cursor(cursor, folder) if cursor is not None else None
         if not may_browse_raw(self._session, self._authz, p, environment):
             # The refusal is recorded (`AUTHORIZATION_DENIED`) when the environment-wide right is
@@ -3025,6 +3031,27 @@ class CatalogService:
         PermissionDenied
             If the principal may not read namespaces in this environment.
         """
+        return [path for path, _ in self._listed_namespaces(p, environment, parent)]
+
+    def _listed_namespaces(
+        self, p: PrincipalRef, environment: str, parent: NamespacePath | None
+    ) -> list[tuple[NamespacePath, Namespace]]:
+        """Read the namespaces `list_namespaces` lists, each with its row.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        environment
+            Environment name.
+        parent
+            When given, only its strict descendants.
+
+        Returns
+        -------
+        list of (NamespacePath, Namespace)
+            Ordered by the path's `parts`.
+        """
         self._authz.authorize(p, Action.READ_NAMESPACE, Securable.environment_scope(environment))
         env = self._find_environment(environment, p)
         query = select(Namespace).where(Namespace.environment_id == env.id)
@@ -3032,8 +3059,8 @@ class CatalogService:
             prefix = escape_like(parent.joined() + NAMESPACE_SEPARATOR)
             query = query.where(Namespace.path.like(prefix + "%", escape="\\"))
         rows = self._session.execute(query).scalars().all()
-        paths = [NamespacePath.parse(row.path) for row in rows]
-        return sorted(paths, key=lambda ns: ns.parts)
+        found = [(NamespacePath.parse(row.path), row) for row in rows]
+        return sorted(found, key=lambda pair: pair[0].parts)
 
     def list_namespace_page(
         self,
@@ -3044,8 +3071,13 @@ class CatalogService:
         depth: int | None = None,
         limit: int = LIST_LIMIT_DEFAULT,
         cursor: str | None = None,
-    ) -> Page[NamespacePath]:
+    ) -> Page[tuple[NamespacePath, Namespace]]:
         """List one page of the namespaces, optionally only those below a parent.
+
+        A namespace the caller may not read is left out before the page is cut: a right on the
+        environment does not reach every namespace for a task or CI token, whose scope may name
+        some of them. So neither the page, its length nor its cursor tells of it. The rows and
+        the rights are read in a number of statements that does not grow with the namespaces.
 
         Parameters
         ----------
@@ -3060,13 +3092,13 @@ class CatalogService:
             ``1`` keeps only the direct children of `parent`, or the top-level namespaces
             when there is no `parent`; `None` keeps every depth.
         limit
-            The page size, 1 to 200.
+            The page size, 1 to 1,000.
         cursor
             The `next_cursor` of the previous page.
 
         Returns
         -------
-        Page of NamespacePath
+        Page of (NamespacePath, Namespace)
             In the order of `parts`, which is also the cursor's key; two namespaces never share
             a key, a legacy name with a dot in a part included.
 
@@ -3081,12 +3113,24 @@ class CatalogService:
         """
         if depth is not None and depth != 1:
             raise ValidationError(f"depth must be 1 (direct children only); got {depth}.")
-        found = self.list_namespaces(p, environment, parent)
+        found = self._listed_namespaces(p, environment, parent)
         if depth == 1:
             wanted = (len(parent.parts) if parent is not None else 0) + 1
-            found = [ns for ns in found if len(ns.parts) == wanted]
+            found = [pair for pair in found if len(pair[0].parts) == wanted]
+        allowed = permits_each(
+            self._authz,
+            p,
+            [
+                (Action.READ_NAMESPACE, Securable.namespace_scope(environment, path))
+                for path, _ in found
+            ],
+        )
         return page_in_order(
-            found, kind="namespaces", key_of=lambda ns: ns.parts, limit=limit, cursor=cursor
+            [pair for pair, ok in zip(found, allowed, strict=True) if ok],
+            kind="namespaces",
+            key_of=lambda pair: pair[0].parts,
+            limit=limit,
+            cursor=cursor,
         )
 
     def drop_namespace(self, p: PrincipalRef, environment: str, path: NamespacePath) -> None:
@@ -5572,7 +5616,7 @@ class CatalogService:
         namespace
             When given, only the tables of this namespace and of the ones beneath it.
         limit
-            The page size, 1 to 200.
+            The page size, 1 to 1,000.
         cursor
             The `next_cursor` of the previous page; send the same sort with every page.
         sort
@@ -11953,10 +11997,12 @@ class CatalogService:
         environment: str,
         namespace: NamespacePath,
         *,
+        limit: int = LIST_LIMIT_DEFAULT,
+        cursor: str | None = None,
         sort: str | None = None,
         order: str | None = None,
-    ) -> list[DroppedTable]:
-        """List the dropped tables of a namespace whose files are not deleted yet.
+    ) -> Page[DroppedTable]:
+        """List one page of the dropped tables of a namespace whose files are not deleted yet.
 
         Parameters
         ----------
@@ -11966,6 +12012,10 @@ class CatalogService:
             Environment name.
         namespace
             The namespace the tables were dropped from.
+        limit
+            Most tables returned (1 to `LIST_LIMIT_MAX`).
+        cursor
+            The `next_cursor` of the previous page.
         sort
             What the list is sorted by: ``dropped`` (the default), ``name`` or ``purge``.
         order
@@ -11973,7 +12023,7 @@ class CatalogService:
 
         Returns
         -------
-        list of DroppedTable
+        Page of DroppedTable
             Newest drop first (or in the sort asked for), each with its purge date and whether
             it can still be restored. One the caller may not read by its name (a token narrowed
             to some tables) is left out, as the table list leaves out a table.
@@ -11985,7 +12035,8 @@ class CatalogService:
         PermissionDenied
             If the principal may not read this namespace (the rule of `list_tables`).
         ValidationError
-            If `sort` or `order` is unknown.
+            If `sort` or `order` is unknown, `limit` is out of range, or `cursor` is not one this
+            list issued in this order.
         """
         self._authz.authorize(
             p, Action.READ_TABLE, Securable.namespace_scope(environment, namespace)
@@ -11999,9 +12050,16 @@ class CatalogService:
             for entry in dropped
             if self.can_read_table(p, TableRef(environment, namespace, entry.name))
         ]
-        key = _DROPPED_KEYS[chosen.field]
-        readable.sort(key=lambda entry: key(entry, chosen.descending), reverse=chosen.descending)
-        return self._with_undrop(p, environment, readable)
+        page = page_sorted_in_python(
+            readable,
+            kind="namespace_dropped_tables",
+            sort=chosen,
+            default=ListSort("dropped", descending=True),
+            keys=_DROPPED_KEYS,
+            limit=limit,
+            cursor=cursor,
+        )
+        return Page(self._with_undrop(p, environment, page.items), page.next_cursor)
 
     def list_environment_dropped_tables(
         self,
@@ -12022,7 +12080,7 @@ class CatalogService:
         environment
             Environment name.
         limit
-            The page size, 1 to 200.
+            The page size, 1 to 1,000.
         cursor
             The `next_cursor` of the previous page; send the same sort with every page.
         sort
@@ -12366,3 +12424,76 @@ class CatalogService:
             query = query.where(Table.table_type.not_in([TableType.VIEW, TableType.ARTIFACT]))
         names = self._session.execute(query.order_by(Table.name)).scalars().all()
         return [TableRef(environment=environment, namespace=namespace, name=name) for name in names]
+
+    def list_table_page(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        namespace: NamespacePath,
+        *,
+        model_kind: str | None = None,
+        limit: int = LIST_LIMIT_DEFAULT,
+        cursor: str | None = None,
+    ) -> Page[TableRef]:
+        """List one page of the tables of a namespace that the caller may read, by name.
+
+        Only names are read, so the caller describes the tables of the page and no others. A
+        table the caller may not read is left out before the page is cut: a page is short only
+        when it is the last, and its cursor says that a table the caller may read follows.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        environment
+            Environment name.
+        namespace
+            Namespace to list.
+        model_kind
+            Only tables whose asset header declares this kind.
+        limit
+            Most tables returned (1 to `LIST_LIMIT_MAX`).
+        cursor
+            The `next_cursor` of the previous page.
+
+        Returns
+        -------
+        Page of TableRef
+            The tables of the page. `ValidationError` for a `model_kind` no header can declare, a
+            `limit` out of range or a cursor this list did not issue; `NotFoundError` and
+            `PermissionDenied` as `list_tables`.
+        """
+        self._authz.authorize(
+            p, Action.READ_TABLE, Securable.namespace_scope(environment, namespace)
+        )
+        check_list_limit(limit)
+        ns = self._find_namespace(self._find_environment(environment, p), namespace)
+        query = select(Table.name).where(Table.namespace_id == ns.id)
+        if model_kind is not None:
+            require_model_kind(model_kind)
+            query = query.where(Table.model_kind == model_kind)
+        after = (
+            None
+            if cursor is None
+            else decode_key_cursor("tables", cursor, nul=stores_nul(self._session))
+        )
+        readable: list[TableRef] = []
+        while len(readable) <= limit:
+            rows = query if after is None else query.where(Table.name > after)
+            names = self._session.scalars(rows.order_by(Table.name).limit(_NAMES_AT_ONCE)).all()
+            refs = [TableRef(environment, namespace, name) for name in names]
+            allowed = permits_each(
+                self._authz,
+                p,
+                [
+                    (Action.READ_TABLE, Securable.table_scope(environment, namespace, ref.name))
+                    for ref in refs
+                ],
+            )
+            readable += [ref for ref, ok in zip(refs, allowed, strict=True) if ok]
+            if len(names) < _NAMES_AT_ONCE:
+                break
+            after = names[-1]
+        page = readable[:limit]
+        more = len(readable) > limit
+        return Page(page, encode_key_cursor("tables", page[-1].name) if more else None)

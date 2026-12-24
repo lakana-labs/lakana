@@ -573,7 +573,7 @@ def _table_call(world: _World, ref: TableRef, action: str) -> Callable[[], objec
 
 
 def test_a_dropped_tables_actions_are_what_its_rights_allow(world: _World) -> None:
-    by_namespace = world.catalog.list_dropped_tables(world.p, "dev", _SILVER)
+    by_namespace = world.catalog.list_dropped_tables(world.p, "dev", _SILVER).items
     (everywhere,) = world.catalog.list_environment_dropped_tables(world.p, "dev").items
     (dropped,) = by_namespace
     assert dropped.actions == everywhere.actions
@@ -605,14 +605,14 @@ def test_an_artifacts_actions_are_what_its_rights_allow(world: _World) -> None:
 
 
 def test_a_versions_actions_are_what_its_rights_allow(world: _World) -> None:
-    (listed,) = world.artifacts.list_versions(world.p, ARTIFACT_REF)
+    (listed,) = world.artifacts.list_versions(world.p, ARTIFACT_REF).items
     shown = world.artifacts.get_version(world.p, ARTIFACT_REF, 1)
     assert listed.actions == shown.actions
     assert shown.actions == _tier(world, (), ("delete",), ("delete",))
     outcome = world.attempt(lambda: world.artifacts.delete_version(world.p, ARTIFACT_REF, 1))
     assert outcome == ("done" if shown.actions else "denied")
     if outcome == "done":
-        (deleted,) = world.artifacts.list_versions(world.p, ARTIFACT_REF)
+        (deleted,) = world.artifacts.list_versions(world.p, ARTIFACT_REF).items
         assert deleted.actions == ()
 
 

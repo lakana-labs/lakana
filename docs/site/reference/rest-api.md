@@ -102,9 +102,17 @@ releases:
   rest.
 - may name its version in the `X-Lakana-Client-Version` header, as the SDK and the command line
   do: a server whose `major.minor` is older then answers 400 `client_newer_than_server`, in
-  words, instead of failing later on a route or field it does not have. A client that sends no
+  words, instead of failing later on a route or field it does not have, and a server that no longer
+  answers a client that old answers 400 `client_older_than_server`. A client that sends no
   header is never refused ([Versions that work
   together](stability.md#versions-that-work-together)).
+
+## Lists
+
+Every list answers `{"items": [...], "next_cursor": ...}` and takes `limit` (1 to 1,000, 100 by
+default) and `cursor`. Send `next_cursor` back as `cursor`, with the same filters, until it is
+`null`. An array inside one object, such as the columns of a table, is not a list and is always
+whole. [Paging](lists.md#paging) has the rules.
 
 ## Deprecations
 
@@ -187,8 +195,11 @@ its own specification, `{"error": {"message", "type", "code"}}`, where `code` is
 | `cli_grant_refused` | 400 | The code of a command-line sign-in is wrong, used or expired; start `lakana login` again. |
 | `client_disconnected` | 400 | The client closed the connection before the body arrived in full. |
 | `client_newer_than_server` | 400 | The client's `major.minor` is newer than the server's. |
+| `client_older_than_server` | 400 | The client is older than the oldest `lakana` the server answers (0.26). |
 | `conflict` | 409 | The request conflicts with the current state; the message says what to change. |
 | `csrf_refused` | 401 | A browser request without its session's CSRF token. |
+| `cursor_invalid` | 422 | The `cursor` is not one this server issued: cut short, changed or from before an upgrade; or, for the runs of an A/B test, the entry it points at has left the list. Start again without it. |
+| `cursor_mismatch` | 422 | The `cursor` belongs to another list, other filters, another sort, another language or another person; start again without it. |
 | `download_concurrency_limit` | 503 | The server sends as many artifact files as it allows at once. |
 | `drift_days_out_of_range` | 422 | `days` is outside what the drift history keeps. |
 | `graph_busy` | 503 | The metadata graph question took too long; ask again later, or a narrower one. |

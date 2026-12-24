@@ -329,7 +329,7 @@ export function Attention(): JSX.Element {
           ) : (
             <Rows
               items={found.items}
-              truncated={found.truncated}
+              truncated={found.next_cursor !== null}
               expanded={expanded}
               setExpanded={setExpanded}
               reload={attention.reload}

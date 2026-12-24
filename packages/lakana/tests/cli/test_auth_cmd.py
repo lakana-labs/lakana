@@ -56,7 +56,7 @@ def _api() -> FakeApi:
     """
     api = FakeApi()
     api.on("GET", "/api/v1/whoami", json=_WHOAMI)
-    api.on("GET", "/api/v1/environments", json=_ENVS)
+    api.on("GET", "/api/v1/environments", json={"items": _ENVS, "next_cursor": None})
     return api
 
 
@@ -103,7 +103,7 @@ def test_login_prompts_for_url_and_hidden_token_and_preselects_dev(tmp_path: Pat
 def test_login_never_preselects_a_protected_environment(tmp_path: Path) -> None:
     """With only `prod` (protected) visible, nothing is preselected."""
     api = _api()
-    api.on("GET", "/api/v1/environments", json=[_ENVS[1]])
+    api.on("GET", "/api/v1/environments", json={"items": [_ENVS[1]], "next_cursor": None})
     state = make_state(tmp_path, api, interactive=True)
 
     result = invoke(state, "login", input=f"http://p\n{TOKEN}\n\n")
@@ -138,7 +138,7 @@ def _task_token_api(environment: str, environments: list[dict[str, object]]) -> 
             "task_token": {"environment": environment, "asset_scope": ["gold.*"]},
         },
     )
-    api.on("GET", "/api/v1/environments", json=environments)
+    api.on("GET", "/api/v1/environments", json={"items": environments, "next_cursor": None})
     return api
 
 
@@ -299,7 +299,11 @@ def test_login_with_a_del_byte_in_the_task_tokens_environment_still_writes_a_rea
             "task_token": {"environment": "prod\x7f", "asset_scope": []},
         },
     )
-    api.on("GET", "/api/v1/environments", json=[_env("prod\x7f", protected=False)])
+    api.on(
+        "GET",
+        "/api/v1/environments",
+        json={"items": [_env("prod\x7f", protected=False)], "next_cursor": None},
+    )
     state = make_state(tmp_path, api, interactive=True)
 
     result = invoke(state, "login", input=f"http://p\n{TOKEN}\n\n")
@@ -401,7 +405,7 @@ def test_login_with_no_visible_environments_sets_no_default(tmp_path: Path) -> N
     """Nothing is preselected, and no `Environments:` line is printed, when none exist."""
     api = FakeApi()
     api.on("GET", "/api/v1/whoami", json=_WHOAMI)
-    api.on("GET", "/api/v1/environments", json=[])
+    api.on("GET", "/api/v1/environments", json={"items": [], "next_cursor": None})
     state = make_state(tmp_path, api, interactive=True)
 
     result = invoke(state, "login", input=f"http://p\n{TOKEN}\n\n")
@@ -430,15 +434,18 @@ def test_login_preselects_the_only_unprotected_environment(tmp_path: Path) -> No
     api.on(
         "GET",
         "/api/v1/environments",
-        json=[
-            {
-                "name": "staging",
-                "storage_root": "file:///s",
-                "storage_secret_ref": None,
-                "is_protected": False,
-                "properties": {},
-            }
-        ],
+        json={
+            "items": [
+                {
+                    "name": "staging",
+                    "storage_root": "file:///s",
+                    "storage_secret_ref": None,
+                    "is_protected": False,
+                    "properties": {},
+                }
+            ],
+            "next_cursor": None,
+        },
     )
     state = make_state(tmp_path, api, interactive=True)
 

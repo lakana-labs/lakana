@@ -313,7 +313,11 @@ _ARTIFACT = {
 
 def test_artifact_list_shows_sizes_for_people(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", "/api/v1/environments/dev/artifacts", json=[_ARTIFACT])
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/artifacts",
+        json={"items": [_ARTIFACT], "next_cursor": None},
+    )
     result = invoke(
         make_state(tmp_path, api), "artifact", "list", "--env", "dev", "--namespace", "models"
     )
@@ -325,7 +329,7 @@ def test_artifact_list_shows_sizes_for_people(tmp_path: Path) -> None:
         make_state(tmp_path, api), "--output", "json", "artifact", "list", "--env", "dev"
     )
     assert json.loads(as_json.stdout)[0]["size_bytes"] == 2048
-    api.on("GET", "/api/v1/environments/dev/artifacts", json=[])
+    api.on("GET", "/api/v1/environments/dev/artifacts", json={"items": [], "next_cursor": None})
     empty = invoke(make_state(tmp_path, api), "artifact", "list", "--env", "dev")
     assert "(none)" in empty.stdout
 
@@ -383,7 +387,11 @@ def _wide_versions(tmp_path: Path, columns: int, *, both: bool = True) -> str:
     api.on("GET", _BASE, json=_ARTIFACT)
     live = {**_VERSION, "version": 7, "run_id": _WIDE_RUN, "created_at": _WIDE_MADE}
     gone = {**_VERSION, "version": 1, "created_at": _WIDE_MADE, "deleted_at": _WIDE_GONE}
-    api.on("GET", f"{_BASE}/versions", json=[live, gone] if both else [gone])
+    api.on(
+        "GET",
+        f"{_BASE}/versions",
+        json={"items": [live, gone] if both else [gone], "next_cursor": None},
+    )
     result = invoke(
         make_state(tmp_path, api),
         "artifact",
@@ -476,7 +484,7 @@ def test_versions_list_tells_a_terminal_to_widen_it_and_a_pipe_only_about_json(
     assert "Use --output json to see them." in piped
     api = FakeApi()
     api.on("GET", _BASE, json=_ARTIFACT)
-    api.on("GET", f"{_BASE}/versions", json=[_VERSION])
+    api.on("GET", f"{_BASE}/versions", json={"items": [_VERSION], "next_cursor": None})
     monkeypatch.setattr(
         "lakana.cli._output._console",
         # Width and height both given: with only a width, rich takes 80 x 25 under TERM=dumb and
@@ -518,7 +526,11 @@ def test_artifact_versions_list_ends_with_a_total_and_shows_the_digest(tmp_path:
         "manifest_sha256": "c" * 64,
     }
     # Version numbers have gaps: 7 and 1.
-    api.on("GET", f"{_BASE}/versions", json=[{**_VERSION, "version": 7}, deleted])
+    api.on(
+        "GET",
+        f"{_BASE}/versions",
+        json={"items": [{**_VERSION, "version": 7}, deleted], "next_cursor": None},
+    )
     result = invoke(
         make_state(tmp_path, api), "artifact", "versions", "list", "models.churn", "--env", "dev"
     )
@@ -712,7 +724,7 @@ def test_the_total_of_versions_is_singular_for_one(tmp_path: Path, live: int, te
     api.on(
         "GET",
         f"{_BASE}/versions",
-        json=[{**_VERSION, "version": n + 1} for n in range(live)],
+        json={"items": [{**_VERSION, "version": n + 1} for n in range(live)], "next_cursor": None},
     )
     result = invoke(
         make_state(tmp_path, api), "artifact", "versions", "list", "models.churn", "--env", "dev"
@@ -1012,7 +1024,11 @@ def test_a_delete_agrees_with_the_list(tmp_path: Path) -> None:
     api.on("GET", f"{_BASE}/versions/2", json={**_VERSION, "version": 2})
     api.on("DELETE", f"{_BASE}/versions/2", json={**_DELETED, "version": 2, **_REPORT})
     api.on("GET", _BASE, json=_ARTIFACT)
-    api.on("GET", f"{_BASE}/versions", json=[_VERSION, {**_DELETED, "version": 2}])
+    api.on(
+        "GET",
+        f"{_BASE}/versions",
+        json={"items": [_VERSION, {**_DELETED, "version": 2}], "next_cursor": None},
+    )
     done = invoke(
         make_state(tmp_path, api),
         "artifact",
@@ -1110,7 +1126,11 @@ def test_versions_delete_passes_break_glass_and_warns(tmp_path: Path) -> None:
 def test_drop_names_what_goes_and_passes_break_glass(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", _BASE, json=_ARTIFACT)
-    api.on("GET", f"{_BASE}/versions", json=[{**_VERSION, "version": 2}, _VERSION])
+    api.on(
+        "GET",
+        f"{_BASE}/versions",
+        json={"items": [{**_VERSION, "version": 2}, _VERSION], "next_cursor": None},
+    )
     api.on("DELETE", _BASE, status=204)
     refused = invoke(make_state(tmp_path, api), "artifact", "drop", "models.churn", "--env", "dev")
     assert refused.exit_code != 0
@@ -1145,7 +1165,14 @@ def test_drop_counts_only_the_versions_that_still_have_bytes(tmp_path: Path) -> 
     api.on(
         "GET",
         f"{_BASE}/versions",
-        json=[{**_VERSION, "version": 5}, {**_DELETED, "version": 2}, {**_DELETED, "version": 1}],
+        json={
+            "items": [
+                {**_VERSION, "version": 5},
+                {**_DELETED, "version": 2},
+                {**_DELETED, "version": 1},
+            ],
+            "next_cursor": None,
+        },
     )
     refused = invoke(make_state(tmp_path, api), "artifact", "drop", "models.churn", "--env", "dev")
     assert "delete its 1 version (19 B, 2 more already deleted)? This cannot be undone." in _flat(
@@ -1156,7 +1183,7 @@ def test_drop_counts_only_the_versions_that_still_have_bytes(tmp_path: Path) -> 
 def test_drop_in_json_mode_says_ok(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", _BASE, json=_ARTIFACT)
-    api.on("GET", f"{_BASE}/versions", json=[_VERSION])
+    api.on("GET", f"{_BASE}/versions", json={"items": [_VERSION], "next_cursor": None})
     api.on("DELETE", _BASE, status=204)
     done = invoke(
         make_state(tmp_path, api),
@@ -1179,7 +1206,11 @@ def test_drop_counts_the_versions_from_the_one_listing(tmp_path: Path) -> None:
     """The artifact's own count and the listing are two requests and may disagree."""
     api = FakeApi()
     api.on("GET", _BASE, json={**_ARTIFACT, "versions": 1})
-    api.on("GET", f"{_BASE}/versions", json=[{**_VERSION, "version": 2}, _VERSION])
+    api.on(
+        "GET",
+        f"{_BASE}/versions",
+        json={"items": [{**_VERSION, "version": 2}, _VERSION], "next_cursor": None},
+    )
     refused = invoke(make_state(tmp_path, api), "artifact", "drop", "models.churn", "--env", "dev")
     text = _flat(refused.stderr)
     assert "delete its 2 versions (" in text

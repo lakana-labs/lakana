@@ -76,6 +76,6 @@ def test_a_path_outside_raw_is_422_and_a_missing_environment_404(
     refused = client.get(RAW, params={"path": "raw/../managed"}, headers=AUTH_HEADER)
     assert refused.status_code == 422
     assert "has an invalid part '..'" in refused.text
-    assert client.get(RAW, params={"limit": 201}, headers=AUTH_HEADER).status_code == 422
+    assert client.get(RAW, params={"limit": 1001}, headers=AUTH_HEADER).status_code == 422
     missing = client.get("/api/v1/environments/nowhere/raw", headers=AUTH_HEADER)
     assert missing.status_code == 404

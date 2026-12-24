@@ -74,7 +74,7 @@ class SavedQueries:
         environment
             Only this environment; `None` for every environment.
         limit
-            Most items returned (1 to 200).
+            Most items returned (1 to 1,000).
         cursor
             A previous page's `next_cursor` of the same list and sort.
         sort
@@ -95,7 +95,7 @@ class SavedQueries:
         lakana.errors.NotFound
             With `environment`, if it does not exist.
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 200, `sort` or `order` is unknown, or `cursor` is not
+            If `limit` is outside 1 to 1,000, `sort` or `order` is unknown, or `cursor` is not
             one the server issued for this list in this sort.
         """
         if environment is None:

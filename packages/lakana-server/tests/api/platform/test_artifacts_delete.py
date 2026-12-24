@@ -110,7 +110,7 @@ def _versions(client: TestClient) -> list[tuple[int, bool]]:
     list of tuple
         Number and whether it is live, newest first.
     """
-    listed = client.get(f"{_BASE}/versions", headers=AUTH_HEADER).json()
+    listed = client.get(f"{_BASE}/versions", headers=AUTH_HEADER).json()["items"]
     return [(v["version"], v["deleted_at"] is None) for v in listed]
 
 
@@ -170,7 +170,7 @@ def test_deleting_a_version_keeps_the_other_readable(client: TestClient) -> None
         "shows which.",
     )
     assert _versions(client) == [(2, True), (1, False)]
-    listed = client.get(f"{_BASE}/versions", headers=AUTH_HEADER).json()
+    listed = client.get(f"{_BASE}/versions", headers=AUTH_HEADER).json()["items"]
     assert (listed[1]["deleted_by"], listed[1]["files"]) == ("admin", [])
     again = client.delete(f"{_BASE}/versions/1", headers=AUTH_HEADER)
     assert (again.status_code, again.json()["detail"]) == (
@@ -314,7 +314,9 @@ def test_dropping_removes_the_artifact_and_frees_the_name(client: TestClient) ->
     _two_versions(client)
     assert client.delete(_BASE, headers=AUTH_HEADER).status_code == 204
     assert client.get(_BASE, headers=AUTH_HEADER).status_code == 404
-    assert client.get("/api/v1/environments/dev/artifacts", headers=AUTH_HEADER).json() == []
+    assert (
+        client.get("/api/v1/environments/dev/artifacts", headers=AUTH_HEADER).json()["items"] == []
+    )
     assert client.delete(_BASE, headers=AUTH_HEADER).status_code == 404
     assert upload_artifact(client, "dev", "models.churn", {"m": b"new"})["version"] == 1
     events = _events(client, "ARTIFACT_DROPPED")

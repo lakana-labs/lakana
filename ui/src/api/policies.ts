@@ -85,8 +85,8 @@ async function listPolicyPage<T>(
   if (cursor !== null) {
     query.set("cursor", cursor);
   }
-  const page = await api.page(`${path}?${query.toString()}`);
-  return { items: page.body as readonly T[], nextCursor: page.nextCursor };
+  const page = await api.page<T>(`${path}?${query.toString()}`);
+  return { items: page.items, nextCursor: page.nextCursor };
 }
 
 /**

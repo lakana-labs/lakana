@@ -1208,7 +1208,7 @@ def _list_api(*rows: dict[str, object]) -> FakeApi:
         The fake.
     """
     api = FakeApi()
-    api.on("GET", _Q, json=list(rows))
+    api.on("GET", _Q, json={"items": list(rows), "next_cursor": None})
     return api
 
 
@@ -1352,8 +1352,8 @@ def _limited_api(count: int) -> FakeApi:
 
     def respond(request: httpx.Request) -> httpx.Response:
         limit = int(request.url.params["limit"])
-        headers = {"X-Next-Cursor": f"cursor-{limit}"} if count > limit else {}
-        return httpx.Response(200, json=rows[:limit], headers=headers)
+        cursor = f"cursor-{limit}" if count > limit else None
+        return httpx.Response(200, json={"items": rows[:limit], "next_cursor": cursor})
 
     api.routes["GET", _Q] = respond
     return api
@@ -1430,7 +1430,7 @@ def test_query_list_since_implies_all(tmp_path: Path, where: tuple[str, ...]) ->
     """`--since` asks for the queries that ended since then, so it lists them without --all."""
     api = FakeApi()
     api.on("GET", "/api/v1/queries", json={"items": [], "next_cursor": None})
-    api.on("GET", "/api/v1/environments/dev/queries", json=[])
+    api.on("GET", "/api/v1/environments/dev/queries", json={"items": [], "next_cursor": None})
     result = invoke(
         make_state(tmp_path, api), "query", "list", *where, "--since", "2026-10-01T00:00:00Z"
     )
@@ -1515,7 +1515,7 @@ def test_query_list_origin_is_repeatable(tmp_path: Path) -> None:
 def test_query_list_limit_is_bounded_before_a_request(tmp_path: Path) -> None:
     api = _list_api()
     state = make_state(tmp_path, api)
-    for bad in ("0", "201"):
+    for bad in ("0", "1001"):
         assert invoke(state, "query", "list", "--env", "dev", "--limit", bad).exit_code == 2
     assert api.requests == []
 

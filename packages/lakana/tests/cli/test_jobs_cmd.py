@@ -105,26 +105,29 @@ def test_list_shows_state_schedule_next_run_in_both_zones_and_the_last_run(
     api.on(
         "GET",
         _JOBS,
-        json=[
-            _job(),
-            _job(
-                "manual",
-                cron=None,
-                timezone=None,
-                state="no schedule",
-                next_run_at=None,
-                next_run_local=None,
-                last_run_id=None,
-                last_run_status=None,
-                last_run_trigger=None,
-                last_run_at=None,
-            ),
-            _job(
-                "busy",
-                state="waiting",
-                waiting_for={"code": "job_waits", "message": "A start waits for run X."},
-            ),
-        ],
+        json={
+            "items": [
+                _job(),
+                _job(
+                    "manual",
+                    cron=None,
+                    timezone=None,
+                    state="no schedule",
+                    next_run_at=None,
+                    next_run_local=None,
+                    last_run_id=None,
+                    last_run_status=None,
+                    last_run_trigger=None,
+                    last_run_at=None,
+                ),
+                _job(
+                    "busy",
+                    state="waiting",
+                    waiting_for={"code": "job_waits", "message": "A start waits for run X."},
+                ),
+            ],
+            "next_cursor": None,
+        },
     )
     result = invoke(make_state(tmp_path, api), "job", "list", "--env", "dev", "--repo", "analytics")
     assert result.exit_code == 0, result.output
@@ -148,11 +151,14 @@ def test_list_shows_the_triggers_and_marks_a_paused_schedule(tmp_path: Path) -> 
     api.on(
         "GET",
         _JOBS,
-        json=[
-            _job(),
-            _job("sleepy", triggers=[paused, {"kind": "on_demand"}]),
-            _job("manual", triggers=[{"kind": "on_demand"}, {"kind": "after_deploy"}]),
-        ],
+        json={
+            "items": [
+                _job(),
+                _job("sleepy", triggers=[paused, {"kind": "on_demand"}]),
+                _job("manual", triggers=[{"kind": "on_demand"}, {"kind": "after_deploy"}]),
+            ],
+            "next_cursor": None,
+        },
     )
     result = invoke(
         make_state(tmp_path, api), "job", "list", "--env", "dev", env={"COLUMNS": "200"}
@@ -181,7 +187,7 @@ def test_show_lists_each_trigger_with_its_next_run(tmp_path: Path) -> None:
 def test_list_and_show_name_the_deploy_trigger(tmp_path: Path) -> None:
     api = FakeApi()
     triggers = [{"kind": "deploy"}, {"kind": "on_demand"}]
-    api.on("GET", _JOBS, json=[_job("refresh", triggers=triggers)])
+    api.on("GET", _JOBS, json={"items": [_job("refresh", triggers=triggers)], "next_cursor": None})
     api.on("GET", f"{_JOBS}/refresh", json=_job("refresh", triggers=triggers))
     listed = invoke(
         make_state(tmp_path, api), "job", "list", "--env", "dev", env={"COLUMNS": "200"}
@@ -346,7 +352,10 @@ def test_a_job_in_utc_shows_the_time_in_utc_only(tmp_path: Path) -> None:
     api.on(
         "GET",
         _JOBS,
-        json=[_job(timezone="UTC", next_run_local="2026-07-01T01:00:00+00:00")],
+        json={
+            "items": [_job(timezone="UTC", next_run_local="2026-07-01T01:00:00+00:00")],
+            "next_cursor": None,
+        },
     )
     result = invoke(make_state(tmp_path, api), "job", "list", "--env", "dev")
     out = _plain(result.stdout)
@@ -355,7 +364,7 @@ def test_a_job_in_utc_shows_the_time_in_utc_only(tmp_path: Path) -> None:
 
 def test_list_fits_80_columns(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _JOBS, json=[_job(), _job("nightly_export")])
+    api.on("GET", _JOBS, json={"items": [_job(), _job("nightly_export")], "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "job", "list", "--env", "dev", env={"COLUMNS": "80"})
     assert result.exit_code == 0
     assert all(len(line) <= 80 for line in result.stdout.splitlines())
@@ -364,7 +373,7 @@ def test_list_fits_80_columns(tmp_path: Path) -> None:
 
 def test_list_as_json_is_the_whole_object(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("GET", _JOBS, json=[_job()])
+    api.on("GET", _JOBS, json={"items": [_job()], "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "--output", "json", "job", "list", "--env", "dev")
     body = json.loads(result.stdout)
     assert body[0]["name"] == "daily" and body[0]["next_run_local"].endswith("+02:00")
@@ -515,7 +524,7 @@ def test_runs_list_and_show_name_the_job_and_the_trigger(tmp_path: Path) -> None
         "scheduled_for": "2026-10-14T03:00:00+00:00",
         "missed": 2,
     }
-    api.on("GET", "/api/v1/environments/dev/runs", json=[scheduled])
+    api.on("GET", "/api/v1/environments/dev/runs", json={"items": [scheduled], "next_cursor": None})
     api.on("GET", f"/api/v1/environments/dev/runs/{_ID}", json=scheduled)
     listed = invoke(make_state(tmp_path, api), "runs", "list", "--env", "dev")
     assert "daily" in listed.stdout and "schedule" in listed.stdout
@@ -769,7 +778,7 @@ def test_notification_that_no_worker_has_tried_yet_reads_queued(tmp_path: Path) 
 @pytest.mark.parametrize("width", ["80", "120"])
 def test_a_trigger_never_splits_across_lines(tmp_path: Path, width: str) -> None:
     api = FakeApi()
-    api.on("GET", _JOBS, json=[_job(), _job("nightly_export")])
+    api.on("GET", _JOBS, json={"items": [_job(), _job("nightly_export")], "next_cursor": None})
     result = invoke(
         make_state(tmp_path, api), "job", "list", "--env", "dev", env={"COLUMNS": width}
     )

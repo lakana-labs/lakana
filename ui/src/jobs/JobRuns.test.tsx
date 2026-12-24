@@ -261,7 +261,7 @@ describe("JobRuns", () => {
         : {
             status: 200,
             body: [aJobRun({ id: "r2", tasks: [] })],
-            headers: { "X-Next-Cursor": "c2" },
+            next: "c2",
           },
     );
     await settle();
@@ -302,7 +302,7 @@ describe("JobRuns", () => {
         : {
             status: 200,
             body: [aJobRun({ id: "r2", status: "running", tasks: [] })],
-            headers: { "X-Next-Cursor": "c2" },
+            next: "c2",
           },
     );
     await screen.findByRole("button", { name: "Show more" });
@@ -338,7 +338,7 @@ describe("JobRuns", () => {
         return {
           status: 200,
           body: [aJobRun({ id: "r2", tasks: [] })],
-          headers: { "X-Next-Cursor": "c2" },
+          next: "c2",
         };
       }
       if (reads === 2) {
@@ -399,7 +399,7 @@ describe("JobRuns", () => {
       return {
         status: 200,
         body: [aJobRun({ id: page.id, tasks: [] })],
-        ...(page.next === undefined ? {} : { headers: { "X-Next-Cursor": page.next } }),
+        ...(page.next === undefined ? {} : { next: page.next }),
       };
     });
 
@@ -422,7 +422,7 @@ describe("JobRuns", () => {
         : {
             status: 200,
             body: [aJobRun({ id: "r2", tasks: [] })],
-            headers: { "X-Next-Cursor": "c2" },
+            next: "c2",
           },
     );
 
@@ -441,7 +441,7 @@ describe("JobRuns", () => {
         : {
             status: 200,
             body: [aJobRun({ id: "r2", tasks: [] })],
-            headers: { "X-Next-Cursor": "c2" },
+            next: "c2",
           },
     );
     await settle();
@@ -485,7 +485,7 @@ describe("JobRuns", () => {
       return {
         status: 200,
         body: [aJobRun({ id: failed ? "f1" : "r2", tasks: [] })],
-        headers: { "X-Next-Cursor": failed ? "slow" : "c2" },
+        next: failed ? "slow" : "c2",
       };
     });
     const user = userEvent.setup();

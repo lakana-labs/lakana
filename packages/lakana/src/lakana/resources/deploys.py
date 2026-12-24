@@ -8,11 +8,12 @@ from datetime import datetime
 from typing import Any, NamedTuple
 
 from lakana._http import (
-    NEXT_CURSOR_HEADER,
     HttpTransport,
     every_page,
+    json_page,
     query_params,
     route_of_a_newer_server,
+    whole_list,
 )
 from lakana._models import (
     AbTestChange,
@@ -276,7 +277,7 @@ class Deploys:
         repository
             Only this repository's deploys.
         limit
-            Most deploys returned (1 to 200); `None` leaves it to the server (100).
+            Most deploys returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same `repository` with every page.
         sort
@@ -292,7 +293,7 @@ class Deploys:
         Raises
         ------
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 200 or `cursor` is not one the server issued for the
+            If `limit` is outside 1 to 1,000 or `cursor` is not one the server issued for the
             deploys list.
         """
         return self.list_page(
@@ -323,7 +324,7 @@ class Deploys:
         repository
             Only this repository's deploys.
         limit
-            Most deploys returned (1 to 200); `None` leaves it to the server (100).
+            Most deploys returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same `repository` with every page.
         sort
@@ -341,7 +342,7 @@ class Deploys:
         Raises
         ------
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 200 or `cursor` is not one the server issued for the
+            If `limit` is outside 1 to 1,000 or `cursor` is not one the server issued for the
             deploys list.
         """
         response = self._transport.request(
@@ -351,9 +352,10 @@ class Deploys:
                 repository=repository, limit=limit, cursor=cursor, sort=sort, order=order
             ),
         )
+        page = json_page(response)
         return DeployPage(
-            items=[deploy_from_json(item) for item in response.json()],
-            next_cursor=response.headers.get(NEXT_CURSOR_HEADER),
+            items=[deploy_from_json(item) for item in page.items],
+            next_cursor=page.next_cursor,
         )
 
     def list_all(
@@ -380,7 +382,7 @@ class Deploys:
         repository
             Only this repository's deploys.
         limit
-            Most deploys returned (1 to 200); `None` leaves it to the server (100).
+            Most deploys returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor` of this list. Send the same `repository` with every
             page.
@@ -402,7 +404,7 @@ class Deploys:
             If `environment` or `repository` does not exist; or, with a sentence saying so, if
             the server is older than this package and has no `GET /api/v1/deploys`.
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 200 or `cursor` is not one the server issued for this
+            If `limit` is outside 1 to 1,000 or `cursor` is not one the server issued for this
             list.
         """
         with route_of_a_newer_server("GET /api/v1/deploys", _LIST_ALL_INSTEAD):
@@ -445,7 +447,7 @@ class Deploys:
         order
             ``asc`` or ``desc``, as `list_page` takes it.
         page_size
-            Deploys per request (1 to 200).
+            Deploys per request (1 to 1,000).
 
         Yields
         ------
@@ -565,10 +567,10 @@ class Deployments:
         list of Deployment
             Sorted by repository.
         """
-        response = self._transport.request(
-            ROUTES["deployments.list"], path_params={"env": environment}
+        found = whole_list(
+            self._transport, ROUTES["deployments.list"], path_params={"env": environment}
         )
-        return [deployment_from_json(item) for item in response.json()]
+        return [deployment_from_json(item) for item in found.items]
 
     def set_run_as(self, environment: str, repository: str, principal: str) -> Deployment:
         """Bind the service account runs write as (needs `MANAGE_ENVIRONMENT`).
@@ -746,8 +748,8 @@ class StoredCredentials:
         lakana.errors.NotFound
             If the environment does not exist.
         """
-        response = self._transport.request(
-            ROUTES["stored_credentials.list"], path_params={"env": environment}
+        found = whole_list(
+            self._transport, ROUTES["stored_credentials.list"], path_params={"env": environment}
         )
         return [
             StoredCredential(
@@ -761,7 +763,7 @@ class StoredCredentials:
                 versions=item["versions"],
                 found_at=datetime.fromisoformat(item["found_at"]),
             )
-            for item in response.json()
+            for item in found.items
         ]
 
     def mark_rotated(self, environment: str, credential_id: str) -> int:
@@ -822,7 +824,7 @@ class OrphanTables:
         environment
             Environment name.
         limit
-            Most orphans returned (1 to 200); `None` leaves it to the server (100).
+            Most orphans returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`.
 
@@ -846,7 +848,7 @@ class OrphanTables:
                     exists=o.get("exists", True),
                     actions=actions_from_json(o.get("actions")),
                 )
-                for o in data["orphans"]
+                for o in data["items"]
             ],
             hidden=data["hidden"],
             next_cursor=data.get("next_cursor"),
@@ -860,7 +862,7 @@ class OrphanTables:
         environment
             Environment name.
         page_size
-            Orphans per request (1 to 200).
+            Orphans per request (1 to 1,000).
 
         Returns
         -------

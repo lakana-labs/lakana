@@ -269,7 +269,7 @@ const repositoryPath = (name: string): string => `/api/v1/repositories/${encodeU
  * @returns The repositories.
  */
 export async function listRepositories(): Promise<readonly RepositoryOut[]> {
-  return api.request<readonly RepositoryOut[]>("GET", "/api/v1/repositories");
+  return api.every<RepositoryOut>("/api/v1/repositories");
 }
 
 /**

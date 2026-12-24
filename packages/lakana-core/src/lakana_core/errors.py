@@ -102,6 +102,18 @@ class NameReservedError(ValidationError):
     code = "name_reserved"
 
 
+class CursorInvalidError(ValidationError):
+    """A list's cursor is not one this server could have issued."""
+
+    code = "cursor_invalid"
+
+
+class CursorMismatchError(ValidationError):
+    """A list's cursor came from another list, other filters or another sort."""
+
+    code = "cursor_mismatch"
+
+
 class SqlPosition(NamedTuple):
     """A place in submitted SQL, counted from 1 as an editor counts.
 

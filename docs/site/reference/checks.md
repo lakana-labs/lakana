@@ -519,8 +519,9 @@ The others are the failure of the query, after it was queued.
 | The rows a check found in a run | `client.checks.rows(run_id, check, environment=env)`; wait with `.wait()`, fetch with `.result()` | `POST /api/v1/environments/{env}/runs/{run_id}/checks/rows` with the body `{"check": "silver.orders/unique_id"}` |
 | The results of an environment | `client.checks.list(env, table=..., limit=..., cursor=...)` for one page, `client.checks.iter(env, table=...)` for all | `GET /api/v1/environments/{env}/checks?table=&limit=&cursor=` |
 
-The second route returns `{"items": [...], "next_cursor": ...}`, newest first, with `limit` from 1
-to 200 (default 50). Send the same `table` with every page.
+The first and the last route return `{"items": [...], "next_cursor": ...}`, with `limit` from 1
+to 1,000 (default 100; `client.checks.list` asks for 50); the last lists the newest first. Send the same
+`table` with every page.
 
 A result has these fields: `run_id`, `task`, `name`, `check`, `path`, `table`, `table_id`,
 `on_failure`, `outcome`, `failing_rows`, `error`, `checked_snapshot_id`, `rollback_outcome`,

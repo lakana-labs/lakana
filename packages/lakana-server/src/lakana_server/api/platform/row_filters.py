@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import PrincipalRef
@@ -17,9 +17,10 @@ from lakana_core.policy.row_filters import RowFilterService
 from lakana_core.policy.shown import ShownPolicy
 from lakana_server.api.platform.listing import (
     OrderParam,
-    PlaceCursorParam,
+    Page,
+    Paging,
     SortParam,
-    set_next_cursor,
+    get_paging,
 )
 from lakana_server.api.platform.namespace_forms import dotted_namespace, joined_namespace
 from lakana_server.api.platform.schemas import RowFilterCreate, RowFilterOut
@@ -140,37 +141,33 @@ def create_row_filter(
     )
 
 
-@router.get("", response_model=list[RowFilterOut], responses=errors(403, 404))
+@router.get("", response_model=Page[RowFilterOut], responses=errors(403, 404))
 def list_row_filters(
-    response: Response,
     principal_name: str | None = None,
     group_name: str | None = None,
     environment: str | None = None,
     namespace: str | None = None,
     table: str | None = None,
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: PlaceCursorParam = None,
+    paging: Paging = Depends(get_paging),
     sort: SortParam = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: RowFilterService = Depends(get_row_filter_service),
     session: Session = Depends(get_session),
-) -> list[RowFilterOut]:
+) -> Page[RowFilterOut]:
     """List row filters.
 
-    Lists the active row filters, newest first, or in the order `sort` and `order` ask for.
-    Every filter is optional, and they combine: `principal_name` or `group_name` (not both) for
-    whom a row filter is made to, and `environment`, with `namespace` and then `table`, for
-    where it applies (`namespace` needs `environment`, and `table` needs `namespace`; 422
-    otherwise). Needs `MANAGE_POLICY` on the instance. Answers 404 when no principal or group
-    has the name given. The cursor of the next page is in the `X-Next-Cursor` response header.
-    Answers 422 for an unknown `sort` or `order`, or a cursor this list did not issue in this
-    order; send the same sort with every page.
+    Lists the active row filters, newest first, or in the order `sort` and `order` ask for. Every
+    filter is optional, and they combine: `principal_name` or `group_name` (not both) for whom a row
+    filter is made to, and `environment`, with `namespace` and then `table`, for where it applies
+    (`namespace` needs `environment`, and `table` needs `namespace`; 422 otherwise). Needs
+    `MANAGE_POLICY` on the instance. Answers 404 when no principal or group has the name given.
+    `next_cursor` is the `cursor` of the next page and `null` on the last. Answers 422 for an
+    unknown `sort` or `order`, or a cursor this list did not issue in this order; send the same sort
+    with every page.
 
     Parameters
     ----------
-    response
-        The response, for the cursor header.
     principal_name
         Only the row filters made to this principal.
     group_name
@@ -181,10 +178,8 @@ def list_row_filters(
         Only the row filters on tables of this dot-joined namespace.
     table
         Only the row filters on this table.
-    limit
-        Most row filters returned (1 to 200).
-    cursor
-        The `X-Next-Cursor` of the previous page; send the same filters.
+    paging
+        The page size, and where in the list the page starts.
     sort
         What the list is sorted by: `created` (the default), `who` or `on`.
     order
@@ -198,7 +193,7 @@ def list_row_filters(
 
     Returns
     -------
-    list of RowFilterOut
+    Page of RowFilterOut
         The matching row filters.
     """
     page = service.list_page(
@@ -208,15 +203,17 @@ def list_row_filters(
         environment=environment,
         namespace=None if namespace is None else joined_namespace(namespace),
         table=table,
-        limit=limit,
-        cursor=cursor,
+        limit=paging.limit,
+        cursor=paging.cursor,
         sort=sort,
         order=order,
     )
-    set_next_cursor(response, page.next_cursor)
     shown = service.shown(principal, page.items)
     names = subject_names(session, page.items)
-    return [_to_out(row, shown[row.id], names) for row in page.items]
+    return Page(
+        items=[_to_out(row, shown[row.id], names) for row in page.items],
+        next_cursor=paging.next(page.next_cursor),
+    )
 
 
 @router.delete("/{row_filter_id}", status_code=204, responses=errors(403, 404, 409))

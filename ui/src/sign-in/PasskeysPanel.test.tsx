@@ -212,7 +212,7 @@ describe("PasskeysPanel", () => {
           status: 200,
           body: { name: "kim", type: "USER", is_active: true },
         },
-        "GET /api/v1/principals/kim/permissions": { status: 200, body: { permissions: [] } },
+        "GET /api/v1/principals/kim/permissions": { status: 200, body: { items: [] } },
         "GET /api/v1/principals/kim/passkeys": () => ({ status: 200, body: theirs }),
         "GET /api/v1/principals/kim/sessions": { status: 200, body: [] },
         "DELETE /api/v1/principals/kim/passkeys/p-1": () => {

@@ -7,7 +7,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lakana_core.models import AuditEvent, AuditEventType
-from lakana_server.api.platform.listing import NEXT_CURSOR_HEADER
 from tests.conftest import AUTH_HEADER
 from tests.server_test_helpers import create_environment, create_table
 
@@ -116,37 +115,37 @@ def test_grants_list_without_a_filter_and_page(client: TestClient) -> None:
     ids = _setup(client)
     every = client.get("/api/v1/grants", headers=AUTH_HEADER)
     assert every.status_code == 200, every.text
-    assert [g["id"] for g in every.json()][:2] == [ids["orders"], ids["dev"]]
-    assert NEXT_CURSOR_HEADER not in every.headers
+    assert [g["id"] for g in every.json()["items"]][:2] == [ids["orders"], ids["dev"]]
+    assert every.json()["next_cursor"] is None
     first = client.get("/api/v1/grants", headers=AUTH_HEADER, params={"limit": 1})
-    assert [g["id"] for g in first.json()] == [ids["orders"]]
+    assert [g["id"] for g in first.json()["items"]] == [ids["orders"]]
     second = client.get(
         "/api/v1/grants",
         headers=AUTH_HEADER,
-        params={"limit": 1, "cursor": first.headers[NEXT_CURSOR_HEADER]},
+        params={"limit": 1, "cursor": first.json()["next_cursor"]},
     )
-    assert [g["id"] for g in second.json()] == [ids["dev"]]
-    too_many = client.get("/api/v1/grants", headers=AUTH_HEADER, params={"limit": 201})
+    assert [g["id"] for g in second.json()["items"]] == [ids["dev"]]
+    too_many = client.get("/api/v1/grants", headers=AUTH_HEADER, params={"limit": 1001})
     assert too_many.status_code == 422
 
 
 def test_grants_filters_combine(client: TestClient) -> None:
     ids = _setup(client)
     by_action = client.get("/api/v1/grants", headers=AUTH_HEADER, params={"action": "write_table"})
-    assert ids["orders"] in {g["id"] for g in by_action.json()}
-    assert ids["dev"] not in {g["id"] for g in by_action.json()}
+    assert ids["orders"] in {g["id"] for g in by_action.json()["items"]}
+    assert ids["dev"] not in {g["id"] for g in by_action.json()["items"]}
     table = client.get(
         "/api/v1/grants",
         headers=AUTH_HEADER,
         params={"group_name": "team", "environment": "dev", "namespace": "gold", "table": "orders"},
     )
-    assert [g["id"] for g in table.json()] == [ids["orders"]]
+    assert [g["id"] for g in table.json()["items"]] == [ids["orders"]]
     alice_in_dev = client.get(
         "/api/v1/grants",
         headers=AUTH_HEADER,
         params={"principal_name": "alice", "environment": "dev"},
     )
-    assert [g["id"] for g in alice_in_dev.json()] == [ids["dev"]]
+    assert [g["id"] for g in alice_in_dev.json()["items"]] == [ids["dev"]]
 
 
 def test_grants_refuse_contradictory_filters(client: TestClient) -> None:
@@ -186,7 +185,7 @@ def _permission(body: dict[str, object], action: str) -> dict[str, object]:
     dict
         Its entry.
     """
-    entries = body["permissions"]
+    entries = body["items"]
     assert isinstance(entries, list)
     return next(entry for entry in entries if entry["action"] == action)
 
@@ -280,7 +279,7 @@ def test_a_principal_sees_its_own_permissions_but_not_anothers(client: TestClien
         "/api/v1/principals/alice/permissions", headers=alice, params={"environment": "prod"}
     )
     assert missing_scope.status_code == 200
-    assert not any(p["allowed"] for p in missing_scope.json()["permissions"])
+    assert not any(p["allowed"] for p in missing_scope.json()["items"])
 
 
 def test_an_administrator_gets_404_for_what_does_not_exist(client: TestClient) -> None:
@@ -309,40 +308,40 @@ def test_principals_are_searched_and_paged(client: TestClient) -> None:
     for name in ("Carol_X", "carolyx", "100%-sure"):
         client.post("/api/v1/principals", headers=AUTH_HEADER, json={"name": name, "type": "USER"})
     found = client.get("/api/v1/principals", headers=AUTH_HEADER, params={"q": "l_X"})
-    assert [p["name"] for p in found.json()] == ["Carol_X"]
+    assert [p["name"] for p in found.json()["items"]] == ["Carol_X"]
     found = client.get("/api/v1/principals", headers=AUTH_HEADER, params={"q": "0%"})
-    assert [p["name"] for p in found.json()] == ["100%-sure"]
+    assert [p["name"] for p in found.json()["items"]] == ["100%-sure"]
     first = client.get("/api/v1/principals", headers=AUTH_HEADER, params={"limit": 2})
-    assert [p["name"] for p in first.json()] == ["100%-sure", "carolyx"]
+    assert [p["name"] for p in first.json()["items"]] == ["100%-sure", "carolyx"]
     rest = client.get(
         "/api/v1/principals",
         headers=AUTH_HEADER,
-        params={"limit": 2, "cursor": first.headers[NEXT_CURSOR_HEADER]},
+        params={"limit": 2, "cursor": first.json()["next_cursor"]},
     )
-    assert [p["name"] for p in rest.json()] == ["Carol_X", "admin"]
-    assert NEXT_CURSOR_HEADER not in rest.headers
+    assert [p["name"] for p in rest.json()["items"]] == ["Carol_X", "admin"]
+    assert rest.json()["next_cursor"] is None
 
 
 def test_groups_are_searched_and_paged(client: TestClient) -> None:
     for name in ("data_eng", "dataxeng"):
         client.post("/api/v1/groups", headers=AUTH_HEADER, json={"name": name})
     found = client.get("/api/v1/groups", headers=AUTH_HEADER, params={"q": "A_E"})
-    assert [g["name"] for g in found.json()] == ["data_eng"]
+    assert [g["name"] for g in found.json()["items"]] == ["data_eng"]
     first = client.get("/api/v1/groups", headers=AUTH_HEADER, params={"limit": 1})
-    assert [g["name"] for g in first.json()] == ["dataxeng"]
+    assert [g["name"] for g in first.json()["items"]] == ["dataxeng"]
     rest = client.get(
         "/api/v1/groups",
         headers=AUTH_HEADER,
-        params={"limit": 1, "cursor": first.headers[NEXT_CURSOR_HEADER]},
+        params={"limit": 1, "cursor": first.json()["next_cursor"]},
     )
-    assert [g["name"] for g in rest.json()] == ["data_eng"]
+    assert [g["name"] for g in rest.json()["items"]] == ["data_eng"]
     other = client.get(
-        "/api/v1/groups", headers=AUTH_HEADER, params={"cursor": first.headers[NEXT_CURSOR_HEADER]}
+        "/api/v1/groups", headers=AUTH_HEADER, params={"cursor": first.json()["next_cursor"]}
     )
     assert other.status_code == 200
     wrong = client.get(
         "/api/v1/principals",
         headers=AUTH_HEADER,
-        params={"cursor": first.headers[NEXT_CURSOR_HEADER]},
+        params={"cursor": first.json()["next_cursor"]},
     )
     assert wrong.status_code == 422

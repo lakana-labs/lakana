@@ -7,7 +7,13 @@ from fastapi import APIRouter, Depends, Query, Request
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.search import CatalogSearch, SearchKind
 from lakana_server.api.platform.languages import LANG_DESCRIPTION, reader_languages
-from lakana_server.api.platform.schemas import SearchKindsOut, SearchOut
+from lakana_server.api.platform.listing import Paging, get_paging
+from lakana_server.api.platform.schemas import (
+    SearchHitOut,
+    SearchKindOut,
+    SearchKindsOut,
+    SearchOut,
+)
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
 from lakana_server.deps import get_catalog_search, get_main_language, get_principal
@@ -31,8 +37,7 @@ def search(
         description="Only tables whose asset header declares this kind: fact, dimension, wide, "
         "staging or feature.",
     ),
-    limit: int = Query(default=20, description="Hits per page, 1 to 100."),
-    offset: int = Query(default=0, description="Hits to skip."),
+    paging: Paging = Depends(get_paging),
     lang: str | None = Query(default=None, description=LANG_DESCRIPTION),
     principal: PrincipalRef = Depends(get_principal),
     service: CatalogSearch = Depends(get_catalog_search),
@@ -70,10 +75,8 @@ def search(
         Only hits of this kind.
     model_kind
         Only tables that declare this kind in their asset header; other hits are left out.
-    limit
-        Hits per page, 1 to 100.
-    offset
-        Hits to skip.
+    paging
+        The page size, and where in the list the page starts.
     lang
         The language to match translated texts in, any case; see `reader_languages`.
     principal
@@ -97,17 +100,22 @@ def search(
     lakana_core.errors.NotFoundError
         Mapped to 404 by `install_exception_handlers`.
     """
+    languages = reader_languages(request, lang, principal, main_language)
+    paging = paging.in_languages(languages)
     page = service.search(
         principal,
         env,
         q,
         kind=kind,
         model_kind=model_kind,
-        limit=limit,
-        offset=offset,
-        languages=reader_languages(request, lang, principal, main_language),
+        limit=paging.limit,
+        cursor=paging.cursor,
+        languages=languages,
     )
-    return SearchOut.model_validate(page)
+    return SearchOut(
+        items=[SearchHitOut.model_validate(hit) for hit in page.items],
+        next_cursor=paging.next(page.next_cursor),
+    )
 
 
 @router.get("/search/kinds", response_model=SearchKindsOut, responses=errors(403, 404))
@@ -117,6 +125,7 @@ def search_kinds(
     q: str = Query(description="The text to find; 1 to 200 characters, case-insensitive."),
     per_kind: int = Query(default=5, description="Hits per kind, 1 to 20."),
     lang: str | None = Query(default=None, description=LANG_DESCRIPTION),
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: CatalogSearch = Depends(get_catalog_search),
     main_language: str = Depends(get_main_language),
@@ -146,6 +155,8 @@ def search_kinds(
         Hits of each kind to show, 1 to 20.
     lang
         The language to match translated texts in, any case; see `reader_languages`.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -165,11 +176,18 @@ def search_kinds(
     lakana_core.errors.NotFoundError
         Mapped to 404 by `install_exception_handlers`.
     """
+    languages = reader_languages(request, lang, principal, main_language)
+    paging = paging.in_languages(languages)
     found = service.kinds(
         principal,
         env,
         q,
         per_kind=per_kind,
-        languages=reader_languages(request, lang, principal, main_language),
+        languages=languages,
     )
-    return SearchKindsOut.model_validate(found)
+    # In the order of the kinds, which their names alone would not give.
+    page = paging.cut(list(enumerate(found.kinds)), lambda numbered: (f"{numbered[0]:02}",))
+    return SearchKindsOut(
+        items=[SearchKindOut.model_validate(group) for _, group in page.items],
+        next_cursor=page.next_cursor,
+    )

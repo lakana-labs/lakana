@@ -152,7 +152,7 @@ def test_login_through_the_browser_saves_a_working_token(
     assert token not in result.stdout + result.stderr
     who = client.get("/api/v1/whoami", headers={"Authorization": f"Bearer {token}"})
     assert who.json()["name"] == "kim"
-    listed = client.get("/api/v1/principals/kim/tokens", headers=AUTH_HEADER).json()
+    listed = client.get("/api/v1/principals/kim/tokens", headers=AUTH_HEADER).json()["items"]
     assert [row["name"] for row in listed] == ["lakana login on laptop-7"]
 
 

@@ -16,6 +16,8 @@ from fastapi import APIRouter, Depends, Response
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.identity.links import LinkService
+from lakana_core.pagination import instant_key
+from lakana_server.api.platform.listing import Page, Paging, get_paging
 from lakana_server.api.platform.schemas import OpenRecoveryLinkOut, RecoveryLinkOut
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
@@ -78,17 +80,20 @@ def create_recovery_link(
     return RecoveryLinkOut(id=issued.id, name=name, url=issued.url, expires_at=issued.expires_at)
 
 
-@links_router.get("", response_model=list[OpenRecoveryLinkOut])
+@links_router.get("", response_model=Page[OpenRecoveryLinkOut])
 def list_recovery_links(
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     links: LinkService = Depends(get_link_service),
-) -> list[OpenRecoveryLinkOut]:
+) -> Page[OpenRecoveryLinkOut]:
     """List the open recovery links, oldest first, without the links themselves.
 
     Needs the ADMIN role.
 
     Parameters
     ----------
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     links
@@ -96,18 +101,25 @@ def list_recovery_links(
 
     Returns
     -------
-    list of OpenRecoveryLinkOut
+    Page of OpenRecoveryLinkOut
         Links neither used, withdrawn nor expired.
     """
-    return [
-        OpenRecoveryLinkOut(
-            id=row.id,
-            name=links.name_of(row),
-            created_at=row.created_at,
-            expires_at=row.expires_at,
-        )
-        for row in links.list_open(principal, "recovery")
-    ]
+    page = paging.cut(
+        links.list_open(principal, "recovery"),
+        lambda row: (instant_key(row.created_at), str(row.id)),
+    )
+    return Page(
+        items=[
+            OpenRecoveryLinkOut(
+                id=row.id,
+                name=links.name_of(row),
+                created_at=row.created_at,
+                expires_at=row.expires_at,
+            )
+            for row in page.items
+        ],
+        next_cursor=page.next_cursor,
+    )
 
 
 @links_router.delete("/{link_id}", status_code=204, response_class=Response, responses=errors(404))

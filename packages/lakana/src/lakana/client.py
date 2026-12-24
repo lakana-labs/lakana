@@ -16,7 +16,7 @@ from lakana._ci_oidc import (
     resolve_provider,
 )
 from lakana._config import resolve_config
-from lakana._http import HttpTransport
+from lakana._http import WHOLE_LIST_PAGE, HttpTransport, JsonPage, every_page, json_page, whole_list
 from lakana._models import (
     CiToken,
     CiTokenScope,
@@ -35,7 +35,13 @@ from lakana._models import (
 )
 from lakana._routes import ROUTES
 from lakana._tokens import mask_token
-from lakana.errors import AuthenticationError, ConfigError, InvalidResponse, reworded
+from lakana.errors import (
+    AuthenticationError,
+    ConfigError,
+    InvalidResponse,
+    ValidationError,
+    reworded,
+)
 from lakana.resources.access import Access
 from lakana.resources.artifacts import Artifacts
 from lakana.resources.audit_events import AuditEvents
@@ -453,9 +459,10 @@ class Client:
             ``wide``, ``staging`` or ``feature`` today (an open list too); other hits are left
             out.
         limit
-            Hits per page, 1 to 100.
+            Hits per page, 1 to 1,000.
         offset
-            Hits to skip, for the next page.
+            Hits to skip, for the next page. The hits before them are read again on every call: for
+            a long list, ask for a larger `limit` instead.
         lang
             The language to match translated texts in, such as ``de`` or ``fr-CH``; without it,
             your profile's language, else the instance's main language.
@@ -473,21 +480,56 @@ class Client:
             If the text, ``model_kind``, ``limit`` or ``offset`` is out of range, the message
             naming the range, or ``lang`` is not a language tag.
         """
-        params: dict[str, str | int] = {"q": q, "limit": limit, "offset": offset}
+        if not 1 <= limit <= WHOLE_LIST_PAGE:
+            raise ValidationError(f"limit must be between 1 and {WHOLE_LIST_PAGE}; got {limit}.")
+        if offset < 0:
+            raise ValidationError(f"offset must be 0 or more; got {offset}.")
+        params: dict[str, str | int] = {"q": q}
         if kind is not None:
             params["kind"] = kind
         if model_kind is not None:
             params["model_kind"] = model_kind
         if lang is not None:
             params["lang"] = lang
-        body = self._transport.request(
-            ROUTES["search"], path_params={"env": environment}, params=params
-        ).json()
+        # The route pages by a cursor: read from the first hit up to the last one asked for.
+        hits: list[Any] = []
+        more = False
+
+        def fetch(cursor: str | None) -> JsonPage:
+            """Read the page that starts at a cursor, no longer than the hits still wanted.
+
+            Parameters
+            ----------
+            cursor
+                The cursor, or `None` for the first page.
+
+            Returns
+            -------
+            JsonPage
+                The page.
+            """
+            nonlocal more
+            asked = {**params, "limit": min(offset + limit - len(hits), WHOLE_LIST_PAGE)}
+            if cursor is not None:
+                asked["cursor"] = cursor
+            page = json_page(
+                self._transport.request(
+                    ROUTES["search"], path_params={"env": environment}, params=asked
+                ),
+                "the search",
+            )
+            more = page.next_cursor is not None
+            return page
+
+        for hit in every_page(fetch):
+            hits.append(hit)
+            if len(hits) == offset + limit:
+                break
         return SearchPage(
-            results=[SearchHit(**known_fields(SearchHit, hit)) for hit in body["results"]],
-            limit=body["limit"],
-            offset=body["offset"],
-            has_more=body["has_more"],
+            results=[SearchHit(**known_fields(SearchHit, hit)) for hit in hits[offset:]],
+            limit=limit,
+            offset=offset,
+            has_more=more,
         )
 
     def search_kinds(
@@ -531,9 +573,13 @@ class Client:
         params: dict[str, str | int] = {"q": q, "per_kind": per_kind}
         if lang is not None:
             params["lang"] = lang
-        body = self._transport.request(
-            ROUTES["search.kinds"], path_params={"env": environment}, params=params
-        ).json()
+        found = whole_list(
+            self._transport,
+            ROUTES["search.kinds"],
+            path_params={"env": environment},
+            params=params,
+            what="the search",
+        )
         return SearchKinds(
             kinds=[
                 SearchKindGroup(
@@ -543,7 +589,7 @@ class Client:
                     capped=group["capped"],
                     results=[SearchHit(**known_fields(SearchHit, hit)) for hit in group["results"]],
                 )
-                for group in body["kinds"]
+                for group in found.items
             ]
         )
 

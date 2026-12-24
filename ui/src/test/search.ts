@@ -129,7 +129,7 @@ export function aTermHit(over: Partial<SearchHitOut> = {}): SearchHitOut {
  */
 export function kindsOf(over: Partial<Record<SearchKind, Partial<SearchKindOut>>>): SearchKindsOut {
   return {
-    kinds: SEARCH_KINDS.map((kind) => ({
+    items: SEARCH_KINDS.map((kind) => ({
       kind,
       searched: true,
       count: 0,

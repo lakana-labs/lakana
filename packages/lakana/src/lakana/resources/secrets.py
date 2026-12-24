@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport
+from lakana._http import HttpTransport, whole_list
 from lakana._models import Secret, SecretCreate
 from lakana._routes import ROUTES
 
@@ -137,10 +137,10 @@ class Secrets:
         lakana.errors.NotFound
             If the environment does not exist.
         """
-        response = self._transport.request(
-            ROUTES["secrets.list"], path_params={"environment_name": environment}
+        found = whole_list(
+            self._transport, ROUTES["secrets.list"], path_params={"environment_name": environment}
         )
-        return [_secret_from_json(item) for item in response.json()]
+        return [_secret_from_json(item) for item in found.items]
 
     def rotate(self, environment: str, name: str, values: dict[str, str]) -> Secret:
         """Rotate a secret's value.

@@ -24,9 +24,9 @@ Parameters:
 | `model_kind` | query | no | text or null | Only tables whose asset header declares this kind: fact, dimension, wide, staging or feature. |
 | `sort` | query | no | text | What the list is sorted by: name, owner, health, rows, size, last_write, last_read, created. A table with no value sorts last, in either order. |
 | `order` | query | no | text or null | asc or desc; by default asc for name, owner and health, desc for the rest. |
-| `limit` | query | no | whole number | Tables per page, 1 to 200. |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same filters and sort. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -57,6 +57,8 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `environment` | query | no | text or null | Only this environment. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -73,7 +75,8 @@ Answer fields: `CatalogLanguagesOut`
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `main_language` | text | yes | The instance's main language. |
-| `languages` | list of text | yes | The languages tables, columns and glossary terms you may read have texts in, sorted, the main language among them. |
+| `items` | list of text | yes | The languages tables, columns and glossary terms you may read have texts in, sorted, the main language among them. |
+| `next_cursor` | text or null | yes | Pass back as `?cursor=` with the same parameters for the next page; `null` on the last. |
 
 ## `GET /api/v1/tables/tree`
 

@@ -136,8 +136,8 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Model name. |
-| `limit` | query | no | whole number | Most versions returned (1 to 1,000). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -231,8 +231,8 @@ Parameters:
 | `env` | path | yes | text | The environment the pointers stand in. |
 | `path` | path | yes | text | The model's namespace, dot-joined. |
 | `name` | path | yes | text | The model's name. |
-| `limit` | query | no | whole number | Most pointers returned (1 to 1,000). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -304,8 +304,8 @@ Parameters:
 | `path` | path | yes | text | The model's namespace, dot-joined. |
 | `name` | path | yes | text | The model's name. |
 | `pointer` | path | yes | text | The pointer's name, such as `champion`. |
-| `limit` | query | no | whole number | Most moves returned (1 to 1,000). |
-| `cursor` | query | no | text or null | Where the previous page ended: its `next_cursor`. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -339,8 +339,8 @@ Parameters:
 | `path` | path | yes | text | The model's namespace, dot-joined. |
 | `name` | path | yes | text | The model's name. |
 | `status` | query | no | `AbTestStatus` or null | Only tests in this state. |
-| `limit` | query | no | whole number | Most tests returned (1 to 1,000). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page; send the same `status`. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -414,8 +414,8 @@ Parameters:
 | `path` | path | yes | text | The model's namespace, dot-joined. |
 | `name` | path | yes | text | The model's name. |
 | `test` | path | yes | text | The test's name. |
-| `limit` | query | no | whole number | Most changes returned (1 to 1,000). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -439,7 +439,7 @@ Answer fields: `AbTestHistoryPage`
 
 List the group sizes of each scoring run of an A/B test, newest recorded first
 
-One item is one arm of one run in one prediction table: the distinct entities and the rows the run acted on in that arm, as the run's task reported them. Items of prediction tables the caller may not read are left out, and `hidden_tables` counts those tables. A task token sees no run identifiers. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the test exists, 404 (`ab_test_not_found`) when the caller may read the name and no test of that name ever ran on the model in this environment, and 422 when the cursor is not one this list issued.
+One item is one arm of one run in one prediction table: the distinct entities and the rows the run acted on in that arm, as the run's task reported them. Items of prediction tables the caller may not read are left out, and `hidden_tables` counts those tables. A task token sees no run identifiers. Needs `READ_TABLE` on the name. Answers 403 with one text whether or not the model or the test exists, 404 (`ab_test_not_found`) when the caller may read the name and no test of that name ever ran on the model in this environment, and 422 (`cursor_invalid`) when the cursor is not one this list issued, or the entry the last page ended with has left the list since: start again without `cursor`.
 
 Parameters:
 
@@ -449,8 +449,8 @@ Parameters:
 | `path` | path | yes | text | The model's namespace, dot-joined. |
 | `name` | path | yes | text | The model's name. |
 | `test` | path | yes | text | The test's name. |
-| `limit` | query | no | whole number | Most items returned (1 to 1,000). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -492,8 +492,8 @@ Parameters:
 | `state` | query | no | one of `ok`, `fired`, `no_history`, `no_metrics` or null | Only results in this state. |
 | `run_id` | query | no | text (uuid) or null | Only this scoring run's results. |
 | `days` | query | no | whole number or null | How far back, from 1 to `LAKANA_HEALTH__RETENTION_DAYS` (90 by default); 30 (or that period, if shorter) when absent. |
-| `limit` | query | no | whole number | Most results returned (1 to 1,000). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page; send the same filters. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -561,8 +561,8 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Model name. |
-| `limit` | query | no | whole number | Most tables returned (1 to 1,000). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 
@@ -597,8 +597,8 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `namespace` | query | no | text or null | Only this dot-joined namespace path. |
 | `q` | query | no | text or null | Only models whose dotted name contains this text, in any letter case. |
-| `limit` | query | no | whole number | Most models returned (1 to 1,000). |
-| `cursor` | query | no | text or null | The `next_cursor` of the previous page; send the same `namespace` and `q`. |
+| `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
+| `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
 Answers:
 

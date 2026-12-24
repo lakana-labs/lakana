@@ -367,7 +367,7 @@ describe("TokensPage", () => {
             : {
                 status: 200,
                 body: revoked ? [] : [aToken()],
-                headers: { "X-Next-Cursor": "c2" },
+                next: "c2",
               },
         "DELETE /api/v1/principals/maria/tokens/k2": () => {
           revoked = true;

@@ -39,7 +39,13 @@ from lakana_core.audit.service import AuditService
 from lakana_core.audit.views import View, ViewDetail, record_view, sessions_like
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable, permits_each
 from lakana_core.config import ViewAuditConfig
-from lakana_core.errors import AlreadyExistsError, NotFoundError, PermissionDenied, ValidationError
+from lakana_core.errors import (
+    AlreadyExistsError,
+    CursorInvalidError,
+    NotFoundError,
+    PermissionDenied,
+    ValidationError,
+)
 from lakana_core.grants.admin import acts_as_instance_admin
 from lakana_core.identifiers import hidden_character
 from lakana_core.models import (
@@ -52,6 +58,7 @@ from lakana_core.models import (
 )
 from lakana_core.pagination import (
     BAD_CURSOR,
+    LIST_LIMIT_DEFAULT,
     Page,
     SortedPosition,
     SortField,
@@ -63,16 +70,11 @@ from lakana_core.pagination import (
     parse_sort,
     sorted_order,
     sorted_page,
+    stores_nul,
 )
 
 SAVED_QUERY_NAME_MAX = 200
 """The most characters of a saved query's name, after stripping."""
-
-SAVED_QUERY_LIST_DEFAULT = 50
-"""The page size of a saved-query list when the caller names none."""
-
-SAVED_QUERY_LIST_MAX = 200
-"""The largest page size of a saved-query list."""
 
 TASK_TOKEN_REFUSED = (  # nosec B105 -- a refusal sentence, not a credential
     "Saved queries belong to people and service accounts; a task's token cannot read or change "
@@ -437,7 +439,7 @@ def by_code_point(dialect: str, column: ColumnElement[str]) -> ColumnElement[str
     return column
 
 
-def _position(kind: str, cursor: str) -> SortedPosition:
+def _position(kind: str, cursor: str, *, nul: bool) -> SortedPosition:
     """Read where the previous page of a list ended from its cursor.
 
     Parameters
@@ -447,6 +449,8 @@ def _position(kind: str, cursor: str) -> SortedPosition:
     cursor
         The `next_cursor` the client sent back: the folded name, the environment's name and the
         id of the page's last saved query.
+    nul
+        Whether the database can hold a NUL in a name (`stores_nul`).
 
     Returns
     -------
@@ -455,16 +459,16 @@ def _position(kind: str, cursor: str) -> SortedPosition:
 
     Raises
     ------
-    ValidationError
+    CursorInvalidError
         If `cursor` is not one this server could have issued, or belongs to the other list.
     """
-    key = decode_tuple_cursor(kind, cursor)
+    key = decode_tuple_cursor(kind, cursor, nul=nul)
     if len(key) != 3:
-        raise ValidationError(BAD_CURSOR)
+        raise CursorInvalidError(BAD_CURSOR)
     try:
         row_id = uuid.UUID(key[2])
     except ValueError:
-        raise ValidationError(BAD_CURSOR) from None
+        raise CursorInvalidError(BAD_CURSOR) from None
     return SortedPosition((key[0], key[1]), row_id)
 
 
@@ -688,7 +692,7 @@ class SavedQueryService:
         p: PrincipalRef,
         *,
         environment: str | None = None,
-        limit: int = SAVED_QUERY_LIST_DEFAULT,
+        limit: int = LIST_LIMIT_DEFAULT,
         cursor: str | None = None,
         sort: str | None = None,
         order: str | None = None,
@@ -712,7 +716,7 @@ class SavedQueryService:
         environment
             The environment's name, or `None` for every environment.
         limit
-            The page size, 1 to `SAVED_QUERY_LIST_MAX`.
+            The page size, 1 to `LIST_LIMIT_MAX`.
         cursor
             The `next_cursor` of the previous page of the same list and sort, or `None` for the
             first.
@@ -787,7 +791,7 @@ class SavedQueryService:
             )
             rows, next_cursor = found.items, found.next_cursor
         else:
-            at = None if cursor is None else _position(kind, cursor)
+            at = None if cursor is None else _position(kind, cursor, nul=stores_nul(self._session))
             rows = self._session.execute(
                 listed.where(after_sorted(keys, row_id, False, at))
                 .order_by(*sorted_order(keys, row_id, False))

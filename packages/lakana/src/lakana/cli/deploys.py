@@ -619,7 +619,7 @@ def list_deploys(
     repo: Annotated[str | None, typer.Option("--repo", help="Only this repository.")] = None,
     limit: Annotated[
         int | None,
-        typer.Option("--limit", min=1, max=200, help="Most deploys to list (default 100)."),
+        typer.Option("--limit", min=1, max=1000, help="Most deploys to list (default 100)."),
     ] = None,
     cursor: Annotated[
         str | None,
@@ -650,7 +650,7 @@ def list_deploys(
     repo
         Repository filter.
     limit
-        Most deploys returned (1 to 200); the server's default when omitted.
+        Most deploys returned (1 to 1,000); the server's default when omitted.
     cursor
         The cursor of the page to show.
     sort

@@ -18,6 +18,8 @@ from lakana_core.identity.passkeys import needs_passkey
 from lakana_core.identity.provider_issuer import is_linked
 from lakana_core.identity.sessions import STEP_UP_WINDOW, SessionService
 from lakana_core.models import BrowserSession, Principal
+from lakana_core.pagination import instant_key
+from lakana_server.api.platform.listing import Page, Paging, get_paging
 from lakana_server.api.platform.schemas import BrowserSessionOut, SessionOut
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
@@ -156,12 +158,13 @@ def sign_out(
     return response
 
 
-@router.get("/{name}/sessions", response_model=list[BrowserSessionOut], responses=errors(403, 404))
+@router.get("/{name}/sessions", response_model=Page[BrowserSessionOut], responses=errors(403, 404))
 def list_sessions(
     name: str,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     sessions: SessionService = Depends(get_session_service),
-) -> list[BrowserSessionOut]:
+) -> Page[BrowserSessionOut]:
     """List a person's open browser sessions.
 
     Anyone may list their own; listing another person's needs the ADMIN role on the instance
@@ -172,6 +175,8 @@ def list_sessions(
     ----------
     name
         The person's principal name.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     sessions
@@ -179,24 +184,31 @@ def list_sessions(
 
     Returns
     -------
-    list of BrowserSessionOut
+    Page of BrowserSessionOut
         The open sessions, oldest first.
     """
     current = principal.session.session_id if principal.session is not None else None
-    return [
-        BrowserSessionOut(
-            id=row.id,
-            via=row.via,
-            created_at=row.created_at,
-            last_seen_at=row.last_seen_at,
-            absolute_expires_at=row.absolute_expires_at,
-            user_agent=row.user_agent,
-            browser=describe_browser(row.user_agent),
-            peer=row.peer,
-            current=row.id == current,
-        )
-        for row in sessions.list_sessions(principal, name)
-    ]
+    page = paging.cut(
+        sessions.list_sessions(principal, name),
+        lambda row: (instant_key(row.created_at), str(row.id)),
+    )
+    return Page(
+        items=[
+            BrowserSessionOut(
+                id=row.id,
+                via=row.via,
+                created_at=row.created_at,
+                last_seen_at=row.last_seen_at,
+                absolute_expires_at=row.absolute_expires_at,
+                user_agent=row.user_agent,
+                browser=describe_browser(row.user_agent),
+                peer=row.peer,
+                current=row.id == current,
+            )
+            for row in page.items
+        ],
+        next_cursor=page.next_cursor,
+    )
 
 
 @router.delete(

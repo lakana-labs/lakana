@@ -460,7 +460,7 @@ model drift its writes queued. `lakana run` waits for those profiles too, so the
 after it reads is complete. While they are being judged it prints `Judging the drift the run's
 writes queued  N profiles due` once, and the run's `drift_due` counts them. That wait is usually
 a few seconds; at worst it is the worker's profiling of one task, at most 10 profiles of up to 2
-minutes each. `--timeout` bounds the whole wait, run and drift together. `lakana runs list` returns the newest 100 runs, or `--limit N` (1–200); `--status`, `--trigger`,
+minutes each. `--timeout` bounds the whole wait, run and drift together. `lakana runs list` returns the newest 100 runs, or `--limit N` (1–1,000); `--status`, `--trigger`,
 `--job`, `--since` and `--repo` narrow it and a long list names the command for the next page (see
 [Find a run, a query or a deploy](find-a-run.md)). Exit 0 on
 success; 1 when the run fails, is cancelled or `--timeout` elapses, which covers the drift too (the run keeps going; the message names `lakana runs show RUN_ID --env ENV`); 7 when a run of the repository
@@ -512,7 +512,7 @@ returns again that are not past the watermark are added again (see
 [The asset's context](../reference/python-assets.md#the-assets-context)). (A Python task with checks that is lost after its
 last attempt's write has its table set back first; one without checks keeps what it wrote.)
 Starting, cancelling and resuming need `RUN`; reading needs `READ_ENVIRONMENT` (a `RUN` holder
-can read the runs it starts). `GET .../runs` takes `limit` (1 to 200).
+can read the runs it starts). `GET .../runs` takes `limit` (1 to 1,000).
 
 A Python asset runs as a subprocess of the worker that claimed it. While that process runs, the
 same worker keeps executing queries (and nothing else: no second task, no deploy), so the queries

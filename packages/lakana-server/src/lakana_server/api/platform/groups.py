@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.identity.groups import GroupService
 from lakana_core.identity.pictures import PictureService
 from lakana_core.identity.principals import PrincipalService
-from lakana_server.api.platform.listing import CursorParam, OrderParam, SortParam, set_next_cursor
+from lakana_server.api.platform.listing import (
+    OrderParam,
+    Page,
+    Paging,
+    SortParam,
+    get_paging,
+)
 from lakana_server.api.platform.principals import principals_out
 from lakana_server.api.platform.schemas import GroupCreate, GroupOut, PrincipalOut
 from lakana_server.api.responses import errors
@@ -65,39 +71,32 @@ def create_group(
     return GroupOut.model_validate(created)
 
 
-@router.get("", response_model=list[GroupOut], responses=errors(403, 404))
+@router.get("", response_model=Page[GroupOut], responses=errors(403, 404))
 def list_groups(
-    response: Response,
     q: str | None = Query(default=None, max_length=255),
     member: str | None = Query(default=None, max_length=255),
-    limit: int = Query(default=100, ge=1, le=200),
-    cursor: CursorParam = None,
+    paging: Paging = Depends(get_paging),
     sort: SortParam = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: GroupService = Depends(get_group_service),
-) -> list[GroupOut]:
+) -> Page[GroupOut]:
     """List groups.
 
-    Lists the groups, newest first, or in the order `sort` and `order` ask for. `member` lists
-    only the groups that principal belongs to now, and answers 404 when no principal has that
-    name. Needs the `ADMIN` role on the instance. The cursor of the next page is in the
-    `X-Next-Cursor` response header and is absent on the last page. Answers 422 for an unknown
-    `sort` or `order`, or a cursor this list did not issue in this order; send the same sort
-    with every page.
+    Lists the groups, newest first, or in the order `sort` and `order` ask for. `member` lists only
+    the groups that principal belongs to now, and answers 404 when no principal has that name. Needs
+    the `ADMIN` role on the instance. `next_cursor` is the `cursor` of the next page and `null` on
+    the last. Answers 422 for an unknown `sort` or `order`, or a cursor this list did not issue in
+    this order; send the same sort with every page.
 
     Parameters
     ----------
-    response
-        The response, for the cursor header.
     q
         Only groups whose name contains this text, in any letter case.
     member
         Only the groups this principal belongs to.
-    limit
-        Most groups returned (1 to 200).
-    cursor
-        The `X-Next-Cursor` of the previous page; send the same `q` and `member`.
+    paging
+        The page size, and where in the list the page starts.
     sort
         What the list is sorted by: `created` (the default) or `name`.
     order
@@ -109,14 +108,22 @@ def list_groups(
 
     Returns
     -------
-    list of GroupOut
+    Page of GroupOut
         The groups of this page.
     """
     page = service.list_groups(
-        principal, q=q, member=member, limit=limit, cursor=cursor, sort=sort, order=order
+        principal,
+        q=q,
+        member=member,
+        limit=paging.limit,
+        cursor=paging.cursor,
+        sort=sort,
+        order=order,
     )
-    set_next_cursor(response, page.next_cursor)
-    return [GroupOut.model_validate(row) for row in page.items]
+    return Page(
+        items=[GroupOut.model_validate(row) for row in page.items],
+        next_cursor=paging.next(page.next_cursor),
+    )
 
 
 @router.delete("/{name}", status_code=204, responses=errors(403, 404, 409))
@@ -156,14 +163,15 @@ def delete_group(
     service.delete_group(principal, name)
 
 
-@router.get("/{name}/members", response_model=list[PrincipalOut], responses=errors(403, 404))
+@router.get("/{name}/members", response_model=Page[PrincipalOut], responses=errors(403, 404))
 def list_members(
     name: str,
+    paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
     service: GroupService = Depends(get_group_service),
     pictures: PictureService = Depends(get_picture_service),
     principals: PrincipalService = Depends(get_principal_service),
-) -> list[PrincipalOut]:
+) -> Page[PrincipalOut]:
     """List the members of a group.
 
     Needs the `ADMIN` role on the instance. Answers 404 when there is no such group.
@@ -172,6 +180,8 @@ def list_members(
     ----------
     name
         The group's name.
+    paging
+        The page size, and where in the list the page starts.
     principal
         The authenticated caller.
     service
@@ -183,7 +193,7 @@ def list_members(
 
     Returns
     -------
-    list of PrincipalOut
+    Page of PrincipalOut
         Every member of the group, ordered by name.
 
     Raises
@@ -191,7 +201,11 @@ def list_members(
     lakana_core.errors.NotFoundError
         Mapped to 404 by `install_exception_handlers`.
     """
-    return principals_out(service.list_members(principal, name), pictures, principals, principal)
+    page = paging.cut(service.list_members(principal, name), lambda member: (member.name,))
+    return Page(
+        items=principals_out(page.items, pictures, principals, principal),
+        next_cursor=page.next_cursor,
+    )
 
 
 @router.put("/{name}/members/{principal_name}", status_code=204, responses=errors(403, 404, 409))

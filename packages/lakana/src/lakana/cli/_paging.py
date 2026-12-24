@@ -13,15 +13,10 @@ from lakana.cli import _output
 from lakana.cli._state import CliError, CliState
 
 LIMIT = Annotated[
-    int | None, typer.Option("--limit", min=1, max=200, help="Most rows to list (default 100).")
-]
-"""The `--limit` option of a paged list."""
-
-PAGE_LIMIT = Annotated[
     int | None,
     typer.Option("--limit", min=1, max=1000, help="Most rows to list (1 to 1,000; default 100)."),
 ]
-"""The `--limit` option of a list that follows the house rules for lists: 1 to 1,000."""
+"""The `--limit` option of a paged list."""
 
 CURSOR = Annotated[
     str | None, typer.Option("--cursor", help="Continue after the page that printed this cursor.")
@@ -90,6 +85,10 @@ def parse_since(value: str | None) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.astimezone()
 
 
+_WHOLE = 100_000
+"""More characters than any option's value has."""
+
+
 def more_results(
     state: CliState,
     command: Sequence[str],
@@ -122,5 +121,6 @@ def more_results(
         words.append(flag)
         if value is not True:
             shown = ",".join(value) if isinstance(value, list | tuple) else str(value)
-            words.append(shlex.quote(_output.inline(shown)))
+            # Whole, however long: a cursor cut short would be refused.
+            words.append(shlex.quote(_output.inline(shown, limit=_WHOLE)))
     typer.echo("More results: " + " ".join(words), err=state.output == "json")

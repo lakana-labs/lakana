@@ -34,5 +34,5 @@ export interface ConfigurationSettingOut {
  * @throws {ApiError} for a refusal (403 without the ADMIN role through a personal credential).
  */
 export async function getConfiguration(): Promise<readonly ConfigurationSettingOut[]> {
-  return api.request<readonly ConfigurationSettingOut[]>("GET", "/api/v1/settings/configuration");
+  return api.every<ConfigurationSettingOut>("/api/v1/settings/configuration");
 }

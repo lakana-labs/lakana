@@ -187,7 +187,8 @@ clean-up; a day given with `--on` that has passed is removed by the restore.
   - `PUT /api/v1/environments/{name}/retention` with `{"days": 30}`, or `{"days": null}` to turn it
     off; the environment shows `retention_days`.
   - `GET /api/v1/environments/{env}/expiring-tables?within_days=7` lists what expires soon;
-    `namespace`, `limit` and `cursor` filter and page it, and `X-Next-Cursor` carries the next page.
+    `namespace`, `limit` and `cursor` filter and page it
+    ([Paging](../reference/lists.md#paging)).
   - Every table in `GET .../tables` and `GET .../tables/{name}` has `expires_at` and
     `expires_soon` (within the warning window).
 - **SDK.** `client.tables.retention(env, "bronze.trial")`,

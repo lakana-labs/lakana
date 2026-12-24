@@ -8,6 +8,7 @@ import pytest
 
 from scripts.house_rules import (
     BASELINE,
+    NOT_LISTS,
     RULES,
     Violation,
     check,
@@ -174,6 +175,22 @@ def test_an_object_with_an_array_property_is_not_a_list() -> None:
         }
     )
     assert found == set()
+
+
+def test_only_the_named_routes_leave_the_list_rules_and_their_limit_keeps_a_maximum() -> None:
+    """Each is excused by its own name, with a reason; a neighbour that answers the same is not."""
+    walk = "/api/v1/environments/{env}/orphaned-locations"
+    tests = "/api/v1/environments/{env}/connection-tests"
+    capped = {"name": "limit", "in": "query", "schema": {"default": 200, "maximum": 200}}
+    endless = {"name": "limit", "in": "query", "schema": {"default": 200}}
+    array = {"type": "array"}
+    assert _rest({walk: {"get": _get(array)}, tests: {"post": _get(_PAGE, [capped])}}) == set()
+    assert _rest({tests: {"post": _get(_PAGE, [endless])}}) == {
+        Violation("rest-limit-maximum", "POST /api/v1/environments/{}/connection-tests")
+    }
+    neighbour = _rest({"/api/v1/environments/{env}/orphans": {"get": _get(array)}})
+    assert "rest-list-shape" in {v.rule for v in neighbour}
+    assert all(reason for reason in NOT_LISTS.values())
 
 
 def test_a_page_reached_through_a_reference_is_a_list() -> None:

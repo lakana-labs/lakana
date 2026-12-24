@@ -89,7 +89,7 @@ revoke the old one. When several filters apply to one person, a row must pass al
 commands are `client.row_filters.create(...)`, `.list(...)` and `.revoke(...)` in the Python SDK
 (each filter has `bound`, and the name of who it is for in `principal` or `group`; each is `None`
 from a server before this release) and `/api/v1/row-filters` in the REST API, which lists them
-100 at a time (follow the `X-Next-Cursor` header; the SDK's `list` reads every page).
+100 at a time ([Paging](../reference/lists.md#paging); the SDK's `list` reads every page).
 
 ## In the web interface
 

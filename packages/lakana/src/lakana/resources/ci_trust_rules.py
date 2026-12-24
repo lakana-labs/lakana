@@ -15,12 +15,12 @@ from typing import Any
 import httpx
 
 from lakana._config import ResolvedConfig
-from lakana._http import HttpTransport
+from lakana._http import HttpTransport, whole_list
 from lakana._models import CiToken, CiTrustExplanation, CiTrustRule, CiTrustRuleExplanation
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse
 from lakana.resources._override import override_params
-from lakana.resources.artifacts import _ODD_ANSWER, _array, _object
+from lakana.resources.artifacts import _ODD_ANSWER, _object
 
 
 def _rule_from_json(data: object) -> CiTrustRule:
@@ -277,8 +277,10 @@ class CiTrustRules:
         list of CiTrustRule
             The rules.
         """
-        response = self._transport.request(ROUTES["ci_trust_rules.list"])
-        return [_rule_from_json(item) for item in _array(response, "the CI trust rules")]
+        found = whole_list(
+            self._transport, ROUTES["ci_trust_rules.list"], what="the CI trust rules"
+        )
+        return [_rule_from_json(item) for item in found.items]
 
     def get(self, rule_id: str) -> CiTrustRule:
         """Show one CI trust rule.

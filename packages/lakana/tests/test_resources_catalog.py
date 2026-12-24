@@ -304,21 +304,30 @@ def test_the_other_rows_read_their_actions_and_tolerate_their_absence() -> None:
     assert version_from_json(version).actions == ()
     sent: list[httpx.Request] = []
     orphan = {"repository": "analytics", "table": "silver.old"}
-    body = {"orphans": [{**orphan, "actions": ["drop"]}, orphan], "hidden": 0}
+    body = {
+        "items": [{**orphan, "actions": ["drop"]}, orphan],
+        "hidden": 0,
+        "next_cursor": None,
+    }
     report = OrphanTables(_transport([body], sent)).list("dev")
     assert [o.actions for o in report.orphans] == [("drop",), ()]
 
 
 def test_catalog_languages_reads_the_route() -> None:
     sent: list[httpx.Request] = []
-    body = {"main_language": "en", "languages": ["de", "en"], "a_field_of_a_newer_server": 1}
+    body = {
+        "main_language": "en",
+        "items": ["de", "en"],
+        "next_cursor": None,
+        "a_field_of_a_newer_server": 1,
+    }
     assert Catalog(_transport([body], sent)).languages() == CatalogLanguages("en", ("de", "en"))
     assert sent[-1].url.path == "/api/v1/tables/languages"
-    assert sent[-1].url.query == b""
+    assert sent[-1].url.query == b"limit=1000"
 
 
 def test_catalog_languages_sends_the_environment() -> None:
     sent: list[httpx.Request] = []
-    body = {"main_language": "en", "languages": ["en"]}
+    body = {"main_language": "en", "items": ["en"], "next_cursor": None}
     Catalog(_transport([body], sent)).languages(environment="dev")
-    assert dict(sent[-1].url.params) == {"environment": "dev"}
+    assert dict(sent[-1].url.params) == {"environment": "dev", "limit": "1000"}

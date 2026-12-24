@@ -46,7 +46,7 @@ from lakana_core.errors import (
     ValidationError,
 )
 from lakana_core.secrets.uses import SecretBindingRefused
-from lakana_server.client_version import ClientNewerThanServer
+from lakana_server.client_version import ClientNewerThanServer, ClientOlderThanServer
 
 REQUEST_INVALID = "invalid_request"
 """The `code` of a request that does not fit its route's schema (a 422 with `problems`)."""
@@ -356,6 +356,7 @@ _STATUS_CODES: dict[type[LakanaError], int] = {
     ResultFileLimitError: 503,
     ClientDisconnectedError: 400,
     ClientNewerThanServer: 400,
+    ClientOlderThanServer: 400,
     StorageUnavailableError: 503,
     StorageRefusedError: 502,
     AuditUnavailableError: 503,

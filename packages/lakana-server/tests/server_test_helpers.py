@@ -38,6 +38,7 @@ from lakana_core.projects.credential_rules import RULE_SET
 from lakana_core.projects.credential_scan import ScanRecord
 from lakana_core.projects.credential_texts import store_spans, version_spans, version_texts
 from lakana_core.projects.source_map import ProjectFileRecord, write_source_map
+from lakana_server.api.platform.listing import _SEAL
 from lakana_server.browser_session import CSRF_HEADER, cookie_name
 from tests.conftest import AUTH_HEADER
 
@@ -674,3 +675,21 @@ def bound_task_token(
     return BoundTaskToken(
         {"Authorization": f"Bearer {minted.token}"}, token_id, principal_id, task_id
     )
+
+
+def sealed_like(issued: str, position: str) -> str:
+    """Put a position of one's own behind the seal of a cursor the server issued.
+
+    Parameters
+    ----------
+    issued
+        The `next_cursor` of the same request.
+    position
+        The position to forge.
+
+    Returns
+    -------
+    str
+        A cursor whose seal the route accepts.
+    """
+    return issued[:_SEAL] + position

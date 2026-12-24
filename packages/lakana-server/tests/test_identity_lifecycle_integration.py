@@ -114,7 +114,7 @@ def test_a_second_principal_creates_a_pat_and_authenticates_with_it() -> None:
                 timeout=10,
             )
             assert as_ci_bot.status_code == 200
-            names = {p["name"] for p in as_ci_bot.json()}
+            names = {p["name"] for p in as_ci_bot.json()["items"]}
             assert {"admin", "ci-bot"} <= names
 
             # A task token, minted via the API, likewise authenticates.

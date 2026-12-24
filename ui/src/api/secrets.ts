@@ -77,7 +77,7 @@ function secretsApiPath(environment: string, name?: string): string {
  * @throws {ApiError} for a refusal, such as 403 without the right to manage them.
  */
 export function listSecrets(environment: string): Promise<readonly SecretOut[]> {
-  return api.request<readonly SecretOut[]>("GET", secretsApiPath(environment));
+  return api.every<SecretOut>(secretsApiPath(environment));
 }
 
 /**

@@ -9,6 +9,7 @@ import type { Page } from "@playwright/test";
 
 import { stubNow } from "./clock";
 import { ADMIN_SESSION } from "./session";
+import { listPage } from "./listPage";
 
 /** The provider's sign-in page the stubbed starts answer. */
 export const PROVIDER_URL = "https://id.example.org/authorize";
@@ -199,7 +200,7 @@ export async function stubProvider(
     (url) => url.pathname === "/api/v1/principals/admin/passkeys",
     (route) =>
       route.fulfill({
-        json: [
+        json: listPage([
           {
             id: "p-1",
             name: "ThinkPad fingerprint",
@@ -209,12 +210,12 @@ export async function stubProvider(
             disabled_reason: null,
             usable_here: true,
           },
-        ],
+        ]),
       }),
   );
   await page.route(
     (url) => url.pathname.endsWith("/sessions") && url.pathname.startsWith("/api/v1/principals/"),
-    (route) => route.fulfill({ json: [] }),
+    (route) => route.fulfill({ json: listPage([]) }),
   );
   await page.route(
     (url) => url.pathname === "/api/v1/whoami",
@@ -283,15 +284,15 @@ export async function stubLinkedKim(
   );
   await page.route(
     (url) => url.pathname === "/api/v1/principals/kim/passkeys",
-    (route) => route.fulfill({ json: [] }),
+    (route) => route.fulfill({ json: listPage([]) }),
   );
   await page.route(
     (url) => url.pathname === "/api/v1/principals/kim/grants",
-    (route) => route.fulfill({ json: [] }),
+    (route) => route.fulfill({ json: listPage([]) }),
   );
   await page.route(
     (url) => url.pathname === "/api/v1/groups",
-    (route) => route.fulfill({ json: [] }),
+    (route) => route.fulfill({ json: listPage([]) }),
   );
   await page.route(
     (url) => url.pathname === "/api/v1/principals/kim/oidc-link",

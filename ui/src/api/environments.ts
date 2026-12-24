@@ -45,12 +45,9 @@ export interface EnvironmentChoice {
  * @throws {ApiError} for a refusal.
  */
 export async function listEnvironments(): Promise<readonly EnvironmentChoice[]> {
-  const environments = await api.request<readonly EnvironmentOut[]>(
-    "GET",
-    "/api/v1/environments",
-    undefined,
-    { background: true },
-  );
+  const environments = await api.every<EnvironmentOut>("/api/v1/environments", {
+    background: true,
+  });
   return environments.map((environment) => ({
     name: environment.name,
     protected: environment.is_protected,
@@ -164,7 +161,7 @@ const environmentApiPath = (name: string): string =>
  * @returns The environments, in the server's order.
  */
 export async function listEnvironmentsFull(): Promise<readonly EnvironmentOut[]> {
-  return api.request<readonly EnvironmentOut[]>("GET", "/api/v1/environments");
+  return api.every<EnvironmentOut>("/api/v1/environments");
 }
 
 /**
@@ -173,7 +170,7 @@ export async function listEnvironmentsFull(): Promise<readonly EnvironmentOut[]>
  * @returns The deleted environments the person may read.
  */
 export async function listDeletedEnvironments(): Promise<readonly EnvironmentOut[]> {
-  return api.request<readonly EnvironmentOut[]>("GET", "/api/v1/environments?deleted=true");
+  return api.every<EnvironmentOut>("/api/v1/environments?deleted=true");
 }
 
 /**
