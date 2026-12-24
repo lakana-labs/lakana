@@ -491,11 +491,15 @@ def test_the_runner_image_is_taken_only_with_a_plain_tag(
 
 
 def test_only_this_repository_s_pull_requests_and_main_are_fuzzed() -> None:
-    """A fork's run would hold `ACTIONS_RUNTIME_TOKEN`; only `main` keeps the corpus."""
+    """A fork's run would hold `ACTIONS_RUNTIME_TOKEN`; only `main` keeps the corpus.
+
+    A run that Dependabot itself started tests nothing (`ci.yml`, `deferred`), so it fuzzes nothing.
+    """
     jobs = _workflow()["jobs"]
     assert jobs["pull-request"]["if"] == (
         "${{ github.event_name == 'pull_request'"
-        " && github.event.pull_request.head.repo.full_name == github.repository }}"
+        " && github.event.pull_request.head.repo.full_name == github.repository"
+        " && github.triggering_actor != 'dependabot[bot]' }}"
     )
     assert jobs["nightly"]["if"] == (
         "${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}"

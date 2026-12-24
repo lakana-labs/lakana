@@ -61,6 +61,9 @@ jobs:
       # The integration jobs and `docs-examples`: the full run, or a pull request with the label
       # `ci:integration`.
       integration: ${{ steps.tier.outputs.integration }}
+      # Dependabot itself started this run: nothing is tested, and the required checks `test (3.14)`
+      # and `ui` fail, so the pull request cannot merge on it.
+      deferred: ${{ steps.tier.outputs.deferred }}
       # The version `test` runs on: 3.11 in the full run, 3.14 (with the coverage) otherwise.
       python_versions: ${{ steps.tier.outputs.full == 'true' && '["3.11"]' || '["3.14"]' }}
       # Its shards: one job for 3.11 in the full run, four for 3.14.
@@ -74,6 +77,10 @@ jobs:
       # also fires a `labeled` event, whose run of ci-label.yml runs them (whether the `opened`
       # payload already lists the label is a race; it did on #1123, not on #1121). An unreadable
       # action counts as a push, so a doubt may run them twice but never not at all.
+      # A pull request run that Dependabot itself started (it opened or rebased its branch) is
+      # `deferred`: its updates land together in another pull request, which is tested. The
+      # triggering actor is who started this attempt, so a maintainer's push, "Update branch" or
+      # "Re-run all jobs" runs the lean tier. An empty actor does too.
       # Anything unreadable means the lean tier and no full run: the jobs of the lean tier are
       # the required checks, and a failed lookup of the last night runs the full tier.
       - id: tier
@@ -83,8 +90,9 @@ jobs:
           EVENT: ${{ github.event_name }}
           ACTION: ${{ github.event.action }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          TRIGGERED_BY: ${{ github.triggering_actor }}
         run: |
-          nightly=false full=false idle=false integration=false
+          nightly=false full=false idle=false integration=false deferred=false
           case "$EVENT" in
             workflow_dispatch)
               nightly=true full=true
@@ -101,7 +109,10 @@ jobs:
               fi
               ;;
             pull_request)
-              if printf '%s' "$LABELS" | grep -qF '"ci:integration"'; then
+              if [ "$TRIGGERED_BY" = "dependabot[bot]" ]; then
+                deferred=true
+                echo "Dependabot started this run: nothing is tested (docs/agent/testing.md, CI tiers)."
+              elif printf '%s' "$LABELS" | grep -qF '"ci:integration"'; then
                 if [ "$ACTION" = "opened" ]; then
                   echo "Opened with the label ci:integration: its labeled event runs the integration jobs (ci-label.yml), not this run."
                 else
@@ -116,6 +127,7 @@ jobs:
             echo "full=${full}"
             echo "idle=${idle}"
             echo "integration=${integration}"
+            echo "deferred=${deferred}"
           } >> "$GITHUB_OUTPUT"
       # The classifier is fetched from the base commit, so a pull request cannot change the
       # rule it is judged by. It is fetched, not checked out. A base whose copy predates
@@ -191,7 +203,7 @@ jobs:
 
   lint:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.nightly != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.nightly != 'true' && needs.changes.outputs.deferred != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -245,7 +257,7 @@ jobs:
   ui-gates:
     name: ui (gates)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' && needs.changes.outputs.deferred != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -310,7 +322,7 @@ jobs:
   ui-unit:
     name: ui (unit)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' && needs.changes.outputs.deferred != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -359,7 +371,7 @@ jobs:
   ui-gate-proofs:
     name: ui (gate proofs)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' && needs.changes.outputs.deferred != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -405,7 +417,7 @@ jobs:
   ui-e2e-smoke:
     name: ui (e2e smoke, ${{ matrix.shard }}/2)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' && needs.changes.outputs.deferred != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -460,7 +472,7 @@ jobs:
   ui-e2e-server:
     name: ui (e2e server, ${{ matrix.shard }}/2)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' && needs.changes.outputs.deferred != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -519,7 +531,7 @@ jobs:
   ui-visual:
     name: ui (visual)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' && needs.changes.outputs.deferred != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -563,7 +575,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The required check `ui`: green only when every interface job above was.
+  # The required check `ui`: green only when every interface job above was. On a `deferred` run they
+  # skip and this check fails, rather than skip with them: on "Re-run all jobs" it is created only
+  # once they have ended, and until then a skipped one from before would count as passing.
   ui:
     needs: [changes, ui-gates, ui-unit, ui-gate-proofs, ui-e2e-smoke, ui-e2e-server, ui-visual]
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' }}
@@ -600,7 +614,7 @@ jobs:
   unit:
     name: unit (${{ matrix.python-version == '3.14' && format('3.14, {0}/4', matrix.shard) || '3.11' }})
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.ui_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.ui_only != 'true' && needs.changes.outputs.deferred != 'true' }}
     timeout-minutes: ${{ matrix.python-version == '3.14' && 25 || 90 }}
     runs-on: ubuntu-latest
     strategy:
@@ -709,6 +723,13 @@ jobs:
       matrix:
         python-version: ${{ fromJSON(needs.changes.outputs.python_versions || '["3.14"]') }}
     steps:
+      # First, and it fails: a skipped required check counts as passing, so this one must not pass on
+      # a pull request that nothing tested.
+      - name: Not tested yet
+        if: needs.changes.outputs.deferred == 'true'
+        run: |
+          echo "::error::Dependabot started this run, so nothing was tested. Routine updates land together in one pull request (docs/agent/conventions.md, Dependency updates). To land this one alone, choose 'Re-run all jobs' or push to its branch: that runs the tests."
+          exit 1
       - name: Unit test shards
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'
         env:
@@ -827,7 +848,7 @@ jobs:
       # The report the gate read, kept for a week so a missed line can be looked up without
       # running the suite again.
       - name: Upload the coverage report
-        if: always() && matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'
+        if: always() && needs.changes.outputs.deferred != 'true' && matrix.python-version == '3.14' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.ui_only != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: coverage-report
@@ -840,7 +861,7 @@ jobs:
   # which comes after the lean one on the same commit.
   docs:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.nightly != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.nightly != 'true' && needs.changes.outputs.deferred != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -888,7 +909,7 @@ jobs:
   quarantine:
     name: quarantined tests
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' && needs.changes.outputs.ui_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.already_tested != 'true' && needs.changes.outputs.nightly != 'true' && needs.changes.outputs.ui_only != 'true' && needs.changes.outputs.deferred != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

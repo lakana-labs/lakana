@@ -53,6 +53,7 @@ HEAVY_ONLY = "!cancelled() && needs.changes.outputs.docs_only != 'true'"
         ["packages/lakana/README.md"],
         ["mkdocs.yml"],
         ["mkdocs.yml", "docs/site/how-to/new-page.md"],
+        [".release-please-manifest.json", "CHANGELOG.md"],
         ["docs/agent/architecture.md"],
     ],
 )
@@ -93,6 +94,9 @@ def test_documentation_changes_are_docs_only(paths: list[str]) -> None:
         ["mkdocs.yml", "pyproject.toml"],
         ["MKDOCS.YML"],
         ["sub/mkdocs.yml"],
+        ["sub/.release-please-manifest.json"],
+        ["release-please-config.json"],
+        [".release-please-manifest.json", "CHANGELOG.md", "uv.lock"],
         ["mkdocs.yml", "docs/examples/getting-started/run.sh"],
         ["mkdocs.yml", "docs/examples/README.md"],
     ],
@@ -237,6 +241,7 @@ def _scope(
     fetch_fails: bool = False,
     base_ref: str = "main",
     default_branch: str = "main",
+    head_ref: str = "fix/a-branch",
 ) -> dict[str, str]:
     """Run a workflow's ``scope`` step with a stand-in for ``gh`` and read its outputs.
 
@@ -264,6 +269,8 @@ def _scope(
         The pull request's base branch.
     default_branch
         The repository's default branch.
+    head_ref
+        The pull request's own branch.
 
     Returns
     -------
@@ -296,6 +303,7 @@ def _scope(
         "HEAD_SHA": "c" * 40,
         "BASE_REF": base_ref,
         "DEFAULT_BRANCH": default_branch,
+        "HEAD_REF": head_ref,
         "FAKE_SCRIPT": str(source),
         "FAKE_COMPARE": json.dumps(
             {}
@@ -313,8 +321,9 @@ def _scope(
     runner.write_text(step["run"])
     shell = step["shell"].replace("{0}", "").split()
     subprocess.run([*shell, str(runner)], env=env, check=True, capture_output=True)
-    if event == "pull_request" and base_ref == default_branch and base_ref:
-        asked = (tmp_path / "gh.log").read_text().splitlines()
+    log = tmp_path / "gh.log"
+    if event == "pull_request" and base_ref == default_branch and base_ref and log.exists():
+        asked = log.read_text().splitlines()
         assert f"repos/o/r/compare/{'b' * 40}...{'c' * 40}" in asked or fetch_fails, asked
         assert not [a for a in asked if "/pulls/" in a], asked
     return dict(line.split("=", 1) for line in out.read_text().splitlines())
@@ -398,6 +407,20 @@ def test_only_a_pull_request_into_the_default_branch_gets_a_reduced_run(
     )
     assert set(outputs.values()) == {"false"}
     assert set(outputs) == set(reduced)
+
+
+@pytest.mark.parametrize(("workflow", "docs_only"), [("ci.yml", "true"), ("security.yml", "false")])
+def test_a_release_pull_request_skips_the_tests_but_not_the_security_scans(
+    tmp_path: Path, workflow: str, docs_only: str
+) -> None:
+    """``main`` tested the code; an advisory may be newer than the last merge."""
+    outputs = _scope(
+        tmp_path,
+        "CHANGELOG.md\n.release-please-manifest.json\n",
+        workflow=workflow,
+        head_ref="release-please--branches--main--components--lakana",
+    )
+    assert outputs["docs_only"] == docs_only
 
 
 def _no_verdict(workflow: str) -> dict[str, str]:
@@ -1006,9 +1029,11 @@ def test_jobs_that_guard_every_change_have_no_condition(workflow: str, name: str
         # It waits for the other jobs and must still run after one of them failed.
         assert _jobs(workflow)[name]["if"] == "${{ !cancelled() }}"
     elif name == "docs":
-        # Only a scheduled or manual run, which comes after the pull request's own, skips it.
+        # A scheduled or manual run comes after the pull request's own, and a run that Dependabot
+        # started tests nothing (`test (3.14)` fails there): only these two skip it.
         assert _jobs(workflow)[name]["if"] == (
-            "${{ !cancelled() && needs.changes.outputs.nightly != 'true' }}"
+            "${{ !cancelled() && needs.changes.outputs.nightly != 'true'"
+            " && needs.changes.outputs.deferred != 'true' }}"
         )
     elif name == "release-gate":
         assert _jobs(workflow)[name]["if"] == (
