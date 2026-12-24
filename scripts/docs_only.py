@@ -2,7 +2,8 @@
 
 CI skips its heavy jobs for a pull request that changes nothing but documentation.
 This script is the whole definition of "documentation": it reads the changed paths,
-one per line, from standard input and prints ``true`` or ``false``.
+one per line, from standard input and prints ``true`` or ``false``. The two files that a release
+pull request changes, ``CHANGELOG.md`` and ``.release-please-manifest.json``, are part of it.
 
 With ``--ui-only`` it prints ``ui_only=true`` or ``ui_only=false`` instead: whether the pull
 request changes the web interface (``ui/``) and nothing else but documentation, so CI can skip
@@ -77,14 +78,16 @@ def _is_documentation(path: str) -> bool:
     bool
         ``True`` for a file under ``docs/`` other than one under ``docs/examples/``,
         for ``mkdocs.yml`` at the repository root (the site's navigation: a new page
-        needs an entry), and for a Markdown file that is not inside a package's ``src`` tree, where
-        it ships as package data. A Markdown file under ``docs/examples/`` is not
-        documentation either.
+        needs an entry), for ``.release-please-manifest.json`` at the root (the released version,
+        which no package reads: with ``CHANGELOG.md`` it is all a release pull request
+        changes), and for a Markdown file that is not
+        inside a package's ``src`` tree, where it ships as package data. A Markdown file under
+        ``docs/examples/`` is not documentation either.
     """
     parts = path.split("/")
     if not _is_plain(path):
         return False
-    if path == "mkdocs.yml":
+    if path in ("mkdocs.yml", ".release-please-manifest.json"):
         return True
     if parts[:2] == ["docs", "examples"]:
         return False

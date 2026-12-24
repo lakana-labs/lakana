@@ -38,10 +38,13 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           verdict="false"
           if [ "$EVENT" = "pull_request" ] && { [ -z "$BASE_REF" ] || [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; }; then
             echo "The base '${BASE_REF}' is not the default branch '${DEFAULT_BRANCH}': the whole pipeline runs."
+          elif [ "$EVENT" = "pull_request" ] && [[ "$HEAD_REF" == release-please--* ]]; then
+            echo "A release pull request: everything is scanned, for the advisories since the last merge."
           elif [ "$EVENT" = "pull_request" ]; then
             if gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/docs_only.py?ref=${BASE_SHA}" \
               -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/docs_only.py" \
