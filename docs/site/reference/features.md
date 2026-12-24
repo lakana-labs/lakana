@@ -333,4 +333,5 @@ keeps its version. A task with a training set gets task description version 5, w
 locked with an earlier `lakana` refuses, naming the field: lock it with the `lakana` of this
 release. A training set read in batches (`lakana.batched`) makes it version 16 and description
 version 6 ([Batches](python-assets.md#batches)). Upgrade the server and every worker first
-([Notes for the next release](../explanation/upgrades.md#notes-for-the-next-release)).
+([Notes for 0.24.0](../explanation/upgrades.md#notes-for-0240); batches came
+with [0.25.0](../explanation/upgrades.md#notes-for-0250)).

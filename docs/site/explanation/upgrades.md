@@ -129,6 +129,8 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 | Release | What it asks | Where |
 |---|---|---|
+| 0.25.0 | Migrations `0095` to `0107`, adding only empty tables, indexes, and columns that need no filling. **Breaking:** a new table, view, artifact or asset name may not end in two underscores and a word (`x__params`); existing ones work until 1.0.0. Upgrade the server before the CLI and the SDK: a newer client is refused in words. Upgrade the server and every worker together. New or stricter limits: SQL that takes too many steps, large query results (`ENUM` labels now count in every row) and large merges are refused. Split an asset whose column lineage is too long to trace before its project's next deploy. The images carry uv 0.14, which refuses some broken packages that 0.13 installed. A refused read or write of a Python asset fails with `permission_denied`, not `build_failed`, once its project locks the new `lakana`: change alerts that match the old code. | [Notes for 0.25.0](#notes-for-0250), [Table names that end in two underscores and a word (breaking)](#table-names-that-end-in-two-underscores-and-a-word-are-lakanas-breaking), [SQL that takes too many steps](#sql-that-takes-too-many-steps-to-process-is-refused), [Query results are bounded](#query-results-are-bounded-at-their-decoded-size), [Stricter about broken packages](#building-a-projects-environment-is-stricter-about-broken-packages) |
+| 0.24.0 | Migrations `0092` to `0094`, adding only empty tables, indexes, and columns that need no filling. Upgrade the server and every worker together. **Breaking:** a new API token expires, after 90 days by default and at most (an administrator can raise the maximum); tokens you already have keep working. Replace a new token stored in a script or in CI before it expires. Rename a name with a dot inside one part: queries of its tables are refused until then, and the server lists each one in its log at start. A deploy warns of a project file that looks like it holds a credential, and after the upgrade the workers scan the project versions deployed before: rotate each credential listed under **Needs your attention**. Until a version is scanned, the texts of its files are not shown. | [Notes for 0.24.0](#notes-for-0240), [New API tokens expire after 90 days (breaking)](#new-api-tokens-expire-after-90-days-breaking), [Rename a name with a dot](#rename-a-name-with-a-dot-inside-one-part-queries-of-its-tables-are-refused-until-then), [A project file that looks like it holds a credential](#a-deploy-warns-of-a-project-file-that-looks-like-it-holds-a-credential) |
 | 0.23.1 | 0.23.0 was tagged but never published: its release stopped before publishing, so no 0.23.0 package or image exists. 0.23.1 carries all of 0.23.0 plus one fix: after a run is cancelled, the keyboard focus moves to the run's heading (in Safari it could be left on the page). Coming from 0.22.0, do what the 0.23.0 row asks; nothing else. | [Notes for 0.23.0](#notes-for-0230) |
 | 0.23.0 | Migrations `0069` (browser sign-in: links, sessions, passkeys; marks the server operator's `bootstrap` token) to `0091`, most adding only empty tables, columns or indexes: `0070` (who has ever held instance ADMIN), `0071` (a worker's memory), `0072` (what the interface remembers per person: everyone sees the tour once), `0073` (profile pictures), `0074` (repository checks and deploy keys), `0075` (a table's rows, last write, last read and health; every managed table's size is unmeasured until the hourly sweep measures it again), `0076` (a query run's preview and applied masks), `0077` (the files of each deployed project version; "Defined in" answers `not_recorded` until a project's next deploy), `0078` and `0079` (indexes), `0080` (keeps the oldest of identical grants and revokes the copies, each with a `GRANT_REVOKED` event; nobody's access changes), `0081` (a query run's origin, set for every existing run in one statement that locks `query_runs`: upgrade at a quiet time), `0082` and `0089` (saved queries), `0083` (an index), `0084` (indexes that block writes to a large PostgreSQL `runs` table while they build), `0085` (the personal token behind a task token), `0086` (a secret's rotation time), `0087` (single sign-on links; going back unlinks everyone linked), `0088` (the connection a run failed on), `0090` (command-line sign-in grants) and `0091` (a deploy's commit subject). **Breaking:** an empty `LAKANA_OIDC__` or `LAKANA_CI_OIDC__` setting counts as not set, and a `LAKANA_OIDC__CLIENT_ID` or `LAKANA_OIDC__CLIENT_SECRET` without `LAKANA_OIDC__ISSUER` stops the server at start-up (set the issuer, or remove the client id and the secret); a proxy on the same host is no longer trusted for `X-Forwarded-For` or `X-Forwarded-Proto` (list it in `LAKANA_TRUSTED_PROXIES`), and with the web interface on a browser must use `LAKANA_UI__PUBLIC_URL` or a name in `LAKANA_UI__ALLOWED_HOSTS` (other hosts get 421) and a proxy in front of it must pass the `Host` header through; what a deployed project defines can be changed only in git (dropping, creating under a declared name, renaming, undropping onto it or replacing a project-built view answers 409: use `lakana table rebuild` or change it in git), and a signed-in browser must touch its passkey before a drop, a rebuild or an unrecoverable delete; expiring tables, namespaces, orphans, artifacts, row filters and column masks come 100 per page (follow `X-Next-Cursor` or `next_cursor`, and upgrade the CLI and the SDK with the server); a `uv.lock` whose index files lack a SHA-256, SHA-384 or SHA-512 hash or are named by a `file:` or other non-http(s) URL or a path, or whose `wheelhouse` package names a URL, is refused at deploy and before every run (run `uv lock` and deploy again); a grant identical to one in force is refused with 409; an Iceberg client may not set or remove a `lakana.*` table property; new names may not hold invisible or control characters or start or end with a space (namespaces, tables, views, artifacts, columns, repositories, groups, package indexes, secrets, tokens, principals, passkeys, and job names not yet deployed), every new name, a column's included, must be in Unicode NFC, new namespace, table and view names hold only letters, digits, `_`, `-` and inner spaces, and a new secret's name may not hold a space or `:` or be longer than 255 characters (the rule of the names that refer to it); a deploy refuses an asset file with a control character and no longer expands `$Format:…$`; a project version's and a view's SQL is shown only under the rules of a table's file (handle a missing `sql`; a version deployed before shows its assets' SQL to nobody until the next deploy); a task token ends with the personal token that minted it; `SORT BY` is refused (write `ORDER BY`, and recreate a view that holds it). Upgrade the server before the CLI and the SDK (CSV and xlsx results, `label_language`, the lists across environments), and every worker that takes pipeline work before you use repository checks. Files streamed to a `file://` storage root follow the umask: run the server and the workers with `umask 027`. If you set `LAKANA_BOOTSTRAP_ADMIN` and run `migrate` separately, give it the server's value; a setup link open at the upgrade stops working, and a `bootstrap` token you do not recognise should be revoked. The worker requires DuckDB 2.0.1 (a worker without internet access needs its `httpfs` extension first); `lakana-core` needs Pillow; the task images ship no `pip`, `setuptools` or `wheel`. An undeploy waits for a queued deploy or rollback. Consumers of the audit log and of Needs your attention must accept new event types, `UNKNOWN` and `deploy_failed`; `lakana grant list` and `lakana orphans` print other columns, and several refusals read differently. | [Notes for 0.23.0](#notes-for-0230), [An empty single sign-on setting counts as not set (breaking)](#an-empty-single-sign-on-setting-counts-as-not-set-a-client-without-an-issuer-stops-the-start-breaking), [What a project defines can be changed only in git (breaking)](#what-a-project-defines-can-be-changed-only-in-git-breaking), [Drop and restore a table](../how-to/drop-and-restore-a-table.md), [A browser asks for a passkey touch before a drop or an unrecoverable delete](#a-browser-asks-for-a-passkey-touch-before-a-drop-or-an-unrecoverable-delete), [A proxy is trusted for client addresses only when you list it](#a-proxy-is-trusted-for-client-addresses-only-when-you-list-it), [A new secret's name follows the rule of the names that refer to it](#a-new-secrets-name-follows-the-rule-of-the-names-that-refer-to-it), [Principal names and the operator's token](#principal-names-and-the-operators-token), [Query results as files: upgrade the server first](#query-results-as-files-upgrade-the-server-first), [Sign-in through an identity provider can be configured](#sign-in-through-an-identity-provider-can-be-configured), [Queries run on DuckDB 2.0.1](#queries-run-on-duckdb-201) |
 | 0.22.0 | Migrations `0052` (marks a check result as generated), `0053` (a table's declared model and its references) and `0054` (what a task's check message was built from); a table's model appears after its project's next deploy. A `lakana` CLI or SDK of an earlier release fails on `lakana search` with a hit (`unexpected keyword argument 'model_kind'`): upgrade the CLI and the SDK. `key:` is allowed with every write mode. A project that declares `kind`, `grain`, `key`, `references` or `checks` (every project with a `write: merge` asset) deploys a version 9 manifest: upgrade the server and every worker together, before you deploy it. **Breaking:** `key:` generates the checks `key_unique` and `key_not_null`, and each `references:` entry a `ref_<column>` check: a hand-written check of the same name on that table is refused at deploy (rename it under `checks/`), and every `write: merge` asset gains key checks that block unless `checks.on_failure` says `warn` (deduplicate the key, or set `checks: key: warn` in its header); a merge keyed on a `float` or `double` column now fails its key checks (cast the key column to a decimal, integer or text type); generated checks count toward the 50 checks of a table, so a table close to the limit may be refused at deploy (remove or combine hand-written checks); a key has at most 8 columns, a merge key's included (shorten it); a referenced table of the project is built first, and when it fails or is set back the tables that reference it end `upstream_failed`; every deploy reads the root path `translations`, so a repository whose root already has a `translations` folder or file for something else is refused at deploy (rename it or move it out of the root); every deploy reads the root path `glossary`, so a repository whose root has a file named `glossary`, a folder named `glossary` in another case (such as `Glossary`), or a `glossary` folder for something else (with `.yml` files, subfolders, symlinks, or YAML files that are not glossary terms) is refused at deploy (rename or remove that content, or move it out of the root, before you upgrade). Migration `0055` (the lines of a deploy's error that other readers are not shown; null on every existing row, so an error stored before is shown whole to every reader). Migration `0056` (what a task's writes did to its table's columns). A job with `notify:` also sends the new event `columns_changed` when a run that succeeds removed or retyped a column: a receiver that knows only `failed` and `recovered` must ignore events it does not know. `lakana deploy --timeout` now exits 0 when the deploy succeeded but its job starts were not recorded by then (it exited 1 before, saying the deploy was still in progress); a CI pipeline that depends on the starts reads `job_starts` with `--output json`, where such a start is `pending`. The orphaned-locations routes answer 502 when the storage refuses the environment's credentials and 503 when it does not answer, instead of a bare 500. Migration `0057` (a table's declared measures, empty until the next deploy of a project that declares them). A project that declares `measures:` deploys a version 10 manifest: upgrade the server and every worker before you deploy it. `checks: takes only key and references` now reads `checks: takes only key, references and measures`. A project that declares `main_language`, a label or a translation deploys manifest version 11: upgrade the server and every worker before you deploy it. Migration `0058` (labels, translated texts and a user's language, empty until the next deploy of a project that declares them). Migration `0059` (the tries of a task's checks): a task whose checks never finish ends `failed` with the new code `checks_unfinished` after 5 more tries, instead of waiting for a cancel. A project may declare `layers:` in `lakana.yaml`: declare it only after the server and every worker run this release, because a worker of an earlier release refuses the key. Migrations `0060` (how a history run writes) and `0061` (the time of a reference). A project that uses `write: history` or a reference with `at:` deploys manifest version 12: upgrade the server and every worker before you deploy it. The medallion default of `layers:` lists `history` in gold's `write`; a project that pasted the earlier default keeps its own rules. A SQL write run now marks the snapshot it writes with the property `lakana.task-run-id`. Migration `0062` (the glossary, empty until a project with `glossary/` deploys). A project with a `glossary/` folder deploys manifest version 13: upgrade the server and every worker before you deploy it. Migrations `0063` and `0064` (a table's health signals and their effects). A project that declares `health:` deploys manifest version 14: upgrade the server and every worker before you deploy it. A job's existing `notify:` targets also receive messages with `"event": "health"`: a receiver must ignore events it does not know ([Choose what a table health signal does](#choose-what-a-table-health-signal-does)). Migration `0065` (the record of the files an incremental `files.read` read, empty until the next run). Migration `0066` (the field ids of row filters and column masks; the worker binds the existing ones). `files.read(since=...)` now reads a late file once if it is at most 24 hours older than the watermark (`lookback=`); the first run after the upgrade takes every file at or before the watermark as read, so nothing is read twice. Upgrade the server and every worker before the projects' `lakana`: an older worker sends no record, and `files.read` then reads as before. With `since=`, `max_files=` now counts only the new and late files a call reads; the files inside the lookback window, read or not, may number ten times `max_files` (at least 100,000): an asset with more files than that in its last 24 hours fails until you pass a shorter `lookback=` or raise `max_files=`. An incremental asset now refuses a file whose name is not UTF-8 or is longer than 1,024 characters, even with `since=None`: rename the file. Migration `0068` (a task attempt's and a query run's peak memory, processor time and bytes read: nullable columns, no action). To see these figures, add two lines to the launcher of a Compose bundle, upgrade the launcher with the workers, and lock Python projects again. Migration `0067` (the scopes an access file manages and the overrides of them: two empty tables, so no scope is managed until `lakana access apply` makes one). Once an apply has made a scope managed, every command, SDK method and route that changes access there is refused with 409 until an apply whose file no longer manages that scope releases it (or an administrator overrides with `--override-managed --reason`): a script that changes grants or policies in such a scope must move into the file ([Keep access in a reviewed file](../how-to/keep-access-in-a-reviewed-file.md), [The access file](../reference/access-file.md)). New worker setting `LAKANA_WORKER__EXTENSION_SOURCE`: `duckdb` (the default, as before) or `none`, which never downloads the `httpfs` extension and makes a worker whose extension directory lacks it refuse to start, naming the file to copy; set it only on a machine without internet access ([Install without internet access](../how-to/install-without-internet-access.md), [What leaves the machine](what-leaves-the-machine.md)). A table function other than `range`, `generate_series` and `unnest` in `FROM` is still refused, now with a message that says why and to load the data into a table first; `range()` is accepted in lineage. | [Notes for 0.22.0](#notes-for-0220), [Keep access in a reviewed file](../how-to/keep-access-in-a-reviewed-file.md), [Install without internet access](../how-to/install-without-internet-access.md), [Choose what a table health signal does](#choose-what-a-table-health-signal-does), [What a change breaks in other repositories](#what-a-change-breaks-in-other-repositories), [Row filters and column masks follow renamed columns](#row-filters-and-column-masks-follow-renamed-columns), [Late files are read once](#late-files-are-read-once), [Memory, processor time and bytes read of each attempt](#memory-processor-time-and-bytes-read-of-each-attempt), [Translated labels and descriptions (breaking)](#translated-labels-and-descriptions-breaking), [Generated checks](../reference/checks.md#generated-checks), [Declare a table's measures](#declare-a-tables-measures), [A run that removes or retypes a column says so](#a-run-that-removes-or-retypes-a-column-says-so), [Checks that never finish end the run](#checks-that-never-finish-end-the-run), [Layer rules](#layer-rules), [Keep the history of a dimension](#keep-the-history-of-a-dimension), [A business glossary (breaking)](#a-business-glossary-breaking) |
@@ -147,7 +149,34 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 | 0.10.0 | A package index URL with a query string is refused; move a `uv.toml` into `pyproject.toml`; lineage and failure causes changed. | This row |
 | 0.9.0 | Upgrade every worker before you deploy Python assets; rewrite `asset(deps=...)` as `asset(inputs=...)`; move helper modules out of `assets/`; an older bundle needs three additions. | [Upgrading](../how-to/deploy-with-compose.md#upgrading), [Projects and deploys](../how-to/projects.md) |
 
-## Notes for the next release
+## Notes for 0.25.0
+
+### Table names that end in two underscores and a word are Lakana's (breaking)
+
+No migration. Lakana keeps table names that end in two underscores and a word, such as
+`x__params` or `orders__v2`, for tables of its own, such as a model's `<model>__params` and
+`<model>__metrics`. A new table, view, external table, artifact or asset with such a name is now
+refused, with a name to use instead: ``` Table name `orders__v2` ends in two underscores and a word, which Lakana keeps for its own tables (such as a model's `__params`); choose another name, for example `orders_v2`.```
+The REST API answers `422` with the code `name_reserved`, also for a rename
+or an undrop to such a name and over the Iceberg REST catalog, and a deploy of an asset with such
+a name fails, naming the file. Names with `__` in the middle (`raw__orders_2024`) and namespaces
+are not affected. `openapi.json` declares the rule as a `pattern` on the fields that name a new
+table.
+
+**Tables, views and artifacts you already have keep working until 1.0.0,** which refuses them
+too: they are read, written, listed, dropped, restored, deployed and rebuilt (`lakana table
+rebuild`) as before, and a run of an asset a current deployment declares under such a name may
+create a table, view or external table under it, with a warning in the server's log (a new
+artifact under such a name is refused at its first upload). The server lists each one in a
+warning in its log at start, with what to do:
+
+- **A table, view or external table:** rename it, such as
+  `lakana table rename --parts gold orders__v2 --to orders_v2 --env prod`. A rename keeps the
+  table's grants, row filters, column masks and history; then rename the asset's file in git, and
+  change the queries and views that named the old name.
+- **An artifact or a model,** which cannot be renamed: store it under a new name (rename its asset
+  in git and run it, or `lakana artifact upload`), then drop the old one with
+  `lakana artifact drop models.churn__v2 --env prod`.
 
 ### Query results are bounded at their decoded size
 
@@ -259,33 +288,6 @@ and its message names no detail of the failure. Nothing is removed and no status
 every client keeps working. The SDK's exceptions
 have it as `code`, and the CLI's `--output json` error shows it. Tell refusals apart by `code`
 from now on: `type` will be removed before v1.0.0.
-
-### Table names that end in two underscores and a word are Lakana's (breaking)
-
-No migration. Lakana keeps table names that end in two underscores and a word, such as
-`x__params` or `orders__v2`, for tables of its own, such as a model's `<model>__params` and
-`<model>__metrics`. A new table, view, external table, artifact or asset with such a name is now
-refused, with a name to use instead: ``` Table name `orders__v2` ends in two underscores and a word, which Lakana keeps for its own tables (such as a model's `__params`); choose another name, for example `orders_v2`.```
-The REST API answers `422` with the code `name_reserved`, also for a rename
-or an undrop to such a name and over the Iceberg REST catalog, and a deploy of an asset with such
-a name fails, naming the file. Names with `__` in the middle (`raw__orders_2024`) and namespaces
-are not affected. `openapi.json` declares the rule as a `pattern` on the fields that name a new
-table.
-
-**Tables, views and artifacts you already have keep working until 1.0.0,** which refuses them
-too: they are read, written, listed, dropped, restored, deployed and rebuilt (`lakana table
-rebuild`) as before, and a run of an asset a current deployment declares under such a name may
-create a table, view or external table under it, with a warning in the server's log (a new
-artifact under such a name is refused at its first upload). The server lists each one in a
-warning in its log at start, with what to do:
-
-- **A table, view or external table:** rename it, such as
-  `lakana table rename --parts gold orders__v2 --to orders_v2 --env prod`. A rename keeps the
-  table's grants, row filters, column masks and history; then rename the asset's file in git, and
-  change the queries and views that named the old name.
-- **An artifact or a model,** which cannot be renamed: store it under a new name (rename its asset
-  in git and run it, or `lakana artifact upload`), then drop the old one with
-  `lakana artifact drop models.churn__v2 --env prod`.
 
 ### SQL that takes too many steps to process is refused
 
@@ -477,44 +479,6 @@ model input reads a model whose environment names a `champion`, and when a point
 is not set. A table write may now name several versions of one source (`source_versions` takes a
 list), and its lineage records an edge per version; a client that sends one number is unchanged.
 
-### A deploy warns of a project file that looks like it holds a credential
-
-Migration `0093` adds a column to the deploys and one to the project versions (both empty) and
-the tables `stored_credentials` and `credential_texts`. From this release every deploy and dry run
-checks its project files with gitleaks' rules and warns once per line that looks like a
-credential, naming the file, the line and the rule; nothing is refused unless an environment says
-`secrets_scan: block` in `lakana.yaml`. A file larger than 1 MiB is not checked, and the deploy
-says so. Wherever Lakana shows a stored file or a text from one (Defined in, a project version's
-SQL, `lakana.yaml` values and asset metadata, a table's description, a view's SQL), such a value
-is shown as `••••`; the stored files stay as they were deployed. A line that is no credential is
-excused with a `lakana: not-a-secret` comment or `secrets_scan: allow:`. See
-[Keep credentials out of project files](../how-to/keep-credentials-out-of-project-files.md).
-The patterns run on RE2, a new dependency of `lakana-core` (`google-re2`, BSD-3-Clause, with wheels
-for Python 3.10 to 3.14).
-
-The first start of the workers after the upgrade scans every project version deployed before,
-once, in the background (the worker with the scheduler role, in its hourly sweep, five minutes at
-a time until all are done; the versions environments run first, then the newest; two sweeps
-that overlap split the versions). A version whose scan takes more than two minutes is recorded as
-incomplete and the sweep moves on: what it found is kept and listed, but a credential in a file it
-did not reach is not listed, and those files read `scan_incomplete`. Deploying the same commit
-again scans that version in full; a new commit makes a new version and leaves it as it is.
-Nothing is blocked. **Until a version is scanned, Lakana does not show its files' texts:** Defined in and
-the project version say `not_scanned` ("Lakana has not yet checked this file for credentials"),
-and the version's other texts are left out. Each line the scan finds is hidden from then on,
-logged with the code `credential_stored`, and listed under **Needs your attention** on Home, for
-everyone who may read its environment, with the file, the line and the commit, until someone who
-may manage the environment marks it rotated (**I rotated it** on the row, which asks for a passkey
-touch first, `lakana stored-credential rotated ID`, or the REST API; the audit log records it as
-`CREDENTIAL_ROTATED`).
-**Rotate each of those credentials:** it has been stored since that deploy. A version whose code archive
-is gone from storage or damaged is recorded as unread: its findings are not known, but the texts
-Lakana shows of it are checked all the same, from the database.
-
-`lakana init` now writes `environments:` with `secrets_scan: block` for `prod`. A script that
-appends its own `environments:` section to a `lakana.yaml` that `lakana init` made fails with
-`duplicate key 'environments'`: add the environment's keys to the section that is there.
-
 ### A refused input read of a Python asset is `permission_denied`
 
 When the run's principal may not read a Python asset's input (a table, a training set or an
@@ -547,14 +511,6 @@ both empty; nothing has to be filled. One setting is new,
 `LAKANA_QUERY_LIMITS__MAX_BATCHED_RESULT_BYTES` (64 GiB by default), the most a result stored in
 parts may take in all (a task's read with `batch_rows`, the first piece of batched Python assets).
 See [Settings](../reference/settings.md).
-
-### The Status page shows the package cache's limit
-
-Migration `0094` adds a nullable column to the workers, for the size above which a worker trims
-uv's package cache; nothing has to be filled. Each worker fills it at its next measurement, until
-then it shows as not reported (`null`). Settings › Status lists each worker's caches under
-**Workers**, and the package cache against that limit. See
-[The workers](../how-to/instance-health.md#the-workers).
 
 ### A table write can be sent in parts
 
@@ -644,6 +600,8 @@ with the `lakana` of this release (an earlier `lakana` refuses the description a
 field). Every other project keeps its versions. See [Batches](../reference/python-assets.md#batches)
 and [Score a large table in batches](../how-to/score-a-large-table.md).
 
+## Notes for 0.24.0
+
 ### New API tokens expire after 90 days (breaking)
 
 No migration. A personal or service-account token issued from this release on expires: after 90
@@ -680,6 +638,52 @@ and `allow_no_expiry` in `before` and `after`, and `PAT_ISSUED` events record `e
 answers of `GET` and `PATCH /api/v1/settings/sign-in` gain `default_token_days`, the three
 settings and their bounds, a listed token `exceeds_policy`, a new token `expires_at`, and
 `GET /api/v1/whoami` `expiring_tokens`.
+
+### A deploy warns of a project file that looks like it holds a credential
+
+Migration `0093` adds a column to the deploys and one to the project versions (both empty) and
+the tables `stored_credentials` and `credential_texts`. From this release every deploy and dry run
+checks its project files with gitleaks' rules and warns once per line that looks like a
+credential, naming the file, the line and the rule; nothing is refused unless an environment says
+`secrets_scan: block` in `lakana.yaml`. A file larger than 1 MiB is not checked, and the deploy
+says so. Wherever Lakana shows a stored file or a text from one (Defined in, a project version's
+SQL, `lakana.yaml` values and asset metadata, a table's description, a view's SQL), such a value
+is shown as `••••`; the stored files stay as they were deployed. A line that is no credential is
+excused with a `lakana: not-a-secret` comment or `secrets_scan: allow:`. See
+[Keep credentials out of project files](../how-to/keep-credentials-out-of-project-files.md).
+The patterns run on RE2, a new dependency of `lakana-core` (`google-re2`, BSD-3-Clause, with wheels
+for Python 3.10 to 3.14).
+
+The first start of the workers after the upgrade scans every project version deployed before,
+once, in the background (the worker with the scheduler role, in its hourly sweep, five minutes at
+a time until all are done; the versions environments run first, then the newest; two sweeps
+that overlap split the versions). A version whose scan takes more than two minutes is recorded as
+incomplete and the sweep moves on: what it found is kept and listed, but a credential in a file it
+did not reach is not listed, and those files read `scan_incomplete`. Deploying the same commit
+again scans that version in full; a new commit makes a new version and leaves it as it is.
+Nothing is blocked. **Until a version is scanned, Lakana does not show its files' texts:** Defined in and
+the project version say `not_scanned` ("Lakana has not yet checked this file for credentials"),
+and the version's other texts are left out. Each line the scan finds is hidden from then on,
+logged with the code `credential_stored`, and listed under **Needs your attention** on Home, for
+everyone who may read its environment, with the file, the line and the commit, until someone who
+may manage the environment marks it rotated (**I rotated it** on the row, which asks for a passkey
+touch first, `lakana stored-credential rotated ID`, or the REST API; the audit log records it as
+`CREDENTIAL_ROTATED`).
+**Rotate each of those credentials:** it has been stored since that deploy. A version whose code archive
+is gone from storage or damaged is recorded as unread: its findings are not known, but the texts
+Lakana shows of it are checked all the same, from the database.
+
+`lakana init` now writes `environments:` with `secrets_scan: block` for `prod`. A script that
+appends its own `environments:` section to a `lakana.yaml` that `lakana init` made fails with
+`duplicate key 'environments'`: add the environment's keys to the section that is there.
+
+### The Status page shows the package cache's limit
+
+Migration `0094` adds a nullable column to the workers, for the size above which a worker trims
+uv's package cache; nothing has to be filled. Each worker fills it at its next measurement, until
+then it shows as not reported (`null`). Settings › Status lists each worker's caches under
+**Workers**, and the package cache against that limit. See
+[The workers](../how-to/instance-health.md#the-workers).
 
 ### Feature tables
 
