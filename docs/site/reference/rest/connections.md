@@ -11,7 +11,7 @@ Every route on this page takes the `authorization` header, which the parameter t
 
 Create a connection
 
-From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.
+From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.
 
 Creates a connection of the environment: its kind, address and settings, and its secret, either new values (stored as a new secret `<name>-connection`, or the next free `<name>-connection-N` when a secret holds that name, born bound to it, never shown again) or the name of an existing secret. Needs `MANAGE_CONNECTION` in the environment, checked before anything in the body; naming a secret that is not bound to this connection also needs `MANAGE_SECRET`. Answers 403 without the right, 404 when the environment or the named secret does not exist, 409 when the name is taken (or every secret name up to `<name>-connection-100` is), and 422 for a name, kind, address, settings or secret keys that are not valid, naming the field. Answers 500 when the instance has no secrets master key.
 
@@ -41,8 +41,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `ConnectionOut`
 
@@ -86,8 +86,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `ConnectionPage`
 
@@ -117,8 +117,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `ConnectionOut`
 
@@ -142,7 +142,7 @@ Answer fields: `ConnectionOut`
 
 Change a connection
 
-From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.
+From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.
 
 Changes its address, settings or secret; its name and kind never change. New secret values set its own secret again (or create the next free `<name>-connection`); `clear` with `secret` stops using the secret and unbinds it. Needs `MANAGE_CONNECTION` in the environment, and also `MANAGE_SECRET` to name a secret not bound to it, or for a change that could send its secret somewhere new (its address, a weaker TLS, another CA certificate, another way of sending it) without new values. Answers 403 without the rights, 404 when the environment, the connection or the named secret does not exist, 409 when every secret name up to `<name>-connection-100` is taken or the connection changed at the same time, and 422 when nothing is given or the result is not valid, naming the field.
 
@@ -172,8 +172,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `ConnectionOut`
 
@@ -215,8 +215,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `POST /api/v1/environments/{environment_name}/connections/{connection_name}/tests`
 
@@ -240,8 +240,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `ConnectionTestOut`
 
@@ -276,8 +276,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `ConnectionTestOut`
 
@@ -314,8 +314,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `ConnectionPage`
 
@@ -337,8 +337,8 @@ Answers:
 | `200` | The environments. | list of `ConnectionEnvironmentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `POST /api/v1/environments/{environment_name}/connection-tests`
 
@@ -363,8 +363,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `ConnectionQueuedTestPage`
 
@@ -392,8 +392,8 @@ Answers:
 | `200` | The connection, its endpoints and its secret's values. | `TaskConnectionOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `TaskConnectionOut`
 

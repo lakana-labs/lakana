@@ -275,7 +275,7 @@ describe("InvitesPage", () => {
           return tries === 1
             ? {
                 status: 403,
-                body: { type: "StepUpRequired", detail: "Confirm with your passkey." },
+                body: { code: "step_up_required", detail: "Confirm with your passkey." },
               }
             : { status: 201, body: ISSUED };
         },
@@ -314,11 +314,11 @@ describe("InvitesPage", () => {
         "GET /api/v1/sign-in/session": freshSession(),
         "POST /api/v1/invites": {
           status: 403,
-          body: { type: "StepUpRequired", detail: "Confirm with your passkey." },
+          body: { code: "step_up_required", detail: "Confirm with your passkey." },
         },
         "POST /api/v1/sign-in/step-up/options": {
           status: 409,
-          body: { type: "NoPasskeyError", detail: "Your account has no passkey at this address." },
+          body: { code: "no_passkey", detail: "Your account has no passkey at this address." },
         },
       },
     });
@@ -349,7 +349,7 @@ describe("InvitesPage", () => {
         "GET /api/v1/sign-in/session": freshSession(),
         "POST /api/v1/invites": {
           status: 409,
-          body: { type: "ConflictError", detail: "'Kim' is taken. Choose another name." },
+          body: { code: "conflict", detail: "'Kim' is taken. Choose another name." },
         },
       },
     });
@@ -459,7 +459,7 @@ describe("InvitesPage", () => {
         "GET /api/v1/invites": { status: 200, body: [OPEN] },
         "DELETE /api/v1/invites/i-1": {
           status: 409,
-          body: { type: "ConflictError", detail: "The invite was used already." },
+          body: { code: "conflict", detail: "The invite was used already." },
         },
       },
     });
@@ -474,7 +474,7 @@ describe("InvitesPage", () => {
       routes: {
         "GET /api/v1/invites": {
           status: 403,
-          body: { type: "PermissionDenied", detail: "You need the ADMIN role." },
+          body: { code: "permission_denied", detail: "You need the ADMIN role." },
         },
       },
     });

@@ -129,11 +129,11 @@ def passkey_registration_options(
 
     From the web interface only (a token gets 409). The first passkey may be added within 15
     minutes of signing in with a setup, invite or recovery link; every later one needs a passkey
-    touch within the last 15 minutes (403 `StepUpRequired`). A session from a local sign-in link
+    touch within the last 15 minutes (403 `step_up_required`). A session from a local sign-in link
     may add only the first passkey. After those 15 minutes, a session from a link or a local
     sign-in without a usable passkey gets a 403 that names `lakana server start
     --local` or a recovery link, since a touch cannot help it. A person linked to the identity
-    provider signs in only there and gets 403 `ProviderSignInRequired`. The options ask for a
+    provider signs in only there and gets 403 `provider_sign_in_required`. The options ask for a
     discoverable passkey with user verification (a PIN, fingerprint or face) and no
     attestation.
 
@@ -173,7 +173,7 @@ def register_passkey(
 
     Send the browser's `credential.toJSON()` for the ceremony the options route started, and
     optionally a name for the passkey. An answer from another address or without user
-    verification, or a used or expired challenge, answers 403 `PasskeyRefused`; a passkey that is
+    verification, or a used or expired challenge, answers 403 `passkey_refused`; a passkey that is
     registered already answers 409. Adding a passkey counts as a passkey touch.
 
     Parameters
@@ -220,7 +220,7 @@ def remove_passkey(
     """Remove a passkey.
 
     Your own, or, with the ADMIN role on the instance, anyone's. From the web interface it
-    needs a passkey touch within the last 15 minutes (403 `StepUpRequired`). Your own last
+    needs a passkey touch within the last 15 minutes (403 `step_up_required`). Your own last
     working passkey cannot be removed (409): add another one first, or ask an administrator for
     a recovery link. An administrator removing another person's passkey also ends all of that
     person's browser sessions.

@@ -267,7 +267,10 @@ describe("RunsTab", () => {
     const { user } = renderTab(async (request) => {
       if (request.path.includes("status=failed")) {
         if (fail) {
-          return { status: 503, body: { type: "Unavailable", detail: "The server is busy." } };
+          return {
+            status: 503,
+            body: { code: "service_unavailable", detail: "The server is busy." },
+          };
         }
         await new Promise<void>((resolve) => {
           open = resolve;
@@ -383,7 +386,7 @@ describe("RunsTab", () => {
       reads += 1;
       return reads === 1
         ? { status: 200, body: { items: [newer], next_cursor: "c1" } }
-        : { status: 503, body: { type: "Unavailable", detail: "The server is busy." } };
+        : { status: 503, body: { code: "service_unavailable", detail: "The server is busy." } };
     });
     await user.click(await screen.findByRole("button", { name: "Show more" }));
     await user.click(await screen.findByRole("button", { name: "Read again" }));
@@ -430,7 +433,7 @@ describe("RunsTab", () => {
       }
       allReads += 1;
       return allReads === 1
-        ? { status: 503, body: { type: "Unavailable", detail: "The server is busy." } }
+        ? { status: 503, body: { code: "service_unavailable", detail: "The server is busy." } }
         : await allAgain.route();
     });
     expect(await screen.findByRole("alert")).toHaveTextContent("The server is busy.");
@@ -456,7 +459,7 @@ describe("RunsTab", () => {
     const { user } = renderTab(async (request) =>
       request.path.includes("status=failed")
         ? await next.route()
-        : { status: 503, body: { type: "Unavailable", detail: "The server is busy." } },
+        : { status: 503, body: { code: "service_unavailable", detail: "The server is busy." } },
     );
     expect(await screen.findByRole("alert")).toHaveTextContent("The server is busy.");
 

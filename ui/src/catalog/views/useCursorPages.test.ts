@@ -96,7 +96,7 @@ describe("useCursorPages", () => {
     let fail = true;
     const load = (): Promise<CursorPage<number>> =>
       fail
-        ? Promise.reject(new ApiError(403, "ForbiddenError", "You may not read prod."))
+        ? Promise.reject(new ApiError(403, "permission_denied", "You may not read prod."))
         : Promise.resolve(page([7], null));
     const { result } = renderHook(() => useCursorPages("a", load));
 
@@ -120,7 +120,7 @@ describe("useCursorPages", () => {
     const load = (cursor: string | null): Promise<CursorPage<number>> =>
       cursor === null
         ? Promise.resolve(page([1], "c1"))
-        : Promise.reject(new ApiError(500, "InternalError", "Try again in a moment."));
+        : Promise.reject(new ApiError(500, "internal_error", "Try again in a moment."));
     const { result } = renderHook(() => useCursorPages("a", load));
     await waitFor(() => {
       expect(result.current.hasMore).toBe(true);
@@ -161,7 +161,7 @@ describe("useCursorPages", () => {
                     resolve(page([2], null));
                   },
                   reject: () => {
-                    reject(new ApiError(500, "InternalError", "Late."));
+                    reject(new ApiError(500, "internal_error", "Late."));
                   },
                 });
               });
@@ -200,7 +200,7 @@ describe("useCursorPages", () => {
                     resolve(page([1], null));
                   }
                 : () => {
-                    reject(new ApiError(500, "InternalError", "Late."));
+                    reject(new ApiError(500, "internal_error", "Late."));
                   },
             );
           });
@@ -227,7 +227,7 @@ describe("useCursorPages", () => {
 
   it("says which status the server answered a failed read with", async () => {
     const { result } = renderHook(() =>
-      useCursorPages("a", () => Promise.reject(new ApiError(422, "ValidationError", "Refused."))),
+      useCursorPages("a", () => Promise.reject(new ApiError(422, "invalid", "Refused."))),
     );
 
     await waitFor(() => {
@@ -251,7 +251,7 @@ describe("useCursorPages", () => {
 
   it("has no status when the server could not be reached", async () => {
     const { result } = renderHook(() =>
-      useCursorPages("a", () => Promise.reject(new ApiError(0, "NetworkError", "Offline."))),
+      useCursorPages("a", () => Promise.reject(new ApiError(0, "network_error", "Offline."))),
     );
 
     await waitFor(() => {
@@ -326,7 +326,7 @@ describe("useCursorPages", () => {
     let failing = false;
     const load = (cursor: string | null): Promise<CursorPage<number>> =>
       failing
-        ? Promise.reject(new ApiError(502, "BadGateway", "Bad Gateway"))
+        ? Promise.reject(new ApiError(502, "http_error", "Bad Gateway"))
         : Promise.resolve(cursor === null ? page([1, 2], "c1") : page([3], null));
     const { result } = renderHook(() =>
       useCursorPages("glossary", load, "", undefined, { followsTextLanguage: true }),

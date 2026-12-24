@@ -85,7 +85,7 @@ describe("SignInPage", () => {
       "POST /api/v1/sign-in/passkey/options": OPTIONS,
       "POST /api/v1/sign-in/passkey": {
         status: 401,
-        body: { detail: "Not signed in.", type: "AuthenticationError" },
+        body: { detail: "Not signed in.", code: "not_authenticated" },
       },
     });
     const { session, user } = renderPage();
@@ -106,7 +106,7 @@ describe("SignInPage", () => {
     await user.click(screen.getByRole("button", { name: "Sign in with a passkey" }));
 
     expectPending(screen.getByRole("button", { name: /^Sign in with a passkey/ }));
-    request.release({ status: 503, body: { type: "Busy", detail: "Busy." } });
+    request.release({ status: 503, body: { code: "storage_unavailable", detail: "Busy." } });
     await screen.findByRole("alert");
   });
 
@@ -188,7 +188,7 @@ describe("SignInPage", () => {
         status: 403,
         body: {
           detail: "The provider could not be reached.",
-          type: "OidcSignInRefused",
+          code: "oidc_sign_in_refused",
           reason: "provider_unreachable",
         },
       },
@@ -235,7 +235,10 @@ describe("SignInPage", () => {
 
   it("a failed provider read shows the passkey page", async () => {
     const server = fakeServer({
-      "GET /api/v1/sign-in/oidc": { status: 503, body: { detail: "Busy.", type: "Busy" } },
+      "GET /api/v1/sign-in/oidc": {
+        status: 503,
+        body: { detail: "Busy.", code: "storage_unavailable" },
+      },
     });
     renderPage();
 

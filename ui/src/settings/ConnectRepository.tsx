@@ -274,8 +274,8 @@ async function register(
       throw error;
     }
     const refused = (sentence: string): ApiError =>
-      new ApiError(error.status, error.type, sentence);
-    if (error.type !== "AlreadyExistsError") {
+      new ApiError(error.status, error.code, sentence);
+    if (error.code !== "already_exists") {
       throw refused(`${markedText(error.detail)} ${t("settings.connect.create.conflict")}`);
     }
     const show = `lakana repo show ${shellQuote(body.name)}`;

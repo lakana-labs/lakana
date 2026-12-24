@@ -220,7 +220,7 @@ administrator, and a task or CI token, gets `403`.
 
 An administrator may revoke any task token from the web interface, under Access, Tokens. A person
 may revoke only a task token minted for themselves over REST, as before. Minting stays with
-`lakana task-token mint`: a browser is refused (`403`, `TokenOnlyRoute`), so no task token is ever
+`lakana task-token mint`: a browser is refused (`403`, `token_only_route`), so no task token is ever
 shown in the interface.
 
 A task token minted with a personal token works only while that personal token does. Revoking

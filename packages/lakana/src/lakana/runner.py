@@ -82,7 +82,8 @@ artifact upload, the same with ``"output": "model"`` after a model's; otherwise
 bool, "permission_denied": bool}``. `phase` says where the failure came from. `message` is the
 exception's text, prefixed with its class name when the repository's own code raised it
 (phases ``load`` and ``function``). `conflict` is true only
-when the SDK's `Conflict` was raised by the upload call itself, so an exception
+when the upload call itself raised the SDK's `Conflict`, or the refusal of one more open
+table upload (the code ``table_uploads_open``), so an exception
 the user's function raises (even one named `Conflict`) never reads as one;
 `permission_denied` is true only when the server refused the run's principal the harness's own
 read of an input (phase ``inputs``: a table, a training set or an artifact version) or its
@@ -192,6 +193,7 @@ from lakana.errors import (
     PayloadTooLarge,
     PermissionDenied,
     QueryFailed,
+    RateLimited,
     ValidationError,
 )
 from lakana.ingest import _connections
@@ -388,6 +390,10 @@ BATCH_NULLS = (
     "fill them (for example with fill_null), or declare the column nullable in batch 0"
 )
 """Why a later batch is refused that has nulls in a column batch 0's schema declares not null."""
+_UPLOADS_OPEN = "table_uploads_open"
+"""The server's code for too many open table uploads of the principal. Such a refusal of the write
+is recorded like a conflict, so the worker tries the task once more at once, uncounted; no other
+429 is."""
 _TASK_MEMORY_HINT = (
     " The task ran out of memory: use less data (narrow the inputs with an upstream SQL asset, "
     "or work in smaller pieces), or run it on a machine or in a container with more memory."
@@ -5454,7 +5460,11 @@ def _failure_record(exc: BaseException, token: str) -> dict[str, object]:
         "message": message[:MAX_ERROR_MESSAGE_CHARS],
         "retryable": _retryable(phase, cause),
         "phase": phase,
-        "conflict": phase == "upload" and isinstance(cause, Conflict),
+        "conflict": phase == "upload"
+        and (
+            isinstance(cause, Conflict)
+            or (isinstance(cause, RateLimited) and cause.code == _UPLOADS_OPEN)
+        ),
         "permission_denied": _refused_read(phase, cause),
     }
     try:

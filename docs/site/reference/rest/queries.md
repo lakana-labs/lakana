@@ -37,8 +37,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `POST /api/v1/environments/{env}/queries`
 
@@ -69,8 +69,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `QuerySubmitOut`
 
@@ -99,8 +99,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `QueryStatusOut`
 
@@ -155,8 +155,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `QueryStatusOut`
 
@@ -193,7 +193,7 @@ Answer fields: `QueryStatusOut`
 
 Fetch a query's result
 
-Returns the rows of a finished read as a whole file: an Arrow IPC file (the default), CSV (`format=csv`: RFC 4180, UTF-8 without a byte-order mark, values verbatim) or a spreadsheet (`format=xlsx`: one sheet below a header row; numbers a spreadsheet would round, NaN and infinity are text, a timestamp with a time zone is in UTC). A file is always the whole result, never a page; it is streamed, so no `Content-Length` is promised. It names itself in `Content-Disposition` (`query-ID.arrow`, `.csv`, `.xlsx`) and carries the run's row count and Arrow size as `X-Result-Rows` and `X-Result-Arrow-Bytes` when the run recorded them. Each download of a file is audited as `QUERY_RESULT_EXPORTED`, except an Arrow download by a token bound to a task attempt. With `format=json` it returns one page as JSON: at most `limit` rows (1 to 1,000, 100 by default) from `offset`, and for a preview at most its 100 rows. The JSON page is bounded: at most 4 MiB, each cell at most 64 KiB, with cut values marked; it names the columns masked for you and, for a preview, the table; it is not audited as an export. Needs `SUBMIT_QUERY` on the environment. Only the submitter can fetch the result; for anyone else the answer is 404. Answers 409 unless the query has succeeded, or when it succeeded without being a read (it wrote to a table, created a view or was maintenance): only a read has result rows. Answers 422 for `limit` or `offset` with a file, for a preview's page longer than 100 rows, and for a spreadsheet of more than 1,048,575 rows or 16,384 columns or with a value longer than 32,767 characters, naming the CSV download instead, and for a CSV or spreadsheet of a column whose type no file holds, of more than 8 times `LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES`, or with a row that takes more than 64 MiB of memory to write, naming the Arrow download, and for a page or a file of columns whose names and types take more than 64 MiB. A result a task's read stored in parts (`batch_rows`) is read one part at a time with `part` (from 0), each an Arrow IPC file, only by the task's own token bound to its attempt (anyone else gets 404); without `part` it answers 409 naming the parts, a part past the last 404, and once the task ended and its parts were removed, 410. A part is not audited as an export. Answers 503 with `Retry-After: 1` while you already have a JSON page or a CSV or spreadsheet file being prepared, while 2 of your CSV or spreadsheet files are still being downloaded, or while the server is preparing as many as it allows at once.
+Returns the rows of a finished read as a whole file: an Arrow IPC file (the default), CSV (`format=csv`: RFC 4180, UTF-8 without a byte-order mark, values verbatim) or a spreadsheet (`format=xlsx`: one sheet below a header row; numbers a spreadsheet would round, NaN and infinity are text, a timestamp with a time zone is in UTC). A file is always the whole result, never a page; it is streamed, so no `Content-Length` is promised. It names itself in `Content-Disposition` (`query-ID.arrow`, `.csv`, `.xlsx`) and carries the run's row count and Arrow size as `X-Result-Rows` and `X-Result-Arrow-Bytes` when the run recorded them. Each download of a file is audited as `QUERY_RESULT_EXPORTED`, except an Arrow download by a token bound to a task attempt. With `format=json` it returns one page as JSON: at most `limit` rows (1 to 1,000, 100 by default) from `offset`, and for a preview at most its 100 rows. The JSON page is bounded: at most 4 MiB, each cell at most 64 KiB, with cut values marked; it names the columns masked for you and, for a preview, the table; it is not audited as an export. Needs `SUBMIT_QUERY` on the environment. Only the submitter can fetch the result; for anyone else the answer is 404. Answers 409 unless the query has succeeded, or when it succeeded without being a read (it wrote to a table, created a view or was maintenance): only a read has result rows. Answers 422 for `limit` or `offset` with a file, for a preview's page longer than 100 rows, and for a spreadsheet of more than 1,048,575 rows or 16,384 columns or with a value longer than 32,767 characters, naming the CSV download instead, and for a CSV or spreadsheet of a column whose type no file holds, of more than 8 times `LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES`, or with a row that takes more than 64 MiB of memory to write, naming the Arrow download, and for a page or a file of columns whose names and types take more than 64 MiB. A result a task's read stored in parts (`batch_rows`) is read one part at a time with `part` (from 0), each an Arrow IPC file, only by the task's own token bound to its attempt (anyone else gets 404); without `part` it answers 409 naming the parts, a part past the last 404, and once the task ended and its parts were removed, 410. A part is not audited as an export. Answers 429 with `Retry-After: 1` while you already have a JSON page or a CSV or spreadsheet file being prepared or 2 of your CSV or spreadsheet files are still being downloaded, and 503 while the server is preparing as many as it allows at once.
 
 Parameters:
 
@@ -217,8 +217,8 @@ Answers:
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
 | `410` | The parts of a task's result were removed when the task ended. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `ResultPageOut`
 
@@ -265,8 +265,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `QueryListPageOut`
 
@@ -287,5 +287,5 @@ Answers:
 |---|---|---|
 | `200` | The environments. | list of `QueryEnvironmentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |

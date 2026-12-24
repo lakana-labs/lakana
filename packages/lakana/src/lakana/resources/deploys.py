@@ -594,7 +594,7 @@ class Deployments:
         )
         return deployment_from_json(response.json())
 
-    def clear_run_as(self, environment: str, repository: str) -> Deployment:
+    def clear_run_as(self, environment: str, repository: str) -> None:
         """Remove the run principal binding (needs `MANAGE_ENVIRONMENT`).
 
         Parameters
@@ -603,17 +603,11 @@ class Deployments:
             Environment name.
         repository
             Repository name.
-
-        Returns
-        -------
-        Deployment
-            The deployment without a binding.
         """
-        response = self._transport.request(
+        self._transport.request(
             ROUTES["deployments.clear_run_as"],
             path_params={"env": environment, "repo": repository},
         )
-        return deployment_from_json(response.json())
 
     def undeploy(
         self,

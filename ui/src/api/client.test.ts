@@ -58,7 +58,7 @@ describe("send", () => {
     const server = fakeServer({
       "GET /api/v1/things": {
         status: 401,
-        body: { detail: "Sign in again.", type: "CsrfRefused" },
+        body: { detail: "Sign in again.", code: "csrf_refused" },
       },
       "POST /api/v1/things": { status: 200, body: {} },
     });
@@ -75,7 +75,7 @@ describe("send", () => {
     const server = fakeServer({
       "GET /api/v1/things": () => {
         localStorage.setItem(CSRF_STORAGE_KEY, "newer");
-        return { status: 401, body: { detail: "x", type: "SessionEndedError" } };
+        return { status: 401, body: { detail: "x", code: "session_ended" } };
       },
       "POST /api/v1/things": { status: 200, body: {} },
     });
@@ -167,7 +167,7 @@ describe("send", () => {
         status: 410,
         body: {
           detail: "This sign-in link has expired.",
-          type: "LinkUnusableError",
+          code: "link_unusable",
           state: "expired",
         },
       },
@@ -175,14 +175,13 @@ describe("send", () => {
         status: 409,
         body: {
           detail: "A package index named 'team' already exists.",
-          type: "AlreadyExistsError",
           field: "name",
           code: "package_index_exists",
         },
       },
       "GET /api/v1/sign-in/session": {
         status: 401,
-        body: { detail: "Your session ended.", type: "SessionEndedError", reason: "idle" },
+        body: { detail: "Your session ended.", code: "session_ended", reason: "idle" },
       },
     });
 
@@ -197,35 +196,28 @@ describe("send", () => {
     expect(gone).toBeInstanceOf(ApiError);
     expect(gone).toMatchObject({
       status: 410,
-      type: "LinkUnusableError",
       detail: "This sign-in link has expired.",
       state: "expired",
       reason: undefined,
       field: undefined,
-      code: undefined,
+      code: "link_unusable",
       message: "This sign-in link has expired.",
     });
-    expect(ended).toMatchObject({ status: 401, type: "SessionEndedError", reason: "idle" });
+    expect(ended).toMatchObject({ status: 401, code: "session_ended", reason: "idle" });
     expect(taken).toMatchObject({
       status: 409,
-      type: "AlreadyExistsError",
       field: "name",
       code: "package_index_exists",
     });
   });
 
-  it("joins a validation error's problems into one detail", async () => {
-    fakeServer({
-      "POST /api/v1/things": {
-        status: 422,
-        body: { detail: [{ msg: "Field required" }, { msg: "Too long" }, "Odd"] },
-      },
-    });
+  it("reads a refusal without a code or a sentence by its status", async () => {
+    fakeServer({ "POST /api/v1/things": { status: 422, body: { detail: [{ msg: "Odd" }] } } });
 
     await expect(send("POST", "/api/v1/things", {})).rejects.toMatchObject({
       status: 422,
-      type: "ValidationError",
-      detail: "Field required; Too long; Odd",
+      code: "http_error",
+      detail: expect.stringMatching(/^The server answered 422/) as string,
     });
   });
 
@@ -241,7 +233,7 @@ describe("send", () => {
 
     await expect(send("GET", "/api/v1/things")).rejects.toMatchObject({
       status: 502,
-      type: "HttpError",
+      code: "http_error",
       detail: "The server answered 502 Bad Gateway.",
     });
   });
@@ -254,7 +246,7 @@ describe("send", () => {
 
     await expect(send("GET", "/api/v1/things")).rejects.toMatchObject({
       status: 200,
-      type: "HttpError",
+      code: "http_error",
       detail: "The server answered 200 with something that is not JSON.",
     });
   });
@@ -316,12 +308,12 @@ describe("send", () => {
 
     await expect(send("GET", "/api/v1/things")).rejects.toMatchObject({
       status: 0,
-      type: "NetworkError",
+      code: "network_error",
     });
   });
 
   it("tells the listeners about a 401 until they stop listening", async () => {
-    fakeServer({ "GET /api/v1/things": { status: 401, body: { detail: "x", type: "y" } } });
+    fakeServer({ "GET /api/v1/things": { status: 401, body: { detail: "x", code: "y" } } });
     const listener = vi.fn();
     const stop = onUnauthorized(listener);
 
@@ -334,7 +326,7 @@ describe("send", () => {
   });
 
   it("ends the session on a 401 and on endSession, forgetting the token, until they stop listening", async () => {
-    fakeServer({ "GET /api/v1/things": { status: 401, body: { detail: "x", type: "y" } } });
+    fakeServer({ "GET /api/v1/things": { status: 401, body: { detail: "x", code: "y" } } });
     const listener = vi.fn();
     const stop = onSessionEnd(listener);
 
@@ -350,7 +342,7 @@ describe("send", () => {
   });
 
   it("tells every listener even when one throws, and keeps the refusal it ends with", async () => {
-    fakeServer({ "GET /api/v1/things": { status: 401, body: { detail: "Sign in.", type: "y" } } });
+    fakeServer({ "GET /api/v1/things": { status: 401, body: { detail: "Sign in.", code: "y" } } });
     const reported = vi.spyOn(window, "reportError").mockImplementation(() => undefined);
     const broken = new Error("listener broke");
     const throwing = (): void => {
@@ -579,7 +571,7 @@ describe("api.upload and api.blob", () => {
     fakeServer({
       "PUT /api/v1/principals/admin/picture": {
         status: 422,
-        body: { detail: "The file is not a readable PNG image.", type: "ValidationError" },
+        body: { detail: "The file is not a readable PNG image.", code: "invalid" },
       },
       "GET /api/v1/principals/admin/picture": { status: 404, body: { detail: "No picture." } },
     });
@@ -594,7 +586,10 @@ describe("api.upload and api.blob", () => {
 });
 
 describe("api.request", () => {
-  const STEP_UP = { status: 403, body: { detail: "Touch your passkey.", type: "StepUpRequired" } };
+  const STEP_UP = {
+    status: 403,
+    body: { detail: "Touch your passkey.", code: "step_up_required" },
+  };
 
   it("runs the step-up ceremony on StepUpRequired and retries once", async () => {
     let calls = 0;
@@ -684,7 +679,7 @@ describe("api.request", () => {
     setStepUp(ceremony);
 
     await expect(api.request("POST", "/api/v1/invites", {})).rejects.toMatchObject({
-      type: "StepUpRequired",
+      code: "step_up_required",
     });
     expect(ceremony).toHaveBeenCalledTimes(1);
     expect(server.sent).toHaveLength(2);
@@ -697,19 +692,19 @@ describe("api.request", () => {
 
     await expect(
       api.request("GET", "/api/v1/things", undefined, { background: true }),
-    ).rejects.toMatchObject({ type: "StepUpRequired" });
+    ).rejects.toMatchObject({ code: "step_up_required" });
     expect(ceremony).not.toHaveBeenCalled();
   });
 
   it("passes every other refusal on", async () => {
     fakeServer({
-      "GET /api/v1/things": { status: 403, body: { detail: "No.", type: "PermissionDenied" } },
+      "GET /api/v1/things": { status: 403, body: { detail: "No.", code: "permission_denied" } },
     });
     const ceremony = vi.fn(() => Promise.resolve());
     setStepUp(ceremony);
 
     await expect(api.request("GET", "/api/v1/things")).rejects.toMatchObject({
-      type: "PermissionDenied",
+      code: "permission_denied",
     });
     expect(ceremony).not.toHaveBeenCalled();
   });

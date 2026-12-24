@@ -57,18 +57,16 @@ Returns: `list of Environment`. Every readable environment.
 
 ### `client.environments.delete`
 
-Signature: `client.environments.delete(name: str, *, purge: bool = False) -> Environment | None`
+Signature: `client.environments.delete(name: str, *, purge: bool = False) -> None`
 
-Delete an environment: its tables can be restored with `restore` until `purge_after`.
+Delete an environment: its tables can be restored with `restore` for a while.
 
-Every managed table becomes a dropped table whose files the server's clean-up deletes after the undo period (`LAKANA_TABLES__UNDO_DAYS`, 7 days by default); views and external tables are removed, and an external table's files are never deleted.
+Every managed table becomes a dropped table whose files the server's clean-up deletes after the undo period (`LAKANA_TABLES__UNDO_DAYS`, 7 days by default); views and external tables are removed, and an external table's files are never deleted. `list` with `deleted=True` shows until when (`purge_after`) to those who may see it there.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `name` | `str` | required | The environment's name. |
 | `purge` | `bool` | `False` | Make everything due at once: the next clean-up deletes the files, and the environment cannot be restored. Also accepted for an environment already deleted. |
-
-Returns: `Environment or None`. The deleted environment, with `deleted_at` and `purge_after`; `None` from a server older than environment restore, which kept the files for ever.
 
 | Error | When |
 |---|---|

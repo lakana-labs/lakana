@@ -449,7 +449,7 @@ def test_poll_device_reads_each_state() -> None:
 
 
 def test_poll_device_too_soon_is_slow_down() -> None:
-    body = {"detail": "Asked too soon", "type": "CliPollTooFast", "error": "slow_down"}
+    body = {"detail": "Asked too soon", "code": "slow_down", "error": "slow_down"}
 
     polled = SignIn(_transport(_recording([], 429, body))).poll_device("d")
 
@@ -474,7 +474,7 @@ def test_poll_device_past_the_rate_is_slow_down_with_the_wait(
     def answer(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             429,
-            json={"detail": "Too many.", "type": "TooManyAttemptsError"},
+            json={"detail": "Too many.", "code": "too_many_attempts"},
             headers={"Retry-After": retry_after},
         )
 
@@ -484,7 +484,7 @@ def test_poll_device_past_the_rate_is_slow_down_with_the_wait(
 
 
 def test_poll_device_raises_any_other_refusal() -> None:
-    body = {"detail": "This device code is not known", "type": "CliGrantRefused"}
+    body = {"detail": "This device code is not known", "code": "cli_grant_refused"}
 
     with pytest.raises(LakanaError, match="not known") as raised:
         SignIn(_transport(_recording([], 400, body))).poll_device("d")

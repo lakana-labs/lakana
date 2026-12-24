@@ -206,31 +206,22 @@ _DELETED_ENV = {
 }
 
 
-def test_environments_delete_sends_a_delete_and_returns_the_undo_period() -> None:
+def test_environments_delete_sends_a_delete() -> None:
     """`environments.delete` DELETEs `/api/v1/environments/{name}`, `purge` as a parameter."""
     seen: list[tuple[str, str, str]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append((request.method, request.url.path, str(request.url.params)))
-        return httpx.Response(200, json=_DELETED_ENV)
+        return httpx.Response(204)
 
     environments = Environments(_transport(handler))
-    deleted = environments.delete("dev")
+    environments.delete("dev")
     environments.delete("dev", purge=True)
 
     assert seen == [
         ("DELETE", "/api/v1/environments/dev", ""),
         ("DELETE", "/api/v1/environments/dev", "purge=true"),
     ]
-    assert deleted is not None
-    assert deleted.purge_after == datetime(2026, 10, 27, 10, tzinfo=UTC)
-    assert deleted.deleted_at == datetime(2026, 10, 20, 10, tzinfo=UTC)
-
-
-def test_environments_delete_accepts_an_older_servers_empty_answer() -> None:
-    """A server from before the undo period answers 204 without a body: `None`."""
-    environments = Environments(_transport(lambda request: httpx.Response(204)))
-    assert environments.delete("dev") is None
 
 
 def test_environments_restore_posts_and_list_deleted_asks_for_them() -> None:

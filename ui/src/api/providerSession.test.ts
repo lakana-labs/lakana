@@ -43,7 +43,7 @@ describe("the provider's calls of the pages loaded on demand", () => {
     fakeServer({
       "POST /api/v1/sign-in/oidc/finish": {
         status: 403,
-        body: { detail: "Not linked.", type: "OidcSignInRefused", reason: "not_linked" },
+        body: { detail: "Not linked.", code: "oidc_sign_in_refused", reason: "not_linked" },
       },
     });
 

@@ -2326,7 +2326,7 @@ def drop_table(
     """Drop a table.
 
     From the web interface a drop needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does. This holds with or without
+    `step_up_required`); a token never does. This holds with or without
     `purge`; undrop asks for no touch.
 
     Removes the table from the catalog at once, with its grants, row filters and column
@@ -2458,7 +2458,7 @@ def rebuild_table(
     the table, which stays restorable with undrop for the undo period like any drop, and
     queues a run of exactly the asset that declares it; the answer names that run. Needs
     `DROP_TABLE` on the table and `RUN` on the environment. From the web interface it needs a
-    passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does. In a
+    passkey touch within the last 15 minutes (403 `step_up_required`); a token never does. In a
     protected environment it needs `?break_glass_reason=`, and the deployment's run principal
     writes the table. The repository's file is named only to a caller who may read the
     table (`path` is `null` otherwise). Answers 404 when the table does not exist, 409 when it
@@ -3172,7 +3172,7 @@ def begin_table_upload(
     .../uploads/{upload_id}/parts/{number}`, each at most `part_max_bytes`) and commit
     (`POST .../uploads/{upload_id}/commit`). Nothing is visible before the commit. An upload
     expires `LAKANA_TABLES__UPLOAD_TTL_SECONDS` after its last part; a principal holds at most
-    16 open uploads (409 beyond). Only `write` ``replace`` and ``append`` can be sent in parts.
+    16 open uploads (429 beyond). Only `write` ``replace`` and ``append`` can be sent in parts.
 
     Parameters
     ----------
@@ -3205,7 +3205,9 @@ def begin_table_upload(
     lakana_core.errors.NotFoundError
         Mapped to 404: the table (without `expected_snapshot_id=none`) or a source.
     lakana_core.errors.ConflictError
-        Mapped to 409: the precondition no longer holds, or too many open uploads.
+        Mapped to 409: the precondition no longer holds.
+    lakana_core.errors.LimitReachedError
+        Mapped to 429: the caller has too many open uploads.
     """
     ref = _table_ref(env, path, name)
     versions = parse_source_versions(

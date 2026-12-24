@@ -119,7 +119,7 @@ export async function stubPackageIndexes(page: Page): Promise<void> {
       if (found === undefined) {
         return answer(
           route,
-          { type: "NotFoundError", detail: `Package index '${name}' does not exist.` },
+          { code: "not_found", detail: `Package index '${name}' does not exist.` },
           404,
         );
       }

@@ -416,7 +416,7 @@ describe("AddPolicyDialog", () => {
       policyRoutes({
         "POST /api/v1/row-filters": {
           status: 422,
-          body: { detail: TOO_LONG, type: "ValidationError" },
+          body: { detail: TOO_LONG, code: "invalid" },
         },
       }),
     );
@@ -460,7 +460,7 @@ describe("AddPolicyDialog", () => {
         "GET /api/v1/sign-in/session": STALE_SESSION,
         "POST /api/v1/sign-in/step-up/options": {
           status: 409,
-          body: { type: "NoPasskeyError", detail: "Your account has no passkey at this address." },
+          body: { code: "no_passkey", detail: "Your account has no passkey at this address." },
         },
       }),
     );

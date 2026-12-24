@@ -18,7 +18,7 @@ const PROTECTED = {
 };
 const STEP_UP_REQUIRED = {
   status: 403,
-  body: { type: "StepUpRequired", detail: "Confirm with your passkey." },
+  body: { code: "step_up_required", detail: "Confirm with your passkey." },
 };
 const STEP_UP_ROUTES = {
   "POST /api/v1/sign-in/step-up/options": {
@@ -123,7 +123,7 @@ describe("DeleteVersionDialog", () => {
       "POST /api/v1/sign-in/step-up/options": {
         status: 409,
         body: {
-          type: "ConflictError",
+          code: "conflict",
           detail: "You have no passkey. Add one under Account, then try again.",
         },
       },
@@ -153,7 +153,7 @@ describe("DeleteVersionDialog", () => {
     fakeServer({
       ...artifactRoutes(),
       ...manageRoutes(),
-      [DELETE]: { status: 409, body: { type: "ConflictError", detail } },
+      [DELETE]: { status: 409, body: { code: "conflict", detail } },
     });
     const onGone = vi.fn();
     const { onDone, onCancel, user } = renderDelete(onGone);
@@ -178,7 +178,7 @@ describe("DeleteVersionDialog", () => {
       "POST /api/v1/sign-in/step-up/options": {
         status: 409,
         body: {
-          type: "NoPasskeyError",
+          code: "no_passkey",
           detail:
             "Your account has no passkey at this address, and this action needs a passkey touch.",
         },

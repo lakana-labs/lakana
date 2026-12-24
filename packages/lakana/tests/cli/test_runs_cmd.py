@@ -181,8 +181,8 @@ def test_run_prints_id_progress_and_summary_and_exits_0(tmp_path: Path) -> None:
     }
 
 
-def test_run_failure_exits_1_and_shows_the_error(tmp_path: Path) -> None:
-    """A failed run exits 1 with the failed task's error in the summary."""
+def test_run_failure_exits_13_and_shows_the_error(tmp_path: Path) -> None:
+    """A failed run exits 13 with the failed task's error in the summary."""
     api = FakeApi()
     api.on("POST", "/api/v1/environments/dev/runs", status=202, json=_run("queued"))
     api.on(
@@ -191,18 +191,18 @@ def test_run_failure_exits_1_and_shows_the_error(tmp_path: Path) -> None:
         json=_run("failed", _task("a.b", "failed"), _task("a.c", "upstream_failed", 0)),
     )
     result = invoke(make_state(tmp_path, api), "run", "analytics", "--env", "dev", env=_CI)
-    assert result.exit_code == 1
+    assert result.exit_code == 13
     out = _plain(result.stdout)
     assert "boom" in out
     assert "upstream_failed" in out
 
 
-def test_cancelled_run_exits_1(tmp_path: Path) -> None:
+def test_cancelled_run_exits_13(tmp_path: Path) -> None:
     """Cancel is a non-success: exit 1."""
     api = FakeApi()
     api.on("POST", "/api/v1/environments/dev/runs", status=202, json=_run("queued"))
     api.on("GET", _RUN_PATH, json=_run("cancelled", _task("a.b", "cancelled", 0)))
-    assert invoke(make_state(tmp_path, api), "run", "analytics", "--env", "dev").exit_code == 1
+    assert invoke(make_state(tmp_path, api), "run", "analytics", "--env", "dev").exit_code == 13
 
 
 def test_active_run_exits_7(tmp_path: Path) -> None:
@@ -219,15 +219,15 @@ def test_active_run_exits_7(tmp_path: Path) -> None:
     assert _ID in _plain(result.stderr)
 
 
-def test_timeout_exits_1_with_the_follow_up_command(tmp_path: Path) -> None:
-    """`--timeout` elapsing exits 1 and says how to keep watching."""
+def test_timeout_exits_14_with_the_follow_up_command(tmp_path: Path) -> None:
+    """`--timeout` elapsing exits 14 and says how to keep watching."""
     api = FakeApi()
     api.on("POST", "/api/v1/environments/dev/runs", status=202, json=_run("queued"))
     api.on("GET", _RUN_PATH, json=_run("running", _task("a.b", "running")))
     result = invoke(
         make_state(tmp_path, api), "run", "analytics", "--env", "dev", "--timeout", "0", env=_CI
     )
-    assert result.exit_code == 1
+    assert result.exit_code == 14
     assert f"lakana runs show {_ID} --env dev" in _plain(result.stderr)
 
 
@@ -676,7 +676,7 @@ def test_a_run_whose_drift_outlasts_the_timeout_says_so(tmp_path: Path) -> None:
     result = invoke(
         make_state(tmp_path, api), "run", "analytics", "--env", "dev", "--timeout", "0", env=_CI
     )
-    assert result.exit_code == 1
+    assert result.exit_code == 14
     assert "succeeded, but its drift was still being judged after 0" in _plain(result.stderr)
     assert f"{runs_module.JUDGING_DRIFT}  1 profile due" in result.stdout.splitlines()
 
@@ -773,7 +773,7 @@ def test_run_and_runs_show_print_a_long_task_error_in_full(tmp_path: Path, colum
     expected = " ".join(_LONG_ERROR.split())
     first, second = (sentence.split()[0] for sentence in _LONG_ERROR.split("\n"))
     ran = invoke(state, "run", "analytics", "--env", "dev", env=env)
-    assert ran.exit_code == 1
+    assert ran.exit_code == 13
     assert expected in _plain(ran.stdout)
     shown = invoke(state, "runs", "show", _ID, "--env", "dev", env=env)
     assert expected in _plain(shown.stdout)
@@ -1765,7 +1765,7 @@ def test_run_prints_the_check_block_in_its_summary(tmp_path: Path) -> None:
         ),
     )
     result = invoke(make_state(tmp_path, api), "run", "analytics", "--env", "dev", env=_CI)
-    assert result.exit_code == 1
+    assert result.exit_code == 13
     assert "silver.t   FAILED   0 of 1 checks passed" in result.stdout
 
 
@@ -1860,7 +1860,7 @@ def test_run_shows_a_kept_check_in_the_check_block(tmp_path: Path) -> None:
     assert "failed (kept)  1 row" in result.stdout
 
 
-def test_a_run_whose_only_failure_is_a_kept_check_exits_1_with_the_message(
+def test_a_run_whose_only_failure_is_a_kept_check_exits_13_with_the_message(
     tmp_path: Path,
 ) -> None:
     message = (
@@ -1881,7 +1881,7 @@ def test_a_run_whose_only_failure_is_a_kept_check_exits_1_with_the_message(
     }
     api.on("GET", _RUN_PATH, json=_run("failed", task))
     result = invoke(make_state(tmp_path, api), "run", "analytics", "--env", "dev", env=_CI)
-    assert result.exit_code == 1
+    assert result.exit_code == 13
     out = " ".join(_plain(result.stdout).split())
     assert "lakana runs resume" in out and "on_failure: keep" in out
     assert "rolled back" not in out and "set back" not in out
@@ -1997,7 +1997,7 @@ def test_run_prints_the_next_step_when_a_task_fails(tmp_path: Path) -> None:
 
     result = invoke(make_state(tmp_path, api), "run", "analytics", "--env", "dev", env=_CI)
 
-    assert result.exit_code == 1
+    assert result.exit_code == 13
     lines = _plain(result.stdout)
     progress = (
         "a.b failed attempt 1/3 2.0s failed: timeout. Next: Make the task faster, or raise its "

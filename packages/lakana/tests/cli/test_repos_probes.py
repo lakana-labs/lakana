@@ -195,7 +195,7 @@ def test_cli_host_keys_says_it_waits_after_a_second(
 def test_cli_host_keys_that_time_out_say_how_to_look_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A probe never done within 60 s exits 1 naming the wait."""
+    """A probe never done within 60 s exits 14 naming the wait."""
     api = FakeApi()
     api.on("POST", _PROBES, status=202, json=_probe("queued"))
     api.on("GET", f"{_PROBES}/{_ID}", json=_probe("queued"))
@@ -204,7 +204,7 @@ def test_cli_host_keys_that_time_out_say_how_to_look_again(
 
     result = invoke(make_state(tmp_path, api), "repo", "host-keys", _URL)
 
-    assert result.exit_code == 1
+    assert result.exit_code == 14
     assert "worker" in result.output
     assert len(api.requests) < 20
 
@@ -228,7 +228,7 @@ def test_cli_probe_timeout_message_names_the_next_step(
 
     result = invoke(make_state(tmp_path, api), "repo", "host-keys", _URL)
 
-    assert result.exit_code == 1
+    assert result.exit_code == 14
     flat = " ".join(result.output.split())
     for phrase in phrases:
         assert phrase in flat
@@ -361,10 +361,10 @@ def test_cli_json_output_is_the_probe(tmp_path: Path) -> None:
     assert [k["type"] for k in body["host_keys"]] == [k["type"] for k in _KEYS]
 
 
-def test_cli_repo_test_that_times_out_exits_1(
+def test_cli_repo_test_that_times_out_exits_14(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An access check no worker finished in time exits 1 naming the wait."""
+    """An access check no worker finished in time exits 14 naming the wait."""
     api = FakeApi()
     api.on("POST", _PROBES, status=202, json=_probe("queued", kind="access"))
     api.on("GET", f"{_PROBES}/{_ID}", json=_probe("queued", kind="access"))
@@ -373,7 +373,7 @@ def test_cli_repo_test_that_times_out_exits_1(
 
     result = invoke(make_state(tmp_path, api), "repo", "test", "analytics", "--env", "prod")
 
-    assert result.exit_code == 1
+    assert result.exit_code == 14
     assert "no worker has taken it" in " ".join(result.output.split())
 
 

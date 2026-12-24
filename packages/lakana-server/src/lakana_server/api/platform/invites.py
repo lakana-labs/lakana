@@ -41,7 +41,7 @@ def create_invite(
     Answers the link to send them, shown only here: it works once, for 7 days, and creates
     their account with no rights; grant roles after you have confirmed who signed up. Needs the
     ADMIN role and, in a browser, a passkey touch in the last 15 minutes (403
-    `StepUpRequired`). 409 when a principal (active or not) or another open invite has the name
+    `step_up_required`). 409 when a principal (active or not) or another open invite has the name
     in any letter case, or it is the first administrator's name.
 
     Parameters

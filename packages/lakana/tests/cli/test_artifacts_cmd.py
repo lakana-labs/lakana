@@ -658,7 +658,7 @@ def test_artifact_download_says_what_to_do_when_it_cannot_write(tmp_path: Path) 
         "--env",
         "dev",
     )
-    assert corrupt.exit_code == 1
+    assert corrupt.exit_code == 17
     assert "does not match its manifest" in " ".join(corrupt.stderr.split())
     assert "download it again" in " ".join(corrupt.stderr.split())
     assert not (tmp_path / "copy").exists()
@@ -1356,7 +1356,7 @@ def test_uploads_abort_says_when_the_upload_is_gone(tmp_path: Path) -> None:
         status=409,
         json={
             "detail": "This upload has expired or does not exist; start the upload again.",
-            "type": "ConflictError",
+            "code": "conflict",
         },
     )
     result = invoke(

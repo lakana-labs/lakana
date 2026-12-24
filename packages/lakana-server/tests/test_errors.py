@@ -5,9 +5,12 @@ handler maps each `LakanaError` subclass to its documented status code and
 shape — `create_app`'s own routes do not exist until later tasks.
 """
 
+import ast
 import importlib
+import json
 import pkgutil
 import re
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -26,6 +29,7 @@ from lakana_core.errors import (
     GraphBusyError,
     KeptAfterCheckError,
     LakanaError,
+    LimitReachedError,
     NotFoundError,
     NotPublishedError,
     PermissionDenied,
@@ -36,12 +40,16 @@ from lakana_core.errors import (
     ValidationError,
 )
 from lakana_core.secrets.uses import SecretBindingRefused
+from lakana_server.app import create_app
 from lakana_server.errors import (
+    REQUEST_INVALID,
     PayloadTooLargeError,
+    ResultPageLimitError,
     TooManyAttemptsError,
     http_error_code,
     install_exception_handlers,
 )
+from lakana_server.settings import Settings
 
 
 def _client_raising(exc: LakanaError) -> TestClient:
@@ -90,7 +98,6 @@ def test_each_lakana_error_maps_to_its_documented_status_code(
     assert response.status_code == expected_status
     assert response.json() == {
         "detail": str(exc),
-        "type": type(exc).__name__,
         "code": type(exc).code,
     }
 
@@ -107,7 +114,6 @@ def test_an_unmapped_lakana_error_defaults_to_500() -> None:
     assert response.status_code == 500
     assert response.json() == {
         "detail": "unmapped",
-        "type": "_UnmappedError",
         "code": "internal_error",
     }
 
@@ -120,11 +126,17 @@ def test_a_subclass_maps_to_its_nearest_mapped_base() -> None:
 
     assert response.status_code == 422
     body = response.json()
-    assert (body["type"], body["code"]) == ("SchemaMismatchError", "schema_mismatch")
+    assert body["code"] == "schema_mismatch"
 
 
-def test_a_validation_error_is_a_list_of_problems_without_the_input_or_a_crash() -> None:
-    """A-I5: the shape stays `{"detail": [{"type", "loc", "msg"}]}`; the value is not echoed."""
+def _body_client() -> TestClient:
+    """Build a client of one route that takes a body of three fields.
+
+    Returns
+    -------
+    TestClient
+        The client.
+    """
     app = FastAPI()
     install_exception_handlers(app)
 
@@ -133,28 +145,79 @@ def test_a_validation_error_is_a_list_of_problems_without_the_input_or_a_crash()
 
         name: str = Field(max_length=3)
         count: int
+        tags: list[int] = []
 
     @app.post("/body")
     def body(item: Body) -> None:
         """Take a body."""
 
-    with TestClient(app) as client:
-        plain = client.post("/body", json={"name": "secret value", "count": "x"})
+    return TestClient(app)
+
+
+def test_a_request_validation_error_has_text_in_detail_and_a_list_in_problems() -> None:
+    """One sentence for a person and each problem with its field; the value is not echoed."""
+    with _body_client() as client:
+        response = client.post(
+            "/body", json={"name": "secret value", "count": "x", "tags": [1, "y", "z"]}
+        )
+    assert response.status_code == 422
+    body = response.json()
+    assert (set(body), body["code"]) == ({"detail", "code", "problems"}, "invalid_request")
+    assert [p["field"] for p in body["problems"]] == ["name", "count", "tags.1", "tags.2"]
+    assert body["problems"][0] == {
+        "field": "name",
+        "message": "String should have at most 3 characters",
+    }
+    assert body["detail"].startswith(
+        "The request is not valid: name: String should have at most 3 characters; count: "
+    )
+    assert body["detail"].endswith("; and 1 more in `problems`.")
+    assert "secret value" not in response.text
+
+
+@pytest.mark.parametrize("content", [b"{nonsense", b""])
+def test_a_body_that_is_not_json_is_a_problem_of_the_body(content: bytes) -> None:
+    """The field is `body`, never a position in the text."""
+    with _body_client() as client:
+        response = client.post(
+            "/body", headers={"Content-Type": "application/json"}, content=content
+        )
+    assert response.status_code == 422
+    assert [p["field"] for p in response.json()["problems"]] == ["body"]
+
+
+def test_a_lone_surrogate_in_a_request_is_refused_not_a_crash() -> None:
+    """The answer is written with ASCII escapes, so a key the client chose cannot fail it."""
+    with _body_client() as client:
         lone = client.post(
             "/body",
             headers={"Content-Type": "application/json"},
             content=b'{"name": "a\\ud800b", "count": 1, "a\\ud800": 1}',
         )
-    assert plain.status_code == lone.status_code == 422
-    assert plain.json()["code"] == lone.json()["code"] == "invalid_request"
-    errors = plain.json()["detail"]
-    assert [(e["type"], e["loc"]) for e in errors] == [
-        ("string_too_long", ["body", "name"]),
-        ("int_parsing", ["body", "count"]),
-    ]
-    assert all({"type", "loc", "msg"} <= set(e) for e in errors)
-    assert "secret value" not in plain.text
-    assert [e["loc"] for e in lone.json()["detail"]] == [["body", "name"]]
+    assert lone.status_code == 422
+    assert [p["field"] for p in lone.json()["problems"]] == ["name"]
+
+
+@pytest.mark.parametrize(("own", "status"), [(True, 429), (False, 503)])
+def test_a_full_server_is_a_503_and_the_callers_own_limit_a_429(own: bool, status: int) -> None:
+    """The code names the limit either way; the status says whose requests fill it."""
+    with _client_raising(ResultPageLimitError("wait", own=own)) as client:
+        response = client.get("/boom")
+    assert (response.status_code, response.headers["Retry-After"]) == (status, "1")
+    assert response.json() == {"detail": "wait", "code": "result_page_limit"}
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        LimitReachedError("16 open", code="table_uploads_open", retry_after=0),
+        TooManyAttemptsError("wait", retry_after=0),
+    ],
+)
+def test_a_limits_retry_after_is_at_least_one_second(exc: LakanaError) -> None:
+    with _client_raising(exc) as client:
+        response = client.get("/boom")
+    assert (response.status_code, response.headers["Retry-After"]) == (429, "1")
 
 
 def test_not_published_is_a_409_on_the_platform_api() -> None:
@@ -164,7 +227,7 @@ def test_not_published_is_a_409_on_the_platform_api() -> None:
         response = client.get("/boom")
 
     assert response.status_code == 409
-    assert response.json() == {"detail": text, "type": "NotPublishedError", "code": "not_published"}
+    assert response.json() == {"detail": text, "code": "not_published"}
 
 
 def test_kept_after_check_is_a_409_on_the_platform_api() -> None:
@@ -176,7 +239,6 @@ def test_kept_after_check_is_a_409_on_the_platform_api() -> None:
     assert response.status_code == 409
     assert response.json() == {
         "detail": text,
-        "type": "KeptAfterCheckError",
         "code": "kept_after_check",
     }
 
@@ -193,14 +255,14 @@ def test_provider_sign_in_required_is_403() -> None:
     """A linked person's passkey sign-in or recovery is refused as a permission (#32)."""
     response = _client_raising(ProviderSignInRequired("through the provider")).get("/boom")
     assert response.status_code == 403
-    assert response.json()["type"] == "ProviderSignInRequired"
+    assert response.json()["code"] == "provider_sign_in_required"
 
 
 def test_provider_step_up_required_is_409() -> None:
     """A linked person asking for passkey step-up is told to confirm at the provider (#32)."""
     response = _client_raising(ProviderStepUpRequired("at the provider")).get("/boom")
     assert response.status_code == 409
-    assert response.json()["type"] == "ProviderStepUpRequired"
+    assert response.json()["code"] == "provider_step_up_required"
 
 
 def test_a_field_the_raiser_named_is_in_the_body_and_absent_otherwise() -> None:
@@ -211,7 +273,6 @@ def test_a_field_the_raiser_named_is_in_the_body_and_absent_otherwise() -> None:
         body = client.get("/boom").json()
     assert body == {
         "detail": "A package index named 'team' already exists.",
-        "type": "AlreadyExistsError",
         "code": "already_exists",
         "field": "name",
     }
@@ -232,7 +293,6 @@ def test_a_secret_binding_refusal_says_its_reason() -> None:
     assert response.status_code == 403
     assert response.json() == {
         "detail": "Changing the URL of package index 'corp' would send secret 'pypi'.",
-        "type": "SecretBindingRefused",
         "code": "secret_binding_refused",
         "reason": "url_moves_bound_secret",
         "field": "url",
@@ -240,14 +300,13 @@ def test_a_secret_binding_refusal_says_its_reason() -> None:
 
 
 def test_an_error_with_a_code_carries_it_in_the_body() -> None:
-    """A raiser that names a code sends it; `detail` and `type` stay as they were."""
+    """A raiser that names a code sends it; `detail` stays as it was."""
     refusal = PermissionDenied("stored by a run only", code="model_commit_task_only")
     with _client_raising(refusal) as client:
         response = client.get("/boom")
     assert response.status_code == 403
     assert response.json() == {
         "detail": "stored by a run only",
-        "type": "PermissionDenied",
         "code": "model_commit_task_only",
     }
 
@@ -338,24 +397,37 @@ def _app() -> FastAPI:
 @pytest.mark.parametrize(
     ("method", "path", "status", "code"),
     [
-        ("GET", "/api/v1/no-such-route", 404, "not_found"),
+        ("GET", "/api/v1/no-such-route", 404, "route_not_found"),
         ("DELETE", "/only-get", 405, "method_not_allowed"),
     ],
 )
-def test_a_framework_error_carries_a_code_and_no_type(
-    method: str, path: str, status: int, code: str
-) -> None:
-    """An unknown path or method answers JSON with a code, and still no `type`.
+def test_a_framework_error_carries_a_code(method: str, path: str, status: int, code: str) -> None:
+    """An unknown path or method answers JSON with a code of its own.
 
-    The SDK reads a 404 without `type` as a route an older server does not have.
+    The SDK reads a 404 `route_not_found` as a route the server does not have.
     """
     with TestClient(_app()) as client:
         response = client.request(method, path)
     assert response.status_code == status
     assert response.json() == {"detail": response.json()["detail"], "code": code}
-    assert "type" not in response.json()
     if status == 405:
         assert response.headers["allow"] == "GET"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "status"),
+    [("GET", "/v1/no/such/path", 404), ("DELETE", "/v1/config", 405)],
+)
+def test_an_unknown_iceberg_path_answers_in_icebergs_error_shape(
+    method: str, path: str, status: int, settings: Settings
+) -> None:
+    """An engine parses only the specification's body, also for a path or method nobody has."""
+    response = TestClient(create_app(settings)).request(method, path)
+    assert response.status_code == status
+    error = response.json()["error"]
+    assert set(response.json()) == {"error"}
+    assert (set(error), error["code"]) == ({"message", "type", "code"}, status)
+    assert ("allow" in response.headers) == (status == 405)
 
 
 def test_a_framework_answer_without_a_body_keeps_none() -> None:
@@ -417,6 +489,7 @@ _CODES: dict[str, str] = {
     "lakana_core.errors.GraphBusyError": "graph_busy",
     "lakana_core.errors.KeptAfterCheckError": "kept_after_check",
     "lakana_core.errors.LakanaError": "internal_error",
+    "lakana_core.errors.LimitReachedError": "limit_reached",
     "lakana_core.errors.LinkUnusableError": "link_unusable",
     "lakana_core.errors.NameReservedError": "name_reserved",
     "lakana_core.errors.NoCheckedSnapshotError": "no_checked_snapshot",
@@ -460,6 +533,7 @@ _CODES: dict[str, str] = {
     "lakana_server.errors.AppendConcurrencyLimitError": "append_concurrency_limit",
     "lakana_server.errors.AppendReadTimeoutError": "append_read_timeout",
     "lakana_server.errors.ClientDisconnectedError": "client_disconnected",
+    "lakana_server.errors.ConcurrencyLimitError": "internal_error",
     "lakana_server.errors.CsrfRefused": "csrf_refused",
     "lakana_server.errors.DownloadConcurrencyLimitError": "download_concurrency_limit",
     "lakana_server.errors.PasskeyRequired": "passkey_required",
@@ -473,6 +547,75 @@ _CODES: dict[str, str] = {
 }
 """Every error class's code, by its qualified name: a code, once sent, is a promise. A class
 that inherits its code is listed too, so giving it one of its own shows here."""
+
+
+_ROOT = Path(__file__).parents[3]
+
+
+def _named_codes() -> set[str]:
+    """Collect the codes that raisers name with ``code=`` in the core's and the server's code.
+
+    Returns
+    -------
+    set of str
+        Each code given to a call of an error class, as text or as a constant of its module.
+    """
+    found: set[str] = set()
+    for package in (lakana_core, lakana_server):
+        root = Path(package.__file__ or "").parent
+        for path in root.rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            if "code=" not in text or "migrations" in path.parts:
+                continue
+            dotted = ".".join((package.__name__, *path.relative_to(root).with_suffix("").parts))
+            module = importlib.import_module(dotted.removesuffix(".__init__"))
+            for node in ast.walk(ast.parse(text)):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+                    continue
+                cls = getattr(module, node.func.id, None)
+                if not (isinstance(cls, type) and issubclass(cls, LakanaError)):
+                    continue
+                for keyword in node.keywords:
+                    if keyword.arg != "code":
+                        continue
+                    if isinstance(keyword.value, ast.Constant):
+                        found.add(str(keyword.value.value))
+                    elif isinstance(keyword.value, ast.Name) and keyword.value.id.isupper():
+                        found.add(getattr(module, keyword.value.id))
+    return found
+
+
+def test_every_code_the_server_raises_is_listed_in_the_rest_reference() -> None:
+    """A client's author finds every code, and none that no longer exists, in one table."""
+    page = (_ROOT / "docs/site/reference/rest-api.md").read_text(encoding="utf-8")
+    table = page.split("## Error codes", 1)[1].split("\n## ", 1)[0]
+    listed = re.findall(r"^\| `([a-z_]+)` \|", table, re.MULTILINE)
+    framework = {http_error_code(status) for status in range(400, 600)}
+    edge = {"host_not_allowed", "origin_not_allowed", REQUEST_INVALID}  # before any route
+    raised = {*_CODES.values(), *_named_codes(), *framework, *edge} - {LimitReachedError.code}
+    assert set(listed) == raised
+    assert listed == sorted(listed)
+
+
+def test_no_error_body_carries_type(_openapi_text: str) -> None:
+    """No documented error of the platform API has the class name; each is the one body."""
+    document = json.loads(_openapi_text)
+    schemas = document["components"]["schemas"]
+    assert set(schemas["ErrorOut"]["properties"]) == {
+        "detail", "code", "field", "reason", "state", "problems",
+    }  # fmt: skip
+    assert schemas["ErrorOut"]["required"] == ["detail", "code"]
+    bodies = {
+        (path, method, status): answer["content"]["application/json"]["schema"]
+        for path, item in document["paths"].items()
+        if path.startswith("/api/")
+        for method, operation in item.items()
+        for status, answer in operation["responses"].items()
+        if status >= "400"
+    }
+    assert {json.dumps(body) for body in bodies.values()} == {
+        '{"$ref": "#/components/schemas/ErrorOut"}'
+    }
 
 
 def test_every_error_class_keeps_its_code() -> None:

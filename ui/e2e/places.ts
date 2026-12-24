@@ -151,7 +151,7 @@ export async function stubPlaces(page: Page): Promise<void> {
       };
       return route.fulfill({
         status: 404,
-        json: { type: "NotFound", detail: `No file matches '${pattern}'.` },
+        json: { code: "not_found", detail: `No file matches '${pattern}'.` },
       });
     },
   );
@@ -192,7 +192,7 @@ export async function stubStepUpDelete(page: Page): Promise<string[]> {
         ? route.fallback()
         : route.fulfill({
             status: 403,
-            json: { type: "StepUpRequired", detail: "Confirm with your passkey." },
+            json: { code: "step_up_required", detail: "Confirm with your passkey." },
           }),
   );
   return sent;

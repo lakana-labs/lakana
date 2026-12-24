@@ -293,7 +293,7 @@ describe("TokensPage", () => {
       routes: tokenRoutes({
         "GET /api/v1/tokens": {
           status: 404,
-          body: { detail: "No principal named 'nobody'.", type: "NotFoundError" },
+          body: { detail: "No principal named 'nobody'.", code: "not_found" },
         },
       }),
     });

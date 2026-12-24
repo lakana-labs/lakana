@@ -2212,7 +2212,7 @@ def maintain(
     Raises
     ------
     CliError
-        With exit code 1 if the report's `conflict` is set: the table
+        With exit code 7 if the report's `conflict` is set: the table
         changed during maintenance and nothing was applied; the caller
         should retry. The note's wording is never compared.
     """
@@ -2232,7 +2232,7 @@ def maintain(
         raise CliError(
             f"Maintenance of {environment}/{name} not applied: "
             "table changed during maintenance; retry",
-            1,
+            7,
             kind="MaintenanceNotApplied",
         )
     _output.done(state, _maintained(environment, name, report), status)

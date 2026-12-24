@@ -433,7 +433,7 @@ describe("VersionsTab", () => {
       routes: {
         ...artifactRoutes(),
         ...manageRoutes(),
-        [DELETE]: { status: 409, body: { type: "ConflictError", detail } },
+        [DELETE]: { status: 409, body: { code: "conflict", detail } },
       },
     });
 
@@ -463,7 +463,7 @@ describe("VersionsTab", () => {
       routes: {
         ...artifactRoutes(),
         ...manageRoutes(),
-        [DELETE]: { status: 409, body: { type: "ConflictError", detail } },
+        [DELETE]: { status: 409, body: { code: "conflict", detail } },
       },
     });
 
@@ -494,7 +494,7 @@ describe("VersionsTab", () => {
       routes: {
         ...artifactRoutes(),
         ...manageRoutes(),
-        [DELETE]: { status: 409, body: { type: "ConflictError", detail } },
+        [DELETE]: { status: 409, body: { code: "conflict", detail } },
       },
     });
 
@@ -523,7 +523,7 @@ describe("VersionsTab", () => {
       routes: {
         ...artifactRoutes(),
         ...manageRoutes(),
-        [DELETE]: { status: 409, body: { type: "ConflictError", detail } },
+        [DELETE]: { status: 409, body: { code: "conflict", detail } },
         [`GET ${MODEL}/versions/2`]: {
           status: 200,
           body: version({ version: 2, files: [WEIGHTS] }),

@@ -80,7 +80,7 @@ describe("NewNamespaceDialog", () => {
       "space at either end.";
     const server = fakeServer({
       ...manageRoutes(),
-      [CREATE]: { status: 422, body: { type: "ValidationError", detail } },
+      [CREATE]: { status: 422, body: { code: "invalid", detail } },
     });
     const { onDone, user } = renderCreate();
 
@@ -131,7 +131,7 @@ describe("NewNamespaceDialog", () => {
     const detail = "Namespace gold.sales already exists in 'prod'.";
     fakeServer({
       ...manageRoutes(),
-      [CREATE]: { status: 409, body: { type: "AlreadyExistsError", detail } },
+      [CREATE]: { status: 409, body: { code: "already_exists", detail } },
     });
     const { onDone, user } = renderCreate();
 

@@ -162,7 +162,10 @@ describe("StatusBox", () => {
   it("says why the status could not be read", async () => {
     renderShell("/", {
       routes: {
-        "GET /api/v1/status": { status: 503, body: { detail: "Busy, try again.", type: "Busy" } },
+        "GET /api/v1/status": {
+          status: 503,
+          body: { detail: "Busy, try again.", code: "storage_unavailable" },
+        },
       },
     });
 

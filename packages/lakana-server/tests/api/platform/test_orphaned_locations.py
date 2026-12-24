@@ -142,7 +142,7 @@ def test_a_deleted_environment_is_accepted_and_an_unknown_one_is_404(
 ) -> None:
     """A deleted environment's leftovers are what this is for."""
     _create(client, tmp_path)
-    assert client.delete("/api/v1/environments/dev", headers=AUTH_HEADER).status_code == 200
+    assert client.delete("/api/v1/environments/dev", headers=AUTH_HEADER).status_code == 204
     _leftover(tmp_path / "dev")
     listed = client.get("/api/v1/environments/dev/orphaned-locations", headers=AUTH_HEADER)
     assert listed.status_code == 200, listed.text

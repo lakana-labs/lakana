@@ -179,7 +179,7 @@ def test_start_is_201_then_202_while_the_project_is_busy(client: TestClient) -> 
     )
     adhoc = client.post(f"{_ENV}/runs", headers=AUTH_HEADER, json=_BODY)
     assert adhoc.status_code == 409
-    assert adhoc.json()["type"] == "ConflictError"
+    assert adhoc.json()["code"] == "conflict"
 
 
 def test_a_service_account_start_has_the_trigger_api(client: TestClient) -> None:

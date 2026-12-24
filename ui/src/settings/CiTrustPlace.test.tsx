@@ -235,7 +235,7 @@ describe("CiTrustPlace", () => {
         "GET /api/v1/repositories": { status: 200, body: [] },
         "POST /api/v1/ci-trust-rules": {
           status: 422,
-          body: { type: "ValidationError", detail: "The issuer is not configured." },
+          body: { code: "invalid", detail: "The issuer is not configured." },
         },
       }),
     });

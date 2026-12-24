@@ -57,7 +57,7 @@ def _to_out(probe: RepositoryProbe) -> RepositoryProbeOut:
     "",
     response_model=RepositoryProbeOut,
     status_code=202,
-    responses=errors(403, 404, 409, 503),
+    responses=errors(403, 404, 429, 503),
 )
 def request_repository_probe(
     body: RepositoryProbeIn,
@@ -71,7 +71,7 @@ def request_repository_probe(
     `git ls-remote` for registered `repository` with `environment`'s credential and the
     repository's own known hosts. Needs `MANAGE_REPOSITORY` (and `READ_ENVIRONMENT` on the
     environment for ``access``). Answers 422 for a body without exactly its kind's fields or an
-    unsafe URL, 404 for an unknown repository or environment, 409 while the caller has five
+    unsafe URL, 404 for an unknown repository or environment, 429 while the caller has five
     checks waiting or running, and 503 when no worker that takes pipeline work is running. A
     check no worker takes within two minutes ends ``no_worker``; one a worker took ends at most
     90 seconds later, so every check ends within three and a half minutes of its request.

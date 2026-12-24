@@ -30,9 +30,14 @@ from lakana.errors import (
     ArtifactCorrupt,
     AuthenticationError,
     ConfigError,
+    DeployFailed,
     InvalidResponse,
+    JobStartsNotRecorded,
     LakanaError,
     NotFound,
+    RunFailed,
+    ServerBusy,
+    ServerError,
     ServerTooOld,
 )
 
@@ -99,7 +104,10 @@ def test_each_sdk_error_maps_to_its_exit_code(
     # An empty profile file: a connection error names the profile in effect, never the
     # developer's own.
     state = CliState(config_path=tmp_path / "config.toml")
-    result = _run(_app_raising(exc_type("boom")), "boom", state=state)
+    # Three of the classes also carry the deploy or run they are about, which the CLI ignores.
+    carries = exc_type in {DeployFailed, JobStartsNotRecorded, RunFailed}
+    exc = exc_type("boom", *([object()] if carries else []))
+    result = _run(_app_raising(exc), "boom", state=state)
 
     assert result.exit_code == code
     assert "Error: boom" in result.stderr
@@ -156,11 +164,11 @@ def test_cli_error_uses_its_own_exit_code() -> None:
     assert "Error: bad file" in result.stderr
 
 
-def test_a_query_timeout_exits_9_with_a_hint() -> None:
-    """The SDK's builtin `TimeoutError` from `QueryRun.wait` is exit 9 (plan ruling 3)."""
+def test_a_query_timeout_exits_14_with_a_hint() -> None:
+    """The SDK's builtin `TimeoutError` from `QueryRun.wait` is exit 14."""
     result = _run(_app_raising(TimeoutError("Query q1 still RUNNING after 5s")), "boom")
 
-    assert result.exit_code == 9
+    assert result.exit_code == 14
     assert "lakana query status" in result.stderr
 
 
@@ -529,17 +537,19 @@ def test_exit_code_for_an_unlisted_lakana_error_is_1() -> None:
     assert _app_module.exit_code_for(LakanaError("boom")) == 1
 
 
-def test_the_errors_that_exit_1_are_named_in_the_readme_table() -> None:
-    """A corrupt download and an unreadable answer exit 1, and the table says so."""
-    readme = Path(__file__).resolve().parents[2] / "README.md"
-    (row,) = [
-        line
-        for line in readme.read_text().splitlines()
-        if line.startswith("| 1 | Unexpected error")
-    ]
-    for error in (ArtifactCorrupt, InvalidResponse):
-        assert _app_module.exit_code_for(error("x")) == 1
+def test_the_exit_codes_with_an_error_of_their_own_name_it_in_the_readme_table() -> None:
+    """A corrupt download and an unreadable answer have a row that names the class."""
+    readme = (Path(__file__).resolve().parents[2] / "README.md").read_text()
+    for error, code in ((ArtifactCorrupt, 17), (InvalidResponse, 11)):
+        assert _app_module.exit_code_for(error("x")) == code
+        (row,) = [line for line in readme.splitlines() if line.startswith(f"| {code} | ")]
         assert error.__name__ in row
+
+
+def test_a_busy_server_exits_15_not_11() -> None:
+    """`ServerBusy` is a `ServerError` too; the wait it asks for decides."""
+    assert _app_module.exit_code_for(ServerBusy("busy", status=503, retry_after=2)) == 15
+    assert _app_module.exit_code_for(ServerError("down", status=503)) == 11
 
 
 def test_hint_suggests_login_for_a_missing_credentials_config_error() -> None:

@@ -1393,8 +1393,8 @@ def test_a_limit_or_offset_out_of_range_is_422_naming_it(
     monkeypatch.setattr(queries_module, "json_page", raising)
     response = client.get(result_url(qid, query), headers=AUTH_HEADER)
     assert response.status_code == 422
-    (problem,) = response.json()["detail"]
-    assert (problem["loc"], bound in problem["msg"]) == (["query", name], True)
+    (problem,) = response.json()["problems"]
+    assert (problem["field"], bound in problem["message"]) == (name, True)
 
 
 def test_limit_or_offset_with_arrow_is_422(client: TestClient) -> None:
@@ -1414,7 +1414,7 @@ def test_an_unknown_format_is_422(client: TestClient) -> None:
     qid = stored_result(client, "dev", pa.table({"i": [1]}))
     response = client.get(result_url(qid, "format=parquet"), headers=AUTH_HEADER)
     assert response.status_code == 422
-    assert response.json()["detail"][0]["loc"] == ["query", "format"]
+    assert response.json()["problems"][0]["field"] == "format"
 
 
 def test_arrow_stays_the_default(client: TestClient) -> None:
@@ -1438,7 +1438,6 @@ def test_a_full_json_limiter_answers_503_with_retry_after(client: TestClient) ->
         "1",
         {
             "detail": "The server is preparing other result pages; try again in a moment.",
-            "type": "ResultPageLimitError",
             "code": "result_page_limit",
         },
     )
@@ -1450,7 +1449,7 @@ def test_a_principal_with_a_page_in_progress_is_told_to_wait_for_it(client: Test
     admin = query_run_columns(client, qid, "principal_id")["principal_id"]
     assert client.app.state.json_page_limiter.try_acquire(admin) is None
     response = client.get(result_url(qid, "format=json"), headers=AUTH_HEADER)
-    assert (response.status_code, response.headers["Retry-After"]) == (503, "1")
+    assert (response.status_code, response.headers["Retry-After"]) == (429, "1")
     assert response.json()["detail"] == (
         "You already have a result page being prepared; wait for it, then try again."
     )
@@ -1999,7 +1998,6 @@ def test_an_xlsx_refusal_is_422_with_the_sentence_and_writes_no_export_event(
             f"Download it as CSV instead: lakana query result {qid} --env dev --format csv "
             f"--out query-{qid}.csv"
         ),
-        "type": "XlsxRefused",
         "code": "invalid",
     }
     assert _exports(client) == []
@@ -2020,7 +2018,7 @@ def test_paging_parameters_with_a_file_format_are_422(client: TestClient) -> Non
     assert _exports(client) == []
 
 
-def test_a_second_file_of_the_same_person_at_once_is_503_with_retry_after(
+def test_a_second_file_of_the_same_person_at_once_is_429_with_retry_after(
     client: TestClient,
 ) -> None:
     _environment(client)
@@ -2031,13 +2029,12 @@ def test_a_second_file_of_the_same_person_at_once_is_503_with_retry_after(
     for result_format in ("csv", "xlsx"):
         busy = client.get(result_url(qid, f"format={result_format}"), headers=AUTH_HEADER)
         assert (busy.status_code, busy.headers["Retry-After"], busy.json()) == (
-            503,
+            429,
             "1",
             {
                 "detail": (
                     "You already have a result file being prepared; wait for it, then try again."
                 ),
-                "type": "ResultFileLimitError",
                 "code": "result_file_limit",
             },
         )
@@ -2082,7 +2079,7 @@ def _open_files_free(client: TestClient, key: object) -> bool:
     return taken == 2
 
 
-def test_a_third_open_file_of_the_same_person_is_503_and_writes_no_export_event(
+def test_a_third_open_file_of_the_same_person_is_429_and_writes_no_export_event(
     client: TestClient,
 ) -> None:
     _environment(client)
@@ -2095,11 +2092,10 @@ def test_a_third_open_file_of_the_same_person_is_503_and_writes_no_export_event(
     for result_format in ("csv", "xlsx"):
         busy = client.get(result_url(qid, f"format={result_format}"), headers=AUTH_HEADER)
         assert (busy.status_code, busy.headers["Retry-After"], busy.json()) == (
-            503,
+            429,
             "1",
             {
                 "detail": _OPEN_FILES_HELD,
-                "type": "ResultFileLimitError",
                 "code": "result_file_limit",
             },
         )
@@ -2423,7 +2419,7 @@ def test_a_column_no_file_holds_is_422_before_any_export_or_byte(
     for result_format in ("csv", "xlsx"):
         refused = client.get(result_url(qid, f"format={result_format}"), headers=AUTH_HEADER)
         assert refused.status_code == 422, (result_format, refused.text)
-        assert refused.json()["type"] == "ResultFileRefused"
+        assert refused.json()["code"] == "invalid"
         assert f"--format arrow --out query-{qid}.arrow" in refused.json()["detail"]
     assert len(_exports(client)) == exported
     assert client.app.state.result_file_limiter.try_acquire(admin) is None
@@ -2439,7 +2435,7 @@ def test_a_stored_result_past_the_files_limit_is_422_without_an_export(settings:
         for result_format in ("csv", "xlsx"):
             refused = client.get(result_url(qid, f"format={result_format}"), headers=AUTH_HEADER)
             assert refused.status_code == 422, refused.text
-            assert refused.json()["type"] == "ResultFileRefused"
+            assert refused.json()["code"] == "invalid"
             assert "LAKANA_QUERY_LIMITS__MAX_RESULT_BYTES (500)" in refused.json()["detail"]
         assert _exports(client) == []
         page = client.get(result_url(qid, "format=json&limit=1"), headers=AUTH_HEADER)
@@ -2462,7 +2458,7 @@ def test_a_stored_result_with_too_large_a_schema_is_422_before_it_is_read(
         for result_format in ("json", "csv", "xlsx"):
             refused = client.get(result_url(qid, f"format={result_format}"), headers=AUTH_HEADER)
             assert refused.status_code == 422, refused.text
-            assert refused.json()["type"] == "ResultFileRefused"
+            assert refused.json()["code"] == "invalid"
             assert "names and types of this result's columns" in refused.json()["detail"]
     assert client.get(result_url(qid), headers=AUTH_HEADER).status_code == 200
 

@@ -76,7 +76,7 @@ describe("the Connections screen", () => {
       "GET /api/v1/environments/prod/connections/crm": () => {
         reads += 1;
         return reads === 1
-          ? { status: 500, body: { type: "InternalError", detail: "Down." } }
+          ? { status: 500, body: { code: "internal_error", detail: "Down." } }
           : { status: 200, body: aConnection() };
       },
     });

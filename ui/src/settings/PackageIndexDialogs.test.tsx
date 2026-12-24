@@ -180,7 +180,7 @@ describe("PackageIndexDialogs", () => {
         status: 409,
         body: {
           detail: "A package index named 'team' already exists.",
-          type: "AlreadyExistsError",
+          code: "already_exists",
           field: "name",
         },
       },
@@ -206,7 +206,7 @@ describe("PackageIndexDialogs", () => {
         body: {
           detail:
             "The package index URL must not contain a user name or a password. Store them in a secret and name it with --credential-secret.",
-          type: "ValidationError",
+          code: "invalid",
           field: "url",
         },
       },
@@ -240,7 +240,7 @@ describe("PackageIndexDialogs", () => {
       const { user } = renderAsManager(LIST, {
         "POST /api/v1/package-indexes": {
           status: 422,
-          body: { detail, type: "ValidationError", field },
+          body: { detail, code: "invalid", field },
         },
       });
       const dialog = await openAdd(user, {
@@ -267,7 +267,9 @@ describe("PackageIndexDialogs", () => {
       "POST /api/v1/package-indexes": {
         status: 422,
         body: {
-          detail: [{ type: "missing", loc: ["body", "url"], msg: "Field required" }],
+          detail: "The request is not valid: body.url: Field required.",
+          code: "invalid_request",
+          problems: [{ field: "body.url", message: "Field required" }],
         },
       },
     });
@@ -301,7 +303,7 @@ describe("PackageIndexDialogs", () => {
         status: 403,
         body: {
           detail,
-          type: "SecretBindingRefused",
+          code: "secret_binding_refused",
           reason: "secret_not_bound_to_entry",
           field: "credential_secret",
         },
@@ -351,7 +353,7 @@ describe("PackageIndexDialogs", () => {
         status: 503,
         body: {
           detail: "The audit log cannot be written right now.",
-          type: "AuditUnavailableError",
+          code: "audit_unavailable",
         },
       },
     });
@@ -475,7 +477,7 @@ describe("PackageIndexDialogs", () => {
         body: {
           detail:
             "The package index 'mirror' already has this URL. Use that index, or remove it first (`lakana index remove mirror`).",
-          type: "AlreadyExistsError",
+          code: "already_exists",
           field: "url",
         },
       },
@@ -503,7 +505,7 @@ describe("PackageIndexDialogs", () => {
         status: 403,
         body: {
           detail,
-          type: "SecretBindingRefused",
+          code: "secret_binding_refused",
           reason: "url_moves_bound_secret",
           field: "url",
         },
@@ -530,7 +532,7 @@ describe("PackageIndexDialogs", () => {
         status: 409,
         body: {
           detail: "A package index named 'team' already exists.",
-          type: "AlreadyExistsError",
+          code: "already_exists",
           field: "name",
         },
       },
@@ -551,7 +553,7 @@ describe("PackageIndexDialogs", () => {
     const { server, user } = renderAsManager(PAGE, {
       "PATCH /api/v1/package-indexes/team": {
         status: 404,
-        body: { detail: "No package index named 'team'.", type: "NotFoundError" },
+        body: { detail: "No package index named 'team'.", code: "not_found" },
       },
     });
     await user.click(await screen.findByRole("button", { name: "Edit package index team" }));
@@ -622,7 +624,7 @@ describe("PackageIndexDialogs", () => {
     const { server, user } = renderAsManager(PAGE, {
       "DELETE /api/v1/package-indexes/team": {
         status: 404,
-        body: { detail: "No package index named 'team'.", type: "NotFoundError" },
+        body: { detail: "No package index named 'team'.", code: "not_found" },
       },
     });
     await user.click(await screen.findByRole("button", { name: "Remove package index team" }));

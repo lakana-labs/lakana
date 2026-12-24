@@ -70,7 +70,7 @@ def _sent(client: TestClient, version: str | None, path: str = ROUTE) -> tuple[i
 def test_a_newer_minor_client_is_refused_in_words(versioned: TestClient) -> None:
     assert _sent(versioned, "1.5.0") == (
         400,
-        {"detail": REFUSAL, "type": "ClientNewerThanServer", "code": "client_newer_than_server"},
+        {"detail": REFUSAL, "code": "client_newer_than_server"},
     )
 
 
@@ -81,7 +81,6 @@ def test_the_refusal_is_the_same_on_every_signed_in_route(versioned: TestClient)
     )
     assert response.json() == {
         "detail": REFUSAL,
-        "type": "ClientNewerThanServer",
         "code": "client_newer_than_server",
     }
     assert response.status_code == 400

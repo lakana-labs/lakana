@@ -39,7 +39,7 @@ export interface DeleteVersionDialogProps {
   readonly onCancel: () => void;
   /**
    * Called when the server says the version is gone or deleted already (404, 409); not for the
-   * step-up's 409 of an account without a passkey (`NoPasskeyError`).
+   * step-up's 409 of an account without a passkey (`no_passkey`).
    */
   readonly onGone?: () => void;
 }

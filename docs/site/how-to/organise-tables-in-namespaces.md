@@ -216,7 +216,7 @@ button can be pressed once it is given. A pasted reason stays on one line.
 - **REST.** `POST /api/v1/environments/{env}/namespaces` with `{"path": "gold.sales",
   "properties": {}}` creates one; `GET /api/v1/environments/{env}/namespaces` lists them;
   `DELETE /api/v1/environments/{env}/namespaces/{path}` deletes one, and from the web interface asks
-  for a passkey touch within the last 15 minutes (403 `StepUpRequired`), a token never does. In a
+  for a passkey touch within the last 15 minutes (403 `step_up_required`), a token never does. In a
   protected environment the create takes `break_glass_reason` in its body, the delete as
   `?break_glass_reason=`. `GET /api/v1/tables/tree` says for each place what you may do there
   (see [Table list](../reference/table-list.md)).

@@ -225,7 +225,7 @@ export async function stubStepUpDrop(page: Page): Promise<string[]> {
           ? route.fulfill({ status: 204 })
           : route.fulfill({
               status: 403,
-              json: { type: "StepUpRequired", detail: "Confirm with your passkey." },
+              json: { code: "step_up_required", detail: "Confirm with your passkey." },
             }),
   );
   return sent;

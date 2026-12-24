@@ -207,7 +207,7 @@ describe("TestAll", () => {
     await user.click(screen.getByRole("button", { name: "Test all in dev" }));
     answer.release({
       status: 403,
-      body: { detail: "You may not test connections in dev.", type: "Forbidden" },
+      body: { detail: "You may not test connections in dev.", code: "permission_denied" },
     });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(

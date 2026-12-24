@@ -95,7 +95,7 @@ def create_grant(
     """Grant a role or an action.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Answers 409 when an access file manages the scope; `override_managed` with
     `override_reason` overrides it (ADMIN on the instance; audited). Answers 409 too, creating
@@ -311,7 +311,7 @@ def revoke_grant(
     """Revoke a grant.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Answers 409 when an access file manages the scope; `override_managed` with
     `override_reason` overrides it (ADMIN on the instance; audited).

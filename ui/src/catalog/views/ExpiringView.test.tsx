@@ -152,7 +152,7 @@ describe("ExpiringView", () => {
         [LIST]: () => {
           calls += 1;
           return calls === 1
-            ? { status: 500, body: { type: "InternalError", detail: "Try later." } }
+            ? { status: 500, body: { code: "internal_error", detail: "Try later." } }
             : { status: 200, body: [retention()] };
         },
       },
@@ -169,7 +169,7 @@ describe("ExpiringView", () => {
         ...manageRoutes(),
         [LIST]: (request) =>
           request.path.includes("cursor=c1")
-            ? { status: 500, body: { type: "InternalError", detail: "Try again in a moment." } }
+            ? { status: 500, body: { code: "internal_error", detail: "Try again in a moment." } }
             : {
                 status: 200,
                 body: [retention({ expires_at: null })],

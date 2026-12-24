@@ -919,12 +919,12 @@ def _device_api(*polls: dict[str, object] | int) -> FakeApi:
         answer = next(answers)
         if answer == 429:
             return httpx.Response(
-                429, json={"detail": "slow", "type": "CliPollTooFast", "error": "slow_down"}
+                429, json={"detail": "slow", "code": "slow_down", "error": "slow_down"}
             )
         if answer == 430:
             return httpx.Response(
                 429,
-                json={"detail": "Too many.", "type": "TooManyAttemptsError"},
+                json={"detail": "Too many.", "code": "too_many_attempts"},
                 headers={"Retry-After": "60"},
             )
         return httpx.Response(200, json=answer)

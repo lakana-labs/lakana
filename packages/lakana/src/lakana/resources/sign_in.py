@@ -19,7 +19,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, retry_after_seconds
+from lakana._http import HttpTransport
 from lakana._models import (
     BrowserSession,
     DeviceSignIn,
@@ -37,7 +37,7 @@ from lakana._models import (
     SignInSettings,
 )
 from lakana._routes import ROUTES
-from lakana.errors import InvalidResponse, LakanaError
+from lakana.errors import InvalidResponse, RateLimited
 
 
 def _when(value: str) -> datetime:
@@ -245,7 +245,9 @@ class SignIn:
         Raises
         ------
         lakana.errors.LakanaError
-            With status 400 for a device code the server does not know.
+            `lakana.errors.BadRequest` for a device code the server does not know.
+        lakana.errors.RateLimited
+            If the server is too busy to answer (status 503); a 429 is ``slow_down`` instead.
         """
         try:
             data = self._transport.request(
@@ -253,11 +255,14 @@ class SignIn:
                 json={"device_code": device_code},
                 authenticated=False,
             ).json()
-        except LakanaError as exc:
-            if exc.status == 429:
-                wait = retry_after_seconds(exc.retry_after, POLL_RETRY_CAP_SECONDS)
-                return DeviceSignInPoll(state="slow_down", retry_after=wait)
-            raise
+        except RateLimited as exc:
+            if exc.status != 429:
+                raise
+            wait = exc.retry_after
+            return DeviceSignInPoll(
+                state="slow_down",
+                retry_after=None if wait is None else min(wait, POLL_RETRY_CAP_SECONDS),
+            )
         token = data["token"]
         return DeviceSignInPoll(
             state=data["state"],

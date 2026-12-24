@@ -468,7 +468,7 @@ def host_keys(
     Raises
     ------
     CliError
-        If no worker finished the check in time (exit 1); or, before anything is asked, for
+        If no worker finished the check in time (exit 14); or, before anything is asked, for
         `--type` or `--force` without `--save`, an existing FILE without `--force` or a FILE
         that is a symbolic link; or if the file cannot be written or a `--type` was not offered
         (exit 2).
@@ -486,7 +486,7 @@ def host_keys(
             url, on_update=_StatusLine(state, f"the host keys of {_output.inline(url)}")
         )
     except TimeoutError as exc:
-        raise CliError(str(exc), 1, kind="RepositoryCheckTimeout") from exc
+        raise CliError(str(exc), 14, kind="RepositoryCheckTimeout") from exc
     if probe.outcome == "ok" and state.output != "json":
         for key in probe.host_keys or []:
             sys.stdout.write(_output.safe_text(f"{key.type}  {key.fingerprint}") + "\n")
@@ -516,7 +516,7 @@ def test_access(
 
     The worker runs `git ls-remote` with the repository's known hosts and ENV's secret, as a
     deploy would, and fetches nothing. Prints ``ok: …`` or ``<outcome>: …`` with what to do
-    next; exits 1 unless the outcome is ``ok``. Waits up to 120 seconds.
+    next; exits 1 unless the outcome is ``ok``. Waits up to 120 seconds, then exits 14.
 
     Parameters
     ----------
@@ -530,7 +530,7 @@ def test_access(
     Raises
     ------
     CliError
-        If no worker finished the check in time (exit 1).
+        If no worker finished the check in time (exit 14).
     """
     state = state_of(ctx)
     environment = resolve_environment(state, env)
@@ -541,7 +541,7 @@ def test_access(
             on_update=_StatusLine(state, f"the access check of {_output.inline(name)}"),
         )
     except TimeoutError as exc:
-        raise CliError(str(exc), 1, kind="RepositoryCheckTimeout") from exc
+        raise CliError(str(exc), 14, kind="RepositoryCheckTimeout") from exc
     _finish(state, probe)
 
 

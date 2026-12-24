@@ -61,8 +61,9 @@ def test_bind_list_and_clear(client: TestClient) -> None:
     listed = client.get("/api/v1/environments/dev/deployments", headers=AUTH_HEADER).json()
     assert listed[0]["run_as"] == "etl"
     cleared = client.delete(f"{_BASE}/run-as", headers=AUTH_HEADER)
-    assert cleared.status_code == 200
-    assert cleared.json()["run_as"] is None
+    assert (cleared.status_code, cleared.content) == (204, b"")
+    (listed,) = client.get("/api/v1/environments/dev/deployments", headers=AUTH_HEADER).json()
+    assert listed["run_as"] is None
 
 
 def test_binding_errors(client: TestClient) -> None:

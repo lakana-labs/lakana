@@ -11,7 +11,7 @@ Every route on this page takes the `authorization` header, which the parameter t
 
 Create an environment
 
-From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.
+From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.
 
 Needs `MANAGE_ENVIRONMENT` on the instance. Answers 409 when an environment of that name exists.
 
@@ -32,8 +32,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `EnvironmentOut`
 
@@ -66,8 +66,8 @@ Answers:
 |---|---|---|
 | `200` | Every environment the caller may read. | list of `EnvironmentOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `GET /api/v1/environments/{name}/storage`
 
@@ -89,8 +89,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `EnvironmentStorageOut`
 
@@ -104,7 +104,7 @@ Answer fields: `EnvironmentStorageOut`
 
 Change an environment's storage
 
-From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.
+From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.
 
 Replaces the environment's storage options and the secret that holds its storage credential. Needs `MANAGE_ENVIRONMENT` on the instance; while the environment has a storage secret, changing the options also needs `MANAGE_SECRET` in it. Answers 404 when there is no such environment.
 
@@ -129,8 +129,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `EnvironmentOut`
 
@@ -149,7 +149,7 @@ Answer fields: `EnvironmentOut`
 
 Protect or unprotect an environment
 
-From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.
+From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.
 
 Sets the environment's protected flag. A protected environment refuses changes that would lose data (deleting it, a retention that expires tables) until the flag is cleared. Needs `MANAGE_ENVIRONMENT` on the instance. Answers 404 when there is no such environment.
 
@@ -173,8 +173,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `EnvironmentOut`
 
@@ -209,8 +209,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `EnvironmentOut`
 
@@ -229,7 +229,7 @@ Answer fields: `EnvironmentOut`
 
 Delete an environment
 
-Deletes the environment. Its tables can be restored until the `purge_after` time in the answer. Needs `MANAGE_ENVIRONMENT`. Answers 404 when there is no such environment (or it is already deleted and `purge` is not set), 409 while a repository is still deployed in it and 422 when it is protected. With `purge`, a signed-in browser needs a passkey touch within the last 15 minutes (403 `StepUpRequired`, nothing deleted); a token is never asked.
+Deletes the environment. Its tables can be restored until its `purge_after` time, which `GET /api/v1/environments?deleted=true` shows. Needs `MANAGE_ENVIRONMENT`. Answers 404 when there is no such environment (or it is already deleted and `purge` is not set), 409 while a repository is still deployed in it and 422 when it is protected. With `purge`, a signed-in browser needs a passkey touch within the last 15 minutes (403 `step_up_required`, nothing deleted); a token is never asked.
 
 Parameters:
 
@@ -242,26 +242,13 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The deleted environment, with `deleted_at` and `purge_after`. | `EnvironmentOut` |
+| `204` | No Content. | none |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
-
-Answer fields: `EnvironmentOut`
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `name` | text | yes | Environment name. |
-| `storage_root` | text | yes | The environment's storage root URI. |
-| `storage_secret_ref` | text or null | yes | The name of the secret backing this environment's storage credentials, or `None` if it has none. |
-| `is_protected` | true or false | yes | Whether deleting this environment and changing its storage are refused. |
-| `properties` | mapping of text to text | yes | Free-form metadata. |
-| `retention_days` | whole number or null | no | The retention of its tables that set none of their own, in days; `null` when off. |
-| `deleted_at` | text (date-time) or null | no | When it was deleted; `null` unless it is (`GET /api/v1/environments?deleted=true`). |
-| `purge_after` | text (date-time) or null | no | For a deleted environment, until when `POST /api/v1/environments/{name}/restore` can restore it; from then on the worker's clean-up deletes its tables' files. `null` unless deleted. |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `PUT /api/v1/environments/{name}/retention`
 
@@ -289,8 +276,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `EnvironmentOut`
 
@@ -326,8 +313,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `EnvironmentOut`
 
@@ -346,7 +333,7 @@ Answer fields: `EnvironmentOut`
 
 Remove a deleted environment whose storage cannot be reached, rows only
 
-From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.
+From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.
 
 Removes the environment from the catalog, with its records of dropped tables, and frees its name. Its files, if there are any, are not touched. Only for a deleted environment whose storage root is in a scheme Lakana never supported, which the worker's clean-up skips; a storage secret that cannot be used does not count. Needs `MANAGE_ENVIRONMENT` on the instance. Answers 404 when no environment has the name, and 409 when it is not deleted, its storage can still be reached, or its root contains `::` (releases before 0.18.0 wrote files to the part before it).
 
@@ -365,8 +352,8 @@ Answers:
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 ## `GET /api/v1/environments/{name}/usage`
 
@@ -388,8 +375,8 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `EnvironmentUsageOut`
 
@@ -426,8 +413,8 @@ Answers:
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `502` | A service behind the server, such as the environment's storage, refused it; the message says what to fix. Asking again does not help until then. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `OrphanedLocationsOut`
 
@@ -442,7 +429,7 @@ Answer fields: `OrphanedLocationsOut`
 
 Delete table directories without a location record
 
-From the web interface it needs a passkey touch within the last 15 minutes (403 `StepUpRequired`); a token never does.
+From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.
 
 Deletes the directories that older releases left under the environment's storage and whose files are older than `older_than_days`. Needs `MANAGE_ENVIRONMENT` on the instance. Answers 404 when there is no such environment, 422 when `older_than_days` is out of range, 502 when the environment's storage refused its credentials, and 503 when it did not answer; either comes before anything is deleted.
 
@@ -468,8 +455,8 @@ Answers:
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `502` | A service behind the server, such as the environment's storage, refused it; the message says what to fix. Asking again does not help until then. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `OrphanedLocationsOut`
 
@@ -505,8 +492,8 @@ Answers:
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
 | `502` | A service behind the server, such as the environment's storage, refused it; the message says what to fix. Asking again does not help until then. | `ErrorOut` |
 | `503` | The server cannot do this right now; ask again after the time in `Retry-After`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `RawPageOut`
 

@@ -13,7 +13,7 @@ const REF: TableRef = { environment: "prod", namespace: "gold.sales", name: "fac
 const DROP = "DELETE /api/v1/environments/prod/namespaces/gold.sales/tables/fact_sales";
 const STEP_UP_REQUIRED = {
   status: 403,
-  body: { type: "StepUpRequired", detail: "Confirm with your passkey." },
+  body: { code: "step_up_required", detail: "Confirm with your passkey." },
 };
 const GIT_OWNED =
   "`silver.clean` is built by a deployed project. Defined in analytics/assets/silver/clean.sql. Remove it there and deploy; then drop it from Orphans.";
@@ -214,7 +214,7 @@ describe("DropDialog", () => {
       "POST /api/v1/sign-in/step-up/options": {
         status: 409,
         body: {
-          type: "ConflictError",
+          code: "conflict",
           detail: "You have no passkey. Add one under Account, then try again.",
         },
       },
@@ -239,7 +239,7 @@ describe("DropDialog", () => {
   it("shows the server's git-owned refusal word for word and stays", async () => {
     fakeServer({
       ...manageRoutes(),
-      [DROP]: { status: 409, body: { type: "ConflictError", detail: GIT_OWNED } },
+      [DROP]: { status: 409, body: { code: "conflict", detail: GIT_OWNED } },
     });
     const { onDone, user } = renderDrop();
 

@@ -94,7 +94,7 @@ describe("RunNowButton", () => {
     const server = fakeServer({
       [`POST ${JOB}/runs`]: {
         status: 403,
-        body: { type: "PermissionDenied", detail: "You may not run jobs in \u202Eprod." },
+        body: { code: "permission_denied", detail: "You may not run jobs in \u202Eprod." },
       },
     });
     const { onStarted, user } = renderRunNow();
@@ -182,7 +182,7 @@ describe("ScheduleButton", () => {
     fakeServer({
       [`POST ${JOB}/resume`]: {
         status: 403,
-        body: { type: "PermissionDenied", detail: "You may not resume this schedule." },
+        body: { code: "permission_denied", detail: "You may not resume this schedule." },
       },
     });
     const { user } = renderSchedule(aJob({ paused: true }));

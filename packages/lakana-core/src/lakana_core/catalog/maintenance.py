@@ -104,7 +104,7 @@ class MaintenanceReport:
         never compare it — `conflict` is the signal.
     conflict
         The table changed while maintenance ran and nothing was applied: a
-        failure the caller should retry (the CLI exits 1 on it).
+        failure the caller should retry (the CLI exits 7 on it).
     tags_removed
         Names of the tags of failed checks removed because their seven days were over.
     """

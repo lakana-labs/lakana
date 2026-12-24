@@ -348,7 +348,7 @@ describe("ConfigurationPage", () => {
             : {
                 status: 403,
                 body: {
-                  type: "PermissionDenied",
+                  code: "permission_denied",
                   detail: "Reading the server's configuration needs the ADMIN role.",
                 },
               };

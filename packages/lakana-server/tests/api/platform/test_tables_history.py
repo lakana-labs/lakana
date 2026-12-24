@@ -310,7 +310,7 @@ def test_a_history_write_past_the_history_slot_is_503_and_frees_the_shared_slot(
 
     assert refused.status_code == 503, refused.text
     assert refused.headers["Retry-After"] == "1"
-    assert refused.json()["type"] == "AppendConcurrencyLimitError"
+    assert refused.json()["code"] == "append_concurrency_limit"
     assert "LAKANA_APPEND__MAX_CONCURRENT_HISTORY" in refused.json()["detail"]
     assert _free_slots(appends, 64) == before
     history.release()

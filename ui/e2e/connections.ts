@@ -295,7 +295,7 @@ export async function stubConnections(page: Page): Promise<ConnectionsStub> {
     touches = 1;
     void route.fulfill({
       status: 403,
-      json: { type: "StepUpRequired", detail: "Confirm with your passkey." },
+      json: { code: "step_up_required", detail: "Confirm with your passkey." },
     });
     return false;
   };
@@ -408,7 +408,7 @@ export async function stubConnections(page: Page): Promise<ConnectionsStub> {
           await route.fulfill({
             status: 409,
             json: {
-              type: "ConnectionNameTaken",
+              code: "connection_name_taken",
               detail: `There is already a connection named ${String(body["name"])} in ${environment}.`,
             },
           });
@@ -450,7 +450,7 @@ export async function stubConnections(page: Page): Promise<ConnectionsStub> {
         if (test === null) {
           await route.fulfill({
             status: 409,
-            json: { type: "ConnectionTestOpen", detail: "A test of this connection is open." },
+            json: { code: "connection_test_open", detail: "A test of this connection is open." },
           });
           return;
         }
@@ -472,7 +472,7 @@ export async function stubConnections(page: Page): Promise<ConnectionsStub> {
         if (one.declared_by.length > 0) {
           await route.fulfill({
             status: 409,
-            json: { type: "ConnectionInUse", detail: `${name} is still declared by an asset.` },
+            json: { code: "connection_in_use", detail: `${name} is still declared by an asset.` },
           });
           return;
         }

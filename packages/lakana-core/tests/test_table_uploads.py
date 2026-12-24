@@ -47,6 +47,7 @@ from lakana_core.catalog.table_uploads import (
 from lakana_core.config import StorageConfig
 from lakana_core.errors import (
     ConflictError,
+    LimitReachedError,
     NotFoundError,
     PermissionDenied,
     StorageUnavailableError,
@@ -782,9 +783,10 @@ def test_a_principal_holds_at_most_sixteen_open_uploads(
 ) -> None:
     for _ in range(MAX_OPEN_TABLE_UPLOADS):
         _begin(service, principal)
-    with pytest.raises(ConflictError) as caught:
+    with pytest.raises(LimitReachedError) as caught:
         _begin(service, principal)
     assert str(caught.value) == UPLOADS_OPEN.format(ttl=TTL)
+    assert (caught.value.code, caught.value.retry_after) == ("table_uploads_open", TTL)
     later = NOW + timedelta(seconds=TTL + 1)
     _begin(service, principal, now=later)
     assert len(session.scalars(select(TableUpload)).all()) == 1

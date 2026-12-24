@@ -114,7 +114,7 @@ for (const theme of ["light", "dark"] as const) {
         route.fulfill({
           status: 409,
           json: {
-            type: "AlreadyExistsError",
+            code: "already_exists",
             detail: "A table fact_returns already exists in gold.sales. Choose another name.",
           },
         }),

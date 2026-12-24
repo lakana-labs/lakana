@@ -259,7 +259,7 @@ describe("useLivePoll", () => {
   it("doubles the wait after each failure up to a minute and keeps the last data as stale", async () => {
     let fail = false;
     const load = vi.fn(() =>
-      fail ? Promise.reject(new ApiError(500, "HttpError", "Broken.")) : Promise.resolve("kept"),
+      fail ? Promise.reject(new ApiError(500, "http_error", "Broken.")) : Promise.resolve("kept"),
     );
     const { result } = renderHook(() => useLivePoll(load, { everyMs: 10_000, active: true }));
     await tick(0);
@@ -285,7 +285,7 @@ describe("useLivePoll", () => {
   it("reports failures after three in a row and resets on success", async () => {
     let fail = true;
     const load = vi.fn(() =>
-      fail ? Promise.reject(new ApiError(500, "HttpError", "Broken.")) : Promise.resolve("ok"),
+      fail ? Promise.reject(new ApiError(500, "http_error", "Broken.")) : Promise.resolve("ok"),
     );
     const { result } = renderHook(() => useLivePoll(load, { everyMs: 1000, active: true }));
     await tick(0);
@@ -374,7 +374,7 @@ describe("useLivePoll with a read in flight", () => {
       { initialProps: { active: true } },
     );
     rerender({ active: false });
-    fail(new ApiError(500, "HttpError", "Late."));
+    fail(new ApiError(500, "http_error", "Late."));
     await tick(5000);
     expect(result.current.failures).toBe(0);
   });

@@ -378,7 +378,7 @@ def _unreachable_deleted(client: TestClient) -> str:
         row = session.execute(select(Environment).where(Environment.name == name)).scalar_one()
         row.storage_root = "local:///data"
         session.commit()
-    _ok(client.delete(f"/api/v1/environments/{name}", headers=AUTH_HEADER), 200)
+    _ok(client.delete(f"/api/v1/environments/{name}", headers=AUTH_HEADER), 204)
     return f"/api/v1/environments/{name}/purge-rows"
 
 
@@ -938,7 +938,7 @@ STEP_UP_ROUTES: dict[tuple[str, str], Case] = {
         lambda c: (_unreachable_deleted(c), None), 204
     ),
     ("DELETE", "/api/v1/environments/{name}"): Case(
-        lambda c: (f"/api/v1/environments/{_environment(c)}?purge=true", None), 200
+        lambda c: (f"/api/v1/environments/{_environment(c)}?purge=true", None), 204
     ),
     ("POST", "/api/v1/environments/{name}/orphaned-locations/delete"): Case(
         lambda c: (
@@ -1429,7 +1429,7 @@ def test_a_stale_session_is_asked_for_a_touch_and_a_token_never(
     request = case.build(client)
     refused = _send(client, method, request, headers)
     assert refused.status_code == 403, refused.text
-    assert refused.json()["type"] == "StepUpRequired"
+    assert refused.json()["code"] == "step_up_required"
     assert "passkey" in refused.json()["detail"]
     _touch(client, value)
     done = _send(client, method, request, headers)
@@ -1452,7 +1452,7 @@ def test_a_linked_administrator_steps_up_through_the_provider(
     headers = session_headers(name, value, csrf)
     request = case.build(client)
     refused = _send(client, method, request, headers)
-    assert (refused.status_code, refused.json()["type"]) == (403, "StepUpRequired"), refused.text
+    assert (refused.status_code, refused.json()["code"]) == (403, "step_up_required"), refused.text
     _provider_step_up(client, name, value, csrf)
     done = _send(client, method, request, headers)
     assert done.status_code == case.ok, done.text
@@ -1473,8 +1473,7 @@ def test_a_stale_session_deletes_an_environment_without_purge(client: TestClient
         f"/api/v1/environments/{environment}", headers=session_headers(name, value, csrf)
     )
 
-    assert deleted.status_code == 200, deleted.text
-    assert deleted.json()["purge_after"] is not None
+    assert deleted.status_code == 204, deleted.text
 
 
 def test_every_listed_route_exists() -> None:

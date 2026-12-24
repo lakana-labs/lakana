@@ -82,7 +82,7 @@ describe("AddPasskey", () => {
     await user.click(screen.getByRole("button", { name: "Add a passkey" }));
 
     expectPending(screen.getByRole("button", { name: /^Add a passkey/ }));
-    request.release({ status: 503, body: { type: "Busy", detail: "Busy." } });
+    request.release({ status: 503, body: { code: "storage_unavailable", detail: "Busy." } });
     await screen.findByRole("alert");
   });
 
@@ -112,7 +112,7 @@ describe("AddPasskey", () => {
     const signOut = screen.getByRole("button", { name: "Sign out" });
     expect(signOut.querySelector(".pending-sign")).toBeNull();
     expect(signOut).toBeDisabled();
-    request.release({ status: 503, body: { type: "Busy", detail: "Busy." } });
+    request.release({ status: 503, body: { code: "storage_unavailable", detail: "Busy." } });
     await screen.findByRole("alert");
   });
 

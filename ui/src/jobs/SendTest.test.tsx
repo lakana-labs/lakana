@@ -358,7 +358,7 @@ describe("SendTest", () => {
     const { server, user } = await openJob(JOB, {
       [TEST]: {
         status: 409,
-        body: { type: "Conflict", detail: "Job daily_sales has no usable notify: in ‮prod." },
+        body: { code: "conflict", detail: "Job daily_sales has no usable notify: in ‮prod." },
       },
     });
     const button = within(notifies()).getByRole("button", { name: "Send a test" });
@@ -384,7 +384,7 @@ describe("SendTest", () => {
       [TEST]: QUEUED,
       [READ]: {
         status: 503,
-        body: { type: "Unavailable", detail: "The server is busy; try again." },
+        body: { code: "service_unavailable", detail: "The server is busy; try again." },
       },
     });
     const button = within(notifies()).getByRole("button", { name: "Send a test" });
@@ -415,7 +415,7 @@ describe("SendTest", () => {
     const { server, user } = await openJob(JOB, {
       [TEST]: {
         status: 503,
-        body: { type: "Unavailable", detail: "The server is busy; try again." },
+        body: { code: "service_unavailable", detail: "The server is busy; try again." },
       },
     });
     const button = within(notifies()).getByRole("button", { name: "Send a test" });

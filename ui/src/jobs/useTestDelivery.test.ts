@@ -19,7 +19,7 @@ vi.mock("../api/jobs", async (original) => ({
 
 const PENDING = aDelivery({ state: "pending", attempts: 0, delivered_at: null });
 const DELIVERED = aDelivery({ state: "delivered", attempts: 1 });
-const UNAVAILABLE = new ApiError(503, "ServiceUnavailable", "The server is busy; try again.");
+const UNAVAILABLE = new ApiError(503, "service_unavailable", "The server is busy; try again.");
 
 /**
  * Lets the timers run for a while, with every answer they bring.
@@ -142,7 +142,7 @@ describe("useTestDelivery", () => {
   });
 
   it("ends the wait on a refusal", async () => {
-    const gone = new ApiError(404, "NotFound", "No delivery 4d1c in prod.");
+    const gone = new ApiError(404, "not_found", "No delivery 4d1c in prod.");
     answer(PENDING, gone);
     const { result } = await sent();
     await tick(TEST_READ_EVERY_MS);
@@ -155,7 +155,7 @@ describe("useTestDelivery", () => {
   });
 
   it("ends the wait at once when the server refuses the test", async () => {
-    const refused = new ApiError(409, "Conflict", "Job daily_sales has no usable notify in prod.");
+    const refused = new ApiError(409, "conflict", "Job daily_sales has no usable notify in prod.");
     vi.mocked(notifyTest).mockRejectedValue(refused);
     const { result } = await sent();
 
@@ -281,7 +281,7 @@ describe("useTestDelivery", () => {
     unmount();
 
     await act(async () => {
-      refuse(new ApiError(409, "Conflict", "Job daily_sales has no usable notify in prod."));
+      refuse(new ApiError(409, "conflict", "Job daily_sales has no usable notify in prod."));
       await Promise.resolve();
     });
 

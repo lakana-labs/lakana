@@ -1171,7 +1171,7 @@ def wait(ctx: typer.Context, query_id: str, env: _ENV = None, timeout: TIMEOUT =
     env
         The environment.
     timeout
-        Seconds to wait before giving up (exit 9). Ctrl-C cancels the query and exits 130.
+        Seconds to wait before giving up (exit 14). Ctrl-C cancels the query and exits 130.
     """
     state = state_of(ctx)
     environment = resolve_environment(state, env)

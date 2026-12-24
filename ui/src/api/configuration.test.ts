@@ -26,7 +26,7 @@ describe("configuration", () => {
     fakeServer({
       "GET /api/v1/settings/configuration": {
         status: 403,
-        body: { type: "PermissionDenied", detail: "Only an administrator may read it." },
+        body: { code: "permission_denied", detail: "Only an administrator may read it." },
       },
     });
 

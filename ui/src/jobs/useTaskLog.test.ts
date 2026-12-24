@@ -282,7 +282,7 @@ describe("useTaskLog", () => {
 
   it("does not double the text when Try again is pressed while a read is pending", async () => {
     vi.mocked(getTaskLog).mockRejectedValueOnce(
-      new ApiError(500, "InternalError", "The log store is down."),
+      new ApiError(500, "internal_error", "The log store is down."),
     );
     const { result } = follow();
     await tick(0);
@@ -416,7 +416,7 @@ describe("useTaskLog", () => {
 
   it("says why a read failed and reads on after Try again", async () => {
     vi.mocked(getTaskLog).mockRejectedValueOnce(
-      new ApiError(500, "InternalError", "The log store is down."),
+      new ApiError(500, "internal_error", "The log store is down."),
     );
     const { result } = follow();
 
@@ -437,7 +437,7 @@ describe("useTaskLog", () => {
     const { result } = follow();
     await tick(0);
     vi.mocked(getTaskLog).mockRejectedValue(
-      new ApiError(500, "InternalError", "The log store is down."),
+      new ApiError(500, "internal_error", "The log store is down."),
     );
 
     await tick(2_000);
@@ -450,7 +450,7 @@ describe("useTaskLog", () => {
 
   it("an unknown task is gone and is not read again", async () => {
     vi.mocked(getTaskLog).mockRejectedValue(
-      new ApiError(404, "NotFoundError", "No task gold.sales in this run."),
+      new ApiError(404, "not_found", "No task gold.sales in this run."),
     );
     const { result } = follow();
 

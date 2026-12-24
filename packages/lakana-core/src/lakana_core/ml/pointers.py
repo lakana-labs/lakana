@@ -376,7 +376,7 @@ def plan_moves(
     return sorted(moves, key=lambda move: (move.model, move.pointer))
 
 
-def model_issue(model: str, message: str) -> ProjectIssue:
+def model_issue(model: str, message: str, *, code: str | None = None) -> ProjectIssue:
     """Make a refusal of `lakana.yaml` that names a model, shown only to the model's readers.
 
     A reader of the failed deploy who may not read the model is shown no line for it
@@ -388,13 +388,15 @@ def model_issue(model: str, message: str) -> ProjectIssue:
         The model's dotted name.
     message
         The refusal.
+    code
+        The refusal's stable code, if it has one.
 
     Returns
     -------
     ProjectIssue
         The issue on `lakana.yaml`, with the model as its target.
     """
-    return ProjectIssue(_CONFIG, None, message, targets=(model,), withheld="")
+    return ProjectIssue(_CONFIG, None, message, targets=(model,), withheld="", code=code)
 
 
 def version_issues(

@@ -43,12 +43,12 @@ describe("useResource", () => {
       expect(result.current.data).toBe("kept");
     });
     act(() => {
-      fail(new ApiError(500, "HttpError", "late"));
+      fail(new ApiError(500, "http_error", "late"));
     });
     await Promise.resolve();
     expect(result.current.error).toBeNull();
 
-    const bad = (): Promise<string> => Promise.reject(new ApiError(500, "HttpError", "Broken."));
+    const bad = (): Promise<string> => Promise.reject(new ApiError(500, "http_error", "Broken."));
     rerender({ load: bad });
 
     await waitFor(() => {
@@ -59,7 +59,7 @@ describe("useResource", () => {
 
   it("keeps the failure's status beside the sentence", async () => {
     const missing = (): Promise<string> =>
-      Promise.reject(new ApiError(404, "NotFoundError", "No such table."));
+      Promise.reject(new ApiError(404, "not_found", "No such table."));
     const { result } = renderHook(() => useResource(missing));
 
     await waitFor(() => {

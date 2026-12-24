@@ -382,7 +382,7 @@ def test_settings_pass_the_refusal_of_a_widening_on(tmp_path: Path) -> None:
         "PATCH",
         "/api/v1/settings/sign-in",
         status=403,
-        json={"detail": detail, "type": "PermissionDenied"},
+        json={"detail": detail, "code": "permission_denied"},
     )
     result = invoke(make_state(tmp_path, api), "sign-in", "settings", "--token-max-days", "365")
     assert result.exit_code != 0

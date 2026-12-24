@@ -295,7 +295,7 @@ describe("outcomes on the Compare page", () => {
       previewRoutes("churn_comparison", METRIC_ROWS, {
         [`POST ${TABLES}/churn_comparison/preview`]: {
           status: 404,
-          body: { type: "NotFoundError", detail: "No table gold.churn_comparison in prod." },
+          body: { code: "not_found", detail: "No table gold.churn_comparison in prod." },
         },
       }),
     );

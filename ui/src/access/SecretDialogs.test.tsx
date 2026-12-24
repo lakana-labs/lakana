@@ -257,7 +257,7 @@ describe("SecretDialogs", () => {
         status: 409,
         body: {
           detail: "A secret named 'pypi-corp' already exists in dev.",
-          type: "AlreadyExistsError",
+          code: "already_exists",
         },
       },
     });

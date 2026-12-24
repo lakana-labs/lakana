@@ -8931,7 +8931,7 @@ class LinkDescriptionOut(BaseModel):
     provider_only
         Whether this link can be used only through the identity provider: an administrator's
         recovery link for a person linked to it. `/links/redeem` then answers 403
-        `ProviderSignInRequired`; start the provider's sign-in with the link instead
+        `provider_sign_in_required`; start the provider's sign-in with the link instead
         (`POST /api/v1/sign-in/oidc/start`, `purpose: recovery`).
     offers_provider
         Whether the sign-in page offers "Sign in with <provider>" for this link: an invite or a

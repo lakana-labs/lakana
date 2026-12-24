@@ -20,7 +20,7 @@ function challenge(): string {
 
 /**
  * Answers the administration routes like the server: an invite before a passkey touch is refused
- * with `StepUpRequired` (the interface asks for the touch first, so it sends none such), and the
+ * with `step_up_required` (the interface asks for the touch first, so it sends none such), and the
  * passkeys list grows when one is added.
  *
  * @param page - The page.
@@ -44,7 +44,7 @@ async function fakeAdministration(page: Page): Promise<{ sent: Request[] }> {
     if (!touched) {
       return route.fulfill({
         status: 403,
-        json: { type: "StepUpRequired", detail: "Confirm with your passkey." },
+        json: { code: "step_up_required", detail: "Confirm with your passkey." },
       });
     }
     invites = [

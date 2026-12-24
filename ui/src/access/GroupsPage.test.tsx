@@ -228,7 +228,7 @@ describe("GroupsPage", () => {
       routes: groupRoutes({
         "POST /api/v1/groups": {
           status: 409,
-          body: { detail: "A group named 'ops' already exists.", type: "AlreadyExistsError" },
+          body: { detail: "A group named 'ops' already exists.", code: "already_exists" },
         },
       }),
     });

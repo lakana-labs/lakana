@@ -2,7 +2,8 @@
 
 `asyncio.Semaphore.acquire()` *waits* for a slot to free up rather than
 refusing outright, which is the wrong behaviour for an HTTP request that
-should fail fast with `503 Retry-After: 1` rather than queue indefinitely
+should fail fast with `Retry-After: 1` (503, or 429 for the
+caller's own share) rather than queue indefinitely
 behind other slow uploads — queuing would just move the pool-exhaustion and
 memory-amplification risk `AppendConcurrencyLimiter` exists to bound
 elsewhere. `AppendConcurrencyLimiter.try_acquire` never waits.
@@ -67,6 +68,7 @@ async def hold_one_per_principal(
     *,
     own_busy: str,
     all_busy: str,
+    one_answer: bool = False,
 ) -> AsyncGenerator[None]:
     """Hold one of a few slots and the caller's place in line, refusing instead of waiting.
 
@@ -90,6 +92,9 @@ async def hold_one_per_principal(
         The message when the caller already holds a slot.
     all_busy
         The message when every slot is taken.
+    one_answer
+        Answer both causes with the status of a full server, for a route that does not tell the
+        caller which of the two it was.
 
     Yields
     ------
@@ -99,12 +104,13 @@ async def hold_one_per_principal(
     Raises
     ------
     AppendConcurrencyLimitError
-        With `own_busy` or `all_busy` (503, `Retry-After: 1`).
+        With `own_busy` (429, or 503 with `one_answer`) or `all_busy` (503), and
+        `Retry-After: 1`.
     """
     # `locked()` and the acquire below have no suspension point between them, so no other
     # request can take the slot this one just saw free.
     if principal_id in holders:
-        raise AppendConcurrencyLimitError(own_busy)
+        raise AppendConcurrencyLimitError(own_busy, own=not one_answer)
     if slots.locked():
         raise AppendConcurrencyLimitError(all_busy)
     holders.add(principal_id)

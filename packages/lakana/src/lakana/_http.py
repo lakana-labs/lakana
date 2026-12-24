@@ -10,7 +10,6 @@ given.
 from __future__ import annotations
 
 import contextlib
-import re
 import time
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from typing import Any, Protocol, TypeVar, cast
@@ -28,17 +27,19 @@ from lakana.errors import (
     NotFound,
     ValidationError,
     raise_for_response,
+    reworded,
 )
 
 _RETRY_BACKOFFS_SECONDS: tuple[float, ...] = (0.0, 0.2, 0.4)
 _FORBIDDEN_PATH_PARAM_VALUES = frozenset({"", ".", "..", "/"})
 
 BUSY_ATTEMPTS = 5
-"""Times a request is sent when the server answers 503 with its busy answer (a file upload: any
-503; beginning an upload: its own busy 503; a result page: its `ResultPageLimitError`)."""
+"""Times a request is sent when the server answers that it is busy (a file upload: any 503;
+beginning an upload: the server's own busy 503; reading a result page: its code
+``result_page_limit``)."""
 
 BUSY_BACKOFF_SECONDS = 1.0
-"""Seconds waited after a 503 before sending again when the answer has no usable `Retry-After`."""
+"""Seconds waited after a busy answer before sending again when it has no usable `Retry-After`."""
 
 CLIENT_VERSION_HEADER = "X-Lakana-Client-Version"
 """The header that names this SDK's version on every request: a server older than the client's
@@ -63,46 +64,22 @@ def wait(seconds: float) -> None:
 
 
 def retry_wait(exc: LakanaError) -> float:
-    """Say how long to wait before sending a request again after a 503.
+    """Say how long to wait before sending a request again after a busy answer.
 
     Parameters
     ----------
     exc
-        The 503 the server (or a proxy) answered.
+        What the server (or a proxy) answered.
 
     Returns
     -------
     float
-        The answer's `Retry-After` when it is whole seconds (at most `RETRY_AFTER_CAP_SECONDS`),
-        else `BUSY_BACKOFF_SECONDS`: the header is absent, not a number, negative, fractional or
-        an HTTP date.
+        The error's `retry_after`, at most `RETRY_AFTER_CAP_SECONDS`, else
+        `BUSY_BACKOFF_SECONDS` when the answer named no whole seconds.
     """
-    seconds = retry_after_seconds(exc.retry_after, RETRY_AFTER_CAP_SECONDS)
-    return BUSY_BACKOFF_SECONDS if seconds is None else seconds
-
-
-def retry_after_seconds(value: str | None, cap: float) -> float | None:
-    """Read a `Retry-After` that names whole seconds, capped.
-
-    Parameters
-    ----------
-    value
-        The header as sent, or `None`.
-    cap
-        The most seconds answered.
-
-    Returns
-    -------
-    float or None
-        The seconds, at most `cap`; `None` when the header is absent, not a number, negative,
-        fractional or an HTTP date.
-    """
-    text = (value or "").strip()
-    if not re.fullmatch(r"[0-9]+", text):
-        return None
-    digits = text.lstrip("0") or "0"
-    seconds = float(int(digits)) if len(digits) <= 9 else cap
-    return min(seconds, cap)
+    if exc.retry_after is None:
+        return BUSY_BACKOFF_SECONDS
+    return min(exc.retry_after, RETRY_AFTER_CAP_SECONDS)
 
 
 def _undecodable(url: str, exc: httpx.DecodingError) -> InvalidResponse:
@@ -227,13 +204,33 @@ def _next_cursor(cursor: str, seen: set[str]) -> str:
     return cursor
 
 
+_ROUTE_NOT_FOUND = "route_not_found"
+"""The code of the 404 for a path the server does not have."""
+
+
+def is_missing_route(exc: NotFound) -> bool:
+    """Tell a 404 for a route the server does not have from one for a missing object.
+
+    Parameters
+    ----------
+    exc
+        The 404.
+
+    Returns
+    -------
+    bool
+        `True` for the server's code ``route_not_found``, or the bare ``Not Found`` of an
+        older server's router, whatever its code.
+    """
+    return exc.code == _ROUTE_NOT_FOUND or exc.detail == "Not Found"
+
+
 @contextlib.contextmanager
 def route_of_a_newer_server(route: str, instead: str) -> Generator[None]:
-    """Say that the server is too old when it answers a route with the router's bare 404.
+    """Say that the server is too old when it does not have a route.
 
-    A route the server does not have is answered by its router: 404 with ``Not Found`` and no
-    Lakana error type. A Lakana 404 (an unknown environment, say) names its type and is left
-    as it is.
+    A 404 about an object (an unknown environment, say) has a code of its own and is left as
+    it is; `is_missing_route` tells the two apart.
 
     Parameters
     ----------
@@ -250,18 +247,20 @@ def route_of_a_newer_server(route: str, instead: str) -> Generator[None]:
     Raises
     ------
     lakana.errors.NotFound
-        With a sentence naming the route and the upgrade, for a 404 without an error type.
+        With a sentence naming the route and the upgrade and the server's own code, for a
+        missing route.
     """
     try:
         yield
     except NotFound as exc:
-        if exc.error_type is not None:
+        if not is_missing_route(exc):
             raise
-        raise NotFound(
+        problem = reworded(
+            exc,
             f"This server does not have {route}; it is older than this lakana package. "
             f"Upgrade the server, or {instead}.",
-            status=exc.status,
-        ) from exc
+        )
+        raise problem from exc
 
 
 def every_page(fetch: Callable[[str | None], _Page[_T_co]]) -> Iterator[_T_co]:

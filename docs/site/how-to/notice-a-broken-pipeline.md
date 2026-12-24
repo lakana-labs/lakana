@@ -135,7 +135,7 @@ silver.orders               FAILED   0 of 1 checks passed, rolled back
   health_schema (generated) FAILED   health signal schema fired at snapshot 5033228317085625887; `lakana table health silver.orders --env dev --signals` shows its usual band and new value to readers who may see them; fix the data the asset reads, or let such data through with health: {schema: warn} in the asset header
 ```
 
-The run failed, so the command exits with status 1. A blocking signal is one more check of the
+The run failed, so the command exits with status 13. A blocking signal is one more check of the
 table, named `health_schema` and marked `(generated)`: it fired at the snapshot the run wrote, so
 the run failed and the table was set back to what it was before the run, as with a failed
 [blocking check](check-your-data.md#block-keep-or-warn). Nothing that reads `silver.orders` was

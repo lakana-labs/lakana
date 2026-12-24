@@ -85,7 +85,7 @@ describe("CancelRunButton", () => {
     fakeServer({
       [`POST ${RUN}/cancel`]: {
         status: 409,
-        body: { type: "ConflictError", detail: "The run has already ended." },
+        body: { code: "conflict", detail: "The run has already ended." },
       },
     });
     const onChanged = vi.fn();
@@ -158,7 +158,7 @@ describe("ResumeRunButton", () => {
     fakeServer({
       [`POST ${RUN}/resume`]: {
         status: 409,
-        body: { type: "ConflictError", detail: "The project changed since this run." },
+        body: { code: "conflict", detail: "The project changed since this run." },
       },
     });
     const user = userEvent.setup();

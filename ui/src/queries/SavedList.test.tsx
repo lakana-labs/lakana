@@ -142,7 +142,10 @@ describe("SavedList", () => {
 
   it("says why the list could not be read", async () => {
     fakeServer({
-      [SAVED]: { status: 503, body: { detail: "The server is busy; try again.", type: "Busy" } },
+      [SAVED]: {
+        status: 503,
+        body: { detail: "The server is busy; try again.", code: "storage_unavailable" },
+      },
     });
     renderSaved();
 

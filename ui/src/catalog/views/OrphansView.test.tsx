@@ -284,7 +284,7 @@ describe("OrphansView", () => {
         ...manageRoutes(),
         [LIST]: (request) =>
           request.path.includes("cursor=c1")
-            ? { status: 500, body: { type: "InternalError", detail: "Try again in a moment." } }
+            ? { status: 500, body: { code: "internal_error", detail: "Try again in a moment." } }
             : body([orphan()], 0, "c1"),
       },
     });
@@ -299,7 +299,7 @@ describe("OrphansView", () => {
     renderShell(ADDRESS, {
       routes: {
         ...manageRoutes(),
-        [LIST]: { status: 500, body: { type: "InternalError", detail: "Try later." } },
+        [LIST]: { status: 500, body: { code: "internal_error", detail: "Try later." } },
       },
     });
 

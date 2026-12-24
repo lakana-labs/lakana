@@ -137,7 +137,7 @@ Usage: `lakana connection test [OPTIONS] [name]`
 
 Test connection NAME, or with --all every connection: a worker checks each host.
 
-Prints ``ok: <message>`` or ``<outcome>: <message>`` with what to do next; exits 1 unless the outcome is ``ok``. With --all, prints ``<name>: <outcome>: <message>`` for each connection, sorted by name, and exits 1 unless every outcome is ``ok``; a connection whose test is already open gets that test. Waits up to 120 seconds for a worker.
+Prints ``ok: <message>`` or ``<outcome>: <message>`` with what to do next; exits 1 unless the outcome is ``ok``. With --all, prints ``<name>: <outcome>: <message>`` for each connection, sorted by name, and exits 1 unless every outcome is ``ok``; a connection whose test is already open gets that test. Waits up to 120 seconds for a worker, then exits 14.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

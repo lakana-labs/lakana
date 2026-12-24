@@ -10,7 +10,7 @@ import { ApiError } from "../api";
 import { problemText } from "./messages";
 import "./oidcStrings";
 
-/** The reasons of `OidcSignInRefused` the interface has its own words for. */
+/** The reasons of `oidc_sign_in_refused` the interface has its own words for. */
 const REASONS = new Set([
   "not_linked",
   "deactivated",
@@ -37,7 +37,7 @@ const REASONS = new Set([
 export function refusalText(t: TFunction, error: unknown): string {
   if (
     error instanceof ApiError &&
-    error.type === "OidcSignInRefused" &&
+    error.code === "oidc_sign_in_refused" &&
     error.reason !== undefined &&
     REASONS.has(error.reason)
   ) {

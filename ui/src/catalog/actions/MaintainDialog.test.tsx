@@ -131,7 +131,7 @@ describe("MaintainDialog", () => {
       "You may not maintain gold.sales.fact_sales: it needs the MAINTAIN_TABLE right.";
     fakeServer({
       ...manageRoutes(),
-      [MAINTENANCE]: { status: 403, body: { type: "PermissionDenied", detail: sentence } },
+      [MAINTENANCE]: { status: 403, body: { code: "permission_denied", detail: sentence } },
     });
     const { onClose, user } = renderMaintain();
 
@@ -146,7 +146,7 @@ describe("MaintainDialog", () => {
     const sentence = "older_than_hours must be at most 87600.";
     const server = fakeServer({
       ...manageRoutes(),
-      [MAINTENANCE]: { status: 422, body: { type: "ValidationError", detail: sentence } },
+      [MAINTENANCE]: { status: 422, body: { code: "invalid", detail: sentence } },
     });
     const { user } = renderMaintain();
 

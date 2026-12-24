@@ -333,7 +333,7 @@ describe("NamePicker", () => {
       expect(calls).toHaveLength(2);
     });
     act(() => {
-      calls[0]?.fail(new ApiError(503, "ServiceUnavailable", "The catalog is busy."));
+      calls[0]?.fail(new ApiError(503, "service_unavailable", "The catalog is busy."));
       calls[1]?.answer({ choices: [aChoice("max")], more: false });
     });
 
@@ -387,7 +387,7 @@ describe("NamePicker", () => {
       expect(calls).toHaveLength(1);
     });
     act(() => {
-      calls[0]?.fail(new ApiError(503, "ServiceUnavailable", "The catalog is busy. Try again."));
+      calls[0]?.fail(new ApiError(503, "service_unavailable", "The catalog is busy. Try again."));
     });
 
     await waitFor(() => {

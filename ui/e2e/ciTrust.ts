@@ -237,7 +237,7 @@ export async function stubCiTrust(page: Page, managed: readonly string[] = []): 
         ) ?? [];
       const found = rules.find((rule) => rule.id === id);
       if (found === undefined) {
-        return answer(route, { type: "NotFoundError", detail: `No CI trust rule ${id}.` }, 404);
+        return answer(route, { code: "not_found", detail: `No CI trust rule ${id}.` }, 404);
       }
       const replace = (next: Rule): Promise<void> => {
         rules = rules.map((rule) => (rule.id === id ? next : rule));

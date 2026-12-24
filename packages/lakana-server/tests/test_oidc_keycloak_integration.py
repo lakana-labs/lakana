@@ -385,7 +385,7 @@ def _refused(answer: httpx.Response, reason: str) -> None:
         The expected reason.
     """
     assert answer.status_code == 403, answer.text
-    assert (answer.json()["type"], answer.json()["reason"]) == ("OidcSignInRefused", reason)
+    assert (answer.json()["code"], answer.json()["reason"]) == ("oidc_sign_in_refused", reason)
     assert SESSION_COOKIE not in answer.headers.get("set-cookie", "")
 
 

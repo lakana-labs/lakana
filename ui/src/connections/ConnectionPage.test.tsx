@@ -376,7 +376,7 @@ describe("ConnectionPage", () => {
 
   it("a missing connection shows the not-found state with a link to the list", async () => {
     fakeServer({
-      [CRM]: { status: 404, body: { detail: "No connection crm in prod.", type: "NotFound" } },
+      [CRM]: { status: 404, body: { detail: "No connection crm in prod.", code: "not_found" } },
     });
     renderPage();
 
@@ -503,7 +503,7 @@ describe("ConnectionPage", () => {
                 },
               }),
             }
-          : { status: 404, body: { detail: "No connection crm in prod.", type: "NotFound" } };
+          : { status: 404, body: { detail: "No connection crm in prod.", code: "not_found" } };
       },
     });
     renderPage();
@@ -536,7 +536,7 @@ describe("ConnectionPage", () => {
                 },
               }),
             }
-          : { status: 404, body: { detail: "No connection crm in prod.", type: "NotFound" } };
+          : { status: 404, body: { detail: "No connection crm in prod.", code: "not_found" } };
       },
     });
     renderPage();

@@ -350,7 +350,7 @@ describe("PlaceActions", () => {
       ...manageRoutes(),
       "DELETE /api/v1/environments/prod/namespaces/silver": {
         status: 409,
-        body: { type: "ConflictError", detail: "silver is not empty; drop what it holds first." },
+        body: { code: "conflict", detail: "silver is not empty; drop what it holds first." },
       },
     });
     const { user } = renderMenu(EMPTY);

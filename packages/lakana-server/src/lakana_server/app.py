@@ -550,7 +550,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         BodyLimitMiddleware,
         max_bytes=resolved_settings.request_body.max_bytes,
         exempt=streaming_routes(ROUTERS),
-        iceberg=iceberg_router.routes,
     )
     app.add_middleware(DeprecationHeaders)
     if resolved_settings.ui.enabled:

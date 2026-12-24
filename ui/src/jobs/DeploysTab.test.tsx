@@ -232,7 +232,7 @@ describe("DeploysTab", () => {
   it("marks nothing current and offers no rollback while the current versions cannot be read", async () => {
     const { server, user } = renderTab(list([NOW, aDeploy()]), "/jobs/deploys", {
       status: 503,
-      body: { type: "Unavailable", detail: "The server is busy." },
+      body: { code: "service_unavailable", detail: "The server is busy." },
     });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -595,7 +595,7 @@ describe("DeploysTab", () => {
       "/jobs/deploys?environment=prod",
       () =>
         undeployed
-          ? { status: 503, body: { type: "Unavailable", detail: "The server is busy." } }
+          ? { status: 503, body: { code: "service_unavailable", detail: "The server is busy." } }
           : { status: 200, body: [CURRENT] },
     );
     server.route({
@@ -647,7 +647,7 @@ describe("DeploysTab", () => {
         "/jobs/deploys?environment=prod",
         () =>
           changed
-            ? { status: 503, body: { type: "Unavailable", detail: "The server is busy." } }
+            ? { status: 503, body: { code: "service_unavailable", detail: "The server is busy." } }
             : { status: 200, body: [CURRENT, billing] },
       );
       const undeployed = (): FakeAnswer => {

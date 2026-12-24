@@ -406,6 +406,7 @@ def test_an_arm_on_another_pointers_version_is_warned_about(
         "which `champion` names too in dev; the test compares that version with itself until "
         "it ends.",
         "tables": [_MODEL],
+        "code": "ab_test_same_version",
     } in run.warnings_json
 
 
@@ -728,7 +729,13 @@ def test_ab_test_refusals_name_the_model_only_to_its_readers(
         *service.ab_test_issues(principal, "dev", repo.id, [_trains()], moved, {_MODEL: _test()}),
     ]
     # Not trained here; an arm not set and the arms changed; an arm moved and the control moved.
-    assert len(found) == 5
+    assert [i.code for i in found] == [
+        "ab_test_not_trained_here",
+        "ab_test_pointer_not_set",
+        "ab_test_arms_changed",
+        "ab_test_pointer_moved",
+        "ab_test_pointer_moved",
+    ]
     assert {(i.targets, i.withheld) for i in found} == {
         (("gold.x",), ""),
         ((_MODEL,), ""),

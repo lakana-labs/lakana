@@ -89,7 +89,7 @@ Usage: `lakana repo test [OPTIONS] {name}`
 
 Test that a worker can read repository NAME with ENV's credential.
 
-The worker runs `git ls-remote` with the repository's known hosts and ENV's secret, as a deploy would, and fetches nothing. Prints ``ok: …`` or ``<outcome>: …`` with what to do next; exits 1 unless the outcome is ``ok``. Waits up to 120 seconds.
+The worker runs `git ls-remote` with the repository's known hosts and ENV's secret, as a deploy would, and fetches nothing. Prints ``ok: …`` or ``<outcome>: …`` with what to do next; exits 1 unless the outcome is ``ok``. Waits up to 120 seconds, then exits 14.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

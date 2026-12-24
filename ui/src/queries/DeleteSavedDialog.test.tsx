@@ -50,7 +50,7 @@ describe("DeleteSavedDialog", () => {
     fakeServer({
       [DELETE]: {
         status: 403,
-        body: { type: "PermissionDenied", detail: "You may not delete this saved query." },
+        body: { code: "permission_denied", detail: "You may not delete this saved query." },
       },
     });
     const { onDone, onCancel, user } = renderDelete();

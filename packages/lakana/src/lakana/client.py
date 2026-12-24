@@ -35,7 +35,7 @@ from lakana._models import (
 )
 from lakana._routes import ROUTES
 from lakana._tokens import mask_token
-from lakana.errors import AuthenticationError, ConfigError, InvalidResponse
+from lakana.errors import AuthenticationError, ConfigError, InvalidResponse, reworded
 from lakana.resources.access import Access
 from lakana.resources.artifacts import Artifacts
 from lakana.resources.audit_events import AuditEvents
@@ -257,13 +257,8 @@ class Client:
         except AuthenticationError as exc:
             if chosen == "github" or "exchanged before" not in str(exc):
                 raise
-            raise AuthenticationError(
-                f"{exc}{GITLAB_ONE_SUBMISSION}",
-                status=exc.status,
-                error_type=exc.error_type,
-                retry_after=exc.retry_after,
-                code=exc.code,
-            ) from None
+            refused = reworded(exc, f"{exc}{GITLAB_ONE_SUBMISSION}")
+            raise refused from None
         client = cls(
             url=url, token=issued.token, timeout=timeout, verify=verify, http_client=http_client
         )

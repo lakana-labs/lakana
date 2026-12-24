@@ -73,7 +73,7 @@ export interface ProviderOptions {
 function refusal(reason: string): { status: number; json: unknown } {
   return {
     status: 403,
-    json: { detail: `Refused: ${reason}.`, type: "OidcSignInRefused", reason },
+    json: { detail: `Refused: ${reason}.`, code: "oidc_sign_in_refused", reason },
   };
 }
 
@@ -119,7 +119,7 @@ export async function stubProvider(
   await page.route("**/api/v1/sign-in/session", (route) =>
     world.signedIn
       ? route.fulfill({ json: session() })
-      : route.fulfill({ status: 401, json: { detail: "Sign in.", type: "AuthenticationError" } }),
+      : route.fulfill({ status: 401, json: { detail: "Sign in.", code: "not_authenticated" } }),
   );
   await page.route(
     (url) => url.pathname === "/api/v1/sign-in/oidc",

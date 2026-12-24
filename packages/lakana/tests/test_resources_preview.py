@@ -81,13 +81,15 @@ def answer(body: dict[str, Any]) -> Callable[[httpx.Request], httpx.Response]:
     return lambda _request: ok(body)
 
 
-def busy(retry_after: str | None = None) -> httpx.Response:
-    """Answer the server's busy 503 for a result page.
+def busy(retry_after: str | None = None, status: int = 503) -> httpx.Response:
+    """Answer the server's busy answer for a result page.
 
     Parameters
     ----------
     retry_after
         The `Retry-After` header, or `None` for none.
+    status
+        503 for a server busy for everyone, 429 for the caller's own other page.
 
     Returns
     -------
@@ -96,7 +98,7 @@ def busy(retry_after: str | None = None) -> httpx.Response:
     """
     headers = {} if retry_after is None else {"Retry-After": retry_after}
     return httpx.Response(
-        503, json={"detail": "busy", "type": "ResultPageLimitError"}, headers=headers
+        status, json={"detail": "busy", "code": "result_page_limit"}, headers=headers
     )
 
 
@@ -170,12 +172,15 @@ def test_page_asks_again_when_busy_and_never_sleeps(monkeypatch: pytest.MonkeyPa
     assert waits == [1.0, 1.0]
 
 
-def test_page_gives_up_after_the_busy_attempts(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("status", [429, 503])
+def test_page_gives_up_after_the_busy_attempts(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
     waits: list[float] = []
     monkeypatch.setattr(_http, "wait", waits.append)
     with pytest.raises(LakanaError) as caught:
-        _run(lambda _r: busy()).page()
-    assert caught.value.status == 503
+        _run(lambda _r: busy(status=status)).page()
+    assert caught.value.status == status
     assert len(waits) == BUSY_ATTEMPTS - 1
 
 
@@ -207,7 +212,7 @@ def test_preview_of_an_artifact_is_a_conflict_the_sdk_raises() -> None:
     message = "An artifact holds files, not rows; download it with `lakana artifact download a.b`."
 
     def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(409, json={"detail": message, "type": "ConflictError"})
+        return httpx.Response(409, json={"detail": message, "code": "conflict"})
 
     with pytest.raises(Conflict, match="holds files, not rows"):
         Tables(_transport(handler)).preview("dev", "a.b")
@@ -243,7 +248,7 @@ def test_page_raises_at_once_on_the_busy_type_with_another_status(
     monkeypatch.setattr(_http, "wait", waits.append)
 
     def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(502, json={"detail": "no", "type": "ResultPageLimitError"})
+        return httpx.Response(502, json={"detail": "no", "code": "result_page_limit"})
 
     with pytest.raises(LakanaError) as caught:
         _run(handler).page()

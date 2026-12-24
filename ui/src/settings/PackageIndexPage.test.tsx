@@ -75,7 +75,7 @@ describe("PackageIndexPage", () => {
       routes: {
         "GET /api/v1/package-indexes/team": {
           status: 404,
-          body: { type: "NotFoundError", detail: "No package index named 'team'." },
+          body: { code: "not_found", detail: "No package index named 'team'." },
         },
       },
     });

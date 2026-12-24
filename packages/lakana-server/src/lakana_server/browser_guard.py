@@ -34,6 +34,7 @@ from urllib.parse import quote, quote_from_bytes
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from lakana_server.errors import app_path, refusal_body
 from lakana_server.settings import Settings
 
 LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -145,26 +146,6 @@ def _has_session_cookie(scope: Scope) -> bool:
     return False
 
 
-def _app_path(scope: Scope) -> str:
-    """Read the request path below the server's path prefix.
-
-    Parameters
-    ----------
-    scope
-        The ASGI scope.
-
-    Returns
-    -------
-    str
-        `path` without a leading `root_path`.
-    """
-    path: str = scope.get("path", "")
-    root: str = scope.get("root_path", "")
-    if root and path.startswith(root):
-        return path[len(root) :]
-    return path
-
-
 def _is_page(path: str) -> bool:
     """Tell whether a path is the interface's (a page or file), not the API's.
 
@@ -218,7 +199,7 @@ class BrowserGuard:
             await self.app(scope, receive, send)
             return
         bearer = _has_bearer(scope)
-        path = _app_path(scope)
+        path = app_path(scope)
         page = _is_page(path)
         cookie = not bearer and _has_session_cookie(scope)
         if not (page or cookie or self._is_sign_in(path)):
@@ -227,7 +208,10 @@ class BrowserGuard:
         host = (_single(scope, b"host") or "").lower()
         if host not in self.allowed_hosts:
             logger.debug("Refused browser traffic at an unknown host: %.100r", host)
-            await self._refuse(scope, receive, send, 421, HOST_NOT_ALLOWED, "HostNotAllowed")
+            content = refusal_body(
+                scope, 421, HOST_NOT_ALLOWED, code="host_not_allowed", kind="HostNotAllowed"
+            )
+            await self._refuse(scope, receive, send, 421, content)
             return
         websocket = scope["type"] == "websocket"
         method = "GET" if websocket else scope["method"]
@@ -236,7 +220,10 @@ class BrowserGuard:
             return
         unsafe = websocket or method not in _SAFE_METHODS
         if unsafe and not bearer and not self._same_origin(scope):
-            await self._refuse(scope, receive, send, 403, ORIGIN_NOT_ALLOWED, "OriginNotAllowed")
+            content = refusal_body(
+                scope, 403, ORIGIN_NOT_ALLOWED, code="origin_not_allowed", kind="OriginNotAllowed"
+            )
+            await self._refuse(scope, receive, send, 403, content)
             return
         await self.app(scope, receive, send)
 
@@ -301,9 +288,9 @@ class BrowserGuard:
 
     @staticmethod
     async def _refuse(
-        scope: Scope, receive: Receive, send: Send, status: int, detail: str, kind: str
+        scope: Scope, receive: Receive, send: Send, status: int, content: dict[str, object]
     ) -> None:
-        """Answer with a refusal in the API's error shape, or close a WebSocket.
+        """Answer with a refusal, or close a WebSocket.
 
         Parameters
         ----------
@@ -315,19 +302,12 @@ class BrowserGuard:
             The response's send channel.
         status
             421 or 403.
-        detail
-            The cause and the next step.
-        kind
-            `HostNotAllowed` or `OriginNotAllowed`.
+        content
+            The body, in the shape of the surface the request is for.
         """
         if scope["type"] == "websocket":
             await receive()
             await send({"type": "websocket.close", "code": 1008})
             return
-        code = "host_not_allowed" if kind == "HostNotAllowed" else "origin_not_allowed"
-        response = JSONResponse(
-            {"detail": detail, "type": kind, "code": code},
-            status_code=status,
-            headers={"Cache-Control": "no-store"},
-        )
+        response = JSONResponse(content, status_code=status, headers={"Cache-Control": "no-store"})
         await response(scope, receive, send)

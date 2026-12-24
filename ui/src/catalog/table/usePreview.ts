@@ -53,7 +53,10 @@ const FAST_POLL_MS = 500;
 const FAST_FOR_MS = 5_000;
 /** How often to poll after that. */
 const SLOW_POLL_MS = 2_000;
-/** How long to wait before reading a page again after the server answered 503 (`Retry-After: 1`). */
+/**
+ * How long to wait before reading a page again after the server answered that it is busy (429 or
+ * 503, `Retry-After: 1`).
+ */
 const BUSY_WAIT_MS = 1_000;
 /** How often to read a busy page again before saying so. */
 const BUSY_RETRIES = 5;
@@ -127,7 +130,7 @@ export function usePreview(ref: TableRef): PreviewState & { readonly refresh: ()
           if (!alive) {
             return;
           }
-          if (!(error instanceof ApiError) || error.status !== 503) {
+          if (!(error instanceof ApiError) || (error.status !== 503 && error.status !== 429)) {
             refused(error);
           } else if (retries < BUSY_RETRIES) {
             later(BUSY_WAIT_MS, () => {

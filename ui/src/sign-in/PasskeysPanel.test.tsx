@@ -84,7 +84,7 @@ describe("PasskeysPanel", () => {
     await user.click(screen.getByRole("button", { name: "Add a passkey" }));
 
     expectPending(screen.getByRole("button", { name: /^Add a passkey/ }));
-    request.release({ status: 503, body: { type: "Busy", detail: "Busy." } });
+    request.release({ status: 503, body: { code: "storage_unavailable", detail: "Busy." } });
     await screen.findByRole("alert");
   });
 
@@ -188,7 +188,7 @@ describe("PasskeysPanel", () => {
         "DELETE /api/v1/principals/admin/passkeys/p-1": {
           status: 409,
           body: {
-            type: "ConflictError",
+            code: "conflict",
             detail: "This is your last working passkey. Add another one first.",
           },
         },
@@ -239,7 +239,7 @@ describe("PasskeysPanel", () => {
       routes: {
         "GET /api/v1/principals/admin/passkeys": {
           status: 500,
-          body: { type: "HttpError", detail: "The server failed." },
+          body: { code: "http_error", detail: "The server failed." },
         },
         "GET /api/v1/principals/admin/sessions": { status: 200, body: [] },
       },

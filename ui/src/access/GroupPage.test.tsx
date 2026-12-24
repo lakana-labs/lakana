@@ -169,7 +169,7 @@ describe("GroupPage", () => {
       routes: groupRoutes({
         "PUT /api/v1/groups/analysts/members/ben": {
           status: 404,
-          body: { detail: "No principal named 'ben'.", type: "NotFoundError" },
+          body: { detail: "No principal named 'ben'.", code: "not_found" },
         },
       }),
     });
@@ -221,7 +221,7 @@ describe("GroupPage", () => {
         "GET /api/v1/principals": { status: 200, body: [] },
         "PUT /api/v1/groups/analysts/members/bne": {
           status: 404,
-          body: { detail: "No principal named 'bne'.", type: "NotFoundError" },
+          body: { detail: "No principal named 'bne'.", code: "not_found" },
         },
       }),
     });
@@ -270,7 +270,7 @@ describe("GroupPage", () => {
       routes: groupRoutes({
         "DELETE /api/v1/groups/analysts/members/maria": {
           status: 409,
-          body: { detail: LAST_ADMIN, type: "ConflictError" },
+          body: { detail: LAST_ADMIN, code: "conflict" },
         },
       }),
     });
@@ -365,7 +365,7 @@ describe("GroupPage", () => {
       routes: groupRoutes({
         "DELETE /api/v1/groups/analysts": {
           status: 409,
-          body: { detail: sentence, type: "ConflictError" },
+          body: { detail: sentence, code: "conflict" },
         },
       }),
     });
@@ -468,7 +468,7 @@ describe("GroupPage", () => {
       routes: groupRoutes({
         "GET /api/v1/groups/analysts/members": {
           status: 404,
-          body: { detail: "No group named 'analysts'.", type: "NotFoundError" },
+          body: { detail: "No group named 'analysts'.", code: "not_found" },
         },
       }),
     });

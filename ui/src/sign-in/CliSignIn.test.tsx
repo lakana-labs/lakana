@@ -323,7 +323,7 @@ describe("CliDevicePage", () => {
     deviceServer({
       "POST /api/v1/sign-in/cli/device/describe": {
         status: 404,
-        body: { detail: "No sign-in is waiting.", type: "NotFoundError" },
+        body: { detail: "No sign-in is waiting.", code: "not_found" },
       },
     });
     const user = renderAt(<CliDevicePage />, "/sign-in/device");
@@ -341,7 +341,7 @@ describe("CliDevicePage", () => {
     deviceServer({
       "POST /api/v1/sign-in/cli/device/describe": {
         status: 429,
-        body: { detail: "Too many codes; wait 10 minutes.", type: "TooManyAttemptsError" },
+        body: { detail: "Too many codes; wait 10 minutes.", code: "too_many_attempts" },
       },
     });
     const user = renderAt(<CliDevicePage />, "/sign-in/device");
@@ -455,7 +455,7 @@ describe("CliDevicePage", () => {
     deviceServer({
       "POST /api/v1/sign-in/cli/device/approve": {
         status: 409,
-        body: { detail: "Already decided.", type: "ConflictError" },
+        body: { detail: "Already decided.", code: "conflict" },
       },
     });
     const user = renderAt(<CliDevicePage />, "/sign-in/device");

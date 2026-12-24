@@ -991,7 +991,7 @@ def test(
     Prints ``ok: <message>`` or ``<outcome>: <message>`` with what to do next; exits 1 unless the
     outcome is ``ok``. With --all, prints ``<name>: <outcome>: <message>`` for each connection,
     sorted by name, and exits 1 unless every outcome is ``ok``; a connection whose test is
-    already open gets that test. Waits up to 120 seconds for a worker.
+    already open gets that test. Waits up to 120 seconds for a worker, then exits 14.
 
     Parameters
     ----------
@@ -1012,7 +1012,7 @@ def test(
     ------
     CliError
         If neither or both of NAME and `--all` are given, or `--id` with `--all` (exit 2); if a
-        worker did not finish the test in time (exit 1).
+        worker did not finish the test in time (exit 14).
     typer.Exit
         With code 1 when the outcome is not ``ok``.
     """
@@ -1032,7 +1032,7 @@ def test(
             environment, name, wait=not no_wait, test_id=test_id
         )
     except TimeoutError as exc:
-        raise CliError(str(exc), 1, kind="ConnectionTestTimeout") from exc
+        raise CliError(str(exc), 14, kind="ConnectionTestTimeout") from exc
     again = (
         f"lakana connection test {_output.inline(name)} --env {_output.inline(environment)} "
         f"--id {_output.inline(result.id)}"
@@ -1066,7 +1066,7 @@ def _test_all(state: CliState, environment: str, *, no_wait: bool) -> None:
     Raises
     ------
     CliError
-        If a worker did not finish every test in time (exit 1); the message names the open ones.
+        If a worker did not finish every test in time (exit 14); the message names the open ones.
     typer.Exit
         With code 1 when an outcome is not ``ok``.
     """
@@ -1095,7 +1095,7 @@ def _test_all(state: CliState, environment: str, *, no_wait: bool) -> None:
     try:
         tests = resource.test_all(environment)
     except TimeoutError as exc:
-        raise CliError(str(exc), 1, kind="ConnectionTestTimeout") from exc
+        raise CliError(str(exc), 14, kind="ConnectionTestTimeout") from exc
     if state.output == "json":
         _output.print_json(dict(sorted(tests.items())))
     elif not tests:

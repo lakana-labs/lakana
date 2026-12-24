@@ -232,7 +232,7 @@ describe("usePreview", () => {
     const server = serve(["QUEUED"], {
       [`POST ${QUERIES_PATH}/${QUERY_ID}/cancel`]: {
         status: 409,
-        body: { detail: "The query has ended.", type: "ConflictError" },
+        body: { detail: "The query has ended.", code: "conflict" },
       },
     });
     const { unmount } = preview();
@@ -266,7 +266,7 @@ describe("usePreview", () => {
 
     for (const page of [
       { status: 200, body: RESULT },
-      { status: 503, body: { detail: "Busy.", type: "ServiceUnavailable" } },
+      { status: 503, body: { detail: "Busy.", code: "service_unavailable" } },
     ]) {
       const read = serve(["SUCCEEDED"], { [`GET ${QUERIES_PATH}/${QUERY_ID}/result`]: late(page) });
       const second = preview();
@@ -363,7 +363,7 @@ describe("usePreview", () => {
     const server = serve(["SUCCEEDED"], {
       [`GET ${QUERIES_PATH}/${QUERY_ID}/result`]: {
         status: 503,
-        body: { detail: "Busy.", type: "ServiceUnavailable" },
+        body: { detail: "Busy.", code: "service_unavailable" },
       },
     });
     const { result } = preview();
@@ -391,7 +391,7 @@ describe("usePreview", () => {
       [`GET ${QUERIES_PATH}/${QUERY_ID}/result`]: () => {
         reads += 1;
         return reads < 3
-          ? { status: 503, body: { detail: "Busy.", type: "ServiceUnavailable" } }
+          ? { status: 503, body: { detail: "Busy.", code: "service_unavailable" } }
           : { status: 200, body: RESULT };
       },
     });
@@ -433,7 +433,7 @@ describe("usePreview", () => {
     serve(["QUEUED"], {
       [`POST ${TABLE_PATH}/preview`]: {
         status: 409,
-        body: { detail: "The table changed.", type: "ConflictError" },
+        body: { detail: "The table changed.", code: "conflict" },
       },
     });
     const { result } = preview();
@@ -441,7 +441,7 @@ describe("usePreview", () => {
     expect(result.current).toMatchObject({ phase: "failed", error: "The table changed." });
 
     serve(["QUEUED"], {
-      [STATUS]: { status: 404, body: { detail: "No such query.", type: "NotFoundError" } },
+      [STATUS]: { status: 404, body: { detail: "No such query.", code: "not_found" } },
     });
     const polled = preview();
     await settle();
@@ -450,7 +450,7 @@ describe("usePreview", () => {
     serve(["SUCCEEDED"], {
       [`GET ${QUERIES_PATH}/${QUERY_ID}/result`]: {
         status: 403,
-        body: { detail: "Not yours.", type: "PermissionDenied" },
+        body: { detail: "Not yours.", code: "permission_denied" },
       },
     });
     const read = preview();

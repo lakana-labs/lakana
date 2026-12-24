@@ -236,7 +236,7 @@ export async function stubAccess(page: Page, options: AccessStubOptions = {}): P
         .map(decodeURIComponent);
       const list = members.get(group);
       if (list === undefined) {
-        return answer(route, { detail: `No group named '${group}'.`, type: "NotFoundError" }, 404);
+        return answer(route, { detail: `No group named '${group}'.`, code: "not_found" }, 404);
       }
       if (principal === undefined) {
         if (request.method() === "DELETE") {
@@ -397,7 +397,7 @@ export async function stubAccess(page: Page, options: AccessStubOptions = {}): P
   );
   await page.route("**/api/v1/principals/admin", (route) =>
     route.request().method() === "DELETE"
-      ? answer(route, { type: "ConflictError", detail: LAST_ADMIN }, 409)
+      ? answer(route, { code: "conflict", detail: LAST_ADMIN }, 409)
       : answer(route, {
           name: "admin",
           type: "USER",
@@ -553,11 +553,7 @@ export async function stubTokensSecrets(page: Page): Promise<void> {
       const url = new URL(route.request().url());
       const owner = url.searchParams.get("owner");
       if (owner !== null && !tokens.some((token) => token["owner"] === owner)) {
-        return answer(
-          route,
-          { detail: `No principal named '${owner}'.`, type: "NotFoundError" },
-          404,
-        );
+        return answer(route, { detail: `No principal named '${owner}'.`, code: "not_found" }, 404);
       }
       const mine = tokens.filter((token) => owner === null || token["owner"] === owner);
       const second = url.searchParams.get("cursor") === "c2";
@@ -639,7 +635,7 @@ export async function stubTokensSecrets(page: Page): Promise<void> {
       }
       const found = list.find((one) => one["name"] === name);
       if (found === undefined) {
-        return answer(route, { detail: `No secret named '${name}'.`, type: "NotFoundError" }, 404);
+        return answer(route, { detail: `No secret named '${name}'.`, code: "not_found" }, 404);
       }
       if (request.method() === "DELETE") {
         secrets.set(

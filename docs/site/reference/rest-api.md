@@ -94,9 +94,10 @@ releases:
   lists](stability.md#open-lists) that grow in minor releases;
 - treats an error status it does not know by its class (`4xx`: the request, `5xx`: the server);
 - expects `429 Too Many Requests` from any route, and then waits the whole seconds of its
-  `Retry-After` header before it asks again: every route documents it. Today only the sign-in
-  routes answer it, for limits built into Lakana (some of them settings); a later release may add
-  limits to other routes, such as ones an operator sets;
+  `Retry-After` header before it asks again: every route documents it, and nothing was done. It is
+  a limit of yours, your token's or your address's: the sign-in routes, one result page or file at
+  a time, open table uploads, repository checks. A later release may add limits to other routes. A
+  server that is full for everyone answers `503`, also with `Retry-After`;
 - sends only the parameters and fields it needs, and relies on the documented defaults for the
   rest.
 - may name its version in the `X-Lakana-Client-Version` header, as the SDK and the command line
@@ -140,17 +141,126 @@ Every route in the document has a short summary and a description written for th
 call it: who may call it, what it does and the main refusals with their status codes. The error
 answers (`401`, `403`, `404`, `409` and others) are listed with the routes that return them, and
 `429` with every route, each
-with the body `{"detail": "...", "type": "...", "code": "..."}`. A change of that wording is not a
-change of the contract. `code` is the error's stable name in lower snake case, such as `not_found`
-or `model_commit_task_only`: every error answer has one, from the default of its kind
-(`not_found`, `permission_denied`, `conflict`, `invalid`, ...) or a more precise one where a
-route documents it. A request that does not fit its route (a 422 whose `detail` is a list of
-problems) has `invalid_request`; a path the API does not have answers 404 `not_found`, and a
-method the path does not take 405 `method_not_allowed` (both without `type`); a failure the
-server did not expect answers 500 `internal_error` with a message that names no detail of it
-(the server's log has them). A code is never renamed; new codes may appear, so a client
-treats one it does not know by the status. Tell refusals apart by `code`, not by `type`: `type`
-names a class of the server's code and will be removed before v1.0.0. Every route is described below, in [The routes, by area](#the-routes-by-area).
+with the body of [an error](#error-codes). A change of that wording is not a change of the
+contract. Every route is described below, in [The routes, by area](#the-routes-by-area).
+
+## What a delete answers
+
+A `DELETE` answers `204` without a body. One answers `200` with a body:
+`DELETE /api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/versions/{version}` lists the
+files it freed and the ones it kept, which cannot be read afterwards.
+
+## Error codes
+
+Every refusal and failure of the platform API has one body:
+
+```json
+{"detail": "The request is not valid: limit: Input should be less than or equal to 1000.",
+ "code": "invalid_request",
+ "problems": [{"field": "limit", "message": "Input should be less than or equal to 1000"}]}
+```
+
+- `detail` is one text for a person: what went wrong and, where there is one, the next step.
+- `code` is the error's stable name. Tell refusals apart by it, never by `detail`. New codes may
+  appear, so treat one you do not know by the status.
+- `field` names the field of the request body the error concerns, where the server knows it.
+- `reason` and `state` say why, with the codes whose line below names them.
+- `problems` lists everything wrong with a request that does not fit its route, each with its
+  `field` and `message`, only with `invalid_request`.
+
+A `401`, `403` or `404` never says more than you may know: `not_found` also stands for something
+you may not see. The [Iceberg REST catalog](#the-iceberg-rest-catalog) answers in the shape of
+its own specification, `{"error": {"message", "type", "code"}}`, where `code` is the HTTP status.
+
+| Code | Status | When |
+|---|---|---|
+| `ab_test_not_found` | 404 | The model has no A/B test of this name in the environment. |
+| `already_exists` | 409 | Something of this name exists already. |
+| `append_concurrency_limit` | 429, 503 | Too many uploads run at once: another of yours (429), or the server's limit (503). |
+| `append_read_timeout` | 408 | The request body did not arrive in time; nothing was written. |
+| `audit_unavailable` | 503 | The read has to be recorded in the audit log, and that failed, so nothing is shown. |
+| `bad_request` | 400 | The request could not be read. |
+| `check_not_in_run` | 404 | The run has no result for this check. |
+| `check_result_gone` | 500 | The check result no longer exists, or is not one of this table. |
+| `check_sql_gone` | 409 | The check's SQL can no longer be read from the project version its run used. |
+| `checked_snapshot_gone` | 500 | The snapshot the check read was removed by maintenance. |
+| `cli_grant_refused` | 400 | The code of a command-line sign-in is wrong, used or expired; start `lakana login` again. |
+| `client_disconnected` | 400 | The client closed the connection before the body arrived in full. |
+| `client_newer_than_server` | 400 | The client's `major.minor` is newer than the server's. |
+| `conflict` | 409 | The request conflicts with the current state; the message says what to change. |
+| `csrf_refused` | 401 | A browser request without its session's CSRF token. |
+| `download_concurrency_limit` | 503 | The server sends as many artifact files as it allows at once. |
+| `drift_days_out_of_range` | 422 | `days` is outside what the drift history keeps. |
+| `graph_busy` | 503 | The metadata graph question took too long; ask again later, or a narrower one. |
+| `host_not_allowed` | 421 | The `Host` header is not the instance's public address. |
+| `http_error` | 4xx | Another refusal of the HTTP layer, by its status. |
+| `internal_error` | 5xx | The server failed unexpectedly; the cause is in its log. |
+| `invalid` | 422 | A value is not allowed; the message says which and why, and `field` names it where known. |
+| `invalid_request` | 422 | The request does not fit the route's parameters or body; `problems` lists each problem. |
+| `is_a_model` | 409 | The name is a model's, so no plain artifact version may be stored under it. |
+| `kept_after_check` | 409 | The table was kept after a failed check, so a task may not read it yet. |
+| `link_unusable` | 410 | The sign-in link was used, withdrawn, expired or is not known; `state` says which. |
+| `method_not_allowed` | 405 | The path does not take this method; `Allow` lists the ones it takes. |
+| `model_commit_task_only` | 403 | A model version is stored by its own task only. |
+| `model_feature_columns` | 422 | The recorded columns are not the ones the feature tables have. |
+| `model_feature_columns_added` | 409 | A feature table got columns while the task ran; run it again. |
+| `model_feature_columns_unknown` | 409 | The columns a feature table had when it was read cannot be found. |
+| `model_needs_record` | 422 | A model's task stored a version without a training record. |
+| `model_pointer_not_found` | 404 | The model has no pointer of this name. |
+| `model_read_not_an_input` | 422 | The training record names a parameter that is not an input of the asset. |
+| `model_read_not_yours` | 422 | The training record names a query of another task or attempt. |
+| `model_read_outside_input` | 422 | The training record names a query that read more than the input it belongs to. |
+| `model_record_invalid` | 422 | The training record is malformed or over a limit. |
+| `model_tracking_not_granted` | 403 | The task may not write the model's tracking tables. |
+| `model_tracking_not_own` | 422 | A tracking table's name belongs to a table the model did not create. |
+| `model_tracking_refused` | 403 | The version is stored, but its tracking rows were refused. |
+| `model_training_set_changed` | 422 | The training set names other tables than the deployed project version does. |
+| `model_version_pointed` | 409 | A pointer names the version, so it cannot be deleted. |
+| `model_version_without_record` | 404 | The version was stored without a training record. |
+| `name_reserved` | 422 | The name ends in two underscores and a word, which Lakana keeps for its own tables. |
+| `no_checked_snapshot` | 409 | The check result names no snapshot to read rows from. |
+| `no_model_version_yet` | 404 | The model has no stored version yet. |
+| `no_passkey` | 409 | The account has no passkey to touch. |
+| `no_worker` | 503 | No running worker could take the work. |
+| `not_a_model` | 404 | The artifact is not a model. |
+| `not_acceptable` | 406 | The server has none of the media types asked for. |
+| `not_authenticated` | 401 | The token or browser session is missing, wrong, expired or revoked. |
+| `not_found` | 404 | What the request names does not exist, or you may not know that it does. |
+| `not_published` | 409 | The table's first build did not finish, or failed a check. |
+| `oidc_off` | 409 | Sign-in through an identity provider is not set up. |
+| `oidc_sign_in_refused` | 403 | The identity provider's sign-in was refused; `reason` says why. |
+| `origin_not_allowed` | 403 | A browser sent the request from another site. |
+| `passkey_refused` | 403 | The passkey ceremony failed; the session goes on. |
+| `passkey_required` | 403 | Add a passkey first: the session came from a setup, invite or recovery link. |
+| `payload_too_large` | 413 | The request body is larger than the server accepts. |
+| `permission_denied` | 403 | Signed in, but not allowed to do this. |
+| `provider_sign_in_required` | 403 | This person signs in through the identity provider only. |
+| `provider_step_up_required` | 409 | This person confirms by signing in at the identity provider again. |
+| `repository_checks_open` | 429 | You have as many repository checks waiting or running as one person may. |
+| `result_file_limit` | 429, 503 | Your own result files are still being prepared or downloaded (429), or the server prepares as many as it allows at once (503). |
+| `result_gone` | 410 | The stored result was removed for good; run it again. |
+| `result_page_limit` | 429, 503 | You already have a result page being prepared (429), or the server prepares as many as it allows at once (503). |
+| `route_not_found` | 404 | The server has no such path: check the URL, or the server is older than the client. |
+| `schema_mismatch` | 422 | The rows do not fit the table's schema. |
+| `secret_binding_refused` | 403 | A secret may not be named or moved this way; `reason` says why. |
+| `secret_use_refused` | 422 | The secret is not bound to this use; the message says what to do. |
+| `session_ended` | 401 | The browser session ended; `reason` says why. |
+| `slow_down` | 429 | A command-line sign-in was asked about too soon. |
+| `sql_refused` | 422 | The SQL is not allowed; the message says what and where. |
+| `step_up_required` | 403 | The action needs a passkey touch within the last 15 minutes. |
+| `storage_refused` | 502 | The storage refused the environment's credentials. |
+| `storage_unavailable` | 503 | The storage did not answer. |
+| `table_profile_not_found` | 404 | The table has no such profile. |
+| `table_uploads_open` | 429 | You have as many open table uploads as one principal may; commit or abort one. |
+| `token_only_route` | 403 | The route is for code with a token, not for a browser session. |
+| `too_many_attempts` | 429 | Too many sign-in attempts from this address, or wrong codes for this account. |
+| `too_many_requests` | 429 | Another limit of requests. |
+| `unsupported_media_type` | 415 | The request body is of a type the route does not take. |
+| `unsupported_picture` | 415 | The picture is not a JPEG, PNG or WebP. |
+| `unsupported_table` | 500 | Lakana cannot read this object as a table. |
+| `upload_commit_running` | 409 | The upload's commit still runs; send it again later for its result. |
+| `upload_outcome_unknown` | 409 | The upload's commit was interrupted; look at the table before sending the rows again. |
+| `write_outcome_unknown` | 500 | Whether the write landed is not known; look at the table before writing again. |
 
 ## The routes, by area
 

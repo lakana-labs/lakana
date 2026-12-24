@@ -261,7 +261,7 @@ describe("AddGrantDialog", () => {
         "GET /api/v1/sign-in/session": STALE_SESSION,
         "POST /api/v1/sign-in/step-up/options": {
           status: 409,
-          body: { type: "NoPasskeyError", detail: "Your account has no passkey at this address." },
+          body: { code: "no_passkey", detail: "Your account has no passkey at this address." },
         },
       }),
     );
@@ -336,7 +336,7 @@ describe("AddGrantDialog", () => {
       grantRoutes({
         "POST /api/v1/grants": {
           status: 404,
-          body: { detail: "No principal named 'mario'.", type: "NotFoundError" },
+          body: { detail: "No principal named 'mario'.", code: "not_found" },
         },
       }),
     );

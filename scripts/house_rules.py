@@ -49,7 +49,9 @@ RULES = {
         "Every value is lower snake_case, outside the seven UPPER enums the conventions name."
     ),
     "rest-closed-query-enum": "A ?sort= or ?order= declares its values as an enum.",
-    "rest-delete-204": "A delete answers 204 and no body.",
+    "rest-delete-204": (
+        "A delete answers 204 and no body; only an artifact version's answers what it freed."
+    ),
     "rest-error-code": "Every error body carries a code.",
     "sdk-paging-name": "Paging is list() and iter(); no list_page, list_all or iter_all.",
     "sdk-environment-first": "The environment is a method's first parameter, by position.",
@@ -76,6 +78,12 @@ UPPER_FAMILIES = (
 
 KEPT_VALUES = {"cert-authority"}
 """Values that keep their spelling: ``cert-authority`` is OpenSSH's own word."""
+
+DELETES_WITH_AN_ANSWER = {
+    "DELETE /api/v1/environments/{}/namespaces/{}/artifacts/{}/versions/{}",
+}
+"""The deletes that keep 200 and a body, by route. An artifact version's answer says which files it
+freed and which it kept and why, facts no other route has once the version is deleted."""
 
 CLOSED_QUERY_PARAMETERS = {"sort", "order"}
 
@@ -574,7 +582,7 @@ def rest_violations(document: Json) -> Iterator[Violation]:
         yield from _closed_query_violations(document, operation, route)
         yield from _error_violations(document, operation, route)
         yield from _enum_violations(document, operation, route)
-        if route.startswith("DELETE "):
+        if route.startswith("DELETE ") and route not in DELETES_WITH_AN_ANSWER:
             responses = operation.get("responses", {})
             statuses = sorted(s for s in responses if s.startswith("2"))
             if statuses != ["204"] or responses["204"].get("content"):

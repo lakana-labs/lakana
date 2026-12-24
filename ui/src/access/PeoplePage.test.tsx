@@ -324,7 +324,7 @@ describe("PeoplePage's New service account", () => {
       routes: peopleRoutes({
         "POST /api/v1/principals": {
           status: 409,
-          body: { detail: "Principal 'kim' already exists.", type: "AlreadyExistsError" },
+          body: { detail: "Principal 'kim' already exists.", code: "already_exists" },
         },
       }),
     });

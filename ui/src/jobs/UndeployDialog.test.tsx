@@ -195,7 +195,7 @@ describe("UndeployDialog", () => {
       "Run 1a2b3c4d of 'analytics' is active in 'prod'; cancel it or wait for it to finish before undeploying.";
     const { onDone, user } = renderDialog({
       [JOBS]: THE_JOBS,
-      [UNDEPLOY]: { status: 409, body: { type: "ConflictError", detail: sentence } },
+      [UNDEPLOY]: { status: 409, body: { code: "conflict", detail: sentence } },
     });
     await user.type(await screen.findByRole("textbox"), "analytics");
 
@@ -237,7 +237,7 @@ describe("UndeployDialog", () => {
 
   it("offers no Undeploy while the jobs cannot be read, so it never removes one it did not name", async () => {
     const { server, onCancel, user } = renderDialog({
-      [JOBS]: { status: 503, body: { type: "Unavailable", detail: "The server is busy." } },
+      [JOBS]: { status: 503, body: { code: "service_unavailable", detail: "The server is busy." } },
     });
 
     expect(await screen.findByRole("alert")).toHaveTextContent("The server is busy.");

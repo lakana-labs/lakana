@@ -237,9 +237,9 @@ export function setRunAs(
  *
  * @param environment - The environment.
  * @param repository - The deployed repository.
- * @returns The deployment without a binding.
+ * @returns When it is removed.
  * @throws {ApiError} for a refusal.
  */
-export function clearRunAs(environment: string, repository: string): Promise<DeploymentOut> {
-  return api.request<DeploymentOut>("DELETE", runAsPath(environment, repository));
+export function clearRunAs(environment: string, repository: string): Promise<void> {
+  return api.request<undefined>("DELETE", runAsPath(environment, repository));
 }

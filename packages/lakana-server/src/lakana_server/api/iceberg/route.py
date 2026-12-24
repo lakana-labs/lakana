@@ -35,6 +35,7 @@ from lakana_core.errors import (
     ValidationError,
 )
 from lakana_server.api.routing import AuthenticateFirstRoute
+from lakana_server.errors import iceberg_error
 
 logger = logging.getLogger(__name__)
 """Logger for exceptions outside the caught vocabulary.
@@ -115,7 +116,7 @@ def _error_response(exc: Exception, status_code: int, message: str) -> JSONRespo
     headers = {"Retry-After": "5"} if isinstance(exc, StorageUnavailableError) else None
     return JSONResponse(
         status_code=status_code,
-        content={"error": {"message": message, "type": type(exc).__name__, "code": status_code}},
+        content=iceberg_error(type(exc).__name__, status_code, message),
         headers=headers,
     )
 

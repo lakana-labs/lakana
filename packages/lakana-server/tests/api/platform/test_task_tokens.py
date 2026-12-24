@@ -602,7 +602,7 @@ def test_minting_from_a_browser_is_still_refused(browser_client: TestClient) -> 
     )
 
     assert response.status_code == 403, response.text
-    assert response.json()["type"] == "TokenOnlyRoute"
+    assert response.json()["code"] == "token_only_route"
 
 
 def test_a_non_administrators_session_cannot_revoke_anothers_task_token(

@@ -63,16 +63,24 @@ from lakana.cli import (
 from lakana.cli._state import CliError, CliState, ci_oidc_in_use, state_of
 from lakana.cli._unreachable import unreachable_message
 from lakana.errors import (
+    ArtifactCorrupt,
     AuthenticationError,
+    BadRequest,
     ConfigError,
     Conflict,
+    DeployFailed,
+    Gone,
     InvalidResponse,
+    JobStartsNotRecorded,
     LakanaConnectionError,
     LakanaError,
     NotFound,
     PayloadTooLarge,
     PermissionDenied,
     QueryFailed,
+    RateLimited,
+    RequestTimeout,
+    RunFailed,
     ServerError,
     ServerTooOld,
     ValidationError,
@@ -83,15 +91,25 @@ EXIT_CODES: tuple[tuple[type[LakanaError], int], ...] = (
     (AuthenticationError, 4),
     (PermissionDenied, 5),
     (NotFound, 6),
+    (Gone, 6),
     (Conflict, 7),
+    (BadRequest, 8),
     (ValidationError, 8),
     (QueryFailed, 9),
     (PayloadTooLarge, 10),
+    (RateLimited, 15),
     (ServerError, 11),
     (LakanaConnectionError, 11),
+    (InvalidResponse, 11),
+    (DeployFailed, 13),
+    (RunFailed, 13),
+    (RequestTimeout, 14),
+    (JobStartsNotRecorded, 14),
     (ServerTooOld, 16),
+    (ArtifactCorrupt, 17),
 )
-"""SDK error type → process exit code. Documented in `packages/lakana/README.md`."""
+"""SDK error type → process exit code; the first that matches counts, so `RateLimited` comes
+before `ServerError` (a `ServerBusy` is both). Documented in `packages/lakana/README.md`."""
 
 
 class OutputFormat(StrEnum):
@@ -213,7 +231,7 @@ class _LakanaGroup(TyperGroup):
         except TimeoutError as exc:
             query_hint = "check later with 'lakana query status <id>'"
             _output.error(state_of(ctx), "QueryTimeout", str(exc), query_hint)
-            raise typer.Exit(9) from exc
+            raise typer.Exit(14) from exc
         except Exception as exc:
             state = state_of(ctx)
             if state.verbose:

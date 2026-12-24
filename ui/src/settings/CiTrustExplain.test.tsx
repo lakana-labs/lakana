@@ -176,7 +176,7 @@ describe("CiTrustExplain", () => {
         "POST /api/v1/ci-trust-rules/explain": {
           status: 422,
           body: {
-            type: "ValidationError",
+            code: "invalid",
             detail: "Give the issuer, or claims with an iss claim.",
           },
         },

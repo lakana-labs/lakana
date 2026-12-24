@@ -536,21 +536,22 @@ An error answers `detail` (the human message: what was wrong and the next step, 
 string) and `code` (lowercase snake_case, stable for good, from an open list like the log event
 codes; never a Python class name). `field`, `reason` and `state` are optional and keep their
 meaning. A 422 from request validation answers `detail` (one sentence) plus `problems: [...]`.
-`type` (today the Python class name) is deprecated and removed before v1.0.0: a new client never
-branches on it. *(ratchet: `rest-error-code`, every error schema has a required `code`; that
-each code is snake_case is the reviewer's)*
+There is no `type`: no answer names a Python class. *(ratchet: `rest-error-code`, every error
+schema has a required `code`; that each code is snake_case is the reviewer's)*
 
 ```json
 {"detail": "The table gold.x__params ends in two underscores and a word; Lakana keeps these names for its own tables. Choose another name.", "code": "name_reserved", "field": "name"}
 ```
 
-Today the body is `{"detail", "type", "code"}` (`ErrorOut` in `lakana_server/api/responses.py`):
-every `LakanaError` class has a default `code` (`not_found`, `permission_denied`, `invalid`, ...,
-`internal_error` for one no status is mapped to), which a subclass inherits or sets, and a raiser
-names a precise one with `code=` (`PermissionDenied(MODEL_COMMIT_TASK_ONLY,
-code="model_commit_task_only")`). Every error added from now on sets its own. A request-validation
-422 still answers the list of problems under `detail`, with `code: "invalid_request"`; `problems`
-and the removal of `type` come with #969.
+The body is `ErrorOut` in `lakana_server/api/responses.py`. Every `LakanaError` class has a
+default `code` (`not_found`, `permission_denied`, `invalid`, ..., `internal_error` for one no
+status is mapped to), which a subclass inherits or sets, and a raiser names a precise one with
+`code=` (`PermissionDenied(MODEL_COMMIT_TASK_ONLY, code="model_commit_task_only")`). Every error
+added from now on sets its own, and its row in the table of
+`docs/site/reference/rest-api.md` ("Error codes"), which a test compares with the code. A path
+the API does not have answers `route_not_found`, never `not_found`: clients tell an older server
+from a missing object by it. The Iceberg routes (`/v1/`) answer in the shape of their
+specification instead, `{"error": {"message", "type", "code"}}`, an unknown path included.
 
 ### Values
 
@@ -590,16 +591,21 @@ API does not say which action creates)*:
 
 | Situation | Status |
 |---|---|
-| Delete | `204`, no body |
+| Delete | `204`, no body; one exception below |
 | Create | `201`, the created object |
 | Work accepted for later | `202` |
 | Any other action | `200` |
-| A limit reached (per principal or per instance) | `429` with `Retry-After` |
-| The server cannot serve at all | `503` |
+| A limit per principal, token or address reached | `429` with `Retry-After` (whole seconds) |
+| The server is busy for everyone, or cannot serve at all | `503`, with `Retry-After` when asking again may help |
 | A client that disconnected mid-body | `400` |
 
 Example: `DELETE /api/v1/environments/{environment_name}/secrets/{secret_name}` answers 204; a per-principal
-concurrency limit answers 429, not 503 (today's 503s move in #970).
+concurrency limit answers 429, not 503. No client sends a mutation again by itself after a 429.
+One delete answers `200` with a body: `DELETE .../artifacts/{name}/versions/{version}` says which files
+it freed and which it kept and why, which no route can tell afterwards. The rule names that route
+(`DELETES_WITH_AN_ANSWER` in `scripts/house_rules.py`); a new delete answers 204.
+One exception hides which limit it was: beginning an artifact upload answers the same 503 for the
+caller's own second manifest as for a full server.
 
 ### SDK
 
@@ -618,7 +624,11 @@ concurrency limit answers 429, not 503 (today's 503s move in #970).
   The existing names stay as they are (`NotFound`, `Conflict`, `AuthenticationError`,
   `ValidationError`, …); a **new** class takes no `Error` suffix: `BadRequest` (400),
   `RequestTimeout` (408), `Gone` (410), `RateLimited` (429, and 503 with `Retry-After`),
-  `ServerTooOld`. The exception carries the body's `code` once the server sends it.
+  `ServerTooOld`. The class comes from the status, and from the `code` only for `ServerTooOld`; a
+  503 with `Retry-After` is a `ServerBusy`, both a `RateLimited` and a `ServerError`. The
+  exception carries the body's `code`, `field`, `reason`, `state` and `problems`; the SDK branches
+  on `code` and never on `detail`, and gives an error another text with `reworded`
+  (`lakana/errors.py`), which keeps all of them.
 - **Answers:** a data class is frozen and is built by keyword; a new field may come in any
   position (the stability page says positional construction is not promised).
 
@@ -670,12 +680,12 @@ concurrency limit answers 429, not 503 (today's 503s move in #970).
   | 17 | a download did not match its manifest |
   | 130 | Ctrl-C |
 
-  Not on `main` yet: rows 1, 6, 7, 8 and 11 as written, 13 to 15 and 17, and the table's place in the
-  generated CLI reference come with phase 2 (#971). Today a 400, a 410, `InvalidResponse`,
-  `ArtifactCorrupt`, "maintenance not applied", a failed deploy, rollback or run, and a
-  `--timeout` exit 1, 9 or 11; the table in `packages/lakana/README.md` (`EXIT_CODES` in
-  `cli/app.py`) is what the CLI does until then. A new command uses the target table, never a new
-  meaning for an existing number.
+  The table for people is in `packages/lakana/README.md` and the mapping of the SDK's classes in
+  `EXIT_CODES` (`cli/app.py`). Not on `main` yet (#971): row 1 as written (a connection or
+  repository test that is not `ok`, and an access plan with problems, still exit 1) and the table's
+  place in the generated CLI reference. A deploy that succeeded exits 0 even when its `--timeout`
+  ended before every job start was recorded; `JobStartsNotRecorded` exits 14 only where a command
+  lets it through. A new command uses the table, never a new meaning for an existing number.
 
 ### Settings
 

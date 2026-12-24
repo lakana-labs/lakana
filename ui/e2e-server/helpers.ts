@@ -772,7 +772,7 @@ export async function recordOrphanedVersion(
     kind: "https",
     url: `https://github.com/acme/${repository}.git`,
   });
-  const database = new DatabaseSync(resolve(import.meta.dirname, "..", ".e2e-server", "lakana.db"));
+  const database = serverDatabase();
   try {
     const ids = (sql: string, name: string): string =>
       (database.prepare(sql).get(name) as { id: string }).id;
@@ -886,7 +886,7 @@ export async function recordDeployHistory(
     kind: "https",
     url: `https://github.com/acme/${repository}.git`,
   });
-  const database = new DatabaseSync(resolve(import.meta.dirname, "..", ".e2e-server", "lakana.db"));
+  const database = serverDatabase();
   try {
     const ids = (sql: string, name: string): string =>
       (database.prepare(sql).get(name) as { id: string }).id;
@@ -980,7 +980,9 @@ export async function recordDeployHistory(
  * @returns The database; close it when done.
  */
 function serverDatabase(): DatabaseSync {
-  return new DatabaseSync(resolve(import.meta.dirname, "..", ".e2e-server", "lakana.db"));
+  return new DatabaseSync(resolve(import.meta.dirname, "..", ".e2e-server", "lakana.db"), {
+    timeout: 5_000,
+  });
 }
 
 /**
@@ -1370,7 +1372,7 @@ export async function connectionStatus(
  */
 export function ageThePasskeyTouch(name: string): void {
   const anHourAgo = sqliteTime(new Date(Date.now() - 3_600_000));
-  const database = new DatabaseSync(resolve(import.meta.dirname, "..", ".e2e-server", "lakana.db"));
+  const database = serverDatabase();
   try {
     const changed = database
       .prepare(
@@ -1387,7 +1389,7 @@ export function ageThePasskeyTouch(name: string): void {
   }
 }
 
-/** What the page says for the server's 409 `NoPasskeyError`: the account has no passkey to touch. */
+/** What the page says for the server's 409 `no_passkey`: the account has no passkey to touch. */
 export const NO_PASSKEY =
   "Your account has no passkey yet, and this action needs a passkey touch. Add one first under Passkeys and sessions, in the menu under your name, then try again.";
 

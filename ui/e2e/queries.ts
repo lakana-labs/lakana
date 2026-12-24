@@ -397,7 +397,7 @@ export async function stubQueries(page: Page): Promise<string[]> {
           await route.fulfill({
             status: 409,
             json: {
-              type: "SavedQueryNameTaken",
+              code: "saved_query_name_taken",
               detail: `You already have a saved query named ${String(body["name"])} in ${environment}.`,
             },
           });

@@ -27,7 +27,7 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 
 Answer fields: `CiTokenOut`
 
@@ -63,8 +63,8 @@ Answers:
 | `400` | The client closed the connection before the request body arrived in full. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 
 Answer fields: `TokenIssueOut`
 
@@ -95,8 +95,8 @@ Answers:
 | `400` | The client closed the connection before the request body arrived in full. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 
 Answer fields: `CliDeviceOut`
 
@@ -112,7 +112,7 @@ Answer fields: `CliDeviceOut`
 
 Ask whether a sign-in of `lakana login --device` was approved
 
-Needs no credential: the device code is the proof. Answers ``pending`` until someone decides, then ``approved`` with the token once, or ``denied``; ``expired`` after 10 minutes and after the token was handed out. 429 with ``error: slow_down`` when asked again sooner than 5 seconds; 400 for an unknown device code.
+Needs no credential: the device code is the proof. Answers ``pending`` until someone decides, then ``approved`` with the token once, or ``denied``; ``expired`` after 10 minutes and after the token was handed out. 429 `slow_down` when asked again sooner than 5 seconds; 400 for an unknown device code.
 
 Request body (application/json, required): `CliDevicePollIn`
 
@@ -128,8 +128,8 @@ Answers:
 | `400` | The client closed the connection before the request body arrived in full. | `ErrorOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `413` | The request body is larger than the server accepts. | `ErrorOut` |
-| `429` | Too many requests, over a limit the server keeps (today only the sign-in routes have one); ask again after the seconds in `Retry-After`. | `ErrorOut` |
-| `422` | The parameters or the body do not match what the route takes; `detail` lists each problem and where it is. | `HTTPValidationError` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 
 Answer fields: `CliDevicePollOut`
 

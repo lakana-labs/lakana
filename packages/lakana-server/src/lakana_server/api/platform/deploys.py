@@ -355,7 +355,7 @@ def set_run_as(
     """Set the service account a deployment runs as.
 
     From the web interface it needs a passkey touch within the last 15 minutes (403
-    `StepUpRequired`); a token never does.
+    `step_up_required`); a token never does.
 
     Binds the service account whose rights the runs of this deployment use to write. Needs
     `MANAGE_ENVIRONMENT` on the environment. Answers 404 when the environment, repository,
@@ -383,15 +383,13 @@ def set_run_as(
     return _deployment_out(service.set_run_as(principal, env, repo, body.principal))
 
 
-@router.delete(
-    "/deployments/{repo}/run-as", response_model=DeploymentOut, responses=errors(403, 404)
-)
+@router.delete("/deployments/{repo}/run-as", status_code=204, responses=errors(403, 404))
 def clear_run_as(
     env: str,
     repo: str,
     principal: PrincipalRef = Depends(get_principal),
     service: DeployService = Depends(get_deploy_service),
-) -> DeploymentOut:
+) -> None:
     """Remove the service account of a deployment.
 
     Removes the binding. Needs `MANAGE_ENVIRONMENT` on the environment. Answers 404 when the
@@ -407,13 +405,8 @@ def clear_run_as(
         The authenticated caller.
     service
         The deploy service.
-
-    Returns
-    -------
-    DeploymentOut
-        The deployment without a binding.
     """
-    return _deployment_out(service.clear_run_as(principal, env, repo))
+    service.clear_run_as(principal, env, repo)
 
 
 @router.delete("/deployments/{repo}", status_code=204, responses=errors(403, 404, 409))
@@ -701,7 +694,7 @@ def mark_stored_credential_rotated(
     and when, and records `CREDENTIAL_ROTATED` in the audit log. A later scan that finds the
     line in another stored version lists it again. Rotate the credential where it was issued
     first: this changes nothing in storage. Needs `MANAGE_ENVIRONMENT`; a browser session whose
-    last passkey touch is older than 15 minutes is asked for one first (403 `StepUpRequired`); a
+    last passkey touch is older than 15 minutes is asked for one first (403 `step_up_required`); a
     token never is. Answers 404 when the environment or the row does not exist there.
 
     Parameters

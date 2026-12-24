@@ -74,7 +74,7 @@ export function UndropDialog({
           ),
         );
       } catch (error) {
-        if (taken === null && error instanceof ApiError && error.type === "AlreadyExistsError") {
+        if (taken === null && error instanceof ApiError && error.code === "already_exists") {
           setTaken(markedText(error.detail));
           return;
         }

@@ -772,6 +772,7 @@ jobs:
             packages/lakana-core/tests/test_table_drift.py
             packages/lakana-server/tests/api/platform/test_tables_definition.py
             packages/lakana-server/tests/test_configuration.py
+            packages/lakana-server/tests/test_errors.py
             packages/lakana-worker/tests/test_pipeline_views.py
             packages/lakana/tests/cli/test_app.py
             packages/lakana/tests/cli/test_exit_codes_pinned.py

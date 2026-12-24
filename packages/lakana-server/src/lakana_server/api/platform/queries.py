@@ -883,11 +883,12 @@ def _whole_result(
             close=_nothing,
         )
     if open_files.try_acquire(principal.id) is not None:
-        raise ResultFileLimitError(_OPEN_FILES_HELD)
+        raise ResultFileLimitError(_OPEN_FILES_HELD, own=True)
     busy = limiter.try_acquire(principal.id)
     if busy is not None:
         open_files.release(principal.id)
-        raise ResultFileLimitError(_OWN_FILE_BUSY if busy == "own" else _ALL_FILES_BUSY)
+        own = busy == "own"
+        raise ResultFileLimitError(_OWN_FILE_BUSY if own else _ALL_FILES_BUSY, own=own)
     target = None
     try:
         content = _stored_file(storage, run, environment=env)
@@ -1013,9 +1014,9 @@ def get_query_result(
     stored in parts (`batch_rows`) is read one part at a time with `part` (from 0), each an Arrow
     IPC file, only by the task's own token bound to its attempt (anyone else gets 404); without
     `part` it answers 409 naming the parts, a part past the last 404, and once the task ended and
-    its parts were removed, 410. A part is not audited as an export. Answers 503 with `Retry-After:
-    1` while you already have a JSON page or a CSV or spreadsheet file being prepared, while 2 of
-    your CSV or spreadsheet files are still being downloaded, or while the server is preparing as
+    its parts were removed, 410. A part is not audited as an export. Answers 429 with `Retry-After:
+    1` while you already have a JSON page or a CSV or spreadsheet file being prepared or 2 of your
+    CSV or spreadsheet files are still being downloaded, and 503 while the server is preparing as
     many as it allows at once.
 
     Parameters
@@ -1087,14 +1088,14 @@ def get_query_result(
         that neither CSV nor a spreadsheet holds, or the file or one row would pass its size
         limit. The message names the Arrow download instead.
     lakana_server.errors.ResultPageLimitError
-        Mapped to 503 with `Retry-After: 1`: the caller already has a JSON page being
-        prepared, or every slot of this process is taken. The slot is given back once the
+        With `Retry-After: 1`: 429 when the caller already has a JSON page being prepared, 503
+        when every slot of this process is taken. The slot is given back once the
         page's bytes are built, before they are sent.
     lakana_server.errors.ResultFileLimitError
-        Mapped to 503 with `Retry-After: 1`, before any read or audit: the caller already has
-        a CSV or spreadsheet file being prepared (one at a time), or this process prepares two
+        With `Retry-After: 1`, before any read or audit: 429 when the caller already has a CSV
+        or spreadsheet file being prepared (one at a time), 503 when this process prepares two
         already. The slot is held while the file is written to a temporary file and given back
-        before its first byte is sent, so a slow reader holds none. Also when the caller
+        before its first byte is sent, so a slow reader holds none. Also 429 when the caller
         already holds 2 prepared files whose responses have not closed them yet (being
         downloaded, or not yet started), which bounds the temporary files one person keeps.
     """
@@ -1150,7 +1151,8 @@ def get_query_result(
     limiter: ThreadSafeConcurrencyLimiter = request.app.state.json_page_limiter
     busy = limiter.try_acquire(principal.id)
     if busy is not None:
-        raise ResultPageLimitError(_OWN_PAGE_BUSY if busy == "own" else _ALL_PAGES_BUSY)
+        own = busy == "own"
+        raise ResultPageLimitError(_OWN_PAGE_BUSY if own else _ALL_PAGES_BUSY, own=own)
     try:
         resolved = StorageResolver(session, key_provider).for_environment(env)
         body = _json_result(

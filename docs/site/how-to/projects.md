@@ -697,7 +697,7 @@ These CI files dry-run pull/merge requests against `dev` with `LAKANA_TOKEN_DEV`
 ### What both kinds of CI file do
 
 Every `lakana deploy` in them passes `--timeout 1800`, so a deploy that has not ended after 30
-minutes fails the job (exit 1) instead of holding it until the runner's own limit.
+minutes fails the job (exit 14) instead of holding it until the runner's own limit.
 
 The job that deploys to prod installs `lakana` from one index, not from whichever index pip
 happens to know. Both CI files install with

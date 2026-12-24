@@ -531,7 +531,7 @@ def test_an_older_server_without_the_routes_says_to_upgrade() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.params.get("environment") == "nowhere":
             return httpx.Response(
-                404, json={"detail": "No environment named 'nowhere'.", "type": "NotFoundError"}
+                404, json={"detail": "No environment named 'nowhere'.", "code": "not_found"}
             )
         return httpx.Response(404, json={"detail": "Not Found"})
 

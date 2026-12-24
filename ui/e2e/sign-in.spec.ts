@@ -44,7 +44,7 @@ async function fakeServer(page: Page): Promise<{ sent: Request[] }> {
     session === null
       ? route.fulfill({
           status: 401,
-          json: { detail: "Sign in.", type: "AuthenticationError" },
+          json: { detail: "Sign in.", code: "not_authenticated" },
         })
       : route.fulfill({ json: session }),
   );

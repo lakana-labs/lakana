@@ -187,7 +187,7 @@ describe("PackageIndexesPlace", () => {
       asReader({
         "GET /api/v1/package-indexes": {
           status: 403,
-          body: { type: "PermissionDenied", detail: "Not allowed." },
+          body: { code: "permission_denied", detail: "Not allowed." },
         },
       }),
     );

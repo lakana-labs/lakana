@@ -125,7 +125,7 @@ function created(stepUpFirst = false): FakeRoute {
   return () => {
     tries += 1;
     return stepUpFirst && tries === 1
-      ? { status: 403, body: { type: "StepUpRequired", detail: "Touch your passkey." } }
+      ? { status: 403, body: { code: "step_up_required", detail: "Touch your passkey." } }
       : { status: 201, body: aConnection({ environment: "dev", last_test: null }) };
   };
 }
@@ -629,7 +629,7 @@ describe("ConnectionForm, add", () => {
       "POST /api/v1/environments/dev/connections": created(true),
       "POST /api/v1/sign-in/step-up/options": {
         status: 409,
-        body: { type: "NoPasskeyError", detail: "You have no passkey." },
+        body: { code: "no_passkey", detail: "You have no passkey." },
       },
     });
     await fillPostgres(user);
@@ -652,7 +652,7 @@ describe("ConnectionForm, add", () => {
       "POST /api/v1/environments/dev/connections": {
         status: 422,
         body: {
-          type: "ValidationError",
+          code: "invalid",
           detail: "address.host: db .example.org is not a host name.",
         },
       },
@@ -787,7 +787,7 @@ function saved(stepUpFirst = false): FakeRoute {
   return () => {
     tries += 1;
     return stepUpFirst && tries === 1
-      ? { status: 403, body: { type: "StepUpRequired", detail: "Touch your passkey." } }
+      ? { status: 403, body: { code: "step_up_required", detail: "Touch your passkey." } }
       : { status: 200, body: { ...STORED, updated_at: "2026-11-03T10:00:00Z" } };
   };
 }
@@ -1192,7 +1192,7 @@ function refusedFirst(ok: FakeRoute): { route: FakeRoute; accept: () => void } {
   return {
     route: (request) =>
       refuse
-        ? { status: 422, body: { type: "ValidationError", detail: "address.host is not valid." } }
+        ? { status: 422, body: { code: "invalid", detail: "address.host is not valid." } }
         : typeof ok === "function"
           ? ok(request)
           : ok,

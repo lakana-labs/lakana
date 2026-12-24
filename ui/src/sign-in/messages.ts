@@ -39,10 +39,10 @@ const ENDED_REASONS = new Set([
  * Whether a step-up failed because the person's account has no passkey to touch.
  *
  * @param error - What was thrown.
- * @returns True for the server's 409 `NoPasskeyError`.
+ * @returns True for the server's 409 `no_passkey`.
  */
 export function needsPasskey(error: unknown): boolean {
-  return error instanceof ApiError && error.type === "NoPasskeyError";
+  return error instanceof ApiError && error.code === "no_passkey";
 }
 
 /**
@@ -68,7 +68,7 @@ export function problemText(t: TFunction, error: unknown): string {
     return t("errors.providerRedirect");
   }
   if (error instanceof ApiError) {
-    return error.type === "NetworkError" ? t("errors.unreachable") : markedText(error.detail);
+    return error.code === "network_error" ? t("errors.unreachable") : markedText(error.detail);
   }
   return t("errors.unexpected");
 }

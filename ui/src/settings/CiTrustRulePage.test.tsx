@@ -166,7 +166,7 @@ describe("CiTrustRulePage", () => {
         [`POST ${API}/enable`]: {
           status: 422,
           body: {
-            type: "ValidationError",
+            code: "invalid",
             detail: "A GitHub rule must also pin how the run was started.",
           },
         },
@@ -221,7 +221,7 @@ describe("CiTrustRulePage", () => {
       routes: ciTrustRoutes({
         [`PATCH ${API}`]: {
           status: 404,
-          body: { type: "NotFoundError", detail: "No principal named 'ci-pord'." },
+          body: { code: "not_found", detail: "No principal named 'ci-pord'." },
         },
       }),
     });

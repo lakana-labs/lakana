@@ -379,7 +379,7 @@ def start_oidc_sign_in(
     `link_id` and `secret`, the flow accepts that invite or uses that recovery link: the link
     is checked here (410 with `state` as `/links/redeem` answers, a wrong secret like an
     unknown link) and used only at the finish. Answers 409 while OIDC sign-in is off, 403
-    `OidcSignInRefused` (`reason: provider_unreachable`) when the provider did not answer the
+    `oidc_sign_in_refused` (`reason: provider_unreachable`) when the provider did not answer the
     server's latest request (repeated once it is a minute old), with a sentence that names the
     provider: the browser is not sent to a provider that is down;
     422 for a link of another kind, and 429 past
@@ -504,7 +504,7 @@ def finish_oidc_sign_in(
     person in (a linked person only as the same identity, `identity_mismatch` otherwise) and
     links an unlinked one. The link is used here, so one withdrawn or used since the start
     answers `link_unusable` and changes nothing. A provider sign-in is no passkey touch: an
-    action that needs step-up asks for one. Otherwise 403 `OidcSignInRefused` with `reason`:
+    action that needs step-up asks for one. Otherwise 403 `oidc_sign_in_refused` with `reason`:
     `not_linked` (ask an administrator for an invite), `deactivated`, `token_invalid`,
     `provider_unreachable`, `provider_refused`, `flow_expired` (no flow cookie, or a flow that
     was used, never called back or older than 10 minutes), or when linking `identity_taken`,
@@ -669,11 +669,11 @@ def start_oidc_link(
     """Start linking your account to the identity provider, from your profile.
 
     Needs a browser session with a passkey touch from the last 15 minutes (403
-    `StepUpRequired`). Answers the provider's sign-in page: send the browser there; the
+    `step_up_required`). Answers the provider's sign-in page: send the browser there; the
     provider sends it back to `<LAKANA_UI__PUBLIC_URL>/sign-in/oidc/confirmed`, which finishes
     with `POST /api/v1/sign-in/oidc/finish-in-session`. Once linked you sign in only through
     the provider: your passkeys stay stored, unused, and no session ends. 403
-    `OidcSignInRefused` with `reason` `already_linked`, `cannot_link_operator` (the server
+    `oidc_sign_in_refused` with `reason` `already_linked`, `cannot_link_operator` (the server
     operator's account) or `last_unlinked_admin` (the last administrator who signs in with a
     passkey, who keeps the way in when the provider is down); 409 for a token.
 
@@ -733,7 +733,7 @@ def start_oidc_step_up(
     """Start confirming your browser session at the identity provider (provider step-up).
 
     For a person linked to the provider, who signs in only there: it stands in for the passkey
-    touch that actions such as creating a token ask for (403 `StepUpRequired`). The provider is
+    touch that actions such as creating a token ask for (403 `step_up_required`). The provider is
     asked for a fresh sign-in (`prompt=login`, `max_age=0`), and the finish checks the
     `auth_time` it reports. Then press the action again: for 15 minutes it needs no other
     confirmation. 409 for a token, or for a person who is not linked (confirm with a passkey,
@@ -796,7 +796,7 @@ def finish_oidc_in_session(
 
     The interface's page at `/sign-in/oidc/confirmed` calls this once, with the session's
     CSRF token: the session stays, and so does its token. A link links the caller to the
-    identity the provider verified (403 `OidcSignInRefused` `identity_taken` when another
+    identity the provider verified (403 `oidc_sign_in_refused` `identity_taken` when another
     account holds it, `last_unlinked_admin`). A step-up needs the caller's own identity
     (`identity_mismatch` otherwise) and an `auth_time` no earlier than the start, less 60
     seconds (`auth_too_old`, also when the provider sent none); it then counts as the

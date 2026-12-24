@@ -98,7 +98,7 @@ One row per setting with its environment variable, its value and whether the ser
 
 Usage: `lakana deploy [OPTIONS] [repo]`
 
-Deploy REPO to an environment; exit 1 if the deploy fails.
+Deploy REPO to an environment; exit 13 if the deploy fails.
 
 In a CI job, LAKANA_OIDC=github or LAKANA_OIDC=gitlab (or LAKANA_OIDC_TOKEN) exchanges the job's OIDC ID token for a one-deploy CI token instead of reading a stored token.
 
@@ -155,7 +155,7 @@ One page at a time; the last line names the command for the next page when there
 
 Usage: `lakana run [OPTIONS] [repo]`
 
-Run REPO's deployed project version; exit 0 on success, 1 otherwise, 7 if one is active.
+Run REPO's deployed project version; exit 0 on success, 13 if it fails, 7 if one is active.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

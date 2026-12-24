@@ -272,7 +272,7 @@ describe("a version's facts", () => {
     renderAt(`${PAGE}/versions/7`, {
       [`GET ${ARTIFACT_API}/versions/7`]: {
         status: 404,
-        body: { type: "NotFoundError", detail: "Version 7 of gold.churn_model was deleted." },
+        body: { code: "not_found", detail: "Version 7 of gold.churn_model was deleted." },
       },
     });
 

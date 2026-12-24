@@ -342,7 +342,7 @@ def _no_read(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     return reads
 
 
-def test_a_second_upload_of_the_same_person_is_503_before_its_body_is_read(
+def test_a_second_upload_of_the_same_person_is_429_before_its_body_is_read(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with Session(client.app.state.engine) as session:
@@ -357,7 +357,7 @@ def test_a_second_upload_of_the_same_person_is_503_before_its_body_is_read(
         busy = _put(client, _MINE, AUTH_HEADER, _jpeg(), "image/jpeg")
     finally:
         client.app.state.picture_principals.discard(principal_id)
-    assert busy.status_code == 503
+    assert busy.status_code == 429
     assert busy.headers["Retry-After"] == "1"
     assert busy.json()["detail"] == _YOURS_BUSY
     assert reads == []

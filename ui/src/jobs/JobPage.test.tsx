@@ -309,7 +309,7 @@ describe("JobPage", () => {
         [`GET ${ENV}/jobs/nightly_sales`]: {
           status: 404,
           body: {
-            type: "NotFoundError",
+            code: "not_found",
             detail: "No job nightly_\u202Esales is deployed in prod.",
           },
         },

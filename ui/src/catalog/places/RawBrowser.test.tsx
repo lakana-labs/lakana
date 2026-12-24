@@ -110,7 +110,7 @@ describe("RawBrowser", () => {
     const { user, server } = renderBrowser({
       "GET /api/v1/environments/prod/raw": {
         status: 403,
-        body: { type: "PermissionDenied", detail },
+        body: { code: "permission_denied", detail },
       },
     });
 

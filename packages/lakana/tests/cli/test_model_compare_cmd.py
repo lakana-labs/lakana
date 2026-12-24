@@ -300,7 +300,6 @@ def test_model_compare_marks_a_deleted_version(tmp_path: Path) -> None:
 
 _REFUSAL = {
     "detail": "'ana' may not READ_TABLE this.",
-    "type": "PermissionDenied",
     "code": "permission_denied",
 }
 """The server's answer to a reader without READ_TABLE on a model's name, whether or not the model
@@ -347,7 +346,7 @@ def test_model_compare_a_missing_version_names_the_next_step(tmp_path: Path) -> 
         "GET",
         f"{_CHURN}/versions/9",
         status=404,
-        json={"detail": "gold.churn_model has no version 9.", "type": "NotFoundError"},
+        json={"detail": "gold.churn_model has no version 9.", "code": "not_found"},
     )
     result = _compare(tmp_path, api, "gold.churn_model", "9")
     assert result.exit_code == 6
@@ -504,7 +503,6 @@ def test_model_compare_does_not_call_a_deleted_pointer_version_live(tmp_path: Pa
 
 _BUSY = {
     "detail": "The lineage graph is busy; try again in a minute.",
-    "type": "GraphBusyError",
     "code": "graph_busy",
 }
 

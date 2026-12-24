@@ -1493,7 +1493,7 @@ with it; the `MODEL_POINTER_MOVED` events in the audit log stay.
 ## Error codes
 
 Every error answer of the model routes carries a `code`, a stable name in lower snake case that a
-program tells refusals apart by, beside `detail` (the message) and `type`; the CLI's `--output
+program tells refusals apart by, beside `detail` (the message); the CLI's `--output
 json` error shows it too, and the SDK's exceptions have it as `code`. The model's own codes:
 
 | Code | Status | When |

@@ -21,7 +21,7 @@ from lakana_core.audit.authorization import AuditingAuthorization
 from lakana_core.audit.denial_limiter import DenialAuditLimiter
 from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef, SecurableKind
 from lakana_core.errors import (
-    ConflictError,
+    LimitReachedError,
     NotFoundError,
     NoWorkerError,
     PermissionDenied,
@@ -49,6 +49,7 @@ from lakana_core.projects.probes import (
     PROBE_KEEP,
     PROBE_UNCLAIMED_AFTER,
     PROBES_OPEN_PER_PERSON,
+    PROBES_RETRY_AFTER_SECONDS,
     HostKey,
     RepositoryProbeQueue,
     RepositoryProbeService,
@@ -456,14 +457,16 @@ def test_sixth_open_probe_is_refused(world: World) -> None:
     service = world.service()
     for _ in range(PROBES_OPEN_PER_PERSON):
         service.request_host_keys(world.admin, URL)
-    with pytest.raises(ConflictError, match="5") as refused:
+    with pytest.raises(LimitReachedError, match="5") as refused:
         service.request_host_keys(world.admin, URL)
     assert "at most three and a half minutes after it was asked" in str(refused.value)
+    assert refused.value.code == "repository_checks_open"
+    assert refused.value.retry_after == PROBES_RETRY_AFTER_SECONDS
     service.request_host_keys(world.other_admin, URL)
 
 
 def test_a_probe_claimed_at_the_last_moment_ends_three_and_a_half_minutes_on(world: World) -> None:
-    """The bound the 409 states: two minutes to be claimed plus the worker's 90 s lease (M2)."""
+    """The bound the refusal states: two minutes to be claimed plus the worker's 90 s lease (M2)."""
     probe = world.service().request_host_keys(world.admin, URL)
     last = NOW + PROBE_UNCLAIMED_AFTER - timedelta(seconds=1)
     assert world.queue().claim("w1", lease_seconds=90, now=last) is not None

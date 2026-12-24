@@ -255,7 +255,7 @@ describe("RecoveryLinksPage", () => {
         "GET /api/v1/recovery-links": { status: 200, body: [] },
         "GET /api/v1/principals/nobody": {
           status: 404,
-          body: { type: "NotFoundError", detail: "No principal named 'nobody'." },
+          body: { code: "not_found", detail: "No principal named 'nobody'." },
         },
       },
     });
