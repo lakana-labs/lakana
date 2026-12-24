@@ -155,9 +155,9 @@ const HOME: Record<string, unknown> = {
     get_started_hidden: false,
     update_note_seen: "0.22.0",
   },
-  "/api/v1/principals/admin/recent": [
+  "/api/v1/principals/admin/recent": listPage([
     { kind: "table", environment: "prod", ref: "gold.station_ranking", opened_at: AT },
-  ],
+  ]),
   "/api/v1/info": { version: "0.23.0" },
   // Settings › Status reads it while the status answers the detail.
   "/api/v1/scheduler": {
