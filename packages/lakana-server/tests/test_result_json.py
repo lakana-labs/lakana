@@ -3,6 +3,7 @@
 import ast
 import collections
 import json
+import time
 import uuid
 from collections.abc import Callable
 from decimal import Decimal
@@ -576,6 +577,182 @@ def test_a_dictionary_column_is_cut_once_per_value_and_reads_as_its_text(
     _, as_text = page(pa.table({"c": wrap(text)}), offset=1, limit=50)
     assert as_enum["rows"] == as_text["rows"]
     assert result_json.precut(named).nbytes < 5 * result_json.MAX_STRING_CHARS
+
+
+def list_of(values: pa.Array, size: int) -> pa.Array:
+    """Group values into lists of one size.
+
+    Parameters
+    ----------
+    values : pyarrow.Array
+        The elements.
+    size : int
+        How many elements each list holds.
+
+    Returns
+    -------
+    pyarrow.Array
+        The lists, in the order of the values.
+    """
+    return pa.ListArray.from_arrays(pa.array(range(0, len(values) + 1, size), pa.int32()), values)
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda v: list_of(list_of(v, 3), 2),
+        lambda v: list_of(list_of(v, 3), 2).cast(pa.large_list(pa.large_list(v.type))),
+        lambda v: pa.FixedSizeListArray.from_arrays(v, 6),
+        lambda v: pa.MapArray.from_arrays(list(range(0, 1_201, 6)), pa.array(range(1_200)), v),
+        lambda v: list_of(pa.StructArray.from_arrays([v, pa.array(range(1_200))], ["a", "n"]), 6),
+        lambda v: list_of(
+            pa.UnionArray.from_sparse(
+                pa.array([0, 1] * 600, pa.int8()), [v, pa.array(range(1_200))], ["a", "n"]
+            ),
+            6,
+        ),
+        lambda v: list_of(
+            pa.UnionArray.from_dense(
+                pa.array([0, 1] * 600, pa.int8()),
+                pa.array([n // 2 for n in range(1_200)], pa.int32()),
+                [v, pa.array(range(600))],
+                ["a", "n"],
+            ),
+            6,
+        ),
+        lambda v: pa.ListArray.from_arrays(
+            pa.array(range(0, 1_201, 6), pa.int32()),
+            v,
+            mask=pa.array([n % 3 == 0 for n in range(200)]),
+        ),
+    ],
+    ids=["list", "large-list", "fixed-size-list", "map", "struct", "sparse", "dense", "null-list"],
+)
+def test_the_labels_of_a_list_are_cut_once(
+    wrap: Callable[[pa.Array], pa.Array], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A list of ENUM values reads as the list of its text, and is sliced by index alone."""
+    monkeypatch.setattr(result_json, "MAX_LIST_ITEMS", 4)
+    text = pa.array(["a", None, "bc", "x" * 11_000, ""] * 240)
+    sliced: list[str] = []
+    list_slice = result_json.pc.list_slice  # ty: ignore[missing-attribute]
+
+    def noting(arr: pa.Array, *bounds: int) -> pa.Array:
+        """Note the type of the lists that are sliced.
+
+        Parameters
+        ----------
+        arr : pyarrow.Array
+            The lists.
+        *bounds : int
+            Where each slice starts and stops.
+
+        Returns
+        -------
+        pyarrow.Array
+            What `list_slice` returns.
+        """
+        sliced.append(str(arr.type))
+        return list_slice(arr, *bounds)
+
+    _, as_text = page(pa.table({"c": wrap(text)}), offset=7, limit=20)
+    monkeypatch.setattr(result_json.pc, "list_slice", noting)
+    _, as_enum = page(pa.table({"c": wrap(text.dictionary_encode())}), offset=7, limit=20)
+    assert as_enum["rows"] == as_text["rows"]
+    assert len(as_enum["rows"]) == 20
+    assert sliced and not any("dictionary" in kind for kind in sliced)
+
+
+def null_pairs(rows: int) -> pa.Array:
+    """Build structs of an ENUM value and a pair of untyped NULLs.
+
+    Parameters
+    ----------
+    rows : int
+        How many structs.
+
+    Returns
+    -------
+    pyarrow.Array
+        ``{"e": [null, null], "n": "a"}`` and ``{"e": [null, null], "n": "b"}`` in turn.
+    """
+    pairs = pa.FixedSizeListArray.from_arrays(pa.nulls(2 * rows), 2)
+    names = pa.array(["a", "b"] * rows)[:rows].dictionary_encode()
+    return pa.StructArray.from_arrays([pairs, names], ["e", "n"])
+
+
+@pytest.mark.parametrize("beside", ["nothing", "uuid"])
+def test_an_enum_next_to_an_untyped_null_is_written(beside: str) -> None:
+    """A map or a fixed-size list shows an ENUM value and the untyped NULLs beside it."""
+    values, item = null_pairs(2), {"e": [None, None], "n": "a"}
+    if beside == "uuid":
+        ids = pa.ExtensionArray.from_storage(pa.uuid(), pa.array([UUID_BYTES] * 2, pa.binary(16)))
+        values = pa.StructArray.from_arrays([*values.flatten(), ids], ["e", "n", "u"])
+        item["u"] = str(uuid.UUID(int=1))
+    other = item | {"n": "b"}
+    keys = pa.array(["k", "l"])
+    entries = pa.MapArray.from_arrays(pa.array([0, 1, 2], pa.int32()), keys, values)
+    fixed = pa.FixedSizeListArray.from_arrays(values, 1)
+    _, parsed = page(pa.table({"m": entries, "f": fixed}))
+    assert parsed["rows"] == [
+        [[{"key": "k", "value": item}], [item]],
+        [[{"key": "l", "value": other}], [other]],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("beside", "shown"),
+    [
+        (pa.nulls(2), None),
+        (pa.ListArray.from_arrays(pa.array([0, 0, 0], pa.int32()), pa.nulls(0)), []),
+        (
+            pa.ExtensionArray.from_storage(pa.uuid(), pa.array([UUID_BYTES] * 2, pa.binary(16))),
+            str(uuid.UUID(int=1)),
+        ),
+    ],
+    ids=["null", "empty-list", "uuid"],
+)
+def test_a_union_of_untyped_nulls_is_written_beside_any_field(
+    beside: pa.Array, shown: object
+) -> None:
+    """A union that holds a list of untyped NULLs shows them, whatever the next field is."""
+    pairs = pa.FixedSizeListArray.from_arrays(pa.nulls(4), 2)
+    union = pa.UnionArray.from_sparse(pa.array([0, 0], pa.int8()), [pairs], ["p"])
+    row = pa.StructArray.from_arrays([beside, union], ["n", "u"])
+    lists = pa.ListArray.from_arrays(pa.array([0, 1, 2], pa.int32()), row)
+    _, parsed = page(pa.table({"s": row, "l": lists}))
+    item = {"n": shown, "u": [None, None]}
+    assert parsed["rows"] == [[item, [item]]] * 2
+
+
+def test_a_sliced_map_or_fixed_size_list_keeps_its_rows_and_nulls() -> None:
+    """Rows keep their own elements in a slice, and a NULL row that still holds elements is NULL."""
+    mask = pa.array([False, False, True, False, False])
+    fixed = pa.FixedSizeListArray.from_arrays(null_pairs(10), 2, mask=mask)
+    entries = pa.MapArray.from_arrays(
+        pa.array([0, 1, 3, 5, 5, 7], pa.int32()),
+        pa.array([f"k{n}" for n in range(7)]),
+        null_pairs(7),
+        mask=mask,
+    )
+    _, parsed = page(pa.table({"f": fixed.slice(1, 4), "m": entries.slice(1, 4)}))
+    a, b = ({"e": [None, None], "n": name} for name in "ab")
+    assert parsed["rows"] == [
+        [[a, b], [{"key": "k1", "value": b}, {"key": "k2", "value": a}]],
+        [None, None],
+        [[a, b], []],
+        [[a, b], [{"key": "k5", "value": b}, {"key": "k6", "value": a}]],
+    ]
+
+
+def test_the_labels_of_nested_lists_are_cut_once() -> None:
+    """A page of lists of lists cuts a label once, however many elements name it."""
+    codes = pa.repeat(pa.scalar(0, pa.int8()), 1_000 * 101 * 101)
+    labels = pa.DictionaryArray.from_arrays(codes, pa.array(["x" * 16_000]))
+    start = time.perf_counter()
+    _, parsed = page(pa.table({"c": list_of(list_of(labels, 101), 101)}))
+    assert time.perf_counter() - start < 2
+    assert parsed["rows"][0] == [{"cut": True}]
 
 
 def test_a_page_reads_only_the_dictionary_values_it_names(monkeypatch: pytest.MonkeyPatch) -> None:

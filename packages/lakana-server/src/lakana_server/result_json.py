@@ -27,6 +27,7 @@ import json
 import math
 import uuid
 from collections.abc import Iterable
+from typing import TypeAlias
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -42,6 +43,9 @@ MAX_PAGE_ROWS = 1_000
 DEFAULT_PAGE_ROWS = 100
 
 _CUT = '{"cut":true}'
+_Labels: TypeAlias = "pa.Array | list[_Labels] | None"
+"""The dictionaries of an array: its own, those of each of its children, or none."""
+
 _MARKER_OVERHEAD = len(json.dumps({"cut": True, "text": ""}).encode())
 
 
@@ -115,9 +119,9 @@ def _size(text: str) -> int:
 def _without_uuid(kind: pa.DataType) -> pa.DataType:
     """Replace the UUID extension by its 16-byte storage type, at any depth.
 
-    The list kernels cannot build an array of an extension type, so lists,
-    structs and maps are cast to a type without it before they are cut. Unions
-    are left alone: their members are cut one by one.
+    The list kernels cannot build an array of an extension type, so `_to_storage`
+    takes it out of lists, structs and maps before they are cut. Unions are left
+    alone: their members are cut one by one.
 
     Parameters
     ----------
@@ -167,9 +171,7 @@ def _cut_array(arr: pa.Array, original: pa.DataType | None = None) -> pa.Array:
         becomes its length, temporal and decimal values become text).
     """
     original = arr.type if original is None else original
-    plain = _without_uuid(arr.type)
-    if plain != arr.type:
-        arr = arr.cast(plain)
+    arr = _to_storage(arr)
     if isinstance(original, pa.UuidType):
         return arr
     if pa.types.is_dictionary(arr.type):
@@ -202,7 +204,8 @@ def _cut_array(arr: pa.Array, original: pa.DataType | None = None) -> pa.Array:
         children = [_cut_array(arr.field(i), original[i].type) for i in range(arr.type.num_fields)]
         return _struct_of(arr, children)
     if pa.types.is_union(arr.type):
-        return _cut_union(arr, original)
+        members = [_cut_array(arr.field(i), original[i].type) for i in range(arr.type.num_fields)]
+        return _union_of(arr, members)
     is_text_form = pa.types.is_temporal(arr.type) and not pa.types.is_interval(arr.type)
     if is_text_form or pa.types.is_decimal(arr.type):
         return pc.cast(arr, pa.string())
@@ -231,23 +234,22 @@ def _struct_of(arr: pa.Array, children: list[pa.Array]) -> pa.Array:
     return pa.StructArray.from_arrays(children, fields=fields, mask=arr.is_null())
 
 
-def _cut_union(arr: pa.Array, original: pa.DataType) -> pa.Array:
-    """Cut every member of a union array, keeping the member of each row.
+def _union_of(arr: pa.Array, members: list[pa.Array]) -> pa.Array:
+    """Rebuild a union array over new members, keeping the member of each row.
 
     Parameters
     ----------
     arr : pyarrow.Array
         A sparse or dense union array.
-    original : pyarrow.DataType
-        Its type before any cast.
+    members : list of pyarrow.Array
+        One replacement array per member, as long as the member.
 
     Returns
     -------
     pyarrow.Array
-        The union over the cut members, with the same names and type codes.
+        The union over the members, with the same names and type codes.
     """
     kind = arr.type
-    members = [_cut_array(arr.field(i), original[i].type) for i in range(kind.num_fields)]
     names = [kind[i].name for i in range(kind.num_fields)]
     if kind.mode == "sparse":
         return pa.UnionArray.from_sparse(arr.type_codes, members, names, kind.type_codes)
@@ -276,6 +278,172 @@ def _list_of_view(arr: pa.Array) -> pa.Array:
     return make.from_arrays(offsets, arr.flatten(), mask=arr.is_null())
 
 
+def _list_over(offsets: pa.Array, items: pa.Array, arr: pa.Array) -> pa.Array:
+    """Build a list array with the nulls of another array.
+
+    Parameters
+    ----------
+    offsets : pyarrow.Array
+        Where each list starts and the last one ends: 32-bit for a list, 64-bit for a large list.
+    items : pyarrow.Array
+        The elements.
+    arr : pyarrow.Array
+        The array whose null rows stay null.
+
+    Returns
+    -------
+    pyarrow.Array
+        A list or large list array, as long as `arr`.
+    """
+    # Joined with nothing, a slice of the offsets becomes an array of its own.
+    offsets = pa.concat_arrays([offsets, offsets.slice(0, 0)])
+    kind = pa.LargeListArray if pa.types.is_int64(offsets.type) else pa.ListArray
+    return kind.from_arrays(offsets, items, mask=arr.is_null())
+
+
+def _as_list(arr: pa.Array) -> pa.Array:
+    """Turn a map or a fixed-size list into a list of the same rows.
+
+    Parameters
+    ----------
+    arr : pyarrow.Array
+        A list, large list, fixed-size list or map array.
+
+    Returns
+    -------
+    pyarrow.Array
+        A list or large list array; the entries of a map are ``{"key", "value"}`` structs.
+    """
+    # Built from offsets: a cast of a nested array can shorten its `null` elements.
+    if pa.types.is_map(arr.type):
+        entries = [arr.values.field(0), arr.values.field(1)]
+        items = pa.StructArray.from_arrays(entries, names=["key", "value"])
+        return _list_over(arr.offsets, items, arr)
+    if pa.types.is_fixed_size_list(arr.type):
+        size = arr.type.list_size
+        starts = pa.arange(0, len(arr) + 1)
+        offsets = pc.multiply(starts, size).cast(pa.int32())  # ty: ignore[missing-attribute]
+        items = arr.values.slice(arr.offset * size, len(arr) * size)
+        return _list_over(offsets, items, arr)
+    return arr
+
+
+def _with_children(arr: pa.Array, children: list[pa.Array]) -> pa.Array:
+    """Rebuild a nested array over new children, keeping its shape and nulls.
+
+    Parameters
+    ----------
+    arr : pyarrow.Array
+        A struct, union, list or large list array.
+    children : list of pyarrow.Array
+        One replacement array per field, or the elements of a list.
+
+    Returns
+    -------
+    pyarrow.Array
+        The array over the children.
+    """
+    if pa.types.is_struct(arr.type):
+        return _struct_of(arr, children)
+    if pa.types.is_union(arr.type):
+        return _union_of(arr, children)
+    return _list_over(arr.offsets, children[0], arr)
+
+
+def _children(arr: pa.Array) -> list[pa.Array]:
+    """List what a nested array is made of, as `_with_children` takes it.
+
+    Parameters
+    ----------
+    arr : pyarrow.Array
+        Any array.
+
+    Returns
+    -------
+    list of pyarrow.Array
+        The fields of a struct or union, the elements of a list or large list, otherwise nothing.
+    """
+    if pa.types.is_struct(arr.type) or pa.types.is_union(arr.type):
+        return [arr.field(i) for i in range(arr.type.num_fields)]
+    if pa.types.is_list(arr.type) or pa.types.is_large_list(arr.type):
+        return [arr.values]
+    return []
+
+
+def _to_storage(arr: pa.Array) -> pa.Array:
+    """Put the bytes of UUIDs in their place, at the depths `_without_uuid` reaches.
+
+    The array is rebuilt over its own children and never cast: a cast of a nested
+    array can shorten its `null` elements.
+
+    Parameters
+    ----------
+    arr : pyarrow.Array
+        Any array.
+
+    Returns
+    -------
+    pyarrow.Array
+        The array itself when it holds no UUID; otherwise the same rows, with maps
+        and fixed-size lists that hold one as lists.
+    """
+    if isinstance(arr.type, pa.UuidType):
+        return arr.storage
+    if _without_uuid(arr.type) == arr.type:
+        return arr
+    plain = _as_list(arr)
+    return _with_children(plain, [_to_storage(child) for child in _children(plain)])
+
+
+def _split_labels(arr: pa.Array) -> tuple[pa.Array, _Labels]:
+    """Take the dictionaries out of an array, so that its rows hold their indices alone.
+
+    `list_slice` copies a dictionary value for every element that names it, and an index is
+    all a slice needs. No value is copied here.
+
+    Parameters
+    ----------
+    arr : pyarrow.Array
+        Any array.
+
+    Returns
+    -------
+    tuple
+        The array with indices for dictionaries at any depth, and what `_put_labels` needs to put
+        them back: ``None`` when it holds none.
+    """
+    if pa.types.is_dictionary(arr.type):
+        return arr.indices, arr.dictionary
+    plain = _as_list(arr) if pa.types.is_nested(arr.type) else arr
+    split = [_split_labels(child) for child in _children(plain)]
+    if all(labels is None for _, labels in split):
+        return arr, None
+    return _with_children(plain, [child for child, _ in split]), [labels for _, labels in split]
+
+
+def _put_labels(arr: pa.Array, labels: _Labels) -> pa.Array:
+    """Put the dictionaries back that `_split_labels` took out.
+
+    Parameters
+    ----------
+    arr : pyarrow.Array
+        Any rows of the array it returned.
+    labels
+        The dictionaries it returned.
+
+    Returns
+    -------
+    pyarrow.Array
+        The same rows, with maps and fixed-size lists that hold a dictionary as lists.
+    """
+    if labels is None:
+        return arr
+    if isinstance(labels, pa.Array):
+        return pa.DictionaryArray.from_arrays(arr, labels, safe=False)
+    pairs = zip(_children(arr), labels, strict=True)
+    return _with_children(arr, [_put_labels(child, each) for child, each in pairs])
+
+
 def _cut_list(arr: pa.Array, original: pa.DataType) -> pa.Array:
     """Cut a list-like array to the head of each list, and each element in turn.
 
@@ -292,16 +460,12 @@ def _cut_list(arr: pa.Array, original: pa.DataType) -> pa.Array:
         A list array with at most `MAX_LIST_ITEMS` plus one cut elements each;
         a map becomes a list of ``{"key", "value"}`` structs.
     """
-    if pa.types.is_map(arr.type):
-        arr = arr.cast(
-            pa.list_(pa.struct([("key", arr.type.key_type), ("value", arr.type.item_type)]))
-        )
-    elif pa.types.is_fixed_size_list(arr.type):
-        arr = arr.cast(pa.list_(arr.type.value_field))
+    arr, labels = _split_labels(_as_list(arr))
     arr = pc.list_slice(arr, 0, MAX_LIST_ITEMS + 1)  # ty: ignore[missing-attribute]
     lengths = pc.fill_null(pc.list_value_length(arr), 0)  # ty: ignore[missing-attribute]
     offsets = pa.concat_arrays([pa.array([0], lengths.type), pc.cumulative_sum(lengths)])  # ty: ignore[missing-attribute]
-    values = _cut_array(arr.flatten(), _item_original(original))
+    items = arr.flatten() if labels is None else _put_labels(arr.flatten(), labels[0])
+    values = _cut_array(items, _item_original(original))
     return type(arr).from_arrays(offsets, values, mask=arr.is_null())
 
 
