@@ -103,6 +103,7 @@ from lakana_core.errors import (
     StorageUnavailableError,
     ValidationError,
 )
+from lakana_core.grants.admin import holds_instance_admin, require_admin_role
 from lakana_core.identifiers import (
     RESERVED_SUFFIX,
     NamespacePath,
@@ -238,6 +239,7 @@ from lakana_core.projects.glossary import (
 from lakana_core.projects.history_columns import history_table_columns
 from lakana_core.projects.issues import ProjectIssue, ProjectValidationError, error_for_reader
 from lakana_core.projects.lookups import (
+    ADMIN_BINDING_CODE,
     current_manifests,
     deployment_row,
     environment_by_name,
@@ -1521,6 +1523,13 @@ def _deploy_sort_field(session: Session, field: str) -> SortField:
     return SortField(
         (key, SortKey(DeployRun.created_at, datetime, descending=True)), descending=False
     )
+
+
+ADMIN_BINDING = (
+    "Only an administrator may let runs write as {principal!r}. Ask someone with the ADMIN role "
+    "on the instance."
+)
+"""The refusal of a binding (`{principal}`: the service account)."""
 
 
 class DeployService:
@@ -3996,7 +4005,9 @@ class DeployService:
         Raises
         ------
         PermissionDenied
-            Without MANAGE_ENVIRONMENT on the environment (checked first).
+            Without MANAGE_ENVIRONMENT on the environment (checked first), or if the service
+            account is an instance administrator and the acting principal is not
+            (`ADMIN_BINDING_CODE`).
         NotFoundError
             If the environment, repository or deployment does not exist, or the
             principal does not exist or is not a service account (one message
@@ -4022,6 +4033,16 @@ class DeployService:
             raise NotFoundError(f"Principal {principal!r} not found or not a service account.")
         if not row.is_active:
             raise ValidationError(f"Principal {principal!r} is deactivated.")
+        if holds_instance_admin(self._session, row.id):
+            require_admin_role(
+                self._session,
+                self._authz,
+                p,
+                action=Action.MANAGE_ENVIRONMENT,
+                securable=Securable.environment_scope(environment),
+                code=ADMIN_BINDING_CODE,
+                message=ADMIN_BINDING.format(principal=principal),
+            )
         self._set_binding(env, repo, row.id)
         AuditService(self._session).record(
             p.id,

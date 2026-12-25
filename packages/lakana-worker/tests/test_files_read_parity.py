@@ -9,21 +9,27 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import io
+import re
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
+import pyarrow as pa
 import pytest
 import sqlalchemy
 from sqlalchemy.orm import Session
 
+import lakana
 from lakana import context
 from lakana.ingest import _read_set
 from lakana.ingest._directory import FileEntry
+from lakana.resources import tables
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog import files_read
 from lakana_core.models import IncrementalFileRead
 from lakana_core.projects.asset_model import MAX_CONNECTIONS
+from lakana_core.stored_names import FILES_READ, STORED_NAMES
 
 _MARK = dt.datetime(2026, 11, 2, 12, tzinfo=dt.UTC)
 _FILES = [
@@ -75,6 +81,34 @@ def test_the_task_reads_what_the_worker_hands_it() -> None:
     for file in _FILES:
         core = files_read.FileRead(file.connection, file.name, file.size, file.modified, file.etag)
         assert context.ReadFile.from_json(core.to_json()) == file
+
+
+def test_every_lakana_name_the_sdk_spells_is_a_listed_stored_name() -> None:
+    """An upload's metadata is stored-name territory too: a new key has to be listed first.
+
+    `lakana.yaml` and the files of a local instance's database are file names, not stored ones.
+    """
+    listed = {
+        name
+        for entry in STORED_NAMES
+        if entry.kind == "upload metadata"
+        for name in (entry.name, *entry.also_read)
+    }
+    literal = re.compile(rb"""["'](lakana\.[a-z][a-z0-9_-]*)["']""")
+    spelled = {
+        name.decode()
+        for path in Path(lakana.__file__).parent.rglob("*.py")
+        for name in literal.findall(path.read_bytes())
+    }
+    assert {name for name in spelled if not re.match(r"lakana\.(yaml|db)\b", name)} == listed
+
+
+def test_an_upload_carries_no_lakana_metadata_but_the_listed_record() -> None:
+    rows = pa.table({"id": [1]})
+    with tables._sending_files_read(b"record"):
+        sent = tables._prepared(rows, "tables.append").schema.metadata
+    assert sent == {FILES_READ.name.encode(): b"record"}
+    assert tables._prepared(rows, "tables.append").schema.metadata is None
 
 
 def test_the_caps_are_the_same() -> None:

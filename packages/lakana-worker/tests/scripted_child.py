@@ -177,6 +177,11 @@ def main() -> None:
         else:
             os.symlink("/etc/hostname", "usage.json")
         out.write(_stream(10, 3))
+    elif behaviour == "engine":
+        # Like the real child's start: the version of its engine, in the file next to it.
+        with open("engine-version", "w") as handle:
+            handle.write(sys.argv[2])
+        out.write(_stream(10, 3))
     elif behaviour == "echo_request":
         sys.stderr.write(json.dumps({"request": request, "env": dict(os.environ)}) + "\n")
         sys.stderr.write(json.dumps({"fds": [fd for fd in range(64) if _is_open(fd)]}) + "\n")

@@ -209,8 +209,10 @@ def update_repository(
 
     Changes its URL, credential secret, username, known hosts or default ref. Needs
     `MANAGE_REPOSITORY` on the instance; changing the URL of a repository whose secret is
-    bound also needs `MANAGE_SECRET` in that environment. Answers 404 when no repository has
-    that name and 422 when nothing is given or a field cannot be changed.
+    bound also needs `MANAGE_SECRET` in that environment. Changing the URL, the default ref or the
+    known hosts needs the `ADMIN` role while runs of a deployment of the repository write as an
+    administrator's service account (403 `admin_binding_needs_admin`). Answers 404 when no
+    repository has that name and 422 when nothing is given or a field cannot be changed.
 
     Parameters
     ----------

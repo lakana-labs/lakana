@@ -38,13 +38,13 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Literal, TypeVar
+from typing import Literal
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import ColumnElement, Select, func, or_, select
 from sqlalchemy.orm import Session
 
+from lakana_core.catalog.table_locks import lock_row
 from lakana_core.catalog.tombstones import drop_row
-from lakana_core.db import rowcount
 from lakana_core.errors import ValidationError
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import (
@@ -66,8 +66,6 @@ from lakana_core.models import (
 from lakana_core.models.run import TERMINAL_TASK_STATUSES
 from lakana_core.projects.manifest import manifest_assets
 from lakana_core.storage.resolver import table_root_from_metadata_location
-
-_M = TypeVar("_M", Table, Environment)
 
 MAX_RETENTION_DAYS = 3650
 """The longest retention, in days, and the widest window of the expiring listing."""
@@ -299,6 +297,110 @@ def _rule(row: Table, env: Environment) -> _Rule:
     return _Rule(None)
 
 
+def lets_go_earlier(
+    row: Table, env: Environment, *, days: int | None, on: date | None, shortened: bool
+) -> bool:
+    """Say whether a new retention of a table lets it go earlier than the one in force.
+
+    Two rules by days are compared by their days, not by the expiries as of now: setting a
+    retention is activity, so one of fewer days may start with a later expiry. A fixed day is
+    not moved by use, so it counts as shorter than any number of days.
+
+    Parameters
+    ----------
+    row
+        The table, with the retention in force.
+    env
+        Its environment.
+    days
+        The new number of days.
+    on
+        The new fixed day.
+    shortened
+        Whether the table would expire earlier than it would now.
+
+    Returns
+    -------
+    bool
+        `True` for fewer days than now, for a fixed day in place of a number of days, and
+        otherwise when `shortened`.
+    """
+    current = _rule(row, env)
+    if current.days is None or (days is None and on is None):
+        return shortened
+    return on is not None or (days is not None and days < current.days)
+
+
+def governed_tables(environment_id: uuid.UUID) -> Select[uuid.UUID]:
+    """Select the managed tables an environment's own retention applies to.
+
+    Parameters
+    ----------
+    environment_id
+        The environment.
+
+    Returns
+    -------
+    Select
+        The ids of its managed tables without a retention of their own.
+    """
+    return (
+        select(Table.id)
+        .join(Namespace, Table.namespace_id == Namespace.id)
+        .where(
+            Namespace.environment_id == environment_id,
+            Table.table_type == TableType.ICEBERG,
+            Table.retention_never.is_(False),
+            Table.retention_days.is_(None),
+            Table.retention_on.is_(None),
+        )
+    )
+
+
+def expirable_tables(env: Environment) -> Select[uuid.UUID]:
+    """Select the managed tables of an environment that a retention there may make expire.
+
+    Parameters
+    ----------
+    env
+        The environment, protected or not.
+
+    Returns
+    -------
+    Select
+        The ids of the tables that do not say `never` and have a rule of their own, or of all
+        that do not when the environment has a retention.
+    """
+    return (
+        select(Table.id)
+        .join(Namespace, Table.namespace_id == Namespace.id)
+        .where(*_may_expire(env))
+    )
+
+
+def _may_expire(env: Environment) -> list[ColumnElement[bool]]:
+    """Say which rows of tables joined with namespaces a retention may make expire.
+
+    Parameters
+    ----------
+    env
+        The environment.
+
+    Returns
+    -------
+    list
+        The conditions, which all have to hold.
+    """
+    conditions = [
+        Namespace.environment_id == env.id,
+        Table.table_type == TableType.ICEBERG,
+        Table.retention_never.is_(False),
+    ]
+    if env.retention_days is None:
+        conditions.append(or_(Table.retention_days.is_not(None), Table.retention_on.is_not(None)))
+    return conditions
+
+
 def last_reads(session: Session, table_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, datetime]:
     """Read the last recorded read of each of some tables.
 
@@ -504,15 +606,9 @@ def retention_candidates(session: Session, env: Environment) -> list[tuple[Table
     query = (
         select(Table, Namespace.path)
         .join(Namespace, Table.namespace_id == Namespace.id)
-        .where(
-            Namespace.environment_id == env.id,
-            Table.table_type == TableType.ICEBERG,
-            Table.retention_never.is_(False),
-        )
+        .where(*_may_expire(env))
         .order_by(Namespace.path, Table.name)
     )
-    if env.retention_days is None:
-        query = query.where(or_(Table.retention_days.is_not(None), Table.retention_on.is_not(None)))
     return [
         (row, TableRef(env.name, NamespacePath.parse(path), row.name))
         for row, path in session.execute(query).all()
@@ -573,40 +669,6 @@ def describe_retention(
     """
     (found,) = describe_retentions(session, env, [(row, ref)])
     return found
-
-
-def lock_row(session: Session, model: type[_M], row_id: uuid.UUID) -> _M | None:
-    """Take a table's or an environment's row lock for the transaction and read it again.
-
-    A no-op `UPDATE` that keeps `updated_at` (a row lock on Postgres, the write lock on SQLite),
-    so a commit or a change of the row's retention waits for the transaction, or comes first
-    and is seen.
-
-    Parameters
-    ----------
-    session
-        Database session.
-    model
-        `Table` or `Environment`.
-    row_id
-        The row.
-
-    Returns
-    -------
-    Table or Environment or None
-        The row as it is now; `None` when it is gone.
-    """
-    locked = session.execute(
-        update(model)
-        .where(model.id == row_id)
-        .values(name=model.name, updated_at=model.updated_at)
-        .execution_options(synchronize_session=False)
-    )
-    if rowcount(locked) != 1:
-        return None
-    return session.scalars(
-        select(model).where(model.id == row_id).execution_options(populate_existing=True)
-    ).one()
 
 
 def write_running(session: Session, row: Table, ref: TableRef, environment_id: uuid.UUID) -> bool:

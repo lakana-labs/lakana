@@ -202,12 +202,20 @@ class QueryRun(Base, TimestampMixin):
     watermark: Mapped[str | None] = mapped_column(String(255), nullable=True)
     """The type-tagged watermark an incremental append filtered on, e.g. ``long:42``."""
     rows_written: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # A query and a task attempt are two tables with the same columns for what each used.
+    # jscpd:ignore-start
     peak_memory_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     """Peak resident memory in bytes, or null if it was not measured."""
     cpu_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
     """Processor time (user plus system) in seconds, or null if it was not measured."""
     bytes_read: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     """Bytes read from tables, files and sources, or null if they were not counted."""
+    engine_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    """The version of DuckDB that ran for this query; null when none did, or for a row from before
+    it was recorded."""
+    lakana_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    """The version of Lakana that ran this query; null when nobody recorded it."""
+    # jscpd:ignore-end
     snapshot_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     snapshot_before: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     """The target's current snapshot when the write was staged.

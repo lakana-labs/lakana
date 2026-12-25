@@ -200,6 +200,40 @@ def test_a_worker_stopped_for_memory_fails_its_task_and_every_query_run_of_it(
     assert _task(world, claimed.asset).error_message == before.error_message
 
 
+@pytest.mark.parametrize("submitted_by_asset", [False, True], ids=["its write run", "its query"])
+def test_an_attempt_whose_query_was_ended_for_memory_keeps_the_lakana_of_its_write_run(
+    world: World, submitted_by_asset: bool
+) -> None:
+    """The Lakana of a query that an asset's own code sent says nothing about the asset's."""
+    from lakana_worker.activity import Activity, TaskClaim
+    from lakana_worker.memory import Limit, record_memory_failure
+
+    _start(world)
+    claimed = _claim(world)
+    run_id = uuid.uuid4()
+    _add_query_run(world, run_id, task_run_id=claimed.task_run_id)
+    with world.session() as session:
+        run = session.get_one(QueryRun, run_id)
+        run.lakana_version, run.worker_id = "0.26.0", "w1"
+        run.task_token_id = uuid.uuid4() if submitted_by_asset else None
+        session.get_one(TaskRun, claimed.task_run_id).query_run_id = run_id
+        session.commit()
+    record_memory_failure(
+        world.session,
+        Limit(1, "1B", "x"),
+        lambda: 0.0,
+        "w1",
+        Activity(),
+        earlier_tasks=(TaskClaim(claimed.task_run_id, "w1", claimed.claim),),
+        earlier_peaks={claimed.task_run_id: 5},
+        earlier_query_peaks={run_id: 5},
+    )
+    with world.session() as session:
+        attempt = session.scalars(select(TaskAttempt)).one()
+    assert attempt.peak_memory_bytes == 5
+    assert attempt.lakana_version == (None if submitted_by_asset else "0.26.0")
+
+
 def test_another_workers_running_write_run_is_not_touched_by_a_stop(world: World) -> None:
     """#171: an entry kept after its thread left cannot fail a run another worker holds.
 

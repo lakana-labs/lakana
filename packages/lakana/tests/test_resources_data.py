@@ -1049,10 +1049,10 @@ def _sent(write: str, data: pa.Table, record: bytes | None = None) -> pa.Table:
 
 @pytest.mark.parametrize("write", ["append", "replace", "merge"])
 def test_a_write_sends_the_record_of_files_read_as_schema_metadata(write: str) -> None:
-    """The harness's record rides under ``lakana.files_read``, unchanged; the rows do not change."""
+    """The harness's record rides under ``lakana.files-read``, unchanged; the rows do not change."""
     data = pa.table({"id": [1]})
     sent = _sent(write, data, _RECORD)
-    assert sent.schema.metadata == {b"lakana.files_read": _RECORD}
+    assert sent.schema.metadata == {b"lakana.files-read": _RECORD}
     assert sent.replace_schema_metadata(None).equals(data)
 
 
@@ -1081,7 +1081,7 @@ def test_the_record_is_not_in_the_public_signatures() -> None:
 def test_a_write_without_a_record_drops_a_stray_key(write: str) -> None:
     """A caller's table that carries the key by accident sends no record; its other keys stay."""
     data = pa.table({"id": [1]}).replace_schema_metadata(
-        {b"lakana.files_read": _RECORD, b"other": b"kept"}
+        {b"lakana.files-read": _RECORD, b"lakana.files_read": _RECORD, b"other": b"kept"}
     )
     assert _sent(write, data).schema.metadata == {b"other": b"kept"}
     assert _sent(write, pa.table({"id": [1]})).schema.metadata is None

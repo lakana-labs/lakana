@@ -1,7 +1,7 @@
 """The record of the files an incremental `files.read` handed to an asset (#344).
 
 A run of a deployed asset that reads files incrementally sends, with its upload, the list of
-files `files.read` gave it: the Arrow schema metadata key `lakana.files_read`, newline-delimited
+files `files.read` gave it: the Arrow schema metadata key `lakana.files-read`, newline-delimited
 JSON. The first line is the header ``{"version": 1, "watermark": ...}``, and each line after it
 is one file ``{"connection", "name", "size", "modified", "etag"}``. The commit of an append,
 replace or merge carrying one records its files in `incremental_files_read`, in the transaction
@@ -38,6 +38,7 @@ from lakana_core.catalog.watermark import Watermark
 from lakana_core.db import db_now
 from lakana_core.errors import ValidationError
 from lakana_core.models import IncrementalFileRead
+from lakana_core.stored_names import FILES_READ
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -45,8 +46,11 @@ if TYPE_CHECKING:
 
     from lakana_core.auth import PrincipalRef
 
-FILES_READ_METADATA_KEY = b"lakana.files_read"
+FILES_READ_METADATA_KEY = FILES_READ.name.encode()
 """The Arrow schema metadata key of the record; `lakana.resources.tables` writes the same."""
+_KEYS_READ = (FILES_READ_METADATA_KEY, *(name.encode() for name in FILES_READ.also_read))
+"""The keys the record is taken from, the current spelling first: a project locked to an earlier
+`lakana` still sends the earlier one."""
 MAX_FILES_READ = 100_000
 """The most files a report may list, and the most rows a task gets; the SDK has the same cap."""
 CONNECTION_RESERVE = 16
@@ -79,7 +83,7 @@ _MAX_ETAG = 512
 _MAX_SIZE = 2**63 - 1
 _NOT_A_TASK = (
     "Only a run of a deployed asset may send a record of the files it read (the Arrow schema "
-    "metadata `lakana.files_read`); remove it from the upload."
+    "metadata `lakana.files-read`); remove it from the upload."
 )
 _NARROW = "narrow the pattern the asset passes to files.read"
 _EARLIEST = dt.datetime.min.replace(tzinfo=dt.UTC) + RECORD_WINDOW
@@ -161,7 +165,7 @@ def _malformed(what: str) -> str:
         The refusal, with the next step.
     """
     return (
-        "The record of the files read (Arrow schema metadata `lakana.files_read`) is malformed: "
+        "The record of the files read (Arrow schema metadata `lakana.files-read`) is malformed: "
         f"{what}. Use the same release of `lakana` in the project as on the server."
     )
 
@@ -371,6 +375,8 @@ def _watermark(value: object) -> dt.datetime | None:
 def split_files_read(data: pa.Table) -> tuple[pa.Table, bytes | None]:
     """Take the record off an upload, so the rows are written without it.
 
+    Every spelling of the key is taken off; the current one wins when an upload carries both.
+
     Parameters
     ----------
     data
@@ -383,10 +389,10 @@ def split_files_read(data: pa.Table) -> tuple[pa.Table, bytes | None]:
         if it carries none (then the upload is returned unchanged).
     """
     metadata = dict(data.schema.metadata or {})
-    raw = metadata.pop(FILES_READ_METADATA_KEY, None)
-    if raw is None:
+    found = [metadata.pop(key) for key in _KEYS_READ if key in metadata]
+    if not found:
         return data, None
-    return data.replace_schema_metadata(metadata or None), raw
+    return data.replace_schema_metadata(metadata or None), found[0]
 
 
 def _lines(raw: bytes) -> list[bytes]:

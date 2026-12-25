@@ -16,6 +16,7 @@ import { ReadFailed } from "../catalog/ReadFailed";
 import { PendingButton } from "../shell/PendingButton";
 import { useLaterPages } from "../shell/useLaterPages";
 import { useResource } from "../shell/useResource";
+import { versionsText } from "../shell/versions";
 import { markedName } from "../shell/VisibleText";
 import { problemText } from "../sign-in/messages";
 import { statusOf, type StatusKind } from "../status/status";
@@ -69,7 +70,8 @@ interface HistoryRowProps {
 
 /**
  * One attempt: its run (when it started, opening that run's task page; this run's own attempts
- * are named so and open nothing), its number, its outcome as glyph and word, and what it used.
+ * are named so and open nothing), its number, its outcome as glyph and word, what it used and the
+ * versions that ran it.
  * The row takes the focus by script after Show more.
  *
  * @param props - The attempt and where it is shown.
@@ -127,6 +129,7 @@ function HistoryRow({ environment, runId, asset, entry }: HistoryRowProps): JSX.
           {figures[figure]}
         </td>
       ))}
+      <td>{versionsText(entry, t) ?? t("jobs.attempts.noVersions")}</td>
       <td>
         {!mine && (
           <span className="chevron" aria-hidden="true">
@@ -251,6 +254,7 @@ export default function TaskHistory({
                     {t(`${WORDS}.columns.${figure}`)}
                   </th>
                 ))}
+                <th scope="col">{t(`${WORDS}.columns.versions`)}</th>
                 <th scope="col">
                   <span className="visually-hidden">{t("list.open")}</span>
                 </th>

@@ -1627,6 +1627,21 @@ def test_a_usage_file_that_is_garbled_or_oversized_gives_no_count(content: str) 
     assert figures.cpu_seconds is not None
 
 
+def test_the_engine_a_child_names_is_known_from_the_first_batch_on() -> None:
+    assert _figures("engine", "2.0.1").engine_version == "2.0.1"
+    argv = [sys.executable, str(SCRIPT), "engine", "2.0.1"]
+    with (
+        usage_collector() as collector,
+        query_process.run(_request, timeout_seconds=20, kill_grace_seconds=1, argv=argv),
+    ):
+        assert collector.resources == AttemptResources(engine_version="2.0.1")
+
+
+@pytest.mark.parametrize("content", ["", "2.0 or so", "2.0.1\n", "9" * 65])
+def test_an_engine_that_is_no_version_is_unknown(content: str) -> None:
+    assert _figures("engine", content).engine_version is None
+
+
 def test_a_missing_usage_file_gives_no_count() -> None:
     figures = _figures("ok")
     assert figures.bytes_read is None

@@ -317,6 +317,11 @@ class TaskAttempt(Base):
     """Processor time (user plus system) in seconds, or null if it was not measured."""
     bytes_read: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     """Bytes read from tables, files and sources, or null if they were not counted."""
+    engine_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    """The version of DuckDB that ran for this attempt; null when none did, or for a row from before
+    it was recorded."""
+    lakana_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    """The version of Lakana that ran this attempt; null when nobody recorded it."""
 
 
 class SchedulerLease(Base):

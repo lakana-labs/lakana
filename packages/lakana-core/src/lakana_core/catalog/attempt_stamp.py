@@ -7,9 +7,9 @@ claim form of `RunContext`) therefore carries the task run and the claim in its 
 worker accepts a write only when it finds that stamp on the table's current branch, newer than
 where the attempt started.
 
-The stamp is written by the catalog only: `stamp_snapshots` removes both properties from every
-snapshot a commit adds before it sets them, so a client of the Iceberg REST catalog cannot claim an
-attempt's write as its own.
+The stamp is written by the catalog only: `stamp_snapshots` removes every `lakana.*` property
+from each snapshot a commit adds before it sets its own, so a client of the Iceberg REST catalog
+cannot claim an attempt's write as its own.
 
 A SQL task's write run (the query-run form of `RunContext`, which only the worker builds, from
 `QueryRun.task_run_id`) marks its snapshots with the task run alone, without a claim: a history
@@ -34,25 +34,37 @@ from sqlalchemy.orm import Session
 
 from lakana_core.auth import RunContext
 from lakana_core.models.table_location import TableLocation
+from lakana_core.stored_names import (
+    ENGINE_VERSION,
+    LAKANA_PREFIX,
+    LAKANA_VERSION,
+    TASK_CLAIM,
+    TASK_RUN_ID,
+    check_listed,
+)
+from lakana_core.versions import lakana_version
 
-TASK_RUN_PROPERTY = "lakana.task-run-id"
+TASK_RUN_PROPERTY = TASK_RUN_ID.name
 """Snapshot summary property: the task run whose attempt committed the snapshot."""
-CLAIM_PROPERTY = "lakana.task-claim"
+CLAIM_PROPERTY = TASK_CLAIM.name
 """Snapshot summary property: that attempt's claim (`task_runs.claim_count` when it was minted)."""
-_RESERVED = (TASK_RUN_PROPERTY, CLAIM_PROPERTY)
+ENGINE_VERSION_PROPERTY = ENGINE_VERSION.name
+"""Snapshot summary property: the DuckDB version that computed the rows, if DuckDB did."""
+LAKANA_VERSION_PROPERTY = LAKANA_VERSION.name
+"""Snapshot summary property: the Lakana version that wrote the snapshot."""
 MAX_ANCESTORS = 100
 """The most snapshots `written_by_attempt` walks back from the current one."""
 
 
 def _stamped(snapshot: Snapshot, stamp: dict[str, str]) -> Snapshot:
-    """Return a copy of a snapshot whose summary carries exactly `stamp` of the reserved keys.
+    """Return a copy of a snapshot whose summary carries exactly `stamp` of the `lakana.*` keys.
 
     Parameters
     ----------
     snapshot
         The staged snapshot.
     stamp
-        The reserved properties to set; empty to only remove them.
+        Lakana's properties to set; empty to only remove those a client sent.
 
     Returns
     -------
@@ -62,7 +74,10 @@ def _stamped(snapshot: Snapshot, stamp: dict[str, str]) -> Snapshot:
     summary = snapshot.summary
     if summary is None:
         return snapshot
-    kept = {k: v for k, v in summary.additional_properties.items() if k not in _RESERVED}
+    check_listed(stamp, "snapshot summary")
+    kept = {
+        k: v for k, v in summary.additional_properties.items() if not k.startswith(LAKANA_PREFIX)
+    }
     wanted = {**kept, **stamp}
     if wanted == summary.additional_properties:
         return snapshot
@@ -70,9 +85,13 @@ def _stamped(snapshot: Snapshot, stamp: dict[str, str]) -> Snapshot:
 
 
 def stamp_snapshots(
-    updates: Sequence[TableUpdate], context: RunContext | None
+    updates: Sequence[TableUpdate],
+    context: RunContext | None,
+    *,
+    own_write: bool = False,
+    engine_version: str | None = None,
 ) -> list[TableUpdate]:
-    """Stamp the snapshots a commit adds with the task attempt that commits them.
+    """Stamp the snapshots a commit adds with the attempt that commits them and what wrote them.
 
     Parameters
     ----------
@@ -81,8 +100,12 @@ def stamp_snapshots(
     context
         The acting principal's run context. The claim form (a bound task token) stamps the task
         run and the claim; the query-run form (a SQL task's write run) stamps the task run
-        only; a context with both forms or neither, and none, only removes the reserved
-        properties.
+        only; a context with both forms or neither, and none, names no task.
+    own_write
+        Whether Lakana wrote the data files itself, so its version is stamped too. `False` for a
+        commit of another Iceberg client, whose files Lakana did not write.
+    engine_version
+        The version of the query engine that computed the rows; only stamped with `own_write`.
 
     Returns
     -------
@@ -95,6 +118,12 @@ def stamp_snapshots(
         stamp = {TASK_RUN_PROPERTY: str(context.task_run_id), CLAIM_PROPERTY: str(context.claim)}
     elif context is not None and context.query_run_id is not None and context.claim is None:
         stamp = {TASK_RUN_PROPERTY: str(context.task_run_id)}
+    if own_write:
+        versions = {
+            ENGINE_VERSION_PROPERTY: engine_version,
+            LAKANA_VERSION_PROPERTY: lakana_version(),
+        }
+        stamp |= {name: value for name, value in versions.items() if value is not None}
     stamped: list[TableUpdate] = []
     for update in updates:
         if isinstance(update, AddSnapshotUpdate):

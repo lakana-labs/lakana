@@ -158,6 +158,7 @@ from lakana_core.models import (
 )
 from lakana_core.projects.history_columns import HistorySpec
 from lakana_core.projects.issues import ProjectIssue
+from lakana_core.projects.lockfile import locked_lakana
 from lakana_core.projects.manifest import (
     MANIFEST_VERSION,
     VERSION_WITHOUT_CHECKS,
@@ -9579,6 +9580,13 @@ def test_a_succeeded_python_attempt_stores_the_figures_of_its_process(py: PyWorl
     run_claimed(engine, py.claim_python(engine))
     assert _task(py.world, "gold.scores").status is TaskStatus.SUCCEEDED
     assert _attempt_figures(py) == (123456, 1.5, 1000)
+    with py.world.session() as session:
+        attempt = session.scalars(
+            select(TaskAttempt).where(TaskAttempt.task_run_id == _task(py.world, "gold.scores").id)
+        ).one()
+        # The lock's `lakana` ran it; no query did.
+        assert attempt.lakana_version == locked_lakana(_lock())
+        assert attempt.engine_version is None
 
 
 def test_a_failed_python_attempt_stores_the_figures_of_its_process(py: PyWorld) -> None:

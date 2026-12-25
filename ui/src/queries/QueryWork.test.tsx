@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 
 import { forEachDiagnostic } from "@codemirror/lint";
 import { EditorView } from "@codemirror/view";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -481,6 +481,7 @@ describe("the Queries screen's work", () => {
     ).toBeInTheDocument();
     expect((await editor()).state.doc.toString()).toBe("select 1 as one");
     expect(screen.getByText("1 row · 1.0 s")).toHaveAttribute("role", "status");
+    expect(screen.getByText("Ran with DuckDB 2.0.1, Lakana 0.26.0.")).toBeInTheDocument();
     expect(window.localStorage.getItem("lakana.queries.environment")).toBe("dev");
   });
 
@@ -528,6 +529,23 @@ describe("the Queries screen's work", () => {
 
     expect(await screen.findByRole("grid")).toBeInTheDocument();
     expect((await editor()).state.doc.toString()).toBe("");
+  });
+
+  it("says that a run's versions were not recorded, and nothing of a run no worker took", async () => {
+    const none = { engine_version: null, lakana_version: null };
+    const words = "The versions this query ran with were not recorded.";
+    renderShell(RUN_PATH, {
+      routes: routes({ [`GET ${STATUS}`]: { status: 200, body: aRun(none) } }),
+    });
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    cleanup();
+
+    const waited = { ...none, status: "CANCELLED", started_at: null } as const;
+    renderShell(RUN_PATH, {
+      routes: routes({ [`GET ${STATUS}`]: { status: 200, body: aRun(waited) } }),
+    });
+    expect(await screen.findByText("The query was cancelled.")).toBeInTheDocument();
+    expect(screen.queryByText(words)).toBeNull();
   });
 
   it("a run whose result is no longer kept says so", async () => {

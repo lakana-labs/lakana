@@ -34,6 +34,7 @@ from lakana_core.models import (
     TaskAttempt,
     TaskRun,
     TaskStatus,
+    TaskToken,
 )
 from lakana_core.models.run import ACTIVE_RUN_STATUSES
 from lakana_core.runs.failures import FailureCode
@@ -698,6 +699,39 @@ def _stored_code(kind: FailureKind | None, code: FailureCode | None) -> str | No
     return (code or FailureCode.INTERNAL).value
 
 
+def _engine_of_attempt(session: Session, task_run_id: uuid.UUID, claim: int) -> str | None:
+    """Find the query engine that ran for a Python asset's attempt, in the attempt's own queries.
+
+    The asset's process never says it: the queries that it submitted with its task token have it
+    from the query process.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    task_run_id
+        The task run.
+    claim
+        The attempt's claim; its token carries it, so a query of an earlier attempt never counts.
+
+    Returns
+    -------
+    str or None
+        The version that ran the attempt's latest query, or `None` if none ran.
+    """
+    return session.execute(
+        select(QueryRun.engine_version)
+        .join(TaskToken, TaskToken.id == QueryRun.task_token_id)
+        .where(
+            TaskToken.task_run_id == task_run_id,
+            TaskToken.claim == claim,
+            QueryRun.engine_version.is_not(None),
+        )
+        .order_by(QueryRun.created_at.desc(), QueryRun.id)
+        .limit(1)
+    ).scalar_one_or_none()
+
+
 def _write_run_figures(session: Session, task: TaskRun) -> AttemptResources:
     """Read the figures of the task's current write run.
 
@@ -716,9 +750,13 @@ def _write_run_figures(session: Session, task: TaskRun) -> AttemptResources:
     if task.query_run_id is None:
         return AttemptResources()
     row = session.execute(
-        select(QueryRun.peak_memory_bytes, QueryRun.cpu_seconds, QueryRun.bytes_read).where(
-            QueryRun.id == task.query_run_id
-        )
+        select(
+            QueryRun.peak_memory_bytes,
+            QueryRun.cpu_seconds,
+            QueryRun.bytes_read,
+            QueryRun.engine_version,
+            QueryRun.lakana_version,
+        ).where(QueryRun.id == task.query_run_id)
     ).one_or_none()
     return AttemptResources() if row is None else AttemptResources(*row)
 
@@ -826,8 +864,9 @@ def record_attempt(
     resources
         What the attempt used, stored on the attempt row. `None` means nobody measured the
         attempt itself: the figures of the task's write run (`TaskRun.query_run_id`) are taken
-        instead, if it has one, else all three stay null. Figures given are stored as they are,
-        also when all three are unknown.
+        instead, if it has one, else all of them stay null. Figures given are stored as they are,
+        also the unknown ones; only a missing engine version is looked up in the attempt's own
+        queries.
 
     Returns
     -------
@@ -881,6 +920,7 @@ def record_attempt(
             check_message_state = None
     attempt = task.attempt
     figures = resources if resources is not None else _write_run_figures(session, task)
+    engine_version = figures.engine_version or _engine_of_attempt(session, task_run_id, claim)
     now = db_now(session)
     stored_code = _stored_code(kind, failure_code)
     # Only a failure says what it concerns; a cancel's code is the cancel's, not the code's.
@@ -989,6 +1029,8 @@ def record_attempt(
             peak_memory_bytes=figures.peak_memory_bytes,
             cpu_seconds=figures.cpu_seconds,
             bytes_read=figures.bytes_read,
+            engine_version=engine_version,
+            lakana_version=figures.lakana_version,
         )
         .execution_options(synchronize_session=False)
     )

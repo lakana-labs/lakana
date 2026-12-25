@@ -76,6 +76,10 @@ def authorize_policy_change(authz: AuthorizationService, p: PrincipalRef) -> Non
     require_step_up(p)
 
 
+NO_SUCH_TABLE = "No table {table!r} in {environment!r}/{namespace}."
+"""The error of a policy for a table that does not exist, or was dropped meanwhile."""
+
+
 def policy_table(
     session: Session, environment: str, namespace: str, table: str
 ) -> tuple[uuid.UUID, uuid.UUID, TableRef]:
@@ -108,7 +112,9 @@ def policy_table(
     table_id = resolve_table_id(session, environment, namespace, table)
     if environment_id is None or table_id is None:
         raise NotFoundError(
-            f"No table {table!r} in {environment!r}/{NamespacePath.parse(namespace)}."
+            NO_SUCH_TABLE.format(
+                table=table, environment=environment, namespace=NamespacePath.parse(namespace)
+            )
         )
     refuse_view_as_policy_target(session, table_id, namespace, table)
     path = NamespacePath.parse(namespace)

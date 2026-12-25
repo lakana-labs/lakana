@@ -10,6 +10,7 @@ import type { TaskAttemptOut } from "../api/jobs";
 import { Unknown } from "../catalog/cells";
 import { formatBytes, formatRows } from "../catalog/format";
 import { useWhen } from "../shell/useWhen";
+import { versionsText } from "../shell/versions";
 import { VisibleText } from "../shell/VisibleText";
 import { formatDuration, secondsBetween } from "./format";
 import "./jobStrings";
@@ -32,7 +33,8 @@ type AttemptField =
   | "failure"
   | "memory"
   | "cpu"
-  | "read";
+  | "read"
+  | "versions";
 
 /** The columns the attempts sort by, in the browser: each its own direction first. */
 const ATTEMPT_SORT: ListSortSpec<AttemptField> = {
@@ -47,6 +49,7 @@ const ATTEMPT_SORT: ListSortSpec<AttemptField> = {
     memory: "desc",
     cpu: "desc",
     read: "desc",
+    versions: "asc",
   },
   natural: null,
   param: "attempts",
@@ -64,6 +67,7 @@ const COLUMNS: readonly (readonly [AttemptField, boolean])[] = [
   ["memory", true],
   ["cpu", true],
   ["read", true],
+  ["versions", false],
 ];
 
 /** Properties of {@link Attempts}. */
@@ -77,8 +81,9 @@ export interface AttemptsProps {
 /**
  * The attempts as a table in its own focusable scrolling region, so a narrow screen never scrolls
  * sideways: number, worker, start, duration, outcome, rows written, failure code, peak memory,
- * processor time and bytes read. Numbers are right-aligned; a figure that was not measured shows
- * the catalog's dash with the words "Not measured", never zero.
+ * processor time, bytes read and the versions that ran it. Numbers are right-aligned; a figure that
+ * was not measured shows the catalog's dash with the words "Not measured", never zero, and an
+ * attempt whose versions nobody recorded says so.
  *
  * @param props - The task's asset and its attempts.
  * @param props.asset - The task's asset.
@@ -134,6 +139,7 @@ export function Attempts({ asset, attempts }: AttemptsProps): JSX.Element {
             memory: (attempt) => attempt.peak_memory_bytes,
             cpu: (attempt) => attempt.cpu_seconds,
             read: (attempt) => attempt.bytes_read,
+            versions: (attempt) => versionsText(attempt, t),
           }).map((attempt) => (
             // A released claim gives its number back, so two attempts may share it; their
             // starts tell them apart.
@@ -174,6 +180,7 @@ export function Attempts({ asset, attempts }: AttemptsProps): JSX.Element {
                 {attempt.cpu_seconds === null ? unmeasured : formatDuration(attempt.cpu_seconds, t)}
               </td>
               <td className="number">{bytes(attempt.bytes_read)}</td>
+              <td>{versionsText(attempt, t) ?? t("jobs.attempts.noVersions")}</td>
             </tr>
           ))}
         </tbody>

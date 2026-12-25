@@ -119,6 +119,29 @@ the task; the attempts of the run you are looking at are named **This run**. **S
 older attempts. A run that belongs to no job (an ad-hoc `lakana run`) has no history across runs,
 and its task page says so.
 
+## See which versions ran it
+
+An upgrade can change what a query returns, for example how a new DuckDB rounds. Each query and each
+attempt of a task therefore keeps the version of DuckDB and of Lakana that ran it:
+
+- **In the web interface**, in the column **Versions** of a task's **Attempts** and of its
+  **History**, and under the editor for a query ("Ran with DuckDB 2.0.1, Lakana 0.26.0.").
+- **In the API, the SDK and `--output json`**, as `engine_version` (DuckDB) and `lakana_version`,
+  beside the figures above.
+- **On the table itself**, in the summary of each Iceberg snapshot that Lakana writes, as
+  `lakana.engine-version` and `lakana.version` ([Stored names](../reference/stored-names.md)).
+
+What the versions stand for:
+
+- The process that ran the work names its version. For a Python asset, `lakana_version` is the
+  version of the `lakana` package in the project's `uv.lock`, which Lakana reads there; the asset's
+  code is not asked.
+- `engine_version` is empty when DuckDB did not run: a Python asset has one only if it ran a query
+  through Lakana (the last one counts). A DuckDB that your own code imports is not seen.
+- **Not recorded** (`null` in the API) means just that: the query or attempt is from before Lakana
+  recorded versions, no worker took it, its worker was lost before it committed, or the attempt ended
+  before its code started. Lakana does not guess.
+
 ## Page through a long list
 
 A list shows 100 rows unless you ask for fewer with `--limit`. When there are more, it ends with a

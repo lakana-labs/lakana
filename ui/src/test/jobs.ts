@@ -240,6 +240,8 @@ export function anAttempt(over: Partial<TaskAttemptOut> = {}): TaskAttemptOut {
     peak_memory_bytes: 268_435_456,
     cpu_seconds: 12,
     bytes_read: 52_428_800,
+    engine_version: "2.0.1",
+    lakana_version: "0.26.0",
     ...over,
   };
 }
@@ -265,6 +267,8 @@ export function aHistoryEntry(over: Partial<TaskHistoryEntryOut> = {}): TaskHist
     peak_memory_bytes: 301_989_888,
     cpu_seconds: 17,
     bytes_read: 73_400_320,
+    engine_version: "2.0.1",
+    lakana_version: "0.26.0",
     failure_code: null,
     ...over,
   };

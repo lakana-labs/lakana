@@ -8,7 +8,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
 import sqlglot.expressions as exp
-from sqlalchemy import or_, select
+from sqlalchemy import ColumnElement, Select, or_, select
 from sqlalchemy.orm import Session
 
 from lakana_core import sql_dialect
@@ -213,6 +213,31 @@ def _substitute_context_functions(
         raise UnreadablePolicyError from exc
 
 
+def _applies_to(
+    model: type[RowFilter] | type[ColumnMask],
+    principal: PrincipalRef,
+    group_ids: Sequence[uuid.UUID],
+) -> ColumnElement[bool]:
+    """Say, as a condition, which policies apply to a principal: the one place that decides it.
+
+    Parameters
+    ----------
+    model
+        The kind of policy.
+    principal
+        The principal.
+    group_ids
+        Its groups. A group has no groups of its own, so these are all of them.
+
+    Returns
+    -------
+    ColumnElement of bool
+        True for a policy made for the principal or for one of the groups.
+    """
+    direct = model.principal_id == principal.id
+    return or_(direct, model.group_id.in_(group_ids)) if group_ids else direct
+
+
 class PolicyResolver:
     """Resolve applicable row filters and column masks for a principal and table.
 
@@ -341,6 +366,80 @@ class PolicyResolver:
                 resolved[table_id] = exc
         return resolved
 
+    def any_applies(
+        self,
+        principal: PrincipalRef,
+        *,
+        policy_id: uuid.UUID | None = None,
+        table_id: uuid.UUID | Select[uuid.UUID] | None = None,
+        environment_id: uuid.UUID | None = None,
+    ) -> bool:
+        """Say whether an active policy applies to a principal, by whom the policy names.
+
+        The policy's text and binding are not looked at, so one that cannot be read any more
+        still counts.
+
+        Parameters
+        ----------
+        principal
+            The principal.
+        policy_id
+            Only the policy with this id.
+        table_id
+            Only policies on this table, or on the tables a query selects.
+        environment_id
+            Only policies on tables of this environment.
+
+        Returns
+        -------
+        bool
+            Whether a row filter or column mask within every given limit applies.
+        """
+        group_ids, _ = self._groups_of(principal)
+        for model in (RowFilter, ColumnMask):
+            query = select(model.id).where(
+                model.revoked_at.is_(None), _applies_to(model, principal, group_ids)
+            )
+            if policy_id is not None:
+                query = query.where(model.id == policy_id)
+            if table_id is not None:
+                query = query.where(
+                    model.table_id.in_(table_id)
+                    if isinstance(table_id, Select)
+                    else model.table_id == table_id
+                )
+            if environment_id is not None:
+                query = query.where(model.environment_id == environment_id)
+            if self._session.execute(query.limit(1)).first() is not None:
+                return True
+        return False
+
+    def any_names(
+        self,
+        principal: PrincipalRef,
+        subjects: Iterable[tuple[uuid.UUID | None, uuid.UUID | None]],
+    ) -> bool:
+        """Say whether a policy for one of these subjects would apply to a principal.
+
+        Parameters
+        ----------
+        principal
+            The principal.
+        subjects
+            Whom each policy is for: the id of a principal and `None`, or `None` and the id of
+            a group.
+
+        Returns
+        -------
+        bool
+            Whether one of the subjects is the principal or one of its groups.
+        """
+        named = list(subjects)
+        if any(principal_id == principal.id for principal_id, _ in named):
+            return True
+        groups = {group_id for _, group_id in named if group_id is not None}
+        return bool(groups) and not groups.isdisjoint(self._groups_of(principal)[0])
+
     def _groups_of(self, principal: PrincipalRef) -> tuple[list[uuid.UUID], set[str]]:
         """Read the principal's groups.
 
@@ -391,17 +490,12 @@ class PolicyResolver:
         tuple
             The row filters and the column masks, directly or through a group.
         """
-        row_filter_filter = RowFilter.principal_id == principal.id
-        column_mask_filter = ColumnMask.principal_id == principal.id
-        if group_ids:
-            row_filter_filter = or_(row_filter_filter, RowFilter.group_id.in_(group_ids))
-            column_mask_filter = or_(column_mask_filter, ColumnMask.group_id.in_(group_ids))
         filter_rows = (
             self._session.execute(
                 select(RowFilter).where(
                     RowFilter.table_id.in_(table_ids),
                     RowFilter.revoked_at.is_(None),
-                    row_filter_filter,
+                    _applies_to(RowFilter, principal, group_ids),
                 )
             )
             .scalars()
@@ -412,7 +506,7 @@ class PolicyResolver:
                 select(ColumnMask).where(
                     ColumnMask.table_id.in_(table_ids),
                     ColumnMask.revoked_at.is_(None),
-                    column_mask_filter,
+                    _applies_to(ColumnMask, principal, group_ids),
                 )
             )
             .scalars()

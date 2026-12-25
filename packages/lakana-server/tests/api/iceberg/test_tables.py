@@ -460,6 +460,43 @@ def test_commit_applies_an_update(client: TestClient, storage_root: str) -> None
     assert committed.json()["metadata"]["properties"]["owner"] == "chris"
 
 
+def test_a_commit_may_store_and_remove_statistics(client: TestClient, storage_root: str) -> None:
+    """`set-statistics` names a Puffin file for a snapshot; `remove-statistics` takes it away."""
+    _setup(client, storage_root)
+    created = client.post(
+        "/v1/dev/namespaces/gold/tables",
+        headers=AUTH_HEADER,
+        json={"name": "sales", "schema": _SCHEMA, "properties": {}},
+    )
+    entry = {
+        "snapshot-id": 7,
+        "statistics-path": f"{created.json()['metadata']['location']}/metadata/7.stats",
+        "file-size-in-bytes": 413,
+        "file-footer-size-in-bytes": 42,
+        "blob-metadata": [
+            {
+                "type": "apache-datasketches-theta-v1",
+                "snapshot-id": 7,
+                "sequence-number": 1,
+                "fields": [1],
+            }
+        ],
+    }
+
+    def commit(update: dict[str, object]) -> list[dict[str, object]]:
+        answer = client.post(
+            "/v1/dev/namespaces/gold/tables/sales",
+            headers=AUTH_HEADER,
+            json={"requirements": [], "updates": [update]},
+        )
+        assert answer.status_code == 200, answer.text
+        return answer.json()["metadata"].get("statistics", [])
+
+    (stored,) = commit({"action": "set-statistics", "snapshot-id": 7, "statistics": entry})
+    assert stored["statistics-path"] == entry["statistics-path"]
+    assert commit({"action": "remove-statistics", "snapshot-id": 7}) == []
+
+
 def test_a_create_may_not_set_a_lakana_property(client: TestClient, storage_root: str) -> None:
     """`lakana.*` properties are Lakana's own: an Iceberg client's create gets a 422 (#428)."""
     _setup(client, storage_root)

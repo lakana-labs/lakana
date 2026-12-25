@@ -13,6 +13,7 @@ from lakana_core.projects.history_columns import added_columns, valid_from_key_m
 from lakana_core.projects.measures import measure_issues
 from lakana_core.projects.project_config import IDENTIFIER_MESSAGE, unsafe_identifier
 from lakana_core.projects.vocabulary import MODEL_KINDS, WRITE_CHOICES
+from lakana_core.stored_names import TRACKING_OF
 
 if TYPE_CHECKING:
     from lakana_core.projects.frontmatter import AssetMetadata
@@ -72,7 +73,7 @@ METRICS_SUFFIX = "__metrics"
 """What the name of the table of a model's metrics adds to the model's name."""
 
 
-TRACKING_OF_PROPERTY = "lakana.tracking-of"
+TRACKING_OF_PROPERTY = TRACKING_OF.name
 """The property the model commit sets on a table it creates for a model: the model's artifact id.
 
 A ``lakana.*`` property is Lakana's own: no table is created with one through a route, and no

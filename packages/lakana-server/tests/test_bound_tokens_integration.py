@@ -625,7 +625,10 @@ def test_a_reclaim_fails_a_running_query_stamped_by_a_bound_token(stack: _Stack)
 def test_minting_for_another_principal_needs_instance_admin_also_through_a_group(
     stack: _Stack,
 ) -> None:
-    """`MINT_TASK_TOKEN` mints for the caller; `ADMIN` via a group for anyone."""
+    """`MINT_TASK_TOKEN` mints for the caller; `ADMIN` via a group for anyone.
+
+    An environment the caller holds nothing in is answered as one that does not exist.
+    """
     environment = stack.environment()
     admin = stack.admin
     minter, operator, subject, group = (f"{kind}-{unique_name()}" for kind in "mosg")
@@ -636,6 +639,16 @@ def test_minting_for_another_principal_needs_instance_admin_also_through_a_group
     admin.groups.add_member(group, operator)
     admin.grants.grant(group=group, role="ADMIN", kind="INSTANCE")
     with stack.client(admin.tokens.issue(minter, "pat").token) as as_minter:
+        with pytest.raises(NotFound, match=environment):
+            as_minter.task_tokens.mint(
+                environment, principal=minter, asset_scope=["gold.x"], ttl_seconds=60
+            )
+        admin.grants.grant(
+            principal=minter,
+            action="READ_ENVIRONMENT",
+            kind="ENVIRONMENT",
+            environment=environment,
+        )
         own = as_minter.task_tokens.mint(
             environment, principal=minter, asset_scope=["gold.x"], ttl_seconds=60
         )

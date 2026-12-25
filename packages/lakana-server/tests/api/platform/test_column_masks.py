@@ -28,6 +28,7 @@ from tests.server_test_helpers import (
     create_environment,
     create_table,
     create_table_with_fields,
+    person,
     rename_fields,
 )
 
@@ -541,3 +542,31 @@ def test_a_column_mask_names_its_subject(client: TestClient) -> None:
     listed = client.get("/api/v1/column-masks", headers=AUTH_HEADER, params=where).json()["items"]
     names = {(row["principal"] or {}).get("name"): row["group"] for row in listed}
     assert names == {"ci-bot": None, None: "analysts"}
+
+
+def test_revoking_a_mask_that_applies_to_you_answers_403_with_its_code(client: TestClient) -> None:
+    """The code tells the refusal apart from a missing right; the mask stays in the list."""
+    create_environment(client)
+    create_table(client, "dev", "gold", "customers")
+    maya = person(client, "maya", "ANALYST")
+    client.post(
+        "/api/v1/grants",
+        headers=AUTH_HEADER,
+        json={"principal": "maya", "action": "MANAGE_POLICY", "kind": "INSTANCE"},
+    ).raise_for_status()
+    body = {
+        "principal": "maya",
+        "environment": "dev",
+        "namespace": "gold",
+        "table": "customers",
+        "column": "id",
+        "expression": "NULL",
+    }
+    mask = client.post("/api/v1/column-masks", headers=maya, json=body)
+    assert mask.status_code == 201, mask.text
+    refused = client.delete(f"/api/v1/column-masks/{mask.json()['id']}", headers=maya)
+    assert (refused.status_code, refused.json()["code"]) == (403, "policy_applies_to_you")
+    listed = client.get("/api/v1/column-masks", headers=maya, params={"principal_name": "maya"})
+    assert [m["id"] for m in listed.json()["items"]] == [mask.json()["id"]]
+    revoked = client.delete(f"/api/v1/column-masks/{mask.json()['id']}", headers=AUTH_HEADER)
+    assert revoked.status_code == 204

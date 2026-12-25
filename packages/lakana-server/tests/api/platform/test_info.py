@@ -27,6 +27,7 @@ def test_info_reports_the_platform_version_from_package_metadata(client: TestCli
     }
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_info_is_open_to_a_task_token_caller_too(client: TestClient) -> None:
     """Any principal may ask, including the task token a Python task runs with."""
     minted = client.post(

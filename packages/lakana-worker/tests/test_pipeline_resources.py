@@ -6,7 +6,9 @@ import sys
 import threading
 import uuid
 from pathlib import Path
+from typing import Any
 
+import duckdb
 import pytest
 from check_run_helpers import _drain, _outside_table
 from sqlalchemy import select, update
@@ -16,6 +18,7 @@ from task_run_helpers import World, _entry, _start, _task
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
 from lakana_core.catalog.service import CatalogService
 from lakana_core.config import StorageConfig
+from lakana_core.identifiers import TableRef
 from lakana_core.models import (
     Environment,
     Principal,
@@ -28,6 +31,7 @@ from lakana_core.models import (
 )
 from lakana_core.runs.resources import AttemptResources
 from lakana_core.storage.resolver import StorageResolver
+from lakana_core.versions import lakana_version
 from lakana_worker import pipeline
 from lakana_worker.executor import QueryCancelRequested
 from lakana_worker.pipeline import run_one
@@ -274,6 +278,8 @@ def test_a_succeeded_run_keeps_the_figures_of_its_real_child(
     if sys.platform.startswith("linux"):
         assert stored.peak_memory_bytes is not None and stored.peak_memory_bytes > 0
     assert stored.bytes_read is not None and stored.bytes_read >= 0
+    run = file_session.get_one(QueryRun, run_id)
+    assert (run.engine_version, run.lakana_version) == (duckdb.__version__, lakana_version())
 
 
 def test_a_sql_task_attempt_carries_the_figures_of_its_write_run(world: World) -> None:
@@ -289,3 +295,35 @@ def test_a_sql_task_attempt_carries_the_figures_of_its_write_run(world: World) -
         assert write.cpu_seconds is not None
         assert attempt.cpu_seconds == write.cpu_seconds
         assert attempt.peak_memory_bytes == write.peak_memory_bytes
+        versions = (duckdb.__version__, lakana_version())
+        assert (write.engine_version, write.lakana_version) == versions
+        assert (attempt.engine_version, attempt.lakana_version) == versions
+        catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+        loaded = catalog.load_table(world.admin, TableRef.from_dotted("dev", "gold.copy"))
+        snapshot = loaded.metadata.current_snapshot()
+        assert snapshot is not None and snapshot.summary is not None
+        assert (
+            snapshot.summary["lakana.engine-version"],
+            snapshot.summary["lakana.version"],
+        ) == versions
+
+
+def test_the_commit_that_leaves_a_writes_evidence_leaves_its_versions_too(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker lost right after the commit has told all that the attempt is ended with."""
+    real, seen = CatalogService.write_batches, []
+
+    def write(self: CatalogService, *args: Any, **kwargs: Any) -> Any:  # ruff: ignore[any-type]
+        result = real(self, *args, **kwargs)
+        with world.session() as other:
+            run = other.get_one(QueryRun, kwargs["query_run_id"])
+            seen.append((run.rows_written, run.engine_version, run.lakana_version))
+        return result
+
+    _outside_table(world, "bronze.events", [1, 2])
+    monkeypatch.setattr(CatalogService, "write_batches", write)
+    world.set_manifest(_entry("gold.copy", "SELECT id FROM bronze.events"))
+    _start(world)
+    _drain(world)
+    assert seen == [(2, duckdb.__version__, lakana_version())]

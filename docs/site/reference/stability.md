@@ -27,7 +27,7 @@ files, the settings, the stored formats and the tools for AI agents.
 | Command line | commands, options, `--output json` shapes and exit codes | [Command line](cli.md) |
 | Project files | `lakana.yaml`, asset headers and decorators, checks, access files, templates | [Project layout](project-layout.md), [The access file](access-file.md) |
 | Settings | every `LAKANA_*` setting and its environment variable name | [Settings](settings.md) |
-| Stored formats | what Lakana writes that a client can read | below |
+| Stored formats | what Lakana writes that a client can read | [Stored names](stored-names.md) and below |
 | Tools for AI agents | the tools of Lakana's MCP server, once it ships | below |
 
 ### REST API
@@ -113,21 +113,52 @@ process, with a text that names the new one
 ### Stored formats
 
 **Promised:** what Lakana writes that a client or another engine can read: table properties named
-`lakana.*`, the columns Lakana adds to a [history table](history.md), the layout of the artifact
-store and the catalog rows a client sees. A release reads what an earlier release of the same
-major version wrote.
+`lakana.*` and the `lakana.*` entries of a snapshot's summary (all of them are in [Stored
+names](stored-names.md)), the columns Lakana adds to a [history table](history.md) and the catalog
+rows a client sees. A release reads what an earlier release of the same major version wrote.
+
+The columns of a history table keep their names (`<table>_key`, `valid_from`, `valid_to`,
+`is_current`), without a prefix.
 
 **Breaking:** such a name is renamed or removed, or its value means something else; a release can
 no longer read what an earlier one of the same major version wrote.
 
-**Additive:** a new `lakana.*` table property, a new column that Lakana adds to a table, a new
-field in a catalog row, a new [column type](#open-lists), and a higher Iceberg format version of a
+**Additive:** a new `lakana.*` table property or summary entry, a new column that Lakana adds to a
+table, a new field in a catalog row, a new [column type](#open-lists), and a higher Iceberg format version of a
 table that has a column of a type which needs it.
 
 A table's Iceberg format version is not part of the promise. A later release may write a table in a
 higher version than 2 when one of its columns has a type that version 2 does not have, such as a
 geometry. An engine that reads the table through the Iceberg REST catalog must then support that
 version.
+
+**The layout of the data is not promised**, so that it can get better in any release:
+
+- How Lakana writes files: their size, compression, row groups, statistics, sort order and number,
+  and the names and directories of a table's files. Read a table through the catalog, not by its
+  paths.
+- Lakana never replaces a partition spec or a sort order that you declared with one of its own, and it
+  keeps both in the table's metadata. What its writes do with them today: an append that a
+  client sends in one request, or a merge, files its rows by the partition spec. A replace is refused
+  for a partitioned table, and so are an append sent in parts (`client.tables.begin_upload`, or a Python
+  asset that yields its rows) and an SQL asset that replaces or appends. No write sorts its rows by a declared sort order. A
+  later release may follow a declared layout further; that is additive.
+- Lakana may commit a snapshot that rewrites a table's files and changes no row. Its operation is
+  `replace`, so a reader of changes can skip it. If it gets a `lakana.*` entry of its own one day,
+  [Stored names](stored-names.md) lists it.
+- A layout that Lakana chooses by itself never raises the peak memory of a write beyond the write's
+  limit.
+
+**The folders of the artifact store are internal** (`artifacts/...` in an environment's storage).
+Read an artifact or a model through the API, the SDK or the command line. The store's layout may
+change in any release; a release still reads what an earlier one stored.
+
+**Statistics that Lakana computes about a table are never stored as `lakana.*` properties.** If
+Lakana stores some with a table one day, they go into Iceberg's own place for them, a Puffin file.
+
+**The key you declare for a table is not written as Iceberg identifier fields.** Iceberg allows
+them only on columns that cannot be null, which the result of an SQL asset does not guarantee. A
+later release may write them; that is additive.
 
 ### Tools for AI agents
 
@@ -352,6 +383,8 @@ Every change is checked against the promise before it lands:
   name (any change to it is treated as breaking).
 - **The stored formats and the exit codes** are also pinned in Lakana's tests, so a change to one
   is a deliberate edit that says whether it breaks.
+- **Every stored `lakana.*` name** comes from one list, from which its [reference
+  page](stored-names.md) is generated. Lakana refuses to write a name that is not in it.
 
 A breaking change marked as such still waits for the next major release from v1.0.0; before it,
 the change is announced as described in [When it applies](#when-it-applies).

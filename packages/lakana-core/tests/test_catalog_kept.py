@@ -846,6 +846,7 @@ _OWN_ASSET = (
 _NO_TABLE = "about an environment or a namespace; returns nothing of a table"
 
 _NOTHING_OF_A_KEPT_TABLE = {
+    "engine_version": "the query engine's version, which the worker sets; nothing of a table",
     "create_environment": _NO_TABLE,
     "get_environment": _NO_TABLE,
     "list_environments": _NO_TABLE,

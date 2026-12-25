@@ -40,6 +40,9 @@ USAGE_FILE = "usage.json"
 written into its working directory; the worker reads at most `MAX_USAGE_BYTES` of it."""
 MAX_USAGE_BYTES = 256
 """The most the worker reads of the usage file; a longer one is not trusted."""
+ENGINE_FILE = "engine-version"
+"""Where the child writes the version of DuckDB it runs before it runs the statement, in its
+working directory: a child that is stopped has said it too, and a write can name it."""
 
 EXIT_FAILED = 3
 """The statement failed; an error document is the last line on standard error."""

@@ -31,9 +31,13 @@ cover their shapes. What Lakana does change there is which commits it accepts (i
 commit); such a change is announced in the changelog and the [upgrade
 notes](../explanation/upgrades.md) like any other.
 
-A commit's snapshot summary may not carry `lakana.task-run-id` or `lakana.task-claim`: Lakana
-removes both from every snapshot a client commits, because only the platform records which Python
-task attempt wrote a snapshot.
+A commit's snapshot summary may not carry a `lakana.*` entry: Lakana removes every one from the
+snapshots a client commits, because only the platform records what wrote a snapshot ([Stored
+names](stored-names.md)).
+
+A client may store column statistics in a Puffin file and commit them with `set-statistics`, and
+remove them with `remove-statistics`. Lakana keeps the entry in the table's metadata and does not
+use it in its own queries.
 
 A table property whose name starts with `lakana.` (such as `lakana.history-key`, the key of a
 history table) is Lakana's own: a client may neither create a table with one nor set or remove one
@@ -199,6 +203,8 @@ its own specification, `{"error": {"message", "type", "code"}}`, where `code` is
 | Code | Status | When |
 |---|---|---|
 | `ab_test_not_found` | 404 | The model has no A/B test of this name in the environment. |
+| `admin_binding_needs_admin` | 403 | Runs write, or would write, as an administrator's service account, so only an administrator binds it or changes the repository's URL, default ref or known hosts. |
+| `admin_deactivation_needs_admin` | 403 | Only an administrator deactivates an administrator. |
 | `already_exists` | 409 | Something of this name exists already. |
 | `append_concurrency_limit` | 429, 503 | Too many uploads run at once: another of yours (429), or the server's limit (503). |
 | `append_read_timeout` | 408 | The request body did not arrive in time; nothing was written. |
@@ -227,6 +233,7 @@ its own specification, `{"error": {"message", "type", "code"}}`, where `code` is
 | `is_a_model` | 409 | The name is a model's, so no plain artifact version may be stored under it. |
 | `kept_after_check` | 409 | The table was kept after a failed check, so a task may not read it yet. |
 | `link_unusable` | 410 | The sign-in link was used, withdrawn, expired or is not known; `state` says which. |
+| `mask_read_by_policy` | 409 | A row filter or column mask that someone the new mask is for made for themselves reads the column; the message names it. If it is still needed, an administrator creates it again before it is revoked. |
 | `method_not_allowed` | 405 | The path does not take this method; `Allow` lists the ones it takes. |
 | `model_commit_task_only` | 403 | A model version is stored by its own task only. |
 | `model_feature_columns` | 422 | The recorded columns are not the ones the feature tables have. |
@@ -261,6 +268,8 @@ its own specification, `{"error": {"message", "type", "code"}}`, where `code` is
 | `passkey_required` | 403 | Add a passkey first: the session came from a setup, invite or recovery link. |
 | `payload_too_large` | 413 | The request body is larger than the server accepts. |
 | `permission_denied` | 403 | Signed in, but not allowed to do this. |
+| `policy_applies_to_you` | 403 | The change would take away a row filter or column mask that applies to you, now or, for a retention, later; an administrator makes it. |
+| `policy_reads_masked_column` | 403 | The new row filter or column mask applies to you and reads a column masked for you; an administrator creates it. |
 | `provider_sign_in_required` | 403 | This person signs in through the identity provider only. |
 | `provider_step_up_required` | 409 | This person confirms by signing in at the identity provider again. |
 | `repository_checks_open` | 429 | You have as many repository checks waiting or running as one person may. |

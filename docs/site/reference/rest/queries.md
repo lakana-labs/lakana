@@ -138,6 +138,8 @@ Answer fields: `QueryStatusOut`
 | `peak_memory_bytes` | whole number or null | no | Highest resident memory of the attempt's process in bytes; null if not measured (for a container task: the container's cgroup peak). |
 | `cpu_seconds` | number or null | no | Processor time (user plus system) the attempt used, in seconds; null if not measured. |
 | `bytes_read` | whole number or null | no | Bytes DuckDB read for a query (its `io.total_bytes_read` metric, null when DuckDB answered from file metadata); for a Python task the bytes the SDK readers downloaded or read; null if unknown. |
+| `engine_version` | text or null | no | Version of DuckDB that ran, as the process that ran it said; null if none ran, or if it was not recorded. |
+| `lakana_version` | text or null | no | Version of the Lakana worker that ran the query; null if none has taken it yet, or if it was not recorded. |
 | `waiting_for` | mapping of text to any or null | no | Why this is waiting, or null when it is not: a stable `code`, one sentence in `message`, and the numbers the sentence uses. |
 
 ## `POST /api/v1/environments/{env}/queries/{query_id}/cancel`
@@ -194,6 +196,8 @@ Answer fields: `QueryStatusOut`
 | `peak_memory_bytes` | whole number or null | no | Highest resident memory of the attempt's process in bytes; null if not measured (for a container task: the container's cgroup peak). |
 | `cpu_seconds` | number or null | no | Processor time (user plus system) the attempt used, in seconds; null if not measured. |
 | `bytes_read` | whole number or null | no | Bytes DuckDB read for a query (its `io.total_bytes_read` metric, null when DuckDB answered from file metadata); for a Python task the bytes the SDK readers downloaded or read; null if unknown. |
+| `engine_version` | text or null | no | Version of DuckDB that ran, as the process that ran it said; null if none ran, or if it was not recorded. |
+| `lakana_version` | text or null | no | Version of the Lakana worker that ran the query; null if none has taken it yet, or if it was not recorded. |
 | `waiting_for` | mapping of text to any or null | no | Why this is waiting, or null when it is not: a stable `code`, one sentence in `message`, and the numbers the sentence uses. |
 
 ## `GET /api/v1/environments/{env}/queries/{query_id}/result`

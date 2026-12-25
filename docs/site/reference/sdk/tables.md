@@ -179,6 +179,7 @@ Within the server's undo period (`LAKANA_TABLES__UNDO_DAYS`, 7 days by default) 
 |---|---|
 | `lakana.NotFound` | If no such table exists. |
 | `lakana.Conflict` | If a deployed project builds the table or view: remove its asset in git and deploy, then drop it. The message names the file to someone who may read it. |
+| `lakana.PermissionDenied` | Without `DROP_TABLE` on the table, or if a row filter or column mask on it applies to you and you do not hold the `ADMIN` role (`code` is ``policy_applies_to_you``). |
 
 ### `client.tables.undrop`
 
@@ -249,7 +250,7 @@ Signature: `client.tables.set_retention(environment: str, qualified_name: str, *
 
 Set when a managed table expires. Give exactly one of `days`, `on` and `never`.
 
-An expired table is dropped by the server's sweep and can be restored with `undrop` during the undo period. The table's owner may always set it. Anyone else needs `DROP_TABLE` to make the table expire earlier (or at all), and `WRITE_TABLE` to make it expire later or never.
+An expired table is dropped by the server's sweep and can be restored with `undrop` during the undo period. The table's owner may always set it. Anyone else needs `DROP_TABLE` to make the table expire earlier (or at all), and `WRITE_TABLE` to make it expire later or never. If a row filter or column mask on the table applies to you, owner or not, setting or shortening a retention needs the `ADMIN` role.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -264,7 +265,7 @@ Returns: `TableRetention`. The retention now.
 | Error | When |
 |---|---|
 | `lakana.NotFound` | If no such table exists. |
-| `lakana.PermissionDenied` | Without the right the change needs. |
+| `lakana.PermissionDenied` | Without the right the change needs (`code` is ``policy_applies_to_you`` when only an administrator may set or shorten it). |
 | `lakana.ValidationError` | Unless exactly one valid rule is given; for anything but a managed table; and in a protected environment, whose tables never expire. |
 
 ### `client.tables.expiring`

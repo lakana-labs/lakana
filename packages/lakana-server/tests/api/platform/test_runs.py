@@ -1081,17 +1081,26 @@ def test_the_run_detail_lists_each_attempts_resources(client: TestClient) -> Non
                     peak_memory_bytes=figures[0],
                     cpu_seconds=figures[1],
                     bytes_read=figures[2],
+                    engine_version=None if number == 1 else "2.0.1",
+                    lakana_version=None if number == 1 else "0.26.0",
                 )
             )
         session.commit()
     shown = client.get(f"{_RUNS}/{started['id']}", headers=AUTH_HEADER).json()
     keys = ("attempt", "peak_memory_bytes", "cpu_seconds", "bytes_read")
+    versions = ("engine_version", "lakana_version")
     assert [tuple(a[k] for k in keys) for a in shown["tasks"][0]["attempts"]] == [
         (1, None, None, None),
         (2, 432013312, 3.1, 1288490188),
     ]
     log = client.get(f"{_RUNS}/{started['id']}/tasks/silver.clean/log", headers=AUTH_HEADER).json()
     assert [a["bytes_read"] for a in log["attempts"]] == [None, 1288490188]
+    for attempts in (shown["tasks"][0]["attempts"], log["attempts"]):
+        # An attempt from before the versions were recorded shows none.
+        assert [tuple(a[k] for k in versions) for a in attempts] == [
+            (None, None),
+            ("2.0.1", "0.26.0"),
+        ]
 
 
 def test_run_actions_follow_the_callers_rights(client: TestClient) -> None:

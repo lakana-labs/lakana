@@ -434,7 +434,7 @@ def drop_row(
     purge_after: datetime,
     reason: str,
     detail: Mapping[str, object] | None = None,
-) -> TableLocation | None:
+) -> tuple[TableLocation | None, list[RevokedPolicy]]:
     """Drop a locked table row, inside the caller's transaction: the one drop path.
 
     Revokes the grants, row filters and column masks bound to the table (each stamped `now`),
@@ -462,8 +462,10 @@ def drop_row(
 
     Returns
     -------
-    TableLocation or None
-        The tombstone; `None` for a table that leaves none (`tombstone`).
+    tuple of (TableLocation or None, list of RevokedPolicy)
+        The tombstone, `None` for a table that leaves none (`tombstone`); and what the drop
+        revoked, by which a drop on someone's request is judged before it is committed
+        (`lakana_core.policy.own`).
     """
     revoked = revoke_attached(session, actor, table_id=row.id, now=now)
     record = tombstone(
@@ -488,7 +490,7 @@ def drop_row(
         },
     )
     session.delete(row)
-    return record
+    return record, revoked
 
 
 def _snapshot_of(record: TableLocation) -> dict[str, Any] | None:

@@ -51,6 +51,10 @@ export interface QueryRunOut {
   readonly started_at: string | null;
   /** When it ended; null until then. */
   readonly finished_at: string | null;
+  /** The version of DuckDB that ran; null when none did or it was not recorded. */
+  readonly engine_version: string | null;
+  /** The version of the Lakana worker that ran it; null when it was not recorded. */
+  readonly lakana_version: string | null;
   /** Why a `QUEUED` run waits; null for any other state. */
   readonly waiting_for: QueryWaitingOut | null;
 }

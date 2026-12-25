@@ -7,7 +7,8 @@
     "duration": "Duration",
     "memory": "Peak memory",
     "cpu": "Processor time",
-    "read": "Bytes read"
+    "read": "Bytes read",
+    "versions": "Versions"
   },
   "thisRun": "This run",
   "none": "This task has not run before.",

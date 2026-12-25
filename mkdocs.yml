@@ -189,6 +189,7 @@ nav:
           - reference/log-events.md
       - Compatibility:
           - reference/stability.md
+          - reference/stored-names.md
       - API reference:
           # generated:begin api-nav — written by scripts/generate_reference.py; do not edit by hand
           - Command line:

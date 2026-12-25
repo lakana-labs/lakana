@@ -74,6 +74,7 @@ from lakana_core.projects.history_columns import (
     valid_from_column_message,
     valid_from_key_message,
 )
+from lakana_core.stored_names import HISTORY_KEY
 
 pc: Any = _compute
 # pyarrow ships no stubs; its compute functions are registered at import time, which ty cannot see.
@@ -81,7 +82,7 @@ pc: Any = _compute
 # precedent (unresolved-attribute) in `lakana/cli/load.py` and `lakana/cli/_files.py`: it reads
 # better, at the price of unchecked arguments to `pc` functions.
 
-HISTORY_KEY_PROPERTY = "lakana.history-key"
+HISTORY_KEY_PROPERTY = HISTORY_KEY.name
 """The table property a history table's create sets: its key columns, as a JSON list."""
 
 UTC_MICROS = pa.timestamp("us", tz="UTC")

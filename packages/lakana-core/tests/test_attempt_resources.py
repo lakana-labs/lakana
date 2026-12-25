@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from core_test_helpers import half_jitter
@@ -10,7 +11,15 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
-from lakana_core.models import QueryOrigin, QueryRun, QueryRunStatus, Run, TaskAttempt, TaskRun
+from lakana_core.models import (
+    QueryOrigin,
+    QueryRun,
+    QueryRunStatus,
+    Run,
+    TaskAttempt,
+    TaskRun,
+    TaskToken,
+)
 from lakana_core.runs.resources import AttemptResources, valid_count, valid_seconds
 from lakana_core.runs.service import RunService
 from lakana_core.runs.tasks import ClaimedTask, FailureKind, claim_task, record_attempt
@@ -21,6 +30,15 @@ def test_merged_takes_max_memory_and_sums_the_rest() -> None:
     a = AttemptResources(100, 1.5, 10)
     b = AttemptResources(300, 0.5, None)
     assert a.merged(b) == AttemptResources(300, 2.0, 10)
+
+
+def test_merged_takes_the_later_version_that_is_known() -> None:
+    """A version is no figure: it neither adds up nor is lost to an unknown one."""
+    first = AttemptResources(engine_version="2.0.1", lakana_version="0.25.0")
+    assert first.merged(AttemptResources()) == first
+    assert first.merged(AttemptResources(engine_version="2.0.2")) == AttemptResources(
+        engine_version="2.0.2", lakana_version="0.25.0"
+    )
 
 
 def test_merged_bytes_stay_exact_integers() -> None:
@@ -236,3 +254,95 @@ def test_the_attempt_view_shows_the_figures(
         .attempts
     )
     assert (view.peak_memory_bytes, view.cpu_seconds, view.bytes_read) == (1, 2.0, 3)
+
+
+def _versions(session: Session) -> tuple[str | None, str | None]:
+    """Read the versions of the only attempt.
+
+    Parameters
+    ----------
+    session
+        Database session.
+
+    Returns
+    -------
+    tuple
+        DuckDB's and Lakana's.
+    """
+    session.expire_all()
+    attempt = session.scalars(select(TaskAttempt)).one()
+    return attempt.engine_version, attempt.lakana_version
+
+
+def test_a_sql_task_attempt_takes_its_write_runs_versions(
+    session: Session, run_id: uuid.UUID
+) -> None:
+    """The query process and the worker that ran the write said them."""
+    claimed = _claim(session)
+    _link_run(session, claimed, engine_version="2.0.1", lakana_version="0.25.0")
+    record_attempt(session, claimed.task_run_id, "w1", claimed.claim, kind=None, rand=half_jitter)
+    assert _versions(session) == ("2.0.1", "0.25.0")
+
+
+def test_a_python_attempt_takes_the_engine_of_its_own_queries_only(
+    session: Session, run_id: uuid.UUID
+) -> None:
+    """A query of an earlier attempt, and one the engine never ran for, say nothing about it."""
+    claimed = _claim(session)
+    run = session.get(Run, claimed.run_id)
+    assert run is not None and run.run_as_principal_id is not None
+    for claim, engine in ((claimed.claim, "2.0.1"), (claimed.claim - 1, "1.9"), (None, "1.8")):
+        token = TaskToken(
+            id=uuid.uuid4(),
+            principal_id=run.run_as_principal_id,
+            environment="dev",
+            asset_scope=[],
+            key_id=uuid.uuid4().hex,
+            secret_hash="0" * 64,
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+            task_run_id=None if claim is None else claimed.task_run_id,
+            claim=claim,
+        )
+        session.add(token)
+        session.flush()
+        for version in (engine, None):
+            session.add(
+                QueryRun(
+                    origin=QueryOrigin.WRITTEN,
+                    id=uuid.uuid4(),
+                    environment_id=run.environment_id,
+                    principal_id=run.run_as_principal_id,
+                    sql_text="SELECT 1",
+                    status=QueryRunStatus.SUCCEEDED,
+                    task_run_id=claimed.task_run_id,
+                    task_token_id=token.id,
+                    engine_version=version,
+                )
+            )
+    session.commit()
+    record_attempt(
+        session,
+        claimed.task_run_id,
+        "w1",
+        claimed.claim,
+        kind=None,
+        rand=half_jitter,
+        resources=AttemptResources(1, 1.0, 1, lakana_version="0.24.0"),
+    )
+    assert _versions(session) == ("2.0.1", "0.24.0")
+
+
+def test_an_attempt_nobody_recorded_versions_for_has_none(
+    session: Session, run_id: uuid.UUID
+) -> None:
+    """Not this process's version, which did not run it."""
+    claimed = _claim(session)
+    record_attempt(
+        session,
+        claimed.task_run_id,
+        "w1",
+        claimed.claim,
+        kind=FailureKind.PERMANENT,
+        rand=half_jitter,
+    )
+    assert _versions(session) == (None, None)

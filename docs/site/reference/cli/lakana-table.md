@@ -327,7 +327,7 @@ Show when managed table NAME expires, or set it with --days, --on or --never.
 
 An expired table is dropped by the worker's clean-up and can be restored with `lakana table undrop` during the undo period. Its last activity is the later of its last write (or other change) and its last read through Lakana's queries. Tables in a protected environment and tables a deployed project builds never expire.
 
-Without an option this shows the table's retention. The table's owner may set any. Otherwise, making it expire sooner (or at all) needs the right to drop the table; making it expire later, or --never, needs the right to write it.
+Without an option this shows the table's retention. The table's owner may set any. Otherwise, making it expire sooner (or at all) needs the right to drop the table; making it expire later, or --never, needs the right to write it. If a row filter or column mask on the table applies to you, only an administrator may set or shorten its retention.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

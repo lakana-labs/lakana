@@ -321,6 +321,8 @@ describe("the job calls", () => {
       peak_memory_bytes: null,
       cpu_seconds: null,
       bytes_read: null,
+      engine_version: null,
+      lakana_version: null,
     };
     const trigger: TriggerOut = { kind: "deploy" };
     const run = aJobRun({

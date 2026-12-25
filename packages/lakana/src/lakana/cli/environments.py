@@ -455,6 +455,9 @@ def protect(ctx: typer.Context, name: str) -> None:
 def unprotect(ctx: typer.Context, name: str, yes: _YES = False) -> None:
     """Remove protection from environment NAME.
 
+    Its retentions take effect again. While one would let go of a table with a row filter or column
+    mask that applies to you, only an administrator may do this.
+
     Parameters
     ----------
     ctx
@@ -494,8 +497,9 @@ def retention(
     (`lakana table retention`). Such a table expires N days after its last activity, and never
     sooner than N days after this command, so turning it on gives every table its full period.
     Expired tables are dropped by the worker's clean-up and can be restored with `lakana table
-    undrop` during the undo period. Off unless set. Needs MANAGE_ENVIRONMENT; refused for a
-    protected environment, whose tables never expire.
+    undrop` during the undo period. Off unless set. Needs MANAGE_ENVIRONMENT, and an administrator
+    to set or shorten it while a row filter or column mask on one of those tables applies to you;
+    refused for a protected environment, whose tables never expire.
 
     Parameters
     ----------

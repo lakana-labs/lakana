@@ -2299,6 +2299,8 @@ def test_a_lost_task_whose_write_committed_is_succeeded_once_and_not_retried(
 ) -> None:
     """The reclaim sees the evidence; task, attempt and write all end SUCCEEDED."""
     task, write = _lost_task_with_write(session, run_id, rows=rows, mode=mode)
+    write.engine_version, write.lakana_version = "2.0.1", "0.26.0"
+    session.commit()
     assert scheduler_tick(session, NOW, _half) >= 1
     stored = _task(session, "silver.clean")
     assert (stored.status, stored.attempt, stored.finished_at) == (TaskStatus.SUCCEEDED, 1, NOW)
@@ -2310,6 +2312,7 @@ def test_a_lost_task_whose_write_committed_is_succeeded_once_and_not_retried(
         NOW,
         rows,
     )
+    assert (attempt.engine_version, attempt.lakana_version) == ("2.0.1", "0.26.0")
     assert attempt.error_message == COMMITTED_BEFORE_LOST_MESSAGE
     ended = _stored(session, write)
     assert (ended.status, ended.error_message, ended.error_cause, ended.finished_at) == (

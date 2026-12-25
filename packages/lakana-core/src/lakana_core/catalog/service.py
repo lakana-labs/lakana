@@ -280,9 +280,11 @@ from lakana_core.catalog.retention import (
     check_rule,
     describe_retention,
     describe_retentions,
+    expirable_tables,
     expiry_time,
+    governed_tables,
     last_reads,
-    lock_row,
+    lets_go_earlier,
     planned_expiry,
     retention_candidates,
 )
@@ -298,6 +300,7 @@ from lakana_core.catalog.schema_compat import (
 )
 from lakana_core.catalog.schema_inference import infer_schema, read_sample
 from lakana_core.catalog.table_listing import TableFacts, TableOwner, table_facts
+from lakana_core.catalog.table_locks import lock_row
 from lakana_core.catalog.texts import (
     LanguageCoverage,
     TextChooser,
@@ -443,6 +446,12 @@ from lakana_core.pagination import (
     stores_nul,
     table_name_key,
 )
+from lakana_core.policy.own import (
+    UNPROTECT_WITH_OWN_POLICY,
+    refuse_deleting_own_policies,
+    refuse_dropping_own_policy,
+    refuse_letting_go_of_own_policies,
+)
 from lakana_core.policy.resolver import PolicyResolver
 from lakana_core.policy.schema_change import (
     REPLACED,
@@ -520,6 +529,7 @@ from lakana_core.storage.unavailable import (
     is_storage_unavailable,
     storage_failure,
 )
+from lakana_core.stored_names import LAKANA_PREFIX, check_listed
 
 logger = logging.getLogger(__name__)
 
@@ -1451,7 +1461,7 @@ def _refusal_before_lookup(update: TableUpdate) -> str | None:
     return None
 
 
-LAKANA_PROPERTY_PREFIX = "lakana."
+LAKANA_PROPERTY_PREFIX = LAKANA_PREFIX
 """Properties under this prefix are Lakana's own (`lakana.history-key`): no client sets one."""
 
 
@@ -1818,6 +1828,31 @@ class CatalogService:
         self._commit_sent = False
         self._track_writes()
 
+    @property
+    def engine_version(self) -> str | None:
+        """Give the version of the query engine whose result this service writes.
+
+        For the summaries of its snapshots, and for the run that the write belongs to. Set by the
+        worker, once its query process has said it.
+
+        Returns
+        -------
+        str or None
+            The version; `None` for rows that no query computed.
+        """
+        return self._guard.engine_version
+
+    @engine_version.setter
+    def engine_version(self, version: str | None) -> None:
+        """Say which query engine computes the rows this service writes.
+
+        Parameters
+        ----------
+        version
+            Its version, or `None`.
+        """
+        self._guard.engine_version = version
+
     def create_environment(
         self,
         p: PrincipalRef,
@@ -2063,7 +2098,8 @@ class CatalogService:
         ConflictError
             If a repository is still deployed to the environment; the message names them.
         PermissionDenied
-            If the principal may not manage environments.
+            If the principal may not manage environments, or a row filter or column mask in the
+            environment applies to it and it is not an instance administrator.
         StepUpRequired
             If `purge` is set and a browser session's last passkey touch is not fresh.
         """
@@ -2098,10 +2134,12 @@ class CatalogService:
                     f"{', '.join(deployed)}. Undeploy each first (`lakana undeploy REPO --env "
                     f"{name}`)."
                 )
+            refuse_deleting_own_policies(self._session, self._authz, p, name, env.id)
             purge_after = now if purge else now + timedelta(days=self._undo_days)
-            detail = delete_rows(
+            detail, revoked = delete_rows(
                 self._session, p, env, now=now, purge_after=purge_after, purge=purge
             )
+            refuse_deleting_own_policies(self._session, self._authz, p, name, revoked)
         AuditService(self._session).record(
             p.id,
             AuditEventType.ENVIRONMENT_DELETED,
@@ -2576,6 +2614,32 @@ class CatalogService:
             .execution_options(populate_existing=True)
         ).scalar_one_or_none()
 
+    def _lock_live_environment(self, name: str) -> Environment:
+        """Lock an environment's row for a change of its settings, on SQLite too.
+
+        ``FOR UPDATE`` makes the creation of a policy there wait on Postgres. SQLite ignores it;
+        the no-op `UPDATE` of `lock_row` takes its write lock.
+
+        Parameters
+        ----------
+        name
+            The environment's name.
+
+        Returns
+        -------
+        Environment
+            The row as it is under the lock.
+
+        Raises
+        ------
+        NotFoundError
+            If no environment has that name, or it is deleted.
+        """
+        found = self._lock_environment_row(name)
+        if found is not None:
+            lock_row(self._session, Environment, found.id)
+        return self._find_environment(name)
+
     def _missing_environment_message(self, p: PrincipalRef | None, env: Environment) -> str:
         """Word the `NotFoundError` of a deleted environment.
 
@@ -2741,7 +2805,9 @@ class CatalogService:
 
         A protected environment refuses `delete_environment` and
         `update_environment_storage`; this is the only
-        way to change that flag once the environment already exists.
+        way to change that flag once the environment already exists. Ending the protection needs
+        the `ADMIN` role on the instance while a retention there would let go of a table with a row
+        filter or column mask that applies to `p`: a protected environment's tables never expire.
 
         Parameters
         ----------
@@ -2762,13 +2828,25 @@ class CatalogService:
         NotFoundError
             If no environment has that name.
         PermissionDenied
-            If the principal may not manage environments.
+            If the principal may not manage environments; with the code
+            ``policy_applies_to_you`` when only an administrator may end the protection.
         StepUpRequired
             In a browser session whose last passkey touch is older than 15 minutes.
         """
         self._authz.authorize(p, Action.MANAGE_ENVIRONMENT, Securable.instance_scope())
         require_step_up(p)
-        env = self._find_environment(name)
+        self._find_environment(name)
+        env = self._lock_live_environment(name)
+        if env.is_protected and not protected:
+            refuse_letting_go_of_own_policies(
+                self._session,
+                self._authz,
+                p,
+                Securable.environment_scope(name),
+                Action.MANAGE_ENVIRONMENT,
+                expirable_tables(env),
+                message=UNPROTECT_WITH_OWN_POLICY,
+            )
         env.is_protected = protected
         AuditService(self._session).record(
             p.id,
@@ -3696,6 +3774,7 @@ class CatalogService:
             raise ValidationError("Lakana assigns table locations; do not supply one.")
         resolved = self._storage.for_environment(ref.environment)
         resolved.validate_table_properties(properties or {})
+        check_listed(properties or {}, "table property")
         env = self._find_environment(ref.environment)
         ns = self._find_namespace(env, ref.namespace)
         top_level = ref.namespace.parts[0]
@@ -5456,7 +5535,10 @@ class CatalogService:
 
         Who may: the table's owner always. Anyone else needs `DROP_TABLE` to set a retention
         that makes the table expire earlier than it would now (or at all, when it would not),
-        and `WRITE_TABLE` to make it expire later or never. The change is the table's activity,
+        and `WRITE_TABLE` to make it expire later or never. Whoever a row filter or column mask on
+        the table applies to, the owner included, also needs the `ADMIN` role on the instance for a
+        retention that lets the table go earlier (`lets_go_earlier`), as they do to drop it. The
+        change is the table's activity,
         so a retention by days counts from now. One `TABLE_RETENTION_SET` (or, for `never`,
         `TABLE_RETENTION_CLEARED`) audit event records it.
 
@@ -5483,7 +5565,8 @@ class CatalogService:
         NotFoundError
             If the table does not exist and `p` may write where it would be.
         PermissionDenied
-            Without the right the change needs.
+            Without the right the change needs; with the code ``policy_applies_to_you`` when a
+            policy on the table applies to `p` and only an administrator may make the change.
         ValidationError
             Unless exactly one valid rule is given; for anything but a managed table; and for
             `days` or `on` in a protected environment, whose tables never expire.
@@ -5497,9 +5580,8 @@ class CatalogService:
             self._authz.authorize(p, Action.WRITE_TABLE, scope)
             raise
         env = self._find_environment(ref.environment)
-        before = planned_expiry(row, env, last_reads(self._session, [row.id]).get(row.id))
         after = None if never else expiry_time(days=days, on=on, activity=now, floor=None)
-        shortened = after is not None and (before is None or after < before)
+        shortened = self._expires_earlier(row, env, after)
         if row.owner_id != p.id:
             self._authz.authorize(p, Action.DROP_TABLE if shortened else Action.WRITE_TABLE, scope)
         if row.table_type is not TableType.ICEBERG:
@@ -5507,6 +5589,13 @@ class CatalogService:
         if env.is_protected and not never:
             raise ValidationError(PROTECTED_TABLE_MESSAGE.format(environment=shown(env.name)))
         row = self._lock_table_row(ref, row.id)
+        allowed_for, shortened = shortened, self._expires_earlier(row, env, after)
+        if shortened and not allowed_for and row.owner_id != p.id:
+            self._authz.authorize(p, Action.DROP_TABLE, scope)
+        if lets_go_earlier(row, env, days=days, on=on, shortened=shortened):
+            refuse_letting_go_of_own_policies(
+                self._session, self._authz, p, scope, Action.DROP_TABLE, row.id
+            )
         previous = {
             "days": row.retention_days,
             "on": None if row.retention_on is None else row.retention_on.isoformat(),
@@ -5530,13 +5619,37 @@ class CatalogService:
         self._session.commit()
         return describe_retention(self._session, env, row, ref)
 
+    def _expires_earlier(self, row: Table, env: Environment, after: datetime | None) -> bool:
+        """Say whether a table would expire earlier than it does now.
+
+        Parameters
+        ----------
+        row
+            The table, with the retention in force.
+        env
+            Its environment.
+        after
+            The new expiry; `None` for never.
+
+        Returns
+        -------
+        bool
+            Whether `after` comes before the expiry now, or is the first one.
+        """
+        if after is None:
+            return False
+        before = planned_expiry(row, env, last_reads(self._session, [row.id]).get(row.id))
+        return before is None or after < before
+
     def set_environment_retention(
         self, p: PrincipalRef, name: str, days: int | None
     ) -> Environment:
         """Set the retention of an environment's tables that set none of their own, or turn it off.
 
-        Needs `MANAGE_ENVIRONMENT` on the environment. A table then expires `days` after its last
-        activity, and never earlier than `days` after this change. One
+        Needs `MANAGE_ENVIRONMENT` on the environment, and the `ADMIN` role on the instance to
+        set or shorten it while a row filter or column mask on a table it applies to applies to
+        `p`. A table then expires `days` after its last activity, and never earlier than `days`
+        after this change. One
         `ENVIRONMENT_RETENTION_SET` audit event records it, with `days: null` for off.
 
         Parameters
@@ -5558,18 +5671,31 @@ class CatalogService:
         NotFoundError
             If no environment has that name.
         PermissionDenied
-            Without `MANAGE_ENVIRONMENT` on it.
+            Without `MANAGE_ENVIRONMENT` on it; with the code ``policy_applies_to_you`` when only
+            an administrator may set or shorten it.
         ValidationError
             If `days` is out of range, or the environment is protected (turning it off is
             allowed there).
         """
-        self._authz.authorize(p, Action.MANAGE_ENVIRONMENT, Securable.environment_scope(name))
-        env = self._find_environment(name)
+        scope = Securable.environment_scope(name)
+        self._authz.authorize(p, Action.MANAGE_ENVIRONMENT, scope)
+        self._find_environment(name)
         if days is not None:
             check_days(days, "An environment's retention")
-            if env.is_protected:
-                raise ValidationError(PROTECTED_ENVIRONMENT_MESSAGE.format(environment=shown(name)))
+        env = self._lock_live_environment(name)
+        if days is not None and env.is_protected:
+            self._session.rollback()
+            raise ValidationError(PROTECTED_ENVIRONMENT_MESSAGE.format(environment=shown(name)))
         previous = env.retention_days
+        if days is not None and (previous is None or days < previous):
+            refuse_letting_go_of_own_policies(
+                self._session,
+                self._authz,
+                p,
+                scope,
+                Action.MANAGE_ENVIRONMENT,
+                governed_tables(env.id),
+            )
         env.retention_days = days
         env.retention_set_by, env.retention_set_at = p.id, db_now(self._session)
         AuditService(self._session).record(
@@ -7133,7 +7259,12 @@ class CatalogService:
             updates = [_present_removals(u, current.properties) for u in updates]
         # Only the catalog says which task attempt made a snapshot (#49): a caller's own claim
         # is removed, and a bound task token's write is stamped.
-        updates = stamp_snapshots(updates, p.run_context)
+        updates = stamp_snapshots(
+            updates,
+            p.run_context,
+            own_write=own_data_files,
+            engine_version=self.engine_version,
+        )
         added = {u.snapshot.snapshot_id for u in updates if isinstance(u, AddSnapshotUpdate)}
         with self._state_withheld(p, ref, ValidationError, _UPDATE_DOES_NOT_FIT):
             updated = apply_updates(current, updates)
@@ -11167,7 +11298,15 @@ class CatalogService:
                     data_files,
                     replace=False,
                 )
-                metadata = apply_updates(prepared.metadata, stamp_snapshots(updates, p.run_context))
+                metadata = apply_updates(
+                    prepared.metadata,
+                    stamp_snapshots(
+                        updates,
+                        p.run_context,
+                        own_write=True,
+                        engine_version=self.engine_version,
+                    ),
+                )
                 snapshot_id = snapshot.snapshot_id
             result = WriteResult(
                 table_id=prepared.table_id,
@@ -11700,7 +11839,8 @@ class CatalogService:
             (`lakana_core.catalog.git_owned.GIT_OWNED_DROP`, or `GIT_OWNED_HIDDEN` to a
             caller who may not read it). `purge` and break-glass do not get past this.
         PermissionDenied
-            If the principal may not drop this table.
+            If the principal may not drop this table, or a row filter or column mask on it
+            applies to the principal and it is not an instance administrator.
         StepUpRequired
             If a browser session's last passkey touch is older than 15 minutes, with or without
             `purge`; a token never is asked. Checked before anything else is read.
@@ -11724,8 +11864,9 @@ class CatalogService:
             )
         refuse_owned_drop(self._session, self._authz, p, ref, ns.environment_id, row.kind)
         row = self._lock_table_row(ref, row.id)
+        refuse_dropping_own_policy(self._session, self._authz, p, ref, row.id)
         now = db_now(self._session)
-        drop_row(
+        _, revoked = drop_row(
             self._session,
             p,
             ref,
@@ -11734,6 +11875,7 @@ class CatalogService:
             purge_after=now if purge else now + timedelta(days=self._undo_days),
             reason="purge" if purge else "user",
         )
+        refuse_dropping_own_policy(self._session, self._authz, p, ref, revoked)
         self._guard.record_pending()
         self._session.commit()
 

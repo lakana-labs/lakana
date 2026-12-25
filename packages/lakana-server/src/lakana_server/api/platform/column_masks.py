@@ -94,7 +94,9 @@ def create_column_mask(
     `step_up_required`); a token never does.
 
     Answers 409 when an access file manages the scope; `override_managed` with
-    `override_reason` overrides it (ADMIN on the instance; audited).
+    `override_reason` overrides it (ADMIN on the instance; audited). Also 409
+    (`mask_read_by_policy`) while a row filter or column mask that someone the mask is for made for
+    themselves reads the column; the message names that policy.
 
     Hides or rewrites a column of a table for a principal or group, by a SQL expression. The
     mask binds to the table, not its name. Needs `MANAGE_POLICY` on the instance. Answers
@@ -240,7 +242,8 @@ def revoke_column_mask(
     Answers 409 when an access file manages the scope; `override_managed` with
     `override_reason` overrides it (ADMIN on the instance; audited).
 
-    Needs `MANAGE_POLICY` on the instance. Answers 404 when there is no such column mask.
+    Answers 404 when there is no such column mask. Needs `MANAGE_POLICY` on the instance; a mask
+    that applies to the caller is revoked by an administrator only (403 `policy_applies_to_you`).
 
     Parameters
     ----------

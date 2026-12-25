@@ -2163,8 +2163,8 @@ code in this area has to know.
   files only, 64 KiB, shape-checked, and never believed: success needs the worker to find this
   attempt's own write, #49: a snapshot on the current branch, newer than the attempt's start,
   whose summary carries `lakana.task-run-id` and `lakana.task-claim`; `CatalogService.commit_table`
-  and `_write_new_table` set both from the claim-form `RunContext` only and remove them from every
-  other added snapshot, so no client, Iceberg REST included, can claim an attempt's write (a SQL
+  and `_write_new_table` set both from the claim-form `RunContext` only and remove every
+  `lakana.*` entry a client put in an added snapshot's summary, so no client, Iceberg REST included, can claim an attempt's write (a SQL
   task's write run, the query-run form, gets `lakana.task-run-id` alone, which never proves an
   attempt: `written_by_attempt` wants both); a table
   created without rows is proven by its location's `holder_run_id`, and only the current claim of a
@@ -5021,14 +5021,28 @@ carries any of the three, and a grant below instance scope never satisfied these
   `grants/service.py`, six in `identity/groups.py`, four in `identity/pats.py`) and fails on
   any other module that names one of the three actions. A new call site must go through the
   helper and into that test's `_GUARDED`.
+- **Changes that need `ADMIN` because of what they concern (M12).** `require_admin_role`
+  (`grants/admin.py`) refuses with a code of its own and audits it as the `reason`; a task or CI token
+  is never an administrator there. Its callers: `policy/own.py` (revoking a policy that applies to the
+  caller, dropping or rebuilding its table, deleting its environment, setting or shortening a retention
+  that lets its table go, ending a protection that holds such a retention back, and creating a policy for
+  oneself that reads a column masked for oneself), `PrincipalService.deactivate_principal` (an
+  administrator), `DeployService.set_run_as` (an administrator's service account) and
+  `RepositoryService.update` (`CODE_FIELDS`, while such an account is bound to a deployment). A new way to
+  take a policy away must call `policy/own.py` first, and again with what it revoked before it
+  commits. The other order of the masked-column rule is `refuse_masking_a_read_column`: a `409` for
+  everyone, naming the policy, which whoever creates a mask may list. "Applies to the caller" is
+  `PolicyResolver.any_applies`, which shares its condition with every read. Call the helper before
+  anything is changed: a recorded denial commits. Pins: `test_policy_own.py`,
+  `test_only_an_administrator_deactivates_an_administrator`,
+  `test_only_an_administrator_binds_an_administrators_service_account`,
+  `test_only_an_administrator_changes_what_runs_as_an_administrators_account`.
 - **Not covered by the rule** (accepted, see "What is explicitly not defended"): a holder of
-  `MANAGE_POLICY` can remove a row filter or column mask that applies to itself;
-  a holder of `MANAGE_PRINCIPAL` can deactivate every administrator but the last, and nothing
+  `MANAGE_PRINCIPAL` can deactivate everyone who is not an administrator, and nothing
   reactivates a principal; `MANAGE_ENVIRONMENT` with `DEPLOY` and `RUN` can bind any active
-  service account, an administrator's included, as an environment's run principal. The run's
+  service account that is not an administrator as an environment's run principal. The run's
   token is a bound task token, confined to one environment, and never reaches the three; what
-  it gains is data access as that service account in that environment. `MANAGE_POLICY` gains
-  data access too (the rows or values a filter or mask hid). `DEPLOY` and `RUN` on an
+  it gains is data access as that service account in that environment. `DEPLOY` and `RUN` on an
   environment with a bound run principal, and `MANAGE_REPOSITORY` with both, reach the same
   data access. `MANAGE_PACKAGE_INDEX` can be granted as a single action; its holder cannot
   redirect a secret to a host of their choice, because a secret is bound to one use and only
@@ -5893,13 +5907,12 @@ From the threat model:
   reads; they do not stop someone reconstructing a masked value by cross-referencing enough
   aggregate queries.
 - **A compromised platform admin.**
-- **What the administrator rule does not cover (M5c2c).** `MANAGE_POLICY` lets its holder remove
-  a row filter or column mask that applies to itself; `MANAGE_PRINCIPAL` lets its holder
-  deactivate every administrator but the last, and nothing reactivates a principal;
-  `MANAGE_ENVIRONMENT` with `DEPLOY` and `RUN` binds any active service account as a run
-  principal, which gives data access as that account in one environment; grants, memberships
-  and tokens created before the rule stay. `MANAGE_POLICY` and the run-principal paths gain data
-  access; none gains access to the three actions. `MANAGE_PACKAGE_INDEX` and `MANAGE_REPOSITORY`,
+- **What the administrator rule does not cover (M5c2c, narrowed in M12).** `MANAGE_PRINCIPAL` lets
+  its holder deactivate everyone who is not an administrator, and nothing reactivates a principal;
+  `MANAGE_ENVIRONMENT` with `DEPLOY` and `RUN` binds any active service account that is not an
+  administrator as a run principal, which gives data access as that account in one environment;
+  grants, memberships, tokens and bindings created before the rule stay. The run-principal paths gain
+  data access; none gains access to the three actions. `MANAGE_PACKAGE_INDEX` and `MANAGE_REPOSITORY`,
   each grantable on its own, can name a secret only if it is already bound to that index or
   repository, and cannot change the URL of an entry that has a bound secret without
   `MANAGE_SECRET` in the secret's environment. They never bind a secret. A refusal is recorded
@@ -6797,7 +6810,8 @@ secret's values, and the only way a secret reaches a Python asset (#23). User re
 ### The record of files read (#344)
 
 A run of a deployed asset that reads files incrementally sends, on its append, replace or merge,
-the list of files `files.read` handed it: the Arrow schema metadata `lakana.files_read`
+the list of files `files.read` handed it: the Arrow schema metadata `lakana.files-read` (the
+spelling of earlier releases, `lakana.files_read`, is read too)
 (`lakana_core.catalog.files_read`). The server takes it off the upload and checks it before
 anything else reads it (`_taking_record` in `api/platform/tables.py` calls `split_files_read`
 and `parse_files_read` first, then the catalog write), so every bad record is a 422 that names

@@ -131,6 +131,7 @@ Sets `is_active = False` rather than deleting the principal, preserving every gr
 | Error | When |
 |---|---|
 | `lakana.NotFound` | If no principal of this name exists. |
+| `lakana.PermissionDenied` | Without `MANAGE_PRINCIPAL` on the instance, or if the principal is an administrator and you are not (`code` is ``admin_deactivation_needs_admin``). |
 
 ### `client.principals.unlink_provider`
 

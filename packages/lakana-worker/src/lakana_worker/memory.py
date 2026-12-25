@@ -52,7 +52,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -64,7 +64,7 @@ from lakana_core.config import DEFAULT_WORKER_MEMORY, MIN_WORKER_MEMORY, parse_m
 from lakana_core.db import db_now
 from lakana_core.identifiers import shown
 from lakana_core.log_events import LogEvent, log_event
-from lakana_core.models import QueryRun, QueryRunStatus
+from lakana_core.models import QueryRun, QueryRunStatus, TaskRun
 from lakana_core.runs.failures import FailureCode
 from lakana_core.runs.resources import AttemptResources
 from lakana_core.runs.scheduler import COMMITTED_BEFORE_STOPPED_MESSAGE
@@ -1298,6 +1298,7 @@ def record_memory_failure(
                     .execution_options(synchronize_session=False)
                 )
             session.commit()
+        ran = _lakana_versions(session, earlier_query_peaks or {})
         certain = len(tasks) == 1 and foreign == 0 and not peak
         for task in tasks:
             was_ended = task.task_run_id in ended
@@ -1312,10 +1313,44 @@ def record_memory_failure(
                 failure_code=FailureCode.MEMORY,
                 on_committed=COMMITTED_BEFORE_STOPPED_MESSAGE,
                 stopped=True,
-                resources=AttemptResources(peak_memory_bytes=peaks.get(task.task_run_id))
+                resources=AttemptResources(
+                    peak_memory_bytes=peaks.get(task.task_run_id),
+                    lakana_version=ran.get(task.task_run_id),
+                )
                 if was_ended
                 else None,
             )
+
+
+def _lakana_versions(session: Session, runs: Iterable[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """Read which Lakana ran the write runs whose query the watchdog ended.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    runs
+        The ids of the query runs.
+
+    Returns
+    -------
+    dict of uuid.UUID to str
+        The version by the id of the SQL task whose write run it is. A Python asset's query is not
+        its attempt: the Lakana that ran the asset is the one in its project.
+    """
+    ids = list(runs)
+    if not ids:
+        return {}
+    rows = session.execute(
+        select(QueryRun.task_run_id, QueryRun.lakana_version)
+        .join(TaskRun, TaskRun.query_run_id == QueryRun.id)
+        .where(
+            QueryRun.id.in_(ids),
+            QueryRun.task_token_id.is_(None),
+            QueryRun.lakana_version.is_not(None),
+        )
+    )
+    return {task: version for task, version in rows if task is not None and version is not None}
 
 
 def start_watchdog(

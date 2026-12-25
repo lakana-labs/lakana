@@ -9,6 +9,11 @@
     "cancelled": "Cancelled",
     "other": "Other"
   },
+  "versions": {
+    "both": "DuckDB {{engine}}, Lakana {{lakana}}",
+    "engine": "DuckDB {{engine}}",
+    "lakana": "Lakana {{lakana}}"
+  },
   "areas": {
     "home": {
       "name": "Home",

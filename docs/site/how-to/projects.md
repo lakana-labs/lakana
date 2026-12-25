@@ -730,6 +730,10 @@ lakana deployment --env prod            # shows run_as per repository
 lakana deployment set-run-as analytics --env prod --clear
 ```
 
+Only an administrator may bind a service account that holds the `ADMIN` role on the instance, and
+only an administrator may change the URL, default ref or known hosts of the repository while such an
+account is bound. Bind an account with just the grants the project needs.
+
 In the web interface, an environment's page under **Settings › Environments** lists its
 deployments, each with its commit and the account its runs write as; someone who manages the
 environment binds one with **Set run-as** (or **Change**), which asks for a passkey touch first,

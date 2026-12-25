@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from core_test_helpers import _prepared_catalog, python_task_run
+from core_test_helpers import _prepared_catalog, ensure_table, python_task_run
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -31,6 +31,7 @@ from lakana_core.errors import (
 )
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.grants.roles import Role
+from lakana_core.grants.service import GrantService
 from lakana_core.identifiers import NamespacePath
 from lakana_core.identity.pats import PatService
 from lakana_core.identity.task_tokens import ListedTaskToken, TaskTokenService
@@ -38,6 +39,7 @@ from lakana_core.identity.tokens import GeneratedToken, hash_secret, parse_token
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
+    Environment,
     Grant,
     PersonalAccessToken,
     Principal,
@@ -107,6 +109,7 @@ def _add_principal(session: Session, name: str) -> Principal:
     return principal
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_mint_then_verify_resolves_the_full_scope(session: Session) -> None:
     """Verify returns the principal, environment, and asset_scope the token was minted with."""
     principal = _add_principal(session, "worker-1")
@@ -140,6 +143,7 @@ def test_mint_raises_for_an_unknown_principal(session: Session) -> None:
         service.mint(_admin(session), "nobody", environment="dev", asset_scope=[], ttl_seconds=60)
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_mint_sets_expires_at_from_ttl(session: Session) -> None:
     """expires_at is issued_at + ttl_seconds, not left open-ended."""
     _add_principal(session, "worker-1")
@@ -154,6 +158,7 @@ def test_mint_sets_expires_at_from_ttl(session: Session) -> None:
     assert before + timedelta(seconds=300) <= minted.expires_at <= after + timedelta(seconds=300)
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_verify_rejects_an_expired_task_token(session: Session) -> None:
     """A task token past its ttl fails verification even with the right secret."""
     _add_principal(session, "worker-1")
@@ -168,6 +173,7 @@ def test_verify_rejects_an_expired_task_token(session: Session) -> None:
         service.verify(minted.key_id, secret)
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_verify_rejects_the_wrong_secret(session: Session) -> None:
     """A correct key_id with the wrong secret fails verification."""
     _add_principal(session, "worker-1")
@@ -186,6 +192,7 @@ def test_verify_rejects_an_unknown_key_id(session: Session) -> None:
         service.verify("nonexistent", "whatever")
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_verify_rejects_a_revoked_task_token(session: Session) -> None:
     """A revoked task token fails verification even before its natural expiry."""
     _add_principal(session, "worker-1")
@@ -210,6 +217,7 @@ def test_revoke_raises_for_an_unknown_key_id(session: Session) -> None:
         service.revoke(_admin(session), "nonexistent")
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_mint_retries_once_on_a_random_key_id_collision(
     session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -248,6 +256,7 @@ def test_mint_retries_once_on_a_random_key_id_collision(
     assert minted.token == "lakana_task_fresh-key_fresh-secret"
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_mint_raises_conflict_when_the_retry_also_collides(
     session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -301,6 +310,7 @@ def test_mint_rejects_ttl_over_max(session: Session) -> None:
         )
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_mint_accepts_ttl_at_max(session: Session) -> None:
     """ttl_seconds exactly equal to max_ttl_seconds is accepted, not off-by-one rejected."""
     _add_principal(session, "worker-1")
@@ -310,6 +320,7 @@ def test_mint_accepts_ttl_at_max(session: Session) -> None:
     )
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_verify_rejects_an_inactive_principal(session: Session) -> None:
     """A task token whose principal has been deactivated fails verification."""
     principal = _add_principal(session, "worker-1")
@@ -328,6 +339,7 @@ def test_verify_rejects_an_inactive_principal(session: Session) -> None:
         service.verify(minted.key_id, secret)
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_mint_surfaces_a_non_key_id_integrity_error_unchanged(session: Session) -> None:
     """Only a key_id collision is retried; any other IntegrityError propagates as is.
 
@@ -363,6 +375,7 @@ def _holder(session: Session) -> PrincipalRef:
     return ref
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_a_holder_of_mint_task_token_may_mint_for_itself(session: Session) -> None:
     holder = _holder(session)
     service = TaskTokenService(session, AllowAllAuthorization())
@@ -390,6 +403,7 @@ def test_a_non_admin_cannot_mint_for_another_principal(session: Session, subject
     assert event.detail == {"action": "MINT_TASK_TOKEN", "subject": subject, "reason": "not_self"}
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_an_instance_admin_may_mint_for_another_principal(session: Session) -> None:
     worker = _add_principal(session, "worker-1")
     service = TaskTokenService(session, AllowAllAuthorization())
@@ -400,6 +414,7 @@ def test_an_instance_admin_may_mint_for_another_principal(session: Session) -> N
     assert row.principal_id == worker.id
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_a_non_admin_revokes_only_its_own_rest_minted_token(session: Session) -> None:
     """A key id that is another's, bound to a task or unknown gets one refusal, audited."""
     _add_principal(session, "worker-1")
@@ -556,6 +571,7 @@ def test_list_live_pages_unrevoked_unexpired_tokens_newest_first(
     assert (older.principal, older.run_id, older.job, older.asset) == (plain.name, None, None, None)
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_list_live_filters_by_environment_and_an_unknown_one_is_empty(session: Session) -> None:
     """`environment` keeps one environment's tokens; a name no token has is an empty page."""
     admin = _administrator(session)
@@ -666,6 +682,7 @@ def _verify(service: TaskTokenService, token: str) -> None:
     service.verify(*parsed)
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_mint_records_the_personal_token_that_minted_it(session: Session) -> None:
     """A token minted with a PAT names that PAT; one minted without a PAT names none."""
     admin = _admin(session)
@@ -681,6 +698,7 @@ def test_mint_records_the_personal_token_that_minted_it(session: Session) -> Non
     assert rows == {with_pat.key_id: pat.id, without.key_id: None}
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_revoking_the_personal_token_ends_its_task_tokens_only(session: Session) -> None:
     """Revoking a PAT revokes its task tokens, audited; another PAT's task token still works."""
     admin = _admin(session)
@@ -718,6 +736,7 @@ def test_revoking_the_personal_token_ends_its_task_tokens_only(session: Session)
     ]
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_a_task_token_stops_when_its_personal_token_expires(session: Session) -> None:
     """An expired PAT's task token fails at once, and is no longer listed as live."""
     admin = _administrator(session)
@@ -736,6 +755,7 @@ def test_a_task_token_stops_when_its_personal_token_expires(session: Session) ->
     assert child.key_id not in {i.token.key_id for i in service.list_live(admin).items}
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_a_task_token_stops_when_its_personal_tokens_owner_is_deactivated(
     session: Session,
 ) -> None:
@@ -754,6 +774,7 @@ def test_a_task_token_stops_when_its_personal_tokens_owner_is_deactivated(
         _verify(service, child.token)
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_deleting_the_personal_token_deletes_its_task_tokens(session: Session) -> None:
     """The foreign key cascades: a task token never outlives the row of its PAT."""
     admin = _admin(session)
@@ -771,6 +792,7 @@ def test_deleting_the_personal_token_deletes_its_task_tokens(session: Session) -
     )
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_a_task_token_without_a_personal_token_works_until_its_own_expiry(
     session: Session,
 ) -> None:
@@ -792,7 +814,7 @@ def test_a_task_token_without_a_personal_token_works_until_its_own_expiry(
 
 
 def _service_account(session: Session, granted_by: PrincipalRef) -> PrincipalRef:
-    """Persist a service account holding `MINT_TASK_TOKEN` on the instance, and nothing else.
+    """Persist a service account holding `MINT_TASK_TOKEN` on the instance and reading `dev`.
 
     Parameters
     ----------
@@ -822,9 +844,17 @@ def _service_account(session: Session, granted_by: PrincipalRef) -> PrincipalRef
         )
     )
     session.commit()
+    GrantService(session, AllowAllAuthorization()).grant(
+        granted_by,
+        principal=ref.name,
+        action=Action.READ_ENVIRONMENT,
+        kind=SecurableKind.ENVIRONMENT,
+        environment="dev",
+    )
     return ref
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_a_service_accounts_task_token_ends_with_its_personal_token(session: Session) -> None:
     """A service account's PAT is recorded at mint, and revoking it gives the task token 401."""
     admin = _admin(session)
@@ -843,6 +873,7 @@ def test_a_service_accounts_task_token_ends_with_its_personal_token(session: Ses
         _verify(service, child.token)
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_a_service_accounts_task_token_stops_when_it_is_deactivated(session: Session) -> None:
     """Deactivating the service account fails the task token its own PAT minted."""
     admin = _admin(session)
@@ -859,6 +890,7 @@ def test_a_service_accounts_task_token_stops_when_it_is_deactivated(session: Ses
         _verify(service, child.token)
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_an_administrator_minting_for_a_service_account_ties_the_token_to_its_own_pat(
     session: Session,
 ) -> None:
@@ -880,6 +912,7 @@ def test_an_administrator_minting_for_a_service_account_ties_the_token_to_its_ow
         _verify(service, child.token)
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_a_service_accounts_ci_or_task_token_cannot_mint(session: Session) -> None:
     """Only a PAT mints over REST: the account's CI or task token is refused before any row."""
     admin = _admin(session)
@@ -910,6 +943,7 @@ def test_a_service_accounts_ci_or_task_token_cannot_mint(session: Session) -> No
     assert session.execute(select(TaskToken)).first() is None
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_list_live_hides_a_token_whose_personal_tokens_owner_is_deactivated(
     session: Session,
 ) -> None:
@@ -928,6 +962,7 @@ def test_list_live_hides_a_token_whose_personal_tokens_owner_is_deactivated(
     assert child.key_id not in {i.token.key_id for i in service.list_live(lister).items}
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_list_live_sorts_by_every_column_one_a_page(session: Session, tmp_path: Path) -> None:
     """Environment, purpose, principal and expiry; a token minted by hand has no purpose."""
     admin = _administrator(session)
@@ -989,3 +1024,59 @@ def test_list_live_sorts_by_every_column_one_a_page(session: Session, tmp_path: 
         ValidationError, match="`sort` must be one of: acts_as, environment, expires"
     ):
         service.list_live(admin, sort="scope")
+
+
+def test_a_token_is_minted_only_for_an_environment_the_caller_may_know(session: Session) -> None:
+    """One answer for a missing, a deleted and an unseen environment; any grant there is enough."""
+    ensure_table(session, "prod", "gold", "sales")
+    ensure_table(session, "gone", "gold", "sales")
+    gone = session.scalars(select(Environment).where(Environment.name == "gone")).one()
+    gone.deleted_at = datetime.now(UTC)
+    root = _admin(session)
+    person = _add_principal(session, "maya")
+    maya = PrincipalRef(id=person.id, name=person.name, type=person.type)
+    grants = GrantService(session, AllowAllAuthorization())
+    grants.grant(root, principal="maya", action=Action.MINT_TASK_TOKEN, kind=SecurableKind.INSTANCE)
+
+    def mint(p: PrincipalRef, environment: str) -> str:
+        """Mint a token for `maya`, or say why not.
+
+        Parameters
+        ----------
+        p
+            The caller.
+        environment
+            The environment.
+
+        Returns
+        -------
+        str
+            ``minted`` or the refusal's text.
+        """
+        service = TaskTokenService(session, GrantAuthorization(session))
+        try:
+            service.mint(p, "maya", environment=environment, asset_scope=[], ttl_seconds=60)
+        except NotFoundError as refused:
+            return str(refused)
+        return "minted"
+
+    for caller, name in ((maya, "nowhere"), (maya, "gone"), (maya, "prod"), (root, "nowhere")):
+        assert mint(caller, name) == f"No environment named {name!r}."
+    assert session.scalars(select(TaskToken)).all() == []
+    assert mint(root, "prod") == "minted"
+    ops = _add_principal(session, "ops")
+    for action in (Action.MINT_TASK_TOKEN, Action.MANAGE_ENVIRONMENT):
+        grants.grant(root, principal="ops", action=action, kind=SecurableKind.INSTANCE)
+    manager = PrincipalRef(id=ops.id, name=ops.name, type=ops.type)
+    with pytest.raises(PermissionDenied):  # past the lookup: whoever manages it may know it
+        mint(manager, "prod")
+    grants.grant(
+        root,
+        principal="maya",
+        action=Action.READ_TABLE,
+        kind=SecurableKind.TABLE,
+        environment="prod",
+        namespace="gold",
+        table="sales",
+    )
+    assert mint(maya, "prod") == "minted"

@@ -9,6 +9,7 @@ through the real API, not a direct service call.
 import socket
 import threading
 import time
+from pathlib import Path
 
 import pytest
 import requests
@@ -43,7 +44,7 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def test_a_second_principal_creates_a_pat_and_authenticates_with_it() -> None:
+def test_a_second_principal_creates_a_pat_and_authenticates_with_it(tmp_path: Path) -> None:
     """A service account, created and issued a PAT via the API, authenticates with it."""
     with shared_postgres(schema="orm") as pg:
         settings = Settings(
@@ -116,7 +117,16 @@ def test_a_second_principal_creates_a_pat_and_authenticates_with_it() -> None:
             names = {p["name"] for p in as_ci_bot.json()["items"]}
             assert {"admin", "ci-bot"} <= names
 
-            # A task token, minted via the API, likewise authenticates.
+            # A task token, minted via the API for an environment, likewise authenticates.
+            requests.post(
+                f"{base_url}/api/v1/environments",
+                headers=admin_headers,
+                json={
+                    "name": "dev",
+                    "storage": {"scheme": "file", "root": f"file://{tmp_path}", "options": {}},
+                },
+                timeout=10,
+            ).raise_for_status()
             minted = requests.post(
                 f"{base_url}/api/v1/task-tokens",
                 headers=admin_headers,

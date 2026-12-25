@@ -70,10 +70,16 @@ class RevokedPolicy:
         Which model it is.
     id
         The row's id.
+    principal_id
+        The principal it is for; `None` for a group's.
+    group_id
+        The group it is for; `None` for a principal's.
     """
 
     kind: PolicyKind
     id: uuid.UUID
+    principal_id: uuid.UUID | None
+    group_id: uuid.UUID | None
 
     def as_json(self) -> dict[str, str]:
         """Write it the way a tombstone and an audit event store it.
@@ -234,4 +240,4 @@ def _revoke_matching(
             ),
             detail={"reason": "target_dropped", "id": str(row.id)},
         )
-    return [RevokedPolicy(_KINDS[model], row.id) for row in rows]
+    return [RevokedPolicy(_KINDS[model], row.id, row.principal_id, row.group_id) for row in rows]

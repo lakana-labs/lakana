@@ -309,7 +309,7 @@ def _admin_count(engine: Engine) -> int:
         "deactivation-against-deactivation",
     ],
 )
-def test_one_of_two_concurrent_removals_is_refused(
+def test_two_removals_at_once_leave_one_administrator(
     engine: Engine, actor: PrincipalRef, via: tuple[str, str], kinds: tuple[str, str]
 ) -> None:
     """Of two administrators each losing ADMIN at once, one stays: the second change is refused."""

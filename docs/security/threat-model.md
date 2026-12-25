@@ -1088,19 +1088,58 @@ otherwise would misrepresent what the platform does.
   cloud IPv6 allocation large enough to present a fresh `/64` per request) gets a fresh bucket
   each time instead of being throttled, since nothing here recognises the addresses as
   related; recognising related addresses as one client is deferred.
-- **What the administrator rule does not cover (M5c2c).** The three actions
-  (`MANAGE_GRANT`, `MANAGE_GROUP`, `MANAGE_TOKEN`) need the `ADMIN` role on the instance; other
-  permissions can still do harm of a lower kind, and each of these is accepted:
-  - A holder of `MANAGE_POLICY` can remove a row filter or a column mask that applies to itself
-    and then reads the rows or values. It gains no other access.
-  - A holder of `MANAGE_PRINCIPAL` can deactivate every administrator but the last, and nothing
+- **What the administrator rule does not cover (M5c2c, narrowed in M12).** The three actions
+  (`MANAGE_GRANT`, `MANAGE_GROUP`, `MANAGE_TOKEN`) need the `ADMIN` role on the instance. So do the
+  changes in `grants.admin.require_admin_role`'s callers, because of what they concern:
+  - **A policy that applies to the caller.** Revoking it, dropping or rebuilding its table,
+    deleting its environment, setting or shortening a retention that lets its table go, the
+    table's own or its environment's, and ending a protection that holds such a retention back
+    (`policy/own.py`). Whether it applies is one condition
+    (`policy/resolver.py`, `_applies_to`), the one every read is restricted by; it looks at whom
+    the policy names and not at its text, so a policy that cannot be read counts. A drop asks again
+    before it commits, with the policies it revoked. A creation takes the table's row lock before
+    its checks (`policy/table_lock.py`), and a retention takes it (or the environment's) before its
+    own, so of two at once the later one judges what the earlier one committed. A new policy for the caller that reads a column
+    masked for the caller needs the role too, and a new mask is refused, for everyone, while a
+    policy that someone it is for made for themselves reads its column
+    (`refuse_masking_a_read_column`).
+  - **Deactivating an administrator** (`PrincipalService.deactivate_principal`), decided under the
+    administrator-count lock. That lock is held on SQLite as well as on Postgres, so two removals at
+    once leave one administrator.
+  - **Binding an administrator's service account** as a run principal (`DeployService.set_run_as`).
+  - **Which code such an account runs.** While a deployment of a repository is bound to an
+    administrator's service account, changing the repository's URL, default ref or known hosts
+    (`RepositoryService.update`, `CODE_FIELDS`). The repository cannot be deleted and registered again
+    under its name while it is deployed, and an undeploy removes the binding.
+
+  A task or CI token never counts as an administrator there, and each refusal is audited with its
+  code. Other permissions can still do harm of a lower kind, and each of these is accepted:
+  - A holder of `MANAGE_POLICY` can change the policies of others, a second account of the same person
+    included: Lakana does not know that two principals are one person.
+  - The two rules on masked columns look at who is in a group now. A membership added later, which only
+    an administrator adds, can put a person's own policy and a mask on the column it reads together.
+  - They look at who made the policy, and at what that person was then. A policy that another policy
+    manager makes for someone may read a column masked for them, and so may one that an administrator
+    made for themselves: both stay in force when the maker loses the role later. Pairs made before
+    the upgrade stay too, and nothing reports them.
+  - The retention rule judges the change of a retention. One set before the policy existed, or by
+    someone else, stays, and so does one that a deployment holds back until it ends (an undeploy, or a
+    deploy without the asset).
+  - A refusal to deactivate or bind an account says that the account is an administrator's.
+  - A refused mask names the maker of the policy in its way, which can tell a policy manager that
+    this person is in the group the mask is for. Listing a group's members needs an administrator.
+  - A holder of `MANAGE_PRINCIPAL` can deactivate everyone who is not an administrator, and nothing
     reactivates a principal (a restart restores only the bootstrap administrator when none is
     left). It gains no access: a new principal inherits nothing and has no token.
   - A holder of `MANAGE_ENVIRONMENT` who also holds `DEPLOY` and `RUN` can bind any active
-    service account as the run principal of an environment, an administrator's included. The
+    service account that is not an administrator as the run principal of an environment. The
     run's token is confined to that one environment and never reaches the three actions, but
     the code reads and writes that account's tables there. `MANAGE_REPOSITORY` with `DEPLOY` and
     `RUN` can reach the same through a bound repository.
+  - Whoever binds an administrator's account trusts everyone who may push to the repository and
+    deploy it there: the content of a repository is not Lakana's to judge. A binding made before
+    this rule stays. A rollback takes a version stored for that environment without fetching again,
+    also one fetched from an address the repository had earlier.
   - A holder of `MANAGE_PACKAGE_INDEX`, which can be granted as a single action, registers an
     index at any URL but cannot send a secret to it: a secret is bound to one use, only
     `MANAGE_SECRET` binds it, and the holder names only a secret already bound to that index.
@@ -1460,7 +1499,7 @@ is gone anyway is refused before it writes anything.
 
 A retention (#87) lets the sweep drop a table with no person in the loop, so a retention is a
 delayed drop and is guarded like one: making a table expire sooner (or at all) needs `DROP_TABLE` or
-ownership, while anyone who may write a table may keep it (a later expiry, or `never`), and every
+ownership, and an administrator when a row filter or column mask on it applies to the caller, while anyone who may write a table may keep it (a later expiry, or `never`), and every
 change and refusal is audited. The expiry decides again under the environment's and the table's row
 locks and runs the ordinary drop path, so it leaves a tombstone with at least a day of undo period;
 a protected environment, a deployed project's asset, a table with a write queued or running, and a

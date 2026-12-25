@@ -124,7 +124,7 @@ Answer fields: `PrincipalOut`
 
 Deactivate a principal
 
-Stops the principal from signing in. The record stays, with every grant, token and audit entry that refers to it. Needs `MANAGE_PRINCIPAL` on the instance. Answers 404 when there is no principal of that name and 409 when it is the last active administrator.
+Stops the principal from signing in. The record stays, with every grant, token and audit entry that refers to it. Needs `MANAGE_PRINCIPAL` on the instance, and the `ADMIN` role to deactivate an administrator (403 `admin_deactivation_needs_admin`). Answers 404 when there is no principal of that name and 409 when it is the last active administrator.
 
 Answers 409 when an access file manages the scope; `override_managed` with `override_reason` overrides it (ADMIN on the instance; audited). Only a service account is managed by a file: for a person the override answers 422.
 

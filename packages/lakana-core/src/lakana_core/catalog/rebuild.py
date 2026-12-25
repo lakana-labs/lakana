@@ -30,6 +30,7 @@ from lakana_core.errors import ConflictError
 from lakana_core.identifiers import TableRef, check_new_name
 from lakana_core.identity.sessions import require_step_up
 from lakana_core.models import AuditEventType, RunKind, TableType
+from lakana_core.policy.own import refuse_dropping_own_policy
 from lakana_core.projects.definition import defining_ref
 from lakana_core.runs.lockdown import (
     ProtectedWriteGuard,
@@ -157,7 +158,8 @@ class TableRebuild:
         ------
         PermissionDenied
             Without `DROP_TABLE` on the table or `RUN` on the environment, or in a protected
-            environment without a break-glass reason.
+            environment without a break-glass reason, or while a row filter or column mask on
+            the table applies to a caller who is not an instance administrator.
         StepUpRequired
             If a browser session's last passkey touch is older than 15 minutes; a token is
             never asked. Checked before anything is read.
@@ -190,6 +192,7 @@ class TableRebuild:
         # The run creates the table as a new one, so its name is judged before anything is dropped.
         check_new_name(ref.name, what="Table name")
         table_id = row.id
+        refuse_dropping_own_policy(self._session, self._authz, p, ref, table_id, what="rebuilding")
         # Decided now: the drop revokes the table's own grants and deletes its row, after which
         # a read granted on the table itself no longer counts.
         path = found.path if self._authz.permits(p, Action.READ_TABLE, scope) else None
@@ -232,7 +235,7 @@ class TableRebuild:
         try:
             row = self._catalog._lock_table_row(ref, table_id)
             now = db_now(self._session)
-            drop_row(
+            _, revoked = drop_row(
                 self._session,
                 p,
                 ref,
@@ -241,6 +244,9 @@ class TableRebuild:
                 purge_after=now + timedelta(days=self._undo_days),
                 reason="rebuild",
                 detail={"rebuild_reason": reason},
+            )
+            refuse_dropping_own_policy(
+                self._session, self._authz, p, ref, revoked, what="rebuilding"
             )
             # No repository and no path in the event: the audit log is read with
             # `READ_AUDIT_LOG` alone, and a file is named only to a caller who may read the

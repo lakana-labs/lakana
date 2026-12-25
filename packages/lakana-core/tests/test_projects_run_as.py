@@ -12,8 +12,12 @@ from sqlalchemy.orm import Session
 from test_projects_dag import make_asset
 from test_projects_deploys import _deployed, _repo
 
-from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef
+from lakana_core.audit.authorization import AuditingAuthorization
+from lakana_core.audit.denial_limiter import DenialAuditLimiter
+from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef, SecurableKind
 from lakana_core.errors import ConflictError, NotFoundError, PermissionDenied, ValidationError
+from lakana_core.grants.roles import Role
+from lakana_core.grants.service import GrantService
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import (
     AuditEvent,
@@ -29,6 +33,7 @@ from lakana_core.models import (
     RunStatus,
 )
 from lakana_core.projects.deploys import DeployService
+from lakana_core.projects.repositories import RepositoryService
 
 _BRONZE = NamespacePath.from_parts(["bronze"])
 
@@ -411,3 +416,72 @@ def test_binding_works_with_manage_environment_alone(
     service = DeployService(session, ActionAllowList(Action.MANAGE_ENVIRONMENT))
     assert service.set_run_as(principal, "dev", "analytics", "etl").run_as == "etl"
     assert service.clear_run_as(principal, "dev", "analytics").run_as is None
+
+
+def test_only_an_administrator_binds_an_administrators_service_account(
+    session: Session, deployed: JobVersion, principal: PrincipalRef
+) -> None:
+    """Runs may write as an administrator's account only if an administrator says so."""
+    account = _service_account(session)
+    grants = GrantService(session, AllowAllAuthorization())
+    grants.grant(principal, principal="etl", role=Role.ADMIN, kind=SecurableKind.INSTANCE)
+    limited = DeployService(
+        session,
+        AuditingAuthorization(
+            ActionAllowList(Action.MANAGE_ENVIRONMENT), session, DenialAuditLimiter(per_minute=60)
+        ),
+    )
+    with pytest.raises(PermissionDenied) as refused:
+        limited.set_run_as(principal, "dev", "analytics", "etl")
+    assert refused.value.code == "admin_binding_needs_admin"
+    session.expire_all()
+    assert session.scalars(select(EnvironmentDeployment)).one().run_as_principal_id is None
+    (denied,) = _events(session, AuditEventType.AUTHORIZATION_DENIED)
+    assert denied.detail["reason"] == "admin_binding_needs_admin"
+
+    grants.grant(principal, principal=principal.name, role=Role.ADMIN, kind=SecurableKind.INSTANCE)
+    assert limited.set_run_as(principal, "dev", "analytics", "etl").run_as == account.name
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("url", "https://git.example.com/other.git"),
+        ("default_ref", "other"),
+        ("ssh_known_hosts", "git.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA=="),
+    ],
+)
+def test_only_an_administrator_changes_what_runs_as_an_administrators_account(
+    session: Session, deployed: JobVersion, principal: PrincipalRef, field: str, value: str
+) -> None:
+    """Whoever says which code a bound repository gives decides what the account does."""
+    account = _service_account(session)
+    grants = GrantService(session, AllowAllAuthorization())
+    DeployService(session, AllowAllAuthorization()).set_run_as(principal, "dev", "analytics", "etl")
+    limited = RepositoryService(
+        session,
+        AuditingAuthorization(
+            ActionAllowList(Action.MANAGE_REPOSITORY), session, DenialAuditLimiter(per_minute=60)
+        ),
+        repo_roots=[],
+    )
+    # An ordinary account asks for nothing more, and neither does a value that stays.
+    limited.update(principal, "analytics", {"default_ref": "main"})
+    grants.grant(principal, principal="etl", role=Role.ADMIN, kind=SecurableKind.INSTANCE)
+    limited.update(principal, "analytics", {"default_ref": "main", "credential_username": None})
+    before = getattr(session.scalars(select(Repository)).one(), field)
+
+    with pytest.raises(PermissionDenied) as refused:
+        limited.update(principal, "analytics", {field: value})
+    assert refused.value.code == "admin_binding_needs_admin"
+    assert account.name not in str(refused.value)
+    session.expire_all()
+    assert getattr(session.scalars(select(Repository)).one(), field) == before
+    (denied,) = _events(session, AuditEventType.AUTHORIZATION_DENIED)
+    assert denied.detail["reason"] == "admin_binding_needs_admin"
+
+    grants.grant(principal, principal=principal.name, role=Role.ADMIN, kind=SecurableKind.INSTANCE)
+    try:
+        limited.update(principal, "analytics", {field: value})
+    except ValidationError:
+        assert field == "ssh_known_hosts"  # past the rule: an https repository has none

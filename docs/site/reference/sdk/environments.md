@@ -89,6 +89,7 @@ Every managed table becomes a dropped table whose files the server's clean-up de
 |---|---|
 | `lakana.NotFound` | If no environment of this name exists, or it is already deleted and `purge` is false. |
 | `lakana.Conflict` | If a repository is still deployed to it; undeploy first. |
+| `lakana.PermissionDenied` | Without `MANAGE_ENVIRONMENT`, or if a row filter or column mask in it applies to you and you do not hold the `ADMIN` role (`code` is ``policy_applies_to_you``). |
 | `lakana.ValidationError` | If it is protected. |
 
 ### `client.environments.restore`
@@ -170,6 +171,8 @@ Signature: `client.environments.set_protection(name: str, protected: bool) -> En
 
 Toggle an environment's protected flag.
 
+Ending the protection needs the `ADMIN` role while a retention there would let go of a table with a row filter or column mask that applies to you.
+
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `name` | `str` | required | The environment's name. |
@@ -180,6 +183,7 @@ Returns: `Environment`. The updated environment.
 | Error | When |
 |---|---|
 | `lakana.NotFound` | If no environment of this name exists. |
+| `lakana.PermissionDenied` | Without `MANAGE_ENVIRONMENT` on the instance, or when only an administrator may end the protection (`code` is ``policy_applies_to_you``). |
 
 ### `client.environments.set_retention`
 
@@ -187,7 +191,7 @@ Signature: `client.environments.set_retention(name: str, days: int | None) -> En
 
 Set the retention of an environment's tables that set none of their own.
 
-A table then expires `days` after its last activity (the later of its last change and its last recorded read), and never earlier than `days` after this call. Tables in a protected environment never expire. Needs `MANAGE_ENVIRONMENT` on the environment.
+A table then expires `days` after its last activity (the later of its last change and its last recorded read), and never earlier than `days` after this call. Tables in a protected environment never expire. Needs `MANAGE_ENVIRONMENT` on the environment, and the `ADMIN` role to set or shorten it while a row filter or column mask on one of those tables applies to you.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -199,6 +203,7 @@ Returns: `Environment`. The environment.
 | Error | When |
 |---|---|
 | `lakana.NotFound` | If no environment of this name exists. |
+| `lakana.PermissionDenied` | Without `MANAGE_ENVIRONMENT`, or when only an administrator may set or shorten it (`code` is ``policy_applies_to_you``). |
 | `lakana.ValidationError` | If `days` is out of range, or the environment is protected. |
 
 ### `client.environments.usage`

@@ -421,6 +421,9 @@ class ProtectedWriteGuard:
         self._relied_on: _RunWrite | None = None
         self._fence: WriteFence | None = None
         self._evidence: _Evidence | None = None
+        self.engine_version: str | None = None
+        """The version of the query engine that computed the rows, recorded on the fenced run with
+        the evidence; `None` leaves the run's as it is."""
         self._schema_change: (
             tuple[
                 tuple[str, Target],
@@ -1009,6 +1012,11 @@ class ProtectedWriteGuard:
                             snapshot_id=evidence.snapshot_id,
                             snapshot_before=evidence.snapshot_before,
                             target_table_id=evidence.table_id,
+                            **(
+                                {}
+                                if self.engine_version is None
+                                else {"engine_version": self.engine_version}
+                            ),
                         )
                         .execution_options(synchronize_session=False)
                     )

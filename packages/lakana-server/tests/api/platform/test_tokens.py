@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -364,6 +365,7 @@ def test_get_all_tokens_pages_with_the_cursor(client: TestClient) -> None:
     assert client.get("/api/v1/tokens?limit=0", headers=AUTH_HEADER).status_code == 422
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_get_all_tokens_is_403_for_a_person_and_a_task_token(client: TestClient) -> None:
     """Only an administrator's personal credential lists everyone's tokens."""
     bob = _bob(client)

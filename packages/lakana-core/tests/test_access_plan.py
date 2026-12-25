@@ -46,7 +46,14 @@ from lakana_core.errors import PermissionDenied, ValidationError
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.grants.roles import Role
 from lakana_core.grants.service import GrantService
-from lakana_core.models import Environment, Grant, Principal, PrincipalType
+from lakana_core.models import (
+    Environment,
+    Grant,
+    Group,
+    GroupMembership,
+    Principal,
+    PrincipalType,
+)
 from lakana_core.policy.column_masks import ColumnMaskService
 from lakana_core.policy.row_filters import RowFilterService
 
@@ -867,3 +874,28 @@ def test_the_first_plan_of_an_unedited_export_starts_managing_the_scope(session:
     assert not plan.changes
     assert plan.starts == ("instance",)
     assert not plan.is_empty
+
+
+@pytest.mark.parametrize("to", ["user:alice", "group:readers"])
+def test_a_planned_mask_names_the_policy_that_reads_its_column(session: Session, to: str) -> None:
+    """The plan refuses what the apply would: the policy its reader made has to go first."""
+    world = access_world(session)
+    readers = Group(id=uuid.uuid4(), name="readers")
+    session.add(readers)
+    session.flush()
+    session.add(GroupMembership(group_id=readers.id, principal_id=world.ref("alice").id))
+    session.commit()
+    own = RowFilterService(session, AllowAllAuthorization(), world.catalog).create(
+        world.ref("alice"),
+        principal="alice",
+        environment="prod",
+        namespace="gold",
+        table="orders",
+        expression="email = 'a'",
+    )
+    text = (
+        _PROD + "policies:\n  - {kind: column_mask, table: prod.gold.orders, column: email, "
+        f"expression: \"'*'\", to: '{to}'}}"
+    )
+    (problem,) = _service(session, world).plan(world.admin, text).problems
+    assert f"policies[0] (line 4): The row filter {own.id} on this table reads 'email'" in problem

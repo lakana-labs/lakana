@@ -30,6 +30,7 @@ from lakana_core.policy.expression_types import (
 )
 from lakana_core.policy.expressions import columns_of
 from lakana_core.policy.field_binding import FIELD_IDS, PolicyBinding
+from lakana_core.policy.own import refuse_revoking_own_policy
 from lakana_core.policy.shown import ROW_FILTER_SORTS, PolicyShowing
 
 
@@ -271,7 +272,18 @@ class RowFilterService(PolicyShowing[RowFilter]):
         target = self.check_target(
             p, environment=environment, namespace=namespace, table=table, expression=expression
         )
-        on = f"{environment}.{NamespacePath.parse(namespace)}.{table}"
+        path = self._lock_and_check(
+            p,
+            target,
+            environment=environment,
+            namespace=namespace,
+            table=table,
+            principal_id=principal_id,
+            group_id=group_id,
+            kind="row filter",
+            columns=columns_of(expression),
+        )
+        on = f"{environment}.{path}.{table}"
         self._guard(
             p,
             environment,
@@ -330,7 +342,8 @@ class RowFilterService(PolicyShowing[RowFilter]):
         NotFoundError
             If no row filter has that id.
         PermissionDenied
-            If the acting principal may not manage policies.
+            If the acting principal may not manage policies, or the row filter applies to it and
+            it is not an instance administrator (`lakana_core.policy.own`).
         StepUpRequired
             In a browser session whose last passkey touch is older than 15 minutes.
         """
@@ -340,6 +353,15 @@ class RowFilterService(PolicyShowing[RowFilter]):
             raise NotFoundError(f"No row filter {row_filter_id}.")
         if row.revoked_at is not None:
             return
+        securable = Securable(
+            kind=SecurableKind.TABLE,
+            environment=row.environment,
+            namespace=NamespacePath.parse(row.namespace),
+            table=row.table,
+        )
+        refuse_revoking_own_policy(
+            self._session, self._authz, p, policy_id=row.id, kind="row filter", securable=securable
+        )
         self._guard(
             p,
             row.environment,
@@ -350,12 +372,7 @@ class RowFilterService(PolicyShowing[RowFilter]):
         AuditService(self._session).record(
             p.id,
             AuditEventType.ROW_FILTER_REVOKED,
-            securable=Securable(
-                kind=SecurableKind.TABLE,
-                environment=row.environment,
-                namespace=NamespacePath.parse(row.namespace),
-                table=row.table,
-            ),
+            securable=securable,
             detail={"id": str(row.id), "subject": self._subject_name(row)},
         )
         if commit:

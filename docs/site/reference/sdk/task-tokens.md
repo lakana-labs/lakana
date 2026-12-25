@@ -61,7 +61,7 @@ Returns: `MintedTaskToken`. The full token value — shown here exactly once.
 
 | Error | When |
 |---|---|
-| `lakana.NotFound` | If no principal of this name exists. |
+| `lakana.NotFound` | If no principal of this name exists, or no environment that you hold anything in. |
 | `lakana.PermissionDenied` | If minting for another principal without the `ADMIN` role. |
 | `lakana.ValidationError` | If `asset_scope` contains a malformed pattern, or `ttl_seconds` exceeds the deployment's configured maximum. |
 

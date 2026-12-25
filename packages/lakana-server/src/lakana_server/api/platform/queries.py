@@ -123,6 +123,8 @@ def _status_out(
         peak_memory_bytes=run.peak_memory_bytes,
         cpu_seconds=run.cpu_seconds,
         bytes_read=run.bytes_read,
+        engine_version=run.engine_version,
+        lakana_version=run.lakana_version,
         snapshot_id=snapshot_text(run.snapshot_id),
         watermark=run.watermark,
         schema_diff=run.schema_diff,

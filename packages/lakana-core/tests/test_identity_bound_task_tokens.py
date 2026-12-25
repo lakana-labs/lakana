@@ -209,6 +209,7 @@ def test_verify_resolves_the_bound_task_from_the_manifest(
     )
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_an_unbound_token_has_no_bound_task(session: Session, principal: PrincipalRef) -> None:
     minted = _service(session).mint(
         principal, principal.name, environment="dev", asset_scope=["gold.x"], ttl_seconds=60
@@ -459,6 +460,7 @@ def test_revoke_for_task_is_idempotent_and_audited(
     ]
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_revoke_for_task_refuses_an_unbound_token(
     session: Session, principal: PrincipalRef
 ) -> None:

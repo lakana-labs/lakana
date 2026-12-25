@@ -24,6 +24,11 @@ table. Without a grant the answer is no, and the refusal is recorded.
   view and a write into another table included, and they follow a person or a group. Create them
   before you give access: [Show some people only some rows](../how-to/filter-rows.md) and
   [Mask a column for some people](../how-to/mask-a-column.md).
+- **A restriction is not lifted by the person it restricts.** Whoever manages row filters and column
+  masks may restrict themselves too, but only an administrator takes away one that applies to the
+  person asking. In the same way only an administrator deactivates an administrator, or lets runs
+  write as an administrator's service account
+  ([the list](../reference/access.md#what-only-an-administrator-may-do-whatever-else-you-hold)).
 - **CI jobs need no stored token.** A GitHub Actions or GitLab CI job can exchange the OIDC ID
   token its provider gives it for a Lakana token that may queue one deploy of the job's own commit
   to one environment, when a CI trust rule an administrator wrote names its repository and branch

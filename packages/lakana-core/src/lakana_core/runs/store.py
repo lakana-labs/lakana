@@ -595,10 +595,17 @@ def _apply_task(session: Session, transition: TaskTransition, now: datetime) -> 
                 "outcome": AttemptOutcome.SUCCEEDED,
                 "finished_at": now,
                 "error_message": COMMITTED_BEFORE_LOST_MESSAGE,
-                "rows_written": select(QueryRun.rows_written)
-                .join(TaskRun, TaskRun.query_run_id == QueryRun.id)
-                .where(TaskRun.id == transition.task_id)
-                .scalar_subquery(),
+                **{
+                    column.key: select(column)
+                    .join(TaskRun, TaskRun.query_run_id == QueryRun.id)
+                    .where(TaskRun.id == transition.task_id)
+                    .scalar_subquery()
+                    for column in (
+                        QueryRun.rows_written,
+                        QueryRun.engine_version,
+                        QueryRun.lakana_version,
+                    )
+                },
             }
         session.execute(
             update(TaskAttempt)

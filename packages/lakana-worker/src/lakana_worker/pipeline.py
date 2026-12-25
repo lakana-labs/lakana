@@ -193,6 +193,7 @@ from lakana_core.storage.resolver import (
     table_root_from_metadata_location,
 )
 from lakana_core.storage.unavailable import TABLE_STORAGE_UNREACHABLE, is_storage_unavailable
+from lakana_core.versions import lakana_version
 from lakana_worker.activity import ACTIVITY
 from lakana_worker.executor import (
     INTERNAL_ADVICE,
@@ -2673,6 +2674,8 @@ def _run_write(
     with stream_query(
         sql, parameters, read_prefixes=prepared.read_prefixes, spill=spill, limits=limits
     ) as (schema, batches):
+        if (collector := current_collector()) is not None:
+            catalog.engine_version = collector.resources.engine_version
         if run.incremental_key is not None and run.incremental_key not in schema.names:
             raise ValidationError(
                 f"Incremental key {run.incremental_key!r} is not a column of the result."
@@ -3692,6 +3695,7 @@ def _run_one(
         run.peak_memory_bytes = measured.peak_memory_bytes
         run.cpu_seconds = measured.cpu_seconds
         run.bytes_read = measured.bytes_read
+        run.engine_version = measured.engine_version
     if not _keep_a_prior_stamp(session, run, outcome, worker_id=worker_id):
         if run.status is QueryRunStatus.RUNNING:
             # Another worker holds the run (the stamp matches only this worker's id): its own
@@ -3808,7 +3812,12 @@ def _start(
     started = session.execute(
         update(QueryRun)
         .where(*conditions)
-        .values(status=QueryRunStatus.RUNNING, started_at=datetime.now(UTC), worker_id=worker_id)
+        .values(
+            status=QueryRunStatus.RUNNING,
+            started_at=datetime.now(UTC),
+            worker_id=worker_id,
+            lakana_version=lakana_version(),
+        )
         .execution_options(synchronize_session=False)
     )
     if rowcount(started) != 1:

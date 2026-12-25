@@ -15,11 +15,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from lakana.cli._deprecation import deprecated_command, deprecated_group, renamed_options
 from lakana_core.deprecation import RenamedSetting
+from lakana_core.stored_names import StoredName
 from scripts import generate_reference
 from scripts.reference.cli import CLI_PAGE, render_cli_pages
 from scripts.reference.rest import OPENAPI_PAGE, render_openapi
 from scripts.reference.settings import SETTINGS_PAGE, render_settings
 from scripts.reference.site import main, real_pages, render_api_nav, splice_region
+from scripts.reference.stored_names import STORED_NAMES_PAGE, render_stored_names
 from scripts.reference.text import SITE_PREFIX, docstring_parameters, paragraphs, title_from_slug
 
 
@@ -578,11 +580,25 @@ def test_the_committed_pages_are_current() -> None:
 
 def test_the_page_names_are_the_documented_ones() -> None:
     """The constants the docs and CI refer to."""
-    assert (CLI_PAGE, SETTINGS_PAGE, OPENAPI_PAGE) == (
+    assert (CLI_PAGE, SETTINGS_PAGE, STORED_NAMES_PAGE, OPENAPI_PAGE) == (
         "reference/cli.md",
         "reference/settings.md",
+        "reference/stored-names.md",
         "reference/openapi.json",
     )
+
+
+def test_the_stored_names_page_shows_every_name_where_it_is_stored() -> None:
+    """One row per listed name, under its place, with the earlier spellings that are read."""
+    page = render_stored_names(
+        [
+            StoredName("lakana.a-b", "table property", "One | two."),
+            StoredName("lakana.c", "upload metadata", "Three.", also_read=("lakana.old",)),
+        ]
+    )
+    properties, rest = page.split("## Snapshot summaries")
+    assert "| `lakana.a-b` | One \\| two. |" in properties
+    assert "| `lakana.c` | Three. Also read, from an earlier release: `lakana.old`. |" in rest
 
 
 def _fixture_router() -> APIRouter:

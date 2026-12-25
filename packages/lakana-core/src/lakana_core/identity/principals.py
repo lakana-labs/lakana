@@ -13,7 +13,12 @@ from lakana_core.access.managed import guard_change, lock_access
 from lakana_core.audit.service import ACCESS_APPLY_KEY, AuditService
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
 from lakana_core.errors import AlreadyExistsError, NotFoundError, PermissionDenied, ValidationError
-from lakana_core.grants.admin import acts_as_instance_admin
+from lakana_core.grants.admin import (
+    acts_as_instance_admin,
+    holds_instance_admin,
+    require_admin_role,
+)
+from lakana_core.grants.admin_lock import lock_admin_count
 from lakana_core.grants.service import (
     assert_admin_headroom,
     held_admin_ids,
@@ -47,6 +52,15 @@ from lakana_core.pagination import (
     parse_sort,
     sorted_page,
 )
+
+ADMIN_DEACTIVATION_CODE = "admin_deactivation_needs_admin"
+"""The code of a refusal to deactivate an administrator."""
+
+ADMIN_DEACTIVATION = (
+    "Only an administrator may deactivate {name!r}. Ask someone with the ADMIN role on the "
+    "instance."
+)
+"""The refusal of a deactivation (`{name}`)."""
 
 PRINCIPAL_SORTS: dict[str, bool] = {"created": True, "name": False, "status": False}
 """The fields the principals list sorts by, each with whether it runs from the largest down by
@@ -203,7 +217,8 @@ class PrincipalService:
             If deactivating this principal would leave zero active
             instance admins.
         PermissionDenied
-            If the acting principal may not manage principals.
+            If the acting principal may not manage principals, or `name` is an instance
+            administrator and the acting principal is not (`ADMIN_DEACTIVATION_CODE`).
         StepUpRequired
             In a browser session whose last passkey touch is older than 15 minutes.
         """
@@ -215,6 +230,17 @@ class PrincipalService:
         self._guard(p, principal.type, f"deactivate service account {name}")
         if ACCESS_APPLY_KEY not in self._session.info:
             lock_access(self._session, shared=True)
+        lock_admin_count(self._session)
+        if holds_instance_admin(self._session, principal.id):
+            require_admin_role(
+                self._session,
+                self._authz,
+                p,
+                action=Action.MANAGE_PRINCIPAL,
+                securable=Securable.instance_scope(),
+                code=ADMIN_DEACTIVATION_CODE,
+                message=ADMIN_DEACTIVATION.format(name=name),
+            )
         assert_admin_headroom(self._session, excluding_principal_id=principal.id)
         principal.is_active = False
         AuditService(self._session).record(

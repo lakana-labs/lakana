@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sqlite3
+import uuid
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -23,7 +24,7 @@ import lakana_server.ui
 from lakana_core.audit.denial_limiter import DenialAuditLimiter
 from lakana_core.config import DatabaseConfig, SecretsConfig
 from lakana_core.db import create_engine
-from lakana_core.models import Base
+from lakana_core.models import Base, Environment
 from lakana_server.app import create_app
 from lakana_server.auth_rate_limit import AuthAuditLimiter
 from lakana_server.settings import ServerBootstrapConfig, Settings, UiConfig
@@ -154,6 +155,19 @@ def session() -> Iterator[Session]:
     with Session(engine) as s:
         yield s
     engine.dispose()
+
+
+@pytest.fixture
+def named_environment(session: Session) -> None:
+    """Give the environment `dev` a row, for tests of `session` that only name it.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    """
+    session.add(Environment(id=uuid.uuid4(), name="dev", storage_root="file:///dev/null"))
+    session.commit()
 
 
 def _skip_fsync(dbapi_connection: object, connection_record: object) -> None:
@@ -428,6 +442,21 @@ def client(settings: Settings) -> Iterator[TestClient]:
     """
     with TestClient(create_app(settings)) as c:
         yield c
+
+
+@pytest.fixture
+def served_environments(client: TestClient) -> None:
+    """Create the environments `dev` and `prod` over the API, for tests that only name them.
+
+    Parameters
+    ----------
+    client
+        The test's client.
+    """
+    from tests.server_test_helpers import create_environment
+
+    for name in ("dev", "prod"):
+        create_environment(client, name)
 
 
 @pytest.fixture
