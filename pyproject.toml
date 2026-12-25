@@ -3,7 +3,7 @@ members = ["packages/*"]
 
 [dependency-groups]
 dev = [
-    "hypothesis>=6.177.1",
+    "hypothesis>=6.177.3",
     "polars>=2.2.0",
     "import-linter>=2.18",
     "pip-licenses>=6.0.2",
