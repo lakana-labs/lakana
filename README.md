@@ -50,7 +50,7 @@ you would change, or why Apache Iceberg, see
 `lakana-core`, `lakana-server`, and `lakana-worker` are
 substantially built — catalog, storage, authorization, policy, secrets, audit, the query
 executor, and the platform REST API are all real. `lakana` is the SDK and CLI on top of them,
-covering every platform route. The web interface (off by default, `LAKANA_UI__ENABLED`) adds
+covering every platform route. The web interface (on by default; `LAKANA_UI__ENABLED=false` turns it off) adds
 sign-in, the catalog and lineage, runs, deploys, administration and a Models area; the CLI, the
 SDK and the REST API work with or without it. See
 [Scope and philosophy](docs/site/explanation/scope.md) and

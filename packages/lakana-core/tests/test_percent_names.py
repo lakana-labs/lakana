@@ -8,7 +8,6 @@ target) is refused.
 
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 
 import pydantic
@@ -28,7 +27,7 @@ from lakana_core.identifiers import (
     refuse_percent_in_new_name,
     validate_path_component,
 )
-from lakana_core.models import Namespace, Table
+from lakana_core.models import Table
 from lakana_core.projects.checks import discover_checks
 from lakana_core.projects.discovery import discover
 from lakana_core.projects.limits import DeployLimits
@@ -144,26 +143,6 @@ def test_a_stored_table_with_a_percent_sign_is_loaded_renamed_away_and_dropped(
     renamed = catalog.rename_table(principal, ref, _ref("gold.ab"))
     assert renamed.ref.name == "ab"
     catalog.drop_table(principal, _ref("gold.ab"))
-
-
-def test_a_stored_namespace_with_a_percent_sign_takes_a_new_plain_child(
-    session: Session, catalog: CatalogService, principal: PrincipalRef
-) -> None:
-    """Only the newly named component is checked, not its stored parent."""
-    env_id = session.query(Namespace.environment_id).first()
-    assert env_id is not None
-    session.add(
-        Namespace(
-            id=uuid.uuid4(),
-            environment_id=env_id[0],
-            path=NamespacePath.from_parts(["gold", _STORED]).joined(),
-            properties={},
-        )
-    )
-    session.commit()
-
-    catalog.create_namespace(principal, "dev", NamespacePath.from_parts(["gold", _STORED, "c"]))
-    catalog.create_table(principal, _ref(f"gold.{_STORED}.c.t"), schema=_schema())
 
 
 def test_every_way_of_creating_a_name_refuses_a_percent_sign(

@@ -228,7 +228,7 @@ text in new events (`LAKANA_AUDIT__QUERY_TEXT`: `full`, `hash` or `off`); see
 `lakana audit list` filters it by event type, kind (`--kind connection`), environment, principal and time
 ([the command](../reference/cli/lakana-audit.md#lakana-audit-list)). To keep the log bounded, repeated refusals of one
 principal are counted after a number per minute that an operator sets
-(`LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE`, [settings](../reference/settings.md)).
+(`LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE`, [settings](../reference/settings.md)).
 For the same reason a successful sign-in is recorded once per token every 15 minutes, not on every
 request: a screen that refreshes itself every few seconds would otherwise write thousands of
 `AUTHENTICATION_SUCCEEDED` events a day. The next event of the token says in `detail.suppressed` how
@@ -324,7 +324,7 @@ as two statements.
   ([Run Python tasks in containers](../how-to/run-python-tasks-in-containers.md)).
 - **A declared connection's host gets what the task sends it.** A task can send its declared
   connections' credentials, and any data it reads, to those connections' endpoints. With
-  containers, an address of the Docker host that you do not list in `LAKANA_EGRESS_REFUSED` is
+  containers, an address of the Docker host that you do not list in `LAKANA_LAUNCHER__EGRESS_REFUSED` is
   reachable when a connection names it
   ([Addresses builds and tasks never reach](../reference/network-settings.md#addresses-builds-and-tasks-never-reach)).
 - **Files read outside Lakana.** A filter or a mask guards Lakana's own query path, not the files in

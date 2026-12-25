@@ -56,14 +56,14 @@ def test_the_sources_listen_on_the_host_s_primary_address_outside_the_stack() ->
     """Neither an attached network nor a Docker gateway: egress and relay reach it as the LAN.
 
     Both share the host's network and listen on that address only; the script refuses to go on
-    when `LAKANA_EGRESS_REFUSED` covers it.
+    when `LAKANA_LAUNCHER__EGRESS_REFUSED` covers it.
     """
     part = _ingestion()
     assert "ip -4 route get 1.1.1.1" in part
     assert part.count("--network host") == 2
     assert '-c "listen_addresses=$0"' in part and 'PGPORT="$db_port"' in part
     assert '/api/stand_in.py /api "$host_ip" 0' in part
-    assert "LAKANA_EGRESS_REFUSED" in part and "ip_network" in part
+    assert "LAKANA_LAUNCHER__EGRESS_REFUSED" in part and "ip_network" in part
     assert '--host "$host_ip"' in part
     assert '--url "https://$host_ip:$api_port/api"' in part
 
@@ -92,9 +92,9 @@ def test_the_rest_source_runs_from_the_task_image_with_tls_1_2() -> None:
 
 
 def test_the_bundle_mounts_the_file_source_as_an_ingestion_root() -> None:
-    """`LAKANA_INGESTION_ROOTS` is set in the bundle's `.env` and the launcher restarted."""
+    """`LAKANA_LAUNCHER__INGESTION_ROOTS` is set in `.env` and the launcher restarted."""
     part = _ingestion()
-    root = part.index('setting = "LAKANA_INGESTION_ROOTS"')
+    root = part.index('setting = "LAKANA_LAUNCHER__INGESTION_ROOTS"')
     assert '{"exports": sys.argv[1]}' in part
     assert root < part.index("docker compose up -d --wait", root)
     assert "--kind directory --root exports --path orders" in part

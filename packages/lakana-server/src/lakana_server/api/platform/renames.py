@@ -1,9 +1,7 @@
 """Renaming a namespace or a table of the platform API.
 
-Every other route names a namespace or table by its dotted path, which splits on every dot. A
-rename names the old name by its parts, one string each, so that a name with a dot inside one
-part, from before dots were refused, can be renamed: no query can name such a table until
-it is (`lakana_core.catalog.legacy_names`). The new name follows the rules of a new name.
+Every other route names a namespace or table by its dotted path. A rename names the old name by
+its parts, one string each. The new name follows the rules of a new name.
 """
 
 from __future__ import annotations
@@ -60,7 +58,7 @@ def rename_namespace(
     renamed = catalog.rename_namespace(
         with_break_glass(principal, body.break_glass_reason),
         env,
-        NamespacePath.from_parts(body.path, allow_dots=True),
+        NamespacePath.from_parts(body.path),
         body.new_name,
     )
     return RenamedOut(environment=env, name=str(renamed))
@@ -99,7 +97,7 @@ def rename_table(
     """
     renamed = catalog.rename_in_place(
         with_break_glass(principal, body.break_glass_reason),
-        TableRef(env, NamespacePath.from_parts(body.namespace, allow_dots=True), body.name),
+        TableRef(env, NamespacePath.from_parts(body.namespace), body.name),
         body.new_name,
     )
     return RenamedOut(environment=env, name=renamed.dotted())

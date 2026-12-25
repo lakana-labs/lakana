@@ -41,7 +41,7 @@ from lakana_server import app as app_module
 from lakana_server.app import create_app
 from lakana_server.auth_rate_limit import AuthAuditLimiter
 from lakana_server.deps import get_principal
-from lakana_server.settings import AuthAuditConfig, Settings
+from lakana_server.settings import ServerAuditConfig, ServerBootstrapConfig, Settings
 from tests.conftest import AUTH_HEADER, fake_request
 
 
@@ -237,7 +237,7 @@ def test_a_non_default_bootstrap_admin_is_used_end_to_end(tmp_path: Path) -> Non
 
     A real request, dispatched through FastAPI's dependency injection,
     authenticates as the principal the lifespan bootstrapped from a
-    non-default `Settings.bootstrap_admin` value.
+    non-default `Settings.bootstrap.admin` value.
     """
     engine = create_engine(DatabaseConfig(url=f"sqlite:///{tmp_path}/lakana.db"))
     Base.metadata.create_all(engine)
@@ -245,9 +245,9 @@ def test_a_non_default_bootstrap_admin_is_used_end_to_end(tmp_path: Path) -> Non
 
     settings = Settings(
         database=DatabaseConfig(url=f"sqlite:///{tmp_path}/lakana.db"),
-        bootstrap_admin="root",
-        bootstrap_pat_key_id="testkey",
-        bootstrap_pat_secret="testsecret",
+        bootstrap=ServerBootstrapConfig(
+            admin="root", pat_key_id="testkey", pat_secret="testsecret"
+        ),
     )
     app = create_app(settings)
 
@@ -359,7 +359,7 @@ def test_the_bootstrap_principal_exists_after_the_lifespan_runs(settings: Settin
         engine = create_engine(settings.database)
         with Session(engine) as session:
             names = session.execute(select(Principal.name)).scalars().all()
-        assert settings.bootstrap_admin in names
+        assert settings.bootstrap.admin in names
         engine.dispose()
 
 
@@ -417,11 +417,11 @@ def test_bootstrap_logs_only_the_key_id_when_a_supplied_credential_is_honoured(
 ) -> None:
     """A supplied, honoured credential is never logged in full.
 
-    `settings` fixes `bootstrap_pat_key_id`/`bootstrap_pat_secret`
+    `settings` fixes `bootstrap.pat_key_id`/`pat_secret`
     ("testkey"/"testsecret") the same way `lakana server start --local` fixes
     a bootstrap credential the CLI itself already knows -- logging it again
     in full would put a working secret in server logs for no reason. The
-    auto-minted (no `LAKANA_BOOTSTRAP_PAT_*`) and collision-fallback cases
+    auto-minted (no `LAKANA_BOOTSTRAP__PAT_*`) and collision-fallback cases
     keep logging the full token, since the caller has no other way to learn
     it (`test_restart_restores_admin_when_none_exists` pins that case).
     """
@@ -489,12 +489,12 @@ def _minting_settings(tmp_path: Path) -> Settings:
     Returns
     -------
     Settings
-        No `LAKANA_BOOTSTRAP_PAT_*`, and `bootstrap_token_file` set to `tmp_path / "token"`
+        No `LAKANA_BOOTSTRAP__PAT_*`, and `bootstrap.token_file` set to `tmp_path / "token"`
         (not yet created).
     """
     settings = Settings(
         database=DatabaseConfig(url=f"sqlite:///{tmp_path}/lakana.db"),
-        bootstrap_token_file=tmp_path / "token",
+        bootstrap=ServerBootstrapConfig(token_file=tmp_path / "token"),
     )
     engine = create_engine(settings.database)
     Base.metadata.create_all(engine)
@@ -531,10 +531,10 @@ def test_a_minted_bootstrap_token_goes_to_a_private_file_and_never_to_the_log(
 
 def test_a_minting_start_without_a_token_file_fails_naming_the_setting(tmp_path: Path) -> None:
     """No supplied credential and no file path: start-up stops with a message naming the setting."""
-    settings = _minting_settings(tmp_path).model_copy(update={"bootstrap_token_file": None})
+    settings = _minting_settings(tmp_path).model_copy(update={"bootstrap": ServerBootstrapConfig()})
 
     with (
-        pytest.raises(ValidationError, match="LAKANA_BOOTSTRAP_TOKEN_FILE"),
+        pytest.raises(ValidationError, match="LAKANA_BOOTSTRAP__TOKEN_FILE"),
         TestClient(create_app(settings)),
     ):
         pass
@@ -544,12 +544,14 @@ def test_a_half_set_credential_stops_start_up_and_logs_nothing_false(
     caplog: pytest.LogCaptureFixture, tmp_path: Path
 ) -> None:
     """A key id without its secret is refused; the log never claims a supplied token was used."""
-    settings = _minting_settings(tmp_path).model_copy(update={"bootstrap_pat_key_id": "k"})
+    settings = _minting_settings(tmp_path).model_copy(
+        update={"bootstrap": ServerBootstrapConfig(pat_key_id="k", token_file=tmp_path / "token")}
+    )
 
     with (
         _app_logger_enabled(),
         caplog.at_level(logging.DEBUG),
-        pytest.raises(ValidationError, match="LAKANA_BOOTSTRAP_PAT_SECRET"),
+        pytest.raises(ValidationError, match="LAKANA_BOOTSTRAP__PAT_SECRET"),
         TestClient(create_app(settings)),
     ):
         pass
@@ -586,7 +588,7 @@ def test_lifespan_grants_the_bootstrap_admin_instance_admin(settings: Settings) 
     """Starting the app grants the bootstrap admin `admin` at instance scope."""
     with TestClient(create_app(settings)) as client, Session(client.app.state.engine) as session:
         admin = session.execute(
-            select(Principal).where(Principal.name == settings.bootstrap_admin)
+            select(Principal).where(Principal.name == settings.bootstrap.admin)
         ).scalar_one()
         grants = (
             session.execute(select(Grant).where(Grant.principal_id == admin.id)).scalars().all()
@@ -627,18 +629,18 @@ def test_restart_does_not_restore_revoked_bootstrap_admin(
         bootstrap_grants = client.get(
             "/api/v1/grants",
             headers=carol_headers,
-            params={"principal_name": settings.bootstrap_admin},
+            params={"principal_name": settings.bootstrap.admin},
         ).json()["items"]
         admin_grant_id = next(g["id"] for g in bootstrap_grants if g["role"] == "ADMIN")
         revoke_grant = client.delete(f"/api/v1/grants/{admin_grant_id}", headers=carol_headers)
         assert revoke_grant.status_code == 204, revoke_grant.text
 
         bootstrap_pats = client.get(
-            f"/api/v1/principals/{settings.bootstrap_admin}/tokens", headers=carol_headers
+            f"/api/v1/principals/{settings.bootstrap.admin}/tokens", headers=carol_headers
         ).json()["items"]
         for pat in bootstrap_pats:
             revoke_pat = client.delete(
-                f"/api/v1/principals/{settings.bootstrap_admin}/tokens/{pat['key_id']}",
+                f"/api/v1/principals/{settings.bootstrap.admin}/tokens/{pat['key_id']}",
                 headers=carol_headers,
             )
             assert revoke_pat.status_code == 204, revoke_pat.text
@@ -650,7 +652,7 @@ def test_restart_does_not_restore_revoked_bootstrap_admin(
     engine = create_engine(settings.database)
     with Session(engine) as session:
         admin = session.execute(
-            select(Principal).where(Principal.name == settings.bootstrap_admin)
+            select(Principal).where(Principal.name == settings.bootstrap.admin)
         ).scalar_one()
         active_admin_grants = (
             session.execute(
@@ -697,7 +699,7 @@ def test_restart_restores_admin_when_none_exists(
     engine = create_engine(settings.database)
     with Session(engine) as session:
         admin_id = session.execute(
-            select(Principal.id).where(Principal.name == settings.bootstrap_admin)
+            select(Principal.id).where(Principal.name == settings.bootstrap.admin)
         ).scalar_one()
         baseline_events = (
             session.execute(
@@ -802,7 +804,7 @@ def test_failed_authentication_flooding_is_bounded_per_client(settings: Settings
     carries `detail.suppressed == 1` for the attempt dropped in between.
     """
     limited_settings = settings.model_copy(
-        update={"auth_audit": AuthAuditConfig(per_ip_per_minute=10)}
+        update={"audit": ServerAuditConfig(sign_in_failures_per_ip_per_minute=10)}
     )
     bad_header = {"Authorization": "Bearer lakana_pat_bad_wrongsecret"}
 
@@ -940,39 +942,6 @@ def test_startup_goes_on_when_the_grants_cannot_be_read(
     )
 
 
-def test_startup_names_each_name_with_a_dot_inside_one_part_and_its_command(
-    settings: Settings, caplog: pytest.LogCaptureFixture
-) -> None:
-    """The server starts and warns once, with the command that renames each name."""
-    with TestClient(create_app(settings)) as client, Session(client.app.state.engine) as session:
-        env = Environment(
-            id=uuid.uuid4(),
-            name="dev",
-            storage_root="file:///dev/null",
-            storage_options={},
-            properties={},
-        )
-        session.add(env)
-        session.flush()
-        session.add(
-            Namespace(id=uuid.uuid4(), environment_id=env.id, path="le.gacy", properties={})
-        )
-        session.commit()
-    with (
-        _app_logger_enabled(),
-        caplog.at_level(logging.WARNING),
-        TestClient(create_app(settings)) as client,
-    ):
-        assert client.get("/healthz").status_code == 200
-    found = [
-        r.getMessage() for r in caplog.records if "hold a dot inside one part" in r.getMessage()
-    ]
-    assert len(found) == 1
-    assert found[0].endswith(
-        "- dev: namespace le.gacy: lakana ns rename --parts le.gacy --to le_gacy --env dev"
-    )
-
-
 def test_the_server_warns_about_existing_reserved_names(
     settings: Settings, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1017,8 +986,7 @@ def test_the_server_warns_about_existing_reserved_names(
     assert len(found) == 1
     assert found[0].startswith("1 table, view or artifact name(s) end in two underscores")
     assert found[0].endswith(
-        "- dev: gold.orders__old: lakana table rename --parts gold orders__old --to orders_old "
-        "--env dev"
+        "- dev: gold.orders__old: lakana table rename gold.orders__old --to orders_old --env dev"
     )
 
 
@@ -1041,24 +1009,3 @@ def test_startup_goes_on_when_the_reserved_names_cannot_be_read(
         assert client.get("/healthz").status_code == 200
     messages = [r.getMessage() for r in caplog.records]
     assert any("end in two underscores and a word could not be listed" in m for m in messages)
-
-
-def test_startup_goes_on_when_the_names_with_a_dot_cannot_be_read(
-    settings: Settings, caplog: pytest.LogCaptureFixture
-) -> None:
-    """A database error while looking for them is logged; the server still starts."""
-    from sqlalchemy.exc import OperationalError
-
-    with (
-        _app_logger_enabled(),
-        caplog.at_level(logging.WARNING),
-        mock.patch.object(
-            app_module,
-            "legacy_names_warning",
-            side_effect=OperationalError("s", {}, Exception("x")),
-        ),
-        TestClient(create_app(settings)) as client,
-    ):
-        assert client.get("/healthz").status_code == 200
-    messages = [r.getMessage() for r in caplog.records]
-    assert any("names with a dot inside one part could not be listed" in m for m in messages)

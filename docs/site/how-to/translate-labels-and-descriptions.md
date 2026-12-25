@@ -16,6 +16,7 @@ Add `main_language:` to `lakana.yaml`. A project with translation files must hav
 <!-- source: docs/examples/translate-a-table/project/lakana.yaml -->
 ```yaml
 # Lakana project. Reference: https://lakana-labs.github.io/lakana/how-to/projects/
+version: 1
 repo: shop
 main_language: en
 defaults:

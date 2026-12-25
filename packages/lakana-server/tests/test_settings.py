@@ -7,6 +7,7 @@ import pytest
 from pydantic import SecretStr
 
 from lakana_core.config import DatabaseConfig, SecretsConfig
+from lakana_core.config import Settings as WorkerSettings
 from lakana_server.settings import PublicOrigin, Settings, UiConfig
 
 DB = DatabaseConfig(url="sqlite://")
@@ -34,13 +35,13 @@ def test_settings_repr_redacts_nested_secrets() -> None:
 
 
 def test_the_bootstrap_secret_is_a_secret_str(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`LAKANA_BOOTSTRAP_PAT_SECRET` is held as `SecretStr` and stays out of `repr`."""
-    monkeypatch.setenv("LAKANA_BOOTSTRAP_PAT_SECRET", "s3cr3t")
+    """`LAKANA_BOOTSTRAP__PAT_SECRET` is held as `SecretStr` and stays out of `repr`."""
+    monkeypatch.setenv("LAKANA_BOOTSTRAP__PAT_SECRET", "s3cr3t")
 
     settings = Settings(database=DB)
 
-    assert isinstance(settings.bootstrap_pat_secret, SecretStr)
-    assert settings.bootstrap_pat_secret.get_secret_value() == "s3cr3t"
+    assert isinstance(settings.bootstrap.pat_secret, SecretStr)
+    assert settings.bootstrap.pat_secret.get_secret_value() == "s3cr3t"
     assert "s3cr3t" not in repr(settings)
 
 
@@ -78,19 +79,32 @@ def test_the_undo_period_of_a_drop_is_seven_days_and_reads_the_environment(
         Settings()
 
 
+def test_both_processes_accept_every_table_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One environment serves the server and the workers, also for a field one of them uses."""
+    fields = {"UNDO_DAYS": 3, "EXPIRY_WARNING_DAYS": 4, "UPLOAD_TTL_SECONDS": 600}
+    fields |= {"ABANDONED_GRACE_HOURS": 5, "MAX_EXPIRIES_PER_SWEEP": 6}
+    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
+    for name, value in fields.items():
+        monkeypatch.setenv(f"LAKANA_TABLES__{name}", str(value))
+
+    assert Settings().tables == WorkerSettings().tables
+    assert Settings().tables.model_dump() == {name.lower(): v for name, v in fields.items()}
+
+
 def test_the_view_audit_is_on_with_an_hour_and_reads_the_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from lakana_core.config import ViewAuditConfig
 
     monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
-    assert Settings().view_audit == ViewAuditConfig(enabled=True, window_minutes=60)
-    monkeypatch.setenv("LAKANA_VIEW_AUDIT__ENABLED", "false")
-    monkeypatch.setenv("LAKANA_VIEW_AUDIT__WINDOW_MINUTES", "1440")
-    assert Settings().view_audit == ViewAuditConfig(enabled=False, window_minutes=1440)
-    monkeypatch.setenv("LAKANA_VIEW_AUDIT__WINDOW_MINUTES", "1441")
-    with pytest.raises(pydantic.ValidationError, match="window_minutes"):
-        Settings()
+    assert Settings().audit.views == ViewAuditConfig(enabled=True, window_minutes=60)
+    monkeypatch.setenv("LAKANA_AUDIT__VIEWS_ENABLED", "false")
+    monkeypatch.setenv("LAKANA_AUDIT__VIEW_WINDOW_MINUTES", "1440")
+    assert Settings().audit.views == ViewAuditConfig(enabled=False, window_minutes=1440)
+    for wrong in ("0", "1441"):
+        monkeypatch.setenv("LAKANA_AUDIT__VIEW_WINDOW_MINUTES", wrong)
+        with pytest.raises(pydantic.ValidationError, match="view_window_minutes"):
+            Settings()
 
 
 def test_the_audit_stores_full_query_text_by_default_and_refuses_an_unknown_mode(
@@ -236,18 +250,21 @@ def test_oidc_needs_client_id_and_secret(
 
 
 @pytest.mark.parametrize(
-    ("missing", "named"),
+    ("changed", "named"),
     [
-        ("LAKANA_UI__ENABLED", "LAKANA_UI__ENABLED=true"),
-        ("LAKANA_UI__PUBLIC_URL", "LAKANA_UI__PUBLIC_URL"),
+        ({"LAKANA_UI__ENABLED": "false"}, "LAKANA_UI__ENABLED=true"),
+        ({"LAKANA_UI__PUBLIC_URL": None}, "LAKANA_UI__PUBLIC_URL"),
     ],
 )
 def test_oidc_needs_the_interface_and_a_public_url(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, missing: str, named: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, changed: dict[str, str | None], named: str
 ) -> None:
     """Each message names the variable; the redirect address comes from the public URL."""
     _oidc_environment(monkeypatch, tmp_path)
-    monkeypatch.delenv(missing)
+    for name, value in changed.items():
+        monkeypatch.delenv(name)
+        if value is not None:
+            monkeypatch.setenv(name, value)
     with pytest.raises(pydantic.ValidationError, match=named):
         Settings()
 

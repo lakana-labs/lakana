@@ -69,7 +69,12 @@ from lakana_core.models import (
 from lakana_core.projects.asset_model import WRITE_CHOICES
 from lakana_core.projects.checks import read_manifest_checks, source_check_tables
 from lakana_core.projects.drift import entry_drift_config
-from lakana_core.projects.manifest import asset_kind, entry_history, entry_write
+from lakana_core.projects.manifest import (
+    WRITE_NOT_RECORDED,
+    asset_kind,
+    entry_history,
+    entry_write,
+)
 from lakana_core.runs.check_message import message_for_log
 from lakana_core.runs.checks import (
     ASSET,
@@ -400,6 +405,13 @@ def checked_write(
         readable key.
     """
     written, merge_key, watermark = entry_write(entry)
+    if written == WRITE_NOT_RECORDED:
+        raise TaskFailure(
+            FailureKind.PERMANENT,
+            f"the project version was deployed by a release that did not record how {asset} is "
+            "written; deploy it again with this release",
+            FailureCode.CODE_CHANGED,
+        )
     if written not in WRITE_CHOICES:
         raise TaskFailure(
             FailureKind.PERMANENT,
@@ -421,6 +433,47 @@ def checked_write(
             FailureCode.CODE_CHANGED,
         )
     return written, merge_key, watermark
+
+
+def _write_mode(
+    entry: Mapping[str, object], asset: str, written: str, *, exists: bool
+) -> WriteMode:
+    """Decide what a run does to a SQL asset's table or view.
+
+    Parameters
+    ----------
+    entry
+        The asset's manifest entry; untrusted.
+    asset
+        The asset, for the message.
+    written
+        How the entry says it is written (`checked_write`).
+    exists
+        Whether the table exists. The first run of a table creates it.
+
+    Returns
+    -------
+    WriteMode
+        The mode.
+
+    Raises
+    ------
+    TaskFailure
+        Permanent when `materialize` is not what a deploy writes for a SQL asset, or a view says
+        another write than ``replace``.
+    """
+    materialize = entry.get("materialize")
+    if materialize == "view" and written == "replace":
+        return WriteMode.VIEW
+    # Release 0.25 recorded a table that is appended to as `incremental`.
+    if materialize == "table" or (materialize == "incremental" and written == "append"):
+        return WriteMode(written) if exists else WriteMode.CREATE
+    raise TaskFailure(
+        FailureKind.PERMANENT,
+        f"the project version says {asset} is {ascii(materialize)[:30]} with the write mode "
+        f"{written!r}, which no deploy records; deploy it again with this release",
+        FailureCode.CODE_CHANGED,
+    )
 
 
 def ensure_namespaces(
@@ -616,27 +669,8 @@ def _prepare(session: Session, engine: RunEngine, claimed: ClaimedTask) -> _Prep
     found = resolve_table_with_note(session, env.name, ref.namespace.joined(), ref.name)
     exists = found is not None
     kept_table = KeptTable(found[0], found[1]) if found is not None and found[1].noted else None
-    mode_name = entry.get("write_mode" if exists else "first_write_mode")
-    if not exists and entry.get("materialize") == "incremental" and mode_name == "append":
-        # A project version from an older server says `append` for the first run, which could only
-        # fail: there is no table to read a watermark from. The first run creates it.
-        mode_name = WriteMode.CREATE.value
-    try:
-        mode = WriteMode(mode_name)
-    except ValueError:
-        raise TaskFailure(
-            FailureKind.PERMANENT,
-            f"the project version's write mode {mode_name!r} for {claimed.asset} is not valid",
-            FailureCode.CODE_CHANGED,
-        ) from None
     written, merge_key, watermark = checked_write(entry, claimed.asset)
-    if written in ("merge", "history") and mode not in (WriteMode(written), WriteMode.CREATE):
-        # `write` and `write_mode` disagree: never run a merge or history asset as a replace.
-        raise TaskFailure(
-            FailureKind.PERMANENT,
-            f"the project version's write mode {mode_name!r} for {claimed.asset} is not valid",
-            FailureCode.CODE_CHANGED,
-        )
+    mode = _write_mode(entry, claimed.asset, written, exists=exists)
     history = entry_history(entry) if written == "history" else None
     write = QueryRun(
         id=uuid.uuid4(),

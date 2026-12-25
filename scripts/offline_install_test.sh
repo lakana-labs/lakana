@@ -12,6 +12,10 @@ IMAGE=${1:?usage: offline_install_test.sh IMAGE}
 inner='
 set -euo pipefail
 export NO_COLOR=1
+# Wheels built from a checkout without the interface hold no pages, and a server that should serve
+# them does not start; a release has them, and then this runs with the interface on, the default.
+has_ui="import sys; from lakana_server.ui import UI_DIST; sys.exit(not (UI_DIST / \"index.html\").is_file())"
+python -c "$has_ui" || export LAKANA_UI__ENABLED=false
 log=$(mktemp)
 lakana server start --local > "$log" 2>&1 &
 pid=$!

@@ -11,13 +11,16 @@ migration modes because SQLite cannot ``ALTER`` a column in place, and
 Lakana's migrations must run against both SQLite and Postgres.
 """
 
+import os
 from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from lakana_core.config import Settings
+from lakana_core.deprecation import RemovedSettingError
 from lakana_core.models import Base
+from lakana_core.removed_settings import removed_settings_problem
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -40,6 +43,9 @@ target_metadata = Base.metadata
 # interpolation syntax` on a bare `%` -- a URL-encoded password character
 # (`%40` for `@`) would otherwise crash this fallback outright.
 if not config.get_main_option("sqlalchemy.url"):
+    removed = removed_settings_problem(os.environ)
+    if removed is not None:
+        raise RemovedSettingError(removed)
     config.set_main_option("sqlalchemy.url", Settings().database.url.replace("%", "%%"))
 
 

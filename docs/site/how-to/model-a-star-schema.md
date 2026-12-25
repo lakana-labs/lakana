@@ -40,6 +40,7 @@ lakana run --env dev
 <!-- source: docs/examples/medallion/project/lakana.yaml -->
 ```yaml
 # Lakana project. Reference: https://lakana-labs.github.io/lakana/how-to/projects/
+version: 1
 repo: retail
 # The language of the descriptions in the asset headers; translations/de.yaml translates the
 # gold tables into German.

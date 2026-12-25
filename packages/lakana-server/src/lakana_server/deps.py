@@ -301,7 +301,7 @@ def get_link_service(
         SessionService(session, authz, clock=clock),
         origin=settings.public_origin().origin,
         local_mode=settings.ui.local_sign_in,
-        bootstrap_name=settings.bootstrap_admin,
+        bootstrap_name=settings.bootstrap.admin,
         clock=clock,
     )
 
@@ -325,13 +325,13 @@ def get_oidc_link_service(
     Returns
     -------
     OidcLinkService
-        A service using real authorization, the app's clock and `LAKANA_BOOTSTRAP_ADMIN`.
+        A service using real authorization, the app's clock and `LAKANA_BOOTSTRAP__ADMIN`.
     """
     return OidcLinkService(
         session,
         authz,
         clock=get_clock(request),
-        bootstrap_name=request.app.state.settings.bootstrap_admin,
+        bootstrap_name=request.app.state.settings.bootstrap.admin,
     )
 
 
@@ -1045,9 +1045,9 @@ def get_view_audit(request: Request) -> ViewAuditConfig:
     Returns
     -------
     ViewAuditConfig
-        `LAKANA_VIEW_AUDIT__*`.
+        `LAKANA_AUDIT__VIEW*`.
     """
-    return request.app.state.settings.view_audit
+    return request.app.state.settings.audit.views
 
 
 def get_catalog(
@@ -1480,7 +1480,7 @@ def get_query_service(
         authz,
         lease_seconds=settings.run.lease_seconds,
         running_per_principal=settings.query_limits.running_per_principal,
-        view_audit=settings.view_audit,
+        view_audit=settings.audit.views,
     )
 
 

@@ -5,6 +5,7 @@ per-environment overrides. The steps that use it are in [Projects and deploys](.
 
 
 ```yaml
+version: 1                   # the format of this file, see "version"
 repo: analytics              # lets the CLI omit the repository name
 python: "3.12"               # the Python of your Python assets, see "The Python of your tasks"
 defaults:                    # applied to every asset unless its front-matter overrides
@@ -16,8 +17,6 @@ defaults:                    # applied to every asset unless its front-matter ov
 requirements:
   fields: [description, owner]   # each asset must have them, from front-matter or defaults
   column_docs: false             # true: every column of an explicit SELECT documented
-properties:                  # free-form strings, stored for later milestones
-  team_channel: "#data"
 checks:                      # see "The default of the checks"
   on_failure: warn           # block or warn; each check may state its own
 health:                      # see "Health"
@@ -51,6 +50,23 @@ A refusal of `lakana.yaml` is shown in the failed deploy's error to everyone who
 environment, with two exceptions ([Pointers](models.md#pointers) has the rule): one that names a
 model, at its pointers or A/B test, is shown only to you and to the model's readers; one that may
 quote another name is shown only to you.
+
+## `version`
+
+`version:` names the format of this file. `1` is the only one, and a file without the key is read
+as `1`. `lakana init` writes it. A later Lakana may bring a second format; the number then tells an
+older one that it cannot read the file.
+
+| Mistake | Message |
+|---|---|
+| `version: "1"`, `true` or `1.0` | ``version: must be the number 1, without quotes: write `version: 1`.`` |
+| `version: 2` | ``version: this Lakana reads version 1 of the file's format, not 2; update Lakana, or write the file for version 1 and `version: 1`.`` |
+
+A wrong version is the only problem a deploy then reports, since it cannot judge the rest. An
+environment's override cannot set the key, and the headers of assets and checks have none.
+
+`properties:` was accepted before 0.26.0 and did nothing. It is refused now; keep such a note as a
+`#` comment.
 
 ## The Python of your tasks
 
@@ -131,7 +147,7 @@ layers:
 | Rule | Lists | Meaning |
 |---|---|---|
 | `reads` | layers: `bronze`, `silver`, `gold` | The layers an asset of this layer may read: its SQL, its Python inputs and its `references:` targets. A layer reads itself only when it lists itself. A table outside the three layers (a raw-zone table, a catalog artifact) or a connection is a **source**, and only bronze reads sources. `reads: []` means "sources only" for bronze and "nothing" for silver and gold. |
-| `write` | `replace`, `append`, `merge`, `history`, `view` | The ways its assets may store their result. `materialize: view` counts as `view`, `materialize: incremental` as `append`; an asset that says nothing is `replace`. `write: []` means the project builds no asset in this layer, not even an artifact. |
+| `write` | `replace`, `append`, `merge`, `history`, `view` | The ways its assets may store their result. `materialize: view` counts as `view`; an asset that says nothing is `replace`. `write: []` means the project builds no asset in this layer, not even an artifact. |
 | `kinds` | `none`, or `fact`, `dimension`, `wide`, `staging`, `feature` | `none`: no asset of the layer declares `kind:`. A list: every asset declares one of them. There is no `any`. |
 
 - Once `layers:` is there, all three layers and all three rules are required: a rule you did not
@@ -156,7 +172,7 @@ What a deploy says when the section is wrong (the line is the nearest key):
 | A rule Lakana does not have | ``layers.silver: `reads_from` is not a rule; a layer declares reads, write and kinds`` |
 | `reads` names no layer | ``layers.gold.reads: `raw` is not a layer; list bronze, silver or gold. Tables outside them are sources, which only bronze reads`` |
 | A value listed twice | ``layers.gold.reads: lists `silver` twice`` |
-| `write` names no write mode | ``layers.bronze.write: `incremental` is not a write mode a layer takes; list replace, append, merge, history or view (`materialize: incremental` counts as append)`` |
+| `write` names no write mode | ``layers.bronze.write: `incremental` is not a write mode a layer takes; list replace, append, merge, history or view`` |
 | `kinds` names no kind | ``layers.gold.kinds: `star` is not a kind; list fact, dimension, wide, staging or feature, or write `none` `` |
 | `kinds: any` | ``layers.gold.kinds: there is no `any`; list the kinds this layer's assets may declare, or write `none` if they declare none`` |
 | `kinds: []` | ``layers.gold.kinds: an empty list would allow no asset; list the kinds this layer's assets may declare, or write `none` if they declare none`` |

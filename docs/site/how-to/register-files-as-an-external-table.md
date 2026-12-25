@@ -179,5 +179,5 @@ restored; register it again (see [Drop and restore a table](drop-and-restore-a-t
 command line, the SDK or the web interface alike (see
 [Export and keep the audit log](export-and-keep-the-audit-log.md)). Each folder of `raw/` someone
 lists, with **Browse…**, `lakana raw list` or the API, is recorded as `ACTIVITY_VIEWED` with the view
-`raw_files` and the folder, once per person and folder within `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`;
+`raw_files` and the folder, once per person and folder within `LAKANA_AUDIT__VIEW_WINDOW_MINUTES`;
 if that record cannot be written, the listing is refused with 503 and shows nothing.

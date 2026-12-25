@@ -979,7 +979,10 @@ def test_an_inactive_run_principal_fails_permanently(world: World) -> None:
     ("entry", "message"),
     [
         ({"table": "silver.clean"}, "has no SQL for silver.clean"),
-        (_entry("silver.clean", "SELECT 1", first_write_mode="explode"), "write mode 'explode'"),
+        (_entry("silver.clean", "SELECT 1", write="explode"), "write mode 'explode'"),
+        (_entry("silver.clean", "SELECT 1", materialize="artifact"), "is 'artifact' with"),
+        (_entry("silver.clean", "SELECT 1", materialize="view", write="append"), "is 'view' with"),
+        (_entry("silver.clean", "SELECT 1", write=None), "did not record how silver.clean is"),
     ],
 )
 def test_a_malformed_manifest_entry_fails_permanently(
@@ -1063,7 +1066,7 @@ def test_a_failing_log_write_does_not_lose_the_outcome(
         original(self, path, data)
 
     monkeypatch.setattr(FsspecStorage, "write", full_for_logs)
-    with caplog.at_level(logging.WARNING, logger="lakana_worker.tasks"):
+    with caplog.at_level(logging.WARNING, logger="lakana_worker.task_logs"):
         run_claimed(_engine(world), _claim(world))
     assert refused == [log_path]
     assert _task(world, "silver.clean").status is TaskStatus.SUCCEEDED
@@ -1071,7 +1074,7 @@ def test_a_failing_log_write_does_not_lose_the_outcome(
     with world.session() as session:
         storage = StorageResolver(session).for_environment("dev").storage
         assert not storage.exists(log_path)
-    (record,) = [r for r in caplog.records if r.name == "lakana_worker.tasks"]
+    (record,) = [r for r in caplog.records if r.name == "lakana_worker.task_logs"]
     assert record.getMessage().startswith("Could not write the log of silver.clean")
 
 
@@ -1680,7 +1683,7 @@ def test_a_failing_log_write_names_the_asset_escaped(
         raise OSError("disk full")
 
     monkeypatch.setattr("lakana_worker.task_logs._append_log", refuse)
-    with caplog.at_level(logging.WARNING, logger="lakana_worker.tasks"):
+    with caplog.at_level(logging.WARNING, logger="lakana_worker.task_logs"):
         write_task_log(
             None,  # ty: ignore[invalid-argument-type]
             None,
@@ -1781,10 +1784,8 @@ def _incremental(
     """
     entry = {
         "references": ["bronze.events"],
-        "materialize": "incremental",
-        "write_mode": "append",
-        "first_write_mode": "create",
-        "incremental_key": "id",
+        "write": "append",
+        "watermark": "id",
         "retry_delay_seconds": 0,
         **extra,
     }
@@ -1847,21 +1848,20 @@ def test_a_first_incremental_run_without_rows_creates_the_empty_table_and_the_ne
     assert _ids(world, "silver.orders") == [1, 2]
 
 
-def test_a_job_version_deployed_before_the_fix_still_creates_the_table_on_the_first_run(
-    world: World,
-) -> None:
-    """Such a manifest says `first_write_mode: append`, which could only fail."""
+def test_a_version_deployed_by_the_release_before_keeps_appending(world: World) -> None:
+    """0.25 called the table `incremental`; its deployed versions and queued runs run on."""
     _outside_table(world, "bronze.events", [1, 2])
-    _incremental(world, first_write_mode="append")
+    _incremental(world, materialize="incremental", write_mode="append", first_write_mode="create")
+    _start(world)
+    _drain(world)
+    _append_ids(world, "bronze.events", [3])
 
     _start(world)
     _drain(world)
 
-    task = _task(world, "silver.orders")
-    assert task.status is TaskStatus.SUCCEEDED
-    (write,) = _writes(world, task.id)
-    assert write.write_mode is WriteMode.CREATE
-    assert _ids(world, "silver.orders") == [1, 2]
+    (write,) = _writes(world, _task(world, "silver.orders").id)
+    assert (write.write_mode, write.rows_written) == (WriteMode.APPEND, 1)
+    assert _ids(world, "silver.orders") == [1, 2, 3]
 
 
 def test_a_first_incremental_run_without_the_right_to_create_names_the_right_and_the_table(
@@ -2153,9 +2153,6 @@ def _merging(world: World, **extra: object) -> None:
     entry = {
         "references": ["bronze.events"],
         "materialize": "table",
-        "write_mode": "merge",
-        "first_write_mode": "create",
-        "incremental_key": None,
         "write": "merge",
         "key": ["id"],
         "watermark": None,
@@ -2206,9 +2203,6 @@ def test_a_merge_that_changes_nothing_says_the_run_left_the_table_as_it_was(
     entry = {
         "references": ["bronze.events"],
         "materialize": "table",
-        "write_mode": "merge",
-        "first_write_mode": "create",
-        "incremental_key": None,
         "write": "merge",
         "key": ["id"],
         "watermark": None,
@@ -2289,12 +2283,8 @@ def test_a_later_run_of_a_merge_asset_refuses_a_repeated_key_with_advice_for_its
         ({"write": "upsert"}, "the project version's write mode 'upsert' for silver.orders"),
         ({"key": []}, "the project version merges silver.orders without a key"),
         ({"key": "id"}, "the project version merges silver.orders without a key"),
-        (
-            {"first_write_mode": "replace"},
-            "the project version's write mode 'replace' for silver.orders is not valid",
-        ),
     ],
-    ids=["unknown-write", "no-key", "key-not-a-list", "merge-written-as-replace"],
+    ids=["unknown-write", "no-key", "key-not-a-list"],
 )
 def test_a_merge_entry_that_cannot_be_read_fails_without_writing(
     world: World, extra: dict[str, object], message: str

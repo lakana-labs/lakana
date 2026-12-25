@@ -27,7 +27,7 @@ from lakana_server.browser_session import (
     cookie_name,
     set_session_cookie,
 )
-from lakana_server.settings import AuthAuditConfig, Settings, UiConfig
+from lakana_server.settings import ServerAuditConfig, Settings, UiConfig
 from tests.conftest import AUTH_HEADER, PUBLIC, SettableClock, write_ui_dist
 from tests.server_test_helpers import session_headers, signed_in
 
@@ -406,7 +406,7 @@ def test_failed_cookie_attempts_are_rate_limited_in_the_audit_log(
         settings.model_copy(
             update={
                 "ui": UiConfig(enabled=True),
-                "auth_audit": AuthAuditConfig(per_ip_per_minute=2),
+                "audit": ServerAuditConfig(sign_in_failures_per_ip_per_minute=2),
             }
         )
     )

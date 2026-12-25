@@ -968,7 +968,7 @@ any other value of `on_failure`, is refused at deploy and the message lists the 
 `keep` can be used on a table your project builds with `write: replace` (the default, SQL or
 Python) and on a table it only reads, where it stops what reads the table in that run
 and marks nothing (see [A table your project only reads](#a-table-your-project-only-reads)). A
-deploy refuses it on an asset that appends (`write: append`, or `materialize: incremental`), on
+deploy refuses it on an asset that appends (`write: append`), on
 one that merges (`write: merge`) and on a view. A kept table clears when it is built again and
 passes its checks; building an appending or merging asset again only adds or updates rows, so the
 rows that failed would stay, and a view holds no data to keep. Use `block` there: it takes a

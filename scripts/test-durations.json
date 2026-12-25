@@ -630,7 +630,6 @@
  "packages/lakana-worker/tests/test_query_protocol.py": 0.23,
  "packages/lakana-worker/tests/test_query_rewrite_execution.py": 8.42,
  "packages/lakana-worker/tests/test_query_rewrite_policy_properties.py": 7.46,
- "packages/lakana-worker/tests/test_rebuild_stored_names.py": 0.84,
  "packages/lakana-worker/tests/test_resources.py": 0.18,
  "packages/lakana-worker/tests/test_runners.py": 10.06,
  "packages/lakana-worker/tests/test_scheduler.py": 4.25,

@@ -15,8 +15,7 @@ export type AttentionKind =
   | "query_failed"
   | "recovery_link_open"
   | "worker_lost"
-  | "credential_stored"
-  | "legacy_name";
+  | "credential_stored";
 
 /** The line a `credential_stored` row is about. */
 interface StoredCredentialOut {
@@ -62,11 +61,6 @@ export interface AttentionItemOut {
   readonly since: string | null;
   /** For `credential_stored`, the file, line, rule and commit; null or absent otherwise. */
   readonly credential?: StoredCredentialOut | null;
-  /**
-   * For `legacy_name` (a namespace or table name with a dot inside one part, which no query can
-   * name), the command that renames it; null or absent for every other kind.
-   */
-  readonly command?: string | null;
 }
 
 /** Needs your attention, as `GET /api/v1/home/attention` answers it. */

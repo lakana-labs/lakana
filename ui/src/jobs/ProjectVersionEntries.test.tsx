@@ -62,7 +62,7 @@ describe("ProjectVersionEntries", () => {
         aVersionAsset({
           table: "silver.stores.dim_store",
           path: "assets/silver/dim_store.sql",
-          materialize: "table",
+          materialize: "view",
           metadata: { owner: { team: "retail" } },
         }),
       ],
@@ -79,14 +79,14 @@ describe("ProjectVersionEntries", () => {
       "href",
       "/jobs/prod/versions/1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081?asset=gold.sales.fact_sales",
     );
-    expect(sales).toHaveTextContent("incremental");
+    expect(sales).toHaveTextContent("table");
     expect(sales).toHaveTextContent("sales-analytics");
     expect(sales).toHaveTextContent("Shown");
     expect(within(sales).getByText("›")).toHaveAttribute("aria-hidden", "true");
     // An owner that is not a name is not known: the dash, and the words for a screen reader.
     expect(store).toHaveTextContent("No owner");
     expect(store).not.toHaveTextContent("retail");
-    expect(store).toHaveTextContent("table");
+    expect(store).toHaveTextContent("view");
 
     const checks = await list("Checks of this version");
     const [positive, known] = rows(checks);

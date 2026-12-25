@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import date
 from importlib.metadata import entry_points
 from pathlib import Path
 
 import pytest
 import sqlalchemy
+from sqlalchemy.orm import Session
 
 import lakana_server.ui
-from lakana_core import deprecation
+from lakana_core import deprecation, migrate
 from lakana_core.deprecation import RenamedSetting
+from lakana_core.models import Environment, Namespace, Table, TableType
+from lakana_core.removed_settings import REMOVED_GROUPS, REMOVED_SETTINGS
 from lakana_server import __main__ as server_main
+from lakana_server.app import create_app
 from lakana_server.log_config import uvicorn_log_config
 
 
@@ -41,6 +46,75 @@ def test_migrate_upgrades_the_configured_database(
         assert "environments" in sqlalchemy.inspect(engine).get_table_names()
     finally:
         engine.dispose()
+
+
+def _stale_name(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Configure a database of release 0.25.0 that holds a table name with a dot.
+
+    Parameters
+    ----------
+    monkeypatch
+        Sets `LAKANA_DATABASE__URL`.
+    tmp_path
+        Holds the database.
+    """
+    url = f"sqlite:///{tmp_path}/lakana.db"
+    monkeypatch.setenv("LAKANA_DATABASE__URL", url)
+    migrate.upgrade(url, "5b8e2f1a9c63")
+    engine = sqlalchemy.create_engine(url, poolclass=sqlalchemy.pool.NullPool)
+    with Session(engine) as session:
+        env = Environment(id=uuid.uuid4(), name="prod", storage_root="file:///prod")
+        namespace = Namespace(id=uuid.uuid4(), environment_id=env.id, path="sales")
+        session.add(env)
+        session.flush()
+        session.add(namespace)
+        session.flush()
+        session.add(
+            Table(
+                id=uuid.uuid4(),
+                namespace_id=namespace.id,
+                name="le.gacy",
+                table_type=TableType.ICEBERG,
+            )
+        )
+        session.commit()
+
+
+def test_an_upgrade_that_must_not_happen_ends_migrate_with_the_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A failed `migrate` keeps the server of a Compose bundle from starting."""
+    _stale_name(monkeypatch, tmp_path)
+
+    with pytest.raises(SystemExit) as ended:
+        server_main.main(["migrate"])
+
+    error = capsys.readouterr().err
+    assert ended.value.code == 1
+    assert "The upgrade stopped before it changed anything" in error
+    assert "lakana table rename --parts --to le_gacy --env prod" in error
+
+
+def test_check_upgrade_lists_what_is_left_and_says_when_nothing_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The exit code tells a script the same."""
+    _stale_name(monkeypatch, tmp_path)
+
+    with pytest.raises(SystemExit) as found:
+        server_main.main(["check-upgrade"])
+    assert found.value.code == 1
+    assert "lakana table rename --parts --to le_gacy --env" in capsys.readouterr().out
+
+    engine = sqlalchemy.create_engine(
+        f"sqlite:///{tmp_path}/lakana.db", poolclass=sqlalchemy.pool.NullPool
+    )
+    with engine.begin() as connection:
+        connection.execute(sqlalchemy.update(Table).values(name="le_gacy"))
+    with pytest.raises(SystemExit) as clean:
+        server_main.main(["check-upgrade"])
+    assert clean.value.code == 0
+    assert "Nothing in this database stops the upgrade." in capsys.readouterr().out
 
 
 def test_serve_runs_uvicorn_on_the_configured_host_and_port(
@@ -114,7 +188,7 @@ def test_a_bad_log_level_stops_the_server_naming_the_setting(
 
 
 def test_an_unknown_subcommand_is_a_usage_error() -> None:
-    """Argparse rejects anything but `migrate` with exit code 2."""
+    """Argparse rejects an unknown command with exit code 2."""
     with pytest.raises(SystemExit) as caught:
         server_main.main(["nope"])
 
@@ -210,6 +284,53 @@ def test_the_server_logs_setting_deprecated_at_start(
         'The setting "LAKANA_OLD_PORT" is deprecated since 2026-12-07 and is removed in 1.0.0; '
         'use "LAKANA_PORT". Its value is read as LAKANA_PORT until then.'
     )
+
+
+@pytest.mark.parametrize(
+    "command", [[], ["migrate"], ["check-upgrade"]], ids=["serve", "migrate", "check-upgrade"]
+)
+def test_an_old_setting_name_stops_the_start_and_names_the_new_one(
+    command: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Every old name at once, in any letter case, beside its new name too, and never a value."""
+    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{tmp_path}/lakana.db")
+    for old in (*REMOVED_SETTINGS, *REMOVED_GROUPS):
+        monkeypatch.setenv(old, "a-secret-value")
+    monkeypatch.delenv("LAKANA_VIEW_AUDIT__ENABLED")
+    monkeypatch.setenv("lakana_view_audit__enabled", "a-secret-value")
+    monkeypatch.setenv("LAKANA_AUDIT__VIEWS_ENABLED", "false")
+    monkeypatch.setattr(server_main.uvicorn, "run", lambda app, **kw: pytest.fail("served"))
+
+    with pytest.raises(SystemExit) as caught:
+        server_main.main(command)
+
+    message = capsys.readouterr().err
+    assert caught.value.code == 1
+    assert "a-secret-value" not in message
+    for old, new in {**REMOVED_SETTINGS, **REMOVED_GROUPS}.items():
+        said = (
+            " held a group of settings: set each value on its own, as "
+            if old in REMOVED_GROUPS
+            else " is now "
+        )
+        assert f"{old}{said}{new}" in message.replace(
+            "lakana_view_audit__enabled", "LAKANA_VIEW_AUDIT__ENABLED"
+        )
+    assert not (tmp_path / "lakana.db").exists()
+
+
+def test_an_app_built_from_the_environment_refuses_an_old_setting_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A process manager that calls `create_app` itself is stopped as well."""
+    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
+    monkeypatch.setenv("LAKANA_BOOTSTRAP_ADMIN", "")
+
+    with pytest.raises(deprecation.RemovedSettingError, match="is now LAKANA_BOOTSTRAP__ADMIN"):
+        create_app()
 
 
 def test_old_and_new_setting_both_set_stop_the_server(

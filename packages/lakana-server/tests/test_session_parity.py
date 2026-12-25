@@ -48,7 +48,7 @@ from lakana_core.models import Principal, PrincipalType
 from lakana_server.app import ROUTERS, create_app
 from lakana_server.browser_session import CSRF_HEADER, cookie_name
 from lakana_server.deps import TOKEN_ONLY_ROUTES
-from lakana_server.settings import Settings, UiConfig
+from lakana_server.settings import ServerBootstrapConfig, Settings, UiConfig
 from tests.conftest import _TEST_MASTER_KEY, AUTH_HEADER, PUBLIC, write_ui_dist
 from tests.server_test_helpers import create_environment, create_table
 
@@ -645,8 +645,7 @@ def world(tmp_path_factory: pytest.TempPathFactory, catalog_template: Path) -> I
     database.chmod(0o644)
     settings = Settings(
         database=DatabaseConfig(url=f"sqlite:///{database}"),
-        bootstrap_pat_key_id="testkey",
-        bootstrap_pat_secret="testsecret",
+        bootstrap=ServerBootstrapConfig(pat_key_id="testkey", pat_secret="testsecret"),
         secrets=SecretsConfig(master_key=_TEST_MASTER_KEY),
         ui=UiConfig(enabled=True),
     )

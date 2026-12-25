@@ -6,7 +6,7 @@ log (`AuditService.query`) and an administrator's read of someone else's private
 systems and people put there. `record_view` writes one
 `ACTIVITY_VIEWED` row for such a view, on a session of its own that commits before the caller
 builds its answer, and at most one per viewer, view, scope and targeting key within
-`LAKANA_VIEW_AUDIT__WINDOW_MINUTES`: the next page, another status filter and a screen that polls
+`LAKANA_AUDIT__VIEW_WINDOW_MINUTES`: the next page, another status filter and a screen that polls
 write nothing more. The window is checked by a lookup in
 `audit_events`, served by the index on `(event_type, principal_id, occurred_at)`, so it holds
 across server processes and restarts. Two requests at the same moment may both write a row; the
@@ -217,7 +217,7 @@ def record_view(
     detail
         The filters and counts.
     config
-        `LAKANA_VIEW_AUDIT__*`.
+        `LAKANA_AUDIT__VIEW*`.
 
     Returns
     -------
@@ -269,7 +269,7 @@ def record_source_view(
 ) -> bool:
     """Record that `principal` read the file that defines a table, once per window.
 
-    The row is `SOURCE_VIEWED`, written whatever `LAKANA_VIEW_AUDIT__ENABLED` says: that switch
+    The row is `SOURCE_VIEWED`, written whatever `LAKANA_AUDIT__VIEWS_ENABLED` says: that switch
     governs `ACTIVITY_VIEWED` only. A row of the same reader, table, commit and path within the
     window counts as this one: a project version shows an asset's file and its checks' files under
     one table, and each is recorded.
@@ -289,7 +289,7 @@ def record_source_view(
     commit
         The deployed commit.
     window_minutes
-        `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`.
+        `LAKANA_AUDIT__VIEW_WINDOW_MINUTES`.
 
     Returns
     -------
@@ -345,7 +345,7 @@ def record_source_views(
     commit
         The deployed commit.
     window_minutes
-        `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`.
+        `LAKANA_AUDIT__VIEW_WINDOW_MINUTES`.
 
     Returns
     -------
@@ -442,7 +442,7 @@ def record_view_sql_view(
     """Record that `principal` read a view's stored SQL, once per window.
 
     The row is `SOURCE_VIEWED` with the detail ``{"view_sql_sha256": ...}``, written whatever
-    `LAKANA_VIEW_AUDIT__ENABLED` says. A row of the same reader, view and text within the window
+    `LAKANA_AUDIT__VIEWS_ENABLED` says. A row of the same reader, view and text within the window
     counts as this one, so a view replaced with another text is recorded again.
 
     Parameters
@@ -456,7 +456,7 @@ def record_view_sql_view(
     sql_sha256
         The SHA-256 of the SQL shown, in hex; never the SQL itself.
     window_minutes
-        `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`.
+        `LAKANA_AUDIT__VIEW_WINDOW_MINUTES`.
 
     Returns
     -------

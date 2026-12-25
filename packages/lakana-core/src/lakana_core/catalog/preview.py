@@ -22,7 +22,6 @@ from sqlglot import exp
 from lakana_core import sql_dialect
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
 from lakana_core.catalog.identity import live_table
-from lakana_core.catalog.legacy_names import legacy_name_message, legacy_name_of
 from lakana_core.errors import ConflictError, NotFoundError, PermissionDenied
 from lakana_core.identifiers import NamespacePath, TableRef, shown
 from lakana_core.models import (
@@ -194,10 +193,7 @@ def submit_preview(
     NotFoundError
         If the environment is missing or deleted, or the namespace or table does not exist.
     ConflictError
-        For an artifact, which has no rows (`preview_of_an_artifact_message`), and for a
-        namespace or table name that holds a dot inside one part, which no query can name; the
-        text names the command that renames it
-        (`lakana_core.catalog.legacy_names.legacy_name_message`).
+        For an artifact, which has no rows (`preview_of_an_artifact_message`).
     """
     authorization.authorize(
         p, Action.READ_TABLE, Securable.table_scope(ref.environment, ref.namespace, ref.name)
@@ -227,12 +223,6 @@ def submit_preview(
     dotted = f"{namespace}.{table.name}"
     if table.table_type == TableType.ARTIFACT:
         raise ConflictError(preview_of_an_artifact_message(dotted, ref.environment))
-    # The query path names tables by dotted strings, so a dot inside a part would make the
-    # worker look for another object; no run is queued that it could not check. The refusal
-    # names what to rename, and the command: the namespace first, should both hold a dot.
-    legacy = legacy_name_of(ref.environment, namespace, table.name)
-    if legacy is not None:
-        raise ConflictError(legacy_name_message(dotted, legacy))
     run = QueryRun(
         id=uuid.uuid4(),
         environment_id=environment_id,

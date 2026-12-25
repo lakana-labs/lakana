@@ -47,7 +47,7 @@ from lakana_core.identity.principals import PrincipalService
 from lakana_core.models import PrincipalType, QueryRunStatus
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 from lakana_worker.pipeline import run_one
 
 pytestmark = pytest.mark.integration
@@ -56,7 +56,7 @@ _PAT_KEY_ID = "exitcriterion"
 _PAT_SECRET = "faketoken"
 _TOKEN = f"lakana_pat_{_PAT_KEY_ID}_{_PAT_SECRET}"
 """The bootstrap admin's PAT, minted deterministically by the app's own
-lifespan from `Settings.bootstrap_pat_key_id`/`bootstrap_pat_secret` —
+lifespan from `Settings.bootstrap.pat_key_id`/`pat_secret` —
 matching `lakana-server`'s own integration tests."""
 
 
@@ -155,8 +155,7 @@ def test_a_row_filter_and_a_column_mask_both_take_effect_end_to_end() -> None:
             # own connection sees the environment, the table, and alice.
             settings = Settings(
                 database=DatabaseConfig(url=pg.get_connection_url()),
-                bootstrap_pat_key_id=_PAT_KEY_ID,
-                bootstrap_pat_secret=_PAT_SECRET,
+                bootstrap=ServerBootstrapConfig(pat_key_id=_PAT_KEY_ID, pat_secret=_PAT_SECRET),
             )
             with TestClient(create_app(settings)) as api:
                 headers = {"Authorization": f"Bearer {_TOKEN}"}

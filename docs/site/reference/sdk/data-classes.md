@@ -2612,7 +2612,7 @@ A row filter restricting which rows a principal or group may read.
 | `expression` | `str` | The restricted-subset predicate. |
 | `created_by` | `str` | The id of the principal who created this filter. |
 | `created_at` | `datetime` | When this filter was created. |
-| `bound` | `bool | None` | `True` when the policy follows its columns by field id (a raw table's, by name). `False` right after an upgrade, while the worker binds earlier policies over the next passes (see the upgrade notes); only a policy that stays `False` after that needs to be created again. `None` from a server before this release. |
+| `bound` | `bool | None` | `True` when the policy follows its columns by field id (a raw table's, by name). `False` for one from before release 0.22 that came back with a restored table: it refuses every read, so create it again and revoke it. `None` from a server before this release. |
 | `principal` | `SubjectPrincipal | None` | Who the principal is by name, or `None` when the filter is for a group, when its principal is gone, and from a server before this release. |
 | `group` | `str | None` | The name of the group, or `None` when the filter is for a principal, and from a server before this release. |
 

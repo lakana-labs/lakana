@@ -35,7 +35,6 @@ from lakana_core.projects.limits import DeployLimits
 from lakana_core.projects.manifest import build_manifest
 from lakana_core.projects.parse import parse_assets
 from lakana_core.projects.project_config import (
-    Materialize,
     ResolvedProjectConfig,
     parse_project_config,
 )
@@ -592,24 +591,28 @@ def test_a_check_of_a_view_is_allowed() -> None:
     assert _issues([_parsed()], [view]) == []
 
 
-def _asset_of(materialize: Materialize) -> list:
+def _asset_of(built: str) -> list:
     """Build the one asset of `_TABLE` with a way of materializing it.
 
     Parameters
     ----------
-    materialize
-        ``table``, ``incremental`` or ``view``.
+    built
+        ``table``, ``append`` or ``view``.
 
     Returns
     -------
     list of ParsedAsset
         The asset, which reads ``raw.events``.
     """
-    return [make_asset(_TABLE, ("raw.events",), metadata=AssetMetadata(materialize=materialize))]
+    if built == "append":
+        metadata = AssetMetadata(materialize="table", write="append", watermark="ts")
+    else:
+        metadata = AssetMetadata(materialize="view" if built == "view" else "table")
+    return [make_asset(_TABLE, ("raw.events",), metadata=metadata)]
 
 
 def test_keep_on_a_check_of_an_incremental_asset_is_refused() -> None:
-    assets = _asset_of("incremental")
+    assets = _asset_of("append")
     issues = check_issues([_parsed(on_failure="keep")], assets, build_graph(assets))
     assert [(issue.path, issue.line, issue.message) for issue in issues] == [
         (
@@ -625,7 +628,7 @@ def test_keep_on_a_check_of_an_incremental_asset_is_refused() -> None:
 def test_the_refusal_of_keep_points_at_the_settings_block_of_the_check() -> None:
     text = "\n/* lakana\non_failure: keep\n*/\nSELECT station_id FROM silver.station_temperatures"
     (parsed,) = parse_checks([_check(text)])
-    assets = _asset_of("incremental")
+    assets = _asset_of("append")
 
     (issue,) = check_issues([parsed], assets, build_graph(assets))
 
@@ -643,7 +646,7 @@ def test_keep_on_a_check_of_a_view_asset_is_refused() -> None:
 
 def test_every_keep_check_of_an_incremental_asset_gets_its_own_issue() -> None:
     checks = [_parsed("a", on_failure="keep"), _parsed("b"), _parsed("c", on_failure="keep")]
-    assets = _asset_of("incremental")
+    assets = _asset_of("append")
     assert [issue.path for issue in check_issues(checks, assets, build_graph(assets))] == [
         "checks/silver/station_temperatures/a.sql",
         "checks/silver/station_temperatures/c.sql",
@@ -673,12 +676,12 @@ def test_an_asset_that_states_no_materialize_is_a_table_and_takes_keep() -> None
     assert _issues([_parsed(on_failure="keep")], plain) == []
 
 
-@pytest.mark.parametrize("materialize", ["incremental", "view"])
+@pytest.mark.parametrize("built", ["append", "view"])
 @pytest.mark.parametrize("on_failure", ["block", "warn"])
 def test_block_and_warn_on_an_incremental_or_view_asset_are_accepted(
-    materialize: Materialize, on_failure: str
+    built: str, on_failure: str
 ) -> None:
-    assert _issues([_parsed(on_failure=on_failure)], _asset_of(materialize)) == []
+    assert _issues([_parsed(on_failure=on_failure)], _asset_of(built)) == []
 
 
 def test_the_fifty_first_check_of_a_table_is_refused() -> None:
@@ -747,13 +750,13 @@ def test_the_manifest_lists_its_checks() -> None:
 
 
 def test_a_manifest_without_checks_is_unchanged() -> None:
-    """Version 3 and no `checks` key: the literal of `test_manifest_pins_every_field`."""
+    """An empty list of checks: the literal of `test_manifest_pins_every_field`."""
     asset = make_asset(
         "silver.clean",
         ("bronze.raw",),
         metadata=AssetMetadata(
-            materialize="incremental",
-            incremental_key="ts",
+            write="append",
+            watermark="ts",
             evolve_schema=True,
             description="d",
             owner="me",
@@ -767,16 +770,13 @@ def test_a_manifest_without_checks_is_unchanged() -> None:
     config = ResolvedProjectConfig(repo="analytics")
     manifest = build_manifest([asset], build_graph([asset]), config, caps=RunCaps(), checks=())
     assert manifest == {
-        "version": 3,
+        "version": 8,
         "assets": [
             {
                 "table": "silver.clean",
                 "path": "assets/silver/clean.sql",
                 "kind": "sql",
-                "materialize": "incremental",
-                "write_mode": "append",
-                "first_write_mode": "create",
-                "incremental_key": "ts",
+                "materialize": "table",
                 "evolve_schema": True,
                 "write": "append",
                 "key": [],
@@ -797,6 +797,7 @@ def test_a_manifest_without_checks_is_unchanged() -> None:
                 "lineage": {},
             }
         ],
+        "checks": [],
         "edges": [],
         "external_inputs": ["bronze.raw"],
         "config": config.model_dump(

@@ -1546,7 +1546,7 @@ def test_a_python_asset_deploys_between_two_sql_assets(
     assert scores["metadata"]["description"] == "Score every clean event."
     assert scores["metadata"]["owner"] == "data-eng"
     assert scores["metadata"]["columns"] == {"id": "The id."}
-    assert (scores["write_mode"], scores["first_write_mode"]) == ("replace", "create")
+    assert (scores["materialize"], scores["write"]) == ("table", "replace")
     assert by_table["silver.clean"]["kind"] == "sql"
 
 
@@ -3657,35 +3657,21 @@ def test_the_connection_check_names_every_missing_connection_of_every_asset(
     assert "connection `erp`" in lines[2]
 
 
-_OLD_SPELLING_SQL = (
-    "/* lakana\nmaterialize: incremental\nincremental_key: ts\n*/\nSELECT 1 AS id, 2 AS ts\n"
-)
-
-
-@pytest.mark.parametrize("kind", [DeployKind.DEPLOY, DeployKind.DRY_RUN])
-def test_the_old_incremental_spelling_deploys_with_one_hint_per_asset(
-    session: Session, principal: PrincipalRef, world: World, kind: DeployKind
+def test_the_old_incremental_spelling_fails_the_deploy_and_names_the_new_one(
+    session: Session, principal: PrincipalRef, world: World
 ) -> None:
     commit(
         world.repo_path,
         {
-            "assets/bronze/customers.sql": _OLD_SPELLING_SQL,
-            "assets/bronze/orders.sql": (
-                "/* lakana\nwrite: append\nwatermark: ts\n*/\nSELECT 1 AS id, 2 AS ts\n"
-            ),
+            "assets/bronze/customers.sql": (
+                "/* lakana\nmaterialize: incremental\nincremental_key: ts\n*/\nSELECT 1 AS ts\n"
+            )
         },
     )
-    run = _submit_and_run(session, principal, world, kind)
-    assert (run.status, run.error_message) == (DeployStatus.SUCCEEDED, None)
-    assert run.diff_json is not None
-    assert run.diff_json["hints"] == [
-        "bronze.customers: `materialize: incremental` is now written `write: append` with "
-        "`watermark: ts`; both work"
-    ]
-    assert (
-        DeployService(session, AllowAllAuthorization()).get(principal, "dev", run.id).diff
-        == run.diff_json
-    )
+    run = _submit_and_run(session, principal, world, DeployKind.DRY_RUN)
+    assert run.status is DeployStatus.FAILED
+    assert run.error_message is not None
+    assert "`write: append`" in run.error_message and "`watermark:`" in run.error_message
 
 
 _ON_DEPLOY_YAML = (
@@ -5071,23 +5057,18 @@ def test_an_excuse_holds_only_for_the_commit_whose_file_says_it(
         comment = "  # lakana: not-a-secret" if excused else ""
         commit(
             world.repo_path,
-            {
-                "lakana.yaml": (
-                    "repo: analytics\ndefaults:\n  owner: data-eng\n"
-                    f"properties:\n  source: {url}{comment}\n"
-                )
-            },
+            {"lakana.yaml": f"repo: analytics\ndefaults:\n  owner: {url}{comment}\n"},
         )
         run = _submit_and_run(session, principal, world)
         assert run.status is DeployStatus.SUCCEEDED, run.error_message
-        warned = any("lakana.yaml line 5" in warning for warning in run.warnings_json or [])
+        warned = any("lakana.yaml line 3" in warning for warning in run.warnings_json or [])
         assert warned is not excused
         versions.append((excused, run.job_version_id))
     service = DeployService(session, AllowAllAuthorization())
     for excused, version_id in versions:
         assert version_id is not None
         view = service.job_version(principal, "dev", version_id, window_minutes=60)
-        shown = view.manifest["config"]["properties"]["source"]
+        shown = view.manifest["config"]["defaults"]["owner"]
         assert shown == (url if excused else url.replace(made_up, HIDDEN))
 
 

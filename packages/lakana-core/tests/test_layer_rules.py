@@ -306,7 +306,7 @@ def test_a_view_and_an_incremental_asset() -> None:
     ]
     incremental = _sql(
         "bronze.events",
-        "/* lakana\nmaterialize: incremental\nincremental_key: id\n*/\nSELECT 1 AS id\n",
+        "/* lakana\nwrite: append\nwatermark: id\n*/\nSELECT 1 AS id\n",
     )
     assert asset_write(incremental) == "append"
     assert _issues(incremental) == []

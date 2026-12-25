@@ -1306,7 +1306,7 @@ def list_tables(
         principal,
         page.items,
         languages=languages,
-        view_sql_window_minutes=request.app.state.settings.view_audit.window_minutes,
+        view_sql_window_minutes=request.app.state.settings.audit.view_window_minutes,
     )
     return Page(
         items=[_describe_out(path, d) for d in described],
@@ -1374,7 +1374,7 @@ def get_table(
             principal,
             ref,
             languages=languages,
-            view_sql_window_minutes=request.app.state.settings.view_audit.window_minutes,
+            view_sql_window_minutes=request.app.state.settings.audit.view_window_minutes,
         ),
     )
 
@@ -1804,7 +1804,7 @@ def describe_table(
             principal,
             ref,
             languages=languages,
-            view_sql_window_minutes=request.app.state.settings.view_audit.window_minutes,
+            view_sql_window_minutes=request.app.state.settings.audit.view_window_minutes,
         ),
     )
 
@@ -1890,7 +1890,7 @@ def describe_column(
             principal,
             ref,
             languages=languages,
-            view_sql_window_minutes=request.app.state.settings.view_audit.window_minutes,
+            view_sql_window_minutes=request.app.state.settings.audit.view_window_minutes,
         ),
     )
 
@@ -2273,7 +2273,7 @@ def get_table_definition_file(
     one sentence that names no table and no failed condition. `not_recorded` means the deployed
     version has no record of the file (deploy a new commit), and `too_large` a file over 1 MiB.
     Each read of a text is recorded in the audit log as `SOURCE_VIEWED`, once per reader, table
-    and commit within `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`, before the text is returned. Needs
+    and commit within `LAKANA_AUDIT__VIEW_WINDOW_MINUTES`, before the text is returned. Needs
     `READ_TABLE` on the table. A value in the text that looks like a credential (gitleaks' rules)
     is shown as `••••`, and `hidden_credentials` and `hidden_message` say how many and why; the
     rest of its line is shown. Answers 403 alike for a table you may not read and one that does
@@ -2289,7 +2289,7 @@ def get_table_definition_file(
     name
         Table or view name.
     request
-        The current request, for `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`.
+        The current request, for `LAKANA_AUDIT__VIEW_WINDOW_MINUTES`.
     principal
         The authenticated caller.
     session
@@ -2319,7 +2319,7 @@ def get_table_definition_file(
         principal,
         ref,
         session_factory=sessions_like(session),
-        window_minutes=request.app.state.settings.view_audit.window_minutes,
+        window_minutes=request.app.state.settings.audit.view_window_minutes,
     )
     return _definition_file_out(answer)
 

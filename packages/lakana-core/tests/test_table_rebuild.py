@@ -11,8 +11,6 @@ from __future__ import annotations
 import dataclasses
 import logging
 import uuid
-from collections.abc import Mapping
-from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -51,9 +49,7 @@ from lakana_core.catalog.rebuild import (
     TableRebuild,
 )
 from lakana_core.catalog.service import CatalogService
-from lakana_core.catalog.tombstones import drop_row
 from lakana_core.errors import (
-    AlreadyExistsError,
     ConflictError,
     NameReservedError,
     NotFoundError,
@@ -410,133 +406,25 @@ def _stored_starred(session: Session, catalog: CatalogService, principal: Princi
     return TableRef("dev", _SILVER, "c*")
 
 
-def test_a_name_with_a_glob_character_queues_only_its_own_asset(
-    session: Session, tmp_path: Path, principal: PrincipalRef
-) -> None:
-    """`silver.c*` is matched as itself, never as a pattern that also takes `silver.clean`."""
-    catalog = _catalog(session, tmp_path)
-    starred = _stored_starred(session, catalog, principal)
-    _managed(catalog, principal)
-    deploy_assets(session, "dev", "analytics", {"silver.c*": {}, "silver.clean": {}})
-
-    result = _rebuild(session, catalog).rebuild(principal, starred, reason=_REASON)
-
-    tasks = session.scalars(select(TaskRun.asset).where(TaskRun.run_id == result.run_id)).all()
-    assert list(tasks) == ["silver.c*"]
-
-
 def test_a_selection_of_more_than_its_asset_drops_nothing(
     session: Session, tmp_path: Path, principal: PrincipalRef
 ) -> None:
-    """Without the escape, `silver.c*` would take `silver.clean` too: refused before any write."""
+    """Were the pattern to take another asset too, the rebuild is refused before any write."""
     catalog = _catalog(session, tmp_path)
-    starred = _stored_starred(session, catalog, principal)
-    starred_id = catalog.load_table(principal, starred).uuid
     _managed(catalog, principal)
-    deploy_assets(session, "dev", "analytics", {"silver.c*": {}, "silver.clean": {}})
+    clean_id = catalog.load_table(principal, _CLEAN).uuid
+    deploy_assets(session, "dev", "analytics", {"silver.clean": {}, "silver.cost": {}})
 
     with (
-        mock.patch("lakana_core.catalog.rebuild._literal", lambda dotted: dotted),
+        mock.patch(
+            "lakana_core.catalog.rebuild.Selection", lambda patterns: Selection(("silver.c*",))
+        ),
         pytest.raises(ConflictError) as refused,
     ):
-        _rebuild(session, catalog).rebuild(principal, starred, reason=_REASON)
+        _rebuild(session, catalog).rebuild(principal, _CLEAN, reason=_REASON)
 
-    assert str(refused.value) == REBUILD_SELECTION_MISMATCH.format(name="silver.c*", assets=2)
-    _assert_intact(session, starred_id)
-    assert session.scalars(select(Run)).all() == []
-
-
-def test_a_dropped_tables_stored_name_and_columns_may_be_created_again(
-    session: Session, tmp_path: Path, principal: PrincipalRef
-) -> None:
-    """A tombstone keeps `c*` and its column from counting as new, as a rebuild's run needs."""
-    catalog = _catalog(session, tmp_path)
-    starred = _stored_starred(session, catalog, principal)
-    session.execute(
-        update(TableColumn)
-        .where(TableColumn.table_id == catalog.load_table(principal, starred).uuid)
-        .values(name="amount\xa0eur")
-    )
-    session.commit()
-    catalog.drop_table(principal, starred)
-    schema = Schema(NestedField(1, "amount\xa0eur", LongType(), required=False))
-
-    created = catalog.create_table(principal, starred, schema=schema)
-
-    assert created.ref == starred
-    with pytest.raises(ValidationError, match="U\\+0024"):
-        catalog.create_table(principal, TableRef("dev", _SILVER, "cost$"), schema=schema)
-    with pytest.raises(ValidationError, match="U\\+00A0"):
-        catalog.create_table(principal, TableRef("dev", _SILVER, "fresh"), schema=schema)
-
-
-def test_the_tombstone_rule_lets_only_the_dropped_tables_own_spelling_and_columns_through(
-    session: Session, tmp_path: Path, principal: PrincipalRef
-) -> None:
-    """An extra look-alike column, another namespace, another spelling: all judged as new."""
-    catalog = _catalog(session, tmp_path)
-    gold = NamespacePath.from_parts(["gold"])
-    starred = _stored_starred(session, catalog, principal)
-    catalog.drop_table(principal, starred)
-    plain = NestedField(1, "id", LongType(), required=False)
-
-    with pytest.raises(ValidationError, match="Column name 'x\\\\u3164' holds U\\+3164"):
-        catalog.create_table(
-            principal,
-            starred,
-            schema=Schema(plain, NestedField(2, "x\u3164", LongType(), required=False)),
-        )
-    with pytest.raises(ValidationError, match="U\\+002A"):
-        catalog.create_table(principal, TableRef("dev", gold, "c*"), schema=Schema(plain))
-    for spelling in ("C*", "c*\u0301"):
-        with pytest.raises(ValidationError, match="U\\+002A"):
-            catalog.create_table(
-                principal, TableRef("dev", _SILVER, spelling), schema=Schema(plain)
-            )
-    assert catalog.create_table(principal, starred, schema=Schema(plain)).ref == starred
-
-
-def test_a_dropped_name_taken_again_makes_its_undrop_say_so_and_offer_another_name(
-    session: Session, tmp_path: Path, principal: PrincipalRef
-) -> None:
-    """Whoever re-creates `c*` first keeps it; the undrop is refused with the way out."""
-    catalog = _catalog(session, tmp_path)
-    starred = _stored_starred(session, catalog, principal)
-    catalog.drop_table(principal, starred)
-    catalog.create_table(principal, starred, schema=_minimal_schema())
-
-    with pytest.raises(AlreadyExistsError) as refused:
-        catalog.undrop_table(principal, starred)
-
-    assert str(refused.value).startswith(
-        "silver.c* cannot be restored as 'c*': a table of that name exists in silver now. "
-        "Restore it under another name with `lakana table undrop silver.c* --as NEW_NAME`"
-    )
-    assert catalog.undrop_table(principal, starred, new_name="c_restored").ref.name == "c_restored"
-
-
-def test_a_rebuild_of_a_view_with_a_stored_symbol_name_drops_nothing(
-    session: Session, tmp_path: Path, principal: PrincipalRef
-) -> None:
-    """A view leaves no tombstone, so its run could not create `v$` again: refused first."""
-    catalog = _catalog(session, tmp_path)
-    view = TableRef("dev", _SILVER, "vx")
-    catalog.create_or_replace_view(principal, view, sql="SELECT 1 AS id", references=[], columns=[])
-    session.execute(update(Table).where(Table.name == "vx").values(name="v$"))
-    session.commit()
-    stored = TableRef("dev", _SILVER, "v$")
-    view_id = session.scalars(select(Table.id).where(Table.name == "v$")).one()
-    deploy_assets(session, "dev", "analytics", {"silver.v$": {"materialize": "view"}})
-
-    with pytest.raises(ConflictError) as refused:
-        _rebuild(session, catalog).rebuild(principal, stored, reason=_REASON)
-
-    message = str(refused.value)
-    assert message.startswith("`silver.v$` was not dropped")
-    assert "a view" in message
-    assert "U+0024" in message
-    assert "Rename the asset's file in git and deploy" in message
-    assert session.scalars(select(Table.id).where(Table.name == "v$")).one() == view_id
+    assert str(refused.value) == REBUILD_SELECTION_MISMATCH.format(name="silver.clean", assets=2)
+    _assert_intact(session, clean_id)
     assert session.scalars(select(Run)).all() == []
 
 
@@ -617,7 +505,7 @@ def test_a_rebuild_of_a_stored_reserved_name_keeps_working(
         "silver.old__v1 ends in two underscores and a word, which Lakana keeps for its own "
         "tables. A run of its asset created it because a current deployment declares it; from "
         "1.0.0 it is refused. Rename it in its project, in git, or rename the table: "
-        "lakana table rename --parts silver old__v1 --to old_v1 --env dev"
+        "lakana table rename silver.old__v1 --to old_v1 --env dev"
     )
 
 
@@ -634,78 +522,60 @@ def test_a_run_may_not_take_a_reserved_name_no_deployment_declares(
         catalog.create_or_replace_view(run, new, sql="SELECT 1 AS id", references=[], columns=[])
 
 
-def test_a_rebuild_whose_drop_keeps_no_tombstone_of_a_stored_name_rolls_the_drop_back(
+def test_a_rebuild_of_a_name_no_new_table_may_have_drops_nothing(
     session: Session, tmp_path: Path, principal: PrincipalRef
 ) -> None:
-    """A table whose drop leaves no tombstone cannot keep `c*`: refused, and nothing changes."""
+    """The run could not create it again."""
     catalog = _catalog(session, tmp_path)
     starred = _stored_starred(session, catalog, principal)
     starred_id = catalog.load_table(principal, starred).uuid
     deploy_assets(session, "dev", "analytics", {"silver.c*": {}})
 
-    def no_tombstone(
-        session: Session,
-        actor: PrincipalRef | None,
-        ref: TableRef,
-        row: Table,
-        *,
-        now: datetime,
-        purge_after: datetime,
-        reason: str,
-        detail: Mapping[str, object] | None = None,
-    ) -> None:
-        """Drop as the real code does, then report that no tombstone was left.
-
-        Parameters
-        ----------
-        session
-            The drop's session.
-        actor
-            Who drops.
-        ref
-            The table.
-        row
-            Its row.
-        now
-            The drop's time.
-        purge_after
-            When the files may go.
-        reason
-            Why.
-        detail
-            More facts for the audit event.
-        """
-        drop_row(
-            session, actor, ref, row, now=now, purge_after=purge_after, reason=reason, detail=detail
-        )
-
-    with (
-        mock.patch("lakana_core.catalog.rebuild.drop_row", no_tombstone),
-        pytest.raises(ConflictError) as refused,
-    ):
+    with pytest.raises(ValidationError, match=r"U\+002A"):
         _rebuild(session, catalog).rebuild(principal, starred, reason=_REASON)
 
-    assert "a table whose drop keeps no record of it" in str(refused.value)
-    assert "U+002A" in str(refused.value)
     _assert_intact(session, starred_id)
     assert session.scalars(select(Run)).all() == []
 
 
-def test_a_rebuild_without_an_undo_period_of_a_stored_symbol_name_drops_nothing(
+def test_a_dropped_tables_columns_may_be_created_again_but_not_a_refused_name(
     session: Session, tmp_path: Path, principal: PrincipalRef
 ) -> None:
-    """With 0 days the tombstone may be purged before the run, so the same refusal applies."""
+    """A tombstone keeps the columns the table had from counting as new, and nothing else."""
+    catalog = _catalog(session, tmp_path)
+    _managed(catalog, principal)
+    session.execute(
+        update(TableColumn)
+        .where(TableColumn.table_id == catalog.load_table(principal, _CLEAN).uuid)
+        .values(name="amount\xa0eur")
+    )
+    session.commit()
+    catalog.drop_table(principal, _CLEAN)
+    starred = _stored_starred(session, catalog, principal)
+    catalog.drop_table(principal, starred)
+    old = NestedField(1, "amount\xa0eur", LongType(), required=False)
+    unseen = NestedField(2, "x\u3164", LongType(), required=False)
+
+    with pytest.raises(ValidationError, match=r"U\+002A"):
+        catalog.create_table(principal, starred, schema=_minimal_schema())
+    with pytest.raises(ValidationError, match=r"U\+3164"):
+        catalog.create_table(principal, _CLEAN, schema=Schema(old, unseen))
+    with pytest.raises(ValidationError, match=r"U\+00A0"):
+        catalog.create_table(principal, TableRef("dev", _SILVER, "fresh"), schema=Schema(old))
+    assert catalog.create_table(principal, _CLEAN, schema=Schema(old)).ref == _CLEAN
+
+
+def test_a_dropped_table_with_a_refused_name_comes_back_only_under_another(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """An upgrade does not stop for a dropped table, so its name is judged when it returns."""
     catalog = _catalog(session, tmp_path)
     starred = _stored_starred(session, catalog, principal)
-    starred_id = catalog.load_table(principal, starred).uuid
-    deploy_assets(session, "dev", "analytics", {"silver.c*": {}})
-    authz = AllowAllAuthorization()
-    rebuild = TableRebuild(session, catalog, RunService(session, authz), authz, undo_days=0)
+    catalog.drop_table(principal, starred)
 
-    with pytest.raises(ConflictError, match="a table dropped without an undo period"):
-        rebuild.rebuild(principal, starred, reason=_REASON)
-
-    _assert_intact(session, starred_id)
+    with pytest.raises(ValidationError, match=r"U\+002A.* Restore it under another name"):
+        catalog.undrop_table(principal, starred)
+    assert catalog.undrop_table(principal, starred, new_name="c_star").ref.name == "c_star"
 
 
 def test_a_row_gone_after_the_run_is_inserted_leaves_no_run(

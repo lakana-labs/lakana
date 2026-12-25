@@ -485,8 +485,7 @@ class NamespaceRenameIn(BaseModel):
     Parameters
     ----------
     path
-        The namespace's parts, outermost first: one string per part, so a part with a dot in
-        it, from before dots were refused, is named exactly.
+        The namespace's parts, outermost first: one string per part.
     new_name
         The new last part. It follows the rules of a new name: no dot, among others.
     break_glass_reason
@@ -505,10 +504,9 @@ class TableRenameIn(BaseModel):
     Parameters
     ----------
     namespace
-        The namespace's parts, outermost first: one string per part, so a part with a dot in
-        it, from before dots were refused, is named exactly.
+        The namespace's parts, outermost first: one string per part.
     name
-        The table's name as it is now; it may hold a dot.
+        The table's name as it is now.
     new_name
         The new name. It follows the rules of a new name: no dot, and no two underscores and
         a word at the end (``x__params``), among others.
@@ -3255,8 +3253,8 @@ class RowFilterOut(BaseModel):
         When this filter was created.
     bound
         `true` when the policy follows its columns by field id (a raw table's, by name). `false`
-        right after an upgrade, while the worker binds earlier policies over the next passes (see
-        the upgrade notes); only a policy that stays `false` after that needs creating again.
+        for one from before release 0.22 that came back with a restored table: it refuses every
+        read, so create it again and revoke it.
     """
 
     id: uuid.UUID
@@ -3908,24 +3906,22 @@ class AttentionItemOut(BaseModel):
         fired), `check_failed` (a check's newest result failed or errored), `query_failed`
         (one of your own queries failed), `recovery_link_open`, `worker_lost`,
         `credential_stored` (a version deployed before credentials were scanned holds a line
-        that looks like one: rotate it) or `legacy_name` (a namespace or table name with a dot
-        inside one part, which no query can name until it is renamed); recovery links, workers
-        and names to rename only for administrators, failed runs and deploys and stored
-        credentials for everyone who may read the environment.
+        that looks like one: rotate it); recovery links and workers only for administrators,
+        failed runs and deploys and stored credentials for everyone who may read the
+        environment.
     environment
         The environment's name; `null` for a recovery link and a worker.
     title
         The object's name: a job, the repository of a failed deploy, a dotted table name, a
         check, `Query` and the first eight characters of its id, the person a recovery link
-        signs in, a worker's host, the dotted name to rename. Never a value, an error text or
+        signs in, a worker's host. Never a value, an error text or
         SQL.
     ref
         The object the row opens: a run's id (a failed run or check), a deploy's id, a dotted
-        table name, a query's id, a recovery link's id or a worker's id; for `legacy_name` the
-        dotted name, which opens nothing. For a failure in a row, the newest.
+        table name, a query's id, a recovery link's id or a worker's id. For a failure
+        in a row, the newest.
     at
-        When it happened; for a failure in a row, when the newest ended; for `legacy_name`,
-        when the list was read.
+        When it happened; for a failure in a row, when the newest ended.
     count
         How many times in a row the job, deploy or check failed in the last seven days; 1 for
         every other kind.
@@ -3934,9 +3930,6 @@ class AttentionItemOut(BaseModel):
     credential
         For `credential_stored`, the file, line, rule and commit (the title is the path, the
         ref the newest version's id, `at` when the scan found it); `null` for every other kind.
-    command
-        For `legacy_name`, the command that renames it, keeping its grants, row filters,
-        column masks and history; `null` for every other kind.
     """
 
     kind: AttentionKind
@@ -3947,7 +3940,6 @@ class AttentionItemOut(BaseModel):
     count: int
     since: datetime | None
     credential: StoredCredentialOut | None = None
-    command: str | None = None
 
 
 class AttentionOut(BaseModel):

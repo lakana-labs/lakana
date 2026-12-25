@@ -2552,9 +2552,8 @@ class RowFilter:
         When this filter was created.
     bound
         `True` when the policy follows its columns by field id (a raw table's, by name). `False`
-        right after an upgrade, while the worker binds earlier policies over the next passes (see
-        the upgrade notes); only a policy that stays `False` after that needs to be created again.
-        `None` from a server before this release.
+        for one from before release 0.22 that came back with a restored table: it refuses every
+        read, so create it again and revoke it. `None` from a server before this release.
     principal
         Who the principal is by name, or `None` when the filter is for a group, when its principal
         is gone, and from a server before this release.

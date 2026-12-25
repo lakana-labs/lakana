@@ -3264,14 +3264,14 @@ def test_0069_marks_the_bootstrap_pat(monkeypatch: pytest.MonkeyPatch) -> None:
     """Only the bootstrap principal's unrevoked PAT named ``bootstrap`` is marked.
 
     A ``bootstrap`` PAT of another principal, a revoked one and one with another name stay
-    unmarked (`LAKANA_BOOTSTRAP_ADMIN` unset: the bootstrap principal is ``admin``).
+    unmarked (`LAKANA_BOOTSTRAP__ADMIN` unset: the bootstrap principal is ``admin``).
 
     Parameters
     ----------
     monkeypatch
-        Unsets `LAKANA_BOOTSTRAP_ADMIN`, whatever the environment running the test says.
+        Unsets `LAKANA_BOOTSTRAP__ADMIN`, whatever the environment running the test says.
     """
-    monkeypatch.delenv("LAKANA_BOOTSTRAP_ADMIN", raising=False)
+    monkeypatch.delenv("LAKANA_BOOTSTRAP__ADMIN", raising=False)
     revision_0068 = "c4e6a8b0d2f1"
     revision_0069 = "d7f1b3c5e9a2"
     with shared_postgres(schema=revision_0068) as pg:

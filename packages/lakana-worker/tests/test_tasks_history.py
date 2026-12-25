@@ -49,9 +49,6 @@ def _keeping(world: World, **extra: object) -> None:
     entry = {
         "references": ["bronze.events"],
         "materialize": "table",
-        "write_mode": "history",
-        "first_write_mode": "create",
-        "incremental_key": None,
         "write": "history",
         "key": ["id"],
         "watermark": None,
@@ -103,9 +100,6 @@ def test_a_failed_blocking_check_sets_a_history_write_back(world: World) -> None
             "SELECT id FROM bronze.events",
             references=["bronze.events"],
             materialize="table",
-            write_mode="history",
-            first_write_mode="create",
-            incremental_key=None,
             write="history",
             key=["id"],
             watermark=None,
@@ -138,12 +132,8 @@ def test_a_failed_blocking_check_sets_a_history_write_back(world: World) -> None
             {"key": []},
             "the project version keeps the history of gold.dim_events without a readable key",
         ),
-        (
-            {"first_write_mode": "replace"},
-            "the project version's write mode 'replace' for gold.dim_events is not valid",
-        ),
     ],
-    ids=["no-history", "no-key", "history-written-as-replace"],
+    ids=["no-history", "no-key"],
 )
 def test_a_history_entry_that_cannot_be_read_fails_without_writing(
     world: World, extra: dict[str, object], message: str
@@ -361,9 +351,6 @@ def _keeping_people(
             f"SELECT {columns} FROM bronze.people",
             references=["bronze.people"],
             materialize="table",
-            write_mode="history",
-            first_write_mode="create",
-            incremental_key=None,
             write="history",
             key=["id"],
             watermark=None,

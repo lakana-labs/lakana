@@ -29,7 +29,7 @@ describe("configurationRows", () => {
   it("names a setting's group as the settings reference does", () => {
     expect(settingGroupOf("LAKANA_RUN__LEASE_SECONDS")).toBe("LAKANA_RUN__*");
     expect(settingGroupOf("LAKANA_CI_OIDC__PROXY")).toBe("LAKANA_CI_OIDC__*");
-    expect(settingGroupOf("LAKANA_BOOTSTRAP_PAT_KEY_ID")).toBeNull();
+    expect(settingGroupOf("LAKANA_BOOTSTRAP__PAT_KEY_ID")).toBe("LAKANA_BOOTSTRAP__*");
     expect(settingGroupOf("LAKANA_HOST")).toBeNull();
     expect(settingGroupOf("OTHER__HOST")).toBeNull();
   });
@@ -38,7 +38,7 @@ describe("configurationRows", () => {
     const settings = [
       "LAKANA_DATABASE__URL",
       "LAKANA_DATABASE__ECHO",
-      "LAKANA_BOOTSTRAP_ADMIN",
+      "LAKANA_MAIN_LANGUAGE",
       "LAKANA_SECRETS__MASTER_KEY",
       "LAKANA_HOST",
     ].map((name) => aSetting(name));
@@ -52,7 +52,7 @@ describe("configurationRows", () => {
     ]);
     expect(groups.map((group) => group.settings.map((setting) => setting.name))).toEqual([
       ["LAKANA_DATABASE__URL", "LAKANA_DATABASE__ECHO"],
-      ["LAKANA_BOOTSTRAP_ADMIN", "LAKANA_HOST"],
+      ["LAKANA_MAIN_LANGUAGE", "LAKANA_HOST"],
       ["LAKANA_SECRETS__MASTER_KEY"],
     ]);
     expect(groupSettings([])).toEqual([]);

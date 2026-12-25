@@ -21,10 +21,9 @@ through with their own message verbatim, since that message is built entirely fr
 table name the submitter's own query already named (and, for the last two, a check's
 name and a run id) and never carries a storage location. The refusals of a read at a check
 (`CheckedSnapshotGoneError`, `CheckResultGoneError`, `NoCheckedSnapshotError`) pass
-through on the same grounds, and so do the refusal of a read after a rename touched the column
-of a policy not bound to field ids (`PolicyColumnRenamedError`) and the refusal of a read whose
-bound policy's column was dropped or replaced (`PolicyColumnGoneError`), and the fixed text
-of a policy that cannot be read (`UnreadablePolicyError`); see `_resolve_sources_opaquely`.
+through on the same grounds, and so do the refusal of a read whose policy's column was dropped
+or replaced (`PolicyColumnGoneError`) and the fixed text of a policy that cannot be read
+(`UnreadablePolicyError`); see `_resolve_sources_opaquely`.
 Every other stage's message has the run's own resolved locations redacted out of it before it is
 stored. A decrypted secret's plaintext values are treated the same way: added to the same
 redaction list as soon as they are resolved, which `run_one` does first —
@@ -87,7 +86,6 @@ from lakana_core.catalog.external_location import check_claim_free, parse_extern
 from lakana_core.catalog.field_ids import read_fields, refuse_changed_nested_fields
 from lakana_core.catalog.health import record_table_reads
 from lakana_core.catalog.identity import resolve_table_id
-from lakana_core.catalog.legacy_names import legacy_reference_refusal, legacy_tables_by_dotted
 from lakana_core.catalog.maintenance import (
     DEFAULT_KEEP_DAYS,
     DEFAULT_KEEP_LAST,
@@ -154,7 +152,6 @@ from lakana_core.policy.field_binding import (
     policy_column_gone_message,
 )
 from lakana_core.policy.read_errors import policy_read_failure
-from lakana_core.policy.renames import policy_column_renamed_message, renamed_policy_column
 from lakana_core.policy.resolver import PolicyResolver
 from lakana_core.projects.history_columns import HistorySpec
 from lakana_core.query_rewrite import (
@@ -441,18 +438,6 @@ class _RowsNotListed(ValidationError):
     """
 
 
-class PolicyColumnRenamedError(ValidationError):
-    """A read is refused because a rename may have moved a row filter or column mask.
-
-    Raised by `_resolve_sources` for an Iceberg table when a column that a policy of the reader
-    uses changed its name, or changed owner, since the policy was created. Nothing is read. The
-    text is built from the table's dotted name as the query names it and a column of the
-    reader's own policy, so `_resolve_sources_opaquely` passes it through. Only policies not
-    bound to field ids (made by an earlier release) are judged this way; a bound one follows
-    its column.
-    """
-
-
 class PolicyColumnGoneError(ValidationError):
     """A read is refused because a column a bound row filter or column mask uses is gone.
 
@@ -639,11 +624,7 @@ def _resolve_sources(
         that name is safe to surface (the submitter already used it in
         their own query) and is what makes the failure legible in
         `error_message` once `_resolve_sources_opaquely` passes it through
-        unredacted. Applying deletes instead of refusing the table is M5. Also, before the
-        name is resolved, if it is the dotted name of a table whose namespace or own name
-        holds a dot inside one part and the principal may read that table
-        (`lakana_core.catalog.legacy_names.legacy_reference_refusal`): the text names the
-        table and the command that renames it.
+        unredacted. Applying deletes instead of refusing the table is M5.
     CheckResultGoneError
         If the query is bound to a check result that no longer exists in this environment
         (`CHECK_RESULT_REMOVED`, before any table is looked at), or, from the catalog, that
@@ -654,10 +635,6 @@ def _resolve_sources(
         built again, so the name now leads to another table that never had that snapshot);
         or if the name the result stores for its table leads to no table any more (it was
         renamed or dropped).
-    PolicyColumnRenamedError
-        For an Iceberg table: if a column that a row filter or column mask of the reader uses,
-        one not bound to field ids, was renamed, or given to another field id, since the policy
-        was created.
     PolicyColumnGoneError
         For an Iceberg table: if the field a bound row filter or column mask of the reader
         uses is not in the table's current schema.
@@ -721,11 +698,7 @@ def _resolve_sources(
     left_out: dict[str, str] = {}
     pinned: str | None = None
     sources: dict[str, TableSource] = {}
-    # The tables whose name holds a dot inside one part: a dotted name splits on every dot, so
-    # such a table cannot be named, and a reader who may read it is told the rename command.
-    legacy = legacy_tables_by_dotted(session, environment_name, dotted_refs)
     for dotted in dotted_refs:
-        legacy_reference_refusal(authz, principal, dotted, legacy)
         declared_columns_only = False
         field_ids: tuple[ReadField, ...] = ()
         mask_types: dict[str, exp.DataType] = {}
@@ -733,9 +706,6 @@ def _resolve_sources(
         # database compares them) of the columns that are the same column, by field id, in
         # the checked snapshot and in the table now.
         at_check: tuple[CheckResult, frozenset[str]] | None = None
-        # The metadata of an Iceberg table, whose schemas show what a rename moved; `None` for a
-        # raw table, whose files are read by name and whose policies bind by name.
-        iceberg_metadata: TableMetadata | None = None
         # The policies' view of an Iceberg read: the fields it projects and the current ones.
         policy_schema: PolicySchema | None = None
         *namespace_parts, name = dotted.split(".")
@@ -825,7 +795,6 @@ def _resolve_sources(
                 # The checked snapshot's own schema: a rollback sets the table's schema
                 # back, so the current one can lack a column the snapshot's files have.
                 fields = loaded_at.columns
-            iceberg_metadata = metadata
             table_location = metadata.location
             # Fail closed: a
             # table whose own location is not the id-suffixed leaf
@@ -969,20 +938,11 @@ def _resolve_sources(
             principal, ref, table_id=row.id, schema=policy_schema
         )
         column_masks = resolved_policy.column_masks
-        if iceberg_metadata is not None:
-            # A bound policy follows its columns by field id, already rewritten to the names
-            # of this read; one whose field the table no longer has refuses the read. A policy
-            # of an earlier release that is not bound binds to a column name while the files
-            # are read by field id, so a rename since it was written can leave it on another
-            # column, with no error. Both hold for a read at a checked snapshot as well.
-            # Nothing is read, and a policy is never left out.
-            if resolved_policy.gone is not None:
-                raise PolicyColumnGoneError(
-                    policy_column_gone_message(resolved_policy.gone, dotted)
-                )
-            renamed = renamed_policy_column(iceberg_metadata, resolved_policy.policies)
-            if renamed is not None:
-                raise PolicyColumnRenamedError(policy_column_renamed_message(renamed, dotted))
+        if resolved_policy.gone is not None:
+            # A policy follows its columns by field id, already rewritten to the names of this
+            # read; one whose field the table no longer has refuses the read, also at a checked
+            # snapshot. Nothing is read, and a policy is never left out.
+            raise PolicyColumnGoneError(policy_column_gone_message(resolved_policy.gone, dotted))
         if at_check is not None:
             # Policies are written for the table as it is now; this source is an older
             # snapshot of it, reduced to the columns the table still has.
@@ -1000,11 +960,10 @@ def _resolve_sources(
             }
             # A row filter and the expression of an applied mask name columns, and mean the
             # table's columns of today: a bound policy's names are already those of this read
-            # (the table's names now, for a column the read shows), a policy of an earlier
-            # release's are as written. Each column they read must be the same column in
-            # the snapshot, by field id: one that was added or dropped since is missing on
-            # one side, and one that was dropped and added again, or renamed into another,
-            # holds other data under the old name, so the filter would pass the wrong rows
+            # (the table's names now, for a column the read shows). Each column they read must be
+            # the same column in the snapshot, by field id: one that was added or dropped since
+            # is missing on one side, and one that was dropped and added again, or renamed into
+            # another, holds other data under the old name, so the filter would pass the wrong rows
             # and the mask would be built from the wrong values. Then nothing is shown; a
             # policy is never left out. Said here, before the query runs: in the database a
             # missing column would be a "column not found" that suggests columns the reader
@@ -1106,7 +1065,7 @@ def _resolve_sources_opaquely(
     their texts hold no more than the run, the table's name as that result stores it and the
     environment. `_RowsNotListed` passes through on those grounds too: raised only for the table
     read at a check, after `load_table_at_check` authorized it, with a text of the same three
-    names. `PolicyColumnRenamedError` and `PolicyColumnGoneError` pass through as well: raised
+    names. `PolicyColumnGoneError` passes through as well: raised
     after the read grant, with a text of the table's dotted name as the query names it and a
     column of the reader's own policy. So does `UnreadablePolicyError`, raised after the read
     grant with a fixed text that names no policy and says to ask an administrator. Every other
@@ -1160,8 +1119,6 @@ def _resolve_sources_opaquely(
         If `_resolve_sources` raised it — passed through verbatim.
     _RowsNotListed
         If `_resolve_sources` raised it — passed through verbatim.
-    PolicyColumnRenamedError
-        If `_resolve_sources` raised it — passed through verbatim.
     PolicyColumnGoneError
         If `_resolve_sources` raised it — passed through verbatim.
     UnreadablePolicyError
@@ -1196,7 +1153,6 @@ def _resolve_sources_opaquely(
         CheckResultGoneError,
         NoCheckedSnapshotError,
         _RowsNotListed,
-        PolicyColumnRenamedError,
         PolicyColumnGoneError,
         UnreadablePolicyError,
     ):

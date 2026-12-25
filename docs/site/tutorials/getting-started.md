@@ -7,10 +7,8 @@ Docker or a database server.
 
 Lakana is pre-1.0: the API and the data layout may change between 0.x releases, so do not put
 production data in it yet. Everything in this tutorial is done in a terminal with the CLI;
-the web interface ([Start in the web interface](../how-to/start-in-the-web-interface.md)) is off
-by default: set `LAKANA_UI__ENABLED` to `true` in the environment you start the instance
-from, and the start opens it in your browser, signed in (see the
-[settings reference](../reference/settings.md)).
+the start also opens the web interface in your browser, signed in
+([Start in the web interface](../how-to/start-in-the-web-interface.md)).
 
 You need Python 3.11 or newer (on macOS: Python 3.13 or newer) and git. With an older Python on macOS, `lakana server start --local` stops before it starts anything and says so. Once Lakana is installed, plan on ten minutes.
 
@@ -66,9 +64,9 @@ line like this one:
 Lakana is running at http://localhost:8765 — profile 'local', environment 'dev'. Try: lakana sql "SELECT 42"
 ```
 
-The line above it says the web interface is off. With `LAKANA_UI__ENABLED=true` in front of the
-command, the instance instead opens `http://localhost:8765` in your browser, signed in as you
-(`--no-browser` leaves the browser alone). It opens your default web browser; to choose another,
+The instance also opens `http://localhost:8765` in your browser, signed in as you
+(`--no-browser` leaves the browser alone, and `LAKANA_UI__ENABLED=false` in front of the command
+turns the web interface off). It opens your default web browser; to choose another,
 set `BROWSER` in front of the command to a browser's command name, such as
 `BROWSER=google-chrome`, `BROWSER=chromium` or `BROWSER=firefox` (a name Python's `webbrowser`
 module does not know is not opened, and the start prints the link instead). There is no password to type: the start signs the

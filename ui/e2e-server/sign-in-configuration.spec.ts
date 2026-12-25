@@ -57,7 +57,7 @@ test("the real server's secrets are not on the page", async ({ browser, browserN
   const body = await (await answer).text();
   const region = page.getByRole("region", { name: "Server settings" });
   for (const name of [
-    "LAKANA_BOOTSTRAP_PAT_SECRET",
+    "LAKANA_BOOTSTRAP__PAT_SECRET",
     "LAKANA_SECRETS__MASTER_KEY",
     "LAKANA_DATABASE__URL",
   ]) {

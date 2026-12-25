@@ -68,7 +68,7 @@ _PYTHON_MESSAGE = (
 _LINK_MESSAGE = "symlinks are not allowed under checks/"
 _LISTED_TABLES = 10
 _KEEP_REFUSED: dict[str, str] = {
-    "incremental": (
+    "append": (
         "{setting} cannot be used on `{table}`: it is an incremental asset, and building "
         "it again only adds rows, so the rows that failed would stay. Use {fix}: "
         "it takes the failed increment out again."
@@ -116,17 +116,13 @@ def _built_as(asset: ParsedAsset) -> str | None:
     Returns
     -------
     str or None
-        ``view``, ``incremental`` (``write: append`` in either spelling), ``merge``, ``history``,
+        ``view``, ``append``, ``merge``, ``history``,
         or the asset's ``materialize`` otherwise.
     """
     if asset.metadata.materialize == "view":
         return "view"
     write = normalized_write(asset.metadata)[0]
-    if write == "append":
-        return "incremental"
-    if write in ("merge", "history"):
-        return write
-    return asset.metadata.materialize
+    return asset.metadata.materialize if write == "replace" else write
 
 
 @dataclass(frozen=True)

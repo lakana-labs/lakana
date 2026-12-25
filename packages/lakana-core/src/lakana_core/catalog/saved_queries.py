@@ -500,7 +500,7 @@ class SavedQueryService:
         Authorization service consulted before every operation.
     view_audit
         Whether and how often an administrator's read of someone else's private saved query is
-        audited (`LAKANA_VIEW_AUDIT__*`); the defaults when `None`.
+        audited (`LAKANA_AUDIT__VIEW*`); the defaults when `None`.
     """
 
     def __init__(

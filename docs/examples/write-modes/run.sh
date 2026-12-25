@@ -56,16 +56,13 @@ names = [(r["id"], r["name"]) for r in rows]
 assert names == [(1, "Ada"), (2, "Grace"), (2, "Grace Hopper"), (3, "Edsger")], rows
 ' "$out"
 
-# The older spelling still deploys; the deploy says how it is written now.
+# The spelling of release 0.25 is refused, with the lines to write instead.
 cp "$EXAMPLE_DIR/changes/orders_log.sql" assets/silver/orders_log.sql
 git add -A
-git commit -q -m "An asset in the older spelling"
-# docs:start hint
-lakana deploy --env dev --dry-run
-# docs:end hint
-out=$(lakana --output json deploy --env dev --dry-run)
-python3 -c '
-import json, sys
-hints = json.loads(sys.argv[1])["diff"]["hints"]
-assert hints == ["silver.orders_log: `materialize: incremental` is now written `write: append` with `watermark: order_id`; both work"], hints
-' "$out"
+git commit -q -m "An asset in the removed spelling"
+# docs:start removed
+lakana deploy --env dev --dry-run || true
+# docs:end removed
+out=$(lakana --output json deploy --env dev --dry-run 2>&1) && exit 1
+grep -q 'Write `write: append` and name the column with `watermark:`' <<<"$out"
+grep -q '`incremental_key` is no longer a key' <<<"$out"

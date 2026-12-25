@@ -57,7 +57,7 @@ from lakana_core.projects.issues import ProjectValidationError
 from lakana_core.projects.limits import DeployLimits
 from lakana_core.secrets.keys import EnvKeyProvider
 from lakana_server.app import create_app
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 from lakana_worker.deploy import DeploySettings, code_path
 from lakana_worker.poller import poll_once
 
@@ -116,8 +116,9 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Stack]:
         seaweedfs.get_client().make_bucket("lakana")
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
-            bootstrap_pat_key_id="m5bintegration",
-            bootstrap_pat_secret="m5bintegrationsecret",
+            bootstrap=ServerBootstrapConfig(
+                pat_key_id="m5bintegration", pat_secret="m5bintegrationsecret"
+            ),
             repo_roots=[str(roots)],
         )
         config = seaweedfs.get_config()

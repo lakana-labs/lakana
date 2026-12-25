@@ -28,6 +28,7 @@ from lakana.cli import _output, _profiles
 from lakana.cli._exit_codes import NOT_UP_EXIT_CODE, TIMEOUT_EXIT_CODE
 from lakana.cli._filelock import try_locked
 from lakana.cli._local_files import file_error, reading, writing
+from lakana.cli._removed_settings import removed_settings_problem
 from lakana.cli._state import (
     CliError,
     CliState,
@@ -63,7 +64,7 @@ _DEFAULT_PORT = 8765
 _HEALTH_TIMEOUT = 2.0
 _STOP_TIMEOUT_SECONDS = 30.0
 _STOP_POLL_SECONDS = 0.1
-_BOOTSTRAP_ENV_VARS = ("LAKANA_BOOTSTRAP_PAT_KEY_ID", "LAKANA_BOOTSTRAP_PAT_SECRET")
+_BOOTSTRAP_ENV_VARS = ("LAKANA_BOOTSTRAP__PAT_KEY_ID", "LAKANA_BOOTSTRAP__PAT_SECRET")
 _LOOPBACK_URL_RE = re.compile(r"http://127\.0\.0\.1:\d+")
 _OLD_SIGN_IN_PAGE = "sign-in.html"
 """The page an older version handed the sign-in link over in; a start removes a leftover."""
@@ -195,9 +196,9 @@ def _ui_enabled(env: Mapping[str, str]) -> bool:
     Returns
     -------
     bool
-        True when `LAKANA_UI__ENABLED` is a spelling of true.
+        True when `LAKANA_UI__ENABLED` is unset or a spelling of true.
     """
-    return env.get("LAKANA_UI__ENABLED", "").strip().lower() in _TRUE_WORDS
+    return env.get("LAKANA_UI__ENABLED", "true").strip().lower() in _TRUE_WORDS
 
 
 def _browser() -> webbrowser.BaseBrowser | None:
@@ -288,8 +289,8 @@ def _sign_the_browser_in(
     """
     if not _ui_enabled(env):
         _notices(state).write(
-            "The web interface is off; to open it signed in, start again with "
-            "LAKANA_UI__ENABLED=true.\n"
+            "The web interface is off (LAKANA_UI__ENABLED); to open it signed in, start again "
+            "without that setting.\n"
         )
         return
     if token is None:
@@ -646,12 +647,12 @@ def _child_env(
         credential is included only when `key_id`/`secret` are given — it
         is never printed or logged, only ever placed in this mapping
         (ruling F). On a later run (`key_id` is `None`), any
-        `LAKANA_BOOTSTRAP_PAT_KEY_ID`/`SECRET` already inherited from the
+        `LAKANA_BOOTSTRAP__PAT_KEY_ID`/`SECRET` already inherited from the
         parent shell's own environment is dropped, so a stray value there
         never lets a later run silently re-bootstrap. `LAKANA_REPO_ROOTS`
         defaults to the user's home directory (resolved), so a local
         repository anywhere under it can be deployed; an inherited value wins.
-        `LAKANA_BOOTSTRAP_TOKEN_FILE` defaults to a file in the data directory, for the one later
+        `LAKANA_BOOTSTRAP__TOKEN_FILE` defaults to a file in the data directory, for the one later
         run that has to mint a token (a first run whose migration failed); an inherited value wins.
         `LAKANA_RUN__SERVER_URL` defaults to this instance's own address, so the
         local worker can run Python assets when `uv` is on the `PATH`; an
@@ -671,12 +672,12 @@ def _child_env(
         "PYTHONUNBUFFERED": "1",
     }
     if key_id is not None and secret is not None:
-        env["LAKANA_BOOTSTRAP_PAT_KEY_ID"] = key_id
-        env["LAKANA_BOOTSTRAP_PAT_SECRET"] = secret
+        env["LAKANA_BOOTSTRAP__PAT_KEY_ID"] = key_id
+        env["LAKANA_BOOTSTRAP__PAT_SECRET"] = secret
     else:
         for name in _BOOTSTRAP_ENV_VARS:
             env.pop(name, None)
-    env.setdefault("LAKANA_BOOTSTRAP_TOKEN_FILE", str(data_dir.bootstrap_token_path))
+    env.setdefault("LAKANA_BOOTSTRAP__TOKEN_FILE", str(data_dir.bootstrap_token_path))
     if not log_requests:
         env.setdefault("LAKANA_LOG__ACCESS", "false")
     env.setdefault("LAKANA_RUN__SERVER_URL", f"http://127.0.0.1:{port}")
@@ -935,15 +936,14 @@ def start(
         bool,
         typer.Option(
             "--no-browser",
-            help="Don't open the web interface signed in (it opens when LAKANA_UI__ENABLED=true).",
+            help="Don't open the web interface.",
         ),
     ] = False,
 ) -> None:
     """Start Lakana on this machine: migrate, then the server and worker.
 
-    With the web interface on (LAKANA_UI__ENABLED=true) it then opens http://localhost:<port>
-    in your browser, signed in as you. Stop it with Ctrl-C, or from another terminal with
-    'lakana server stop'.
+    It then opens http://localhost:<port> in your browser, signed in as you. Stop it with
+    Ctrl-C, or from another terminal with 'lakana server stop'.
 
     Parameters
     ----------
@@ -963,7 +963,8 @@ def start(
     Raises
     ------
     CliError
-        Without `--local` (exit 2); on a Python without `os.waitid` or without the
+        Without `--local` (exit 2); when the environment sets a setting under a name that is no
+        longer read (exit 3); on a Python without `os.waitid` or without the
         `lakana[server]` extra (exit 3); if the data directory or master key is unsafe
         (exit 3); if one of them or a pidfile can't be prepared, read, written or removed
         (exit 8); if an instance already runs from this data directory (exit 7); if the port
@@ -977,6 +978,9 @@ def start(
             "Team-mode deployment uses the Compose bundle (`lakana bundle init`); "
             "for this machine use --local"
         )
+    removed = removed_settings_problem(os.environ)
+    if removed is not None:
+        raise CliError(removed, 3)
     _check_process_supervision()
     state = state_of(ctx)
     root = prepare_data_dir(data_dir or default_data_dir())

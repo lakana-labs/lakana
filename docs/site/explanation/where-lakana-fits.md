@@ -45,7 +45,9 @@ does. What it adds is the part that keeps several people, and production, safe:
   started by another job or by an event, and building a table by merging changed rows, come after
   v1.0.0 ([Roadmap](roadmap.md#after-v100)).
 - **No hosted service.** You run Lakana yourself, on a laptop, a server or a cloud account.
-- **The web interface is off by default.** Turn it on with `LAKANA_UI__ENABLED`; the command
+- **The web interface needs one address.** It is on by default and answers browsers at
+  `http://localhost:<port>` until you set `LAKANA_UI__PUBLIC_URL`; a team needs an `https://` DNS
+  name. `LAKANA_UI__ENABLED=false` turns it off; the command
   line, the SDK and the REST API work with or without it.
 - **One machine per query.** Each query runs on DuckDB on one worker, and a worker runs one query
   at a time. You scale by adding workers; spreading one query across machines is out of scope by

@@ -7,7 +7,7 @@ Part of the [Command line reference](../cli.md), which lists the options for eve
 
 Usage: `lakana bundle [OPTIONS] COMMAND [ARGS]...`
 
-Generate a team deployment bundle.
+Generate and upgrade a team deployment bundle.
 
 ## `lakana bundle init`
 
@@ -24,4 +24,16 @@ Generate compose.yaml and .env for a team deployment, and save a profile.
 | `--workers` | whole number | `2` | Worker replicas. |
 | `--image` | text | none | Override the Lakana image reference. |
 | `--task-image` | text | none | Override the task images' reference (without -py3.X). |
-| `--ui` | flag | off | Turn the web interface on; --public-url must then be an https DNS name. |
+| `--ui` / `--no-ui` | flag | on | Serve the web interface; --public-url must then be an https DNS name. |
+
+## `lakana bundle plan`
+
+Usage: `lakana bundle plan [OPTIONS] [directory]`
+
+List the lines of an existing .env to change for this version. Changes nothing.
+
+Says so first when the compose.yaml beside it is not of this version: replace that before you edit .env, and run no docker compose command in between.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `DIRECTORY` | path | `lakana-deploy` | The bundle's directory. |

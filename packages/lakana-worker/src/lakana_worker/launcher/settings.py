@@ -22,6 +22,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lakana_worker.launcher.removed_settings import removed_settings_problem
+
 logger = logging.getLogger("lakana_worker.launcher")
 
 PREFIX = "LAKANA_LAUNCHER__"
@@ -608,8 +610,12 @@ def load_settings(environ: Mapping[str, str]) -> LauncherSettings:
     Raises
     ------
     SettingsError
-        For the first setting that is missing or malformed.
+        For a setting under a name that is no longer read, or the first setting that is missing
+        or malformed.
     """
+    removed = removed_settings_problem(environ)
+    if removed is not None:
+        raise SettingsError(removed)
     for name in sorted(environ):
         if (
             name.startswith(PREFIX)

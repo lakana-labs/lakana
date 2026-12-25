@@ -977,7 +977,7 @@ def test_a_commit_that_lands_while_the_reclaim_waits_for_the_task_stops_the_retr
     assert stack.row(str(write_id)).status is QueryRunStatus.RUNNING
 
 
-_FRONT_MATTER = "/* lakana\nmaterialize: incremental\nincremental_key: id\n*/\n"
+_FRONT_MATTER = "/* lakana\nwrite: append\nwatermark: id\n*/\n"
 
 
 @contextmanager

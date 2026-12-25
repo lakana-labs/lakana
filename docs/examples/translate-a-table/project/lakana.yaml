@@ -1,4 +1,5 @@
 # Lakana project. Reference: https://lakana-labs.github.io/lakana/how-to/projects/
+version: 1
 repo: shop
 main_language: en
 defaults:

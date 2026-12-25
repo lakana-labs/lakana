@@ -5,11 +5,13 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
 
 from lakana_worker.launcher import egress
+from lakana_worker.launcher.removed_settings import REMOVED_GROUPS, REMOVED_SETTINGS
 from lakana_worker.launcher.settings import (
     FORBIDDEN_ROOTS,
     KNOWN_SETTINGS,
@@ -36,6 +38,24 @@ def test_the_two_required_settings_and_the_defaults() -> None:
     assert settings.socket == Path("/run/lakana-launcher/launcher.sock")
     assert settings.no_new_privileges == "auto"
     assert (settings.max_memory_mb, settings.max_cpus, settings.max_pids) == (16384, 8.0, 4096)
+
+
+@pytest.mark.parametrize("load", [load_settings, egress.load_settings], ids=["launcher", "egress"])
+def test_an_old_setting_name_stops_the_start_and_names_the_new_one(
+    load: Callable[[Mapping[str, str]], object],
+) -> None:
+    """The launcher and the egress proxy refuse every old name at once, before anything else."""
+    with pytest.raises((SettingsError, egress.SettingsError)) as caught:
+        load(dict.fromkeys([*REMOVED_SETTINGS, *REMOVED_GROUPS], "a-secret-value"))
+
+    for old, new in {**REMOVED_SETTINGS, **REMOVED_GROUPS}.items():
+        said = (
+            " held a group of settings: set each value on its own, as "
+            if old in REMOVED_GROUPS
+            else " is now "
+        )
+        assert f"{old}{said}{new}" in str(caught.value)
+    assert "a-secret-value" not in str(caught.value)
 
 
 @pytest.mark.parametrize(
@@ -287,7 +307,7 @@ def test_the_roots_refusal_names_every_directory_it_refuses(refused: str) -> Non
 
 @pytest.mark.parametrize("value", [None, "", "{}"])
 def test_no_ingestion_roots_from_what_the_bundle_passes_by_default(value: str | None) -> None:
-    """Unset, blank (a bundle `.env` without `LAKANA_INGESTION_ROOTS`) or `{}`: no roots.
+    """Unset, blank (a bundle `.env` without `LAKANA_LAUNCHER__INGESTION_ROOTS`) or `{}`: no roots.
 
     Parameters
     ----------
@@ -617,12 +637,14 @@ def test_the_bundle_gives_the_launcher_and_the_proxy_settings_they_accept() -> N
     values = {
         "COMPOSE_PROJECT_NAME": "lakana",
         "LAKANA_TASK_IMAGE": "ghcr.io/lakana-labs/lakana-task:0.20.0",
-        "LAKANA_EGRESS_UPSTREAM_PROXY": "",
+        "LAKANA_EGRESS__UPSTREAM_PROXY": "",
     }
 
     settings = load_settings(_bundle_environment("launcher", values))
     refusing = load_settings(
-        _bundle_environment("launcher", {**values, "LAKANA_EGRESS_REFUSED": "192.168.1.0/24"})
+        _bundle_environment(
+            "launcher", {**values, "LAKANA_LAUNCHER__EGRESS_REFUSED": "192.168.1.0/24"}
+        )
     )
     assert settings.egress_refused == ()
     assert refusing.egress_refused == ("192.168.1.0/24",)

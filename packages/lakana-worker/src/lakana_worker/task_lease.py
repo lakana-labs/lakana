@@ -32,8 +32,7 @@ from lakana_core.runs.tasks import (
 if TYPE_CHECKING:
     from lakana_worker.tasks import RunEngine
 
-logger = logging.getLogger("lakana_worker.tasks")
-"""The name `lakana_worker.tasks` logged under before the split, kept for log filters."""
+logger = logging.getLogger(__name__)
 
 
 _POLL_SECONDS = 1.0

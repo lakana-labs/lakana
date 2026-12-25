@@ -19,7 +19,7 @@ EXEMPT = (
     "scripts/tests/test_docs_site.py",
     "scripts/tests/test_docs_only.py",
 )
-NOT_TESTED_CEILING = 62
+NOT_TESTED_CEILING = 64
 UNCHECKED_OUTPUT_CEILING = 41
 """Blocks marked as not tested; it only goes down, apart from the rises below.
 
@@ -144,6 +144,9 @@ projects page, and the page adds the `repo test` of each environment, which need
 git host too. Its other commands (registering, making, replacing and renewing deploy keys) run
 in the example `connect-a-repository`.
 
+The Compose upgrade steps rose it from 62 to 63 with `lakana bundle plan` on the `.env` of the
+reader's own bundle; `test_deploy_init.py` runs the command on such a file.
+
 `UNCHECKED_OUTPUT_CEILING` rose from 41 to 42 with the "Model pointers:" lines of `lakana deploy`
 in "Pointers" (`reference/models.md`): printing them needs a model version stored by a run and a
 second deploy, which no example does yet (the model-registry example gains a promotion in #858's
@@ -162,6 +165,10 @@ Tying output blocks to the regions of the examples (#265) lowered `UNCHECKED_OUT
 82 to 41, and the example `drop-and-restore-a-table` now deploys a project and runs the worker,
 so the orphan drop and `lakana table rebuild` of `drop-and-restore-a-table.md` are tested:
 `NOT_TESTED_CEILING` fell from 64 to 62, and the rise of 80 to 82 above no longer applies.
+
+The upgrade note "The upgrade stops while old forms are left" rose it from 63 to 64 with one block:
+`lakana-server check-upgrade` in the new image needs a running bundle of the previous release.
+`test_main.py` in lakana-server runs the command.
 """
 TABS = {
     "What is Lakana?": "index.md",

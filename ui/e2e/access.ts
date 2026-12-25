@@ -981,7 +981,7 @@ export const CONFIGURATION = [
     source: "default",
   },
   {
-    name: "LAKANA_BOOTSTRAP_ADMIN",
+    name: "LAKANA_BOOTSTRAP__ADMIN",
     value: "ops-admin",
     secret: false,
     has_value: true,

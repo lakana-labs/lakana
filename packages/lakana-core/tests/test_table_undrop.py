@@ -25,11 +25,12 @@ from core_test_helpers import ActionAllowList, FakeColumnCatalog, copied_catalog
 from home_test_helpers import check_result, deployed_job, run_of
 from pyiceberg.schema import Schema
 from pyiceberg.types import LongType, NestedField
+from sqlalchemy import Engine, select, update
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from test_table_writes import _orders, _ref, _rows, _write
+from upgrade_check_helpers import run_script, script_of
 
 from lakana_core.auth import (
     Action,
@@ -91,6 +92,8 @@ from lakana_core.models import (
 )
 from lakana_core.pagination import encode_key_cursor, instant_key
 from lakana_core.policy.column_masks import ColumnMaskService
+from lakana_core.policy.field_binding import PolicySchema, UnreadablePolicyError
+from lakana_core.policy.resolver import PolicyResolver
 from lakana_core.policy.row_filters import RowFilterService
 from lakana_core.projects.manifest import EntryText
 from lakana_core.runs.lockdown import PROTECTED_MESSAGE
@@ -855,6 +858,44 @@ def test_undrop_as_another_name_moves_the_policies_display_names_too(
     assert catalog.load_table(principal, ref).uuid != table_id
 
 
+@pytest.mark.parametrize("way", ["undrop", "undrop-as", "environment"])
+@pytest.mark.parametrize("binding", ["pending", "unbound", "names"])
+def test_a_policy_not_bound_to_its_columns_comes_back_and_refuses_the_read(
+    session: Session, catalog: CatalogService, principal: PrincipalRef, binding: str, way: str
+) -> None:
+    """A restored filter or mask that cannot be applied refuses the read, never drops out."""
+    table_id, ref = _orders_table(catalog, principal), _ref("gold.orders")
+    grant, row_filter, mask = _policies(session, principal, ref)
+    session.execute(update(RowFilter).values(binding=binding))
+    session.execute(update(ColumnMask).values(binding=binding))
+    session.commit()
+
+    if way == "environment":
+        catalog.delete_environment(principal, ref.environment)
+        catalog.restore_environment(principal, ref.environment)
+    else:
+        catalog.drop_table(principal, ref)
+        new_name = "orders2" if way == "undrop-as" else None
+        ref = catalog.undrop_table(principal, ref, new_name=new_name).ref
+
+    session.expire_all()
+    for policy in (row_filter, mask):
+        session.refresh(policy)
+        assert (policy.revoked_at, policy.binding) == (None, binding)
+    alice = session.get(Principal, grant.principal_id)
+    assert alice is not None
+    reader = PrincipalRef(id=alice.id, name=alice.name, type=alice.type)
+    fields = catalog.load_table(principal, ref).metadata.schema().fields
+    for revoked in (None, row_filter):  # both, then the mask alone
+        if revoked is not None:
+            revoked.revoked_at, revoked.revoked_by = datetime.now(UTC), principal.id
+            session.commit()
+        with pytest.raises(UnreadablePolicyError):
+            PolicyResolver(session).resolve(
+                reader, ref, table_id=table_id, schema=PolicySchema.of(list(fields))
+            )
+
+
 def _schema() -> Schema:
     """Build a one-column schema.
 
@@ -915,6 +956,26 @@ def test_undrop_into_a_namespace_created_again_works(
     catalog.create_namespace(principal, "dev", NamespacePath.from_parts(["gold", "eu"]))
 
     assert catalog.undrop_table(principal, ref).uuid == result.table_id
+
+
+def test_a_table_dropped_below_a_name_that_the_upgrade_script_changes_comes_back(
+    session: Session, catalog: CatalogService, principal: PrincipalRef
+) -> None:
+    """The printed statements move its record too, so it is found under the new name."""
+    table_id = _orders_table(catalog, principal)
+    catalog.drop_table(principal, _ref("gold.orders"))
+    record = _record(session, table_id)
+    session.execute(update(Namespace).where(Namespace.path == "gold").values(path="gold..x"))
+    record.dropped_table = {**(record.dropped_table or {}), "namespace": ["gold..x"]}
+    session.commit()
+
+    engine = session.get_bind()
+    assert isinstance(engine, Engine)
+    assert run_script(engine, script_of(engine))
+
+    session.expire_all()
+    assert catalog.undrop_table(principal, _ref("gold_x.orders")).ref == _ref("gold_x.orders")
+    assert _fresh(session, Table, table_id).name == "orders"
 
 
 def test_undrop_is_refused_after_the_undo_period(

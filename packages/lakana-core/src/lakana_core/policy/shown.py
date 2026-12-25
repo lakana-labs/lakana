@@ -53,8 +53,8 @@ class ShownPolicy:
         A mask's column in the table's current name, as written in the same cases; `None` for a
         row filter.
     bound
-        Whether the policy follows its columns (a raw table's by name); `False` for one made
-        by an earlier release that the worker could not bind.
+        Whether the policy follows its columns (a raw table's by name); `False` for one from
+        before 0.22 that came back with a restored table, under which every read is refused.
     """
 
     expression: str

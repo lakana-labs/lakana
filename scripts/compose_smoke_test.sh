@@ -97,7 +97,12 @@ if [ "$image_version" != "$wheel_version" ]; then
   echo "the wheel directory holds lakana $wheel_version, the image $IMAGE has $image_version: build both from the same checkout" >&2
   exit 1
 fi
-lakana bundle init "$bundle" --image "$IMAGE" --task-image "$TASK_IMAGE" --port "$port"
+# An image built from a checkout without the interface holds no pages, and a server that should serve
+# them does not start; a release has them, and then this runs with the interface on, the default.
+has_ui='import sys; from lakana_server.ui import UI_DIST; sys.exit(not (UI_DIST / "index.html").is_file())'
+ui=()
+docker run --rm "$IMAGE" python -c "$has_ui" || ui=(--no-ui)
+lakana bundle init "$bundle" --image "$IMAGE" --task-image "$TASK_IMAGE" --port "$port" "${ui[@]}"
 # The name goes in the bundle's .env, as the guide tells an operator to do, not in the shell:
 # the documented backup and restore commands must find the volumes through Compose alone.
 echo "COMPOSE_PROJECT_NAME=$project_name" >> "$bundle/.env"
@@ -115,6 +120,11 @@ cd "$bundle"
 # ..."). Gating through a dependency has neither race -- measured 6 of 6
 # clean restarts with it, versus roughly 1 of 3 with the separate command.
 docker compose up -d --wait --wait-timeout 180
+if [ "${#ui[@]}" -eq 0 ]; then
+  # On by default, and only at the public address, here http://localhost:<port>.
+  curl -sf -H "Host: localhost:$port" "http://127.0.0.1:$port/" | grep -qi "<!doctype html>"
+  [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: elsewhere.example' "http://127.0.0.1:$port/")" = 421 ]
+fi
 lakana --profile team table create bronze.demo --column id:long --column name:string?
 printf 'id,name\n1,alpha\n2,beta\n' > "$work/demo.csv"
 lakana --profile team table append bronze.demo "$work/demo.csv"
@@ -294,18 +304,18 @@ docker volume ls -q --filter "label=lakana.launcher.stack=$project_name" | grep 
 # and the relay reach it the way they reach a source on the LAN. They share the host's network
 # rather than publish a port: a published port reached from another Docker network would cross
 # Docker's isolation between bridge networks. (A production host puts its own address in
-# LAKANA_EGRESS_REFUSED, which would refuse these; this one must not.)
+# LAKANA_LAUNCHER__EGRESS_REFUSED, which would refuse these; this one must not.)
 examples="$here/../docs/examples"
 host_ip=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
 if [ -z "$host_ip" ]; then echo "cannot tell this host's primary IPv4 address (ip route get 1.1.1.1)" >&2; exit 1; fi
-python3 - "$host_ip" "$(sed -n "s/^LAKANA_EGRESS_REFUSED='\(.*\)'$/\1/p" .env)" <<'PY'
+python3 - "$host_ip" "$(sed -n "s/^LAKANA_LAUNCHER__EGRESS_REFUSED='\(.*\)'$/\1/p" .env)" <<'PY'
 import ipaddress
 import sys
 
 address = ipaddress.ip_address(sys.argv[1])
 for item in filter(None, (part.strip() for part in sys.argv[2].split(","))):
     if address in ipaddress.ip_network(item, strict=False):
-        raise SystemExit(f"LAKANA_EGRESS_REFUSED refuses {address}, where the sources listen")
+        raise SystemExit(f"LAKANA_LAUNCHER__EGRESS_REFUSED refuses {address}, where the sources listen")
 PY
 sources="$work/sources"
 mkdir -p "$sources/api"
@@ -368,7 +378,7 @@ import sys
 
 env = pathlib.Path(".env")
 lines = env.read_text().splitlines()
-setting = "LAKANA_INGESTION_ROOTS"
+setting = "LAKANA_LAUNCHER__INGESTION_ROOTS"
 assert sum(line.startswith(setting + "=") for line in lines) == 1, f".env has no {setting}"
 line_of_roots = setting + "='" + json.dumps({"exports": sys.argv[1]}) + "'"
 env.write_text(

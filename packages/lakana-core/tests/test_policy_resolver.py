@@ -26,15 +26,13 @@ from lakana_core.models import (
 )
 from lakana_core.policy import expressions, resolver
 from lakana_core.policy.field_binding import (
+    BY_NAME,
     FIELD_IDS,
-    PENDING,
-    UNBOUND,
     UNREADABLE_POLICY_MESSAGE,
     PolicySchema,
     UnreadablePolicyError,
 )
-from lakana_core.policy.renames import PolicyColumns
-from lakana_core.policy.resolver import PolicyResolver
+from lakana_core.policy.resolver import PolicyResolver, ResolvedPolicy
 
 
 def _field(field_id: int, name: str) -> NestedField:
@@ -132,7 +130,7 @@ def _add_filter(
     namespace: str = "gold",
     revoked_at: datetime | None = None,
     schema_id: int | None = None,
-    binding: str = PENDING,
+    binding: str = BY_NAME,
     field_ids: object = None,
 ) -> None:
     """Insert a RowFilter row directly.
@@ -200,7 +198,7 @@ def _add_mask(
     created_at: datetime | None = None,
     schema_id: int | None = None,
     type_checked: bool = False,
-    binding: str = PENDING,
+    binding: str = BY_NAME,
     field_ids: object = None,
     column_field_id: int | None = None,
     row_id: uuid.UUID | None = None,
@@ -302,31 +300,13 @@ def test_an_explicit_table_id_overrides_the_refs_name(session: Session) -> None:
     assert resolved.column_masks == {"ssn": "NULL"}
 
 
-def test_every_policy_carries_its_columns_and_its_recorded_schema(session: Session) -> None:
-    """The columns a policy uses and the schema it was written against reach the reader."""
-    alice = _add_principal(session, "alice")
-    _add_filter(session, principal_id=alice.id, expression="region = 'EU' AND TRUE", schema_id=3)
-    _add_mask(session, principal_id=alice.id, column="ssn", expression="md5(name)")
-    _add_mask(session, principal_id=alice.id, column="email", expression="NULL", schema_id=5)
-    _add_filter(session, principal_id=alice.id, expression="has_group('staff')", schema_id=4)
-
-    resolved = PolicyResolver(session).resolve(alice, _ref())
-
-    assert sorted((sorted(policy.columns), policy.schema_id) for policy in resolved.policies) == [
-        ([], 4),
-        (["email"], 5),
-        (["name", "ssn"], None),
-        (["region"], 3),
-    ]
-
-
 def test_a_policy_of_another_principal_is_not_carried(session: Session) -> None:
-    """Only the policies that apply to the reader can make a read stale."""
+    """Only the policies that apply to the reader reach their read."""
     alice = _add_principal(session, "alice")
     bob = _add_principal(session, "bob")
     _add_mask(session, principal_id=bob.id, column="ssn", expression="NULL")
 
-    assert PolicyResolver(session).resolve(alice, _ref()).policies == []
+    assert PolicyResolver(session).resolve(alice, _ref()) == ResolvedPolicy()
 
 
 def test_a_direct_row_filter_is_resolved_and_substituted(session: Session) -> None:
@@ -906,7 +886,7 @@ def test_a_bound_filter_is_rewritten_to_the_names_of_the_schema_read(session: Se
     policy = PolicyResolver(session).resolve(alice, _ref(), schema=schema)
 
     assert policy.row_filters == ["\"department\" = 'a'"]
-    assert (policy.gone, policy.policies) == (None, [])
+    assert policy.gone is None
 
 
 def test_a_bound_filter_is_substituted_after_the_rewrite(session: Session) -> None:
@@ -945,9 +925,9 @@ def test_a_bound_mask_is_keyed_by_its_columns_current_name(session: Session) -> 
 
     assert policy.column_masks == {"tax_id": 'MD5("tax_id")'}
     assert policy.masked_field_ids == frozenset({3})
-    assert policy.legacy_masked == frozenset()
+    assert policy.masked_names == frozenset()
     assert policy.typed_masks == frozenset({"tax_id"})
-    assert (policy.gone, policy.policies) == (None, [])
+    assert policy.gone is None
 
 
 def test_a_bound_policy_on_a_dropped_column_names_it_as_gone(session: Session) -> None:
@@ -999,7 +979,7 @@ def test_the_gone_name_shown_is_the_first_without_regard_to_case(session: Sessio
 def test_two_masks_on_one_field_written_in_two_spellings_collapse_to_null(
     session: Session,
 ) -> None:
-    """G6 / Review Focus 4: a bound mask on field 3 and a legacy mask on `SSN`: one `NULL`."""
+    """G6 / Review Focus 4: masks on field 3 written `ssn` and `SSN`: one `NULL`."""
     alice = _add_principal(session, "alice")
     _add_mask(
         session,
@@ -1018,6 +998,9 @@ def test_two_masks_on_one_field_written_in_two_spellings_collapse_to_null(
         column="SSN",
         expression="'y'",
         type_checked=True,
+        binding=FIELD_IDS,
+        field_ids={"SSN": 3},
+        column_field_id=3,
         row_id=uuid.UUID(int=2),
     )
     schema = PolicySchema.of((_field(3, "ssn"),))
@@ -1026,34 +1009,7 @@ def test_two_masks_on_one_field_written_in_two_spellings_collapse_to_null(
 
     assert policy.column_masks == {"ssn": "NULL"}
     assert policy.typed_masks == frozenset({"ssn"})
-    assert (policy.masked_field_ids, policy.legacy_masked) == (frozenset({3}), frozenset({"ssn"}))
-
-
-def test_a_pending_or_unbound_policy_is_read_as_written_with_the_rename_rule(
-    session: Session,
-) -> None:
-    """Legacy rows keep today's path: text as written and an entry in `policies`."""
-    alice = _add_principal(session, "alice")
-    _add_filter(session, principal_id=alice.id, expression="dept = 'a'", schema_id=7)
-    _add_mask(
-        session,
-        principal_id=alice.id,
-        column="SSN",
-        expression="NULL",
-        schema_id=7,
-        binding=UNBOUND,
-    )
-    schema = PolicySchema.of((_field(2, "department"),))
-
-    policy = PolicyResolver(session).resolve(alice, _ref(), schema=schema)
-
-    assert policy.row_filters == ["dept = 'a'"]
-    assert policy.column_masks == {"SSN": "NULL"}
-    assert sorted(policy.policies, key=lambda p: sorted(p.columns)) == [
-        PolicyColumns(frozenset({"SSN"}), 7),
-        PolicyColumns(frozenset({"dept"}), 7),
-    ]
-    assert (policy.masked_field_ids, policy.legacy_masked) == (frozenset(), frozenset({"ssn"}))
+    assert (policy.masked_field_ids, policy.masked_names) == (frozenset({3}), frozenset())
 
 
 def test_without_a_schema_a_bound_policy_is_returned_as_written(session: Session) -> None:
@@ -1080,7 +1036,7 @@ def test_without_a_schema_a_bound_policy_is_returned_as_written(session: Session
 
     assert policy.row_filters == ["dept = 'a'"]
     assert policy.column_masks == {"ssn": "NULL"}
-    assert (policy.gone, policy.policies, policy.masked_field_ids) == (None, [], frozenset({3}))
+    assert (policy.gone, policy.masked_field_ids) == (None, frozenset({3}))
 
 
 @pytest.mark.parametrize("with_schema", [True, False])
@@ -1118,11 +1074,14 @@ def test_a_bound_mask_without_its_columns_id_refuses(session: Session, with_sche
     assert str(caught.value) == UNREADABLE_POLICY_MESSAGE
 
 
+@pytest.mark.parametrize("binding", ["pending", "unbound", "Field_Ids"])
 @pytest.mark.parametrize("with_schema", [True, False])
-def test_a_binding_state_nobody_knows_refuses(session: Session, with_schema: bool) -> None:
-    """M1: a `binding` outside the four states is unreadable, never read as a legacy row."""
+def test_a_policy_in_any_other_binding_state_refuses(
+    session: Session, with_schema: bool, binding: str
+) -> None:
+    """One of an earlier release, or one nobody knows, is never applied by name nor skipped."""
     alice = _add_principal(session, "alice")
-    _add_filter(session, principal_id=alice.id, expression="dept = 'a'", binding="Field_Ids")
+    _add_filter(session, principal_id=alice.id, expression="dept = 'a'", binding=binding)
     schema = PolicySchema.of((_field(2, "dept"),)) if with_schema else None
 
     with pytest.raises(UnreadablePolicyError) as caught:
@@ -1131,8 +1090,23 @@ def test_a_binding_state_nobody_knows_refuses(session: Session, with_schema: boo
     assert str(caught.value) == UNREADABLE_POLICY_MESSAGE
 
 
-def test_an_unparseable_legacy_policy_refuses_as_unreadable(session: Session) -> None:
-    """The text of a row of an earlier release that no longer parses: the same error class."""
+@pytest.mark.parametrize("mask", [True, False])
+def test_a_policy_bound_by_name_refuses_the_read_of_an_iceberg_table(
+    session: Session, mask: bool
+) -> None:
+    """Its files are read by field id: a rename could have given the name to another column."""
+    alice = _add_principal(session, "alice")
+    if mask:
+        _add_mask(session, principal_id=alice.id, column="dept", expression="NULL")
+    else:
+        _add_filter(session, principal_id=alice.id, expression="dept = 'a'")
+
+    with pytest.raises(UnreadablePolicyError):
+        PolicyResolver(session).resolve(alice, _ref(), schema=PolicySchema.of((_field(2, "dept"),)))
+
+
+def test_an_unparseable_policy_bound_by_name_refuses_as_unreadable(session: Session) -> None:
+    """The text of a row on a table without field ids that no longer parses: the same error."""
     alice = _add_principal(session, "alice")
     _add_filter(session, principal_id=alice.id, expression="dept = (")
 

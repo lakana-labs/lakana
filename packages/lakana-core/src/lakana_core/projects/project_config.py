@@ -45,8 +45,40 @@ from lakana_core.projects.yaml_loader import (
     shown_key,
 )
 
-Materialize = Literal["table", "view", "incremental"]
-"""How an asset is materialized; mapped onto M5a write modes in `manifest`."""
+INCREMENTAL_REMOVED = (
+    "`incremental` is no longer a value: `materialize` says what the asset is, `table` or `view`, "
+    "and `write` says how a run changes a table. Write `write: append` and name the column with "
+    "`watermark:`"
+)
+"""Why ``materialize: incremental`` is refused. The word stays reserved: it is never given another
+meaning."""
+
+
+def _refuse_incremental(value: object) -> object:
+    """Refuse the removed ``incremental``, naming what replaces it.
+
+    Parameters
+    ----------
+    value
+        The raw value of a `materialize`.
+
+    Returns
+    -------
+    object
+        `value`, for the type check that follows.
+
+    Raises
+    ------
+    ValueError
+        If it is ``incremental``.
+    """
+    if value == "incremental":
+        raise ValueError(INCREMENTAL_REMOVED)
+    return value
+
+
+Materialize = Annotated[Literal["table", "view"], BeforeValidator(_refuse_incremental)]
+"""What an asset is: a table or a view."""
 
 RequiredField = Literal["description", "owner", "tags"]
 """A front-matter field `requirements.fields` may demand."""
@@ -1234,8 +1266,6 @@ class ProjectSettings(StrictModel):
         The table health signals' effects for every table: ``off``, or a signal → ``warn``,
         ``block`` or ``off``; an asset's own `health:` goes over it. Read into the flat map of
         `lakana_core.projects.health.normalize_health`, with no columns.
-    properties
-        Free-form string map, stored for M5c/M5d.
     secrets_scan
         What a deploy does with a file that looks like it holds a credential (`SecretsScan`):
         warns by default.
@@ -1247,7 +1277,6 @@ class ProjectSettings(StrictModel):
     requirements: Requirements = Requirements()
     checks: ChecksDefaults = ChecksDefaults()
     health: dict[str, str] = {}
-    properties: dict[str, str] = {}
     secrets_scan: Annotated[SecretsScan, BeforeValidator(_scan_shorthand)] = SecretsScan()
     models: ModelsConfig = ModelsConfig()
 
@@ -1375,6 +1404,10 @@ class ProjectConfig(ResolvedProjectConfig):
 
     Parameters
     ----------
+    version
+        The version of the file's format: `1`, the only one so far and the one meant when the key
+        is missing. A later format gets a number of its own, so that an older Lakana refuses the
+        file instead of misreading it. Top-level only.
     environments
         Per-environment overrides. An override for an environment that does
         not exist is allowed; only the target's is applied.
@@ -1392,6 +1425,7 @@ class ProjectConfig(ResolvedProjectConfig):
         `None` deploys without layer rules. Top-level only, so dev and prod check the same rules.
     """
 
+    version: Literal[1] = 1
     environments: dict[str, EnvironmentOverride] = {}
     python: TaskPython | None = None
     main_language: LanguageTag | None = None
@@ -1473,7 +1507,7 @@ class ProjectConfig(ResolvedProjectConfig):
             If the merge does not validate, for example a schedule left without a `cron`.
         """
         base = self.model_dump(
-            exclude={"environments", "python", "main_language", "translations", "layers"}
+            exclude={"version", "environments", "python", "main_language", "translations", "layers"}
         )
         override = self.environments.get(environment)
         if override is not None:
@@ -1862,6 +1896,78 @@ _KEEP_AS_DEFAULT = (
 )
 
 
+_PROPERTIES_REMOVED = (
+    "is no longer a key of lakana.yaml: Lakana stored these strings and never used them. Remove "
+    "the section; a note for people can be a `#` comment."
+)
+
+
+def _version_issue(raw: dict[Any, Any], *, text: str, path: str) -> ProjectIssue | None:
+    """Refuse a format version this Lakana does not read.
+
+    Parameters
+    ----------
+    raw
+        The parsed document.
+    text
+        The file's text, for the line.
+    path
+        The file's path, for the issue.
+
+    Returns
+    -------
+    ProjectIssue or None
+        The refusal; `None` for the number 1 and for a file without the key.
+    """
+    if "version" not in raw:
+        return None
+    version = raw["version"]
+    if type(version) is int and version == 1:
+        return None
+    if type(version) is int and version > 1:
+        message = (
+            f"version: this Lakana reads version 1 of the file's format, not {version}; update "
+            "Lakana, or write the file for version 1 and `version: 1`."
+        )
+    else:
+        message = "version: must be the number 1, without quotes: write `version: 1`."
+    return ProjectIssue(path, key_line(text, ("version",)), message)
+
+
+def _refuse_properties(raw: dict[Any, Any], *, text: str, path: str) -> list[ProjectIssue]:
+    """Refuse a `properties:` section, with the reason, and take it out of the document.
+
+    Parameters
+    ----------
+    raw
+        The parsed document. A refused section is removed from it in place, so pydantic does not
+        report it a second time.
+    text
+        The file's text, for the lines.
+    path
+        The file's path, for the issues.
+
+    Returns
+    -------
+    list of ProjectIssue
+        One per section, at the top level or under an environment.
+    """
+    places: list[tuple[tuple[str, ...], object]] = [((), raw)]
+    environments = raw.get("environments")
+    if isinstance(environments, dict):
+        places += [(("environments", name), section) for name, section in environments.items()]
+    issues: list[ProjectIssue] = []
+    for where, section in places:
+        if isinstance(section, dict) and "properties" in section:
+            del section["properties"]
+            parts = (*where, "properties")
+            shown = ".".join(_loc_part(part) for part in parts)
+            issues.append(
+                ProjectIssue(path, key_line(text, parts), f"{shown}: {_PROPERTIES_REMOVED}")
+            )
+    return issues
+
+
 def _refuse_keep_as_default(raw: dict[Any, Any], *, path: str) -> list[ProjectIssue]:
     """Refuse `keep` as the default of the checks, and take it out of the document.
 
@@ -1937,8 +2043,13 @@ def parse_project_config(
         raw = {}
     if not isinstance(raw, dict):
         raise ProjectValidationError([ProjectIssue(path, 1, f"{path} must be a mapping.")])
-    issues = _refuse_keep_as_default(raw, path=path)
     source = normalize_source(text)
+    unread = _version_issue(raw, text=source, path=path)
+    if unread is not None:
+        # Alone: every other check would judge a format this Lakana does not know.
+        raise ProjectValidationError([unread])
+    issues = _refuse_keep_as_default(raw, path=path)
+    issues += _refuse_properties(raw, text=source, path=path)
     issues += _unknown_job_issues(raw, text=source, path=path)
     issues += layer_config_issues(raw, text=source, path=path)
     try:

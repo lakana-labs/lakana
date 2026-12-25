@@ -4,6 +4,7 @@ import logging
 import os
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Self
 from urllib.parse import urlsplit
@@ -977,48 +978,39 @@ class WebhookConfig(ProxyAndCaBundleChecks):
         return tuple(entry.strip().rstrip(".").lower() for entry in self.allow_hosts.split(","))
 
 
-class DenialAuditConfig(BaseModel):
-    """Operator-level bound on `AUTHORIZATION_DENIED` audit rows.
+class BootstrapConfig(BaseModel):
+    """The administrator created the first time the server starts.
+
+    Read from ``LAKANA_BOOTSTRAP__*``.
 
     Parameters
     ----------
-    per_principal_per_minute
-        Most refusals the audit log records for one principal per minute, in each server and each
-        worker. A refusal past the limit is still refused, but not recorded; the next row recorded
-        for that principal says how many were left out, and each one is written to the process
-        log. The first refusal of each action by a principal is always recorded. Raise it if you
-        need every refusal in the table.
+    admin
+        Name of the administrator created the first time the server starts, if no principal of
+        that name exists. Its credential is supplied (`LAKANA_BOOTSTRAP__PAT_KEY_ID`) or written
+        to `LAKANA_BOOTSTRAP__TOKEN_FILE`, never logged. Change it only before the first start.
     """
 
-    per_principal_per_minute: int = Field(default=30, gt=0)
+    admin: str = "admin"
 
 
-class ViewAuditConfig(BaseModel):
+@dataclass(frozen=True)
+class ViewAuditConfig:
     """Whether, and how often, a view of other people's activity is written to the audit log.
 
-    Read from ``LAKANA_VIEW_AUDIT__ENABLED`` and ``LAKANA_VIEW_AUDIT__WINDOW_MINUTES``.
+    The server builds it from ``LAKANA_AUDIT__VIEWS_ENABLED`` and
+    ``LAKANA_AUDIT__VIEW_WINDOW_MINUTES``.
 
     Parameters
     ----------
     enabled
-        Record an `ACTIVITY_VIEWED` event when someone sees other people's activity: a manager's
-        listing of other people's queries (`lakana query list`), the readers of a table
-        (`lakana table health`), a page of the audit log with other people's events
-        (`lakana audit list`) and an administrator's read of someone else's private saved
-        query (`lakana query saved`) (default true). If the event cannot be written, the read is
-        refused with 503. Turn it off only if you do not need to know who looked at whose
-        activity. It never turns off `SOURCE_VIEWED`: a read of a deployed file is always
-        recorded.
+        Record an `ACTIVITY_VIEWED` event when someone sees other people's activity.
     window_minutes
-        Minutes during which the same view by the same person writes no second event (default
-        60; 1 to 1,440). It also applies to `SOURCE_VIEWED`: the same person reading the same
-        table's file at the same commit is recorded once per window. The next page, another
-        status filter and a screen that refreshes itself are the same view; another environment,
-        another table, another `--submitter` or another `--principal-id` is another view.
+        Minutes during which the same view by the same person writes no second event.
     """
 
     enabled: bool = True
-    window_minutes: int = Field(default=60, ge=1, le=1440)
+    window_minutes: int = 60
 
 
 QUERY_TEXT_MODES: tuple[str, ...] = ("full", "hash", "off")
@@ -1026,9 +1018,9 @@ QUERY_TEXT_MODES: tuple[str, ...] = ("full", "hash", "off")
 
 
 class AuditConfig(BaseModel):
-    """How much of a query's SQL text the audit log stores.
+    """How much the audit log records, for the settings both processes read.
 
-    Read from ``LAKANA_AUDIT__QUERY_TEXT``.
+    Read from ``LAKANA_AUDIT__*``.
 
     Parameters
     ----------
@@ -1038,9 +1030,16 @@ class AuditConfig(BaseModel):
         be recognised; ``off`` neither. In any letter case. Set the same value on the server and
         on every worker, since both record queries. Events already written are not changed. The
         query's own record keeps its text either way, for its submitter.
+    denials_per_principal_per_minute
+        Most refusals (`AUTHORIZATION_DENIED`) the audit log records for one principal per minute,
+        in each server and each worker (default 30). A refusal past the limit is still refused,
+        but not recorded; the next row recorded for that principal says how many were left out,
+        and each one is written to the process log. The first refusal of each action by a
+        principal is always recorded. Raise it if you need every refusal in the table.
     """
 
     query_text: str = "full"
+    denials_per_principal_per_minute: int = Field(default=30, gt=0)
 
     @field_validator("query_text")
     @classmethod
@@ -1129,38 +1128,10 @@ class TableReadsConfig(BaseModel):
 
 
 class TablesConfig(BaseModel):
-    """How the worker cleans up after creates that never finished, and expires tables.
+    """How dropped, expiring and unfinished tables are kept and cleaned up.
 
-    Read from ``LAKANA_TABLES__*``.
-
-    Parameters
-    ----------
-    abandoned_grace_hours
-        Hours a create that did not finish, and was not made by a pipeline run, keeps its
-        storage location before the worker's sweep removes the files it left (default 24; 1 to
-        8,760). A create made by a run keeps it until that run has ended. The sweep runs every
-        `LAKANA_RUN__SWEEP_INTERVAL` seconds and never removes a table that exists. Raise it if
-        a create can take longer than a day.
-    undo_days
-        The worker reads it too, for the tables its sweep drops because their retention has
-        passed; such a table can always be restored for at least one day, even with 0. Set the
-        same value for the server and every worker.
-    max_expiries_per_sweep
-        The most tables one sweep drops because their retention has passed (default 100; 1 to
-        10,000), the most overdue first; the rest follow at the next sweep. It bounds what one
-        mistaken retention can remove at once, so lower it if that worries you.
-    """
-
-    abandoned_grace_hours: int = Field(default=24, ge=1, le=8760)
-    undo_days: int = Field(default=7, ge=0, le=365)
-    max_expiries_per_sweep: int = Field(default=100, ge=1, le=10_000)
-
-
-class TableUndoConfig(BaseModel):
-    """How long the server keeps a dropped table restorable, and warns of an expiry.
-
-    Read from ``LAKANA_TABLES__UNDO_DAYS`` by the server, which stamps the period on each drop,
-    and ``LAKANA_TABLES__EXPIRY_WARNING_DAYS``.
+    Read from ``LAKANA_TABLES__*``. The server and the workers accept every field, so that one
+    environment serves both; each field says which of them uses it.
 
     Parameters
     ----------
@@ -1169,24 +1140,38 @@ class TableUndoConfig(BaseModel):
         undrop` (default 7; 0 to 365). After that the worker's sweep deletes its files, at the
         latest one sweep (`LAKANA_RUN__SWEEP_INTERVAL`) later. 0 deletes them at the next sweep
         and allows no undrop. A drop with `--purge` ignores it. Each drop records its own end
-        of the period, so a change applies to later drops only. The workers read it too, for the
-        tables they drop because their retention has passed, which keep at least one day; set
-        the same value for the server and every worker.
+        of the period, so a change applies to later drops only. The server and the workers use
+        it: a worker for the tables its sweep drops because their retention has passed, which
+        can always be restored for at least one day, even with 0. Set the same value for the
+        server and every worker.
     expiry_warning_days
         Days ahead `lakana table list NAMESPACE` and `lakana table show` warn that a table expires
         because of its retention, and the default window of `lakana table expiring` (default 7; 0
-        to 3,650). 0 turns the warning off.
+        to 3,650). 0 turns the warning off. Only the server uses it.
     upload_ttl_seconds
         How long a table write sent in parts (the SDK's `begin_upload`) stays open after
         its last part, and how long its commit can be repeated (default 3,600; 60 to 604,800).
         Each part starts the period again, so a long run that keeps sending parts keeps its
         upload. An upload that passes it is deleted with its parts by the worker's sweep, and
-        nothing of it is written to the table.
+        nothing of it is written to the table. Only the server uses it.
+    abandoned_grace_hours
+        Hours a create that did not finish, and was not made by a pipeline run, keeps its
+        storage location before the worker's sweep removes the files it left (default 24; 1 to
+        8,760). A create made by a run keeps it until that run has ended. The sweep runs every
+        `LAKANA_RUN__SWEEP_INTERVAL` seconds and never removes a table that exists. Raise it if
+        a create can take longer than a day. Only the workers use it.
+    max_expiries_per_sweep
+        The most tables one sweep drops because their retention has passed (default 100; 1 to
+        10,000), the most overdue first; the rest follow at the next sweep. It bounds what one
+        mistaken retention can remove at once, so lower it if that worries you. Only the workers
+        use it.
     """
 
     undo_days: int = Field(default=7, ge=0, le=365)
     expiry_warning_days: int = Field(default=7, ge=0, le=3650)
     upload_ttl_seconds: int = Field(default=3600, ge=60, le=7 * 86400)
+    abandoned_grace_hours: int = Field(default=24, ge=1, le=8760)
+    max_expiries_per_sweep: int = Field(default=100, ge=1, le=10_000)
 
 
 DEFAULT_MAX_STATEMENT_CHARS = 100_000
@@ -1692,10 +1677,8 @@ class Settings(BaseSettings):
     ----------
     database
         Metadata database configuration.
-    bootstrap_admin
-        Name of the administrator created the first time the server starts, if no principal of
-        that name exists. Its credential is shown once at the first start. Change it only before
-        the first start.
+    bootstrap
+        The administrator created the first time the server starts (`LAKANA_BOOTSTRAP__ADMIN`).
     secrets
         Secrets subsystem configuration.
     query_limits
@@ -1715,10 +1698,9 @@ class Settings(BaseSettings):
     task_tokens
         Bounds on task-token minting (`LAKANA_TASK_TOKENS__*`); the worker reads
         the TTL cap for the tokens it mints for Python tasks.
-    denial_audit
-        Bound on `AUTHORIZATION_DENIED` rows per principal (`LAKANA_DENIAL_AUDIT__*`).
     audit
-        How much of a query's SQL text the audit log stores (`LAKANA_AUDIT__QUERY_TEXT`).
+        How much of a query's SQL text the audit log stores, and how many refusals per principal
+        (`LAKANA_AUDIT__*`).
     artifacts
         Artifact-store bounds (`LAKANA_ARTIFACTS__*`): file size, total size, file
         count and upload lifetime.
@@ -1728,7 +1710,7 @@ class Settings(BaseSettings):
     health
         How long table health signals are kept (`LAKANA_HEALTH__*`).
     tables
-        How long the storage location of a create that did not finish is kept
+        How dropped, expiring and unfinished tables are kept and cleaned up
         (`LAKANA_TABLES__*`).
     repo_roots
         Absolute directories that local repositories must lie under, as a JSON list, for example
@@ -1740,7 +1722,7 @@ class Settings(BaseSettings):
     )
 
     database: DatabaseConfig
-    bootstrap_admin: str = "admin"
+    bootstrap: BootstrapConfig = BootstrapConfig()
     secrets: SecretsConfig = SecretsConfig()
     query_limits: QueryLimitsConfig = QueryLimitsConfig()
     run: RunConfig = RunConfig()
@@ -1749,7 +1731,6 @@ class Settings(BaseSettings):
     worker: WorkerConfig = WorkerConfig()
     log: LogConfig = LogConfig()
     task_tokens: TaskTokensConfig = TaskTokensConfig()
-    denial_audit: DenialAuditConfig = DenialAuditConfig()
     audit: AuditConfig = AuditConfig()
     artifacts: ArtifactsConfig = ArtifactsConfig()
     table_reads: TableReadsConfig = TableReadsConfig()

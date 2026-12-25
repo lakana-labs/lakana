@@ -25,7 +25,7 @@ export interface VersionAssetOut {
   readonly table: string;
   /** Its file in the repository. */
   readonly path?: string;
-  /** How it is materialized, such as `table` or `incremental`. */
+  /** How it is materialized, such as `table` or `view`. */
   readonly materialize?: string;
   /** Its metadata from the file's header, values that look like credentials hidden. */
   readonly metadata?: Readonly<Record<string, unknown>> | null;

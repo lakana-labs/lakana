@@ -19,7 +19,6 @@ from lakana_core.projects.manifest import (
 )
 
 _SELECTION_KEYS = ("select", "upstream", "downstream")
-_MATERIALIZATION_KEYS = ("materialize", "write_mode", "incremental_key", "evolve_schema")
 _NO_MODEL = EntryModel(kind=None, grain=None, key=(), key_none=False, references=(), checks={})
 """The model of an entry whose only model field is a key."""
 
@@ -30,9 +29,8 @@ def _materialization(entry: dict[str, Any]) -> tuple[object, ...]:
     `output`, `keep_versions`, `decimals` and the write model (`write`, `key`, `watermark`) are
     read through the manifest readers, not with `get`: an entry deployed before manifest
     version 3 lacks the keys and reads as "table, keep all, float decimals", exactly like a
-    version 3 table entry, and one from before `write` reads its write model from
-    `materialize`, so upgrading the platform alone is not a change. A changed write mode, the
-    changed key of a merge or a history asset, or a history asset's `valid_from` or
+    version 3 table entry, so upgrading the platform alone is not a change. A changed write mode,
+    the changed key of a merge or a history asset, or a history asset's `valid_from` or
     `close_missing`, is a change of how the table is written; the key of any other write only
     identifies a row, a model change (`_model`).
 
@@ -49,7 +47,9 @@ def _materialization(entry: dict[str, Any]) -> tuple[object, ...]:
     write, key, watermark = entry_write(entry)
     keyed = write in ("merge", "history")
     return (
-        *(entry.get(key) for key in _MATERIALIZATION_KEYS),
+        # Release 0.25 wrote `incremental` for a table that is appended to; `write` says so now.
+        "table" if entry.get("materialize") == "incremental" else entry.get("materialize"),
+        entry.get("evolve_schema"),
         entry_output(entry),
         entry_keep_versions(entry),
         entry_decimals(entry),

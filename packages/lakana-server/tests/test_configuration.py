@@ -24,13 +24,13 @@ _LOOKS_SECRET = re.compile(
     r"|WEBHOOK|SENTRY)"
 )
 REVIEWED_NOT_SECRET: dict[str, str] = {
-    "LAKANA_BOOTSTRAP_PAT_KEY_ID": "the public half of the bootstrap token",
-    "LAKANA_BOOTSTRAP_TOKEN_FILE": "a path, not a credential",
+    "LAKANA_BOOTSTRAP__PAT_KEY_ID": "the public half of the bootstrap token",
+    "LAKANA_BOOTSTRAP__TOKEN_FILE": "a path, not a credential",
     "LAKANA_UI__PUBLIC_URL": "the address people open; carries no user name (validated)",
     "LAKANA_RUN__SERVER_URL": "the address workers reach the server at",
     "LAKANA_RUN__NO_PROXY": "a list of host names that bypass the proxy",
     "LAKANA_TASK_TOKENS__MAX_TTL_SECONDS": "a number of seconds",
-    "LAKANA_AUTH_AUDIT__PER_IP_PER_MINUTE": "a rate, matched by AUTH in the group name",
+    "LAKANA_AUDIT__SIGN_IN_FAILURES_PER_IP_PER_MINUTE": "a rate, matched by AUTH in the group name",
     "LAKANA_CI_OIDC__MAX_TOKEN_AGE_SECONDS": "a number of seconds",
     "LAKANA_CI_OIDC__TOKEN_TTL_SECONDS": "a number of seconds",
     "LAKANA_SECRETS__ACCEPT_FORMAT_1": "a switch for reading the old key format, not a key",
@@ -70,7 +70,7 @@ def test_secret_str_settings_and_the_database_url_are_secret(
     for name in (
         "LAKANA_DATABASE__URL",
         "LAKANA_SECRETS__MASTER_KEY",
-        "LAKANA_BOOTSTRAP_PAT_SECRET",
+        "LAKANA_BOOTSTRAP__PAT_SECRET",
         "LAKANA_RUN__INDEX_URL",
         "LAKANA_RUN__HTTPS_PROXY",
         "LAKANA_CI_OIDC__PROXY",
@@ -80,7 +80,7 @@ def test_secret_str_settings_and_the_database_url_are_secret(
     for name in (
         "LAKANA_DATABASE__URL",
         "LAKANA_SECRETS__MASTER_KEY",
-        "LAKANA_BOOTSTRAP_PAT_SECRET",
+        "LAKANA_BOOTSTRAP__PAT_SECRET",
         "LAKANA_RUN__INDEX_URL",
         "LAKANA_RUN__HTTPS_PROXY",
         "LAKANA_CI_OIDC__PROXY",
@@ -117,10 +117,10 @@ def test_every_described_setting_is_in_the_settings_reference() -> None:
 
 
 def test_values_are_json(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LAKANA_BOOTSTRAP_TOKEN_FILE", "/run/tok")
+    monkeypatch.setenv("LAKANA_BOOTSTRAP__TOKEN_FILE", "/run/tok")
     monkeypatch.setenv("LAKANA_REPO_ROOTS", '["/srv/a"]')
     described = _by_name(Settings())
-    assert described["LAKANA_BOOTSTRAP_TOKEN_FILE"].value == "/run/tok"
+    assert described["LAKANA_BOOTSTRAP__TOKEN_FILE"].value == "/run/tok"
     assert described["LAKANA_REPO_ROOTS"].value == ["/srv/a"]
     assert described["LAKANA_UI__PUBLIC_URL"].value is None
     assert described["LAKANA_UI__PUBLIC_URL"].has_value is False

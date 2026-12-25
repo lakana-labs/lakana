@@ -79,14 +79,6 @@ that reads the same table.
 - **The name is an artifact.** An artifact holds files, not rows. Download it with
   `lakana artifact download` instead; the message names the command.
 - **The table changed while the preview waited.** The run fails with a message to try again.
-- **A namespace or table name holds a dot inside one part.** Such a name is from before dots in
-  names were refused, and no query can name its table. The refusal names the namespace or table to
-  rename and the command that does it, such as
-  `lakana ns rename --parts le.gacy --to le_gacy --env dev`; the rename keeps the table's grants,
-  row filters, column masks and history (see
-  [A name with a dot inside one part](organise-tables-in-namespaces.md#a-name-with-a-dot-inside-one-part)).
-  The SDK and the CLI split a name on its dots, so from there such a table reads as another name
-  and you see the ordinary refusal for a table that does not exist or that you may not read.
 
 A namespace may be nested, as in `gold.finance.sales`: the table is the last part of the name.
 

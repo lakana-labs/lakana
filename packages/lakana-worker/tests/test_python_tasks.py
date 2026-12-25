@@ -337,8 +337,10 @@ def _py_entry(table: str = "gold.scores", **extra: object) -> dict[str, object]:
         "path": "assets/gold/scores.py",
         "inputs": {"clean": "silver.clean"},
         "sql": "",
-        "write_mode": "replace",
-        "first_write_mode": "create",
+        "materialize": "table",
+        "write": "replace",
+        "key": [],
+        "watermark": None,
         "retries": 2,
         "retry_delay_seconds": 0,
         "timeout_seconds": 900,
@@ -4110,10 +4112,10 @@ def test_the_attempt_directory_is_absolute_and_holds_only_the_code_when_the_harn
             id="artifact-entry-as-deploy-writes-it",
         ),
         pytest.param(
-            {"output": "artifact", "metadata": {"output": "table"}, "write_mode": "replace"},
+            {"output": "artifact", "metadata": {"output": "table"}},
             (),
             "artifact",
-            id="metadata-and-write-mode-are-not-the-output",
+            id="metadata-is-not-the-output",
         ),
         pytest.param(
             {},
@@ -8178,11 +8180,7 @@ def test_a_write_between_the_state_read_and_the_watermark_read_is_a_conflict(
 @pytest.mark.parametrize("write", ["append", "merge"])
 def test_an_empty_append_is_a_success(py: PyWorld, write: str) -> None:
     """Review Focus 2: a run that found nothing new leaves the table as it was and succeeds."""
-    extra: dict[str, object] = (
-        {"watermark": "id", "write_mode": "append"}
-        if write == "append"
-        else {"key": ["id"], "write_mode": "merge"}
-    )
+    extra: dict[str, object] = {"watermark": "id"} if write == "append" else {"key": ["id"]}
     py.deploy(entry={"write": write, **extra})
     engine = py.engine(_harness_writes(py.world, [1]))
     run_claimed(engine, py.claim_python(engine))
@@ -8215,11 +8213,7 @@ def test_an_empty_append_while_somebody_else_writes_is_still_a_success(
     write
         The asset's write mode.
     """
-    extra: dict[str, object] = (
-        {"watermark": "id", "write_mode": "append"}
-        if write == "append"
-        else {"key": ["id"], "write_mode": "merge"}
-    )
+    extra: dict[str, object] = {"watermark": "id"} if write == "append" else {"key": ["id"]}
     py.deploy(entry={"write": write, **extra})
     engine = py.engine(_harness_writes(py.world, [1]))
     run_claimed(engine, py.claim_python(engine))
@@ -8989,7 +8983,6 @@ def test_a_history_python_asset_gets_its_history(py: PyWorld) -> None:
     py.deploy(
         write="history",
         key=["id"],
-        write_mode="history",
         history={"valid_from": "changed_at", "close_missing": True},
     )
     engine = py.engine(

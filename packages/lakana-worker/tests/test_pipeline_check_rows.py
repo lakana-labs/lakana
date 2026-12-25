@@ -47,7 +47,6 @@ from lakana_core.auth import (
     PrincipalRef,
     SecurableKind,
 )
-from lakana_core.catalog.identity import resolve_environment_id, resolve_table_id
 from lakana_core.catalog.metadata import read_metadata
 from lakana_core.catalog.query_service import QueryService, WriteTarget
 from lakana_core.catalog.service import failed_snapshot_tag
@@ -68,7 +67,6 @@ from lakana_core.models import (
     AuditEventType,
     CheckOutcome,
     CheckResult,
-    ColumnMask,
     Environment,
     JobVersion,
     Principal,
@@ -79,7 +77,6 @@ from lakana_core.models import (
     Repository,
     RepositoryKind,
     RollbackOutcome,
-    RowFilter,
     Run,
     RunKind,
     RunStatus,
@@ -89,8 +86,6 @@ from lakana_core.models import (
     WriteMode,
 )
 from lakana_core.policy.column_masks import ColumnMaskService
-from lakana_core.policy.field_binding import PENDING, UNBOUND
-from lakana_core.policy.renames import policy_column_renamed_message
 from lakana_core.policy.row_filters import RowFilterService
 from lakana_core.projects.checks import CheckSpec
 from lakana_core.query_rewrite import TableSource, rewrite_query
@@ -538,27 +533,6 @@ def _column_gone(table: str, column: str) -> str:
     )
 
 
-def _unbind(session: Session, policy_id: uuid.UUID, binding: str) -> None:
-    """Make a policy one of an earlier release: not bound to field ids.
-
-    Parameters
-    ----------
-    session
-        Database session.
-    policy_id
-        The row filter's or column mask's id.
-    binding
-        `pending` or `unbound`.
-    """
-    row = session.get(ColumnMask, policy_id) or session.get(RowFilter, policy_id)
-    assert row is not None  # nosec B101 -- test setup
-    row.binding = binding
-    row.field_ids = None
-    if isinstance(row, ColumnMask):
-        row.column_field_id = None
-    session.commit()
-
-
 def _policy_needs(column: str, run_id: uuid.UUID) -> str:
     """Write out the text for a policy that reads a column the snapshot has not in the same form.
 
@@ -581,48 +555,6 @@ def _policy_needs(column: str, run_id: uuid.UUID) -> str:
         "check found cannot be shown under it. The number of rows the check found remains: "
         f"`lakana check list --run {run_id} --env dev`."
     )
-
-
-def _stored_filter(session: Session, admin: PrincipalRef, name: str, expression: str) -> None:
-    """Store a row filter on `gold.orders` the way an older release accepted it.
-
-    Creating a filter now refuses a qualified column and a column the table lacks, so the
-    row is written directly: filters stored before that check still exist and must keep
-    failing closed. It records the table's current schema, as a created filter does, so that
-    what these tests look at is the read of the checked snapshot and not the refusal after a
-    rename.
-
-    Parameters
-    ----------
-    session
-        Database session.
-    admin
-        The principal that sets the filter.
-    name
-        The reader's name.
-    expression
-        The predicate.
-    """
-    reader = session.execute(select(Principal).where(Principal.name == name)).scalar_one()
-    environment_id = resolve_environment_id(session, "dev")
-    table_id = resolve_table_id(session, "dev", "gold", "orders")
-    assert environment_id is not None and table_id is not None  # nosec B101 -- test setup
-    session.add(
-        RowFilter(
-            id=uuid.uuid4(),
-            principal_id=reader.id,
-            environment="dev",
-            namespace="gold",
-            table="orders",
-            environment_id=environment_id,
-            table_id=table_id,
-            expression=expression,
-            schema_id=catalog(session).load_table(admin, ORDERS).metadata.current_schema_id,
-            created_by=admin.id,
-            created_at=datetime.now(UTC),
-        )
-    )
-    session.commit()
 
 
 def _current_columns(session: Session) -> dict[str, str]:
@@ -1030,28 +962,6 @@ def test_a_filter_on_a_column_dropped_and_added_again_refuses_the_read(
     )
 
 
-def test_a_filter_written_before_the_column_was_dropped_and_added_again_refuses_the_read(
-    session: Session, admin: PrincipalRef, tmp_path: Path
-) -> None:
-    """A legacy filter that names no schema is judged from the oldest one, also at a check.
-
-    The refusal after a rename comes before the one about the checked snapshot: the policy may
-    cover another column in every read of the table.
-    """
-    result = _dropped_and_added_again(session, admin)
-    ana = reader(session, admin, "ana", "orders")
-    filter(session, admin, "ana", "region = 'eu'")
-    for stored in session.execute(select(RowFilter)).scalars().all():
-        _unbind(session, stored.id, PENDING)
-        stored.schema_id = None
-    session.commit()
-
-    message, cause = _failure(session, tmp_path, ana, result)
-
-    assert message == policy_column_renamed_message("region", "gold.orders")
-    assert cause == QueryErrorCause.INVALID_QUERY.value
-
-
 def test_a_mask_whose_expression_reads_a_column_that_is_another_now_refuses_the_read(
     session: Session, admin: PrincipalRef, tmp_path: Path
 ) -> None:
@@ -1070,8 +980,10 @@ def test_the_first_column_by_name_is_the_one_named(
 ) -> None:
     """Several columns of the reader's policies changed: the text names one, always the same."""
     result = _dropped_and_added_again(session, admin)
+    wider = orders([6], ["eu"], zone=["a"], area=["b"])
+    write(session, admin, wider, WriteMode.APPEND, evolve_schema=True)
     ana = reader(session, admin, "ana", "orders")
-    _stored_filter(session, admin, "ana", "zone = 'a' OR region = 'eu' OR area = 'b'")
+    filter(session, admin, "ana", "zone = 'a' OR region = 'eu' OR area = 'b'")
 
     message, _ = _failure(session, tmp_path, ana, result)
 
@@ -1156,28 +1068,6 @@ def test_a_check_read_before_a_swap_never_shows_the_masked_field(
     assert not any(value in emails for row in rows for value in row.values())
 
 
-def test_a_filter_on_a_field_of_a_column_is_judged_by_the_column(
-    session: Session, admin: PrincipalRef, tmp_path: Path
-) -> None:
-    """``region.country`` reads the column `region`; ``address.country`` a column nobody has.
-
-    Lakana's writers make no struct column, so the first filter fails in the database (a text
-    has no fields); what matters here is that it is not refused for a column `country`.
-    """
-    result = _failed_run(session, admin)
-    ana = reader(session, admin, "ana", "orders")
-    ben = reader(session, admin, "ben", "orders")
-    _stored_filter(session, admin, "ana", "region.country = 'DE'")
-    _stored_filter(session, admin, "ben", "address.country = 'DE'")
-
-    has_the_column, _ = _failure(session, tmp_path, ana, result)
-    lacks_it, _ = _failure(session, tmp_path, ben, result)
-
-    assert has_the_column is not None
-    assert "row filter or column mask of yours" not in has_the_column
-    assert lacks_it == _policy_needs("address", result.run_id)
-
-
 def test_a_mask_on_a_column_added_since_does_not_block_the_read(
     session: Session, admin: PrincipalRef, tmp_path: Path
 ) -> None:
@@ -1231,53 +1121,6 @@ def test_a_mask_on_a_column_widened_since_does_not_block_the_read(
     )
 
     assert _rows(session, tmp_path, ana, result) == [{"id": -1}]
-
-
-def test_an_ordinary_query_with_a_mask_on_an_unknown_column_is_refused_as_before(
-    session: Session, admin: PrincipalRef, tmp_path: Path
-) -> None:
-    """Skipping a mask is for the read at a check only; any other source keeps the refusal.
-
-    The mask is one of an earlier release: a bound mask cannot name an unknown column.
-    """
-    write(session, admin, orders([1], ["eu"], ssn=["s1"]), WriteMode.CREATE)
-    ana = reader(session, admin, "ana", "orders")
-    _unbind(session, mask(session, admin, "ana", "ssn"), UNBOUND)
-    write(session, admin, orders([3], ["eu"]), WriteMode.REPLACE, evolve_schema=True)
-
-    ordinary = QueryService(session, AllowAllAuthorization()).submit_query(
-        ana, "dev", "SELECT * FROM gold.orders"
-    )
-    finished, rows = run(session, tmp_path, ordinary.id)
-
-    assert (finished.status, rows) == (QueryRunStatus.FAILED, [])
-    assert finished.error_message == (
-        "Column mask references unknown column 'ssn'; known columns: ['email', 'id', 'region']"
-    )
-
-
-def test_a_mask_that_differs_from_a_shown_column_only_in_case_is_not_skipped(
-    session: Session, admin: PrincipalRef
-) -> None:
-    """A stored mask spelled `EMAIL` is meant for `email`: it stays, and the rewrite refuses.
-
-    Skipping it as "not in the read" would show the column unmasked. Only a mask of an earlier
-    release, not bound to field ids, can be spelled other than its column.
-    """
-    result = _failed_run(session, admin)
-    ana = reader(session, admin, "ana", "orders")
-    mask_id = mask(session, admin, "ana", "email")
-    _unbind(session, mask_id, UNBOUND)
-    session.execute(update(ColumnMask).where(ColumnMask.id == mask_id).values(column="EMAIL"))
-    session.commit()
-
-    sources = _resolve_sources(
-        session, "dev", ana, ["gold.orders"], GrantAuthorization(session), check_result_id=result.id
-    )
-
-    assert sources["gold.orders"].column_masks == {"EMAIL": "'***'"}
-    with pytest.raises(ValidationError, match="unknown column 'EMAIL'"):
-        rewrite_query("SELECT * FROM gold.orders", sources)
 
 
 def test_a_result_gone_after_the_query_started_fails_the_read_before_any_table(

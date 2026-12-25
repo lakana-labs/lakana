@@ -956,7 +956,7 @@ function currentVersion(asset: string | null): ProjectVersionOut & Record<string
         {
           table: TIMED_OUT,
           path: "assets/silver/customers.sql",
-          materialize: "incremental",
+          materialize: "table",
           metadata: { owner: "crm-team", grain: "one row per customer" },
           content_reason: "restricted",
           content_message:

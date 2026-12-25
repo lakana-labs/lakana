@@ -4,10 +4,10 @@
 the ID token is the credential. Its body is read here, at most `MAX_EXCHANGE_BODY_BYTES`
 (16 KiB), before anything parses it; the verification (`lakana_core.ci_oidc`) runs in the
 threadpool, because the key cache is synchronous and may fetch over the network. A refusal is
-recorded as `OIDC_EXCHANGE_REFUSED`, at most `LAKANA_AUTH_AUDIT__PER_IP_PER_MINUTE` rows per
-client and minute (its own bucket, apart from failed authentications), with the code, the
-issuer when it is a configured one, and, once the ID token verified, the environment and
-repository asked for. Never the token.
+recorded as `OIDC_EXCHANGE_REFUSED`, at most
+`LAKANA_AUDIT__SIGN_IN_FAILURES_PER_IP_PER_MINUTE` rows per client and minute (its own bucket,
+apart from failed authentications), with the code, the issuer when it is a configured one, and,
+once the ID token verified, the environment and repository asked for. Never the token.
 """
 
 from __future__ import annotations

@@ -2,6 +2,7 @@
 
 import uuid
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -11,8 +12,8 @@ from lakana_core.models.table import TableType
 from tests.conftest import AUTH_HEADER
 
 
-def _legacy(client: TestClient, storage_root: str, namespace: str, table: str) -> None:
-    """Create `dev` and insert a table under any stored path, as an earlier release could have.
+def _with_a_table(client: TestClient, storage_root: str, namespace: str, table: str) -> None:
+    """Create `dev` and insert a view in a namespace.
 
     Parameters
     ----------
@@ -61,48 +62,44 @@ def _paths(client: TestClient) -> set[str]:
         return set(session.execute(select(Namespace.path)).scalars())
 
 
-def test_a_namespace_with_a_dot_is_renamed_by_its_parts(
-    client: TestClient, storage_root: str
-) -> None:
-    """The one part `le.gacy` is named exactly; the answer is the new dotted path."""
-    _legacy(client, storage_root, "le.gacy", "t")
+def test_a_namespace_is_renamed_by_its_parts(client: TestClient, storage_root: str) -> None:
+    """The answer is the new dotted path."""
+    _with_a_table(client, storage_root, "lab", "t")
 
     response = client.post(
         "/api/v1/environments/dev/namespace-renames",
         headers=AUTH_HEADER,
-        json={"path": ["le.gacy"], "new_name": "le_gacy"},
+        json={"path": ["lab"], "new_name": "attic"},
     )
 
     assert response.status_code == 200, response.text
-    assert response.json() == {"environment": "dev", "name": "le_gacy"}
-    assert "le_gacy" in _paths(client)
-    assert "le.gacy" not in _paths(client)
+    assert response.json() == {"environment": "dev", "name": "attic"}
+    assert "attic" in _paths(client)
+    assert "lab" not in _paths(client)
 
 
 def test_a_new_namespace_name_with_a_dot_is_refused(client: TestClient, storage_root: str) -> None:
     """The new name follows the rules of a new name."""
-    _legacy(client, storage_root, "le.gacy", "t")
+    _with_a_table(client, storage_root, "lab", "t")
 
     response = client.post(
         "/api/v1/environments/dev/namespace-renames",
         headers=AUTH_HEADER,
-        json={"path": ["le.gacy"], "new_name": "still.dotted"},
+        json={"path": ["lab"], "new_name": "still.dotted"},
     )
 
     assert response.status_code == 422, response.text
-    assert "le.gacy" in _paths(client)
+    assert "lab" in _paths(client)
 
 
-def test_a_table_with_a_dot_is_renamed_by_its_parts_and_a_view_too(
-    client: TestClient, storage_root: str
-) -> None:
-    """The table's name holds the dot; the answer is the new dotted name."""
-    _legacy(client, storage_root, "gold2", "a.b")
+def test_a_view_is_renamed_by_its_parts(client: TestClient, storage_root: str) -> None:
+    """The answer is the new dotted name."""
+    _with_a_table(client, storage_root, "gold2", "ab")
 
     response = client.post(
         "/api/v1/environments/dev/table-renames",
         headers=AUTH_HEADER,
-        json={"namespace": ["gold2"], "name": "a.b", "new_name": "a_b"},
+        json={"namespace": ["gold2"], "name": "ab", "new_name": "a_b"},
     )
 
     assert response.status_code == 200, response.text
@@ -113,7 +110,7 @@ def test_a_table_with_a_dot_is_renamed_by_its_parts_and_a_view_too(
 
 def test_a_missing_table_is_404(client: TestClient, storage_root: str) -> None:
     """Nothing of that name in the namespace."""
-    _legacy(client, storage_root, "gold2", "a.b")
+    _with_a_table(client, storage_root, "gold2", "ab")
 
     response = client.post(
         "/api/v1/environments/dev/table-renames",
@@ -124,16 +121,18 @@ def test_a_missing_table_is_404(client: TestClient, storage_root: str) -> None:
     assert response.status_code == 404, response.text
 
 
-def test_an_administrator_sees_the_name_and_its_command_in_attention(
-    client: TestClient, storage_root: str
+@pytest.mark.parametrize("path", [["le.gacy"], ["gold", "a.b"]])
+def test_a_part_with_a_dot_is_no_name(
+    client: TestClient, storage_root: str, path: list[str]
 ) -> None:
-    """Home's list carries the command; every other row has none."""
-    _legacy(client, storage_root, "le.gacy", "t")
+    """No namespace has one since 0.26: the upgrade stopped until each was renamed."""
+    _with_a_table(client, storage_root, "gold2", "ab")
 
-    response = client.get("/api/v1/home/attention", headers=AUTH_HEADER)
+    response = client.post(
+        "/api/v1/environments/dev/namespace-renames",
+        headers=AUTH_HEADER,
+        json={"path": path, "new_name": "x"},
+    )
 
-    assert response.status_code == 200, response.text
-    rows = [row for row in response.json()["items"] if row["kind"] == "legacy_name"]
-    assert [(row["environment"], row["title"], row["command"]) for row in rows] == [
-        ("dev", "le.gacy", "lakana ns rename --parts le.gacy --to le_gacy --env dev")
-    ]
+    assert response.status_code == 422, response.text
+    assert "must not contain a '.'" in response.json()["detail"]

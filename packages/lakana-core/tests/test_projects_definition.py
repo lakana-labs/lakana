@@ -666,7 +666,7 @@ def test_a_dotted_legacy_namespace_does_not_take_another_tables_file(session: Se
     ensure_table(session, "dev", "a.b", "c")
     ensure_table(session, "dev", NAMESPACE_SEPARATOR.join(["a", "b"]), "c")
     deploy_files(session, "dev", "analytics", [_rec("a.b.c")])
-    legacy = TableRef("dev", NamespacePath.from_parts(["a.b"], allow_dots=True), "c")
+    legacy = TableRef("dev", NamespacePath(("a.b",)), "c")
     got = table_definition_file(
         session,
         GrantAuthorization(session),
@@ -1716,7 +1716,7 @@ def test_a_legacy_dotted_name_is_defined_by_nothing(session: Session) -> None:
     # `["a.b"].c` shares its name `a.b.c` with `["a", "b"].c`; a deploy names the latter.
     _deploy(session, "dev", "analytics", {"a.b.c": {}})
     env = _env_id(session)
-    legacy = TableRef("dev", NamespacePath.from_parts(["a.b"], allow_dots=True), "c")
+    legacy = TableRef("dev", NamespacePath(("a.b",)), "c")
     plain = TableRef.from_dotted("dev", "a.b.c")
     assert defining_ref(session, env, legacy) is None
     assert defining_ref(session, env, plain) == defining_file(session, env, "a.b.c")
@@ -1908,7 +1908,7 @@ def test_defining_scan_finds_the_first_repository_that_declares_the_exact_table(
     session.commit()
     env_id = version.environment_id
     assert defining_scan(session, env_id, F_REF) == ("assets/gold/f.sql", ScanRecord(RULE_SET))
-    legacy = TableRef("dev", NamespacePath.from_parts(["gold.x"], allow_dots=True), "f")
+    legacy = TableRef("dev", NamespacePath(("gold.x",)), "f")
     assert defining_scan(session, env_id, legacy) is None
     assert defining_scan(session, env_id, TableRef.from_dotted("dev", "gold.none")) is None
 

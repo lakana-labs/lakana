@@ -50,7 +50,7 @@ from lakana_core.models import (
     TaskStatus,
 )
 from lakana_core.storage.resolver import StorageResolver
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 from tests.integration_helpers import unique_name
 
 TOKEN = "lakana_pat_m5c2aintegration_m5c2aintegrationsecret"
@@ -135,8 +135,9 @@ def running_services(tmp_path_factory: pytest.TempPathFactory) -> Generator[Serv
         seaweedfs.get_client().make_bucket("lakana")
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
-            bootstrap_pat_key_id="m5c2aintegration",
-            bootstrap_pat_secret="m5c2aintegrationsecret",
+            bootstrap=ServerBootstrapConfig(
+                pat_key_id="m5c2aintegration", pat_secret="m5c2aintegrationsecret"
+            ),
             repo_roots=[str(roots)],
             secrets=SecretsConfig(master_key=MASTER_KEY),
         )

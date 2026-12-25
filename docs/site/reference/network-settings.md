@@ -135,8 +135,8 @@ so do the addresses of the next section even when a connection names them. What 
 an operator, with every message:
 [Connections: what a task reaches](../how-to/run-python-tasks-in-containers.md#connections-what-a-task-reaches).
 
-- **A company proxy.** `LAKANA_EGRESS_UPSTREAM_PROXY` (in `.env`, `LAKANA_EGRESS__UPSTREAM_PROXY`
-  on `egress`) applies to tasks and their relays as it does to builds: a relay tunnels a
+- **A company proxy.** `LAKANA_EGRESS__UPSTREAM_PROXY` (in `.env`, for
+  `egress`) applies to tasks and their relays as it does to builds: a relay tunnels a
   database connection through it too. Before `egress` or a relay asks that proxy, it checks the
   host locally: a numeric host, and a name that resolves on the Docker host's network to an
   address of the next section, is refused there.
@@ -168,23 +168,23 @@ refuse, whatever a build's index or a connection's address says:
 - the names Docker gives the Docker host, whatever they resolve to: `host.docker.internal`,
   `gateway.docker.internal`, `docker.for.mac.host.internal`, `docker.for.mac.localhost` and
   `docker.for.win.localhost`, in any case and with or without a trailing dot;
-- the ranges of `LAKANA_EGRESS_REFUSED` (below).
+- the ranges of `LAKANA_LAUNCHER__EGRESS_REFUSED` (below).
 
 Other private addresses stay reachable, because a company's package index or database often has
 one. So do the Docker host's own other addresses, unless you list them.
 
-**List every address of the Docker host** in `LAKANA_EGRESS_REFUSED` in the bundle's `.env`
+**List every address of the Docker host** in `LAKANA_LAUNCHER__EGRESS_REFUSED` in the bundle's `.env`
 (`ip -br addr` shows them): its LAN address or subnet, a VPN or Tailscale address
 (`100.64.0.0/10`), a libvirt bridge such as `virbr0`, and on Docker Desktop `192.168.65.0/24`,
 plus any other internal network a task must never reach. Bind services on the Docker host to
 loopback (`127.0.0.1`), not `0.0.0.0`. Docker's gateways (such as `172.17.0.1`) and the host
 names above are refused without it. For example, the line
-`LAKANA_EGRESS_REFUSED=192.168.1.0/24,100.64.0.0/10` refuses a home or office subnet and the
+`LAKANA_LAUNCHER__EGRESS_REFUSED=192.168.1.0/24,100.64.0.0/10` refuses a home or office subnet and the
 Tailscale range; run `docker compose up -d` after changing it.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `LAKANA_EGRESS_REFUSED` in `.env`, which sets `LAKANA_LAUNCHER__EGRESS_REFUSED` on the `launcher` service | empty | Comma-separated IPv4 or IPv6 CIDR ranges or single addresses (an address means that one host), at most 64. Blank entries are ignored. An IPv4-mapped IPv6 entry such as `::ffff:192.168.1.10` is read as its IPv4 form (`192.168.1.10`), which the launcher's log notes. |
+| `LAKANA_LAUNCHER__EGRESS_REFUSED` in `.env`, for the `launcher` service | empty | Comma-separated IPv4 or IPv6 CIDR ranges or single addresses (an address means that one host), at most 64. Blank entries are ignored. An IPv4-mapped IPv6 entry such as `::ffff:192.168.1.10` is read as its IPv4 form (`192.168.1.10`), which the launcher's log notes. |
 
 A malformed entry stops the launcher at start, and `docker compose logs launcher` names it:
 
@@ -200,9 +200,9 @@ A build, task or connection test that tries a refused address fails with
 metadata or internal address, which nothing Lakana starts may reach` (a task and a connection
 test add `give the connection an address outside the Lakana stack (lakana connection update)`);
 a task's database connection writes `lakana-relay: refused <host>:<port>: …` to the task's log.
-If the address is one the task should reach, take it out of `LAKANA_EGRESS_REFUSED`, or give the
+If the address is one the task should reach, take it out of `LAKANA_LAUNCHER__EGRESS_REFUSED`, or give the
 index or connection an address outside the refused ranges. With
-`LAKANA_EGRESS_UPSTREAM_PROXY`, the proxy refuses these addresses before it asks your company's
+`LAKANA_EGRESS__UPSTREAM_PROXY`, the proxy refuses these addresses before it asks your company's
 proxy; that proxy resolves a name again, so keep internal ranges refused in its own rules too.
 
 ## Webhook network settings

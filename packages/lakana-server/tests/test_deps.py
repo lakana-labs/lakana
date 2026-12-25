@@ -22,6 +22,7 @@ from lakana_core.config import StorageConfig, ViewAuditConfig
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.models import Principal, PrincipalType
 from lakana_server.deps import get_catalog, get_session
+from lakana_server.settings import ServerAuditConfig
 from tests.conftest import fake_request
 
 
@@ -355,7 +356,7 @@ def test_get_query_service_uses_the_configured_lease(session: Session, tmp_path:
                     settings=SimpleNamespace(
                         run=RunConfig(lease_seconds=7, renew_seconds=2),
                         query_limits=QueryLimitsConfig(),
-                        view_audit=ViewAuditConfig(),
+                        audit=ServerAuditConfig(),
                     )
                 )
             )
@@ -385,7 +386,7 @@ def test_get_query_service_uses_the_configured_cap(session: Session) -> None:
                         settings=SimpleNamespace(
                             run=RunConfig(lease_seconds=7, renew_seconds=2),
                             query_limits=QueryLimitsConfig(running_per_principal=configured),
-                            view_audit=ViewAuditConfig(enabled=False),
+                            audit=ServerAuditConfig(views_enabled=False),
                         )
                     )
                 )
@@ -426,14 +427,14 @@ def test_get_run_service_passes_the_configured_lease(session: Session, tmp_path:
 
 def test_the_undo_period_comes_from_the_settings() -> None:
     """`get_undo_days` reads `LAKANA_TABLES__UNDO_DAYS` from the app's settings."""
-    from lakana_core.config import TableUndoConfig
+    from lakana_core.config import TablesConfig
     from lakana_server.deps import get_undo_days
 
     request = cast(
         Request,
         SimpleNamespace(
             app=SimpleNamespace(
-                state=SimpleNamespace(settings=SimpleNamespace(tables=TableUndoConfig(undo_days=2)))
+                state=SimpleNamespace(settings=SimpleNamespace(tables=TablesConfig(undo_days=2)))
             )
         ),
     )
@@ -442,10 +443,10 @@ def test_the_undo_period_comes_from_the_settings() -> None:
 
 def test_the_expiry_warning_comes_from_the_settings() -> None:
     """`get_expiry_warning_days` reads `LAKANA_TABLES__EXPIRY_WARNING_DAYS`."""
-    from lakana_core.config import TableUndoConfig
+    from lakana_core.config import TablesConfig
     from lakana_server.deps import get_expiry_warning_days
 
-    tables = TableUndoConfig(expiry_warning_days=4)
+    tables = TablesConfig(expiry_warning_days=4)
     request = cast(
         Request,
         SimpleNamespace(
@@ -456,19 +457,17 @@ def test_the_expiry_warning_comes_from_the_settings() -> None:
 
 
 def test_get_view_audit_reads_the_settings() -> None:
-    """The catalog's view audit is `LAKANA_VIEW_AUDIT__*` of the running server."""
+    """The catalog's view audit is `LAKANA_AUDIT__VIEW*` of the running server."""
     from lakana_server.deps import get_view_audit
 
-    configured = ViewAuditConfig(enabled=False, window_minutes=5)
+    configured = ServerAuditConfig(views_enabled=False, view_window_minutes=5)
     request = cast(
         Request,
         SimpleNamespace(
-            app=SimpleNamespace(
-                state=SimpleNamespace(settings=SimpleNamespace(view_audit=configured))
-            )
+            app=SimpleNamespace(state=SimpleNamespace(settings=SimpleNamespace(audit=configured)))
         ),
     )
-    assert get_view_audit(request) is configured
+    assert get_view_audit(request) == ViewAuditConfig(enabled=False, window_minutes=5)
 
 
 def test_the_main_language_comes_from_the_settings() -> None:

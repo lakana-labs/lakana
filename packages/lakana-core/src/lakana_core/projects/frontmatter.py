@@ -56,6 +56,10 @@ from lakana_core.projects.project_config import (
 )
 from lakana_core.projects.yaml_loader import YamlError, load_yaml
 
+_INCREMENTAL_KEY_REMOVED = (
+    "`incremental_key` is no longer a key of the front matter; write `write: append` and name the "
+    "column with `watermark:`"
+)
 _OPENING = re.compile(r"\A(\s*)/\*[ \t]*lakana[ \t]*\n")
 """A lakana block at the very start, after optional whitespace."""
 
@@ -212,14 +216,12 @@ class AssetMetadata(SafeTextModel):
     tags
         Free-form tags.
     materialize
-        ``table``, ``view`` or ``incremental``.
-    incremental_key
-        The watermark column; required exactly when ``incremental``.
+        What the asset is: ``table`` or ``view``.
     evolve_schema
         Let a replace or an append give the table the schema of the asset's result.
     write
-        ``replace``, ``append``, ``merge`` or ``history``; `None` when the asset does not say (it
-        then replaces, or appends for ``materialize: incremental``).
+        How a run changes the table: ``replace``, ``append``, ``merge`` or ``history``; `None`
+        when the asset does not say (it then replaces).
     kind
         ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``; `None` when the asset does
         not say.
@@ -270,7 +272,6 @@ class AssetMetadata(SafeTextModel):
     owner: str | None = None
     tags: tuple[str, ...] = ()
     materialize: Materialize | None = None
-    incremental_key: str | None = None
     evolve_schema: StrictBool | None = None
     write: Literal["replace", "append", "merge", "history"] | None = None
     kind: Literal["fact", "dimension", "wide", "staging", "feature"] | None = None
@@ -289,30 +290,6 @@ class AssetMetadata(SafeTextModel):
     retries: int | None = Field(default=None, ge=0, le=MAX_RETRIES, strict=True)
     retry_delay: Duration | None = None
     timeout: PositiveDuration | None = None
-
-    @field_validator("incremental_key")
-    @classmethod
-    def _incremental_key_is_safe(cls, value: str | None) -> str | None:
-        """Refuse an incremental key with an unsafe character.
-
-        Parameters
-        ----------
-        value
-            The field's value.
-
-        Returns
-        -------
-        str or None
-            `value`.
-
-        Raises
-        ------
-        ValueError
-            If it has an unsafe character.
-        """
-        if value is not None and unsafe_identifier(value):
-            raise ValueError(f"incremental_key {IDENTIFIER_MESSAGE}")
-        return value
 
     @field_validator("write", mode="before")
     @classmethod
@@ -1087,20 +1064,26 @@ def parse_front_matter(text: str, *, path: str, limits: DeployLimits | None = No
         return FrontMatter(metadata=AssetMetadata(), body=split.body, body_line=1, block_line=None)
     block_line = split.block_line
     raw = split.raw
-    python_only = [
+    refused = [
         ProjectIssue(path, block_line, _PYTHON_ONLY.format(key=key, declaration=declaration))
         for key, declaration in _PYTHON_ONLY_KEYS.items()
         if key in raw
     ]
-    raw = {key: value for key, value in raw.items() if key not in _PYTHON_ONLY_KEYS}
+    if "incremental_key" in raw:
+        refused.append(ProjectIssue(path, block_line, _INCREMENTAL_KEY_REMOVED))
+    raw = {
+        key: value
+        for key, value in raw.items()
+        if key not in _PYTHON_ONLY_KEYS and key != "incremental_key"
+    }
     try:
         metadata = AssetMetadata.model_validate(raw)
     except pydantic.ValidationError as exc:
         raise ProjectValidationError(
-            [*python_only, *pydantic_issues(exc, path=path, line=block_line)]
+            [*refused, *pydantic_issues(exc, path=path, line=block_line)]
         ) from exc
-    if python_only:
-        raise ProjectValidationError(python_only)
+    if refused:
+        raise ProjectValidationError(refused)
     return FrontMatter(
         metadata=metadata,
         body=split.body,
@@ -1160,18 +1143,6 @@ def consistency_issues(
     list of ProjectIssue
         Empty when consistent.
     """
-    issues: list[ProjectIssue] = []
-    incremental = metadata.materialize == "incremental"
-    if incremental and metadata.incremental_key is None:
-        issues.append(
-            ProjectIssue(path, line, "incremental_key is required for materialize: incremental")
-        )
-    if not incremental and metadata.incremental_key is not None:
-        issues.append(
-            ProjectIssue(
-                path, line, "incremental_key is allowed only with materialize: incremental"
-            )
-        )
     rules = [
         *write_rule_issues(
             metadata.write,
@@ -1184,5 +1155,4 @@ def consistency_issues(
         ),
         *key_issues(metadata.key),
     ]
-    issues.extend(ProjectIssue(path, line, message) for message in rules)
-    return issues
+    return [ProjectIssue(path, line, message) for message in rules]

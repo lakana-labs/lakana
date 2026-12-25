@@ -28,7 +28,7 @@ from lakana_server.api.platform.sign_in import client_bucket, network_bucket
 from lakana_server.app import create_app
 from lakana_server.auth_rate_limit import AuthAuditLimiter
 from lakana_server.deps import PASSKEY_FIRST_ROUTES, TOKEN_ONLY_ROUTES
-from lakana_server.settings import Settings, UiConfig
+from lakana_server.settings import ServerBootstrapConfig, Settings, UiConfig
 from tests.api.platform.test_oidc_sign_in import _app as oidc_app
 from tests.conftest import _TEST_MASTER_KEY, AUTH_HEADER, PUBLIC, write_ui_dist
 from tests.oidc_fake import ISSUER as OIDC_ISSUER
@@ -372,7 +372,7 @@ def test_the_options_limit_is_its_own_setting(
     configured = settings.model_copy(
         update={"ui": UiConfig(enabled=True, passkey_options_per_ip_per_minute=3)}
     )
-    configured.auth_audit.per_ip_per_minute = 1
+    configured.audit.sign_in_failures_per_ip_per_minute = 1
     with TestClient(create_app(configured), base_url=PUBLIC, headers={"Origin": PUBLIC}) as c:
         codes = [c.post("/api/v1/sign-in/passkey/options").status_code for _ in range(4)]
     assert codes == [200, 200, 200, 429]
@@ -472,8 +472,7 @@ def pending(
     database.chmod(0o644)
     settings = Settings(
         database=DatabaseConfig(url=f"sqlite:///{database}"),
-        bootstrap_pat_key_id="testkey",
-        bootstrap_pat_secret="testsecret",
+        bootstrap=ServerBootstrapConfig(pat_key_id="testkey", pat_secret="testsecret"),
         secrets=SecretsConfig(master_key=_TEST_MASTER_KEY),
         ui=UiConfig(enabled=True),
     )

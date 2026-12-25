@@ -71,11 +71,10 @@ lakana row-filter list --principal alice
 `list` takes `--principal`, `--group` or `--env` to narrow the list, and without them lists every
 filter; it shows the id of each filter, which `revoke` needs. The `expression` is shown with the column names the table has now:
 after a column was renamed, a filter on it is listed under the new name. The `bound` column says whether the
-filter follows its columns through such a rename: `yes` for every filter you create now. `no` marks
-a filter of an earlier release that is not bound yet: right after an upgrade the worker binds them over
-the next passes, and only a filter that stays `no` after that, which Lakana could not bind exactly,
-keeps refusing reads after a rename until you create it again and revoke the old one ([Row filters and column masks follow
-renamed columns](../explanation/upgrades.md#row-filters-and-column-masks-follow-renamed-columns)).
+filter follows its columns through such a rename: `yes` for every filter you create now. `no` marks a filter from before
+release 0.22 that came back with a restored table (`lakana table undrop`, `lakana env restore`): it
+does not follow its columns, and every read of the people it applies to is refused as unreadable.
+Create the filter again for the column it is meant for, then revoke the old one.
 
 `$ROW_FILTER_ID` is the id that `list` printed:
 
@@ -365,12 +364,8 @@ name of today. A rename that is undone leaves the filter as it was.
 A filter on a raw-zone (external) table stays bound to the column's name, as its files are read by
 name.
 
-A filter that an earlier release created is not bound to field ids until Lakana has bound it (see
-[Upgrading Lakana](../explanation/upgrades.md#row-filters-and-column-masks-follow-renamed-columns)). Such a filter keeps the earlier rule: after a
-column it reads was renamed or replaced, a read by the filtered person is refused with
-`` `gold.customers` has a row filter or column mask that uses column `region`, and a column was
-renamed or replaced since the policy was created ...``. Create the filter again for the column it
-is meant for, then revoke the old one: the new filter is bound and follows the column from then on.
-
-A filter stored by an earlier release is judged by the same rule, even if its text would not be
-accepted by `create` today.
+A filter from before release 0.22 that came back with a restored table is not bound to its columns.
+Every read of the people it applies to is then refused with `A row filter or column mask stored on
+this table could not be read ...`. Create the filter again for the column it is meant for, then
+revoke the old one; do not revoke the old one first, or the person sees every row
+until the new one exists.

@@ -170,7 +170,7 @@ class AuditingAuthorization:
         else:
             logger.info(
                 "AUTHORIZATION_DENIED not recorded in the audit table, because principal %s "
-                "is over LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE: action=%s object=%s",
+                "is over LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE: action=%s object=%s",
                 principal.id,
                 action.value,
                 _describe(securable),

@@ -113,7 +113,6 @@ def test_a_key_column_must_not_be_empty() -> None:
         (None, ("id",), None, "table", []),
         ("append", ("id",), "ts", "table", []),
         (None, ("id",), None, "view", []),
-        (None, ("id",), None, "incremental", []),
         (
             "replace",
             (),
@@ -265,10 +264,6 @@ def test_history_is_for_dimensions_and_describes_its_own_columns(
         (
             {"write": "history", "materialize": "view"},
             ["`materialize: view` cannot take `write:`"],
-        ),
-        (
-            {"write": "history", "materialize": "incremental", "incremental_key": "t"},
-            ["use one: `write: append` with `watermark:` replaces `materialize: incremental`"],
         ),
     ],
 )

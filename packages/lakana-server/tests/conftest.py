@@ -26,7 +26,7 @@ from lakana_core.db import create_engine
 from lakana_core.models import Base
 from lakana_server.app import create_app
 from lakana_server.auth_rate_limit import AuthAuditLimiter
-from lakana_server.settings import Settings, UiConfig
+from lakana_server.settings import ServerBootstrapConfig, Settings, UiConfig
 from lakana_server.sign_in_audit import SignInAuditLimiter
 from lakana_server.ui import CSP_FILE
 
@@ -354,8 +354,7 @@ def settings(tmp_path: Path, catalog_template: Path) -> Settings:
     shutil.copyfile(catalog_template, database)
     return Settings(
         database=DatabaseConfig(url=f"sqlite:///{database}"),
-        bootstrap_pat_key_id="testkey",
-        bootstrap_pat_secret="testsecret",
+        bootstrap=ServerBootstrapConfig(pat_key_id="testkey", pat_secret="testsecret"),
         secrets=SecretsConfig(master_key=_TEST_MASTER_KEY),
     )
 
@@ -384,8 +383,7 @@ def _openapi_text(tmp_path_factory: pytest.TempPathFactory, catalog_template: Pa
     shutil.copyfile(catalog_template, database)
     settings = Settings(
         database=DatabaseConfig(url=f"sqlite:///{database}"),
-        bootstrap_pat_key_id="testkey",
-        bootstrap_pat_secret="testsecret",
+        bootstrap=ServerBootstrapConfig(pat_key_id="testkey", pat_secret="testsecret"),
         secrets=SecretsConfig(master_key=_TEST_MASTER_KEY),
     )
     return json.dumps(create_app(settings).openapi())
@@ -510,7 +508,7 @@ def fake_request(
         auth_audit_limiter=limiter or AuthAuditLimiter(1000),
         denial_audit_limiter=DenialAuditLimiter(1000),
         sign_in_audit_limiter=sign_in_limiter or SignInAuditLimiter(15 * 60.0),
-        settings=SimpleNamespace(ui=UiConfig()),
+        settings=SimpleNamespace(ui=UiConfig(enabled=False)),
     )
     return cast(
         Request,

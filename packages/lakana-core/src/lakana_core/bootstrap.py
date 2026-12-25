@@ -97,7 +97,7 @@ def ensure_bootstrap_principal(session: Session, name: str) -> PrincipalRef:
     session
         Database session.
     name
-        The principal's name, from `Settings.bootstrap_admin`.
+        The principal's name, from `Settings.bootstrap.admin`.
 
     Returns
     -------
@@ -247,7 +247,7 @@ def write_token_file(path: Path, token: str) -> None:
     except OSError as exc:
         raise ConflictError(
             f"Could not write the first administrator's token to {path}: {exc.strerror}. Point "
-            "LAKANA_BOOTSTRAP_TOKEN_FILE at a path in a directory the server's user can write."
+            "LAKANA_BOOTSTRAP__TOKEN_FILE at a path in a directory the server's user can write."
         ) from exc
     try:
         fd = os.open(
@@ -259,13 +259,13 @@ def write_token_file(path: Path, token: str) -> None:
         raise ConflictError(
             f"The first administrator's token cannot be written: {path} already exists (a file "
             "or a symlink). It may hold an earlier token; remove it after use, or point "
-            "LAKANA_BOOTSTRAP_TOKEN_FILE at a path that does not exist, then start the "
+            "LAKANA_BOOTSTRAP__TOKEN_FILE at a path that does not exist, then start the "
             "server again."
         ) from exc
     except OSError as exc:
         raise ConflictError(
             f"Could not write the first administrator's token to {path}: {exc.strerror}. Point "
-            "LAKANA_BOOTSTRAP_TOKEN_FILE at a path in a directory the server's user can write."
+            "LAKANA_BOOTSTRAP__TOKEN_FILE at a path in a directory the server's user can write."
         ) from exc
     try:
         with os.fdopen(fd, "w") as handle:
@@ -278,7 +278,7 @@ def write_token_file(path: Path, token: str) -> None:
             path.unlink()
         raise ConflictError(
             f"Could not write the first administrator's token to {path}: {exc.strerror}. Point "
-            "LAKANA_BOOTSTRAP_TOKEN_FILE at a path on a disk that has room and accepts writes."
+            "LAKANA_BOOTSTRAP__TOKEN_FILE at a path on a disk that has room and accepts writes."
         ) from exc
 
 
@@ -327,10 +327,10 @@ def bootstrap_if_needed(
 
     1. Ensures the principal named `name` exists, reactivating it if it
        was deactivated; reactivation removes its passkeys, ends its browser sessions and
-       withdraws its open sign-in links. **This is the principal `Settings.bootstrap_admin`
+       withdraws its open sign-in links. **This is the principal `Settings.bootstrap.admin`
        names, not necessarily a freshly created one** — recovery grants
        instance ADMIN to whoever already holds that name, so an operator
-       must never point `bootstrap_admin` at the name of an existing,
+       must never point it at the name of an existing,
        unrelated user.
     2. Revokes every unrevoked PAT that principal already has, so the one
        PAT this call mints is the only working credential for it
@@ -356,17 +356,17 @@ def bootstrap_if_needed(
     session
         Database session.
     name
-        The bootstrap principal's name, from `Settings.bootstrap_admin`.
+        The bootstrap principal's name, from `Settings.bootstrap.admin`.
     key_id
         A specific key_id to issue the recovery PAT with, instead of a
-        random one. Set only from `Settings.bootstrap_pat_key_id`
+        random one. Set only from `Settings.bootstrap.pat_key_id`
         (test/dev configuration) — `None` in production.
     secret
         A specific secret to issue the recovery PAT with. Same
         restriction as `key_id`.
     token_file
         Where to write a randomly minted token. Required when `key_id` is `None`; unused when a
-        credential is supplied. From `Settings.bootstrap_token_file`.
+        credential is supplied. From `Settings.bootstrap.token_file`.
 
     Returns
     -------
@@ -390,25 +390,25 @@ def bootstrap_if_needed(
         return None
     if (key_id is None) != (secret is None):
         raise ValidationError(
-            "Only one of LAKANA_BOOTSTRAP_PAT_KEY_ID and LAKANA_BOOTSTRAP_PAT_SECRET is set, and "
+            "Only one of LAKANA_BOOTSTRAP__PAT_KEY_ID and LAKANA_BOOTSTRAP__PAT_SECRET is set, and "
             "a token cannot be made from half a credential. Set both, or neither and set "
-            "LAKANA_BOOTSTRAP_TOKEN_FILE to have a new token written to a file."
+            "LAKANA_BOOTSTRAP__TOKEN_FILE to have a new token written to a file."
         )
     if key_id is None and token_file is None:
         raise ValidationError(
             "The server has to create the first administrator and no token was supplied, so "
-            "it would write a new token to a file, but LAKANA_BOOTSTRAP_TOKEN_FILE is not "
+            "it would write a new token to a file, but LAKANA_BOOTSTRAP__TOKEN_FILE is not "
             "set. Set it to a path only the server's user can reach (for example "
-            "/var/lib/lakana/bootstrap-token), or supply LAKANA_BOOTSTRAP_PAT_KEY_ID and "
-            "LAKANA_BOOTSTRAP_PAT_SECRET."
+            "/var/lib/lakana/bootstrap-token), or supply LAKANA_BOOTSTRAP__PAT_KEY_ID and "
+            "LAKANA_BOOTSTRAP__PAT_SECRET."
         )
     if key_id is not None and _pat_key_id_exists(session, key_id):
         raise ConflictError(
             f"The first administrator cannot be restored: the key id {key_id!r} in "
-            "LAKANA_BOOTSTRAP_PAT_KEY_ID is already used by an earlier token (a revoked token "
-            "keeps its key id). Set LAKANA_BOOTSTRAP_PAT_KEY_ID and LAKANA_BOOTSTRAP_PAT_SECRET "
+            "LAKANA_BOOTSTRAP__PAT_KEY_ID is already used by an earlier token (a revoked token "
+            "keeps its key id). Set LAKANA_BOOTSTRAP__PAT_KEY_ID and LAKANA_BOOTSTRAP__PAT_SECRET "
             "to a new pair (a key id never used before, for example 16 random hex digits), or "
-            "remove both and set LAKANA_BOOTSTRAP_TOKEN_FILE to have a new token written to a "
+            "remove both and set LAKANA_BOOTSTRAP__TOKEN_FILE to have a new token written to a "
             "file; then start the server again."
         )
     authz = AllowAllAuthorization()

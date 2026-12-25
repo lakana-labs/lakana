@@ -44,11 +44,11 @@ What the log does **not** record:
   no event for the commit. A commit that removes or replaces a column is recorded as
   `TABLE_SCHEMA_CHANGED`.
 - **All of a burst of refusals.** To keep the log bounded, an `AUTHORIZATION_DENIED` past
-  `LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE` (30 by default) per principal per minute is
+  `LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE` (30 by default) per principal per minute is
   refused but not written to the table; it goes to the process log, and the next event says how
   many were left out. The first refusal of each action is always written.
-- **Reading other people's events, when switched off.** `LAKANA_VIEW_AUDIT__ENABLED=false` stops
-  the `ACTIVITY_VIEWED` events (`true` by default); the window is `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`.
+- **Reading other people's events, when switched off.** `LAKANA_AUDIT__VIEWS_ENABLED=false` stops
+  the `ACTIVITY_VIEWED` events (`true` by default); the window is `LAKANA_AUDIT__VIEW_WINDOW_MINUTES`.
   It never stops `SOURCE_VIEWED`: a read of a deployed file is always recorded, with the same window.
 - **Each successful sign-in.** One per token every 15 minutes (`LAKANA_AUDIT__SIGN_IN_WINDOW_MINUTES`;
   `0` records every request), with the number of those left out in `detail.suppressed`.
@@ -81,7 +81,7 @@ lakana token issue auditor audit-export
 
 The last command prints the token once. Keep it where only the scheduled job can read it.
 
-Reading other people's events is itself recorded, unless `LAKANA_VIEW_AUDIT__ENABLED=false` (`ACTIVITY_VIEWED`, once per person and view per
+Reading other people's events is itself recorded, unless `LAKANA_AUDIT__VIEWS_ENABLED=false` (`ACTIVITY_VIEWED`, once per person and view per
 hour), and if that event cannot be written the read is refused. Take the right away from a person
 with `lakana grant revoke`. `lakana access explain NAME` shows what a principal may do.
 

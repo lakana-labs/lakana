@@ -113,7 +113,7 @@ How the larger pieces are meant to work:
   groups like a built-in role. They come before v1.0.0, in M10 (#443). This page promised a
   review of them for when M7 designed its access screens; that review is closed, and on
   2026-12-06 it brought them into scope.
-- **Web interface.** Built (M7, 0.23.1) and off by default (`LAKANA_UI__ENABLED`): sign-in, the
+- **Web interface.** Built (M7, 0.23.1) and on by default (`LAKANA_UI__ENABLED=false` turns it off): sign-in, the
   catalog and lineage, runs with logs and check results, deploys, a one-query SQL editor,
   administration of users, groups, grants, tokens and connections, loading a file, and a
   first-run tour. The remaining screens (#832) and the other follow-ups come in M11. It

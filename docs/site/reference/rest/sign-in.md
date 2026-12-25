@@ -124,7 +124,7 @@ Answer fields: `SignInOut`
 
 Issue the setup link that signs the first administrator in
 
-Only the server operator's bootstrap token (the one the server wrote to `LAKANA_BOOTSTRAP_TOKEN_FILE` or was given) may ask, and only while the first administrator has no passkey; afterwards 409 names a recovery link instead. The link works once, for 10 minutes; earlier open setup links are withdrawn.
+Only the server operator's bootstrap token (the one the server wrote to `LAKANA_BOOTSTRAP__TOKEN_FILE` or was given) may ask, and only while the first administrator has no passkey; afterwards 409 names a recovery link instead. The link works once, for 10 minutes; earlier open setup links are withdrawn.
 
 Answers:
 

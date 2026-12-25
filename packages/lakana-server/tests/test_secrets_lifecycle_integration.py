@@ -31,7 +31,7 @@ from lakana_core.secrets.keys import EnvKeyProvider
 from lakana_server.api.platform.sessions import NO_SESSION
 from lakana_server.app import create_app
 from lakana_server.browser_session import INTERFACE_OFF
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 from tests.conftest import AUTH_HEADER
 
 pytestmark = pytest.mark.integration
@@ -51,8 +51,7 @@ def test_secret_values_are_absent_from_the_secrets_routes_audit_log_row_and_log(
     with shared_postgres(schema="orm") as pg:
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
-            bootstrap_pat_key_id="testkey",
-            bootstrap_pat_secret="testsecret",
+            bootstrap=ServerBootstrapConfig(pat_key_id="testkey", pat_secret="testsecret"),
             secrets=SecretsConfig(master_key=_MASTER_KEY),
         )
 

@@ -218,7 +218,7 @@ def _refuse(
     else:
         logger.info(
             "CONNECTION_CREDENTIAL_REFUSED not recorded in the audit table, because principal "
-            "%s is over LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE: reason=%s connection=%s "
+            "%s is over LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE: reason=%s connection=%s "
             "asset=%s task_run_id=%s",
             p.id,
             reason,

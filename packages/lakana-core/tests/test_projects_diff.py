@@ -98,14 +98,10 @@ def test_adopted_with_a_previous_manifest() -> None:
     assert diff.removed == ()
 
 
-def test_incremental_key_alone_is_a_materialization_change() -> None:
+def test_the_watermark_alone_is_a_materialization_change() -> None:
     """Changing only the watermark column is reported, with nothing else changing."""
-    before = make_asset(
-        "s.inc", metadata=AssetMetadata(materialize="incremental", incremental_key="ts")
-    )
-    after = make_asset(
-        "s.inc", metadata=AssetMetadata(materialize="incremental", incremental_key="updated_at")
-    )
+    before = make_asset("s.inc", metadata=AssetMetadata(write="append", watermark="ts"))
+    after = make_asset("s.inc", metadata=AssetMetadata(write="append", watermark="updated_at"))
     diff = diff_manifests(_manifest(before), _manifest(after), existing_unowned=set())
     assert diff.materialization_changed == ("s.inc",)
     assert diff.sql_changed == () and diff.metadata_changed == ()
@@ -115,13 +111,11 @@ def test_evolve_schema_alone_is_a_materialization_change() -> None:
     """Flipping only `evolve_schema` is reported, with nothing else changing."""
     before = make_asset(
         "s.inc",
-        metadata=AssetMetadata(
-            materialize="incremental", incremental_key="ts", evolve_schema=False
-        ),
+        metadata=AssetMetadata(write="append", watermark="ts", evolve_schema=False),
     )
     after = make_asset(
         "s.inc",
-        metadata=AssetMetadata(materialize="incremental", incremental_key="ts", evolve_schema=True),
+        metadata=AssetMetadata(write="append", watermark="ts", evolve_schema=True),
     )
     diff = diff_manifests(_manifest(before), _manifest(after), existing_unowned=set())
     assert diff.materialization_changed == ("s.inc",)
@@ -136,8 +130,6 @@ def test_a_changed_output_or_retention_is_a_materialization_change() -> None:
                     "table": "models.churn",
                     "kind": "python",
                     "materialize": "artifact" if output == "artifact" else "table",
-                    "write_mode": "artifact" if output == "artifact" else "replace",
-                    "incremental_key": None,
                     "evolve_schema": False,
                     "output": output,
                     "keep_versions": keep,
@@ -163,8 +155,6 @@ def test_a_version_2_entry_against_a_version_3_table_entry_is_no_change() -> Non
         "table": "gold.t",
         "kind": "python",
         "materialize": "table",
-        "write_mode": "replace",
-        "incremental_key": None,
         "evolve_schema": False,
         "normalized_sql": "python:sha256:x",
         "metadata": {},
@@ -200,8 +190,6 @@ def _python_entry(**extra: object) -> dict[str, object]:
         "table": "gold.t",
         "kind": "python",
         "materialize": "table",
-        "write_mode": "replace",
-        "incremental_key": None,
         "evolve_schema": False,
         "output": "table",
         "keep_versions": None,
@@ -385,23 +373,18 @@ def test_a_changed_write_mode_is_a_materialization_change() -> None:
     assert diff.materialization_changed == ("s.customers",)
 
 
-def test_moving_to_the_new_spelling_or_upgrading_alone_is_no_change() -> None:
-    """`materialize: incremental` and `write: append` with the same column mean the same."""
-    old_spelling = make_asset(
-        "s.customers", metadata=AssetMetadata(materialize="incremental", incremental_key="ts")
-    )
-    new_spelling = _written("append", watermark="ts")
-    assert (
-        diff_manifests(
-            _manifest(old_spelling), _manifest(new_spelling), existing_unowned=set()
-        ).materialization_changed
-        == ()
-    )
-    stored = _manifest(old_spelling)
+def test_upgrading_from_the_release_before_is_no_change() -> None:
+    """0.25 called a table that is appended to `incremental` and wrote three more keys."""
+    current = _manifest(_written("append", watermark="ts"))
+    stored = _manifest(_written("append", watermark="ts"))
     for entry in stored["assets"]:
-        for key in ("write", "key", "watermark"):
-            del entry[key]  # what a release before write modes stored
-    diff = diff_manifests(stored, _manifest(new_spelling), existing_unowned=set())
+        entry |= {
+            "materialize": "incremental",
+            "write_mode": "append",
+            "first_write_mode": "create",
+            "incremental_key": "ts",
+        }
+    diff = diff_manifests(stored, current, existing_unowned=set())
     assert diff.materialization_changed == ()
 
 

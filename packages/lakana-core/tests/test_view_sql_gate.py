@@ -236,7 +236,7 @@ def test_the_gate_takes_a_table_ref_and_judges_its_own_policy(session: Session) 
     """The located table of "Defined in" is passed as it is, not as its dotted name."""
     env_id, legacy_id = ensure_table(session, "dev", "a.b", "c")
     analyst = _analyst(session)
-    legacy = TableRef("dev", NamespacePath.from_parts(["a.b"], allow_dots=True), "c")
+    legacy = TableRef("dev", NamespacePath(("a.b",)), "c")
     authz = GrantAuthorization(session)
     assert passes_content_gate(session, authz, analyst, "dev", legacy, [], False)
     session.add(

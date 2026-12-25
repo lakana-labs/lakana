@@ -223,8 +223,8 @@ lakana audit list --event-type ACTIVITY_VIEWED
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `LAKANA_VIEW_AUDIT__ENABLED` | `true` | Record the event; `false` turns it off. |
-| `LAKANA_VIEW_AUDIT__WINDOW_MINUTES` | `60` | Minutes during which the same view by the same person writes no second event (1 to 1,440). |
+| `LAKANA_AUDIT__VIEWS_ENABLED` | `true` | Record the event; `false` turns it off. |
+| `LAKANA_AUDIT__VIEW_WINDOW_MINUTES` | `60` | Minutes during which the same view by the same person writes no second event (1 to 1,440). |
 
 ### Other people's query text and column values in the audit log
 

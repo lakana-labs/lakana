@@ -100,7 +100,7 @@ OUTCOMES = frozenset(
 """What the check may report; anything else is a failed check."""
 
 NO_MASTER_KEY = (
-    "this worker cannot decrypt secrets: set LAKANA_SECRETS__MASTER_KEY_FILE as on the server"
+    "this worker cannot decrypt secrets: set LAKANA_SECRETS__MASTER_KEY as on the server"
 )
 CANNOT_DECRYPT = (
     "this worker cannot decrypt the connection's secret: check that its master key is the one "

@@ -6,11 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from lakana_core.config import DenialAuditConfig
 from lakana_core.db import create_engine
 from lakana_core.models import AuditEvent, AuditEventType
 from lakana_server.app import create_app
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerAuditConfig, Settings
 from tests.conftest import AUTH_HEADER
 
 RATE = 3
@@ -31,7 +30,7 @@ def limited_client(settings: Settings) -> Iterator[TestClient]:
         A client for the app with the small rate.
     """
     small = settings.model_copy(
-        update={"denial_audit": DenialAuditConfig(per_principal_per_minute=RATE)}
+        update={"audit": ServerAuditConfig(denials_per_principal_per_minute=RATE)}
     )
     with TestClient(create_app(small)) as client:
         yield client
@@ -104,7 +103,7 @@ def test_one_principals_flood_does_not_hide_anothers_denial(limited_client: Test
 def test_a_rate_of_zero_is_refused_at_startup() -> None:
     """A rate that would record nothing is a configuration error."""
     with pytest.raises(ValueError, match="per_principal_per_minute"):
-        DenialAuditConfig(per_principal_per_minute=0)
+        ServerAuditConfig(denials_per_principal_per_minute=0)
 
 
 def test_the_pending_count_is_written_as_a_summary_row_when_the_server_stops(
@@ -112,7 +111,7 @@ def test_the_pending_count_is_written_as_a_summary_row_when_the_server_stops(
 ) -> None:
     """Denials past the rate that no later row carried are not lost at a clean shutdown."""
     small = settings.model_copy(
-        update={"denial_audit": DenialAuditConfig(per_principal_per_minute=RATE)}
+        update={"audit": ServerAuditConfig(denials_per_principal_per_minute=RATE)}
     )
     with TestClient(create_app(small)) as client:
         mallory = _person(client, "mallory")

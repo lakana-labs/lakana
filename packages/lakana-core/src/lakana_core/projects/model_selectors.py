@@ -491,7 +491,7 @@ def prediction_rule_issues(asset: ParsedAsset) -> list[str]:
     if predictions is None:
         return []
     problems: list[str] = []
-    write, key, _, _ = normalized_write(asset.metadata)
+    write, key, _ = normalized_write(asset.metadata)
     shadows = any(selector.shadow for selector in asset.model_selectors)
     if shadows and write in ("merge", "history") and predictions.pointer not in key:
         problems.append(

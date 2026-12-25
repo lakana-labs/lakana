@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import shutil
 import socket
 import stat
 import subprocess
@@ -18,13 +20,14 @@ from conftest import FakeApi, invoke, make_state
 
 import lakana
 from lakana.cli import _profiles
+from lakana.cli._removed_settings import BUNDLE_RENAMED_SETTINGS, REMOVED_GROUPS
 from lakana.cli._state import CliError
 from lakana.cli.deploy import _init
 from lakana.errors import ConfigError
 
 _SAFE = re.compile(r"[A-Za-z0-9_\-+/=.:{}]*")
 """What a generated value may hold. Braces are plain text to Compose without a `$` (the empty
-JSON object of `LAKANA_INGESTION_ROOTS`)."""
+JSON object of `LAKANA_LAUNCHER__INGESTION_ROOTS`)."""
 
 
 def _env(path: Path) -> dict[str, str]:
@@ -82,15 +85,15 @@ def test_init_writes_compose_and_env_and_a_team_profile(tmp_path: Path, released
     assert stat.S_IMODE((target / ".env").stat().st_mode) == 0o600
     assert env["LAKANA_IMAGE"] == "ghcr.io/lakana-labs/lakana:0.4.0"
     assert (
-        env["LAKANA_BIND"] == "127.0.0.1"
-        and env["LAKANA_PORT"] == "8000"
+        env["LAKANA_PUBLISHED_ADDRESS"] == "127.0.0.1"
+        and env["LAKANA_PUBLISHED_PORT"] == "8000"
         and env["LAKANA_WORKERS"] == "2"
     )
     profile = _profiles.load(state.profile_path())["profiles"]["team"]
     assert profile["url"] == "http://127.0.0.1:8000"
     assert (
         profile["token"]
-        == f"lakana_pat_{env['LAKANA_BOOTSTRAP_PAT_KEY_ID']}_{env['LAKANA_BOOTSTRAP_PAT_SECRET']}"
+        == f"lakana_pat_{env['LAKANA_BOOTSTRAP__PAT_KEY_ID']}_{env['LAKANA_BOOTSTRAP__PAT_SECRET']}"
     )
     assert profile["default_environment"] == "dev"
 
@@ -115,7 +118,7 @@ def test_secrets_differ_between_runs_and_are_never_printed(tmp_path: Path, relea
         "LAKANA_S3_ACCESS_KEY",
         "LAKANA_S3_SECRET_KEY",
         "LAKANA_SECRETS__MASTER_KEY",
-        "LAKANA_BOOTSTRAP_PAT_SECRET",
+        "LAKANA_BOOTSTRAP__PAT_SECRET",
     ):
         assert ea[key] != eb[key]
         assert ea[key] not in ra.stdout + ra.stderr
@@ -214,7 +217,9 @@ def test_non_loopback_http_public_url_warns_about_plain_http(
     """A plain-`http://` `--public-url` naming a real host is also warned about."""
     state = make_state(tmp_path, FakeApi())
     result = invoke(
-        state, "bundle", "init", str(tmp_path / "b"), "--public-url", "http://lakana.example.com"
+        state,
+        *("bundle", "init", str(tmp_path / "b"), "--no-ui"),
+        *("--public-url", "http://lakana.example.com"),
     )
     assert result.exit_code == 0
     assert "plain HTTP" in result.stderr
@@ -272,10 +277,14 @@ def test_compose_services_wire_dependencies_and_healthchecks(
     assert s["setup"]["depends_on"]["server"]["condition"] == "service_healthy"
     assert s["setup"]["depends_on"]["bucket"]["condition"] == "service_completed_successfully"
     assert s["worker"]["depends_on"]["setup"]["condition"] == "service_completed_successfully"
-    assert s["server"]["ports"] == ["${LAKANA_BIND}:${LAKANA_PORT}:8000"]
+    assert s["server"]["ports"] == [
+        "${LAKANA_PUBLISHED_ADDRESS:?set LAKANA_PUBLISHED_ADDRESS in .env to the address to "
+        "publish on, such as 127.0.0.1}:${LAKANA_PUBLISHED_PORT:?set LAKANA_PUBLISHED_PORT in "
+        ".env to the port to publish on, such as 8000}:8000"
+    ]
     assert s["worker"]["deploy"]["replicas"] == "${LAKANA_WORKERS}"
-    assert "LAKANA_BOOTSTRAP_PAT_SECRET" in str(s["server"]["environment"])
-    assert "LAKANA_BOOTSTRAP_PAT_SECRET" not in str(s["worker"].get("environment", {}))
+    assert "LAKANA_BOOTSTRAP__PAT_SECRET" in str(s["server"]["environment"])
+    assert "LAKANA_BOOTSTRAP__PAT_SECRET" not in str(s["worker"].get("environment", {}))
 
 
 def _networks(service: dict) -> set[str]:
@@ -454,7 +463,7 @@ def test_env_bind_is_bracketed_for_ipv6_so_compose_ports_syntax_parses(
     target = tmp_path / "b"
     result = invoke(state, "bundle", "init", str(target), "--bind", bind)
     assert result.exit_code == 0, result.stderr
-    assert _env(target / ".env")["LAKANA_BIND"] == expected_lakana_bind
+    assert _env(target / ".env")["LAKANA_PUBLISHED_ADDRESS"] == expected_lakana_bind
 
 
 @pytest.mark.parametrize("image", ["ghcr.io/x image", "img;rm -rf", "a\nb", "im'g"])
@@ -637,7 +646,7 @@ _COMPOSE_BUILTINS = frozenset({"COMPOSE_PROJECT_NAME"})
 def test_every_compose_variable_has_a_matching_env_key(released: None) -> None:
     """A template typo in `${VAR}` would otherwise only be caught by the path-gated smoke test."""
     template = (Path(_init.__file__).parent / _init.TEMPLATE_NAME).read_text()
-    referenced = set(_VAR_RE.findall(template)) - _COMPOSE_BUILTINS
+    referenced = set(_VAR_RE.findall(template)) - _COMPOSE_BUILTINS - {"LAKANA_RENAMED_SETTING"}
     generated = set(
         _init.generate_env(image="x", task_image="y", bind="127.0.0.1", port=8000, workers=2).keys()
     )
@@ -859,7 +868,7 @@ def test_neither_new_service_gets_the_bootstrap_secret(tmp_path: Path, released:
     """The extra workers read the shared block only, as `worker` does."""
     s, _ = _bundle_services(tmp_path)
     for service in ("worker-interactive", "worker-pipeline"):
-        assert "LAKANA_BOOTSTRAP_PAT_SECRET" not in str(s[service]["environment"])
+        assert "LAKANA_BOOTSTRAP__PAT_SECRET" not in str(s[service]["environment"])
 
 
 def test_the_three_worker_services_share_one_cache_volume_and_nothing_else_does(
@@ -958,12 +967,12 @@ def test_the_worker_reaches_the_launcher_by_its_socket_and_runs_docker_by_defaul
     s = _services(tmp_path)
     worker = s["worker"]
 
-    assert worker["environment"]["LAKANA_RUN__RUNNER"] == "${LAKANA_RUNNER:-docker}"
+    assert worker["environment"]["LAKANA_RUN__RUNNER"] == "${LAKANA_RUN__RUNNER:-docker}"
     assert "launcher-socket:/run/lakana-launcher" in worker["volumes"]
     assert "task-work:/home/lakana/.cache/lakana-worker/attempts" in worker["volumes"]
     assert worker["depends_on"]["launcher"]["condition"] == "service_healthy"
     for kind in ("worker-interactive", "worker-pipeline"):
-        assert s[kind]["environment"]["LAKANA_RUN__RUNNER"] == "${LAKANA_RUNNER:-docker}"
+        assert s[kind]["environment"]["LAKANA_RUN__RUNNER"] == "${LAKANA_RUN__RUNNER:-docker}"
         assert s[kind]["volumes"] == worker["volumes"]
 
 
@@ -1006,7 +1015,7 @@ def test_the_egress_proxy_reads_the_key_and_holds_no_socket(tmp_path: Path, rele
     # In group 10001: the key is 0640 root:10001 in a set-group-id directory (the Dockerfile).
     assert egress["user"] == "10001:10001"
     assert egress["environment"] == {
-        "LAKANA_EGRESS__UPSTREAM_PROXY": "${LAKANA_EGRESS_UPSTREAM_PROXY:-}"
+        "LAKANA_EGRESS__UPSTREAM_PROXY": "${LAKANA_EGRESS__UPSTREAM_PROXY:-}"
     }
 
 
@@ -1049,28 +1058,31 @@ def test_the_task_image_follows_the_lakana_image(tmp_path: Path, released: None)
     invoke(make_state(tmp_path, FakeApi()), "bundle", "init", str(tmp_path / "b"))
     env = _env(tmp_path / "b" / ".env")
     assert env["LAKANA_TASK_IMAGE"] == "ghcr.io/lakana-labs/lakana-task:0.4.0"
-    assert (env["LAKANA_RUNNER"], env["LAKANA_DOCKER_SOCKET"]) == ("docker", "/var/run/docker.sock")
-    assert env["LAKANA_EGRESS_UPSTREAM_PROXY"] == ""
-    assert env["LAKANA_EGRESS_REFUSED"] == ""
+    assert (env["LAKANA_RUN__RUNNER"], env["LAKANA_DOCKER_SOCKET"]) == (
+        "docker",
+        "/var/run/docker.sock",
+    )
+    assert env["LAKANA_EGRESS__UPSTREAM_PROXY"] == ""
+    assert env["LAKANA_LAUNCHER__EGRESS_REFUSED"] == ""
 
 
 def test_the_launcher_refuses_the_ranges_of_the_env_file(tmp_path: Path, released: None) -> None:
-    """`LAKANA_EGRESS_REFUSED` reaches the launcher; empty by default, with a comment above it."""
+    """`LAKANA_LAUNCHER__EGRESS_REFUSED` reaches the launcher; empty by default, with a comment."""
     launcher = _services(tmp_path)["launcher"]
     lines = (tmp_path / "b" / ".env").read_text().splitlines()
 
     assert launcher["environment"]["LAKANA_LAUNCHER__EGRESS_REFUSED"] == (
-        "${LAKANA_EGRESS_REFUSED:-}"
+        "${LAKANA_LAUNCHER__EGRESS_REFUSED:-}"
     )
-    at = lines.index("LAKANA_EGRESS_REFUSED=''")
+    at = lines.index("LAKANA_LAUNCHER__EGRESS_REFUSED=''")
     assert lines[at - 1].startswith("# ") and "LAN address" in lines[at - 1]
-    assert lines[at - 2].startswith("LAKANA_EGRESS_UPSTREAM_PROXY=")
+    assert lines[at - 2].startswith("LAKANA_EGRESS__UPSTREAM_PROXY=")
 
 
 def test_the_launcher_gets_the_ingestion_roots_of_the_env_file(
     tmp_path: Path, released: None
 ) -> None:
-    """`LAKANA_INGESTION_ROOTS` reaches the launcher only; `{}` by default, with a comment above.
+    """`LAKANA_LAUNCHER__INGESTION_ROOTS` reaches the launcher only; `{}` by default, commented.
 
     Compose's default is blank, which the launcher reads as no roots, so a bundle whose `.env`
     predates the key starts as before.
@@ -1079,17 +1091,17 @@ def test_the_launcher_gets_the_ingestion_roots_of_the_env_file(
     lines = (tmp_path / "b" / ".env").read_text().splitlines()
 
     assert services["launcher"]["environment"]["LAKANA_LAUNCHER__INGESTION_ROOTS"] == (
-        "${LAKANA_INGESTION_ROOTS:-}"
+        "${LAKANA_LAUNCHER__INGESTION_ROOTS:-}"
     )
     assert [name for name, spec in services.items() if "INGESTION_ROOTS" in str(spec)] == [
         "launcher"
     ]
-    at = lines.index("LAKANA_INGESTION_ROOTS='{}'")
+    at = lines.index("LAKANA_LAUNCHER__INGESTION_ROOTS='{}'")
     comment = lines[at - 1]
     assert comment.startswith("# ")
     for words in ("JSON object", "absolute", "read-only", "directory", "sqlite_file"):
         assert words in comment, words
-    assert lines[at - 2] == "LAKANA_EGRESS_REFUSED=''"
+    assert lines[at - 2] == "LAKANA_LAUNCHER__EGRESS_REFUSED=''"
 
 
 def test_the_env_file_explains_the_four_task_container_keys(tmp_path: Path, released: None) -> None:
@@ -1098,12 +1110,12 @@ def test_the_env_file_explains_the_four_task_container_keys(tmp_path: Path, rele
     lines = (tmp_path / "b" / ".env").read_text().splitlines()
     keys = [line.partition("=")[0] for line in lines if line and line[0] != "#"]
     at = keys.index("LAKANA_IMAGE")
-    new = ["LAKANA_TASK_IMAGE", "LAKANA_RUNNER", "LAKANA_DOCKER_SOCKET"]
-    assert keys[at + 1 : at + 5] == [*new, "LAKANA_EGRESS_UPSTREAM_PROXY"]
-    for key in [*new, "LAKANA_EGRESS_UPSTREAM_PROXY"]:
+    new = ["LAKANA_TASK_IMAGE", "LAKANA_RUN__RUNNER", "LAKANA_DOCKER_SOCKET"]
+    assert keys[at + 1 : at + 5] == [*new, "LAKANA_EGRESS__UPSTREAM_PROXY"]
+    for key in [*new, "LAKANA_EGRESS__UPSTREAM_PROXY"]:
         above = lines[next(i for i, line in enumerate(lines) if line.startswith(f"{key}=")) - 1]
         assert above.startswith("# ") and len(above) > 20, key
-    assert "LAKANA_EGRESS_UPSTREAM_PROXY=''" in lines
+    assert "LAKANA_EGRESS__UPSTREAM_PROXY=''" in lines
 
 
 def test_a_task_image_option_overrides_the_derived_one(tmp_path: Path, released: None) -> None:
@@ -1234,6 +1246,152 @@ def test_the_launcher_is_healthy_only_while_it_listens(
         assert healthy()
 
 
+@pytest.mark.parametrize("old", sorted(BUNDLE_RENAMED_SETTINGS))
+def test_compose_names_the_new_name_of_an_old_one(old: str, tmp_path: Path, released: None) -> None:
+    """The template refuses each old name with a text that names the new one."""
+    target = tmp_path / "b"
+    invoke(make_state(tmp_path, FakeApi()), "bundle", "init", str(target))
+    guards = yaml.safe_load((target / "compose.yaml").read_text())["x-lakana-renamed-settings"]
+
+    assert set(guards) == {*BUNDLE_RENAMED_SETTINGS, *REMOVED_GROUPS}
+    assert guards[old].startswith(
+        f"${{{old}+${{LAKANA_RENAMED_SETTING:?{old} is now {BUNDLE_RENAMED_SETTINGS[old]}."
+    )
+
+
+@pytest.mark.parametrize("group", sorted(REMOVED_GROUPS))
+def test_compose_refuses_an_old_group_given_as_json(
+    group: str, tmp_path: Path, released: None
+) -> None:
+    target = tmp_path / "b"
+    invoke(make_state(tmp_path, FakeApi()), "bundle", "init", str(target))
+    guards = yaml.safe_load((target / "compose.yaml").read_text())["x-lakana-renamed-settings"]
+    assert guards[group].startswith(
+        f"${{{group}+${{LAKANA_RENAMED_SETTING:?{group} held a group of settings: "
+        f"set each value on its own, as {REMOVED_GROUPS[group]}, in .env"
+    )
+
+
+def _compose_config(directory: Path) -> subprocess.CompletedProcess[str]:
+    """Let Docker Compose read a bundle, which starts nothing.
+
+    Parameters
+    ----------
+    directory
+        The bundle's directory.
+
+    Returns
+    -------
+    subprocess.CompletedProcess of str
+        What ``docker compose config`` answered.
+    """
+    environ = {name: value for name, value in os.environ.items() if name[:7] != "LAKANA_"}
+    return subprocess.run(
+        ["docker", "compose", "config"],
+        cwd=directory,
+        env=environ,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="needs the docker compose command")
+def test_an_old_env_file_stops_docker_compose_and_a_renamed_one_keeps_its_meaning(
+    tmp_path: Path, released: None
+) -> None:
+    """An `.env` of 0.25.0 never publishes on another address or port: Compose refuses it."""
+    target = tmp_path / "b"
+    invoke(
+        make_state(tmp_path, FakeApi()),
+        *("bundle", "init", str(target), "--port", "8123", "--bind", "127.0.0.1"),
+    )
+    env = target / ".env"
+    new = env.read_text()
+    old = new
+    for before, after in BUNDLE_RENAMED_SETTINGS.items():
+        old = old.replace(f"\n{after}=", f"\n{before}=")
+
+    env.write_text(old)
+    refused = _compose_config(target)
+    env.write_text(new)
+    accepted = _compose_config(target)
+
+    assert refused.returncode != 0
+    assert "LAKANA_BIND is now LAKANA_PUBLISHED_ADDRESS" in refused.stderr
+    assert "LAKANA_PORT is now LAKANA_PUBLISHED_PORT" in refused.stderr
+    assert accepted.returncode == 0, accepted.stderr
+    [port] = yaml.safe_load(accepted.stdout)["services"]["server"]["ports"]
+    assert (port["host_ip"], port["published"]) == ("127.0.0.1", "8123")
+
+
+@pytest.mark.parametrize("output", ["table", "json"])
+def test_bundle_plan_lists_the_lines_to_change_and_writes_nothing(
+    output: str, tmp_path: Path
+) -> None:
+    """Every old name with its line, never a value, and a duplicate is to be deleted."""
+    env = tmp_path / ".env"
+    text = (
+        "# LAKANA_BIND=0.0.0.0\nLAKANA_BIND=127.0.0.1\nexport LAKANA_PORT = 8123\n"
+        "LAKANA_BOOTSTRAP_PAT_SECRET=a-secret\nLAKANA_RUNNER=local\n"
+        "LAKANA_RUN__RUNNER=docker\nLAKANA_WORKERS=2\n"
+        'LAKANA_DENIAL_AUDIT={"per_principal_per_minute": 5}\n'
+    )
+    env.write_text(text)
+
+    result = invoke(
+        make_state(tmp_path, FakeApi()), "--output", output, "bundle", "plan", str(tmp_path)
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert env.read_text() == text
+    assert "a-secret" not in result.output
+    if output == "json":
+        rows = json.loads(result.stdout)["items"]
+        assert [(row["line"], row["old"], row["new"]) for row in rows] == [
+            (2, "LAKANA_BIND", "LAKANA_PUBLISHED_ADDRESS"),
+            (3, "LAKANA_PORT", "LAKANA_PUBLISHED_PORT"),
+            (4, "LAKANA_BOOTSTRAP_PAT_SECRET", "LAKANA_BOOTSTRAP__PAT_SECRET"),
+            (5, "LAKANA_RUNNER", "LAKANA_RUN__RUNNER"),
+            (8, "LAKANA_DENIAL_AUDIT", REMOVED_GROUPS["LAKANA_DENIAL_AUDIT"]),
+        ]
+        assert "set each value on its own" in rows[4]["change"]
+        assert rows[3]["change"] == "delete this line: LAKANA_RUN__RUNNER is set on line 6"
+
+
+@pytest.mark.parametrize("env", ["LAKANA_BIND=127.0.0.1\n", "LAKANA_WORKERS=2\n"])
+@pytest.mark.parametrize("compose", ["services: {}\n", None], ids=["old", "missing"])
+def test_bundle_plan_asks_for_the_new_compose_file_first(
+    env: str, compose: str | None, tmp_path: Path
+) -> None:
+    """An old one refuses nothing, so no sentence may say that Compose does."""
+    (tmp_path / ".env").write_text(env)
+    if compose is not None:
+        (tmp_path / "compose.yaml").write_text(compose)
+
+    result = invoke(make_state(tmp_path, FakeApi()), "bundle", "plan", str(tmp_path))
+
+    assert result.exit_code == 0, result.stderr
+    said = " ".join(result.stderr.split())
+    assert said.startswith("Replace ") and "compose.yaml with the one of this version first" in said
+    assert "Do not run docker compose between the two edits" in said
+    assert "upgrades the database before the server refuses" in said
+    assert "Docker Compose refuses" not in said and "Nothing to change" not in said
+
+
+def test_bundle_plan_of_a_new_bundle_finds_nothing(tmp_path: Path, released: None) -> None:
+    """What `init` writes needs no change, and a missing `.env` is a named error."""
+    state = make_state(tmp_path, FakeApi())
+    invoke(state, "bundle", "init", str(tmp_path / "b"))
+
+    fresh = invoke(state, "bundle", "plan", str(tmp_path / "b"))
+    missing = invoke(state, "bundle", "plan", str(tmp_path / "none"))
+
+    assert fresh.exit_code == 0 and "Nothing to change" in fresh.stderr
+    assert "Replace" not in fresh.stderr
+    assert missing.exit_code == 8 and ".env" in missing.stderr
+
+
 def test_bundle_writes_the_public_url_and_names_the_setup_link_step(
     tmp_path: Path, released: None
 ) -> None:
@@ -1241,7 +1399,7 @@ def test_bundle_writes_the_public_url_and_names_the_setup_link_step(
     state = make_state(tmp_path, FakeApi())
     target = tmp_path / "b"
     result = invoke(
-        state, "bundle", "init", str(target), "--public-url", "https://lakana.example.com", "--ui"
+        state, "bundle", "init", str(target), "--public-url", "https://lakana.example.com"
     )
 
     assert result.exit_code == 0, result.stderr
@@ -1257,7 +1415,7 @@ def test_bundle_writes_the_public_url_and_names_the_setup_link_step(
 def test_bundle_without_public_url_uses_localhost(tmp_path: Path, released: None) -> None:
     """No `--public-url`: the interface is at `http://localhost:<port>`, and one line says so.
 
-    The interface stays off unless `--ui` asks for it, as on a server started by hand.
+    The interface is on, as on a server started by hand, unless `--no-ui` turns it off.
     """
     state = make_state(tmp_path, FakeApi())
     target = tmp_path / "b"
@@ -1266,7 +1424,7 @@ def test_bundle_without_public_url_uses_localhost(tmp_path: Path, released: None
     assert result.exit_code == 0, result.stderr
     env = _env(target / ".env")
     assert env["LAKANA_UI__PUBLIC_URL"] == "http://localhost:8000"
-    assert env["LAKANA_UI__ENABLED"] == "false"
+    assert env["LAKANA_UI__ENABLED"] == "true"
     said = [line for line in result.stderr.splitlines() if "http://localhost:8000" in line]
     assert len(said) == 1 and "LAKANA_UI__PUBLIC_URL" in said[0]
     assert _profiles.load(state.profile_path())["profiles"]["team"]["url"] == (
@@ -1281,7 +1439,7 @@ def test_a_loopback_public_url_gives_the_interface_localhost_on_the_bundle_port(
     """A loopback `--public-url` still serves the CLI profile; the interface uses `localhost`."""
     state = make_state(tmp_path, FakeApi())
     target = tmp_path / "b"
-    result = invoke(state, "bundle", "init", str(target), "--public-url", url, "--ui")
+    result = invoke(state, "bundle", "init", str(target), "--public-url", url)
 
     assert result.exit_code == 0, result.stderr
     assert _env(target / ".env")["LAKANA_UI__PUBLIC_URL"] == "http://localhost:8000"
@@ -1291,12 +1449,10 @@ def test_a_loopback_public_url_gives_the_interface_localhost_on_the_bundle_port(
 def test_bundle_refuses_an_ip_public_url_with_the_interface_on(
     tmp_path: Path, released: None
 ) -> None:
-    """Passkeys need a name: an IP address is refused with `--ui`, and nothing is written."""
+    """Passkeys need a name: an IP address is refused, and nothing is written."""
     state = make_state(tmp_path, FakeApi())
     target = tmp_path / "b"
-    result = invoke(
-        state, "bundle", "init", str(target), "--public-url", "https://10.0.0.5", "--ui"
-    )
+    result = invoke(state, "bundle", "init", str(target), "--public-url", "https://10.0.0.5")
 
     assert result.exit_code == 2
     assert (
@@ -1312,7 +1468,9 @@ def test_an_ip_public_url_without_the_interface_keeps_the_profile_and_uses_local
     """With the interface off an IP address still serves the CLI; the server gets `localhost`."""
     state = make_state(tmp_path, FakeApi())
     target = tmp_path / "b"
-    result = invoke(state, "bundle", "init", str(target), "--public-url", "https://10.0.0.5")
+    result = invoke(
+        state, "bundle", "init", str(target), "--no-ui", "--public-url", "https://10.0.0.5"
+    )
 
     assert result.exit_code == 0, result.stderr
     assert _env(target / ".env")["LAKANA_UI__PUBLIC_URL"] == "http://localhost:8000"
@@ -1322,17 +1480,14 @@ def test_an_ip_public_url_without_the_interface_keeps_the_profile_and_uses_local
 def test_the_interface_refuses_plain_http_off_localhost_and_a_host_that_is_no_name(
     tmp_path: Path, released: None
 ) -> None:
-    """With `--ui`: `http://` off localhost or a host the server would refuse exits 2."""
+    """`http://` off localhost or a host the server would refuse exits 2 and names `--no-ui`."""
     state = make_state(tmp_path, FakeApi())
-    plain = invoke(
-        state, "bundle", "init", str(tmp_path / "a"), "--ui", "--public-url", "http://lakana.ex"
-    )
+    plain = invoke(state, "bundle", "init", str(tmp_path / "a"), "--public-url", "http://lakana.ex")
     odd = invoke(
         state,
         "bundle",
         "init",
         str(tmp_path / "b"),
-        "--ui",
         "--public-url",
         "https://lak_ana.example",
     )
@@ -1341,12 +1496,11 @@ def test_the_interface_refuses_plain_http_off_localhost_and_a_host_that_is_no_na
         "bundle",
         "init",
         str(tmp_path / "c"),
-        "--ui",
         "--public-url",
         f"https://{'a' * 64}.example",
     )
 
-    assert plain.exit_code == 2 and "https://" in plain.stderr
+    assert plain.exit_code == 2 and "https://" in plain.stderr and "--no-ui" in plain.stderr
     assert odd.exit_code == 2 and "host name" in odd.stderr
     assert long_label.exit_code == 2 and "host name" in long_label.stderr
     for name in ("a", "b", "c"):
@@ -1360,7 +1514,8 @@ def test_without_the_interface_a_host_the_server_would_refuse_falls_back_to_loca
     """Like an IP address: the CLI profile keeps it, the server gets `http://localhost`."""
     state = make_state(tmp_path, FakeApi())
     target = tmp_path / "b"
-    result = invoke(state, "bundle", "init", str(target), "--public-url", url)
+    result = invoke(state, "bundle", "init", str(target), "--no-ui", "--public-url", url)
 
     assert result.exit_code == 0, result.stderr
+    assert _env(target / ".env")["LAKANA_UI__ENABLED"] == "false"
     assert _env(target / ".env")["LAKANA_UI__PUBLIC_URL"] == "http://localhost:8000"

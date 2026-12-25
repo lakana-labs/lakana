@@ -354,7 +354,7 @@ def test_a_legacy_dotted_namespace_is_not_taken_for_another_declaration(
     # `["a", "b"].c`, which is what the deployment declares.
     _, legacy_id = ensure_table(session, "dev", "a.b", "c")
     _declare(session, "a.b.c")
-    legacy = TableRef("dev", NamespacePath.from_parts(["a.b"], allow_dots=True), "c")
+    legacy = TableRef("dev", NamespacePath(("a.b",)), "c")
 
     catalog.drop_table(principal, legacy)
 

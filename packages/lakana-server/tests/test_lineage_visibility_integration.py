@@ -30,7 +30,7 @@ from lakana_core.config import DatabaseConfig
 from lakana_core.identifiers import TableRef
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 
 pytestmark = pytest.mark.integration
 
@@ -52,8 +52,7 @@ def client() -> Iterator[TestClient]:
     with shared_postgres(schema="orm") as pg:
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
-            bootstrap_pat_key_id="lineagevis",
-            bootstrap_pat_secret="lineagevissecret",
+            bootstrap=ServerBootstrapConfig(pat_key_id="lineagevis", pat_secret="lineagevissecret"),
         )
         with TestClient(create_app(settings)) as c:
             yield c

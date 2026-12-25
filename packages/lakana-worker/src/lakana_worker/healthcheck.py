@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.config import Settings
 from lakana_core.db import create_engine, db_now
-from lakana_core.deprecation import SettingConflictError, read_renamed_settings
+from lakana_core.deprecation import SettingNameError, read_renamed_settings
 from lakana_core.identifiers import shown
 from lakana_core.runs.workers import alive_on_host
 
@@ -122,7 +122,7 @@ def healthcheck() -> int:
     """
     try:
         read_renamed_settings(os.environ)
-    except SettingConflictError as exc:
+    except SettingNameError as exc:
         print(f"The worker's settings could not be read: {exc}", file=sys.stderr)
         return 1
     try:

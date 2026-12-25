@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from lakana_core.config import DatabaseConfig, RunConfig, SecretsConfig
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 from tests.api.platform.test_ci_oidc import _bearer, _exchange, _setup, ci_client  # ruff: ignore[unused-import]
 from tests.conftest import AUTH_HEADER
 from tests.server_test_helpers import session_headers, signed_in
@@ -30,8 +30,7 @@ def test_no_secret_value_reaches_the_answer(
 ) -> None:
     client.app.state.settings = Settings(
         database=DatabaseConfig(url="postgresql://lakana:pw-sentinel@db.example/lakana"),
-        bootstrap_pat_key_id="testkey",
-        bootstrap_pat_secret="bootstrap-sentinel",
+        bootstrap=ServerBootstrapConfig(pat_key_id="testkey", pat_secret="bootstrap-sentinel"),
         secrets=SecretsConfig(master_key=_MASTER),
         run=RunConfig(
             index_url="https://u:idx-sentinel@pypi.example/simple",
@@ -48,7 +47,7 @@ def test_no_secret_value_reaches_the_answer(
     for name in (
         "LAKANA_DATABASE__URL",
         "LAKANA_SECRETS__MASTER_KEY",
-        "LAKANA_BOOTSTRAP_PAT_SECRET",
+        "LAKANA_BOOTSTRAP__PAT_SECRET",
         "LAKANA_RUN__INDEX_URL",
         "LAKANA_RUN__HTTPS_PROXY",
     ):

@@ -6,10 +6,11 @@ text (`field_ids`, and a mask's `column_field_id`). A read maps the ids back to 
 schema it reads and rewrites only the column references, so a policy follows its column across
 renames and refuses when its field is gone.
 
-Every policy row has a binding state: `FIELD_IDS` (bound here), `BY_NAME` (a raw table, whose
-files are read by name), `PENDING` (made by a release before the binding, not yet looked at by
-the worker's backfill) or `UNBOUND` (could not be bound exactly). The last two keep the rename
-rule of `policy.renames`.
+Every policy row has a binding state: `FIELD_IDS` (bound here) or `BY_NAME` (an external table,
+a view or an artifact, which have no field ids). Releases before 0.26 also stored `pending` and
+`unbound` for a policy from before the binding, and applied it by name. An upgrade stops while an
+active one is left (`lakana_core.upgrade_check`), and a read under one, such as one that comes
+back with a restored table, is refused as unreadable.
 """
 
 from __future__ import annotations
@@ -26,22 +27,14 @@ from lakana_core.identifiers import shown
 from lakana_core.sql_syntax import SQL_SYNTAX_ERRORS
 
 FIELD_IDS = "field_ids"
-"""Bound to field ids at creation or by the upgrade's backfill."""
+"""Bound to field ids."""
 
 BY_NAME = "names"
-"""A policy on a raw table: its files are read by name, and so is the policy."""
-
-PENDING = "pending"
-"""Made before the binding existed and not yet looked at by the backfill."""
-
-UNBOUND = "unbound"
-"""Made before the binding existed and not bindable exactly; refused after a rename."""
+"""A policy on an external table, a view or an artifact: it is read by name, and so is the policy.
+On an Iceberg table it is refused."""
 
 BOUND_STATES = frozenset({FIELD_IDS, BY_NAME})
-"""The states shown as `bound`."""
-
-BINDING_STATES = frozenset({FIELD_IDS, BY_NAME, PENDING, UNBOUND})
-"""Every state a policy row may hold; any other is refused as unreadable."""
+"""Every state an active policy may hold, shown as `bound`; any other is refused as unreadable."""
 
 UNREADABLE_POLICY_MESSAGE = (
     "A row filter or column mask stored on this table could not be read. "

@@ -15,7 +15,7 @@ server's environment. For a self-hosted provider, see
 
 ## Before you start
 
-- **The web interface at an HTTPS address.** The server needs `LAKANA_UI__ENABLED=true` and
+- **The web interface at an HTTPS address.** The server needs the interface on (the default) and
   `LAKANA_UI__PUBLIC_URL`, the address people open, such as `https://lakana.example.com`
   ([Deploying with Compose](deploy-with-compose.md#sign-in-to-the-web-interface)). Without them
   the server does not start once an issuer is set.

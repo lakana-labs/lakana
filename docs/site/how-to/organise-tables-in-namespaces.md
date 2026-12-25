@@ -152,27 +152,10 @@ refuses it and names the file. There is no rename in the web interface.
 
 ### A name with a dot inside one part
 
-Before dots in names were refused, a namespace or table could be named with a dot inside one part,
-such as a namespace `le.gacy`. A dotted name splits on every dot, so no query can name a table
-there: `le.gacy.orders` means the table `orders` in the namespace `gacy` below `le`. Such a
-name must be renamed; everything else works meanwhile. Lakana tells you each one with the command
-that renames it:
-
-- the server's log at start, in one warning that lists them all;
-- **Needs your attention** on Home, for an administrator: a row **Rename needed** per name, with
-  its command;
-- the refusal of a query or a preview of such a table, to anyone who may read it, which says that
-  an administrator of the environment can run the command.
-
-The command names each part as its own argument with `--parts`, so a part with a dot is named
-exactly, and proposes the old part with `_` for each dot, such as
-`lakana ns rename --parts le.gacy --to le_gacy --env dev` for the namespace `le.gacy` and
-`lakana table rename --parts gold q1.v2 --to q1_v2 --env dev` for the table `q1.v2` in `gold`.
-
-Choose another name after `--to` if you like. When a namespace and a namespace or table below it
-both hold a dot, the outer one is listed first; the inner one is listed under its new path once
-the outer one is renamed. After the rename, change the queries, views and project files that
-named the table.
+A dotted name splits on every dot, so `le.gacy.orders` always means the table `orders` in the
+namespace `gacy` below `le`. Early releases still accepted a namespace or table whose own name held
+a dot. Since release 0.26 no instance has one: the upgrade stops and names each, with the command
+that renames it (see [Upgrading Lakana](../explanation/upgrades.md#the-upgrade-stops-while-old-forms-are-left-breaking)).
 
 ### A table name that ends in two underscores and a word
 
@@ -182,7 +165,7 @@ external table or artifact with such a name is refused (`ends in two underscores
 Lakana keeps for its own tables`, with a name to use instead); `__` in the middle of a name, as in
 `raw__orders_2024`, is fine. One created before the rule keeps working until 1.0.0. The server's
 log at start lists each one, in one warning, with the command that renames it, such as
-`lakana table rename --parts gold orders__old --to orders_old --env dev`. The rename keeps the
+`lakana table rename gold.orders__old --to orders_old --env dev`. The rename keeps the
 table's grants, row filters, column masks and history; then change the queries, views and project
 files that named the old name. An artifact cannot be renamed: store it under a new name, then drop
 the old one with `lakana artifact delete`.
@@ -223,8 +206,7 @@ button can be pressed once it is given. A pasted reason stays on one line.
 - **SDK.** `client.namespaces.create(env, "gold.sales")`, `client.namespaces.list(env)`,
   `client.namespaces.rename(env, "gold.team", "people")`, `client.tables.rename(env,
   "gold.people.orders", "sales_orders")` and `client.namespaces.delete(env, "gold.sales")`, each
-  with `break_glass_reason=` for a protected environment. A rename takes the name's parts as a
-  list too, such as `["le.gacy"]`.
+  with `break_glass_reason=` for a protected environment.
 - **Renames.** `POST /api/v1/environments/{env}/namespace-renames` and `…/table-renames` name the
   old name by its parts, one string each, and answer the new dotted name.
 

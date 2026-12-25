@@ -24,6 +24,7 @@ from lakana_core.projects.project_config import (
 )
 
 _FULL = """\
+version: 1
 repo: analytics
 defaults:
   owner: data-eng
@@ -31,8 +32,6 @@ defaults:
 requirements:
   fields: [description, owner]
   column_docs: false
-properties:
-  team_channel: "#data"
 environments:
   prod:
     requirements: { column_docs: true }
@@ -45,7 +44,6 @@ def test_full_example_parses() -> None:
     assert config.repo == "analytics"
     assert config.defaults.owner == "data-eng"
     assert config.requirements.fields == ("description", "owner")
-    assert config.properties == {"team_channel": "#data"}
 
 
 def test_empty_file_is_all_defaults() -> None:
@@ -103,10 +101,47 @@ def test_non_mapping_document_is_an_error() -> None:
         parse_project_config("- a\n- b\n")
 
 
-def test_properties_must_be_strings() -> None:
-    """`properties` is a string map; a number is refused rather than coerced."""
-    with pytest.raises(ProjectValidationError, match=r"properties\.retries"):
-        parse_project_config("properties:\n  retries: 3\n")
+def test_properties_are_refused_with_the_reason_wherever_they_stand() -> None:
+    """The section did nothing, so each one is named with its line, and nothing twice."""
+    text = "properties:\n  a: b\nenvironments:\n  prod:\n    properties: {c: 3}\n"
+    with pytest.raises(ProjectValidationError) as caught:
+        parse_project_config(text)
+
+    assert [(issue.line, issue.message.split(" is no")[0]) for issue in caught.value.issues] == [
+        (1, "properties:"),
+        (5, "environments.prod.properties:"),
+    ]
+    assert "never used them" in caught.value.issues[0].message
+
+
+@pytest.mark.parametrize("text", ["", "repo: a\n", "version: 1\nrepo: a\n"])
+def test_a_file_of_version_1_or_without_a_version_is_read(text: str) -> None:
+    """Missing means 1, and the stored configuration does not carry the key."""
+    config = parse_project_config(text)
+
+    assert config.version == 1
+    assert "version" not in config.resolved_for("dev").model_dump()
+
+
+@pytest.mark.parametrize(
+    ("value", "said"),
+    [
+        ('"1"', "without quotes"),
+        ("true", "must be the number 1"),
+        ("1.0", "must be the number 1"),
+        ("", "must be the number 1"),
+        ("0", "must be the number 1"),
+        ("2", "not 2; update Lakana"),
+    ],
+)
+def test_another_version_is_the_only_thing_refused(value: str, said: str) -> None:
+    """No other check runs on a format this Lakana does not know."""
+    with pytest.raises(ProjectValidationError) as caught:
+        parse_project_config(f"repo: a\nversion: {value}\nno_such_key: 1\n")
+
+    [issue] = caught.value.issues
+    assert issue.line == 2
+    assert issue.message.startswith("version: ") and said in issue.message
 
 
 def test_yaml_errors_become_issues_with_a_line() -> None:
@@ -244,9 +279,7 @@ def test_merged_metadata_of_both_asset_kinds_is_clean() -> None:
 def test_an_incremental_key_obeys_the_identifier_rule() -> None:
     from lakana_core.projects.frontmatter import parse_front_matter
 
-    block = (
-        '/* lakana\nmaterialize: incremental\nincremental_key: "k\\0\\uD800"\n*/\nSELECT 1 AS k\n'
-    )
+    block = '/* lakana\nwrite: append\nwatermark: "k\\0\\uD800"\n*/\nSELECT 1 AS k\n'
     with pytest.raises(ProjectValidationError):
         parse_front_matter(block, path="a.sql")
 

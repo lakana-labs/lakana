@@ -45,16 +45,14 @@ class PolicyRecord:
     schema_id : int or None
         The id of the schema the type check and the field-id binding of this policy used when
         it was created, or `None` for one created before it was recorded or on a table without
-        field ids. For a row with `binding` `pending` or `unbound`, a rename since then may have
-        made it cover another column (`lakana_core.policy.renames.renamed_policy_column`); a
-        row with `binding` `field_ids` follows its columns by id.
+        field ids.
     field_ids : dict of str to int or None
         Each column name the policy uses, as written, to its Iceberg field id (a mask's own
         column included); `None` unless `binding` is `field_ids`.
     binding : str
-        `field_ids` (bound at creation or by the worker's backfill), `names` (a policy on a
-        raw table, read by name), `pending` (made before the binding, not yet looked at) or
-        `unbound` (could not be bound exactly); see `lakana_core.policy.field_binding`.
+        `field_ids`, or `names` for a policy on an external table, a view or an artifact; see
+        `lakana_core.policy.field_binding`. Any other value refuses every read under the
+        policy, the column's default ``pending`` included.
     """
 
     @declared_attr.directive

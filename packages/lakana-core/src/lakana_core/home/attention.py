@@ -11,9 +11,7 @@ its newest failure, with how many there were and when the first ended
 (`lakana_core.runs.failed.failure_streaks`). An administrator
 (`holds_instance_admin`), who may read every environment, also sees the late tables, the checks
 whose newest result failed or errored, the open recovery links, the lost workers and their own
-failed ad-hoc queries, and every namespace or table name with a dot inside one part, which no
-query can name until it is renamed (`lakana_core.catalog.legacy_names`), with the command that
-renames it. Anyone else also sees the late tables and failed checks among the tables
+failed ad-hoc queries. Anyone else also sees the late tables and failed checks among the tables
 they read (`table_reads`) or opened (`recent_opens`), and their own failed ad-hoc queries.
 Each row is checked when the list is read, so a revoked grant or a dropped table makes its row
 disappear (for anyone but an administrator, who still sees a dropped table's failed check),
@@ -49,7 +47,6 @@ from lakana_core.auth import (
 )
 from lakana_core.catalog.health_read import newest_freshness
 from lakana_core.catalog.health_record import NOT_SET_BACK
-from lakana_core.catalog.legacy_names import find_legacy_names
 from lakana_core.db import db_now
 from lakana_core.errors import ValidationError
 from lakana_core.grants.admin import holds_instance_admin
@@ -97,7 +94,6 @@ AttentionKind = Literal[
     "recovery_link_open",
     "worker_lost",
     "credential_stored",
-    "legacy_name",
 ]
 """What a row reports."""
 
@@ -170,8 +166,6 @@ class AttentionItem:
         When the first of those failures ended; `None` when `count` is 1.
     stored
         For a ``credential_stored`` row, the line it is about; `None` for every other kind.
-    command
-        For a name to rename, the command that renames it; `None` for every other kind.
     """
 
     kind: AttentionKind
@@ -182,7 +176,6 @@ class AttentionItem:
     count: int = 1
     since: datetime | None = None
     stored: StoredCredentialItem | None = None
-    command: str | None = None
 
 
 def _repeated(
@@ -237,9 +230,6 @@ class _Table:
     ref: TableRef
 
 
-_NEWEST = "now"
-"""A time that sorts after every `instant_key`, for a row that is found anew on every read."""
-
 _NAME_BYTES = 64
 """How much of a row's name its key spells out, for the order; a digest tells longer ones apart."""
 
@@ -268,8 +258,7 @@ def _attention_keys(items: Sequence[AttentionItem]) -> list[tuple[str, ...]]:
             "utf-8", "surrogatepass"
         )
         digest = hashlib.sha256(named).hexdigest()[:32]
-        at = _NEWEST if item.kind == "legacy_name" else instant_key(item.at)
-        key = (at, item.kind, named[:_NAME_BYTES].hex(), digest)
+        key = (instant_key(item.at), item.kind, named[:_NAME_BYTES].hex(), digest)
         seen[key] += 1
         keys.append((*key, f"{seen[key]:04d}"))
     return keys
@@ -337,7 +326,6 @@ class AttentionService:
                 *self._recovery_links(now),
                 *self._lost_workers(now),
                 *self._failed_queries(p, since),
-                *self._legacy_names(now),
             ]
         else:
             tables = self._readable_tables(p, since)
@@ -846,27 +834,3 @@ class AttentionService:
                 lost.host, lost.heartbeat_at, restarts
             ):
                 yield AttentionItem("worker_lost", None, lost.host, lost.id, lost.heartbeat_at)
-
-    def _legacy_names(self, now: datetime) -> Iterator[AttentionItem]:
-        """List every namespace and table name to rename, because one part holds a dot.
-
-        Parameters
-        ----------
-        now
-            The database's time: such a name is found anew on every read, not at a moment.
-
-        Yields
-        ------
-        AttentionItem
-            A ``legacy_name`` row per name, titled with its dotted form, with its command.
-        """
-        for legacy in find_legacy_names(self._session):
-            dotted = legacy.dotted()
-            yield AttentionItem(
-                "legacy_name",
-                legacy.environment,
-                dotted,
-                dotted,
-                now,
-                command=legacy.command(),
-            )

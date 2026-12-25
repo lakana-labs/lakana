@@ -267,9 +267,9 @@ def test_the_server_warns_about_existing_reserved_names(
         "for its own tables. They still work; a new name like them is refused since 2026-12-09, "
         "and these are refused from 1.0.0. Rename each table or view; a rename keeps grants, row "
         "filters, column masks and history.\n"
-        "- dev: gold.o'k__v2: lakana table rename --parts gold 'o'\"'\"'k__v2' --to "
+        "- dev: gold.o'k__v2: lakana table rename 'gold.o'\"'\"'k__v2' --to "
         "'o'\"'\"'k_v2' --env dev\n"
-        "- dev: gold.orders__old: lakana table rename --parts gold orders__old --to orders_old "
+        "- dev: gold.orders__old: lakana table rename gold.orders__old --to orders_old "
         "--env dev"
     )
 

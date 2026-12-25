@@ -2920,7 +2920,7 @@ class Tables:
     def rename(
         self,
         environment: str,
-        table: str | Sequence[str],
+        table: str,
         new_name: str,
         *,
         break_glass_reason: str | None = None,
@@ -2936,9 +2936,7 @@ class Tables:
         environment
             The environment name.
         table
-            Dot-joined `"namespace.table"` name; or its parts, namespace first, such as
-            `["gold", "a.b"]`, to name a table whose name or namespace holds a dot, from before
-            dots were refused, exactly.
+            Dot-joined `"namespace.table"` name, such as `"gold.sales.orders"`.
         new_name
             The new name, without a dot.
         break_glass_reason
@@ -2962,7 +2960,7 @@ class Tables:
         lakana.errors.PermissionDenied
             Without the rights to drop the table and create the new name.
         """
-        parts = table.split(".") if isinstance(table, str) else list(table)
+        parts = table.split(".")
         if len(parts) < 2:
             raise ValidationError("Name the table by its namespace and its name.")
         body: dict[str, object] = {
@@ -3003,9 +3001,7 @@ class Tables:
         lakana.errors.PermissionDenied
             Without the right to run queries in the environment, or to read the table.
         lakana.errors.Conflict
-            If the name is an artifact's, which holds files, not rows, or its namespace or table
-            name holds a dot inside one part, which no query can name; the message names the
-            command that renames it.
+            If the name is an artifact's, which holds files, not rows.
         """
         namespace, name = _split_namespace_table(qualified_name)
         response = self._transport.request(

@@ -23,8 +23,8 @@ _FULL = """\
 description: Cleaned hourly weather observations, nulls dropped.
 owner: data-eng
 tags: [weather, hourly]
-materialize: incremental
-incremental_key: ts
+write: append
+watermark: ts
 evolve_schema: false
 columns:
   station_id: WMO station identifier.
@@ -36,7 +36,7 @@ SELECT station_id, ts, temp_c FROM bronze.weather WHERE temp_c IS NOT NULL
 def test_full_block_parses_and_body_follows() -> None:
     """Every documented key parses; the body starts on the line after `*/`."""
     parsed = parse_front_matter(_FULL, path=_PATH)
-    assert parsed.metadata.materialize == "incremental"
+    assert (parsed.metadata.write, parsed.metadata.watermark) == ("append", "ts")
     assert parsed.metadata.tags == ("weather", "hourly")
     assert parsed.metadata.column_descriptions() == {"station_id": "WMO station identifier."}
     assert parsed.body.strip().startswith("SELECT station_id")
@@ -133,8 +133,7 @@ def test_merge_takes_front_matter_over_defaults_and_defaults_materialize() -> No
 @pytest.mark.parametrize(
     ("metadata", "message"),
     [
-        (AssetMetadata(materialize="incremental"), "incremental_key is required"),
-        (AssetMetadata(materialize="table", incremental_key="ts"), "only with materialize"),
+        (AssetMetadata(write="append"), "`write: append` needs `watermark:`"),
         (
             AssetMetadata(materialize="view", evolve_schema=True),
             "`materialize: view` cannot take `evolve_schema`; a view always has the columns its "
@@ -143,15 +142,35 @@ def test_merge_takes_front_matter_over_defaults_and_defaults_materialize() -> No
     ],
 )
 def test_inconsistent_metadata_is_reported(metadata: AssetMetadata, message: str) -> None:
-    """`incremental_key` iff incremental; `evolve_schema` only with incremental."""
+    """An append needs its watermark, and a view takes no `evolve_schema`."""
     issues = consistency_issues(metadata, path=_PATH, line=1)
     assert [issue.path for issue in issues] == [_PATH]
     assert message in issues[0].message
 
 
+@pytest.mark.parametrize(
+    ("block", "expected"),
+    [
+        ("materialize: incremental\n", ["materialize: `incremental` is no longer a value"]),
+        ("incremental_key: ts\n", ["`incremental_key` is no longer a key"]),
+        (
+            "materialize: incremental\nincremental_key: ts\nwrite: append\nwatermark: ts\n",
+            ["`incremental_key` is no longer a key", "materialize: `incremental` is no longer"],
+        ),
+    ],
+)
+def test_the_old_incremental_spelling_is_refused_and_named(block: str, expected: list[str]) -> None:
+    with pytest.raises(ProjectValidationError) as info:
+        parse_front_matter(f"/* lakana\n{block}*/\nSELECT 1 AS ts", path=_PATH)
+    assert len(info.value.issues) == len(expected)
+    for issue, start in zip(info.value.issues, expected, strict=True):
+        assert start in issue.message
+        assert "`write: append`" in issue.message and "`watermark:`" in issue.message
+
+
 def test_consistent_incremental_metadata_has_no_issues() -> None:
     """The happy incremental case."""
-    metadata = AssetMetadata(materialize="incremental", incremental_key="ts", evolve_schema=True)
+    metadata = AssetMetadata(write="append", watermark="ts", evolve_schema=True)
     assert consistency_issues(metadata, path=_PATH, line=1) == []
 
 
@@ -175,7 +194,7 @@ def test_run_settings_in_front_matter_and_their_merge() -> None:
 @pytest.mark.parametrize("value", ['"false"', "0", '"no"'])
 def test_evolve_schema_must_be_a_real_boolean(value: str) -> None:
     """A quoted or numeric value is refused rather than coerced to a boolean."""
-    head = "/* lakana\nmaterialize: incremental\nincremental_key: ts\n"
+    head = "/* lakana\nwrite: append\nwatermark: ts\n"
     block = f"{head}evolve_schema: {value}\n*/\nSELECT 1"
     with pytest.raises(ProjectValidationError, match="evolve_schema"):
         parse_front_matter(block, path=_PATH)
@@ -388,10 +407,6 @@ def test_a_table_asset_that_replaces_its_table_may_evolve_its_schema(block: str)
     ("block", "message"),
     [
         ("materialize: view\nwrite: replace\n", "`materialize: view` cannot take `write:`"),
-        (
-            "materialize: incremental\nincremental_key: ts\nwrite: append\nwatermark: ts\n",
-            "use one: `write: append` with `watermark:` replaces `materialize: incremental`",
-        ),
         (
             "write: merge\nkey: [id]\nevolve_schema: true\n",
             "`evolve_schema` works with `write: replace` (the default) and `write: append` only",

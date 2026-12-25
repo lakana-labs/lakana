@@ -72,11 +72,12 @@ profile list` shows every profile and marks the default.
 
 ## Sign in to the web interface
 
-The web interface is off unless you ask for it:
+The web interface is on. Without an address of its own it is at `http://localhost:<port>`, for
+a browser on this machine. For a team:
 
-1. Generate the bundle with `--ui` and the address people open, an `https://` DNS name behind
+1. Generate the bundle with the address people open, an `https://` DNS name behind
    your reverse proxy ([Exposing it](#exposing-it)):
-   `lakana bundle init --ui --public-url https://lakana.example.com`.
+   `lakana bundle init --public-url https://lakana.example.com`.
 2. Start it as in the [Quickstart](#quickstart).
 3. Run `lakana sign-in setup-link`.
 
@@ -97,13 +98,15 @@ holds or ever held `ADMIN`) works only with the bootstrap token, so run it where
 saved the `team` profile.
 
 - `--public-url` is the interface's address (`LAKANA_UI__PUBLIC_URL` in `.env`) only when its
-  host is a name. With `--ui`, an IP address (`https://10.0.0.5`) or plain `http://` off
+  host is a name. An IP address (`https://10.0.0.5`) or plain `http://` off
   `localhost` is refused: browsers tie passkeys to a name and keep them safe only on HTTPS.
   Without `--public-url` the address is `http://localhost:<port>`, which works only in a
   browser on the same machine; `init` says so in one line.
 - Changing the address later leaves every passkey unusable: issue recovery links afterwards.
-- To turn the interface on in an existing bundle, set `LAKANA_UI__ENABLED=true` and
-  `LAKANA_UI__PUBLIC_URL` in `.env`, then `docker compose up -d --wait`.
+- To run without the interface, pass `--no-ui` to `init`, which then takes any address, or set
+  `LAKANA_UI__ENABLED=false` in `.env` and run `docker compose up -d --wait`. The CLI, the SDK
+  and the REST API work the same. To turn it on in a bundle that has it off, set
+  `LAKANA_UI__ENABLED=true` and `LAKANA_UI__PUBLIC_URL` there.
 - Sessions last 12 hours without use and 7 days at most; see and change both with
   `lakana sign-in settings` (in minutes). The same command sets how long people linked to an
   identity provider may use their API tokens after their last sign-in there (30 days by default).
@@ -203,7 +206,7 @@ is the only way out of a build container: it lets a build reach the hosts of the
 its project may use and nothing else. It is also the only way out of a task whose asset declares
 connections: such a task reaches exactly those connections' endpoints (see
 [Connections: what a task reaches](run-python-tasks-in-containers.md#connections-what-a-task-reaches)). If your network sends https through a proxy, set
-`LAKANA_EGRESS_UPSTREAM_PROXY` in `.env`. Docker Engine 28 or later is required; the launcher
+`LAKANA_EGRESS__UPSTREAM_PROXY` in `.env`. Docker Engine 28 or later is required; the launcher
 stops at start with a message on an older one. `LAKANA_DOCKER_SOCKET` in `.env` is the socket it
 mounts (`/var/run/docker.sock`; Docker installed as a snap uses the same path).
 
@@ -230,7 +233,7 @@ options decide where the secret is sent. Options an operator set there are repla
 ### Python assets
 
 Each Python task runs in a container of its own (`LAKANA_RUN__RUNNER=docker`, set by
-`LAKANA_RUNNER` in `.env`): its code and environment read-only, a private scratch directory, the
+`LAKANA_RUN__RUNNER` in `.env`): its code and environment read-only, a private scratch directory, the
 server as the only thing it can reach besides the connections its asset declares, and its own memory (`LAKANA_RUN__TASK_MEMORY`, 2 GB), CPU
 (1) and process (256) limits. Environments are built once per `uv.lock`, `pyproject.toml`, Python
 and set of package indexes, in volumes the launcher names `<project>-env-…`. What that isolates
@@ -238,7 +241,7 @@ and what it does not, its settings and its messages are in
 [Run Python tasks in containers](run-python-tasks-in-containers.md); what a project's Python code
 can and cannot do is in [Python assets](projects.md#python-assets).
 
-`LAKANA_RUNNER=local` changes only where tasks run: as the worker's own processes, without
+`LAKANA_RUN__RUNNER=local` changes only where tasks run: as the worker's own processes, without
 isolation. `launcher` and `egress` still start, so Docker Engine 28, the Docker socket and
 `LAKANA_TASK_IMAGE` are still needed (the launcher's start-up checks pull the 3.11 task image), and
 the workers still wait for a healthy launcher. To run without them, remove both services and the
@@ -247,7 +250,7 @@ workers' `launcher` entry under `depends_on` from your `compose.yaml` by hand.
 A task talks to the server over REST, so the worker needs the server's address: the bundle sets
 `LAKANA_RUN__SERVER_URL=http://server:8000` on the `worker` service (not on the server). The
 worker keeps its task directories in the `task-work` volume, named `<project>-task-work`, from
-which the launcher mounts each task's code and scratch directory. With `LAKANA_RUNNER=local` the
+which the launcher mounts each task's code and scratch directory. With `LAKANA_RUN__RUNNER=local` the
 image's `uv` builds one venv per `uv.lock` and `pyproject.toml` pair in the named volume
 `worker-cache`, mounted at `/home/lakana/.cache/lakana-worker`, shared by all worker replicas and
 kept across restarts. `docker compose down -v` removes both; the next task rebuilds what it needs.
@@ -274,7 +277,7 @@ logs a warning, and fails Python tasks, if `attempts` is a link or not private. 
 
 The environment build downloads packages. With the docker runner a build reaches the hosts the
 project's `uv.lock` names (PyPI by default) through `egress` only, and `LAKANA_RUN__HTTPS_PROXY`
-is refused (set `LAKANA_EGRESS_UPSTREAM_PROXY` in `.env` for a proxy). With the local
+is refused (set `LAKANA_EGRESS__UPSTREAM_PROXY` in `.env` for a proxy). With the local
 runner the worker needs outbound HTTPS to those hosts, or `LAKANA_RUN__INDEX_URL`, `LAKANA_RUN__HTTPS_PROXY`
 and `LAKANA_RUN__NO_PROXY` set on the `worker` service by hand (same rules
 as the `LAKANA_GIT__*` settings below; put a credential in the URL's `user:token@` part: a query string is refused). Without network access a Python task fails at its
@@ -301,7 +304,7 @@ services:
       <<: *lakana-env
       LAKANA_REPO_ROOTS: '["/repos"]'
       LAKANA_RUN__SERVER_URL: http://server:8000
-      LAKANA_RUN__RUNNER: ${LAKANA_RUNNER:-docker}
+      LAKANA_RUN__RUNNER: ${LAKANA_RUN__RUNNER:-docker}
       LAKANA_RUN__CA_BUNDLE: /certs/corp-ca.pem              # added
     volumes:
       - ./repos:/repos:ro
@@ -326,7 +329,7 @@ the host is visible to a task. To let tasks read the exports in `/srv/exports`:
    group 10003): `chmod 755 /srv/exports` and `chmod 644` for its files. Neither it nor any
    directory above it may be writable by anyone but root, and it must not be a symbolic link.
 2. Name it in `.env`, as a JSON object of root name to absolute directory:
-   `LAKANA_INGESTION_ROOTS='{"exports": "/srv/exports"}'`.
+   `LAKANA_LAUNCHER__INGESTION_ROOTS='{"exports": "/srv/exports"}'`.
 3. Restart the launcher with the new value: `docker compose up -d --wait`.
 4. Create a connection that names the root and a path below it (`.` for the root itself):
    `lakana connection create exports --env dev --kind directory --root exports --path daily`.
@@ -337,7 +340,7 @@ starts: it stops on a system directory (`/`, `/etc`, `/run`, `/var/lib/docker` a
 [Ingestion roots](run-python-tasks-in-containers.md#ingestion-roots)), and refuses tasks for a
 root that does not exist or holds a socket, a pipe or a device, logging why. `lakana connection
 test exports --env dev` shows whether a task would see the directory. The default, `{}`, gives
-tasks no host directory. With `LAKANA_RUNNER=local` the workers read
+tasks no host directory. With `LAKANA_RUN__RUNNER=local` the workers read
 `LAKANA_RUN__INGESTION_ROOTS` instead, which needs the directory mounted into the `worker`
 service by hand.
 
@@ -570,7 +573,7 @@ the start-up notices (whether Python assets are enabled, and that the sweeps are
 the time, the level and the logger name on each line (`docker compose logs server`), next to
 uvicorn's own lines. The INFO lines of Lakana itself are few: the line for a refused request that
 the audit table does not record because its principal is over
-`LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE` (it starts `AUTHORIZATION_DENIED not recorded in the
+`LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE` (it starts `AUTHORIZATION_DENIED not recorded in the
 audit table`, from `lakana_core.audit.authorization`), and a note that the removal of a deleted
 artifact's files stopped at its time budget and the sweep does the rest. Filter on the logger name
 to find them. Earlier versions printed only warnings from the server's own code, so those lines
@@ -651,7 +654,8 @@ Then pass `--public-url https://lakana.example.com` to `lakana bundle init` so t
 writes it as the web interface's address (`LAKANA_UI__PUBLIC_URL`); for the interface, list the
 proxy in `LAKANA_TRUSTED_PROXIES` too
 ([A reverse proxy in front of the server](#a-reverse-proxy-in-front-of-the-server)). A
-non-loopback `--public-url` with an `http://` scheme gets the same plain-HTTP warning.
+non-loopback `--public-url` with an `http://` scheme is refused, or, with `--no-ui`, gets the same
+plain-HTTP warning.
 
 ### `--bind` and the profile URL
 
@@ -664,7 +668,7 @@ non-loopback `--public-url` with an `http://` scheme gets the same plain-HTTP wa
 - **A specific, non-loopback address** — the profile URL uses that address, e.g.
   `http://203.0.113.5:8000`; an IPv6 address is bracketed (`http://[2001:db8::1]:8000`).
 
-`localhost` is written into `.env`'s `LAKANA_BIND` as `127.0.0.1` — Compose's `host_ip` in the
+`localhost` is written into `.env`'s `LAKANA_PUBLISHED_ADDRESS` as `127.0.0.1` — Compose's `host_ip` in the
 port mapping must be an IP literal, not the word `localhost`.
 
 ## Scaling workers
@@ -1055,7 +1059,7 @@ Upgrading to the release with artifacts needs a database migration, the server a
 the new release, and every project with Python assets locked again for it: see
 [Upgrade to the release with artifacts](upgrade-to-artifacts.md) for the order and the way back.
 
-Two things to check before editing `.env`:
+What to check before editing `.env`:
 
 1. **Pull the new tag first, before editing anything.** Pulling first fails loudly if the tag
    does not exist, rather than mid-upgrade with the old container already stopped.
@@ -1093,15 +1097,41 @@ Two things to check before editing `.env`:
    <!-- not tested: four .env lines; test_deploy_init.py checks that init writes them -->
    ```text
    LAKANA_TASK_IMAGE=ghcr.io/lakana-labs/lakana-task:<new version>
-   LAKANA_RUNNER=docker
+   LAKANA_RUN__RUNNER=docker
    LAKANA_DOCKER_SOCKET=/var/run/docker.sock
-   LAKANA_EGRESS_UPSTREAM_PROXY=
+   LAKANA_EGRESS__UPSTREAM_PROXY=
    ```
 
    Without `LAKANA_TASK_IMAGE`, `docker compose up` stops with "set LAKANA_TASK_IMAGE in .env,
-   see the upgrade notes". `LAKANA_RUNNER=local` keeps tasks in the worker's own processes, but
+   see the upgrade notes". `LAKANA_RUN__RUNNER=local` keeps tasks in the worker's own processes, but
    the launcher still starts and needs all four lines and Docker Engine 28
    ([Python assets](#python-assets)).
+
+4. **An `.env` written before 0.26.0** uses old names for eight keys. Do this in order, and do not run
+   `docker compose` between the two edits:
+
+   1. Keep a copy of `compose.yaml` and `.env`.
+   2. Replace `compose.yaml` with the new one (compare as above). From then on `docker compose`
+      refuses every old name it still finds in `.env`, and names the new one.
+   3. Edit `.env`: list the lines to change with the CLI of the new version, rename each and keep its
+      value. The command never writes the file, and says so when `compose.yaml` is still the old one.
+
+   <!-- not tested: reads the .env of the reader's own bundle; test_deploy_init.py covers it -->
+   ```bash
+   cp -p lakana-deploy/compose.yaml lakana-deploy/compose.yaml.before-upgrade
+   cp -p lakana-deploy/.env lakana-deploy/.env.before-upgrade
+   lakana bundle plan lakana-deploy
+   ```
+
+   The old `compose.yaml` refuses nothing. With a renamed `.env` it leaves the published address, the
+   port and the refused address ranges empty. With the new image it upgrades the database first, and
+   only then does the server refuse to start; going back then needs the backup. As long as the database
+   was not upgraded, restoring both old files is enough.
+
+5. **The upgrade to 0.26.0 stops while the database holds an old form**, such as a table name with a
+   dot in it, and `docker compose logs migrate` names each with what to do. Look
+   beforehand, while the old release runs
+   ([The upgrade stops while old forms are left](../explanation/upgrades.md#the-upgrade-stops-while-old-forms-are-left-breaking)).
 
 ### Limits that start to apply after you upgrade
 
@@ -1119,7 +1149,7 @@ setting, and a setting to raise it; check that none of your clients is above one
   `LAKANA_QUERY_LIMITS__MAX_STATEMENT_CHARS`, which the server and the worker both read: raise it on
   both.
 - **At most 30 `AUTHORIZATION_DENIED` audit rows are written per principal per minute**, in each server
-  process and each worker (`LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE`). A refusal past that is still
+  process and each worker (`LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE`). A refusal past that is still
   refused, and is written to the log of that server or worker instead of the audit table, as an INFO line
   that starts `AUTHORIZATION_DENIED not recorded in the audit table`. If you read the audit table to
   find out who tried what, read that log as well once a principal is over the rate.
@@ -1606,19 +1636,19 @@ artifact version list` and the worker's log lines of the sweep.
 ## Revoking the bootstrap credential
 
 The credential `init` saves into the `team` profile (`lakana_pat_<key id>_<secret>`,
-`LAKANA_BOOTSTRAP_PAT_KEY_ID`/`LAKANA_BOOTSTRAP_PAT_SECRET` in `.env`) is a normal personal access token for the
+`LAKANA_BOOTSTRAP__PAT_KEY_ID`/`LAKANA_BOOTSTRAP__PAT_SECRET` in `.env`) is a normal personal access token for the
 bootstrap admin principal (named `admin` by default) — it stays valid until you revoke it. The
 server never prints it in its log.
 Create a named admin to replace it, then revoke the bootstrap one. To add an ordinary user instead,
 see [Give a second person access](give-a-second-person-access.md):
 
-<!-- not tested: revokes the bootstrap token of a Docker Compose bundle; `<LAKANA_BOOTSTRAP_PAT_KEY_ID>` is in the reader's own `.env` -->
+<!-- not tested: revokes the bootstrap token of a Docker Compose bundle; `<LAKANA_BOOTSTRAP__PAT_KEY_ID>` is in the reader's own `.env` -->
 ```bash
 lakana principal create alice --type USER
 lakana token issue alice alice-laptop                        # shown once — save it
 lakana grant create --kind INSTANCE --principal alice --role ADMIN
 lakana login --profile team --url http://127.0.0.1:8000       # overwrite the team profile's own token with alice's
-lakana token revoke admin <LAKANA_BOOTSTRAP_PAT_KEY_ID> --yes
+lakana token revoke admin <LAKANA_BOOTSTRAP__PAT_KEY_ID> --yes
 ```
 
 **`--yes` is required here, not optional, without a TTY.** `token revoke` asks for
@@ -1684,7 +1714,7 @@ docker volume ls -q --filter "label=lakana.launcher.stack=lakana" | xargs -r doc
 
 - **Python 3.14** (`python:3.14-slim`). With the docker runner, the bundle's default, Python
   tasks run on the task images instead (`LAKANA_TASK_IMAGE`, one per Python from 3.11 to 3.14).
-  With `LAKANA_RUNNER=local` a project with Python assets must admit 3.14 in `requires-python`;
+  With `LAKANA_RUN__RUNNER=local` a project with Python assets must admit 3.14 in `requires-python`;
   the worker's virtual environments use this interpreter.
 - **Runs as uid 10001** (`groupadd`/`useradd --system --uid 10001`), never root, with
   `HOME=/home/lakana`.
@@ -1736,7 +1766,7 @@ services:
       <<: *lakana-env
       LAKANA_REPO_ROOTS: '["/repos"]'
       LAKANA_RUN__SERVER_URL: http://server:8000
-      LAKANA_RUN__RUNNER: ${LAKANA_RUNNER:-docker}
+      LAKANA_RUN__RUNNER: ${LAKANA_RUN__RUNNER:-docker}
       LAKANA_GIT__HTTPS_PROXY: http://proxy.corp:3128        # added
       LAKANA_GIT__NO_PROXY: gitlab.corp,.internal            # added
       LAKANA_GIT__CA_BUNDLE: /certs/corp-ca.pem              # added

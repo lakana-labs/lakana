@@ -50,6 +50,7 @@
 "artifact version list": { class: ui, part: 3, done: true }
 "audit list": { class: ui, part: 8, done: true }
 "bundle init": { class: git, reason: "local deployment tooling (compose.yaml, .env)" }
+"bundle plan": { class: git, reason: "local deployment tooling (compose.yaml, .env)" }
 "check list":
   {
     class: read,

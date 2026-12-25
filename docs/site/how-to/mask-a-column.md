@@ -114,11 +114,10 @@ lakana column-mask revoke 49fa89ee-275a-4b86-a6fc-76b2b5b32b7e --yes
 mask; it shows the id of each mask, which `revoke` needs. The `column` and the `expression` are shown with the column names the table
 has now: after a column was renamed, a mask on it is listed under the new name. The `bound` column
 says whether the mask follows its column through such a rename: `yes` for every mask you create
-now. `no` marks a mask of an earlier release that is not bound yet: right after an upgrade the worker
-binds them over the next passes, and only a mask that stays `no` after that, which Lakana could not
-bind exactly, keeps refusing reads after a rename until you create it again and revoke the old one ([Row filters and column
-masks follow renamed
-columns](../explanation/upgrades.md#row-filters-and-column-masks-follow-renamed-columns)):
+now. `no` marks a mask from before
+release 0.22 that came back with a restored table (`lakana table undrop`, `lakana env restore`): it
+does not follow its columns, and every read of the people it applies to is refused as unreadable.
+Create the mask again for the column it is meant for, then revoke the old one:
 
 <!-- output -->
 ```text
@@ -313,12 +312,10 @@ leaves the mask as it was.
 A mask on a raw-zone (external) table stays bound to the column's name, as its files are read by
 name.
 
-A mask that an earlier release created is not bound to field ids until Lakana has bound it (see
-[Upgrading Lakana](../explanation/upgrades.md#row-filters-and-column-masks-follow-renamed-columns)). Such a mask keeps the earlier rule: after a column
-it uses was renamed or replaced, a read by the masked person is refused with
-`` `gold.customers` has a row filter or column mask that uses column `ssn`, and a column was
-renamed or replaced since the policy was created ...``. Create the mask again for the column it is
-meant for, then revoke the old one; do not revoke the old one first, or the column shows in clear
+A mask from before release 0.22 that came back with a restored table is not bound to its columns.
+Every read of the people it applies to is then refused with `A row filter or column mask stored on
+this table could not be read ...`. Create the mask again for the column it is meant for, then
+revoke the old one; do not revoke the old one first, or the column shows in clear
 until the new one exists.
 
 ## What a mask does not protect

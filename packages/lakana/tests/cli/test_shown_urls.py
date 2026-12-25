@@ -94,8 +94,16 @@ def _state(tmp_path: Path, url: str = _URL) -> CliState:
                 "DIR",
                 "--public-url",
                 _PLAIN.replace("https", "http"),
+                "--no-ui",
             ),
             0,
+        ),
+        (
+            (
+                *("--profile", "b", "bundle", "init", "DIR"),
+                *("--public-url", _PLAIN.replace("https", "http")),
+            ),
+            2,
         ),
         (
             (

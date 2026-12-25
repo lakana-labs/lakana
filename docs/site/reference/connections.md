@@ -180,7 +180,7 @@ How the outcome is decided depends on the route class:
 A launcher that
 refuses the check or cannot be reached makes the test `failed` with the reason and the launcher's
 log to read (`docker compose logs launcher`). A connection with a secret needs the worker's secrets master
-key (`LAKANA_SECRETS__MASTER_KEY_FILE`, as on the server). The command waits
+key (`LAKANA_SECRETS__MASTER_KEY`, as on the server). The command waits
 up to 120 seconds (then it exits 14), prints the outcome and exits 13 unless it is `ok`. Only one test of a connection
 runs at a time; asking again meanwhile is refused (409), naming the open test and the command
 that shows it (`lakana connection test NAME --env ENV --id ID`). Test all (below) never answers
@@ -728,7 +728,7 @@ def customers() -> pl.DataFrame:
   but this connection, counts as none: `crm.secret` is `None`.
 - **Every fetch is in the audit log**, as `CONNECTION_CREDENTIAL_FETCHED`; refusals are
   `CONNECTION_CREDENTIAL_REFUSED` (`lakana audit list --kind connection`). Refusals are
-  rate-limited per principal (`LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE`): the first of each
+  rate-limited per principal (`LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE`): the first of each
   reason is always recorded, the ones past the limit are counted in the next recorded event and
   named in the server's log. No event holds a value.
 - **Deployed code sees its declared credentials.** Code you deploy can read the secret of every
@@ -820,7 +820,7 @@ it counted among the hidden nodes, without its name.
 | `CONNECTION_DELETED` | A connection was deleted. | `name`, `kind` |
 | `CONNECTION_TESTED` | A test was requested (`state` is `queued`) and when it finished (`state` is `done`, with `outcome`). | `connection`, `environment`, `test_id`, `state`; `outcome` once done |
 | `CONNECTION_CREDENTIAL_FETCHED` | A running task fetched a connection it declares. | `connection`, `environment`, `repository`, `asset`, `run_id`, `task_run_id`, `attempt`; `reason` (`secret_not_bound` or `secret_unreadable`) when it got no secret |
-| `CONNECTION_CREDENTIAL_REFUSED` | A fetch was refused. Recorded at most `LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE` times a minute per principal, the first of each reason always; the others are counted in `suppressed` of the next one recorded. | the same fields as far as they are known, and `reason`: `not_bound`, `not_declared` or `not_in_environment` |
+| `CONNECTION_CREDENTIAL_REFUSED` | A fetch was refused. Recorded at most `LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE` times a minute per principal, the first of each reason always; the others are counted in `suppressed` of the next one recorded. | the same fields as far as they are known, and `reason`: `not_bound`, `not_declared` or `not_in_environment` |
 | `SECRET_CREATED`, `SECRET_BOUND` | New values created the connection's secret, or a secret was bound to a connection or let go of it. | `use` is `connection`; `url` of `SECRET_BOUND` is every `host:port` the connection sends the secret to, such as `api.example.com:443, login.example.org:443` for an `oauth2` connection whose token URL is on another host |
 
 No event holds a secret's value or a CA certificate. `lakana audit list --kind connection` lists

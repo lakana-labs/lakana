@@ -1015,7 +1015,7 @@ def test_no_rows_into_a_table_that_is_not_published_ends_failed_and_still_not_pu
         world,
         _check("unique_id", _DUPLICATE_IDS),
         sql="SELECT id FROM bronze.src WHERE id > 100",
-        write_mode="append",
+        write="append",
         retries=0,
     )
     run_id = _start(world)
@@ -1057,7 +1057,7 @@ def test_no_new_rows_in_a_published_table_leave_it_alone_when_a_check_fails(
         world,
         _check("unique_id", _DUPLICATE_IDS),
         sql="SELECT id FROM bronze.src WHERE id > 100",
-        write_mode="append",
+        write="append",
     )
     run_id = _start(world)
     _drain(world)

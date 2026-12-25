@@ -365,31 +365,6 @@ def test_create_namespace_with_a_dotted_component_is_422(
     ).json()["namespaces"]
 
 
-def _insert_namespace(settings: Settings, joined: str) -> None:
-    """Insert a namespace row directly, bypassing validation.
-
-    Parameters
-    ----------
-    settings
-        Settings naming the test database.
-    joined
-        The stored (separator-joined) path.
-    """
-    import uuid
-
-    from sqlalchemy import create_engine, select
-    from sqlalchemy.orm import Session
-
-    from lakana_core.models import Environment, Namespace
-
-    engine = create_engine(settings.database.url)
-    with Session(engine) as session:
-        env = session.execute(select(Environment).where(Environment.name == "dev")).scalar_one()
-        session.add(Namespace(id=uuid.uuid4(), environment_id=env.id, path=joined, properties={}))
-        session.commit()
-    engine.dispose()
-
-
 def test_a_dotted_parent_that_does_not_exist_is_422(client: TestClient, storage_root: str) -> None:
     """A new dotted component is refused at any depth, not just the last."""
     _create_env_and_prefix(client, storage_root)
@@ -400,28 +375,3 @@ def test_a_dotted_parent_that_does_not_exist_is_422(client: TestClient, storage_
     )
     assert response.status_code == 422, response.text
     assert "'a.b'" in response.text
-
-
-def test_a_new_child_under_an_existing_dotted_parent_is_created(
-    client: TestClient, storage_root: str, settings: Settings
-) -> None:
-    """A legacy dotted parent stays usable as a parent."""
-    _create_env_and_prefix(client, storage_root)
-    _insert_namespace(settings, "a.b")
-    response = client.post(
-        "/v1/dev/namespaces", headers=AUTH_HEADER, json={"namespace": ["a.b", "c"]}
-    )
-    assert response.status_code == 200, response.text
-
-
-def test_a_new_dotted_child_under_an_existing_dotted_parent_is_422(
-    client: TestClient, storage_root: str, settings: Settings
-) -> None:
-    """Only the existing prefix is exempt; the new dotted child is refused."""
-    _create_env_and_prefix(client, storage_root)
-    _insert_namespace(settings, "a.b")
-    response = client.post(
-        "/v1/dev/namespaces", headers=AUTH_HEADER, json={"namespace": ["a.b", "c.d"]}
-    )
-    assert response.status_code == 422, response.text
-    assert "'c.d'" in response.text

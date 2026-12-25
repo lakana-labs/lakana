@@ -151,6 +151,172 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### The upgrade stops while old forms are left (breaking)
+
+Migration `0108` changes values only. Before it runs, Lakana looks for what this release no longer
+reads. It changes nothing while something is found: `lakana-server migrate` prints what it found,
+each with what to do, and ends with exit code 1. In the Compose bundle no server or
+worker of the new release then starts (`docker compose logs migrate` shows the list); a local instance
+does not start, prints it, and `lakana server start --local` exits with 11.
+
+**Look before you upgrade**, while 0.25.0 is running. This reads the database with the new image and
+changes nothing; exit code 0 means that nothing stops the upgrade:
+
+<!-- not tested: needs a running bundle of the previous release and the new image; test_main.py covers the command -->
+```bash
+LAKANA_IMAGE=ghcr.io/lakana-labs/lakana:<new version> docker compose run --rm --no-deps migrate lakana-server check-upgrade
+```
+
+Elsewhere, run `lakana-server check-upgrade` of the new release with `LAKANA_DATABASE__URL` set to the
+database. Do what each entry says, with 0.25.0 and its `lakana`. **Follow the steps of an entry in their
+order:** a step that removes something comes last, and only when the one before it has succeeded.
+
+| What stops the upgrade | Did 0.25.0 warn? | What to do |
+|---|---|---|
+| A namespace, table or view whose name holds a dot in one part | yes, at the server's start and on Home | the printed `lakana table rename --parts` or `lakana ns rename --parts` |
+| A name with `%`, a hidden or look-alike character, an outer space, or any other character a new name may not have | no | the same |
+| Any name with nothing between two dots, or before or after one (`a..b`, `.a`) | yes | no command of 0.25.0 reaches it: make a backup, stop the server and the workers, and run the printed SQL script, as below |
+| An artifact or model whose name holds a dot, a hidden character or an outer space | the dot only | store it under a new name first, then drop the old one: with `lakana artifact drop`, or for a dot with the printed REST request. Below a namespace that must be renamed: rename that first and check again |
+| A deleted environment that can still be restored and holds such a name | no | `lakana env restore` and rename, or wait until its undo period has passed. A restored one is open again to everyone who had access |
+| A row filter or column mask marked `pending` | in the lists only | no command: the worker of 0.25.0 moves it over at its next sweep |
+| Any other row filter or column mask that follows a column's name instead of the column (`bound` is `no`) | in the lists only | create it again first; revoke the old one only when that has succeeded. While its table or a namespace above it must be renamed, the list has no command for it: rename first and check again |
+| A project deployed before 0.21.0 whose current version does not say how its tables are written | no | deploy it again; if its repository is gone, `lakana undeploy`, which keeps its tables and history |
+
+**The new names.** Each name in the list is free, and none is proposed twice: where the simplest one is
+taken by a namespace, a table, a dropped table, a project or somebody's right, it has a number at its end.
+If you choose another, take one that no table or namespace has and nobody has a right on: a right on a
+namespace holds for everything that is ever below its path.
+
+**The SQL script** is one transaction. Run it like this:
+
+1. Make a backup, and stop the server and every worker, so that nobody deploys a project with one of the
+   new names in between. In the Compose bundle:
+   `docker compose stop server worker worker-interactive worker-pipeline`.
+2. Run `check-upgrade` once more, as above, and save the lines from `BEGIN;` to `COMMIT;` that it prints
+   now in a file. Do not copy them from a log or from the output of a local start, which put a prefix
+   before each line.
+3. Run the file with a shell that stops at the first error:
+
+    | Where the database is | Command |
+    |---|---|
+    | The Compose bundle | `docker compose exec -T postgres psql -U lakana -d lakana -v ON_ERROR_STOP=1 < FILE` |
+    | Another Postgres | `psql -v ON_ERROR_STOP=1 -f FILE`, with your connection |
+    | A local instance | `sqlite3 -bail lakana.db < FILE`, in its data directory |
+
+4. Start 0.25.0 again and do what else the list says.
+
+It checks again that each new name is free. An error about a missing (NULL) name means that one is taken by
+now; nothing has changed then, so check again. Rights, row filters and column masks stay with their tables,
+and a table dropped below a renamed namespace can still be restored, under the new name.
+
+A table that a project builds is renamed in git, not by the command: take its file out of the project
+and deploy, rename the table, put the file back under the new name and deploy. The table keeps its
+grants, row filters, column masks and history. Then change the queries, views and project files that
+named the old name, and the access files before you apply them again.
+
+**If the upgrade stopped**, nothing in the database has changed. Put the old `compose.yaml` and `.env`
+back, start 0.25.0 with `docker compose up -d --wait`, do what each entry says, and upgrade again. No
+restore is needed. From a release before 0.25.0, upgrade to 0.25.0 first; that changes the database, so
+make a backup. After a migration that ran, going back needs the backup, as always.
+
+**What does not stop the upgrade, and is refused later:**
+
+- A dropped table with such a name comes back only under a new one: `lakana table undrop … --as …`.
+- A row filter or column mask from before 0.22.0 that comes back with a restored table refuses every read
+  of the people it applies to, until it is created again and the old one is revoked.
+- An older version of a project, deployed before 0.21.0, stays readable; a rollback to it, and a run that
+  still waits with it, fails before it writes. Let runs finish before you upgrade.
+
+**Removed with it:** `--parts` of `lakana ns rename` and `lakana table rename`; a list of parts as the
+name in `client.namespaces.rename` and `client.tables.rename` of the Python SDK, which now take the
+dotted name alone; the row **Rename needed** on Home, which is the kind `legacy_name` and the field
+`command` of `GET /api/v1/home/attention`. A row filter or column mask on an Iceberg table is never
+applied by name.
+
+### One name for each setting (breaking)
+
+The server, the workers and their health check, the launcher, the egress proxy, a local instance and
+Docker Compose stop at an old name and name the new one; none runs with a default instead. The
+message never shows a value. An old name also stops the start when its value is empty, and when the new
+name is set too. `lakana server start --local` then exits with 3.
+
+| Old name | New name |
+|---|---|
+| `LAKANA_AUTH_AUDIT__PER_IP_PER_MINUTE` | `LAKANA_AUDIT__SIGN_IN_FAILURES_PER_IP_PER_MINUTE` |
+| `LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE` | `LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE` |
+| `LAKANA_VIEW_AUDIT__ENABLED` | `LAKANA_AUDIT__VIEWS_ENABLED` |
+| `LAKANA_VIEW_AUDIT__WINDOW_MINUTES` | `LAKANA_AUDIT__VIEW_WINDOW_MINUTES` |
+| `LAKANA_BOOTSTRAP_ADMIN` | `LAKANA_BOOTSTRAP__ADMIN` |
+| `LAKANA_BOOTSTRAP_PAT_KEY_ID` | `LAKANA_BOOTSTRAP__PAT_KEY_ID` |
+| `LAKANA_BOOTSTRAP_PAT_SECRET` | `LAKANA_BOOTSTRAP__PAT_SECRET` |
+| `LAKANA_BOOTSTRAP_TOKEN_FILE` | `LAKANA_BOOTSTRAP__TOKEN_FILE` |
+
+Each `_AUDIT` group could also be set as one JSON value, in `LAKANA_AUTH_AUDIT`, `LAKANA_DENIAL_AUDIT` or
+`LAKANA_VIEW_AUDIT`. These names stop the start too: write each value on its own, under the new name.
+
+In the `.env` of a Compose bundle also:
+
+| Old name | New name |
+|---|---|
+| `LAKANA_BIND` | `LAKANA_PUBLISHED_ADDRESS` |
+| `LAKANA_PORT` | `LAKANA_PUBLISHED_PORT` |
+| `LAKANA_RUNNER` | `LAKANA_RUN__RUNNER` |
+| `LAKANA_INGESTION_ROOTS` | `LAKANA_LAUNCHER__INGESTION_ROOTS` |
+| `LAKANA_EGRESS_REFUSED` | `LAKANA_LAUNCHER__EGRESS_REFUSED` |
+| `LAKANA_EGRESS_UPSTREAM_PROXY` | `LAKANA_EGRESS__UPSTREAM_PROXY` |
+
+Every value keeps its meaning. For a bundle, change both files before you start the new image, in this
+order, and do not run `docker compose` between the two edits:
+
+1. Keep copies of `compose.yaml` and `.env`; they are the way back.
+2. Replace `compose.yaml` ([Upgrading](../how-to/deploy-with-compose.md#upgrading)). The new one refuses an
+   `.env` that lacks the published address or port or still has an old name, so it never publishes
+   elsewhere than before.
+3. Rename the lines in `.env`. `lakana bundle plan DIRECTORY`, with the new command line, lists each. It
+   writes nothing, and says so when `compose.yaml` is still the old one.
+
+**With an old `compose.yaml` and the new image the database is upgraded before the server refuses the old
+names.** Going back then needs the backup. With an old `compose.yaml` and a renamed `.env` the published
+address and port are empty, so the server is not published where you chose. Do not start either.
+
+The server and the workers now accept the same `LAKANA_TABLES__` settings; set them alike on both.
+
+### The web interface is on by default (breaking)
+
+`LAKANA_UI__ENABLED` is `true` when it is not set. An instance that never set it, or
+`LAKANA_UI__PUBLIC_URL`, now answers a browser at `http://localhost:<port>` on its own machine only,
+and says so in its log at start; the REST API answers everywhere as before. To serve the interface to other
+machines set `LAKANA_UI__PUBLIC_URL` to its https address. To keep it off set
+`LAKANA_UI__ENABLED=false`. A bundle made by 0.25.0 without `--ui` has that line in its `.env` already,
+so its interface stays off until you change it. For a new bundle pass `--no-ui` to `lakana bundle init`,
+which otherwise refuses a `--public-url` with `http://` (exit code 2). A server without a built
+interface, such as one installed from source, stops at its start and says so: build it or turn the
+interface off.
+
+### The format of `lakana.yaml` has a version (breaking)
+
+- `version: 1` may stand in `lakana.yaml`; a missing `version` means 1. Any other value is refused
+  before the rest of the file is read. `lakana init` writes the line.
+- `properties:` is refused: Lakana stored it and never read it. Remove it. Deployed versions that have it
+  keep running.
+- `materialize: incremental` and `incremental_key` are refused, in `lakana.yaml` and in an asset's front
+  matter. `materialize` says what an asset is, a `table` or a `view`; `write` says how a run changes a
+  table:
+
+  | Before | Now |
+  |---|---|
+  | `materialize: incremental` | `write: append` |
+  | `incremental_key: ordered_at` | `watermark: ordered_at` |
+
+  The runs are the same. A deployed project keeps running as it was deployed, so change its files before
+  its next deploy. The project version page shows `table` for such an asset.
+
+### Task messages have their own loggers
+
+What the worker logs about a task's checks, its lease and its log file comes from the loggers
+`lakana_worker.task_checks`, `lakana_worker.task_lease` and `lakana_worker.task_logs`. It came from
+`lakana_worker.tasks`: a filter on that name needs the three others too.
+
 ### One error body, final statuses and exit codes (breaking)
 
 No migration of the catalog. Upgrade the server, the workers and the SDK together; a program that

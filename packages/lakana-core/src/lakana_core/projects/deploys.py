@@ -4537,7 +4537,7 @@ class DeployService:
         job_version_id
             The project version.
         window_minutes
-            `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`.
+            `LAKANA_AUDIT__VIEW_WINDOW_MINUTES`.
         session_factory
             Opens the session the audit rows are written on; `sessions_like` of this service's
             session when `None`.
@@ -5854,9 +5854,9 @@ class DeployService:
 
         A run creates the table of an asset, and the namespaces above it, as new names, which
         must meet `check_new_table_name` (`check_new_name` for a namespace). An asset whose
-        table exists, or whose name a dropped table the catalog still holds has
-        (`find_tombstone`, a rebuild's), keeps deploying: its name is not new, unless that table
-        was a model's table of params or metrics (`_dropped_tracking_name`). The sentence is
+        table exists keeps deploying. One whose name a dropped table the catalog still holds has
+        (`find_tombstone`, a rebuild's) may keep a reserved suffix, unless that table was a
+        model's table of params or metrics (`_dropped_tracking_name`). The sentence is
         the one the run would give, so ``price$.sql`` fails here and an NFD file name is told
         its NFC form. Existence is read from the rows, whoever may read them: a deployer learns
         only that a name today's rules refuse exists. An artifact's name follows its own rules
@@ -5912,7 +5912,7 @@ class DeployService:
             *parts, name = table.split(".")
             problem: _Unsettled | None = None
             try:
-                namespace = NamespacePath.from_parts(parts, allow_dots=True)
+                namespace = NamespacePath.from_parts(parts)
                 if namespace.joined() in namespaces:
                     taken = self._session.scalar(
                         select(Table.id)
@@ -5928,6 +5928,8 @@ class DeployService:
                     if find_tombstone(self._session, env.id, namespace, name) is not None:
                         try:
                             if not self._dropped_tracking_name(env, table, name, kind, down):
+                                if kind != "artifact":
+                                    check_new_name(name, what="Table name")
                                 continue
                         except _Unsettled as exc:
                             # The name is a reserved one, so a check below refuses it.

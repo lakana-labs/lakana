@@ -8,7 +8,9 @@ write instead (`deprecated_key_warnings`); a `lakana.yaml` key is also found und
 ``lakana init`` have no such warning yet. A renamed setting keeps its old environment
 variable as an alias: the server and the worker read it under the new name, log a warning with
 the code `setting_deprecated` at start-up, and refuse to start when the old and the new name are
-both set to different values (`read_renamed_settings`).
+both set to different values (`read_renamed_settings`). A name whose alias is gone
+(`lakana_core.removed_settings`) stops them as well, so that no setting falls back to its default
+unseen.
 
 Each deprecation is dated and names the release it is removed in (``1.0.0`` before v1.0.0, the
 next major after), as on every other surface. The registries are empty until something is
@@ -27,6 +29,7 @@ from lakana_core.log_events import LogEvent, log_event
 from lakana_core.projects.discovery import CONFIG_FILE, Checkout
 from lakana_core.projects.frontmatter import front_matter_block
 from lakana_core.projects.yaml_loader import matching_key_lines
+from lakana_core.removed_settings import removed_settings_problem
 
 if TYPE_CHECKING:
     from lakana_core.projects.glossary import DiscoveredGlossaryFile
@@ -49,13 +52,15 @@ class DeprecatedKey:
         one key at its level: ``("*", "synonyms")`` is the field of every glossary term,
         ``("*", "columns", "*", "label")`` that of every column of every table of a
         translation. A `lakana.yaml` key is also found under every ``environments.<name>``
-        override.
+        override. A leading ``*`` of a translation matches tables only, never the file's
+        ``glossary:`` section.
     since
         The day it was deprecated.
     instead
-        What to write instead, as the user writes it (``defaults.tier``); a match under an
-        ``environments.<name>`` override of `lakana.yaml` is told to write it under that
-        override.
+        What to write instead, as the user writes it (``defaults.tier``). Each ``*`` in it is
+        replaced by the key the same ``*`` of `path` matched, in order (``jobs.*.tables``); a
+        match under an ``environments.<name>`` override of `lakana.yaml` is told to write it
+        under that override.
     removed_in
         The release it is removed in.
     """
@@ -74,7 +79,7 @@ class RenamedSetting:
     Parameters
     ----------
     old
-        The old name (``LAKANA_RUNNER``), matched in any letter case, as the settings models
+        The old name (``LAKANA_OLD_RUNNER``), matched in any letter case, as the settings models
         read every name.
     new
         The new name (``LAKANA_RUN__RUNNER``), as the settings reference spells it.
@@ -97,7 +102,19 @@ RENAMED_SETTINGS: tuple[RenamedSetting, ...] = ()
 """Every renamed setting, its old name still read."""
 
 
-class SettingConflictError(ValueError):
+_GLOSSARY_SECTION = "glossary"
+"""The one top-level key of a translation that is not a table's name."""
+
+
+class SettingNameError(ValueError):
+    """A setting is set under a name that stops the start."""
+
+
+class RemovedSettingError(SettingNameError):
+    """A setting is set under a name that is no longer read."""
+
+
+class SettingConflictError(SettingNameError):
     """An old and a new name of one setting are both set, to different values."""
 
 
@@ -226,16 +243,39 @@ def _matches(text: str, key: DeprecatedKey) -> list[tuple[tuple[str, ...], int, 
     Returns
     -------
     list of tuple
-        Each match's keys from the top, its line and what to write there: `key.instead`, or
+        Each match's keys from the top, its line and what to write there (`_filled`), or
         under an ``environments.<name>`` override of `lakana.yaml`, that override's path to it.
     """
-    found = [(keys, line, key.instead) for keys, line in matching_key_lines(text, key.path)]
+    found = [
+        (keys, line, _filled(key, keys))
+        for keys, line in matching_key_lines(text, key.path)
+        if not (key.file == "translation" and key.path[0] == "*" and keys[0] == _GLOSSARY_SECTION)
+    ]
     if key.file == "lakana.yaml":
         found += [
-            (keys, line, f"environments.{keys[1]}.{key.instead}")
+            (keys, line, f"environments.{keys[1]}.{_filled(key, keys[2:])}")
             for keys, line in matching_key_lines(text, ("environments", "*", *key.path))
         ]
     return found
+
+
+def _filled(key: DeprecatedKey, keys: Sequence[str]) -> str:
+    """Write a replacement with the keys that were matched in place of each ``*``.
+
+    Parameters
+    ----------
+    key
+        The deprecated key.
+    keys
+        The keys its path matched, one per part of the path.
+
+    Returns
+    -------
+    str
+        `key.instead` with its n-th ``*`` part replaced by what the path's n-th ``*`` matched.
+    """
+    matched = (found for part, found in zip(key.path, keys, strict=True) if part == "*")
+    return ".".join(next(matched) if part == "*" else part for part in key.instead.split("."))
 
 
 def deprecated_settings_in(
@@ -306,9 +346,14 @@ def read_renamed_settings(
 
     Raises
     ------
+    RemovedSettingError
+        When a setting is set under a name that is no longer read (`removed_settings`).
     SettingConflictError
         As `deprecated_settings_in`; nothing is changed then.
     """
+    problem = removed_settings_problem(environ)
+    if problem is not None:
+        raise RemovedSettingError(problem)
     warnings, values = deprecated_settings_in(environ, renamed)
     environ.update(values)
     return warnings
