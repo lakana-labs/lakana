@@ -17,16 +17,16 @@ printf '{"s3.access-key-id": "%s", "s3.secret-access-key": "%s"}' "$s3_key" "$s3
 unset s3_key s3_secret
 # docs:end secret
 out=$(lakana --output json secret list --env prod)
-python3 -c 'import json,sys; s={x["name"]:(x["use"],x["format_version"]) for x in json.loads(sys.argv[1])}; assert s == {"seaweedfs-s3": ("environment", 2)}, s' "$out"
+python3 -c 'import json,sys; s={x["name"]:(x["use"],x["format_version"]) for x in json.loads(sys.argv[1])["items"]}; assert s == {"seaweedfs-s3": ("environment", 2)}, s' "$out"
 
 # docs:start attach
 lakana env set-storage prod --option s3.endpoint=http://seaweedfs:8333 --secret-ref seaweedfs-s3
 # docs:end attach
 
 # docs:start check
-lakana env get prod
+lakana env show prod
 lakana table create bronze.check --env prod --column id:long
 lakana table delete bronze.check --env prod --yes
 # docs:end check
-out=$(lakana --output json env get prod)
+out=$(lakana --output json env show prod)
 python3 -c 'import json,sys; e=json.loads(sys.argv[1]); assert (e["storage_root"], e["storage_secret_ref"]) == ("s3://lakana/prod", "seaweedfs-s3"), e' "$out"

@@ -14,6 +14,7 @@ import typer
 
 from lakana._models import AccessPlan
 from lakana.cli import _output
+from lakana.cli._local_files import reading, writing
 from lakana.cli._state import CliError, confirm, state_of
 
 MAX_FILE_BYTES = 1024 * 1024
@@ -41,31 +42,22 @@ def _read_file(path: Path) -> str:
     ------
     CliError
         If it cannot be read, is larger than 1 MiB (as a file or as the request that sends it),
-        or is not UTF-8 (exit 1).
+        or is not UTF-8 (exit 8).
     """
     name = _output.inline(str(path))
-    try:
+    hint = "write a file to start from with `lakana access export --output-file access.yaml`"
+    with reading(path, hint=hint):
         size = path.stat().st_size
         if size > MAX_FILE_BYTES:
             raise CliError(
                 f"{name} is {size} bytes, larger than {MAX_FILE_BYTES} bytes, the most an access "
                 "file may hold. Use a group instead of many people, or remove entries that no "
                 "longer apply.",
-                1,
+                8,
             )
         data = path.read_bytes()
-    except OSError as exc:
-        raise CliError(
-            f"Cannot read {name}: {exc.strerror}. Write a file to start from with "
-            "`lakana access export -o access.yaml`.",
-            1,
-        ) from exc
-    try:
+    with reading(path, hint="save it as UTF-8 and try again"):
         text = data.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise CliError(
-            f"{name} is not UTF-8 text (byte {exc.start}). Save it as UTF-8 and try again.", 1
-        ) from exc
     body = json.dumps(
         {"file_name": path.name, "text": text, "allow_lockout": False},
         ensure_ascii=False,
@@ -77,7 +69,7 @@ def _read_file(path: Path) -> str:
             f"sending, larger than the {MAX_FILE_BYTES} bytes the server accepts. Remove entries "
             "that no longer apply, or manage fewer scopes in this file: "
             "`lakana access export --scope ENV` writes one environment.",
-            1,
+            8,
         )
     return text
 
@@ -150,7 +142,7 @@ def export(
     ] = None,
     output: Annotated[
         Path | None,
-        typer.Option("--output-file", "-o", help="Write the file here instead of printing it."),
+        typer.Option("--output-file", help="Write the file here instead of printing it."),
     ] = None,
 ) -> None:
     """Write the live access as an access file.
@@ -173,22 +165,21 @@ def export(
     Raises
     ------
     CliError
-        If the file cannot be written (exit 1).
+        If the file cannot be written (exit 8).
     """
     state = state_of(ctx)
     text = state.client().access.export(scopes=scope or ["instance"])
     if output is None:
-        typer.echo(text, nl=False)
+        if state.output == "json":
+            _output.print_json({"text": text})
+        else:
+            typer.echo(text, nl=False)
         return
-    try:
+    with writing(
+        output, hint="choose a folder that exists, or leave out --output-file to print the file"
+    ):
         output.write_text(text, encoding="utf-8")
-    except OSError as exc:
-        raise CliError(
-            f"Cannot write {_output.inline(str(output))}: {exc.strerror}. Choose a folder that "
-            "exists, or leave out -o to print the file.",
-            1,
-        ) from exc
-    typer.echo(f"Wrote {_output.inline(str(output))}.")
+    _output.done(state, f"Wrote {_output.inline(str(output))}.")
 
 
 def plan(
@@ -207,7 +198,7 @@ def plan(
 
     Nothing is changed. Prints `+` for what would be created, `~` for a CI trust rule changed
     in place and `-` for what would be removed, then access in the file's scopes that did not
-    come from it (drift). Exits 1, with every problem on stderr, when the file has any. Needs
+    come from it (drift). Exits 8, with every problem on stderr, when the file has any. Needs
     the ADMIN role on the instance.
 
     The file format: https://lakana-labs.github.io/lakana/reference/access-file/.
@@ -224,9 +215,9 @@ def plan(
     Raises
     ------
     CliError
-        If the file cannot be read or is too large, or the plan has problems (exit 1).
+        If the file cannot be read or is too large, or the plan has problems (exit 8).
     typer.Exit
-        With code 1 after printing the plan as JSON when it has problems.
+        With code 8 after printing the plan as JSON when it has problems.
     """
     state = state_of(ctx)
     answer = state.client().access.plan(
@@ -235,14 +226,14 @@ def plan(
     if state.output == "json":
         _output.print_json(answer)
         if answer.problems:
-            raise typer.Exit(1)
+            raise typer.Exit(8)
         return
     _print_plan(answer)
     if answer.problems:
         raise CliError(
             "\n".join(_output.safe_text(problem) for problem in answer.problems)
             + f"\nFix them and plan again. {_REFERENCE}",
-            1,
+            8,
         )
 
 
@@ -304,9 +295,9 @@ def apply(
     Raises
     ------
     CliError
-        If the file cannot be read or is too large, the plan has problems, or there is no
-        terminal to ask on, or the output is JSON, and neither `--yes` nor `--plan-fingerprint`
-        was given (exit 1).
+        If the file cannot be read or is too large, or the plan has problems (exit 8); if there
+        is no terminal to ask on, or the output is JSON, and neither `--yes` nor
+        `--plan-fingerprint` was given (exit 2).
     """
     state = state_of(ctx)
     text = _read_file(file)
@@ -318,19 +309,17 @@ def apply(
             raise CliError(
                 "\n".join(_output.safe_text(problem) for problem in reviewed.problems)
                 + f"\nFix them and plan again. {_REFERENCE}",
-                1,
+                8,
             )
         if not yes and not state.is_interactive():
             raise CliError(
                 "lakana access apply asks before it changes access; in CI pass --yes, with "
-                "--plan-fingerprint from the plan step",
-                1,
+                "--plan-fingerprint from the plan step"
             )
         if not yes and state.output == "json":
             raise CliError(
                 "lakana access apply --output json shows no plan to confirm; review it with "
-                "lakana access plan, then pass --yes (or --plan-fingerprint from that plan)",
-                1,
+                "lakana access plan, then pass --yes (or --plan-fingerprint from that plan)"
             )
         if state.output != "json":
             _print_plan(reviewed)
@@ -373,7 +362,8 @@ def status(ctx: typer.Context) -> None:
     if not answer.scopes:
         typer.echo(
             "No scope is managed by an access file. Write one with "
-            "`lakana access export -o access.yaml`, then `lakana access apply access.yaml`."
+            "`lakana access export --output-file access.yaml`, then "
+            "`lakana access apply access.yaml`."
         )
     else:
         _output.emit(

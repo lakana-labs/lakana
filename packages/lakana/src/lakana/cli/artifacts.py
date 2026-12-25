@@ -15,9 +15,11 @@ from lakana._models import (
     ArtifactUpload,
     ArtifactVersion,
     DeletedArtifactVersion,
+    Page,
 )
 from lakana.cli import _output
 from lakana.cli._break_glass import BREAK_GLASS, REASON, break_glass_reason
+from lakana.cli._local_files import reading, writing
 from lakana.cli._paging import CURSOR, LIMIT, more_results
 from lakana.cli._state import CliError, confirm, resolve_environment, state_of
 
@@ -32,7 +34,7 @@ versions_app = typer.Typer(
     ),
     no_args_is_help=True,
 )
-artifact_app.add_typer(versions_app, name="versions")
+artifact_app.add_typer(versions_app, name="version")
 
 uploads_app = typer.Typer(
     help=(
@@ -42,7 +44,7 @@ uploads_app = typer.Typer(
     ),
     no_args_is_help=True,
 )
-artifact_app.add_typer(uploads_app, name="uploads")
+artifact_app.add_typer(uploads_app, name="open-upload")
 
 _ENV = Annotated[str | None, typer.Option("--env", help="Environment (default: the profile's).")]
 _YES = Annotated[bool, typer.Option("--yes", help="Don't ask for confirmation.")]
@@ -158,7 +160,9 @@ def upload(
     state = state_of(ctx)
     environment = resolve_environment(state, env)
     glass = break_glass_reason(break_glass, reason, environment)
-    version = state.client().artifacts.upload(environment, name, path, break_glass_reason=glass)
+    with reading(path):
+        path.lstat()
+        version = state.client().artifacts.upload(environment, name, path, break_glass_reason=glass)
     _output.done(state, upload_summary(environment, name, version), version)
 
 
@@ -195,7 +199,7 @@ class _ArtifactRow:
 
 @dataclass(frozen=True)
 class _VersionRow:
-    """One line of `lakana artifact versions list`.
+    """One line of `lakana artifact version list`.
 
     Parameters
     ----------
@@ -259,7 +263,7 @@ def list_artifacts(
         resolve_environment(state, env), namespace=namespace, limit=limit, cursor=cursor
     )
     if state.output == "json":
-        _output.emit(state, page.items)
+        _output.print_json(page)
     else:
         rows = [
             _ArtifactRow(
@@ -306,7 +310,7 @@ def list_versions(ctx: typer.Context, name: str, env: _ENV = None) -> None:
 
     On a narrow terminal the table leaves out columns, the digest last, and says which; the
     JSON form always has them all and the whole digest: `lakana --output json artifact
-    versions list NAME`.
+    version list NAME`.
 
     Parameters
     ----------
@@ -323,7 +327,7 @@ def list_versions(ctx: typer.Context, name: str, env: _ENV = None) -> None:
     artifact = artifacts.get(environment, name)
     versions = artifacts.versions(environment, name)
     if state.output == "json":
-        _output.print_json(_output.to_jsonable({"artifact": artifact, "versions": versions}))
+        _output.print_json({"items": versions, "next_cursor": None, "artifact": artifact})
         return
     rows = [
         _VersionRow(
@@ -480,7 +484,7 @@ def delete_version(
     Raises
     ------
     CliError
-        If the version is deleted already, or the user declines.
+        If the version is deleted already (exit 6), or the user declines.
     """
     state = state_of(ctx)
     environment = resolve_environment(state, env)
@@ -490,7 +494,9 @@ def delete_version(
     if found.deleted_at is not None:
         raise CliError(
             f"Version {version} of {environment}/{name} was already deleted ({found.deleted_at}). "
-            f"Run `lakana artifact versions list {name} --env {environment}` to see the others."
+            f"Run `lakana artifact version list {name} --env {environment}` to see the others.",
+            6,
+            kind="Gone",
         )
     confirm(
         state,
@@ -503,7 +509,7 @@ def delete_version(
     _output.done(state, deletion_summary(environment, name, deleted), deleted)
 
 
-@artifact_app.command("drop")
+@artifact_app.command("delete")
 def drop(
     ctx: typer.Context,
     name: str,
@@ -560,7 +566,7 @@ def drop(
 
 @dataclass(frozen=True)
 class _UploadRow:
-    """One line of `lakana artifact uploads list`.
+    """One line of `lakana artifact open-upload list`.
 
     Parameters
     ----------
@@ -620,7 +626,7 @@ def list_uploads(
     Only your own: another person's uploads are never listed. An upload that was begun and never
     finished (after a killed process, a lost connection or a power cut) holds one of its
     artifact's 16 upload places until it expires, one hour by default. Withdraw one with
-    `lakana artifact uploads abort NAME UPLOAD_ID`. The list does not say how many files an
+    `lakana artifact open-upload abort NAME UPLOAD_ID`. The list does not say how many files an
     upload has sent.
 
     Parameters
@@ -649,34 +655,30 @@ def list_uploads(
     environment = resolve_environment(state, env)
     artifacts = state.client().artifacts
     if all_pages:
-        uploads = list(artifacts.iter_uploads(environment, qualified_name=name, page_size=limit))
-        next_cursor = None
+        every = artifacts.iter_uploads(environment, qualified_name=name, page_size=limit)
+        page = Page(list(every), None)
     else:
         page = artifacts.list_uploads(environment, qualified_name=name, limit=limit, cursor=cursor)
-        if state.output == "json":
-            _output.print_json(page)
-            return
-        uploads, next_cursor = page.items, page.next_cursor
     if state.output == "json":
-        _output.print_json(_output.to_jsonable(uploads))
+        _output.print_json(page)
         return
-    if not uploads:
+    if not page.items:
         _output.emit(state, f"You have no open uploads in {_output.inline(environment)}.")
         return
     columns = ["upload_id", "artifact", "created_at", "expires_at"]
     _output.emit(
         state,
-        [_upload_row(u) for u in uploads],
+        [_upload_row(u) for u in page.items],
         columns=columns,
         droppable=["expires_at", "created_at"],
     )
     _output.emit(
         state,
-        "Withdraw one with `lakana artifact uploads abort NAME UPLOAD_ID --env "
+        "Withdraw one with `lakana artifact open-upload abort NAME UPLOAD_ID --env "
         f"{shown(environment)}`.",
     )
-    if next_cursor:
-        sys.stdout.write(f"More: --cursor {shown(next_cursor)}\n")
+    if page.next_cursor:
+        sys.stdout.write(f"More: --cursor {shown(page.next_cursor)}\n")
 
 
 @uploads_app.command("abort")
@@ -750,7 +752,8 @@ def download(
     """
     state = state_of(ctx)
     environment = resolve_environment(state, env)
-    got = state.client().artifacts.download(environment, name, directory, version=version)
+    with writing(directory):
+        got = state.client().artifacts.download(environment, name, directory, version=version)
     _output.done(
         state,
         f"Downloaded {_output.inline(environment)}/{_output.inline(name)} version {got.version} "

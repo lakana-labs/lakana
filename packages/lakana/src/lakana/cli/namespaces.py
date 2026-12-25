@@ -103,7 +103,7 @@ def list_namespaces(
     page = state.client().namespaces.list(
         resolve_environment(state, env), parent=parent, depth=depth, limit=limit, cursor=cursor
     )
-    _output.emit(state, page.items, droppable=["properties"])
+    _output.emit_page(state, page, droppable=["properties"])
     more_results(
         state,
         ["lakana", "ns", "list"],
@@ -112,7 +112,7 @@ def list_namespaces(
     )
 
 
-@ns_app.command("get")
+@ns_app.command("show")
 def get(ctx: typer.Context, path: str, env: _ENV = None) -> None:
     """Show namespace PATH.
 

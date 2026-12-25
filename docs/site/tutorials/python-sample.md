@@ -62,7 +62,7 @@ Locked its packages in uv.lock; commit it with the rest (README.md says why).
 Next:
   cd /home/you/weather
   git init && git add -A && git commit -m 'Initial project'
-  lakana repo add weather --kind local --url /home/you/weather
+  lakana repo create weather --kind local --url /home/you/weather
 Then build the project. The first run also builds the Python asset's environment, which downloads its packages and takes a few minutes more:
   lakana deploy --env dev
   lakana run --env dev
@@ -158,7 +158,7 @@ Tell Lakana where the repository is, and deploy it to `dev`:
 
 <!-- source: docs/examples/python-sample/run.sh#deploy -->
 ```bash
-lakana repo add weather --kind local --url "$PWD"
+lakana repo create weather --kind local --url "$PWD"
 lakana deploy --env dev
 ```
 

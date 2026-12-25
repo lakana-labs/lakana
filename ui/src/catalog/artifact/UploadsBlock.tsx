@@ -1,6 +1,6 @@
 /**
  * Your open uploads of an artifact, on its Versions tab: the uploads the reader began and did
- * not finish, 100 at a time, each with Withdraw, the route of `lakana artifact uploads list` and
+ * not finish, 100 at a time, each with Withdraw, the route of `lakana artifact open-upload list` and
  * `uploads abort`.
  *
  * @packageDocumentation

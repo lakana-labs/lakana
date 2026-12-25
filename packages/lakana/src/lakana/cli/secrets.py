@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import json
-import sys
 from typing import Annotated
 
 import typer
 
 from lakana._http import WHOLE_LIST_PAGE
 from lakana.cli import _output
+from lakana.cli._local_files import parse_json, read_stdin
 from lakana.cli._state import CliError, confirm, parse_key_values, resolve_environment, state_of
 
 secret_app = typer.Typer(help="Manage write-only secrets.", no_args_is_help=True)
@@ -33,9 +32,7 @@ _STDIN = Annotated[
 _WHOLE = 100_000
 """No cut: a URL that is printed is the whole URL the secret goes to."""
 _INDEX = Annotated[str | None, typer.Option("--index", help="Bind it to this package index.")]
-_REPOSITORY = Annotated[
-    str | None, typer.Option("--repository", help="Bind it to this repository.")
-]
+_REPOSITORY = Annotated[str | None, typer.Option("--repo", help="Bind it to this repository.")]
 _CONNECTION = Annotated[
     str | None,
     typer.Option("--connection", help="Bind it to this connection; it becomes the secret it uses."),
@@ -83,22 +80,8 @@ def chosen_use(
         if given
     ]
     if len(chosen) > 1:
-        raise CliError("Pass only one of --index, --repository, --connection or --own-env")
+        raise CliError("Pass only one of --index, --repo, --connection or --own-env")
     return chosen[0] if chosen else None
-
-
-def read_stdin() -> str:
-    """Read standard input as text, less one leading byte order mark.
-
-    A Windows editor may start a file with a UTF-8 byte order mark, which is not part of a
-    secret and which JSON does not allow.
-
-    Returns
-    -------
-    str
-        The text.
-    """
-    return sys.stdin.read().removeprefix("\ufeff")
 
 
 def read_values(value: list[str] | None, values_stdin: bool) -> dict[str, str]:
@@ -119,21 +102,20 @@ def read_values(value: list[str] | None, values_stdin: bool) -> dict[str, str]:
     Raises
     ------
     CliError
-        Unless exactly one source is used and it yields a string-to-string
-        object (exit 2).
+        Unless exactly one source is used (exit 2) and it yields a string-to-string
+        object (exit 8).
     """
     if bool(value) == values_stdin:
         raise CliError("Pass exactly one of --value key=value or --values-stdin")
     if not values_stdin:
         return parse_key_values(value, "--value", sensitive=True)
-    try:
-        data = json.loads(read_stdin())
-    except json.JSONDecodeError as exc:
-        raise CliError(f"--values-stdin expects a JSON object: {exc}") from exc
+    data = parse_json(read_stdin(), "--values-stdin")
     if not isinstance(data, dict) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in data.items()
     ):
-        raise CliError("--values-stdin expects a JSON object of string keys and values")
+        raise CliError(
+            "--values-stdin expects a JSON object of string keys and values", 8, kind="FileError"
+        )
     return data
 
 
@@ -183,7 +165,7 @@ def create(
     NAME is 1 to 255 characters with no space, control character, `:` or bidirectional control
     character, so that an index, a repository or a deploy key can name it.
 
-    Name its use with `--index`, `--repository`, `--connection` or `--own-env` to bind it as it
+    Name its use with `--index`, `--repo`, `--connection` or `--own-env` to bind it as it
     is created; that needs the right to manage secrets, as `secret bind` does. A connection's
     own secret is usually created with the connection (`lakana connection create ...
     --password-stdin`).
@@ -243,7 +225,7 @@ def list_secrets(ctx: typer.Context, env: _ENV = None) -> None:
     secrets = list(
         state.client().secrets.iter(resolve_environment(state, env), page_size=WHOLE_LIST_PAGE)
     )
-    _output.emit(
+    _output.emit_list(
         state,
         secrets,
         columns=[
@@ -339,7 +321,7 @@ def bind(
     """
     chosen = chosen_use(index, repository, own_env, connection)
     if chosen is None:
-        raise CliError("Pass exactly one of --index, --repository, --connection or --own-env")
+        raise CliError("Pass exactly one of --index, --repo, --connection or --own-env")
     kind, target = chosen
     state = state_of(ctx)
     environment = resolve_environment(state, env)

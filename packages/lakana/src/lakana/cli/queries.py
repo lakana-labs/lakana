@@ -19,6 +19,7 @@ import typer
 from lakana._models import QueryListEntry, QueryStatus, ResultPage, WaitingFor
 from lakana.cli import _files, _output, _retention
 from lakana.cli._break_glass import BREAK_GLASS, REASON, break_glass_reason
+from lakana.cli._local_files import read_stdin, writing
 from lakana.cli._paging import more_results, parse_since
 from lakana.cli._state import CliError, CliState, resolve_environment, state_of
 from lakana.cli._waiting import WAIT_LINE_LIMIT, WaitLine, clock
@@ -38,7 +39,9 @@ query_app = typer.Typer(
 )
 
 _ENV = Annotated[str | None, typer.Option("--env", help="Environment (default: the profile's).")]
-OUT = Annotated[Path | None, typer.Option("--out", help="Write the full result to this file.")]
+OUT = Annotated[
+    Path | None, typer.Option("--output-file", help="Write the full result to this file.")
+]
 FORMAT = Annotated[
     str | None,
     typer.Option("--format", help="parquet, csv, arrow or xlsx (default: from the extension)."),
@@ -94,7 +97,7 @@ def _check_write_flags(
     evolve_schema
         `--evolve-schema`.
     out
-        `--out`.
+        `--output-file`.
 
     Raises
     ------
@@ -114,7 +117,7 @@ def _check_write_flags(
     if evolve_schema and mode not in ("replace", "append"):
         raise CliError("--evolve-schema needs --mode replace or append.")
     if out is not None:
-        raise CliError("--out has nothing to write: a run with --into has no result.")
+        raise CliError("--output-file has nothing to write: a run with --into has no result.")
 
 
 def _written(environment: str, into: str, mode: str, status: QueryStatus) -> str:
@@ -166,7 +169,7 @@ class Submitted:
 
 @dataclass(frozen=True)
 class Written:
-    """What `--out` reports.
+    """What `--output-file` reports.
 
     Parameters
     ----------
@@ -211,13 +214,13 @@ def result_format(out: Path | None, fmt: str | None) -> str | None:
     ------
     CliError
         If `--format` is not one of `RESULT_FORMATS`, the extension of `out` is unknown, or
-        `xlsx` is asked for without `--out` (exit 2).
+        `xlsx` is asked for without `--output-file` (exit 2).
     """
     if fmt is not None and fmt not in RESULT_FORMATS:
         raise CliError(f"--format must be one of {', '.join(RESULT_FORMATS)}; got {fmt!r}")
     if out is None:
         if fmt == "xlsx":
-            raise CliError("--format xlsx writes a binary file; add --out FILE.xlsx")
+            raise CliError("--format xlsx writes a binary file; add --output-file FILE.xlsx")
         return fmt
     if fmt is not None:
         return fmt
@@ -289,7 +292,7 @@ def _deliver(
 
     CSV and spreadsheet files are made by the server (always the whole result, and audited
     there) and saved as they come, reported with the run's row count and the file's bytes;
-    without `--out`, CSV is streamed to standard output, and a reader that stops early
+    without `--output-file`, CSV is streamed to standard output, and a reader that stops early
     (``| head``) ends it quietly with status 0. Every other output is made from the Arrow
     result.
 
@@ -316,7 +319,8 @@ def _deliver(
         except BrokenPipeError:
             _reader_gone()
         return
-    size = run.download(out, format=fmt)
+    with writing(out):
+        size = run.download(out, format=fmt)
     # The server made the file; the run says how many rows its result has.
     rows = run.status().result_rows
     shown = f"{size} bytes" if rows is None else f"{rows} rows ({size} bytes)"
@@ -550,7 +554,7 @@ def _unsubmitted(environment: str) -> Generator[None]:
             "Interrupted before the server confirmed the query. No query id is known, so "
             "nothing was cancelled. If the request had already reached the server, the query "
             "may still be queued or running: list your queries with "
-            f"'lakana query list --env {env}' (add --all for the ones that just ended) and "
+            f"'lakana query list --env {env}' (add --ended for the ones that just ended) and "
             f"cancel it with 'lakana query cancel ID --env {env}'.",
             err=True,
         )
@@ -826,7 +830,7 @@ def sql(
             "never expire. Leave out --expire-after."
         )
     fmt = result_format(out, file_format)
-    text = sys.stdin.read() if query == "-" else query
+    text = read_stdin() if query == "-" else query
     environment = resolve_environment(state, env)
     glass = break_glass_reason(break_glass, reason, environment)
     client = state.client()
@@ -941,7 +945,7 @@ def list_queries(
     all_: Annotated[
         bool,
         typer.Option(
-            "--all", help="Also the queries that ended in the last 24 hours (or since --since)."
+            "--ended", help="Also the queries that ended in the last 24 hours (or since --since)."
         ),
     ] = False,
     status: Annotated[
@@ -950,7 +954,7 @@ def list_queries(
             "--status",
             help="Only queries in this status: queued, running, succeeded, failed or cancelled. "
             "Repeat the option or separate the values with commas. An ended status lists the "
-            "ended queries of the last 24 hours (or since --since) without --all.",
+            "ended queries of the last 24 hours (or since --since) without --ended.",
         ),
     ] = None,
     submitter: Annotated[
@@ -971,7 +975,7 @@ def list_queries(
             "--since",
             help="List the queries that ended at or after this date or time "
             "(2026-10-18 or 2026-10-18T09:30:00Z, local time without a zone), of any age, "
-            "instead of the last 24 hours; implies --all.",
+            "instead of the last 24 hours; implies --ended.",
         ),
     ] = None,
     limit: Annotated[
@@ -1010,7 +1014,7 @@ def list_queries(
         Origin filter.
     since
         The oldest end time of a listed ended query; given, the ended queries are listed
-        without `--all`.
+        without `--ended`.
     limit
         Most queries listed (1 to 1,000).
     cursor
@@ -1045,9 +1049,9 @@ def list_queries(
             )
         )
         return
-    _output.emit(
+    _output.emit_page(
         state,
-        page.items,
+        page,
         columns=_ALL_COLUMNS if all_environments else _LIST_COLUMNS,
         droppable=_LIST_DROPPABLE,
         derived={"kind": _kind, "age": _age, "waiting_for": _waiting},
@@ -1059,7 +1063,7 @@ def list_queries(
         {
             "--env": environment,
             "--all-environments": all_environments,
-            "--all": all_,
+            "--ended": all_,
             "--status": status,
             "--submitter": submitter,
             "--origin": origin,
@@ -1116,7 +1120,7 @@ def submit(ctx: typer.Context, query: str, env: _ENV = None) -> None:
     """
     state = state_of(ctx)
     environment = resolve_environment(state, env)
-    text = sys.stdin.read() if query == "-" else query
+    text = read_stdin() if query == "-" else query
     run = state.client().queries.submit(environment, text)
     _output.done(
         state,

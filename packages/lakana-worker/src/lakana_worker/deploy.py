@@ -377,7 +377,7 @@ def resolve_credential(
         raise NotFoundError(
             f"secret {name!r} does not exist in environment {environment.name!r}. Create it "
             f"with `lakana secret create {shlex.quote(plain(name))} --env "
-            f"{shlex.quote(plain(environment.name))} --repository "
+            f"{shlex.quote(plain(environment.name))} --repo "
             f"{shlex.quote(plain(repository.name))} "
             "--values-stdin`"
         )

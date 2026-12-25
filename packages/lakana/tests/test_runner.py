@@ -1431,7 +1431,7 @@ def test_a_refused_input_read_says_so_and_who_grants_the_read(
     assert runner.INPUT_REFUSED_HINT == (
         " The run's principal needs READ_TABLE on {table}: ask an administrator of the "
         "environment to grant it (lakana grant create), or to bind another run principal "
-        "(lakana deployments set-run-as)."
+        "(lakana deployment set-run-as)."
     )
 
 
@@ -1441,12 +1441,12 @@ def test_a_refused_input_read_says_so_and_who_grants_the_read(
         (
             "The submitting principal no longer exists.",
             " The run's principal no longer exists: ask an administrator of the environment to "
-            "bind another run principal (lakana deployments set-run-as).",
+            "bind another run principal (lakana deployment set-run-as).",
         ),
         (
             "Principal is no longer active.",
             " The run's principal is deactivated, which cannot be undone: ask an administrator "
-            "of the environment to bind another run principal (lakana deployments set-run-as).",
+            "of the environment to bind another run principal (lakana deployment set-run-as).",
         ),
         (
             "Task token no longer valid.",
@@ -1454,7 +1454,7 @@ def test_a_refused_input_read_says_so_and_who_grants_the_read(
             "expired, or the run's principal was deactivated): run the task again, and if it is "
             "refused the same way, ask an administrator of the environment whether the run's "
             "principal is still active; if it is not, ask them to bind another run principal "
-            "(lakana deployments set-run-as).",
+            "(lakana deployment set-run-as).",
         ),
     ],
 )

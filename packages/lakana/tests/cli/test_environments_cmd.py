@@ -55,13 +55,13 @@ def test_env_create_refuses_a_root_without_a_supported_scheme(tmp_path: Path) ->
 
 
 def test_env_list_and_get(tmp_path: Path) -> None:
-    """`env list` renders a table; `env get` a single environment."""
+    """`env list` renders a table; `env show` a single environment."""
     api = FakeApi()
     api.on("GET", "/api/v1/environments", json={"items": [_DEV], "next_cursor": None})
     api.on("GET", "/api/v1/environments/dev", json=_DEV)
 
     listed = invoke(make_state(tmp_path, api), "env", "list")
-    got = invoke(make_state(tmp_path, api), "--output", "json", "env", "get", "dev")
+    got = invoke(make_state(tmp_path, api), "--output", "json", "env", "show", "dev")
 
     assert listed.exit_code == 0, listed.stderr
     assert "file:///data" in listed.stdout

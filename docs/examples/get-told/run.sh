@@ -69,14 +69,14 @@ cat "$EXAMPLE_DIR/project/jobs.yaml" >> lakana.yaml
 git init -q
 git add -A
 git commit -q -m "Readings and a job that notifies"
-lakana repo add readings --kind local --url "$PWD" >/dev/null
+lakana repo create readings --kind local --url "$PWD" >/dev/null
 
 # docs:start secret
 printf '{"url": "https://hooks.example.com/services/T000/B000/XXXX"}' \
   | lakana secret create team-alerts --env dev --values-stdin
 # docs:end secret
 out=$(lakana --output json secret list --env dev)
-python3 -c 'import json,sys; assert [s["name"] for s in json.loads(sys.argv[1])] == ["team-alerts"]' "$out"
+python3 -c 'import json,sys; assert [s["name"] for s in json.loads(sys.argv[1])["items"]] == ["team-alerts"]' "$out"
 ! grep -rF "hooks.example.com" lakana.yaml
 # Not shown on the page: the secret now names the receiver above.
 printf '{"url": "http://localhost:%s/hook"}' "$port" \
@@ -103,7 +103,7 @@ PY
 
 # The job fails (its one asset cannot be built), which queues a `failed` notification.
 lakana job run daily_bronze --env dev || true
-run_id=$(lakana --output json runs list --env dev --limit 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+run_id=$(lakana --output json runs list --env dev --limit 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["id"])')
 # The worker sends within a few seconds of the run's end.
 for _ in $(seq 1 60); do
   lakana runs show "$run_id" --env dev | grep -Eq '^  failed +[0-9a-f-]{36}  delivered$' && break

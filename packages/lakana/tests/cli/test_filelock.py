@@ -67,7 +67,7 @@ def test_an_unopenable_lock_path_is_a_clean_error(tmp_path: Path) -> None:
     path.mkdir()
     with pytest.raises(CliError) as excinfo, try_locked(path):
         pass
-    assert excinfo.value.exit_code == 3
+    assert excinfo.value.exit_code == 8
     assert str(path) in str(excinfo.value)
 
 
@@ -153,5 +153,5 @@ def test_an_unsupported_lock_is_a_clean_error(
     for attempt in (try_locked(path), locked(path, timeout=1)):
         with pytest.raises(CliError) as excinfo, attempt:
             pass
-        assert excinfo.value.exit_code == 3
+        assert excinfo.value.exit_code == 8
         assert str(path) in str(excinfo.value)

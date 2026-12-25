@@ -114,7 +114,7 @@ def test_read_table_refuses_a_file_whose_rows_pass_the_limit(tmp_path: Path, fmt
 
     with pytest.raises(CliError, match="larger than one upload may be") as refused:
         _files.read_table(path, fmt, limit=10_000)
-    assert refused.value.exit_code == 2
+    assert refused.value.exit_code == 10
 
 
 def test_read_table_reads_a_directory_of_parquet_files_within_the_limit(tmp_path: Path) -> None:

@@ -9,6 +9,12 @@ Usage: `lakana table [OPTIONS] COMMAND [ARGS]...`
 
 Manage tables and load data.
 
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana table get` | 2026-12-24 | 1.0.0 | `lakana table show` |
+
 ## `lakana table create`
 
 Usage: `lakana table create [OPTIONS] {name}`
@@ -68,13 +74,13 @@ Without NAMESPACE: one page of the tables you may read in the environment (or in
 | `--lang` | text | none | Show the texts in this language, such as de or fr-CH. |
 | `--env` | text | none | Environment (default: the profile's). |
 
-## `lakana table get`
+## `lakana table show`
 
-Usage: `lakana table get [OPTIONS] {name}`
+Usage: `lakana table show [OPTIONS] {name}`
 
 Show table or view NAME, its columns, and a view's SQL and references.
 
-A table whose first build did not finish, or failed a check, is shown as `not published`; one that keeps the data that failed a check (`on_failure: keep`), as `kept`. A table that its retention lets expire within the server's warning window says when. A table whose `health:` differs from the default `warn` lists those effects, and marks one that names a column the table does not have. An artifact is shown with its name and a pointer to `lakana artifact versions list`.
+A table whose first build did not finish, or failed a check, is shown as `not published`; one that keeps the data that failed a check (`on_failure: keep`), as `kept`. A table that its retention lets expire within the server's warning window says when. A table whose `health:` differs from the default `warn` lists those effects, and marks one that names a column the table does not have. An artifact is shown with its name and a pointer to `lakana artifact version list`.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

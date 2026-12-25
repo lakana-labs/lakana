@@ -948,7 +948,7 @@ line directly above the fence (a blank line between them is an error); `scripts/
    ```markdown
    <!-- source: docs/examples/getting-started/run.sh#deploy -->
    ```bash
-   lakana repo add analytics --kind local --url "$PWD"
+   lakana repo create analytics --kind local --url "$PWD"
    lakana deploy --env dev
    ```
    ```

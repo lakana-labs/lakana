@@ -221,7 +221,7 @@ logger = logging.getLogger(__name__)
 DELETE_FROM_RUN_MESSAGE = (
     "A task token cannot delete a version or drop an artifact, and neither can a running task "
     "or query. Do it as a person or a service account with DROP_TABLE on the artifact "
-    "(`lakana artifact versions delete`, `lakana artifact drop`), or set keep_versions on the "
+    "(`lakana artifact version delete`, `lakana artifact delete`), or set keep_versions on the "
     "asset to prune old versions when a new one is committed."
 )
 KEPT_DAMAGED_OWN = (
@@ -230,8 +230,8 @@ KEPT_DAMAGED_OWN = (
 )
 KEPT_DAMAGED_OTHER = (
     "A stored manifest of a live version or open upload of this artifact is damaged, so no "
-    "file was removed from storage. Delete the damaged version (`lakana artifact versions` "
-    "lists them) or let the damaged upload expire; the sweep then removes files no version "
+    "file was removed from storage. Delete the damaged version (`lakana artifact version list "
+    "NAME` lists them) or let the damaged upload expire; the sweep then removes files no version "
     "needs."
 )
 KEPT_UNKNOWN_MANIFESTS = (
@@ -268,7 +268,7 @@ FILES_NOT_STORED = (
 words ``files are not stored yet`` (pinned in `lakana-worker`'s tests); keep them."""
 VERSION_DELETED_MESSAGE = (
     "Version {version} of {name} was deleted; its bytes are gone. Read a version that exists: "
-    "`lakana artifact versions list {name} --env {environment}` shows which."
+    "`lakana artifact version list {name} --env {environment}` shows which."
 )
 NO_VERSION_YET = "{name} has no version yet; run the asset that produces it."
 _VERSIONS_SORT = ListSort("version", descending=True)
@@ -1005,7 +1005,7 @@ class ArtifactService:
         if row.table_type is not TableType.ARTIFACT:
             raise ValidationError(
                 f"{ref.dotted()} is {_KIND_WORDS[row.kind]}, not an artifact. "
-                f"See `lakana table get {ref.dotted()}`."
+                f"See `lakana table show {ref.dotted()}`."
             )
         return row
 
@@ -1839,8 +1839,8 @@ class ArtifactService:
         if open_uploads >= MAX_OPEN_UPLOADS:
             raise ConflictError(
                 f"{ref.dotted()} has {MAX_OPEN_UPLOADS} uploads in progress, the most allowed "
-                "at once. Commit one, withdraw one you began (`lakana artifact uploads list "
-                f"{ref.dotted()}` shows yours, `lakana artifact uploads abort {ref.dotted()} "
+                "at once. Commit one, withdraw one you began (`lakana artifact open-upload list "
+                f"{ref.dotted()}` shows yours, `lakana artifact open-upload abort {ref.dotted()} "
                 "UPLOAD_ID` withdraws one), or wait for one to expire (they expire after "
                 f"{self._config.upload_ttl_seconds} seconds), then try again."
             )
@@ -3284,7 +3284,7 @@ class ArtifactService:
                 f"A file of version {version} of {ref.dotted()} is missing from storage, and the "
                 "catalog still lists it as stored, so running the asset again would not store it. "
                 "Delete this version and every other version that has the file (`lakana artifact "
-                "versions delete`), then run the asset again."
+                "version delete`), then run the asset again."
             ) from None
         except Exception as exc:
             logger.warning(

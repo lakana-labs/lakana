@@ -172,5 +172,5 @@ def test_unreadable_file_is_a_cli_error(tmp_path: Path, monkeypatch: pytest.Monk
         raise PermissionError("denied")
 
     monkeypatch.setattr(Path, "open", boom)
-    with pytest.raises(CliError, match="Can't read"):
+    with pytest.raises(CliError, match=r"Cannot read .*lakana\.yaml: denied"):
         project_repo(tmp_path)

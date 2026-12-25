@@ -257,7 +257,7 @@ _LISTINGS = {
         key=_ID,
     ),
     "deployments": _Listing(
-        ("deployments", "list", "--env", "dev"),
+        ("deployment", "list", "--env", "dev"),
         f"{_ENV}/deployments",
         [
             {
@@ -732,7 +732,7 @@ def test_the_json_of_a_grant_or_policy_listing_keeps_both_id_fields(
     api.on("GET", listing.path, json={"items": listing.items, "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "--output", "json", *listing.argv)
     assert result.exit_code == 0, result.stderr
-    rows = json.loads(result.stdout)
+    rows = json.loads(result.stdout)["items"]
     assert [(r["principal_id"], r["group_id"]) for r in rows] == [
         (item["principal_id"], item["group_id"]) for item in listing.items
     ]

@@ -217,8 +217,8 @@ stored token when one of these is set:
 |---|---|
 | `LAKANA_OIDC` | `github`: ask the GitHub Actions runner for a new ID token (the job needs `permissions: id-token: write`). `gitlab`: read it from `LAKANA_OIDC_TOKEN`, which the job's `id_tokens:` entry of that name sets. Any other value is refused. |
 | `LAKANA_OIDC_TOKEN` | The ID token itself. Without `LAKANA_OIDC`, it is exchanged as it is. |
-| `LAKANA_OIDC_AUDIENCE` | The audience to ask GitHub for; `LAKANA_URL` by default. It must equal `LAKANA_CI_OIDC__AUDIENCE`. |
-| `LAKANA_URL` | The server, as always. It is required: there is no profile in a CI job. |
+| `LAKANA_OIDC_AUDIENCE` | The audience to ask GitHub for; `LAKANA_URL` by default, unless that has an `@` in it: then name the audience here. It must equal `LAKANA_CI_OIDC__AUDIENCE`. |
+| `LAKANA_URL` | The server, as always. It is required: there is no profile in a CI job. One with a user or password in it is refused (exit 3): they would be sent in place of the CI token, and to GitHub as the audience. |
 
 - `LAKANA_TOKEN` set as well is refused (exit 3): which credential is meant is not guessed.
 - Any other command refuses to run with `LAKANA_OIDC` set, since a CI token may do nothing else.

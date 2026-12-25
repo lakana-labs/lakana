@@ -42,7 +42,7 @@ git config --global user.email "you@example.com"
 git init --quiet
 git add -A
 git commit --quiet -m "Read the orders"
-lakana repo add sources --kind local --url "$PWD" >/dev/null
+lakana repo create sources --kind local --url "$PWD" >/dev/null
 lakana deploy --env dev >/dev/null
 
 lakana run --env dev >/dev/null

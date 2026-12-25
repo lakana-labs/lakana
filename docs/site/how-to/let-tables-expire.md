@@ -124,7 +124,7 @@ rule and who set it. `--namespace silver` keeps only that namespace and the ones
 one page; `--limit` and `--cursor` page on, and the last line names the command for the next page.
 Without `--within` the window is the server's warning window,
 `LAKANA_TABLES__EXPIRY_WARNING_DAYS` (7 days by default). Within that window, `lakana table list NAMESPACE`
-shows an `expires` column (the list across namespaces has none) and `lakana table get` says when the table expires and how to keep it.
+shows an `expires` column (the list across namespaces has none) and `lakana table show` says when the table expires and how to keep it.
 
 In the web interface, open **Catalog**, choose **Expiring** and an environment. The list has one row
 per table: its name and namespace (a link to its page), **Expires** (how long until it, such as "in 5 days", with the

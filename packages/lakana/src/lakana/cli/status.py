@@ -6,16 +6,12 @@ import typer
 
 from lakana._models import InstanceStatus
 from lakana.cli import _output
+from lakana.cli._exit_codes import NOT_UP_EXIT_CODE
 from lakana.cli._state import CliState, state_of
 from lakana.cli.artifacts import human_size
 from lakana.cli.runs import emit_workers
 
 _STATES = {"healthy": "Healthy", "degraded": "Degraded", "down": "Down"}
-
-DOWN_EXIT_CODE = 12
-"""How `lakana status` exits when the instance is down, so a script can tell; 0 otherwise.
-
-It is none of the error codes (1 to 11): the command itself worked."""
 
 _SENTENCES = {
     "database": (
@@ -93,7 +89,7 @@ def status(ctx: typer.Context) -> None:
     Raises
     ------
     typer.Exit
-        With `DOWN_EXIT_CODE` when the instance is down.
+        With `NOT_UP_EXIT_CODE` when the instance is down.
     """
     state = state_of(ctx)
     found = state.client().status()
@@ -102,7 +98,7 @@ def status(ctx: typer.Context) -> None:
     else:
         _print(state, found)
     if found.state == "down":
-        raise typer.Exit(DOWN_EXIT_CODE)
+        raise typer.Exit(NOT_UP_EXIT_CODE)
 
 
 def _print(state: CliState, found: InstanceStatus) -> None:

@@ -189,7 +189,7 @@ def test_show_as_json_emits_the_document_and_does_not_print_the_sql_again(
     assert json.loads(result.stdout)["id"] == _ID  # one document, nothing after it
 
 
-def test_show_sql_without_readable_sql_exits_1(tmp_path: Path) -> None:
+def test_show_sql_without_readable_sql_exits_5(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", f"{_BASE}/{_ID}", json=_item(sql=..., actions=["delete"]))
 
@@ -197,7 +197,7 @@ def test_show_sql_without_readable_sql_exits_1(tmp_path: Path) -> None:
         make_state(tmp_path, api), "query", "saved", "show", _ID, "--env", "dev", "--sql"
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 5
     assert result.stdout == ""
     assert "You may not read the SQL of this query." in result.stderr
 
@@ -210,7 +210,7 @@ def test_show_sql_refuses_sql_with_hidden_characters(tmp_path: Path) -> None:
         make_state(tmp_path, api), "query", "saved", "show", _ID, "--env", "dev", "--sql"
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 8
     assert result.stdout == ""
     assert "holds control or invisible characters; read it with --output json" in result.stderr
 
@@ -236,7 +236,7 @@ def test_show_sql_refuses_a_lone_carriage_return(tmp_path: Path) -> None:
         make_state(tmp_path, api), "query", "saved", "show", _ID, "--env", "dev", "--sql"
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 8
     assert result.stdout == ""
     assert "holds control or invisible characters; read it with --output json" in result.stderr
 
@@ -282,7 +282,7 @@ def test_update_reads_first_and_puts_the_merged_fields(tmp_path: Path) -> None:
     assert none.exit_code == 2
 
 
-def test_update_without_readable_sql_exits_1_and_sends_nothing(tmp_path: Path) -> None:
+def test_update_without_readable_sql_exits_5_and_sends_nothing(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", f"{_BASE}/{_ID}", json=_item(sql=..., actions=["delete"]))
 
@@ -298,7 +298,7 @@ def test_update_without_readable_sql_exits_1_and_sends_nothing(tmp_path: Path) -
         "Renamed",
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 5
     assert "You may not read the SQL of this query." in result.stderr
     assert [r.method for r in api.requests] == ["GET"]
 
@@ -373,7 +373,7 @@ def test_show_sql_as_json_prints_only_the_sql_as_json(tmp_path: Path) -> None:
     assert "\\u202e" in result.stdout
 
 
-def test_show_sql_as_json_without_readable_sql_exits_1(tmp_path: Path) -> None:
+def test_show_sql_as_json_without_readable_sql_exits_5(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", f"{_BASE}/{_ID}", json=_item(sql=..., actions=["delete"]))
 
@@ -390,6 +390,6 @@ def test_show_sql_as_json_without_readable_sql_exits_1(tmp_path: Path) -> None:
         "--sql",
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 5
     assert result.stdout == ""
     assert json.loads(result.stderr)["error"]["type"] == "PermissionDenied"

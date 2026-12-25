@@ -13,7 +13,7 @@ printf 'git.example.com ssh-ed25519 %s\n' \
   AAAAC3NzaC1lZDI1NTE5AAAAIIuE9bmUom2wGn1ig3NKAYhOQ46XwTSXMg9/uXafUgYR > known_hosts
 
 # docs:start register
-lakana repo add analytics --kind ssh --url git@git.example.com:acme/analytics.git \
+lakana repo create analytics --kind ssh --url git@git.example.com:acme/analytics.git \
     --known-hosts-file known_hosts
 lakana repo deploy-key analytics
 # docs:end register
@@ -24,7 +24,7 @@ again=$(lakana --output json repo deploy-key analytics)
 python3 -c 'import json,sys; a=json.loads(sys.argv[1]); assert [(k["environment"],k["made"]) for k in a["keys"]]==[("dev",False)], a' "$again"
 
 # docs:start replace
-lakana repo deploy-key analytics --environment dev --replace
+lakana repo deploy-key analytics --env dev --replace
 # docs:end replace
 out=$(lakana --output json repo show analytics)
 python3 -c 'import json,sys; k=json.loads(sys.argv[1])["deploy_keys"]; assert k[0]["fingerprint"]!=sys.argv[2], k' "$out" "$first"

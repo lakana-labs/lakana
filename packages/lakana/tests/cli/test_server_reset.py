@@ -218,7 +218,7 @@ def test_a_directory_without_the_marker_is_refused(tmp_path: Path) -> None:
     root = _instance(tmp_path)
     (root.root / MARKER_NAME).unlink()
     result = _reset(tmp_path, root.root, "--yes")
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     assert "lakana server start --local" in result.output
     assert _untouched(root)
 
@@ -228,12 +228,12 @@ def test_a_marker_with_other_content_or_a_symlink_is_refused(tmp_path: Path) -> 
     root = _instance(tmp_path)
     marker = root.root / MARKER_NAME
     marker.write_text("something else\n")
-    assert _reset(tmp_path, root.root, "--yes").exit_code == 2
+    assert _reset(tmp_path, root.root, "--yes").exit_code == 8
     marker.unlink()
     genuine = tmp_path / "genuine"
     genuine.write_text("lakana local instance\n")
     marker.symlink_to(genuine)
-    assert _reset(tmp_path, root.root, "--yes").exit_code == 2
+    assert _reset(tmp_path, root.root, "--yes").exit_code == 8
     assert _untouched(root)
 
 
@@ -266,7 +266,7 @@ def test_a_symlinked_data_directory_is_refused(tmp_path: Path) -> None:
     link = tmp_path / "link"
     link.symlink_to(real.root, target_is_directory=True)
     result = _reset(tmp_path, link, "--yes")
-    assert result.exit_code == 2
+    assert result.exit_code == 3
     assert "symlink" in result.output
     assert _untouched(real)
 
@@ -274,7 +274,7 @@ def test_a_symlinked_data_directory_is_refused(tmp_path: Path) -> None:
 def test_a_data_directory_that_is_a_file_is_refused(tmp_path: Path) -> None:
     """A path that is not a directory is refused."""
     (tmp_path / "file").write_text("x")
-    assert _reset(tmp_path, tmp_path / "file", "--yes").exit_code == 2
+    assert _reset(tmp_path, tmp_path / "file", "--yes").exit_code == 8
 
 
 def test_a_target_that_leaves_the_root_through_a_symlink_is_refused(tmp_path: Path) -> None:
@@ -292,7 +292,7 @@ def test_a_target_that_leaves_the_root_through_a_symlink_is_refused(tmp_path: Pa
             victim.unlink()
             victim.symlink_to(outside / "precious.txt")
         result = _reset(tmp_path / name, root.root, "--yes")
-        assert result.exit_code == 2, name
+        assert result.exit_code == 3, name
         assert "symlink" in result.output
         assert (outside / "precious.txt").read_text() == "keep"
         assert (root.root / "server.pid").exists()  # nothing was deleted before the refusal
@@ -317,7 +317,7 @@ def test_a_running_instance_is_refused(tmp_path: Path) -> None:
     with try_locked(root.lock_path) as acquired:
         assert acquired
         result = _reset(tmp_path, root.root, "--yes")
-    assert result.exit_code == 2
+    assert result.exit_code == 7
     assert "running" in result.output and "Ctrl-C" in result.output
     assert _untouched(root)
 
@@ -330,7 +330,7 @@ def test_an_older_instance_without_a_lock_is_refused(
     write_pidfile(root.server_pid, os.getpid(), 8765)
     monkeypatch.setattr(server, "_probe_health", lambda url: True)
     result = _reset(tmp_path, root.root, "--yes")
-    assert result.exit_code == 2
+    assert result.exit_code == 7
     assert "running" in result.output
     assert _untouched(root)
 
@@ -366,7 +366,7 @@ def test_a_mount_point_below_the_lake_is_refused_before_anything_goes(
 
     monkeypatch.setattr(reset_module, "_device_of", fake)
     result = _reset(tmp_path, root.root, "--yes")
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     assert "mnt" in result.output and "mount" in result.output and "unmount" in result.output
     assert _untouched(root)
 
@@ -379,7 +379,7 @@ def test_a_lake_on_another_device_is_refused(
     real = reset_module._device_of
     monkeypatch.setattr(reset_module, "_device_of", lambda p: 4242 if p.name == "lake" else real(p))
     result = _reset(tmp_path, root.root, "--yes")
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     assert "mount" in result.output
     assert _untouched(root)
 
@@ -395,7 +395,7 @@ def test_the_database_goes_last_so_a_failed_reset_is_never_a_first_run(
 
     monkeypatch.setattr(reset_module.shutil, "rmtree", broken)
     result = _reset(tmp_path, root.root, "--yes")
-    assert result.exit_code == 3
+    assert result.exit_code == 8
     assert root.db_path.exists()
     text = " ".join(result.output.split())
     assert "device busy" in text and "lakana.db" in text and "again" in text
@@ -412,7 +412,7 @@ def test_a_target_swapped_for_a_symlink_after_the_plan_is_refused(tmp_path: Path
     root.lake.symlink_to(outside, target_is_directory=True)
     with pytest.raises(CliError, match="not inside") as caught:
         reset_module.delete_targets(plan)
-    assert caught.value.exit_code == 2
+    assert caught.value.exit_code == 3
     assert (outside / "precious.txt").read_text() == "keep"
     assert root.db_path.exists()
 
@@ -521,7 +521,7 @@ def test_a_bind_mount_of_the_same_filesystem_is_refused(
     for mount in (real / "lake", real / "lake" / "dev" / "mnt", real / "master.key"):
         monkeypatch.setattr(reset_module, "_MOUNTINFO", _mountinfo(tmp_path, str(mount)))
         result = _reset(tmp_path, root.root, "--yes")
-        assert result.exit_code == 2, mount
+        assert result.exit_code == 8, mount
         text = " ".join(result.output.split())
         assert str(mount) in text and "mount" in text and "unmount" in text
         assert _untouched(root)
@@ -539,7 +539,7 @@ def test_an_escaped_mount_path_is_unescaped(
     escaped = str(root.root.resolve() / "lake" / "dev" / "x y").replace(" ", "\\040")
     monkeypatch.setattr(reset_module, "_MOUNTINFO", _mountinfo(tmp_path, escaped))
     result = _reset(tmp_path, root.root, "--yes")
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     assert "x y" in result.output
 
 
@@ -551,7 +551,7 @@ def test_unreadable_mountinfo_refuses_on_linux(
     monkeypatch.setattr(reset_module.sys, "platform", "linux")
     monkeypatch.setattr(reset_module, "_MOUNTINFO", tmp_path / "missing")
     result = _reset(tmp_path, root.root, "--yes")
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     assert "mountinfo" in result.output and _untouched(root)
 
 
@@ -584,7 +584,7 @@ def test_a_permission_error_while_scanning_names_the_path_and_chmod(
 
     monkeypatch.setattr(reset_module.os, "scandir", denied)
     result = _reset(tmp_path, root.root, "--yes")
-    assert result.exit_code == 3
+    assert result.exit_code == 8
     text = " ".join(result.output.split())
     assert "bronze" in text and "chmod" in text
     assert _untouched(root)
@@ -601,7 +601,7 @@ def test_a_permission_error_while_deleting_gives_a_chmod_hint(
 
     monkeypatch.setattr(reset_module.shutil, "rmtree", denied)
     result = _reset(tmp_path, root.root, "--yes")
-    assert result.exit_code == 3
+    assert result.exit_code == 8
     text = " ".join(result.output.split())
     assert "chmod" in text and "again" in text
     assert root.db_path.exists()
@@ -612,7 +612,7 @@ def test_a_marker_that_is_not_text_is_not_a_marker(tmp_path: Path) -> None:
     root = _instance(tmp_path)
     (root.root / MARKER_NAME).write_bytes(b"\xff\xfe\x00")
     result = _reset(tmp_path, root.root, "--yes")
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     assert _untouched(root)
 
 

@@ -32,7 +32,7 @@ trap '[ -z "$capturing" ] || { exec >&3 2>&4; cat "$captured"; }; rm -f "$captur
 # The id of the newest run of the environment `dev`.
 latest_run() {
   lakana --output json runs list --env dev --limit 1 \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])'
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["id"])'
 }
 
 # The run's status, and the state and message of one task, as JSON the checks below read.
@@ -51,7 +51,7 @@ git config --global user.email "you@example.com"
 git init -q
 git add -A
 git commit -q -m "Readings and three checks"
-lakana repo add readings --kind local --url "$PWD" >/dev/null
+lakana repo create readings --kind local --url "$PWD" >/dev/null
 
 capture_start
 # docs:start list-checks
@@ -125,7 +125,7 @@ grep -Fxq '1 rows' "$captured"
 # The table exists and is not published: a read says why.
 capture_start
 # docs:start table-get
-lakana table get silver.station_temperatures --env dev
+lakana table show silver.station_temperatures --env dev
 # docs:end table-get
 capture_end
 grep -Eq '^│ state +│ not published +│$' "$captured"
@@ -194,7 +194,7 @@ grep -Eq '^│ C3 +│ 500\.5 +│$' "$captured"
 
 capture_start
 # docs:start table-get-published
-lakana table get silver.station_temperatures --env dev
+lakana table show silver.station_temperatures --env dev
 # docs:end table-get-published
 capture_end
 grep -Eq '^│ state +│ published +│$' "$captured"
@@ -243,7 +243,7 @@ capture_end
 grep -Eq '^│ +│ 2\.0 +│$' "$captured"
 grep -Fxq '1 rows' "$captured"
 out=$(lakana --output json check list --env dev --run "$RUN3")
-python3 -c 'import json,sys; r={x["name"].split("/")[1]: (x["outcome"], x["rollback_outcome"]) for x in json.loads(sys.argv[1])}; assert r["no_missing_station"] == ("failed", "rolled_back"), r' "$out"
+python3 -c 'import json,sys; r={x["name"].split("/")[1]: (x["outcome"], x["rollback_outcome"]) for x in json.loads(sys.argv[1])["items"]}; assert r["no_missing_station"] == ("failed", "rolled_back"), r' "$out"
 
 # The five patterns of the page, against tables that make each of them pass: the fixed readings,
 # a table of stations that silver.station_temperatures joins, and eight checks in all.
@@ -266,7 +266,7 @@ grep -Eq '^Run [0-9a-f-]{36} succeeded$' "$captured"
 grep -Eq '^silver\.station_temperatures +warned +8 of 8 checks passed$' "$captured"
 RUN4=$(latest_run)
 out=$(lakana --output json check list --env dev --run "$RUN4")
-python3 -c 'import json,sys; r={x["name"].split("/")[1]: x["outcome"] for x in json.loads(sys.argv[1])}; assert r == {"accepted_values":"passed","has_rows":"passed","no_missing_station":"passed","no_missing_value":"passed","not_empty":"passed","plausible_range":"warned","station_is_known":"passed","unique_key":"passed"}, r' "$out"
+python3 -c 'import json,sys; r={x["name"].split("/")[1]: x["outcome"] for x in json.loads(sys.argv[1])["items"]}; assert r == {"accepted_values":"passed","has_rows":"passed","no_missing_station":"passed","no_missing_value":"passed","not_empty":"passed","plausible_range":"warned","station_is_known":"passed","unique_key":"passed"}, r' "$out"
 
 # A check with `on_failure: keep`: the table keeps the data that failed, and nothing that reads it
 # is built until its checks pass.
@@ -302,11 +302,11 @@ python3 -c 'import json,sys; m=json.loads(sys.argv[1])["message"]; assert "The t
 # The table is kept with the data that failed, and a reader of the platform sees it.
 capture_start
 # docs:start keep-table-get
-lakana table get bronze.sensor_log --env dev
+lakana table show bronze.sensor_log --env dev
 # docs:end keep-table-get
 capture_end
 grep -Eq '^│ state +│ kept +│$' "$captured"
-out=$(lakana --output json table get bronze.sensor_log --env dev)
+out=$(lakana --output json table show bronze.sensor_log --env dev)
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["state_message"] == "Kept after a failed check (`bronze.sensor_log/battery_in_range`, run " + sys.argv[2] + "): the table holds the data that failed. Tasks do not read it until its checks pass.", d' "$out" "$KEPT_RUN"
 
 capture_start
@@ -332,7 +332,7 @@ grep -Eq '^│ bronze\.sensor_log +│ failed +│' "$captured"
 grep -Eq '^│ silver\.battery_report +│ upstream_failed +│' "$captured"
 grep -Eq '^bronze\.sensor_log +FAILED +0 of 1 checks passed, kept after a failed check$' "$captured"
 python3 -c 'import json,sys; m=json.loads(sys.argv[1])["message"]; assert sys.argv[2] in m, m' "$(task_of "$(latest_run)" bronze.sensor_log)" "\`bronze.sensor_log\` was kept after a failed check in run $KEPT_RUN and still fails, so the assets that read it were not built."
-out=$(lakana --output json table get bronze.sensor_log --env dev)
+out=$(lakana --output json table show bronze.sensor_log --env dev)
 python3 -c 'import json,sys; assert json.loads(sys.argv[1])["state"] == "kept", sys.argv[1]' "$out"
 
 # Repair the data, deploy, and run: the checks pass and the table is published again.
@@ -354,7 +354,7 @@ grep -Eq '^Run [0-9a-f-]{36} succeeded$' "$captured"
 grep -Eq '^bronze\.sensor_log +passed +1 of 1 checks passed$' "$captured"
 capture_start
 # docs:start keep-published
-lakana table get bronze.sensor_log --env dev
+lakana table show bronze.sensor_log --env dev
 # docs:end keep-published
 capture_end
 grep -Eq '^│ state +│ published +│$' "$captured"
@@ -411,4 +411,4 @@ capture_end
 grep -Eq '^Run [0-9a-f-]{36} succeeded$' "$captured"
 grep -Eq '^bronze\.sensors +warned +1 of 1 checks passed, not built by this project$' "$captured"
 out=$(lakana --output json check list --env dev --run "$(latest_run)" --table bronze.sensors)
-python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert [(x["outcome"], x["on_failure"]) for x in r] == [("warned", "warn")], r' "$out"
+python3 -c 'import json,sys; r=json.loads(sys.argv[1])["items"]; assert [(x["outcome"], x["on_failure"]) for x in r] == [("warned", "warn")], r' "$out"

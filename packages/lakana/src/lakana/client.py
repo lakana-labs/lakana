@@ -10,13 +10,22 @@ import httpx
 import pyarrow as pa
 
 from lakana._ci_oidc import (
-    AUDIENCE_VARIABLE,
     GITLAB_ONE_SUBMISSION,
+    choose_audience,
     id_token_for,
+    refuse_credentials,
     resolve_provider,
 )
 from lakana._config import resolve_config
-from lakana._http import WHOLE_LIST_PAGE, HttpTransport, JsonPage, every_page, json_page, whole_list
+from lakana._http import (
+    WHOLE_LIST_PAGE,
+    HttpTransport,
+    JsonPage,
+    every_page,
+    json_page,
+    server_connection,
+    whole_list,
+)
 from lakana._models import (
     CiToken,
     CiTokenScope,
@@ -34,6 +43,7 @@ from lakana._models import (
     known_fields,
 )
 from lakana._routes import ROUTES
+from lakana._shown_url import without_credentials
 from lakana._tokens import mask_token
 from lakana.errors import (
     AuthenticationError,
@@ -215,7 +225,9 @@ class Client:
             The ID token itself; wins over `provider`.
         audience
             The audience to ask GitHub for: the server's ``LAKANA_CI_OIDC__AUDIENCE``. By
-            default ``LAKANA_OIDC_AUDIENCE``, and without it `url` exactly as given.
+            default ``LAKANA_OIDC_AUDIENCE``, and without it `url` exactly as given;
+            a `url` with an ``@`` in it, which may belong to a password, is never the default, so
+            name the audience then.
         timeout
             Request timeout in seconds.
         verify
@@ -232,11 +244,18 @@ class Client:
         ------
         lakana.errors.ConfigError
             If no ID token can be found; the message names the variable or permission to add.
+            Also if `url` cannot be used, such as one with a query, or, without `http_client`,
+            one with a user or password; and if a `url` with an ``@`` is all that could be the
+            audience.
         lakana.errors.AuthenticationError
             If the provider or the server refuses the ID token; the message says why.
         lakana.errors.PermissionDenied
             If no single enabled CI trust rule accepts it for this environment and repository.
         """
+        if http_client is None:
+            # An address that cannot work is refused before a provider is asked.
+            server_connection(url)
+            refuse_credentials(url)
         chosen = resolve_provider(provider, os.environ)
         if id_token is not None:
             token = id_token.strip()
@@ -245,7 +264,9 @@ class Client:
         else:
             token = id_token_for(
                 chosen,
-                audience=audience or os.environ.get(AUDIENCE_VARIABLE) or url,
+                audience=(
+                    choose_audience(audience, url, os.environ) if chosen == "github" else url
+                ),
                 environ=os.environ,
                 timeout=timeout,
                 http_client=http_client,
@@ -428,6 +449,7 @@ class Client:
         model_kind: str | None = None,
         limit: int = 20,
         offset: int = 0,
+        cursor: str | None = None,
         lang: str | None = None,
     ) -> SearchPage:
         """Find tables, columns, labels, descriptions, runs, principals and terms by a text.
@@ -462,8 +484,11 @@ class Client:
         limit
             Hits per page, 1 to 1,000.
         offset
-            Hits to skip, for the next page. The hits before them are read again on every call: for
-            a long list, ask for a larger `limit` instead.
+            Hits to skip. The hits before them are read again on every call: to go on after a page,
+            pass its ``next_cursor`` instead.
+        cursor
+            A previous page's ``next_cursor``, with the same text and filters; an `offset` then
+            counts from there.
         lang
             The language to match translated texts in, such as ``de`` or ``fr-CH``; without it,
             your profile's language, else the instance's main language.
@@ -471,7 +496,7 @@ class Client:
         Returns
         -------
         SearchPage
-            The page; ``has_more`` says whether to ask again with a larger ``offset``.
+            The page; ``next_cursor`` asks for the next one.
 
         Raises
         ------
@@ -494,14 +519,14 @@ class Client:
             params["lang"] = lang
         # The route pages by a cursor: read from the first hit up to the last one asked for.
         hits: list[Any] = []
-        more = False
+        following = cursor
 
-        def fetch(cursor: str | None) -> JsonPage:
+        def fetch(after: str | None) -> JsonPage:
             """Read the page that starts at a cursor, no longer than the hits still wanted.
 
             Parameters
             ----------
-            cursor
+            after
                 The cursor, or `None` for the first page.
 
             Returns
@@ -509,17 +534,18 @@ class Client:
             JsonPage
                 The page.
             """
-            nonlocal more
+            nonlocal following
+            start = cursor if after is None else after
             asked = {**params, "limit": min(offset + limit - len(hits), WHOLE_LIST_PAGE)}
-            if cursor is not None:
-                asked["cursor"] = cursor
+            if start is not None:
+                asked["cursor"] = start
             page = json_page(
                 self._transport.request(
                     ROUTES["search"], path_params={"env": environment}, params=asked
                 ),
                 "the search",
             )
-            more = page.next_cursor is not None
+            following = page.next_cursor
             return page
 
         for hit in every_page(fetch):
@@ -530,7 +556,8 @@ class Client:
             results=[SearchHit(**known_fields(SearchHit, hit)) for hit in hits[offset:]],
             limit=limit,
             offset=offset,
-            has_more=more,
+            has_more=following is not None,
+            next_cursor=following,
         )
 
     def search_kinds(
@@ -619,7 +646,9 @@ class Client:
         except ValueError:
             body = None
         if not isinstance(body, dict) or not isinstance(body.get("version"), str):
-            raise InvalidResponse(f"{self.url} did not answer like a Lakana server")
+            raise InvalidResponse(
+                f"{without_credentials(self.url)} did not answer like a Lakana server"
+            )
         return InstanceInfo(version=body["version"])
 
     def status(self) -> InstanceStatus:
@@ -686,7 +715,7 @@ class Client:
         self.close()
 
     def __repr__(self) -> str:
-        """Return a repr with the token masked.
+        """Return a repr with the token masked and the URL without credentials.
 
         Returns
         -------
@@ -694,7 +723,8 @@ class Client:
             `"Client(url='...', token='lakana_pat_<key>_***')"`, never
             including the token's secret part.
         """
-        return f"Client(url={self._config.url!r}, token={mask_token(self._config.token)!r})"
+        url = without_credentials(self._config.url)
+        return f"Client(url={url!r}, token={mask_token(self._config.token)!r})"
 
 
 def _whoami_from_json(body: dict[str, Any]) -> Whoami:

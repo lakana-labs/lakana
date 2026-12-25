@@ -52,7 +52,7 @@ def test_repo_add_sends_every_option_and_reads_known_hosts_from_a_file(tmp_path:
     result = invoke(
         make_state(tmp_path, api),
         "repo",
-        "add",
+        "create",
         "analytics",
         "--kind",
         "ssh",
@@ -85,7 +85,7 @@ def test_repo_add_local_makes_a_relative_path_absolute(
     api = FakeApi()
     api.on("POST", "/api/v1/repositories", status=201, json={**_REPO, "kind": "local"})
     monkeypatch.chdir(tmp_path)
-    invoke(make_state(tmp_path, api), "repo", "add", "demo", "--kind", "local", "--url", ".")
+    invoke(make_state(tmp_path, api), "repo", "create", "demo", "--kind", "local", "--url", ".")
     assert json.loads(api.requests[-1].content)["url"] == str(tmp_path.resolve())
 
 
@@ -169,17 +169,17 @@ def test_repo_remove_needs_confirmation(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("DELETE", "/api/v1/repositories/analytics", status=204)
     state = make_state(tmp_path, api)
-    assert invoke(state, "repo", "remove", "analytics").exit_code == 2
-    assert invoke(state, "repo", "remove", "analytics", "--yes").exit_code == 0
+    assert invoke(state, "repo", "delete", "analytics").exit_code == 2
+    assert invoke(state, "repo", "delete", "analytics", "--yes").exit_code == 0
 
 
-def test_repo_add_unreadable_known_hosts_file_is_a_usage_error(tmp_path: Path) -> None:
-    """A `--known-hosts-file` that cannot be read exits 2 without calling the API."""
+def test_repo_add_unreadable_known_hosts_file_exits_8(tmp_path: Path) -> None:
+    """A `--known-hosts-file` that cannot be read exits 8 without calling the API."""
     api = FakeApi()
     result = invoke(
         make_state(tmp_path, api),
         "repo",
-        "add",
+        "create",
         "infra",
         "--kind",
         "ssh",
@@ -188,8 +188,8 @@ def test_repo_add_unreadable_known_hosts_file_is_a_usage_error(tmp_path: Path) -
         "--known-hosts-file",
         str(tmp_path / "missing"),
     )
-    assert result.exit_code == 2
-    assert "Can't read" in _plain(result.output)
+    assert result.exit_code == 8
+    assert "Cannot read" in _plain(result.output)
     assert api.requests == []
 
 

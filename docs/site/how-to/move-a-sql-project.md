@@ -273,7 +273,7 @@ deploy would add, without changing anything:
 
 <!-- source: docs/examples/move-a-sql-project/run.sh#dry-run -->
 ```bash
-lakana repo add shop --kind local --url "$PWD"
+lakana repo create shop --kind local --url "$PWD"
 lakana deploy --env dev --dry-run
 ```
 

@@ -23,7 +23,7 @@ NOT_TESTED_CEILING = 62
 UNCHECKED_OUTPUT_CEILING = 41
 """Blocks marked as not tested; it only goes down, apart from the rises below.
 
-The artifact pages left six when they were written: the `artifact uploads abort` command,
+The artifact pages left six when they were written: the `artifact open-upload abort` command,
 which needs the id of an upload that was begun and not finished, the `chmod -R u+w DIR && rm -r
 DIR` that removes a directory of the reader's choice, the delete in a protected environment
 (`--break-glass`), the `uv lock` of the scikit-learn page, which needs the public package index,
@@ -149,7 +149,7 @@ in "Pointers" (`reference/models.md`): printing them needs a model version store
 second deploy, which no example does yet (the model-registry example gains a promotion in #858's
 last part); `test_the_cli_prints_pointer_moves` compares the lines with the real command.
 
-`UNCHECKED_OUTPUT_CEILING` rose from 77 to 78 with the Model block of `lakana table get` in
+`UNCHECKED_OUTPUT_CEILING` rose from 77 to 78 with the Model block of `lakana table show` in
 "See a table's model" (`describe-a-table.md`): the page shows that block only, not the whole
 output, and the example `see-a-tables-model` runs the command and checks the model in its JSON.
 
@@ -625,3 +625,18 @@ def test_the_home_page_is_what_is_lakana_with_two_ways_in() -> None:
     assert "(learn/index.md)" in text
     assert "(how-to/index.md)" in text
     assert _prose_words(text) <= 440  # about one screen: today's page plus 10 %
+
+
+def test_no_table_is_split_by_an_empty_line() -> None:
+    """Rows after an empty line are no table: Markdown shows them as text with pipes."""
+    split = []
+    for page in sorted(SITE.rglob("*.md")):
+        in_code = False
+        lines = [*page.read_text(encoding="utf-8").splitlines(), ""]
+        for number, line in enumerate(lines[:-1]):
+            text = line.strip()
+            in_code ^= text.startswith("```")
+            starts = text.startswith("| ") and (number == 0 or not lines[number - 1].strip())
+            if starts and not in_code and not re.match(r"\s*\|[ :|-]+$", lines[number + 1]):
+                split.append(f"{page.relative_to(ROOT)}:{number + 1}")
+    assert split == []

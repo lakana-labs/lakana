@@ -625,11 +625,11 @@ def _arrow_instead(query_id: str, environment: str) -> str:
     Returns
     -------
     str
-        ``lakana query result … --format arrow --out …``.
+        ``lakana query result … --format arrow --output-file …``.
     """
     return (
         f"lakana query result {query_id} --env {shlex.quote(environment)} --format arrow "
-        f"--out {result_file_name(query_id, 'arrow')}"
+        f"--output-file {result_file_name(query_id, 'arrow')}"
     )
 
 
@@ -1002,7 +1002,8 @@ def _instead(query_id: str, environment: str) -> str:
     """
     return (
         f"Download it as CSV instead: lakana query result {query_id} "
-        f"--env {shlex.quote(environment)} --format csv --out {result_file_name(query_id, 'csv')}"
+        f"--env {shlex.quote(environment)} --format csv "
+        f"--output-file {result_file_name(query_id, 'csv')}"
     )
 
 

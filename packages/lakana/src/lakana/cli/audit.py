@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 import typer
 
-from lakana._models import AuditEvent
+from lakana._models import AuditEvent, Page
 from lakana.cli import _output
 from lakana.cli._state import CliError, state_of
 
@@ -168,26 +168,17 @@ def list_events(
     }
     events = state.client().audit_events
     if all_pages:
-        _output.emit(
-            state,
-            list(events.iter(**filters, page_size=limit)),
-            columns=_EVENT_COLUMNS,
-            droppable=_EVENT_DROPPABLE,
-            derived=_EVENT_DERIVED,
-        )
-        return
-    page = events.list(**filters, limit=limit, cursor=cursor)
-    if state.output == "json":
-        _output.print_json(page)
-        return
-    _output.emit(
+        page = Page(list(events.iter(**filters, page_size=limit)), None)
+    else:
+        page = events.list(**filters, limit=limit, cursor=cursor)
+    _output.emit_page(
         state,
-        page.items,
+        page,
         columns=_EVENT_COLUMNS,
         droppable=_EVENT_DROPPABLE,
         derived=_EVENT_DERIVED,
     )
-    if page.next_cursor:
+    if page.next_cursor and state.output != "json":
         sys.stdout.write(f"More: --cursor {page.next_cursor}\n")
 
 

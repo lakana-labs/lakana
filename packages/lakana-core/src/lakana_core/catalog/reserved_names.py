@@ -89,11 +89,11 @@ class ReservedName:
         str
             For a table, view or external table, ``lakana table rename --parts … --to … --env
             …``, proposing `unreserved_name`. An artifact cannot be renamed: store it under a
-            new name, then ``lakana artifact drop … --env …``.
+            new name, then ``lakana artifact delete … --env …``.
         """
         if self.artifact:
             drop = shlex.join(
-                ["lakana", "artifact", "drop", self.dotted(), "--env", self.environment]
+                ["lakana", "artifact", "delete", self.dotted(), "--env", self.environment]
             )
             return (
                 "an artifact cannot be renamed: store it under a new name, such as "

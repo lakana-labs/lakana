@@ -74,7 +74,7 @@ A query that stays queued for 3 seconds prints a line on standard error that say
 |---|---|---|---|
 | `QUERY` | text | required | The SQL, or - to read it from stdin. |
 | `--env` | text | none | Environment (default: the profile's). |
-| `--out` | path | none | Write the full result to this file. |
+| `--output-file` | path | none | Write the full result to this file. |
 | `--format` | text | none | parquet, csv, arrow or xlsx (default: from the extension). |
 | `--max-rows` | whole number, 0 or more | `50` | Most rows to display. |
 | `--timeout` | number | none | Seconds to wait before giving up. |
@@ -85,6 +85,12 @@ A query that stays queued for 3 seconds prints a line on standard error that say
 | `--expire-after` | whole number, 1 to 3650 | none | Let the new table expire this many days after its last write or read. |
 | `--break-glass` | flag | off | Write to a protected environment outside a run (needs MANAGE_ENVIRONMENT; audited). |
 | `--reason` | text | none | Why, 10-500 characters on one line (with --break-glass). |
+
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana sql --out` | 2026-12-24 | 1.0.0 | `--output-file` |
 
 ## `lakana configuration`
 
@@ -191,7 +197,8 @@ Matching ignores case and finds TEXT anywhere in a name, label or description. E
 | `--kind` | text | none | Only this kind of result: table, column, run, principal or term, or a kind a newer server adds. |
 | `--model-kind` | text | none | Only tables whose asset header declares this kind (fact, dimension, wide, staging or feature); other results are left out. |
 | `--limit` | whole number, 1 to 1000 | `20` | Most results to show (1 to 1,000). |
-| `--offset` | whole number, 0 or more | `0` | Results to skip, to show the next page. |
+| `--offset` | whole number, 0 or more | `0` | Results to skip. |
+| `--cursor` | text | none | Continue after the page that printed this cursor. |
 | `--lang` | text | none | Match translated labels and descriptions in this language, such as de or fr-CH. |
 | `--by-kind` | flag | off | Count the results of each kind and show the first of each; then use --kind to list one. |
 | `--env` | text | none | Environment (default: the profile's). |
@@ -211,3 +218,9 @@ Nothing is overwritten: if a file it would write exists, or a folder inside the 
 | `--sample` / `--no-sample` | flag | none | Write a small sample to build and query (default: yes for a local instance). |
 | `--ci-auth` | one of `oidc`, `pat` | `oidc` | How the CI files sign in: oidc exchanges the CI job's ID token, so nothing secret is stored in CI; pat reads a stored Lakana token. |
 | `--template` | one of `python`, `ingest-files`, `ingest-sql`, `ingest-rest`, `medallion` | none | Start from a template. python: the sample plus one Python asset, locked with `uv lock` (needs network access and a few more minutes). ingest-files, ingest-sql or ingest-rest: one asset that ingests from a source, instead of the sample. medallion: a bronze, silver and gold star schema with generated retail data, layer rules, German translations and a glossary (no source needed). |
+
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana deployments` | 2026-12-24 | 1.0.0 | `lakana deployment` |

@@ -75,7 +75,7 @@ names the file that declares it.
 
 ## See what was deleted
 
-The `artifact versions list` subcommand shows every version, with `deleted_at` on the deleted ones.
+The `artifact version list` subcommand shows every version, with `deleted_at` on the deleted ones.
 The audit log records each pruned version as `ARTIFACT_VERSION_DELETED` with `reason` set to
 `keep_versions` and the id of the task run (the `audit list` subcommand with `--event-type`).
 
@@ -99,7 +99,7 @@ newer version.
   resolved its input just before the producer stored a new version can find its version gone. It
   fails with `` reading input 'model' (models.churn_model, version 3) failed: Version 3 of
   models.churn_model was deleted; its bytes are gone. Read a version that exists: `lakana
-  artifact versions list models.churn_model --env dev` shows which. `` and is tried again, and the next attempt
+  artifact version list models.churn_model --env dev` shows which. `` and is tried again, and the next attempt
   reads a version that exists. A consumer that starts after the pruning reads the current version.
   A larger N makes this rare.
 - **Overlapping runs and a small N.** A consumer reads the newest version that a task of **its own

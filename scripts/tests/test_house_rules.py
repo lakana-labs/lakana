@@ -8,6 +8,8 @@ import pytest
 
 from scripts.house_rules import (
     BASELINE,
+    DOMAIN_VERBS,
+    NAMED_VIEWS,
     NOT_LISTS,
     RULES,
     SDK_ROUTES,
@@ -628,6 +630,19 @@ def test_a_new_show_and_get_pair_fails() -> None:
     }
 
 
+def test_a_named_view_belongs_to_its_object() -> None:
+    """`table health` is a view the conventions name; `health` of anything else is not."""
+    found = _cli(
+        {
+            "lakana table": _GROUP,
+            "lakana table health": _command(),
+            "lakana thing": _GROUP,
+            "lakana thing health": _command(),
+        }
+    )
+    assert found == {Violation("cli-verb", "lakana thing health")}
+
+
 def test_a_new_plural_group_fails() -> None:
     """Groups are singular, but for `runs` and `deploys`."""
     found = _cli(
@@ -852,3 +867,10 @@ def test_compare_is_a_domain_verb() -> None:
     assert found == set()
     verbs = " ".join((ROOT / "docs" / "agent" / "conventions.md").read_text().split())
     assert "`compare` (versions of one model side by side: `lakana model compare`)" in verbs
+
+
+@pytest.mark.parametrize("word", sorted(DOMAIN_VERBS | NAMED_VIEWS))
+def test_every_other_word_is_named_in_the_conventions(word: str) -> None:
+    """A verb or a view beside the five is allowed only where the conventions list it."""
+    conventions = " ".join((ROOT / "docs/agent/conventions.md").read_text("utf-8").split())
+    assert f"`{word}`" in conventions

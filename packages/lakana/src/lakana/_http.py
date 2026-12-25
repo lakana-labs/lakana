@@ -20,8 +20,10 @@ import httpx
 from lakana._config import ResolvedConfig
 from lakana._models import Page
 from lakana._routes import Route
+from lakana._shown_url import query_mark, without_credentials
 from lakana._version import resolve_version
 from lakana.errors import (
+    ConfigError,
     InvalidResponse,
     LakanaConnectionError,
     LakanaError,
@@ -83,13 +85,57 @@ def retry_wait(exc: LakanaError) -> float:
     return min(exc.retry_after, RETRY_AFTER_CAP_SECONDS)
 
 
-def _undecodable(url: str, exc: httpx.DecodingError) -> InvalidResponse:
-    """Build the error for a body whose Content-Encoding does not match its bytes.
+def server_connection(url: str) -> tuple[httpx.URL, httpx.BasicAuth | None]:
+    """Split the server's address into the URL requests are built on and its credentials.
+
+    httpx logs the URL of every request, so the user and password must not be in it. As the
+    client's basic authentication they are sent as httpx sends them from a URL: decoded, and in
+    place of any other ``Authorization`` header.
 
     Parameters
     ----------
     url
-        The server's URL.
+        The address a person gave or stored.
+
+    Returns
+    -------
+    tuple
+        The URL without user and password, and the authentication, if any.
+
+    Raises
+    ------
+    ConfigError
+        If the address has a query or a fragment, cannot be read, or its host name cannot be
+        looked up. httpx's own text is left out, with its traceback: it quotes the part it
+        stumbled over, which may be a password.
+    """
+    mark = query_mark(url)
+    if mark is not None:
+        raise ConfigError(
+            f"The server's address must end before the `{mark}`: leave that and the rest out."
+        )
+    try:
+        given = httpx.URL(url)
+        # What a connection does first, there with an error that is no `httpx.HTTPError`.
+        given.raw_host.decode("ascii").encode("idna")
+        _ = given.host  # decodes a name that is already encoded (``xn--...``)
+        username, password = given.username, given.password
+        base = given.copy_with(username=None, password=None)
+    except (httpx.InvalidURL, ValueError):
+        raise ConfigError(
+            "The server's address is not a valid URL. Write it like "
+            "https://lakana.example.com or http://localhost:8000."
+        ) from None
+    return base, httpx.BasicAuth(username, password) if username or password else None
+
+
+def _undecodable(address: str, exc: httpx.DecodingError) -> InvalidResponse:
+    """Build the error for a body whose Content-Encoding does not match its bytes.
+
+    Parameters
+    ----------
+    address
+        The server's address, as it is shown.
     exc
         What httpx raised while decoding.
 
@@ -99,9 +145,9 @@ def _undecodable(url: str, exc: httpx.DecodingError) -> InvalidResponse:
         A message that names the server and the next step; it never carries the body.
     """
     return InvalidResponse(
-        f"The answer from {url} could not be decoded ({type(exc).__name__}): its "
-        "Content-Encoding does not match its body. Check the URL and any proxy between you "
-        "and the server."
+        f"The answer from {address} could not be decoded "
+        f"({type(exc).__name__}): its Content-Encoding does not match its body. Check the URL "
+        "and any proxy between you and the server."
     )
 
 
@@ -557,7 +603,46 @@ class HttpTransport:
         if http_client is not None:
             self._client = http_client
         else:
-            self._client = httpx.Client(base_url=config.url, timeout=timeout, verify=verify)
+            base_url, auth = server_connection(config.url)
+            self._client = httpx.Client(
+                base_url=base_url, auth=auth, timeout=timeout, verify=verify
+            )
+
+    @contextlib.contextmanager
+    def _errors_of_the_server(self) -> Generator[None]:
+        """Turn httpx's errors into the SDK's, and note on each which address was asked.
+
+        The command line says from the note which address may be wrong.
+
+        Yields
+        ------
+        None
+            Send the request inside the `with` block.
+
+        Raises
+        ------
+        LakanaConnectionError
+            If the server could not be reached.
+        InvalidResponse
+            If the body cannot be decoded.
+        LakanaError
+            As it was raised inside the block.
+        """
+        error: LakanaError
+        address = without_credentials(self._config.url)
+        try:
+            yield
+        except LakanaError as exc:
+            exc._server_address = address
+            raise
+        except httpx.TransportError as exc:
+            error = LakanaConnectionError(f"Could not reach {address}: {type(exc).__name__}")
+            error._server_address = address
+            raise error from exc
+        except httpx.DecodingError as exc:
+            error = _undecodable(address, exc)
+            error._server_address = address
+            raise error from exc
 
     def request(
         self,
@@ -627,8 +712,9 @@ class HttpTransport:
             request_headers["Authorization"] = f"Bearer {self._config.token}"
         if headers:
             request_headers.update(headers)
-        if route.method == "GET" and retry:
-            response = self._send_with_retry(
+        send = self._send_with_retry if route.method == "GET" and retry else self._send_once
+        with self._errors_of_the_server():
+            response = send(
                 route.method,
                 path,
                 params=params,
@@ -637,17 +723,7 @@ class HttpTransport:
                 headers=request_headers,
                 timeout=timeout,
             )
-        else:
-            response = self._send_once(
-                route.method,
-                path,
-                params=params,
-                json=json,
-                content=content,
-                headers=request_headers,
-                timeout=timeout,
-            )
-        _raise_for_response(response)
+            _raise_for_response(response)
         return response
 
     @contextlib.contextmanager
@@ -700,21 +776,16 @@ class HttpTransport:
             CLIENT_VERSION_HEADER: _CLIENT_VERSION,
         }
         extra: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
-        try:
-            with self._client.stream(
+        with (
+            self._errors_of_the_server(),
+            self._client.stream(
                 route.method, path, params=cast(Any, params), headers=headers, **extra
-            ) as response:
-                if not response.is_success:
-                    response.read()
-                    _raise_for_response(response)
-                yield response.iter_bytes()
-        except httpx.TransportError as exc:
-            raise LakanaConnectionError(
-                f"Could not reach {self._config.url}: {type(exc).__name__}"
-            ) from exc
-        except httpx.DecodingError as exc:
-            problem = _undecodable(self._config.url, exc)
-            raise problem from exc
+            ) as response,
+        ):
+            if not response.is_success:
+                response.read()
+                _raise_for_response(response)
+            yield response.iter_bytes()
 
     def _send_once(
         self,
@@ -727,7 +798,7 @@ class HttpTransport:
         headers: Mapping[str, str],
         timeout: float | None,
     ) -> httpx.Response:
-        """Send a single request, wrapping a transport failure.
+        """Send a single request; `_errors_of_the_server` turns httpx's errors into the SDK's.
 
         Parameters
         ----------
@@ -751,32 +822,17 @@ class HttpTransport:
         -------
         httpx.Response
             The response.
-
-        Raises
-        ------
-        LakanaConnectionError
-            If the request could not be sent at all.
-        InvalidResponse
-            If the body cannot be decoded (its Content-Encoding does not match its bytes).
         """
         extra: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
-        try:
-            return self._client.request(
-                method,
-                path,
-                params=cast(Any, params),
-                json=json,
-                content=content,
-                headers=headers,
-                **extra,
-            )
-        except httpx.TransportError as exc:
-            raise LakanaConnectionError(
-                f"Could not reach {self._config.url}: {type(exc).__name__}"
-            ) from exc
-        except httpx.DecodingError as exc:
-            problem = _undecodable(self._config.url, exc)
-            raise problem from exc
+        return self._client.request(
+            method,
+            path,
+            params=cast(Any, params),
+            json=json,
+            content=content,
+            headers=headers,
+            **extra,
+        )
 
     def _send_with_retry(
         self,
@@ -818,8 +874,6 @@ class HttpTransport:
         ------
         LakanaConnectionError
             If every attempt fails.
-        InvalidResponse
-            If the body cannot be decoded (its Content-Encoding does not match its bytes).
         """
         extra: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
         last_exc: httpx.TransportError | None = None
@@ -838,11 +892,8 @@ class HttpTransport:
                 )
             except httpx.TransportError as exc:
                 last_exc = exc
-            except httpx.DecodingError as exc:
-                problem = _undecodable(self._config.url, exc)
-                raise problem from exc
         raise LakanaConnectionError(
-            f"Could not reach {self._config.url}: {type(last_exc).__name__}"
+            f"Could not reach {without_credentials(self._config.url)}: {type(last_exc).__name__}"
         ) from last_exc
 
     def close(self) -> None:

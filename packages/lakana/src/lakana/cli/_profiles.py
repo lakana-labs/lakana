@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from lakana._config import _read_profile_file, validate_profile_document
+from lakana._shown_url import without_credentials
 from lakana.cli._filelock import LockTimeout, locked
 from lakana.errors import ConfigError
 
@@ -74,6 +75,26 @@ def active_profile_name(data: dict[str, Any], profile: str | None) -> str | None
     return profile or os.environ.get("LAKANA_PROFILE") or data.get("default_profile")
 
 
+def active_profile(data: dict[str, Any], profile: str | None) -> dict[str, Any] | None:
+    """Return the entry of the profile in effect.
+
+    Parameters
+    ----------
+    data
+        The loaded profile file.
+    profile
+        An explicitly selected profile, if any.
+
+    Returns
+    -------
+    dict or None
+        The entry, or `None` if nothing selects a profile. One that is selected but not in the
+        file is a `CliError` (exit 6), however it was named.
+    """
+    name = active_profile_name(data, profile)
+    return None if name is None else _known(data, name)[name]
+
+
 def default_environment(path: Path, profile: str | None) -> str | None:
     """Return the active profile's `default_environment`, if it has one.
 
@@ -90,10 +111,8 @@ def default_environment(path: Path, profile: str | None) -> str | None:
         The environment name, or `None`.
     """
     data = load(path)
-    name = active_profile_name(data, profile)
-    if name is None:
-        return None
-    return data.get("profiles", {}).get(name, {}).get("default_environment")
+    chosen = active_profile(data, profile)
+    return None if chosen is None else chosen.get("default_environment")
 
 
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
@@ -300,7 +319,7 @@ def _update_lock(path: Path) -> Generator[None, None, None]:
     ------
     CliError
         If another process holds the lock for longer than `_LOCK_TIMEOUT`
-        seconds (exit 3), or the lock file is unusable (see
+        seconds (exit 7), or the lock file is unusable (see
         `lakana.cli._filelock`).
     """
     from lakana.cli._state import CliError
@@ -312,7 +331,7 @@ def _update_lock(path: Path) -> Generator[None, None, None]:
     except LockTimeout as exc:
         raise CliError(
             f"Another lakana process is updating {path} (waited {_LOCK_TIMEOUT:g} s); try again",
-            3,
+            7,
         ) from exc
 
 
@@ -349,6 +368,39 @@ def set_profile(
         save(path, data)
 
 
+def _known(data: dict[str, Any], name: str) -> dict[str, Any]:
+    """Return the profiles of a profile file that has the named one.
+
+    Parameters
+    ----------
+    data
+        The parsed file.
+    name
+        The profile that must be there.
+
+    Returns
+    -------
+    dict
+        Every profile, by name; part of `data`.
+
+    Raises
+    ------
+    CliError
+        If there is no such profile (exit 6).
+    """
+    from lakana.cli._state import CliError
+
+    profiles = data.get("profiles", {})
+    if name not in profiles:
+        raise CliError(
+            f"No profile named {name!r}",
+            6,
+            hint=f"see 'lakana profile list', or add it with 'lakana login --profile {name}'",
+            kind="NotFound",
+        )
+    return profiles
+
+
 def remove_profile(path: Path, name: str) -> None:
     """Delete one profile, clearing `default_profile` if it named it.
 
@@ -362,15 +414,11 @@ def remove_profile(path: Path, name: str) -> None:
     Raises
     ------
     CliError
-        If there is no such profile (exit 2).
+        If there is no such profile (exit 6).
     """
-    from lakana.cli._state import CliError
-
     with _update_lock(path):
         data = load(path)
-        profiles = data.get("profiles", {})
-        if name not in profiles:
-            raise CliError(f"No profile named {name!r}")
+        profiles = _known(data, name)
         del profiles[name]
         if data.get("default_profile") == name:
             del data["default_profile"]
@@ -394,15 +442,11 @@ def use_profile(path: Path, name: str, environment: str | None) -> None:
     Raises
     ------
     CliError
-        If there is no such profile (exit 2).
+        If there is no such profile (exit 6).
     """
-    from lakana.cli._state import CliError
-
     with _update_lock(path):
         data = load(path)
-        profiles = data.get("profiles", {})
-        if name not in profiles:
-            raise CliError(f"No profile named {name!r}")
+        profiles = _known(data, name)
         if environment is not None:
             profiles[name]["default_environment"] = environment
         data["default_profile"] = name
@@ -427,7 +471,7 @@ def list_profiles(path: Path) -> list[ProfileSummary]:
     return [
         ProfileSummary(
             name=name,
-            url=entries.get("url", ""),
+            url=without_credentials(entries.get("url", "")),
             default_environment=entries.get("default_environment"),
             is_default=name == default,
         )

@@ -10,7 +10,7 @@ lakana table describe silver.orders --text "One row per customer order."
 
 names() {
   # names JSON_TEXT: print the kind and name of each hit, one per line.
-  python3 -c 'import json,sys; print("\n".join(h["kind"] + " " + h["name"] for h in json.loads(sys.argv[1])["results"]))' "$1"
+  python3 -c 'import json,sys; print("\n".join(h["kind"] + " " + h["name"] for h in json.loads(sys.argv[1])["items"]))' "$1"
 }
 
 # docs:start search
@@ -27,7 +27,7 @@ lakana search customer --kind table
 
 out=$(lakana --output json search customer --kind table)
 test "$(names "$out")" = "table silver.orders"
-test "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["results"][0]["matched"])' "$out")" = "description"
+test "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["items"][0]["matched"])' "$out")" = "description"
 
 # docs:start json
 lakana --output json search status --kind column
@@ -41,14 +41,14 @@ lakana table list --all-environments --sort last_write
 # docs:end table-list
 
 out=$(lakana --output json table list --all-environments --sort last_write)
-test "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[0]["name"])' "$out")" = "orders"
+test "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["items"][0]["name"])' "$out")" = "orders"
 
 # docs:start table-list-search
 lakana table list --search order --under silver
 # docs:end table-list-search
 
 out=$(lakana --output json table list --search order --under silver)
-test "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[0]["match"]["kind"])' "$out")" = "table"
+test "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["items"][0]["match"]["kind"])' "$out")" = "table"
 
 # docs:start model-kind
 lakana search store --model-kind dimension

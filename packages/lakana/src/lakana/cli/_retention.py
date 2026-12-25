@@ -10,6 +10,7 @@ import typer
 import lakana
 from lakana._models import TableRetention
 from lakana.cli import _output
+from lakana.cli._exit_codes import exit_code_for
 from lakana.cli._state import CliError
 from lakana.errors import LakanaError
 
@@ -257,14 +258,15 @@ def set_expiry(
     Raises
     ------
     CliError
-        If the server refuses (exit 1): the table exists, and the message says how to try again.
+        If the server refuses, with that error's exit code: the table exists, and the message
+        says how to try again.
     """
     try:
         client.tables.set_retention(environment, name, days=days)
     except LakanaError as exc:
         raise CliError(
             f"{created}, but could not set its retention: {exc}",
-            1,
+            exit_code_for(exc),
             hint=(
                 f"Set it with `lakana table retention {_output.inline(name)} --days {days} "
                 f"--env {_output.inline(environment)}`."

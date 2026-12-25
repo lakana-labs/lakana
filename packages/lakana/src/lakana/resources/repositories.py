@@ -517,12 +517,13 @@ class Repositories:
                     f"The repository check is still {probe.state} after {timeout:.0f} s: "
                     + (
                         "no worker has taken it yet. Check that a worker that takes pipeline "
-                        "work is running (`docker compose ps worker`, or the `lakana local` "
-                        "terminal)."
+                        "work is running (`docker compose ps worker`, or the terminal of "
+                        "`lakana server start --local`)."
                         if probe.state == "queued"
                         else "a worker is still running it. Run the same command again in a "
                         "minute for a fresh result, or read the worker's log "
-                        "(`docker compose logs worker`, or the `lakana local` terminal)."
+                        "(`docker compose logs worker`, or the terminal of "
+                        "`lakana server start --local`)."
                     )
                 )
             _sleep(interval)

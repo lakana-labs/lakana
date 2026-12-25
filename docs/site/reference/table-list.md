@@ -69,7 +69,7 @@ server about each table.
 
 | Word | Means | Needs | Kinds |
 |---|---|---|---|
-| `drop` | `lakana table delete`; for an artifact, `lakana artifact drop` | `DROP_TABLE` on the table | every kind |
+| `drop` | `lakana table delete`; for an artifact, `lakana artifact delete` | `DROP_TABLE` on the table | every kind |
 | `rebuild` | `lakana table rebuild` | `DROP_TABLE` on the table and `RUN` on the environment, and a current deployment must declare the name | table, view, external table |
 | `maintain` | `lakana table maintain` | `MAINTAIN_TABLE` on the table | managed table |
 | `set_retention` | `lakana table retention` | you own the table, or `WRITE_TABLE` on it | managed table |
@@ -100,7 +100,7 @@ The answers of `POST .../tables` (create) and `POST .../tables/{name}/undrop` ca
 too. A restore can bring back a table a project declares, so its answer can have `defined_by`. You
 may create or restore a table without being allowed to read it; you then get `defined_by` `null`.
 
-`lakana table get NAME` prints `Defined in: REPOSITORY/PATH` for a table or view a project builds.
+`lakana table show NAME` prints `Defined in: REPOSITORY/PATH` for a table or view a project builds.
 In the SDK, `Table.defined_by` and `TableListItem.defined_by` are a `DefinedBy` or `None`, and
 `actions` is a tuple of the words. An older server sends neither field; you then get `None` and
 `()`.

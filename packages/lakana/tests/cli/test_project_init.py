@@ -68,7 +68,7 @@ def test_init_writes_the_project_without_prompts(tmp_path: Path) -> None:
     config = yaml.safe_load((target / "lakana.yaml").read_text())
     assert config["repo"] == "analytics"
     assert config["environments"] == {"prod": {"secrets_scan": "block"}}
-    assert "lakana repo add analytics" in result.stdout
+    assert "lakana repo create analytics" in result.stdout
 
 
 def test_the_sample_is_one_source_three_sql_assets_and_one_check(tmp_path: Path) -> None:
@@ -202,7 +202,7 @@ def test_existing_files_are_never_overwritten(tmp_path: Path) -> None:
     target.mkdir()
     (target / "lakana.yaml").write_text("mine\n")
     result = invoke(make_state(tmp_path, FakeApi()), "init", str(target))
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     assert (target / "lakana.yaml").read_text() == "mine\n"
     assert _files(target) == {"lakana.yaml"}
 
@@ -213,8 +213,8 @@ def test_file_in_the_way_writes_nothing(tmp_path: Path) -> None:
     target.mkdir()
     (target / "assets").write_text("not a directory\n")
     result = invoke(make_state(tmp_path, FakeApi()), "init", str(target))
-    assert result.exit_code == 3
-    assert "Can't write the project" in result.output
+    assert result.exit_code == 8
+    assert "Cannot write" in result.output
     assert _files(target) == {"assets"}
 
 
@@ -224,7 +224,7 @@ def test_dangling_symlink_is_refused_and_nothing_is_written(tmp_path: Path) -> N
     target.mkdir()
     (target / "pyproject.toml").symlink_to(tmp_path / "missing")
     result = invoke(make_state(tmp_path, FakeApi()), "init", str(target))
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     assert _files(target) == set()
 
 
@@ -240,7 +240,7 @@ def test_midway_write_failure_cleans_up(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(Path, "open", flaky)
     target = tmp_path / "analytics"
     result = invoke(make_state(tmp_path, FakeApi()), "init", str(target))
-    assert result.exit_code == 3
+    assert result.exit_code == 8
     assert _files(target) == set()
 
 
@@ -415,7 +415,7 @@ def test_next_steps_name_the_two_commands_that_build_the_sample(tmp_path: Path) 
     lines = result.stdout.splitlines()
     first = lines.index("Then the two commands that build the sample:")
     assert lines[first + 1 : first + 3] == ["  lakana deploy --env dev", "  lakana run --env dev"]
-    assert lines.index("  lakana repo add p --kind local --url " + str(tmp_path / "p")) < first
+    assert lines.index("  lakana repo create p --kind local --url " + str(tmp_path / "p")) < first
     assert lines[first + 3] == "Then look at the result:"
     assert lines[first + 4].startswith('  lakana sql "SELECT * FROM gold.station_ranking')
 
@@ -998,17 +998,16 @@ def test_the_python_template_writes_the_sample_a_python_asset_and_a_lock(
 def test_the_python_template_says_up_front_why_it_needs_the_network(
     tmp_path: Path, uv: _Uv
 ) -> None:
-    """The first line names the network, the minutes and the reason; the steps follow the lock."""
+    """Stderr names the network, the minutes and the reason; the steps follow the lock."""
     result = _init_python(tmp_path)
 
-    lines = result.stdout.splitlines()
-    first = " ".join(lines[0].split())
+    first = " ".join(result.stderr.split())
     assert "network access" in first
     assert "a few minutes" in first
     assert "uv lock" in first
     assert "resolves" in first and "uv.lock" in first
     text = " ".join(result.stdout.split())
-    assert text.index("network access") < text.index("Created a Lakana project")
+    assert "Created a Lakana project" in text and "network access" not in text
     assert "commit it with the rest" in text
     assert "  uv lock" not in result.stdout
     steps = result.stdout[result.stdout.index("Next:") :]
@@ -1055,11 +1054,11 @@ def test_the_python_template_project_test_checks_both_kinds_of_asset(
 
 
 def test_the_python_template_without_uv_writes_nothing(tmp_path: Path, uv: _Uv) -> None:
-    """No uv on the PATH: exit 1 before a file is written, naming uv and how to get it."""
+    """No uv on the PATH: exit 3 before a file is written, naming uv and how to get it."""
     with mock.patch("lakana.cli.project_init.shutil.which", return_value=None):
         result = _init_python(tmp_path)
 
-    assert result.exit_code == 1
+    assert result.exit_code == 3
     text = " ".join(result.output.split())
     assert "uv" in text and "PATH" in text
     assert "https://docs.astral.sh/uv/" in text
@@ -1075,7 +1074,7 @@ def test_the_python_template_without_uv_writes_nothing(tmp_path: Path, uv: _Uv) 
 def test_a_lock_that_fails_leaves_nothing_and_names_the_next_step(
     tmp_path: Path, uv: _Uv, monkeypatch: pytest.MonkeyPatch, raises: BaseException | None
 ) -> None:
-    """Without the network the lock fails: exit 1, uv's reason, the next step, no project left."""
+    """Without the network the lock fails: uv's reason, the next step, no project left."""
     monkeypatch.setattr("lakana.cli.project_init.__version__", "1.2.3")
     uv.returncode = 2
     uv.stderr = (
@@ -1090,7 +1089,9 @@ def test_a_lock_that_fails_leaves_nothing_and_names_the_next_step(
 
     result = _init_python(tmp_path)
 
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == (14 if isinstance(raises, subprocess.TimeoutExpired) else 3), (
+        result.output
+    )
     text = " ".join(result.output.split())
     assert "network access" in text
     assert "HTTPS_PROXY" in text
@@ -1117,7 +1118,7 @@ def test_a_lock_that_fails_on_a_dev_build_says_how_to_lock_from_a_wheel(
 
     result = _init_python(tmp_path)
 
-    assert result.exit_code == 1
+    assert result.exit_code == 3
     text = " ".join(result.output.split())
     assert "lakana 0.7.1.dev3+gabc123 is a development build" in text
     assert "wheelhouse" in text
@@ -1145,7 +1146,7 @@ def test_an_existing_lock_is_never_overwritten(tmp_path: Path, uv: _Uv) -> None:
 
     result = _init_python(tmp_path)
 
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     assert "Refusing to overwrite" in result.output
     assert (target / "uv.lock").read_text() == "mine\n"
     assert _files(target) == {"uv.lock"}
@@ -1179,7 +1180,7 @@ def test_a_symlinked_directory_in_the_target_is_refused(tmp_path: Path) -> None:
 
     result = invoke(make_state(tmp_path, FakeApi()), "init", str(target))
 
-    assert result.exit_code == 3
+    assert result.exit_code == 8
     assert "is a symbolic link" in " ".join(result.output.split())
     assert list(outside.iterdir()) == []
     assert _files(target) == set()
@@ -1295,7 +1296,7 @@ def _workspace(root: Path, table: str = 'members = ["packages/*"]') -> bytes:
 def test_a_lock_that_lands_elsewhere_fails_naming_the_workspace(
     tmp_path: Path, short_tmp_path: Path, uv: _Uv
 ) -> None:
-    """The lock succeeded, yet no uv.lock is in the project: exit 1, workspace named."""
+    """The lock succeeded, yet no uv.lock is in the project: exit 3, workspace named."""
     mono = short_tmp_path / "mono"  # a short path, so the message names it whole (#597)
     before = _workspace(mono)
     uv.stderr = ""
@@ -1310,7 +1311,7 @@ def test_a_lock_that_lands_elsewhere_fails_naming_the_workspace(
             make_state(tmp_path, FakeApi()), "init", str(mono / "p"), "--template", "python"
         )
 
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == 3, result.output
     text = " ".join(result.output.split())
     assert "no uv.lock" in text
     assert f"uv workspace {mono}" in text
@@ -1336,7 +1337,7 @@ def test_a_lock_that_lands_elsewhere_without_a_workspace_names_none(
             make_state(tmp_path, FakeApi()), "init", str(tmp_path / "p"), "--template", "python"
         )
 
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == 3, result.output
     assert "uv workspace" not in result.output
     assert not (tmp_path / "p").exists()
 
@@ -1359,7 +1360,7 @@ def test_a_lock_uv_created_above_the_project_is_removed_again(tmp_path: Path) ->
             make_state(tmp_path, FakeApi()), "init", str(mono / "p"), "--template", "python"
         )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 3
     assert not (mono / "uv.lock").exists()
 
 
@@ -1439,7 +1440,7 @@ def test_a_workspace_whose_members_include_the_project_is_refused_with_a_real_uv
         make_state(tmp_path, FakeApi()), "init", str(mono / "p"), "--template", "python", env=env
     )
 
-    assert result.exit_code == 2, result.output
+    assert result.exit_code == 8, result.output
     text = " ".join(result.output.split())
     assert str(mono / "pyproject.toml") in text
     assert '`exclude = ["p"]`' in text
@@ -1529,7 +1530,7 @@ def test_a_failed_lock_removes_the_parent_folders_init_made(tmp_path: Path, uv: 
         "python",
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 3
     assert sorted(p.name for p in tmp_path.iterdir() if p.name != "lakana") == []
 
 
@@ -1541,7 +1542,7 @@ def test_a_refusal_to_overwrite_says_how_to_start_over(tmp_path: Path, uv: _Uv) 
 
     result = _init_python(tmp_path)
 
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     text = " ".join(result.output.split())
     assert "remove them (or the folder" in text
     assert "choose another directory" in text
@@ -1729,7 +1730,7 @@ def test_the_medallion_template_refuses_to_overwrite_and_writes_nothing(tmp_path
 
     result = invoke(make_state(tmp_path, FakeApi()), "init", str(target), "--template", "medallion")
 
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     assert "glossary/sales.yaml" in result.output
     assert _files(target) == {"glossary/sales.yaml"}
 

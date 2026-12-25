@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 INPUT_REFUSED_HINT = (
     " The run's principal needs READ_TABLE on {table}: ask an administrator of the "
     "environment to grant it (lakana grant create), or to bind another run principal "
-    "(lakana deployments set-run-as)."
+    "(lakana deployment set-run-as)."
 )
 """What to do when the read of an input (a table, or an artifact's versions) was refused."""
 

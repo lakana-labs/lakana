@@ -100,7 +100,7 @@ git commit -m "Initial project"
 
 capture_start
 # docs:start deploy
-lakana repo add analytics --kind local --url "$PWD"
+lakana repo create analytics --kind local --url "$PWD"
 lakana deploy --env dev
 # docs:end deploy
 capture_end
@@ -131,15 +131,15 @@ lakana sql "SELECT * FROM gold.station_ranking ORDER BY warmth_rank"
 out=$(lakana --output json sql "SELECT * FROM gold.station_ranking ORDER BY warmth_rank")
 python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"station_id":"C3","avg_temp_c":9.0,"warmth_rank":1},{"station_id":"A1","avg_temp_c":4.0,"warmth_rank":2},{"station_id":"B2","avg_temp_c":1.0,"warmth_rank":3}], sys.argv[1]' "$out"
 # The how-to "Stop a query" shows how to find a query, and "Deploy with Docker Compose" how to see
-# the workers. Every query of this instance has ended by now, so the first listing needs --all;
+# the workers. Every query of this instance has ended by now, so the first listing needs --ended;
 # the second lists the one worker the local instance started.
 # docs:start query-list
-lakana query list --env dev --all
+lakana query list --env dev --ended
 # docs:end query-list
-out=$(lakana --output json query list --env dev --all)
-python3 -c 'import json,sys; q=json.loads(sys.argv[1]); assert isinstance(q, list) and q and all(x["status"] == "SUCCEEDED" and not {"sql_text","error_message","lineage"} & set(x) for x in q), q' "$out"
+out=$(lakana --output json query list --env dev --ended)
+python3 -c 'import json,sys; q=json.loads(sys.argv[1])["items"]; assert isinstance(q, list) and q and all(x["status"] == "SUCCEEDED" and not {"sql_text","error_message","lineage"} & set(x) for x in q), q' "$out"
 out=$(lakana --output json query list --env dev)
-python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [], sys.argv[1]' "$out"
+python3 -c 'import json,sys; assert json.loads(sys.argv[1])["items"] == [], sys.argv[1]' "$out"
 
 # The how-to "Find a run, a query or a deploy" shows one filter per list. The run above succeeded
 # and nothing failed or was cancelled, so a filter on `failed` finds nothing.
@@ -147,34 +147,34 @@ python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [], sys.argv[1]' 
 lakana runs list --env dev --status failed --since "$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)"
 # docs:end find-failed-run
 out=$(lakana --output json runs list --env dev --status failed --since "$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)")
-python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [], sys.argv[1]' "$out"
+python3 -c 'import json,sys; assert json.loads(sys.argv[1])["items"] == [], sys.argv[1]' "$out"
 out=$(lakana --output json runs list --env dev --status succeeded,failed,cancelled --since 2020-01-01 --trigger on_demand)
-python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [], sys.argv[1]' "$out"
+python3 -c 'import json,sys; assert json.loads(sys.argv[1])["items"] == [], sys.argv[1]' "$out"
 out=$(lakana --output json runs list --env dev --status succeeded --since 2020-01-01 --limit 5)
-python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert len(r) == 1 and r[0]["status"] == "succeeded", r' "$out"
+python3 -c 'import json,sys; r=json.loads(sys.argv[1])["items"]; assert len(r) == 1 and r[0]["status"] == "succeeded", r' "$out"
 # docs:start find-failed-everywhere
 lakana runs failed
 lakana runs failed --env dev --limit 20
 # docs:end find-failed-everywhere
 out=$(lakana --output json runs failed)
-python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r == {"items": [], "truncated": False}, r' "$out"
+python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r == {"items": [], "next_cursor": None}, r' "$out"
 # docs:start find-runs-everywhere
 lakana runs list --all-environments --status running
 # docs:end find-runs-everywhere
 out=$(lakana --output json runs list --all-environments --status succeeded --limit 5)
-python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert [x["status"] for x in r] == ["succeeded"] and r[0]["environment"] == "dev", r' "$out"
+python3 -c 'import json,sys; r=json.loads(sys.argv[1])["items"]; assert [x["status"] for x in r] == ["succeeded"] and r[0]["environment"] == "dev", r' "$out"
 # docs:start find-person-query
 lakana query list --env dev --status failed --submitter admin
 # docs:end find-person-query
 out=$(lakana --output json query list --env dev --status failed --submitter admin)
-python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [], sys.argv[1]' "$out"
+python3 -c 'import json,sys; assert json.loads(sys.argv[1])["items"] == [], sys.argv[1]' "$out"
 out=$(lakana --output json query list --env dev --status succeeded --submitter admin)
-python3 -c 'import json,sys; q=json.loads(sys.argv[1]); assert q and all(x["submitter"] == "admin" for x in q), q' "$out"
+python3 -c 'import json,sys; q=json.loads(sys.argv[1])["items"]; assert q and all(x["submitter"] == "admin" for x in q), q' "$out"
 # docs:start find-repo-deploys
 lakana deploys list --env dev --repo analytics --limit 20
 # docs:end find-repo-deploys
 out=$(lakana --output json deploys list --env dev --repo analytics --limit 20)
-python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert len(d) == 1 and d[0]["repository"] == "analytics", d' "$out"
+python3 -c 'import json,sys; d=json.loads(sys.argv[1])["items"]; assert len(d) == 1 and d[0]["repository"] == "analytics", d' "$out"
 
 # docs:start status
 lakana status
@@ -186,7 +186,7 @@ python3 -c 'import json,sys; s=json.loads(sys.argv[1]); assert s["state"] == "he
 lakana worker list
 # docs:end worker-list
 out=$(lakana --output json worker list)
-python3 -c 'import json,sys; w=json.loads(sys.argv[1]); assert len(w) == 1 and w[0]["status"] == "alive" and w[0]["takes"] == "all" and w[0]["query_run_id"] is None, w' "$out"
+python3 -c 'import json,sys; w=json.loads(sys.argv[1])["items"]; assert len(w) == 1 and w[0]["status"] == "alive" and w[0]["takes"] == "all" and w[0]["query_run_id"] is None, w' "$out"
 
 # The how-to "Why is my query or task waiting?" names the three commands an operator looks at.
 # docs:start scheduler-status
@@ -198,7 +198,7 @@ python3 -c 'import json,sys; s=json.loads(sys.argv[1]); assert set(s) == {"holde
 # The how-to "Is my instance healthy?" shows the health route, the queue and the open runs. The
 # address is the one the profile holds, as an operator has it at hand. Every query and run of this
 # instance has ended, so both listings are empty.
-URL=$(lakana --output json profile list | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["url"])')
+URL=$(lakana --output json profile list | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["url"])')
 # docs:start healthz
 curl -s "$URL/healthz"
 # docs:end healthz
@@ -214,12 +214,12 @@ test "$out" = '{"status":"ready"}'
 lakana query list --env dev --status queued
 # docs:end queue-length
 out=$(lakana --output json query list --env dev --status queued)
-python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [], sys.argv[1]' "$out"
+python3 -c 'import json,sys; assert json.loads(sys.argv[1])["items"] == [], sys.argv[1]' "$out"
 # docs:start open-runs
 lakana runs list --env dev --status queued,running
 # docs:end open-runs
 out=$(lakana --output json runs list --env dev --status queued,running)
-python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [], sys.argv[1]' "$out"
+python3 -c 'import json,sys; assert json.loads(sys.argv[1])["items"] == [], sys.argv[1]' "$out"
 # The same how-to shows how much storage the environment and the workers' caches use. The tables
 # may not be measured yet (the worker's sweep measures them), so only the shape is checked.
 # docs:start env-usage
@@ -235,10 +235,10 @@ cd "$WORK"
 printf '%s\n' '{"username": "ci-reader", "password": "the-password-or-token"}' > credential.json
 # docs:start private-index-register
 lakana secret create team-index --env dev --values-stdin < credential.json
-lakana index add team --url https://pkgs.example.org/simple --credential-secret team-index
+lakana index create team --url https://pkgs.example.org/simple --credential-secret team-index
 # docs:end private-index-register
 out=$(lakana --output json secret list --env dev)
-python3 -c 'import json,sys; s={x["name"]:(x["use"],x["use_target"]) for x in json.loads(sys.argv[1])}; assert s["team-index"] == ("package_index", "team"), s' "$out"
+python3 -c 'import json,sys; s={x["name"]:(x["use"],x["use_target"]) for x in json.loads(sys.argv[1])["items"]}; assert s["team-index"] == ("package_index", "team"), s' "$out"
 out=$(lakana --output json index show team)
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["url"] == "https://pkgs.example.org/simple" and d["credential_secret"] == "team-index", d' "$out"
 # The listing is read whole before it is searched: `grep -q` stops at the first match, and a
@@ -268,7 +268,7 @@ lakana --output json grant list
 lakana group list
 # docs:end delegation-check
 out=$(lakana --output json grant list)
-python3 -c 'import json,sys; g=json.loads(sys.argv[1]); assert any(x["role"] == "ADMIN" and x["kind"] == "INSTANCE" and x["principal_id"] for x in g), g' "$out"
+python3 -c 'import json,sys; g=json.loads(sys.argv[1])["items"]; assert any(x["role"] == "ADMIN" and x["kind"] == "INSTANCE" and x["principal_id"] for x in g), g' "$out"
 
 # docs:start delegation-audit
 lakana --output json audit list --event-type GRANT_CREATED --all
@@ -276,14 +276,14 @@ lakana --output json audit list --event-type GROUP_MEMBER_ADDED --all
 lakana --output json audit list --event-type PAT_ISSUED --all
 # docs:end delegation-audit
 out=$(lakana --output json audit list --event-type GRANT_CREATED --all)
-python3 -c 'import json,sys; e=json.loads(sys.argv[1]); assert e and all(x["event_type"] == "GRANT_CREATED" and x["principal_id"] for x in e), e' "$out"
+python3 -c 'import json,sys; e=json.loads(sys.argv[1])["items"]; assert e and all(x["event_type"] == "GRANT_CREATED" and x["principal_id"] for x in e), e' "$out"
 
 # The lists reference shows how to read who looked at other people's queries or a table's readers.
 # docs:start view-audit
 lakana audit list --event-type ACTIVITY_VIEWED
 # docs:end view-audit
 out=$(lakana --output json audit list --event-type ACTIVITY_VIEWED --all)
-python3 -c 'import json,sys; e=json.loads(sys.argv[1]); assert all(x["event_type"] == "ACTIVITY_VIEWED" for x in e), e' "$out"
+python3 -c 'import json,sys; e=json.loads(sys.argv[1])["items"]; assert all(x["event_type"] == "ACTIVITY_VIEWED" for x in e), e' "$out"
 
 # The tutorial ends with how to start over: stop the instance, then reset it. The runner's
 # instance is still running here, so the command must refuse and delete nothing.

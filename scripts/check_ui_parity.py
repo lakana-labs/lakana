@@ -21,6 +21,8 @@ import yaml
 from typer._click import Command
 from typer.core import TyperGroup
 
+from lakana._deprecation import DEPRECATED_ATTR
+
 ROOT = Path(__file__).resolve().parent.parent
 PARITY_FILE = ROOT / "ui" / "parity.yaml"
 OPENAPI_FILE = ROOT / "docs" / "site" / "reference" / "openapi.json"
@@ -110,6 +112,8 @@ def _leaves(command: Command, path: str) -> set[str]:
         return {path}
     found: set[str] = set()
     for name, child in command.commands.items():
+        if hasattr(child, DEPRECATED_ATTR):  # an old name; the command is listed under its new one
+            continue
         found |= _leaves(child, f"{path} {name}".strip())
     return found
 

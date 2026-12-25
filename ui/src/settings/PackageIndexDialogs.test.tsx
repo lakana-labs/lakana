@@ -476,7 +476,7 @@ describe("PackageIndexDialogs", () => {
         status: 409,
         body: {
           detail:
-            "The package index 'mirror' already has this URL. Use that index, or remove it first (`lakana index remove mirror`).",
+            "The package index 'mirror' already has this URL. Use that index, or remove it first (`lakana index delete mirror`).",
           code: "already_exists",
           field: "url",
         },

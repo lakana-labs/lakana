@@ -9,7 +9,8 @@ import typer
 from lakana._http import every_page
 from lakana._models import CheckHealth, CheckResult, CheckResultPage
 from lakana.cli import _output
-from lakana.cli._state import resolve_environment, state_of
+from lakana.cli._paging import CURSOR, more_results
+from lakana.cli._state import CliError, resolve_environment, state_of
 from lakana.cli.queries import FORMAT, MAX_ROWS, OUT, TIMEOUT, result_format, show_result
 from lakana.resources.checks import Checks
 
@@ -78,8 +79,8 @@ def withheld_line(count: int) -> str:
 
 
 def _listed(
-    checks: Checks, environment: str, table: str | None, limit: int
-) -> tuple[list[CheckResult], int]:
+    checks: Checks, environment: str, table: str | None, limit: int, start: str | None
+) -> CheckResultPage:
     """Read pages of an environment's check results up to a limit, counting what was left out.
 
     Parameters
@@ -92,14 +93,17 @@ def _listed(
         Only this table's results.
     limit
         Most results.
+    start
+        The cursor to start at, or `None` for the newest.
 
     Returns
     -------
-    tuple
-        The results, and how many results of the pages read the server left out.
+    CheckResultPage
+        The results as one page, with how many results of the pages read the server left out.
     """
     results: list[CheckResult] = []
     hidden = 0
+    following = start
 
     def fetch(cursor: str | None) -> CheckResultPage:
         """Read the page that starts at a cursor, no longer than the results still wanted.
@@ -114,18 +118,22 @@ def _listed(
         CheckResultPage
             The page.
         """
-        nonlocal hidden
+        nonlocal hidden, following
         page = checks.list(
-            environment, table=table, limit=min(limit - len(results), _MAX_PAGE), cursor=cursor
+            environment,
+            table=table,
+            limit=min(limit - len(results), _MAX_PAGE),
+            cursor=start if cursor is None else cursor,
         )
         hidden += page.hidden
+        following = page.next_cursor
         return page
 
     for result in every_page(fetch):
         results.append(result)
         if len(results) == limit:
             break
-    return results, hidden
+    return CheckResultPage(items=results, next_cursor=following, hidden=hidden)
 
 
 @check_app.command("list")
@@ -139,6 +147,7 @@ def list_checks(
     limit: Annotated[
         int, typer.Option("--limit", min=1, max=1000, help="Most results to list.")
     ] = 50,
+    cursor: CURSOR = None,
 ) -> None:
     """List check results, newest first. With --run, the results of one run.
 
@@ -156,38 +165,56 @@ def list_checks(
         Only the results for this table.
     limit
         Most results listed.
+    cursor
+        The cursor of the previous page.
+
+    Raises
+    ------
+    CliError
+        If `--cursor` is given with `--run`, whose results are one list.
     """
     state = state_of(ctx)
     environment = resolve_environment(state, env)
     checks = state.client().checks
     if run is not None:
+        if cursor is not None:
+            raise CliError("--cursor does not apply to --run: raise --limit to see more results.")
         found = [r for r in checks.for_run(environment, run) if table is None or r.table == table]
-        results = found[:limit]
+        cut = len(found) - limit
+        if cut > 0:
+            typer.echo(f"{cut} more of this run; raise --limit to see them.", err=True)
         hidden = sum(
             t.hidden_checks
             for t in state.client().runs.get(environment, run).tasks
             if table is None or t.asset == table
         )
+        page = CheckResultPage(items=found[:limit], next_cursor=None, hidden=hidden)
     else:
-        results, hidden = _listed(checks, environment, table, limit)
-    if not results and state.output != "json":
+        page = _listed(checks, environment, table, limit, cursor)
+    if not page.items and state.output != "json":
         if run is not None:
             typer.echo(f"Run {_output.inline(run)} has no check results.")
         else:
             typer.echo(f"No check results in {_output.inline(environment)}.")
-        if hidden:
-            typer.echo(withheld_line(hidden))
+        if page.hidden:
+            typer.echo(withheld_line(page.hidden))
         return
-    _output.emit(
+    _output.emit_page(
         state,
-        results,
+        page,
         columns=_COLUMNS,
         droppable=_DROPPABLE,
         derived={"run": _run_shown, "check": check_shown, "rows": lambda r: r.failing_rows},
         whole=["rows"],
     )
-    if hidden and state.output != "json":
-        typer.echo(withheld_line(hidden))
+    if page.hidden and state.output != "json":
+        typer.echo(withheld_line(page.hidden))
+    more_results(
+        state,
+        ["lakana", "check", "list"],
+        {"--env": env, "--table": table, "--limit": limit},
+        page.next_cursor,
+    )
 
 
 @check_app.command("rows")
@@ -224,7 +251,7 @@ def rows(
     check that read no snapshot (a view, or SQL that does not read its table) has no rows to
     show; the message says where to run its SQL yourself.
 
-    Prints a table like `lakana sql`; --out writes every row to a file instead.
+    Prints a table like `lakana sql`; --output-file writes every row to a file instead.
 
     Parameters
     ----------

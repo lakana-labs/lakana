@@ -13,7 +13,7 @@ lakana init retail --template medallion
 ```
 
 It writes a project that deploys as it is: 13 assets, four checks, the layer rules, German
-translations of the gold tables and a glossary. Commit it, register it with `lakana repo add`
+translations of the gold tables and a glossary. Commit it, register it with `lakana repo create`
 (the command prints the lines) and build it:
 
 <!-- source: docs/examples/medallion/run.sh#deploy -->

@@ -215,6 +215,7 @@ def test_search_gets_the_search_route_with_only_the_arguments_given_and_parses_i
     with Client(url="http://x", token="lakana_pat_k_s", http_client=http) as client:
         page = client.search("dev", "order", limit=2)
         client.search("dev", "order", kind="table", limit=1, offset=1)
+        client.search("dev", "order", limit=1, cursor=page.next_cursor)
 
     assert seen[0].method == "GET"
     assert seen[0].url.path == "/api/v1/environments/dev/search"
@@ -224,6 +225,7 @@ def test_search_gets_the_search_route_with_only_the_arguments_given_and_parses_i
         "kind": "table",
         "limit": "2",
     }
+    assert dict(seen[2].url.params) == {"q": "order", "limit": "1", "cursor": page.next_cursor}
     assert (page.limit, page.offset, page.has_more) == (2, 0, True)
     table, run = page.results
     assert (table.kind, table.name, table.matched, table.snippet) == (

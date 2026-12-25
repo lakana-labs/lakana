@@ -21,7 +21,7 @@ instance administrator overrides it ([Changes outside the file](access-file.md#c
 | A principal's permissions | `lakana access explain` | `GET /api/v1/principals/{name}/permissions` | nothing, about yourself; the `ADMIN` role on the instance, about anyone else |
 | The grants a principal holds, directly and through groups | `lakana access grants [NAME]` | `GET /api/v1/principals/{name}/grants` | nothing, about yourself, with a personal token or a browser session; the `ADMIN` role on the instance, about anyone else |
 | Tokens of a principal | `lakana token list [NAME]` | `GET /api/v1/principals/{name}/tokens` | nothing, about yourself, with a personal token or a browser session; the `ADMIN` role on the instance, about anyone else |
-| Every owner's live tokens | `lakana token list --all` | `GET /api/v1/tokens` | the `ADMIN` role on the instance |
+| Every owner's live tokens | `lakana token list --every-owner` | `GET /api/v1/tokens` | the `ADMIN` role on the instance |
 | Principals | `lakana principal list` | `GET /api/v1/principals` | `MANAGE_PRINCIPAL` on the instance |
 | Groups | `lakana group list` | `GET /api/v1/groups` | the `ADMIN` role on the instance |
 
@@ -37,7 +37,7 @@ AND.
 | Principal | `--principal`, `principal_name` | the grants made to this principal; not those it has through a group (`access explain` shows those) |
 | Group | `--group`, `group_name` | the grants made to this group; at most one of principal and group |
 | Action | `--action`, `action` | the grants that give this action, in any letter case: a grant of the action itself, or of a role that carries it |
-| Object | `--env`, `--ns`, `--table`; `environment`, `namespace`, `table` | the grants on exactly this object: a table (all three), a namespace (environment and namespace) or an environment (environment alone). Grants on an object that contains it are not listed |
+| Object | `--env`, `--namespace`, `--table`; `environment`, `namespace`, `table` | the grants on exactly this object: a table (all three), a namespace (environment and namespace) or an environment (environment alone). Grants on an object that contains it are not listed |
 | Kind | `--kind`, `kind` | the grants on every object of one kind, in any letter case: `INSTANCE` (the grants on the whole instance, such as the `ADMIN` role, which apply to every environment, namespace and table), `ENVIRONMENT`, `NAMESPACE` or `TABLE`. With an object filter it must be that object's kind. The filter needs a server of this release or later: an older server ignores `kind` and answers with all grants |
 
 The order is the time a grant was made, newest first; equal times by id. `--limit` and `--cursor`
@@ -123,7 +123,7 @@ What the answer takes into account:
 or group was created, newest first; equal times by id. `--limit` and `--cursor` page as for the
 grants.
 
-A principal (`lakana principal list` and `get`, `lakana group members`, and their routes) has
+A principal (`lakana principal list` and `show`, `lakana group members`, and their routes) has
 these fields:
 
 | Field | Meaning |
@@ -158,7 +158,7 @@ exists. A task or CI token has no say over its owner's tokens.
 A listed token says its `owner`, `name`, `key_id`, `created_at`, `last_used_at`, `expires_at` (empty
 for a token that never expires) and `revoked_at` (empty while it is not revoked), and never its
 value. A principal's own list holds its revoked and expired tokens too, so they can be told apart.
-A deactivated owner's unrevoked tokens still appear in `--all`, but no longer sign in.
+A deactivated owner's unrevoked tokens still appear in `--every-owner`, but no longer sign in.
 
 ### Expiry of personal tokens
 
@@ -201,10 +201,10 @@ Seven days before a token of yours expires, the web interface shows a notice abo
 `401` everywhere, the Iceberg REST catalog too, with its date and the next step: "This personal
 access token expired on 2026-11-01 08:30 UTC. Issue a new one with `lakana token issue` ...".
 
-`lakana token list` without a name lists your own tokens. `lakana token list --all` is for an
+`lakana token list` without a name lists your own tokens. `lakana token list --every-owner` is for an
 administrator: it lists the live tokens (neither revoked nor expired) of every owner, newest
 first, with an owner column, and prints the command for the next page when there is one;
-`--limit` and `--cursor` page it, and a name together with `--all` is refused. An unknown owner
+`--limit` and `--cursor` page it, and a name together with `--every-owner` is refused. An unknown owner
 is `404`; a person, or a task or CI token, gets `403`.
 
 ### Task tokens
@@ -214,7 +214,7 @@ nor expired, newest first, across every environment unless `--env` names one. An
 token names gives an empty list, not an error. A listed task token says its `key_id`, `principal`,
 `environment`, `asset_scope`, `issued_at` and `expires_at`, and for a token a worker minted for a
 task, the `run_id`, `job` and `asset` (all empty for a token minted over REST). It never says the
-token's value. `--limit` and `--cursor` page it, as with `token list --all`. Anyone who is not an
+token's value. `--limit` and `--cursor` page it, as with `token list --every-owner`. Anyone who is not an
 administrator, and a task or CI token, gets `403`.
 
 An administrator may revoke any task token from the web interface, under Access, Tokens. A person

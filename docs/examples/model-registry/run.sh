@@ -70,7 +70,7 @@ capture_end() {
 }
 trap '[ -z "$capturing" ] || { exec >&3 2>&4; cat "$captured"; }; rm -f "$captured"' EXIT
 
-lakana repo add churn --kind local --url "$PWD" >/dev/null
+lakana repo create churn --kind local --url "$PWD" >/dev/null
 lakana deploy --env dev >/dev/null
 
 # Without models.skops_trusted the pipeline's own transformer is refused when the version would be

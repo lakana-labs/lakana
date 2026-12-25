@@ -165,11 +165,11 @@ start with the model's class, here `AutoETS`.
 uv lock
 git add -A
 git commit -qm "Forecast each shop's sales"
-lakana repo add sales --kind local --url "$PWD"
+lakana repo create sales --kind local --url "$PWD"
 lakana deploy --env dev
 ```
 
-Leave out `lakana repo add` when your project is already registered. Then run it:
+Leave out `lakana repo create` when your project is already registered. Then run it:
 
 <!-- source: docs/examples/forecast-with-statsforecast/run.sh#run -->
 ```bash

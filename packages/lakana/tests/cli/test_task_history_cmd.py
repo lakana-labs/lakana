@@ -123,7 +123,7 @@ def test_task_history_json_keeps_the_cursor_so_a_script_can_page(tmp_path: Path)
     )
     body = json.loads(result.stdout)
     assert body["next_cursor"] == "abc"
-    (entry,) = body["attempts"]
+    (entry,) = body["items"]
     assert (entry["attempt"], entry["peak_memory_bytes"]) == (1, 432013312)
     invoke(
         make_state(tmp_path, api),

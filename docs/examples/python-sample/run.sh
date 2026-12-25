@@ -56,7 +56,7 @@ git commit --quiet -m "Initial project"
 git ls-files --error-unmatch uv.lock assets/gold/temperature_anomalies.py >/dev/null
 
 # docs:start deploy
-lakana repo add weather --kind local --url "$PWD"
+lakana repo create weather --kind local --url "$PWD"
 lakana deploy --env dev
 # docs:end deploy
 
@@ -66,7 +66,7 @@ lakana run --env dev
 out=$(lakana --output json runs list --env dev --limit 1)
 python3 -c '
 import json, sys
-(run,) = json.loads(sys.argv[1])
+(run,) = json.loads(sys.argv[1])["items"]
 assert run["status"] == "succeeded", run
 ' "$out"
 out=$(lakana --output json sql "SELECT count(*) AS n FROM gold.temperature_anomalies")

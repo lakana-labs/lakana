@@ -198,7 +198,7 @@ Created a Lakana project in /home/you/analytics, with a small sample: generated 
 Next:
   cd /home/you/analytics
   git init && git add -A && git commit -m 'Initial project'
-  lakana repo add analytics --kind local --url /home/you/analytics
+  lakana repo create analytics --kind local --url /home/you/analytics
 Then the two commands that build the sample:
   lakana deploy --env dev
   lakana run --env dev
@@ -352,7 +352,7 @@ tells Lakana where the repository is. The second deploys the latest commit to `d
 
 <!-- source: docs/examples/getting-started/run.sh#deploy -->
 ```bash
-lakana repo add analytics --kind local --url "$PWD"
+lakana repo create analytics --kind local --url "$PWD"
 lakana deploy --env dev
 ```
 

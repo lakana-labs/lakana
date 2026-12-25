@@ -185,7 +185,7 @@ def test_search_with_no_hits_says_so_and_how_to_widen_it(tmp_path: Path) -> None
 def test_search_names_the_next_page_exactly_when_more_hits_follow(tmp_path: Path) -> None:
     _, result = _search(
         tmp_path,
-        _page(_hit("table", "silver.orders"), has_more=True),
+        [_hit("table", f"silver.t{n}") for n in range(16)],
         "my text",
         "--kind",
         "column",
@@ -196,7 +196,7 @@ def test_search_names_the_next_page_exactly_when_more_hits_follow(tmp_path: Path
     )
 
     assert (
-        "More results: lakana search 'my text' --kind column --limit 5 --offset 15 --env dev"
+        "More results: lakana search 'my text' --kind column --limit 5 --cursor 15 --env dev"
         in (_plain(result.stdout))
     )
 
@@ -213,18 +213,18 @@ def test_search_hint_for_text_that_starts_with_a_dash_runs_and_asks_the_same_que
     assert argv[0] == "lakana" and "--" in argv
 
     api = FakeApi()
-    _serve(api, _page())
+    _serve(api, body)
     again = invoke(make_state(tmp_path, api), *argv[1:])
 
     assert again.exit_code == 0, again.stderr
     assert api.requests[-1].url.params["q"] == "-x"
-    assert api.requests[-1].url.params["limit"] == "40"
+    assert api.requests[-1].url.params["cursor"] == "20"
 
 
 def test_search_keeps_the_default_limit_out_of_the_hint(tmp_path: Path) -> None:
     _, result = _search(tmp_path, _page(_hit("table", "silver.orders"), has_more=True), "o")
 
-    assert "More results: lakana search o --offset 20 --env dev" in _plain(result.stdout)
+    assert "More results: lakana search o --cursor 20 --env dev" in _plain(result.stdout)
 
 
 def test_search_gives_no_hint_when_nothing_follows(tmp_path: Path) -> None:
@@ -239,10 +239,14 @@ def test_search_skips_the_offset_and_refuses_a_negative_one(tmp_path: Path) -> N
     _, result = _search(tmp_path, hits, "x", "--offset", "40", "--limit", "2")
     assert "silver.t40" in result.stdout and "silver.t41" in result.stdout
     assert "silver.t39" not in result.stdout and "silver.t42" not in result.stdout
-    assert "--limit 2 --offset 42" in _plain(result.stdout)
+    assert "--limit 2 --cursor 42" in _plain(result.stdout)
+
+    _, following = _search(tmp_path, hits, "x", "--cursor", "42")
+    assert "silver.t42" in following.stdout and "silver.t41" not in following.stdout
 
     refused = invoke(make_state(tmp_path, FakeApi()), "search", "x", "--offset", "-1")
-    assert result.exit_code == 0 and refused.exit_code == 2
+    both = invoke(make_state(tmp_path, FakeApi()), "search", "x", "--offset", "1", "--cursor", "2")
+    assert (result.exit_code, refused.exit_code, both.exit_code) == (0, 2, 2)
 
 
 def test_search_refuses_a_limit_outside_the_range(tmp_path: Path) -> None:
@@ -272,8 +276,9 @@ def test_search_as_json_gives_the_whole_page(tmp_path: Path) -> None:
     )
 
     body = json.loads(result.stdout)
-    assert body["has_more"] is True
-    assert [(h["kind"], h["name"]) for h in body["results"]] == [("table", "silver.orders")]
+    assert set(body) == {"items", "next_cursor"} and body["next_cursor"] == "1"
+    assert "More results: lakana search order --limit 1 --cursor 1" in result.stderr
+    assert [(h["kind"], h["name"]) for h in body["items"]] == [("table", "silver.orders")]
 
 
 def test_search_shows_a_tables_kind_after_its_name_and_sends_model_kind(tmp_path: Path) -> None:
@@ -380,7 +385,7 @@ def test_search_shows_a_term_hit_with_its_repository(tmp_path: Path) -> None:
     plain = _plain(result.stdout)
     assert "term order_state synonym shop fulfilment" in plain
     assert "column silver.orders.status term (order_state) string fulfilment" in plain
-    assert [h["term"] for h in json.loads(as_json.stdout)["results"]] == ["order_state"] * 2
+    assert [h["term"] for h in json.loads(as_json.stdout)["items"]] == ["order_state"] * 2
 
 
 def test_search_kind_term_is_sent(tmp_path: Path) -> None:
@@ -517,13 +522,14 @@ def test_search_by_kind_refuses_kind_and_paging(tmp_path: Path) -> None:
         ("--model-kind", "fact"),
         ("--offset", "5"),
         ("--limit", "5"),
+        ("--cursor", "5"),
     ):
         api, result = _kinds(tmp_path, _all_kinds(), "x", *option)
 
         assert result.exit_code == 2, (option, result.stdout)
         assert (
-            "--by-kind counts every kind; leave out --kind, --model-kind, --limit and --offset."
-            in (_plain(result.stderr))
+            "--by-kind counts every kind; leave out --kind, --model-kind, --limit, --offset and "
+            "--cursor." in (_plain(result.stderr))
         )
         assert api.requests == []
 
@@ -544,14 +550,14 @@ def test_search_by_kind_json_emits_every_kind(tmp_path: Path) -> None:
     )
 
     body = json.loads(result.stdout)
-    assert [(g["kind"], g["searched"], g["count"]) for g in body["kinds"]] == [
+    assert [(g["kind"], g["searched"], g["count"]) for g in body["items"]] == [
         ("table", True, 2),
         ("column", True, 7),
         ("run", False, 0),
         ("principal", False, 0),
         ("term", True, 0),
     ]
-    assert body["kinds"][0]["results"][0]["name"] == "silver.orders"
+    assert body["items"][0]["results"][0]["name"] == "silver.orders"
 
 
 def test_a_value_from_a_default_map_is_not_a_given_option() -> None:

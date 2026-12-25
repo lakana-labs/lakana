@@ -308,7 +308,7 @@ class PackageIndexService:
         for row in clashing:
             taken = AlreadyExistsError(
                 f"The package index {row.name!r} already has this URL. Use that index, or "
-                f"remove it first (`lakana index remove {shlex.quote(row.name)}`)."
+                f"remove it first (`lakana index delete {shlex.quote(row.name)}`)."
             )
             taken.field = "url"
             return taken

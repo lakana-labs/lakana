@@ -98,7 +98,7 @@ def test_login_create_append_and_query(
             cli_state,
             "sql",
             "SELECT id, region FROM bronze.sales ORDER BY id",
-            "--out",
+            "--output-file",
             str(out),
         )
     )
@@ -141,7 +141,7 @@ def test_every_command_group_against_the_real_app(
         )
     )
     table_out = _ok(
-        run(cli_state, "--output", "json", "table", "get", "bronze.sales", "--env", "dev")
+        run(cli_state, "--output", "json", "table", "show", "bronze.sales", "--env", "dev")
     ).stdout
     assert json.loads(table_out)["columns"][0]["name"] == "id"
 
@@ -256,7 +256,7 @@ def test_every_command_group_against_the_real_app(
     bob = make_cli_state(client, tmp_path, token=issued["token"])
     denied = run(bob, "principal", "list")
     assert denied.exit_code == 5, denied.stderr
-    missing = run(cli_state, "table", "get", "bronze.nosuch", "--env", "dev")
+    missing = run(cli_state, "table", "show", "bronze.nosuch", "--env", "dev")
     assert missing.exit_code == 6, missing.stderr
 
     _ok(run(cli_state, "task-token", "revoke", minted["key_id"], "--yes"))
@@ -277,7 +277,7 @@ def test_every_command_group_against_the_real_app(
 def test_sql_into_and_views_through_the_cli(
     cli_state: CliState, invoke_cli: Callable[..., Result], worker: None, tmp_path: Path
 ) -> None:
-    """`sql --into` writes, `--mode view` creates a view, `table get` shows it."""
+    """`sql --into` writes, `--mode view` creates a view, `table show` shows it."""
     run = invoke_cli
     _ok(
         run(
@@ -311,7 +311,7 @@ def test_sql_into_and_views_through_the_cli(
     assert "Wrote 2 rows to dev/gold.ids" in written.stdout
     _ok(run(cli_state, "sql", "SELECT id FROM gold.ids", "--into", "gold.v", "--mode", "view"))
 
-    view = json.loads(_ok(run(cli_state, "--output", "json", "table", "get", "gold.v")).stdout)
+    view = json.loads(_ok(run(cli_state, "--output", "json", "table", "show", "gold.v")).stdout)
     assert view["kind"] == "VIEW"
     assert [reference["name"] for reference in view["references"]] == ["gold.ids"]
     rows = json.loads(

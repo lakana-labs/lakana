@@ -264,7 +264,7 @@ def test_the_command_quotes_names_a_shell_would_split() -> None:
     use = SecretUse(SecretUseKind.REPOSITORY, uuid.uuid4(), "my repo")
 
     assert bind_command("dev", "a$b", use) == (
-        "lakana secret bind 'a$b' --env dev --repository 'my repo'"
+        "lakana secret bind 'a$b' --env dev --repo 'my repo'"
     )
     assert bind_command("dev", "s3", SecretUse.environment()) == (
         "lakana secret bind s3 --env dev --own-env"
@@ -307,7 +307,7 @@ def test_a_long_non_ascii_name_survives_in_the_command() -> None:
 
     parts = shlex.split(bind_command("dev", name, use))
 
-    assert parts == ["lakana", "secret", "bind", name, "--env", "dev", "--repository", name]
+    assert parts == ["lakana", "secret", "bind", name, "--env", "dev", "--repo", name]
 
 
 def test_an_index_secret_refused_as_a_webhook_first_suggests_a_secret_of_its_own(
@@ -343,9 +343,9 @@ def test_a_repository_secret_bound_elsewhere_leads_with_a_secret_of_its_own(
 
     assert str(caught.value).endswith(
         "Give repository 'second' a secret of its own: `lakana secret create NEW --env prod "
-        "--repository second --values-stdin`, then `lakana repo update second "
+        "--repo second --values-stdin`, then `lakana repo update second "
         "--credential-secret NEW`. Moving this secret instead breaks repository 'first': "
-        "lakana secret bind git-token --env prod --repository second"
+        "lakana secret bind git-token --env prod --repo second"
     )
 
 

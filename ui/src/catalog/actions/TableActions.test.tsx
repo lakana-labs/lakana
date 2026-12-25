@@ -19,7 +19,7 @@ const ARTIFACT_PLACE: TableRef = { environment: "prod", namespace: "ml", name: "
 const ARTIFACT_PAGE = "/catalog/prod/ml/model";
 const ARTIFACT_DROP = "DELETE /api/v1/environments/prod/namespaces/ml/artifacts/model";
 const GIT_OWNED_ARTIFACT =
-  "`ml.model` is produced by a deployed project. Defined in analytics/assets/ml/model.py. Remove it there and deploy; then drop it from Orphans. To free space now, delete single versions: `lakana artifact versions delete ml.model VERSION --env prod`.";
+  "`ml.model` is produced by a deployed project. Defined in analytics/assets/ml/model.py. Remove it there and deploy; then drop it from Orphans. To free space now, delete single versions: `lakana artifact version delete ml.model VERSION --env prod`.";
 
 /**
  * Renders the menu for a table on its page, in a router whose location a test can read.

@@ -1595,7 +1595,7 @@ def test_a_refused_build_is_told_what_to_do(proxy: Running) -> None:
 
     assert answer.split()[1] == b"403"
     assert "pkgs.example.org:8443 is not a destination this build may reach" in body
-    assert "lakana index add" in body
+    assert "lakana index create" in body
     assert "LAKANA_RUN__INDEX_URL" in body
     assert "#301" not in body and "credential" not in body
 

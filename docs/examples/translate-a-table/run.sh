@@ -41,7 +41,7 @@ git config --global user.email "you@example.com"
 git init -q
 git add -A
 git commit -q -m "Sales, with French labels"
-lakana repo add shop --kind local --url "$PWD" >/dev/null
+lakana repo create shop --kind local --url "$PWD" >/dev/null
 
 capture_start
 # docs:start deploy
@@ -55,12 +55,12 @@ lakana run --env dev >/dev/null
 # Read the table in French: the two translated labels show in French, the rest in English, marked.
 capture_start
 # docs:start get-fr
-lakana table get gold.sales --env dev --lang fr
+lakana table show gold.sales --env dev --lang fr
 # docs:end get-fr
 capture_end
 grep -Fxq 'Label: Ventes par magasin' "$captured"
 grep -Fxq 'Translations: fr 2 of 5' "$captured"
-out=$(lakana --output json table get gold.sales --env dev --lang fr)
+out=$(lakana --output json table show gold.sales --env dev --lang fr)
 test "$(field "$out" '(t["label"], t["label_language"], t["description_language"])')" = "('Ventes par magasin', 'fr', 'en')"
 test "$(field "$out" '[(c["label"], c["label_language"]) for c in t["columns"] if c["name"] == "store_id"][0]')" = "('Magasin', 'fr')"
 
@@ -72,18 +72,18 @@ lakana search "Ventes" --env dev --lang fr
 capture_end
 grep -Eq 'gold\.sales .* label \[fr\]' "$captured"
 out=$(lakana --output json search "Ventes" --env dev --lang fr)
-test "$(field "$out" '[(h["name"], h["matched"], h["language"]) for h in t["results"]]')" = "[('gold.sales', 'label', 'fr')]"
+test "$(field "$out" '[(h["name"], h["matched"], h["language"]) for h in t["items"]]')" = "[('gold.sales', 'label', 'fr')]"
 # Without French, the French label is not searched; the English one always is.
 out=$(lakana --output json search "Ventes" --env dev --lang en)
-test "$(field "$out" 't["results"]')" = "[]"
+test "$(field "$out" 't["items"]')" = "[]"
 out=$(lakana --output json search "per store" --env dev)
-test "$(field "$out" '[(h["name"], h["matched"], h["language"]) for h in t["results"]]')" = "[('gold.sales', 'label', 'en')]"
+test "$(field "$out" '[(h["name"], h["matched"], h["language"]) for h in t["items"]]')" = "[('gold.sales', 'label', 'en')]"
 
 # Set your own language once: every command then shows French where there is a French text.
 capture_start
 # docs:start me
-lakana me set --language fr
-lakana table get gold.sales --env dev
+lakana me update --language fr
+lakana table show gold.sales --env dev
 # docs:end me
 capture_end
 grep -Fxq 'Your language is now fr' "$captured"
@@ -98,15 +98,15 @@ lakana table describe gold.sales --env dev --lang fr --text "Une ligne par magas
 # docs:end edit
 capture_end
 grep -Fxq 'Described gold.sales in dev (fr)' "$captured"
-out=$(lakana --output json table get gold.sales --env dev)
+out=$(lakana --output json table show gold.sales --env dev)
 test "$(field "$out" '(t["description"], t["description_source"], t["description_language"])')" = "('Une ligne par magasin.', 'edited', 'fr')"
 lakana deploy --env dev >/dev/null
-out=$(lakana --output json table get gold.sales --env dev)
+out=$(lakana --output json table show gold.sales --env dev)
 test "$(field "$out" 't["description"]')" = "Une ligne par magasin."
 # The English text is unchanged.
-out=$(lakana --output json table get gold.sales --env dev --lang en)
+out=$(lakana --output json table show gold.sales --env dev --lang en)
 test "$(field "$out" '(t["description"], t["description_language"])')" = "('One row per store, with its net sales.', 'en')"
-lakana me set --reset >/dev/null
+lakana me update --reset >/dev/null
 
 # A key that names a table the project does not build refuses the deploy, with the fix.
 cp "$EXAMPLE_DIR/refused/translations/fr.yaml" translations/fr.yaml

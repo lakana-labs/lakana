@@ -22,7 +22,7 @@ def list_profiles(ctx: typer.Context) -> None:
         The Typer context.
     """
     state = state_of(ctx)
-    _output.emit(
+    _output.emit_list(
         state, _profiles.list_profiles(state.profile_path()), droppable=["default_environment"]
     )
 
@@ -52,7 +52,7 @@ def use(
     _output.done(state, f"Now using profile {name!r}{suffix}")
 
 
-@profile_app.command("remove")
+@profile_app.command("delete")
 def remove(
     ctx: typer.Context,
     name: str,

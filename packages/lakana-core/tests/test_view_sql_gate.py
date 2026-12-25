@@ -1,4 +1,4 @@
-"""A view's SQL in `table get` follows the content gate of "Defined in" (#587).
+"""A view's SQL in `table show` follows the content gate of "Defined in" (#587).
 
 `describe_table` shows a view's stored SQL only to a reader who holds READ_ENVIRONMENT, may read
 every table the view references (none of them a view), and has no row filter or column mask on
@@ -66,7 +66,7 @@ def _view(session: Session, *references: str, sql: str = _SQL) -> None:
 
 
 def _get(session: Session, p: PrincipalRef, *, window_minutes: int | None = 60) -> TableDescription:
-    """Describe `gold.v` as `table get` does.
+    """Describe `gold.v` as `table show` does.
 
     Parameters
     ----------

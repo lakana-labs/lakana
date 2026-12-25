@@ -92,7 +92,7 @@ python_asset() {
   git -C "$project" init -q
   git -C "$project" -c user.name=five -c user.email=five@lakana.invalid add -A
   git -C "$project" -c user.name=five -c user.email=five@lakana.invalid commit -qm "five-minute"
-  lakana repo add demo --kind local --url "$project"
+  lakana repo create demo --kind local --url "$project"
   out=$(lakana --output json deploy demo --env dev)
   python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["status"]=="succeeded", d' "$out"
   lakana run demo --env dev
@@ -103,7 +103,7 @@ python_asset() {
   out=$(lakana --output json sql "SELECT id, doubled FROM gold.by_model")
   python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"id":1,"doubled":2}], sys.argv[1]' "$out"
   out=$(lakana --output json artifact list --env dev)
-  python3 -c 'import json,sys; a=json.loads(sys.argv[1]); assert [(x["name"], x["current_version"]) for x in a] == [("doubler", 1)], a' "$out"
+  python3 -c 'import json,sys; a=json.loads(sys.argv[1])["items"]; assert [(x["name"], x["current_version"]) for x in a] == [("doubler", 1)], a' "$out"
 }
 step "python asset and artifact: init, lock, deploy, run" python_asset "$@"
 total=$(echo "$(date +%s.%N) - $t0" | bc)

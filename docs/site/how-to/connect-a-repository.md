@@ -132,7 +132,7 @@ brackets; a URL with a comma, a wildcard or an option-like part is refused.
 
 <!-- source: docs/examples/connect-a-repository/run.sh#register -->
 ```bash
-lakana repo add analytics --kind ssh --url git@git.example.com:acme/analytics.git \
+lakana repo create analytics --kind ssh --url git@git.example.com:acme/analytics.git \
     --known-hosts-file known_hosts
 lakana repo deploy-key analytics
 ```
@@ -178,11 +178,11 @@ environments' keys keep working.
 
 <!-- source: docs/examples/connect-a-repository/run.sh#replace -->
 ```bash
-lakana repo deploy-key analytics --environment dev --replace
+lakana repo deploy-key analytics --env dev --replace
 ```
 
-`--replace` makes a new key only for the environments you name with `--environment`
-(repeatable); without `--environment` it is refused, so you never replace every key by
+`--replace` makes a new key only for the environments you name with `--env`
+(repeatable); without `--env` it is refused, so you never replace every key by
 accident. In the web interface it is **Replace key** on the repository's page. The command then says: "The old key for dev stops working: replace it at your git
 host now." Remove the old key there and add the new one.
 
@@ -202,7 +202,7 @@ Add the new public keys at your git host, and test each environment.
 
 ## Remove a repository
 
-`lakana repo remove NAME --yes` (or **Delete repository** on its page) removes the repository,
+`lakana repo delete NAME --yes` (or **Delete repository** on its page) removes the repository,
 but not its keys: each environment's
 `NAME-deploy-key` secret stays stored, and its public key still reads the repository at your git
 host. When you no longer need them, remove the deploy keys at your git host first, then revoke

@@ -566,9 +566,9 @@ def _locked(*sources: str) -> bytes:
         (
             '{ registry = "https://evil.example/simple" }',
             "uv.lock: takes p0 from the package index https://evil.example/simple, which is not "
-            "registered on this instance. Ask an administrator to register it (`lakana index add "
-            "NAME --url https://evil.example/simple`), or take the package from a registered "
-            "index (`lakana index list`), then run `uv lock`",
+            "registered on this instance. Ask an administrator to register it (`lakana index "
+            "create NAME --url https://evil.example/simple`), or take the package from a "
+            "registered index (`lakana index list`), then run `uv lock`",
         ),
         (
             '{ registry = "vendor" }',
@@ -580,13 +580,13 @@ def _locked(*sources: str) -> bytes:
             '{ git = "https://github.com/acme/tool?rev=1#abc" }',
             "uv.lock: takes p0 from a git repository, which is not supported. Publish the "
             "package to a package index, ask an administrator to register that index (`lakana "
-            "index add`), then run `uv lock`",
+            "index create`), then run `uv lock`",
         ),
         (
             '{ url = "https://files.example.org/tool-1.whl" }',
             "uv.lock: takes p0 from a direct URL, which is not supported. Publish the package "
             "to a package index, ask an administrator to register that index (`lakana index "
-            "add`), then run `uv lock`",
+            "create`), then run `uv lock`",
         ),
     ],
 )
@@ -677,7 +677,7 @@ def test_the_url_shown_in_a_message_has_no_userinfo_query_or_fragment(
     (message,) = _messages(_PYPROJECT, _locked(f'{{ registry = "{written}" }}'), sources=_SOURCES)
     assert f"from the package index {shown}, which is not a registered package index" in message
     assert "cannot be registered as written" in message
-    assert "lakana index add" not in message
+    assert "lakana index create" not in message
 
 
 def test_a_space_and_a_backtick_in_a_refused_url_are_written_as_escapes() -> None:
@@ -904,7 +904,7 @@ def test_a_lock_may_take_packages_from_testpypi_once_it_is_registered() -> None:
     lock = _locked('{ registry = "https://test.pypi.org/simple" }')
     assert _messages(_PYPROJECT, lock) == [
         "uv.lock: takes p0 from the package index https://test.pypi.org/simple, which is not "
-        "registered on this instance. Ask an administrator to register it (`lakana index add "
+        "registered on this instance. Ask an administrator to register it (`lakana index create "
         "NAME --url https://test.pypi.org/simple`), or take the package from a registered index "
         "(`lakana index list`), then run `uv lock`"
     ]
@@ -929,7 +929,7 @@ def test_a_url_that_cannot_be_registered_comes_with_no_command_to_paste(hostile:
     """I2: the administrator reads this message with a shell at hand."""
     lock = _locked("{ registry = '" + hostile + "' }")
     (message,) = _messages(_PYPROJECT, lock, sources=_SOURCES)
-    assert "lakana index add" not in message
+    assert "lakana index create" not in message
     assert "ask an administrator" not in message.casefold()
     assert (
         "is not a registered package index, and this URL cannot be registered as written" in message
@@ -944,7 +944,7 @@ def test_a_url_that_can_be_registered_is_shown_whole_quoted_and_canonical() -> N
         canonical = "https://long.example/" + "a" * length
         (message,) = _messages(_PYPROJECT, _locked(f'{{ registry = "{url}" }}'), sources=_SOURCES)
         assert f"from the package index {canonical}, which is not registered" in message
-        assert f"(`lakana index add NAME --url {canonical}`)" in message
+        assert f"(`lakana index create NAME --url {canonical}`)" in message
     host_and_port = "https://user:123/w@host.example/simple"
     (message,) = _messages(
         _PYPROJECT, _locked(f'{{ registry = "{host_and_port}" }}'), sources=_SOURCES

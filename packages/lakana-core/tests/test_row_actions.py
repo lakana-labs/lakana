@@ -172,7 +172,7 @@ def test_actions_follow_the_readers_rights_kind_by_kind() -> None:
     authz = ActionAllowList(Action.DROP_TABLE, Action.MAINTAIN_TABLE)
     rows = [_row("t", "TABLE"), _row("v", "VIEW"), _row("e", "EXTERNAL"), _row("a", "ARTIFACT")]
 
-    # M4: an artifact row offers the drop the artifact list offers (`lakana artifact drop`).
+    # M4: an artifact row offers the drop the artifact list offers (`lakana artifact delete`).
     assert table_actions_each(authz, _p(), rows) == [
         ("drop", "maintain"),
         ("drop",),

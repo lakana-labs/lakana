@@ -17,7 +17,7 @@ cp -R "$EXAMPLE_DIR/project/." .
 git init -q
 git add -A
 git commit -q -m "A merge and an append"
-lakana repo add analytics --kind local --url "$PWD" >/dev/null
+lakana repo create analytics --kind local --url "$PWD" >/dev/null
 lakana deploy --env dev >/dev/null
 lakana run --env dev >/dev/null
 

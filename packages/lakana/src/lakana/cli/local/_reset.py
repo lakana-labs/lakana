@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
+from lakana.cli._local_files import file_error
 from lakana.cli._state import CliError
 from lakana.cli.local._datadir import MARKER_NAME, MARKER_TEXT, resolve_data_dir
 
@@ -147,8 +148,8 @@ def refuse_unsafe_root(path: Path, home: Path) -> Path | None:
     Raises
     ------
     CliError
-        If the path is a symlink or not a directory; is a filesystem root, the home directory
-        or a directory that holds it; or lacks the marker (exit 2).
+        If the path is a symlink (exit 3); is not a directory or lacks the marker (exit 8); or is
+        a filesystem root, the home directory or a directory that holds it (exit 2).
     """
     given = resolve_data_dir(path)
     if not os.path.lexists(given):
@@ -156,12 +157,15 @@ def refuse_unsafe_root(path: Path, home: Path) -> Path | None:
     if given.is_symlink():
         raise CliError(
             f"{given} is a symlink; refusing to reset through it",
+            3,
             hint="pass the real directory with --data-dir",
         )
     root = given.resolve()
     if not root.is_dir():
         raise CliError(
             f"{given} is not a directory",
+            8,
+            kind="FileError",
             hint="pass the local instance's data directory with --data-dir "
             "(see 'lakana server status')",
         )
@@ -177,6 +181,8 @@ def refuse_unsafe_root(path: Path, home: Path) -> Path | None:
         raise CliError(
             f"{root} does not look like a Lakana local instance (no {MARKER_NAME} file); "
             "nothing was deleted",
+            8,
+            kind="FileError",
             hint=_START_HINT,
         )
     return root
@@ -255,18 +261,22 @@ def _mount_points() -> list[Path] | None:
     ------
     CliError
         On Linux, if the table can't be read: the reset can't tell what is mounted, so it
-        refuses (exit 2).
+        refuses (exit 8).
     """
     if not sys.platform.startswith("linux"):
         return None
     try:
         text = _MOUNTINFO.read_text()
     except OSError as exc:
-        raise CliError(
-            f"Can't read {_MOUNTINFO} ({exc}), so the reset can't tell whether a mount lies "
-            "inside the instance's data. Nothing was deleted",
-            hint="make /proc readable for this process, or delete the instance's files by hand",
-        ) from exc
+        error = file_error(
+            "read",
+            _MOUNTINFO,
+            exc,
+            hint="nothing was deleted: the reset can't tell whether a mount lies inside the "
+            "instance's data. Make /proc readable for this process, or delete the instance's "
+            "files by hand",
+        )
+        raise error from exc
     points: list[Path] = []
     for line in text.splitlines():
         fields = line.split(" ")
@@ -299,7 +309,7 @@ def _find_mount(root: Path, targets: list[Path]) -> Path | None:
     Raises
     ------
     CliError
-        If a directory can't be scanned (exit 3) or, on Linux, the mount table can't be read.
+        If a directory can't be scanned or, on Linux, the mount table can't be read (exit 8).
     """
     points = _mount_points()
     if points is not None:
@@ -318,11 +328,14 @@ def _find_mount(root: Path, targets: list[Path]) -> Path | None:
                 with os.scandir(path) as entries:
                     pending.extend(Path(entry.path) for entry in entries)
         except PermissionError as exc:
-            raise CliError(
-                f"Can't read {path}: {exc}. Nothing was deleted",
-                3,
-                hint=f"give yourself access (chmod u+rwx {path}), then run the reset again",
-            ) from exc
+            error = file_error(
+                "read",
+                path,
+                exc,
+                hint=f"nothing was deleted; give yourself access (chmod u+rwx {path}), then run "
+                "the reset again",
+            )
+            raise error from exc
     return None
 
 
@@ -343,7 +356,7 @@ def plan_reset(root: Path) -> ResetPlan:
     ------
     CliError
         If any owned path is a symlink or does not resolve to a direct child of `root`
-        (exit 2); nothing has been deleted.
+        (exit 3), or a mount lies inside one (exit 8); nothing has been deleted.
     """
     targets: list[Path] = []
     for name in _OWNED:
@@ -353,6 +366,7 @@ def plan_reset(root: Path) -> ResetPlan:
         if path.is_symlink() or path.resolve().parent != root:
             raise CliError(
                 f"{path} is a symlink or is not inside {root}; refusing to delete through it",
+                3,
                 hint=f"remove the link yourself if you want it gone; nothing in {root} was deleted",
             )
         targets.append(path)
@@ -361,6 +375,8 @@ def plan_reset(root: Path) -> ResetPlan:
         raise CliError(
             f"{mount} is a mount point inside the instance's data in {root}; "
             "refusing to delete across it. Nothing was deleted",
+            8,
+            kind="FileError",
             hint=f"unmount it (`umount {mount}`), then run the reset again",
         )
     return ResetPlan(root, tuple(targets), _count_tables(root / "lakana.db"))
@@ -380,14 +396,15 @@ def delete_targets(plan: ResetPlan) -> None:
     Raises
     ------
     CliError
-        If a path was replaced or moved since the plan was made (exit 2), or a deletion fails
-        (exit 3, naming the path and what is left).
+        If a path was replaced or moved since the plan was made (exit 3), or a deletion fails
+        (exit 8, naming the path and what is left).
     """
     for position, path in enumerate(plan.targets):
         if path.is_symlink() or (os.path.lexists(path) and path.resolve().parent != plan.root):
             raise CliError(
                 f"{path} is not inside {plan.root} any more (it was replaced by a link or "
                 "moved); refusing to delete through it",
+                3,
                 hint="check what changed in the data directory, then run the reset again",
             )
         try:
@@ -402,9 +419,12 @@ def delete_targets(plan: ResetPlan) -> None:
                 else ""
             )
             left = ", ".join(str(p) for p in plan.targets[position:] if os.path.lexists(p))
-            raise CliError(
-                f"Can't delete {path}: {exc}. Still there: {left}",
-                3,
-                hint=f"fix the cause and run the reset again; it deletes what is left.{chmod} The "
-                "database goes last, so the instance is not reset until that run succeeds",
-            ) from exc
+            error = file_error(
+                "delete",
+                path,
+                exc,
+                hint=f"still there: {left}. Fix the cause and run the reset again; it deletes "
+                f"what is left.{chmod} The database goes last, so the instance is not reset until "
+                "that run succeeds",
+            )
+            raise error from exc

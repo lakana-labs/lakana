@@ -77,7 +77,7 @@ ERROR_NOT_PUBLISHED = (
 ERROR_KEPT = (
     "a table this check reads was kept after its checks failed or could not run, or was set back "
     "to data whose checks are not known, and has not passed its checks since, so the check could "
-    "not read it. `lakana table get` on each table the check reads shows which one, and why."
+    "not read it. `lakana table show` on each table the check reads shows which one, and why."
 )
 """A check's `error` when its count was refused a kept table (`KeptAfterCheckError`).
 
@@ -217,7 +217,7 @@ _NOT_SET_BACK = "The table was not set back ({reason}). Nothing downstream was b
 
 _ROLLBACK_NOT_KNOWN = (
     "The rollback was interrupted and whether it took effect is not known; look at the table "
-    "with `lakana table get {table} --env {environment}`. Nothing downstream was built."
+    "with `lakana table show {table} --env {environment}`. Nothing downstream was built."
 )
 """The second sentence when the catalog could not read back whether its rollback landed."""
 
@@ -317,7 +317,7 @@ a kept table (`ERROR_KEPT`).
 
 The table that is kept is the one a check reads, which another project builds. The task's own
 table gets no new note, unless it carried one already: then the note moves to this run and
-`lakana table get` says so. So the message says nothing about what the own table keeps."""
+`lakana table show` says so. So the message says nothing about what the own table keeps."""
 
 _KEPT_AGAIN_UNCHECKED = (
     "`{table}` was kept because its checks could not run in run {kept_run}, and now fails a "
@@ -1010,7 +1010,7 @@ def kept_failure_message(
         that the table keeps the data and what to do. When no check failed and every one was
         refused: which checks could not run, then that nothing that reads the table was built;
         nothing says that the table keeps data (it carries no note, or its old note moved to
-        this run as unchecked, which `lakana table get` says).
+        this run as unchecked, which `lakana table show` says).
     """
     shown_env = shown(environment)
     if not kept:

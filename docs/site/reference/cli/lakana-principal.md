@@ -9,6 +9,12 @@ Usage: `lakana principal [OPTIONS] COMMAND [ARGS]...`
 
 Manage principals.
 
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana principal get` | 2026-12-24 | 1.0.0 | `lakana principal show` |
+
 ## `lakana principal create`
 
 Usage: `lakana principal create [OPTIONS] {name}`
@@ -38,9 +44,9 @@ List principals, newest first, or sorted by --sort and --order.
 | `--sort` | text | none | What to sort by: created (the default, newest first), name or status (the active first). |
 | `--order` | text | none | asc or desc; without it, the direction each --sort field has by default. |
 
-## `lakana principal get`
+## `lakana principal show`
 
-Usage: `lakana principal get [OPTIONS] {name}`
+Usage: `lakana principal show [OPTIONS] {name}`
 
 Show principal NAME.
 

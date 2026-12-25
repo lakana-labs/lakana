@@ -181,7 +181,10 @@ def test_explain_refuses_claims_that_are_not_an_object(tmp_path: Path) -> None:
             "--repo",
             "analytics",
         )
-        assert result.exit_code == 2
+        assert result.exit_code == 8
+        if len(content) < 100:
+            assert "the decoded payload of the ID token (not the token itself)" in result.stderr
+            assert "eyJ" not in result.stderr
     missing = invoke(
         make_state(tmp_path, FakeApi()),
         "ci-trust",
@@ -193,7 +196,7 @@ def test_explain_refuses_claims_that_are_not_an_object(tmp_path: Path) -> None:
         "--repo",
         "analytics",
     )
-    assert missing.exit_code == 2
+    assert missing.exit_code == 8
     assert "Cannot read" in missing.output
 
 

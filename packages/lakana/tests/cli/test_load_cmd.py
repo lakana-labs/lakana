@@ -266,7 +266,7 @@ def test_a_protected_environment_needs_yes_and_break_glass(
         *options,
     )
 
-    assert result.exit_code == 2, result.output
+    assert result.exit_code == 5, result.output
     assert _PROTECTED in " ".join(result.output.split())
     assert _loads(api) == []
 
@@ -327,7 +327,7 @@ def test_a_file_over_the_upload_limit_is_refused_before_it_is_read(tmp_path: Pat
         make_state(tmp_path, api), "load", str(_csv(tmp_path)), "customers", "--env", "dev", "--yes"
     )
 
-    assert result.exit_code == 2, result.output
+    assert result.exit_code == 10, result.output
     text = " ".join(result.output.split())
     assert "is larger than one upload may be (10 bytes)" in text
     assert "load it with a Python asset and a directory or object-store connection" in text
@@ -343,7 +343,7 @@ def test_parquet_that_unpacks_past_the_limit_is_refused_before_upload(tmp_path: 
 
     result = invoke(make_state(tmp_path, api), "load", str(path), "zeros", "--env", "dev", "--yes")
 
-    assert result.exit_code == 2, result.output
+    assert result.exit_code == 10, result.output
     assert "is larger than one upload may be" in result.output
     assert _loads(api) == []
 
@@ -461,7 +461,7 @@ def test_a_spreadsheet_without_the_assets_extra_names_the_install(
         make_state(tmp_path, api), "load", str(path), "customers", "--env", "dev", "--yes"
     )
 
-    assert result.exit_code == 2, result.output
+    assert result.exit_code == 3, result.output
     assert "reading .xlsx needs the assets extra: pip install 'lakana[assets]'" in result.output
     assert _loads(api) == []
 
@@ -592,7 +592,7 @@ def test_parquet_strings_that_decode_past_the_limit_stop_after_one_batch(
 
     result = invoke(make_state(tmp_path, api), "load", str(path), "s", "--env", "dev", "--yes")
 
-    assert result.exit_code == 2, result.output
+    assert result.exit_code == 10, result.output
     assert "is larger than one upload may be (1 MiB)" in result.output
     assert len(yielded) == 1
     assert _loads(api) == []
@@ -664,7 +664,7 @@ def test_a_parquet_file_that_expands_past_the_limit_is_refused_before_it_is_read
 
     result = invoke(make_state(tmp_path, api), "load", str(path), "zeros", "--env", "dev", "--yes")
 
-    assert result.exit_code == 2, result.output
+    assert result.exit_code == 10, result.output
     assert "zeros.parquet (8000000 bytes) is larger than one upload may be (1 MiB)" in (
         " ".join(result.output.split())
     )
@@ -845,7 +845,7 @@ def test_dictionary_values_count_decoded_and_the_read_stops_early(
 
     result = invoke(make_state(tmp_path, api), "load", str(path), "d", "--env", "dev", "--yes")
 
-    assert result.exit_code == 2, result.output
+    assert result.exit_code == 10, result.output
     assert "is larger than one upload may be (1 MiB)" in result.output
     assert sum(decoded) * 2048 <= 1024 * 1024
     assert _loads(api) == []

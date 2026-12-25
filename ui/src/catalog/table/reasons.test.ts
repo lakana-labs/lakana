@@ -178,10 +178,10 @@ describe("namespaceLevels", () => {
 describe("grantListCommand", () => {
   it("names the CLI command that lists every grant on one level", () => {
     expect(grantListCommand("prod", "gold.sales", "fact_sales")).toBe(
-      "lakana grant list --env 'prod' --ns 'gold.sales' --table 'fact_sales'",
+      "lakana grant list --env 'prod' --namespace 'gold.sales' --table 'fact_sales'",
     );
     expect(grantListCommand("prod", "gold", null)).toBe(
-      "lakana grant list --env 'prod' --ns 'gold'",
+      "lakana grant list --env 'prod' --namespace 'gold'",
     );
     expect(grantListCommand("prod", null, null)).toBe("lakana grant list --env 'prod'");
     expect(grantListCommand("it's", null, null)).toBe("lakana grant list --env 'it'\\''s'");

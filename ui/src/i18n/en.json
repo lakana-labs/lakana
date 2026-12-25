@@ -682,7 +682,7 @@
       "token": {
         "toggle": "Use a token instead",
         "body": "Register the HTTPS URL with an access token stored as a secret. A token belongs to a person and expires: when they leave or it runs out, deploys stop. A deploy key belongs to the repository.",
-        "command": "lakana repo add {{- name}} --kind https --url {{- url}} --credential-secret {{- name}}",
+        "command": "lakana repo create {{- name}} --kind https --url {{- url}} --credential-secret {{- name}}",
         "how": "How to store the token and register the repository"
       },
       "keys": {

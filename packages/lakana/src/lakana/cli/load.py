@@ -28,6 +28,7 @@ import typer
 from lakana._arrow import cast_timestamp_ns_columns_to_us, normalize_view_columns, schema_to_columns
 from lakana.cli import _capped, _files, _output
 from lakana.cli._break_glass import BREAK_GLASS, REASON, break_glass_reason
+from lakana.cli._local_files import file_error, reading
 from lakana.cli._state import CliError, confirm, resolve_environment, state_of
 from lakana.errors import NotFound, ValidationError
 
@@ -196,7 +197,7 @@ def _with_extra(path: Path, data: bytes, fmt: str, sheet: str | None, header_row
     Raises
     ------
     CliError
-        Without the assets extra (exit 2), or when the file cannot be parsed (exit 8).
+        Without the assets extra (exit 3), or when the file cannot be parsed (exit 8).
     """
     from lakana.ingest import _formats
     from lakana.ingest._errors import IngestError
@@ -208,7 +209,8 @@ def _with_extra(path: Path, data: bytes, fmt: str, sheet: str | None, header_row
             import fastexcel  # ruff: ignore[unused-import] (presence check)
     except ImportError:
         raise CliError(
-            f"reading .{fmt} needs the assets extra: pip install 'lakana[assets]'"
+            f"reading .{fmt} needs the assets extra: pip install 'lakana[assets]'",
+            3,
         ) from None
     if fmt in _formats.ZIPPED:
         counted = _formats.unpacked_size(data, 16 * len(data) + _MIB)
@@ -696,7 +698,10 @@ def read_file(
             table = _with_extra(path, path.read_bytes(), fmt, sheet, header_row)
     except MemoryError:
         raise
-    except (pa.ArrowException, OSError, struct.error) as exc:
+    except OSError as exc:
+        error = file_error("read", path, exc)
+        raise error from None
+    except (pa.ArrowException, struct.error) as exc:
         raise CliError(
             f"Could not read {_output.inline(path.name)} as {fmt}: {_output.inline(str(exc))}",
             8,
@@ -788,7 +793,7 @@ def _check_size(path: Path, size: int, limit: int | None) -> None:
     Raises
     ------
     CliError
-        Exit 2, naming the limit and the way to load the file instead.
+        Exit 10, naming the limit and the way to load the file instead.
     """
     if limit is None or size <= limit:
         return
@@ -811,7 +816,7 @@ def too_large(path: Path, limit: int, size: int | None = None) -> CliError:
     Returns
     -------
     CliError
-        Exit 2.
+        Exit 10.
     """
     shown = f"{limit / _MIB:g} MiB" if limit % _MIB == 0 else f"{limit} bytes"
     name = _output.inline(path.name)
@@ -819,7 +824,9 @@ def too_large(path: Path, limit: int, size: int | None = None) -> CliError:
     if size is not None:
         what = f"{name} ({size} bytes) is larger than one upload may be ({shown})"
     return CliError(
-        f"{what}; load it with a Python asset and a directory or object-store connection"
+        f"{what}; load it with a Python asset and a directory or object-store connection",
+        10,
+        kind="PayloadTooLarge",
     )
 
 
@@ -920,18 +927,22 @@ def load(
     environment = resolve_environment(state, env)
     target = bronze_name(table)
     fmt = _format(file, file_format)
+    with reading(file):
+        size = file.stat().st_size
     if not file.is_file():
-        raise CliError(f"No such file: {_output.inline(str(file))}", 8, kind="FileError")
+        error = file_error("read", file, "it is not a file")
+        raise error
     client = state.client()
     if client.environments.get(environment).is_protected and not (yes and break_glass):
         raise CliError(
             f"`{_output.inline(environment)}` is protected: a load there needs --yes "
             "--break-glass --reason REASON (MANAGE_ENVIRONMENT, audited); recurring loads belong "
-            "in an asset"
+            "in an asset",
+            5,
+            kind="PermissionDenied",
         )
     glass = break_glass_reason(break_glass, reason, environment)
     limit = client.tables.upload_limit()
-    size = file.stat().st_size
     _check_size(file, size, limit)
     data = _capped.read(file, fmt, sheet=sheet, header_row=header_row, limit=limit)
     if limit is not None:

@@ -61,7 +61,7 @@ def test_cli_deploy_key_prints_the_public_key_only(tmp_path: Path) -> None:
 
 
 def test_cli_deploy_key_sends_the_options(tmp_path: Path) -> None:
-    """`--environment` (repeatable, also `--env`), `--replace` and `--secret` go in the body."""
+    """`--env` (repeatable, also `--env`), `--replace` and `--secret` go in the body."""
     api = FakeApi()
     note = "The old key for prod stops working: replace it at your git host now."
     api.on("POST", _ROUTE, status=201, json=_answer(replaced=["prod"], notes=[note]))
@@ -71,7 +71,7 @@ def test_cli_deploy_key_sends_the_options(tmp_path: Path) -> None:
         "repo",
         "deploy-key",
         "analytics",
-        "--environment",
+        "--env",
         "prod",
         "--env",
         "dev",

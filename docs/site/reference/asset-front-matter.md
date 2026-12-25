@@ -32,7 +32,7 @@ SELECT station_id, ts, temp_c FROM bronze.weather WHERE temp_c IS NOT NULL
 station identifier.`) or a mapping with `label:`, `description:` or both. Write them in the
 project's main language ([`main_language`](lakana-yaml.md#main_language-and-translations)). A deploy publishes the
 labels and descriptions as the project's text, and a description set with `lakana table describe` wins over them and survives
-every deploy; see [Describe a table](../how-to/describe-a-table.md). `lakana table get` shows them,
+every deploy; see [Describe a table](../how-to/describe-a-table.md). `lakana table show` shows them,
 in the reader's language when the project [translates](translations.md) them.
 
 A deploy refuses a bad text with its field and the next step:
@@ -325,7 +325,7 @@ to:
   deploy. A table that does not exist yet, and one you may not read, get the same message, which
   says nothing else about the table: deploy the other repository first, or ask for `READ_TABLE`.
   When a run principal is bound to the repository in the environment
-  (`lakana deployments set-run-as`), it must be able to read the target as well, since its runs
+  (`lakana deployment set-run-as`), it must be able to read the target as well, since its runs
   read it; otherwise the deploy names the target and the run principal.
 - **A table no project builds.** It declares no key, so it needs the long form.
 
@@ -430,9 +430,9 @@ type suits its aggregation is checked when the table is written (see
 [Generated checks](checks.md#generated-checks)): `sum` and `avg` need a number; `min` and `max`
 take a number, a date or a timestamp; `count`, `count_distinct` and `none` take any type.
 
-**Where they show.** `lakana table get` lists them in its Model block, one line each
+**Where they show.** `lakana table show` lists them in its Model block, one line each
 (`  net_amount: sum, additive, EUR — Net revenue`, or for `semi`
-`  stock_level: sum, semi-additive (not over date), count`). `lakana --output json table get`,
+`  stock_level: sum, semi-additive (not over date), count`). `lakana --output json table show`,
 `model.measures` in the table's REST body and `client.tables.get(env, name).model.measures` in the
 SDK carry every field, including the description and the id
 `<namespace>.<table>/measure_<column>`. [Search](search.md) finds a column by its measure's label
@@ -471,7 +471,7 @@ Each of these fails the deploy with an issue at the block's line:
 | ``Reference `customer_id: gold.dim_customer`: `gold.dim_customer` declares no key. Declare `key:` in its asset, or name the column: `customer_id: gold.dim_customer.<column>`.`` | The short form, for a target without a key (`key: none` too). |
 | ``Reference `store_id: gold.dim_store`: `gold.dim_store` has a key of 2 columns; name the column: `store_id: gold.dim_store.<column>`.`` | The short form, for a target with a key of several columns. |
 | ``Reference `store_id: gold.dim_store.nope`: `gold.dim_store` has no column `nope`; name one of its columns, or use the short form to point at its key.`` | The long form names a column the target does not have. |
-| ``Reference target `dim.store` cannot be read by `svc-etl`, the run principal bound to this repository in `prod`, so its runs could not check it; grant it READ_TABLE on `dim.store`, or bind another run principal with `lakana deployments set-run-as`.`` | You may read the target, but the run principal bound to the repository may not. |
+| ``Reference target `dim.store` cannot be read by `svc-etl`, the run principal bound to this repository in `prod`, so its runs could not check it; grant it READ_TABLE on `dim.store`, or bind another run principal with `lakana deployment set-run-as`.`` | You may read the target, but the run principal bound to the repository may not. |
 | ``` `gold.fact_orders` (a fact) references `staging.orders_clean`, a staging table; point it at a modelled table. ``` | A `fact`, `dimension`, `wide` or `feature` table references a `staging` table. |
 | ``Reference `store_id: a.b.store_id`: `a.b.store_id` is a table, and so is `a.b`, which has a column `store_id`; rename one of them so that the reference names one thing.`` | A target that reads two ways (above). When the deploy does not know the columns of `a.b`, the message says ``which would read `store_id` as its column``. |
 | ``Reference `model_id: models.churn`: `models.churn` is an artifact, not a table, so no column can point at it; point the reference at a table.`` | The target is an artifact, of the project or of the environment. |

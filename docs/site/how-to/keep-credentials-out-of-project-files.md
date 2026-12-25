@@ -115,7 +115,7 @@ it where it was issued first, then:
 - in the web interface, press **I rotated it** on its row of **Needs your attention** (the browser
   asks for a passkey touch first, or sends you to your identity provider to confirm);
 - or with the command line: `lakana stored-credential list --env prod` lists them with their
-  ids, and `lakana stored-credential rotated ID --env prod` marks one.
+  ids, and `lakana stored-credential mark-rotated ID --env prod` marks one.
 
 The row goes away for everyone, and the audit log records `CREDENTIAL_ROTATED` with who marked it.
 Marking changes nothing in storage. If the scan later finds the same line in another stored

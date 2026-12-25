@@ -7,7 +7,7 @@ cd "$WORK"
 
 storage_dir() {
   # storage_dir ENV: print the local directory of an environment's storage root.
-  lakana --output json env get "$1" \
+  lakana --output json env show "$1" \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["storage_root"].removeprefix("file://"))'
 }
 
@@ -47,12 +47,12 @@ assert [row["order_id"] for row in json.loads(sys.argv[1])] == [1, 2, 3], sys.ar
 
 # Looking under raw/: the folder's files and archive/, the folder in use by bronze.orders.
 # docs:start ls
-lakana raw ls raw/orders --env dev
+lakana raw list raw/orders --env dev
 # docs:end ls
-out=$(lakana --output json raw ls raw/orders --env dev)
+out=$(lakana --output json raw list raw/orders --env dev)
 python3 -c '
 import json, sys
-entries = {e["name"]: e for e in json.loads(sys.argv[1])}
+entries = {e["name"]: e for e in json.loads(sys.argv[1])["items"]}
 assert sorted(entries) == ["2026-11-01.csv", "2026-11-02.csv", "archive"], sys.argv[1]
 assert entries["archive"]["kind"] == "folder", sys.argv[1]
 assert entries["2026-11-01.csv"]["claimed_by"] == {"table": "bronze.orders"}, sys.argv[1]
@@ -83,4 +83,4 @@ refused "Environment 'prod' is protected" \
 lakana table create-external bronze.orders --location 'raw/orders/*.csv' --format csv --env prod --break-glass --reason "The orders feed lands in prod first"
 # docs:end protected
 
-lakana --output json table get bronze.orders --env prod > /dev/null
+lakana --output json table show bronze.orders --env prod > /dev/null

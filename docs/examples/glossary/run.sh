@@ -41,7 +41,7 @@ git config --global user.email "you@example.com"
 git init -q
 git add -A
 git commit -q -m "Sales, with a glossary"
-lakana repo add shop --kind local --url "$PWD" >/dev/null
+lakana repo create shop --kind local --url "$PWD" >/dev/null
 
 capture_start
 # docs:start deploy
@@ -58,13 +58,13 @@ lakana search revenue --env dev
 # docs:end search
 capture_end
 out=$(lakana --output json search revenue --env dev)
-test "$(field "$out" '[(h["name"], h["matched"], h["term"]) for h in t["results"] if h["kind"] == "term"]')" = "[('net_revenue', 'synonym', 'net_revenue'), ('gross_revenue', 'name', 'gross_revenue')]"
-test "$(field "$out" '[(h["matched"], h["term"]) for h in t["results"] if h["name"] == "gold.fact_sales.net_amount"]')" = "[('term', 'net_revenue')]"
+test "$(field "$out" '[(h["name"], h["matched"], h["term"]) for h in t["items"] if h["kind"] == "term"]')" = "[('net_revenue', 'synonym', 'net_revenue'), ('gross_revenue', 'name', 'gross_revenue')]"
+test "$(field "$out" '[(h["matched"], h["term"]) for h in t["items"] if h["name"] == "gold.fact_sales.net_amount"]')" = "[('term', 'net_revenue')]"
 
 # Read the term: its links, with the kind of each, and the terms it names and is named by.
 capture_start
 # docs:start term-get
-lakana term get net_revenue --env dev
+lakana term show net_revenue --env dev
 # docs:end term-get
 capture_end
 grep -Fxq '  gold.fact_sales.net_amount (measure)' "$captured"
@@ -73,7 +73,7 @@ grep -Fxq 'Named by:    (none)' "$captured"
 # Read the table: the terms that point to it and to its columns.
 capture_start
 # docs:start table-get
-lakana table get gold.fact_sales --env dev
+lakana table show gold.fact_sales --env dev
 # docs:end table-get
 capture_end
 grep -Fxq '  net_amount: net_revenue — Net revenue' "$captured"

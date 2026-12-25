@@ -9,6 +9,7 @@ import typer
 
 from lakana._models import SavedQuery
 from lakana.cli import _output
+from lakana.cli._local_files import read_stdin
 from lakana.cli._paging import ORDER, more_results, sort_option
 from lakana.cli._state import CliError, confirm, resolve_environment, state_of
 
@@ -87,7 +88,7 @@ def _sql_text(query: str) -> str:
     str
         The SQL text.
     """
-    return sys.stdin.read() if query == "-" else query
+    return read_stdin() if query == "-" else query
 
 
 @saved_app.command("create")
@@ -193,9 +194,9 @@ def list_saved(
         where = "any environment" if environment is None else _output.inline(environment)
         typer.echo(f"No saved queries in {where}.")
         return
-    _output.emit(
+    _output.emit_page(
         state,
-        page.items,
+        page,
         columns=_ALL_COLUMNS if all_environments else _LIST_COLUMNS,
         derived={"owner": _owner},
     )
@@ -226,7 +227,7 @@ def show(
 
     With --sql only the SQL is printed, so 'lakana query saved show ID --sql | lakana sql -'
     runs it. If the SQL holds control or invisible characters (a CRLF line ending is not
-    one), --sql prints nothing and exits 1, as printing it escaped would run another query;
+    one), --sql prints nothing and exits 8, as printing it escaped would run another query;
     read it with --output json, where --sql prints only {"sql": ...}. An administrator may
     not read the SQL of someone else's private query without READ_QUERY_TEXT; the command
     then says so.
@@ -245,14 +246,14 @@ def show(
     Raises
     ------
     CliError
-        With `--sql`, if the SQL may not be read, or holds a control or invisible character
-        (exit 1).
+        With `--sql`, if the SQL may not be read (exit 5), or holds a control or invisible
+        character (exit 8).
     """
     state = state_of(ctx)
     saved = state.client().saved_queries.get(resolve_environment(state, env), saved_query_id)
     if sql:
         if saved.sql is None:
-            raise CliError(_NO_SQL, exit_code=1, kind="PermissionDenied")
+            raise CliError(_NO_SQL, exit_code=5, kind="PermissionDenied")
         if state.output == "json":
             # print_json writes every control, bidirectional and zero-width character as a JSON
             # escape, so the parsed value is the text exactly as stored.
@@ -260,7 +261,7 @@ def show(
             return
         plain = saved.sql.replace("\r\n", "\n")  # a CR in a CRLF pair is ordinary text
         if _output.safe_source(plain) != plain:
-            raise CliError(_HIDDEN_IN_SQL, exit_code=1, kind="ValidationError")
+            raise CliError(_HIDDEN_IN_SQL, exit_code=8, kind="ValidationError")
         sys.stdout.write(saved.sql if saved.sql.endswith("\n") else saved.sql + "\n")
         return
     _output.emit(
@@ -328,7 +329,7 @@ def update(
     current = saved_queries.get(environment, saved_query_id)
     new_sql = current.sql if sql is None else _sql_text(sql)
     if new_sql is None:
-        raise CliError(_NO_SQL, exit_code=1, kind="PermissionDenied")
+        raise CliError(_NO_SQL, exit_code=5, kind="PermissionDenied")
     changed = saved_queries.update(
         environment,
         saved_query_id,

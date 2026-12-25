@@ -14,7 +14,7 @@ import pytest
 from conftest import FakeApi, make_state
 from rich.cells import cell_len
 
-from lakana._models import Environment, TaskTokenScope, Whoami
+from lakana._models import CheckResultPage, Environment, TaskTokenScope, Whoami
 from lakana.cli import _output
 from lakana.cli._state import CliState
 
@@ -69,7 +69,7 @@ def test_to_jsonable_converts_nested_values() -> None:
 def test_emit_json_lists_dataclasses_with_their_field_names(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """JSON mode prints the SDK dataclass fields verbatim."""
+    """JSON mode prints a list as one object, with the SDK dataclass fields verbatim."""
     env = Environment(
         name="dev",
         storage_root="file:///d",
@@ -78,20 +78,40 @@ def test_emit_json_lists_dataclasses_with_their_field_names(
         properties={},
     )
 
-    _output.emit(_state(tmp_path, "json"), [env])
+    _output.emit_list(_state(tmp_path, "json"), [env])
 
-    assert json.loads(capsys.readouterr().out) == [
-        {
-            "name": "dev",
-            "storage_root": "file:///d",
-            "storage_secret_ref": None,
-            "is_protected": False,
-            "properties": {},
-            "retention_days": None,
-            "deleted_at": None,
-            "purge_after": None,
-        }
-    ]
+    assert json.loads(capsys.readouterr().out) == {
+        "items": [
+            {
+                "name": "dev",
+                "storage_root": "file:///d",
+                "storage_secret_ref": None,
+                "is_protected": False,
+                "properties": {},
+                "retention_days": None,
+                "deleted_at": None,
+                "purge_after": None,
+            }
+        ],
+        "next_cursor": None,
+    }
+
+
+def test_a_page_prints_its_cursor_and_its_own_facts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """What a page class adds stands beside the items; a table shows the rows only."""
+    page = CheckResultPage(items=[], next_cursor="c1", hidden=2)
+    _output.emit_page(_state(tmp_path, "json"), page)
+    assert json.loads(capsys.readouterr().out) == {"items": [], "next_cursor": "c1", "hidden": 2}
+    _output.emit_page(_state(tmp_path, "table"), page)
+    assert capsys.readouterr().out == "(none)\n"
+
+
+def test_a_bare_list_is_never_printed_as_json(tmp_path: Path) -> None:
+    """A command that forgets the page fails its own test instead of printing an array."""
+    with pytest.raises(TypeError, match="emit_list"):
+        _output.emit(_state(tmp_path, "json"), [])
 
 
 def test_emit_table_renders_markup_literally(
@@ -185,12 +205,12 @@ def test_emit_table_says_none_for_an_empty_list(
 def test_done_prints_a_message_or_a_status_object(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A mutation with no result object prints `{"status": "ok", "message": ...}` in JSON mode."""
+    """A mutation with no result object prints `{"status": "ok"}` in JSON mode."""
     _output.done(_state(tmp_path, "table"), "Deleted dev")
     assert capsys.readouterr().out == "Deleted dev\n"
 
     _output.done(_state(tmp_path, "json"), "Deleted dev")
-    assert json.loads(capsys.readouterr().out) == {"status": "ok", "message": "Deleted dev"}
+    assert json.loads(capsys.readouterr().out) == {"status": "ok"}
 
 
 def test_json_output_never_wraps_long_values(
@@ -605,10 +625,10 @@ def test_json_output_of_a_control_character_is_valid_json_without_a_raw_escape(
 ) -> None:
     """JSON escapes the control character itself; it is not touched here."""
     item = _Named(_ITEM.id, "a\x1b[31mb", "2026-10-04T12:00:00+00:00")
-    _output.emit(_state(tmp_path, "json"), [item])
+    _output.emit_list(_state(tmp_path, "json"), [item])
     out = capsys.readouterr().out
     assert "\x1b" not in out
-    assert json.loads(out)[0]["name"] == "a\x1b[31mb"
+    assert json.loads(out)["items"][0]["name"] == "a\x1b[31mb"
 
 
 def test_a_run_of_blank_lines_in_a_cell_is_one_line_break() -> None:
@@ -662,9 +682,9 @@ def test_json_output_keeps_every_line_break(
         properties={"note": text},
     )
 
-    _output.emit(_state(tmp_path, "json"), [env])
+    _output.emit_list(_state(tmp_path, "json"), [env])
 
-    assert json.loads(capsys.readouterr().out)[0]["properties"] == {"note": text}
+    assert json.loads(capsys.readouterr().out)["items"][0]["properties"] == {"note": text}
 
 
 _HOSTILE = "a\x1b[31mb\n2026 ERROR forged"
@@ -689,16 +709,12 @@ def test_a_name_put_through_inline_is_escaped_once_by_done(
     assert capsys.readouterr().out == "Deleted a\\x1b[31mb\\n2026 ERROR forged\n"
 
 
-def test_done_in_json_mode_keeps_its_message_as_the_caller_built_it(
+def test_done_in_json_mode_prints_the_object_as_it_is(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The message is the human sentence (names through `inline`); data fields are untouched."""
-    message = f"Deleted {_output.inline(_HOSTILE)}"
-    _output.done(_state(tmp_path, "json"), message)
-    assert json.loads(capsys.readouterr().out)["message"] == message
-    assert "\x1b" not in message and "\n" not in message.replace("\\n", "")
+    """The sentence is for people; the object's fields reach a script unchanged."""
     item = {"name": _HOSTILE}
-    _output.done(_state(tmp_path, "json"), message, item)
+    _output.done(_state(tmp_path, "json"), "Deleted it.", item)
     assert json.loads(capsys.readouterr().out) == item
 
 

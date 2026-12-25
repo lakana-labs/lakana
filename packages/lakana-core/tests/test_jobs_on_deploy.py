@@ -384,7 +384,7 @@ def test_a_protected_environment_without_a_run_principal_refuses_as_a_start_by_h
     assert (outcome.outcome, outcome.reason) == (OUTCOME_NOT_STARTED, REASON_REFUSED)
     assert outcome.message is not None
     assert outcome.message.startswith("job `refresh` was not started: ")
-    assert "lakana deployments set-run-as" in outcome.message
+    assert "lakana deployment set-run-as" in outcome.message
     assert _runs(session) == []
 
 

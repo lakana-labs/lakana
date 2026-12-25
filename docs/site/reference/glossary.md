@@ -5,7 +5,7 @@ A business glossary says what the words your team uses mean, and where the data 
 to the column `gold.fact_sales.net_amount`. The glossary is kept as code in the project's
 repository, next to the assets, and every deploy checks it and deploys it with the project.
 
-How the glossary is read (REST, the SDK, the CLI, `table get` and search) is described under
+How the glossary is read (REST, the SDK, the CLI, `table show` and search) is described under
 [Reading](#reading), and who sees which part under [Who sees what](#who-sees-what). For the steps,
 see [Keep a glossary](../how-to/keep-a-glossary.md).
 
@@ -160,11 +160,11 @@ A term (`TermOut`) has `key`, `id` (stable across deploys), `name`, `definition`
 limit=None, cursor=None)` returns one page; `client.terms.iter(environment, ...)` yields every term; and
 `client.terms.get(environment, key, *, lang=None)` returns one `Term`.
 
-**CLI:** `lakana term list [--owner] [--repository] [--search TEXT] [--lang] [--env]` and
-`lakana term get KEY [--lang] [--env]`; `--output json` prints every field.
+**CLI:** `lakana term list [--owner] [--repo] [--search TEXT] [--lang] [--env]` and
+`lakana term show KEY [--lang] [--env]`; `--output json` prints every field.
 
-**`table get`:** the table and each column carry `terms` (`{key, name}` in your language): the terms
-linked to the table itself and to that column. `lakana table get` shows them in a `Terms:` section.
+**`table show`:** the table and each column carry `terms` (`{key, name}` in your language): the terms
+linked to the table itself and to that column. `lakana table show` shows them in a `Terms:` section.
 
 **Search:** `kind=term` finds terms by key, name, synonym or definition (`matched` is `name`,
 `synonym` or `definition`); a table or column a term links is also found by the term's name and
@@ -178,7 +178,7 @@ synonyms, with `matched: term` and the term's key in `term`. See [Search](search
 | a link of a term to an existing table, and its column | `READ_TABLE` on that table; otherwise the link is left out, never refused |
 | a link whose table does not exist | shown as missing to anyone who sees the term, with the name the file gave |
 | a table or column found by a term's words in search | `READ_TABLE` on the table, as for every table and column result |
-| the terms in `table get` | the table's own `READ_TABLE` (as `table get`) plus `READ_ENVIRONMENT` |
+| the terms in `table show` | the table's own `READ_TABLE` (as `table show`) plus `READ_ENVIRONMENT` |
 
 A link whose table exists but which the caller may not read stays hidden even when its column is
 missing. A term whose links are all hidden still shows its definition. An environment the caller may

@@ -18,7 +18,7 @@ If you only want to keep fewer versions over time, set `keep_versions` instead:
 
 ## Delete one version
 
-**1. Find the number.** The `artifact versions list` subcommand of `lakana`, with the artifact's
+**1. Find the number.** The `artifact version list` subcommand of `lakana`, with the artifact's
 name, shows the versions, newest first. Note the number of the one to delete. Numbers can have
 gaps.
 
@@ -30,7 +30,7 @@ press Enter:
 
 <!-- source: docs/examples/train-and-predict/run.sh#delete-version -->
 ```bash
-lakana artifact versions delete models.scratch_model 3 --env dev --yes
+lakana artifact version delete models.scratch_model 3 --env dev --yes
 ```
 
 Without `--yes` the command first asks, naming what it will remove: `Delete version 3 of
@@ -67,7 +67,7 @@ the same file, so deleting version 1 frees nothing: version 2 still needs the fi
 
 <!-- source: docs/examples/train-and-predict/run.sh#delete-shared -->
 ```bash
-lakana artifact versions delete models.scratch_twin 1 --env dev --yes
+lakana artifact version delete models.scratch_twin 1 --env dev --yes
 ```
 
 <!-- output: train-and-predict#delete-shared -->
@@ -100,7 +100,7 @@ it gives back, see the [reference](../reference/artifacts.md#sdk).
   artifact still has, or an open upload names, or that the clean-up decides about ("What the
   answer says"). Lakana cannot bring them back. If your bucket keeps old object versions, a
   deleted file stays there until the bucket's own rule removes it.
-- **The record stays.** `artifact versions list` still shows the version, marked deleted, with who
+- **The record stays.** `artifact version list` still shows the version, marked deleted, with who
   deleted it and when. Its number is never used again. The lineage that names it stays.
 - **If you delete the newest version, the one before it becomes current.** Assets that read the
   current version then read the older one. This is how you roll back a bad model.
@@ -118,7 +118,7 @@ audit log:
 
 <!-- not tested: destructive; covered by the CLI and integration tests -->
 ```bash
-lakana artifact versions delete models.scratch_model 3 --env prod --break-glass --reason "Model 3 was trained on the wrong customers"
+lakana artifact version delete models.scratch_model 3 --env prod --break-glass --reason "Model 3 was trained on the wrong customers"
 ```
 
 The command warns that the write is audited. Without the two options the server refuses:
@@ -138,7 +138,7 @@ Enter:
 
 <!-- source: docs/examples/train-and-predict/run.sh#drop -->
 ```bash
-lakana artifact drop models.scratch_model --env dev --yes
+lakana artifact delete models.scratch_model --env dev --yes
 ```
 
 Without `--yes` the command asks first, and without a terminal it refuses, as for a version. In

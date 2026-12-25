@@ -103,11 +103,12 @@ def test_runs_list_names_the_command_for_the_next_page(tmp_path: Path) -> None:
     )
 
 
-def test_runs_list_json_keeps_stdout_a_plain_list(tmp_path: Path) -> None:
+def test_runs_list_json_carries_the_cursor_and_the_hint_goes_to_stderr(tmp_path: Path) -> None:
     api = _paged(_RUNS, [_run("failed")], "next-1")
     result = invoke(make_state(tmp_path, api), "--output", "json", "runs", "list", "--env", "dev")
     assert result.exit_code == 0, result.stderr
-    assert len(json.loads(result.stdout)) == 1
+    page = json.loads(result.stdout)
+    assert (len(page["items"]), page["next_cursor"]) == (1, "next-1")
     assert "More results: lakana runs list --env dev --cursor next-1" in result.stderr
 
 

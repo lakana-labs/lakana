@@ -34,7 +34,7 @@ def list_sessions(
     state = state_of(ctx)
     client = state.client()
     who = name if name is not None else client.whoami().name
-    _output.emit(
+    _output.emit_list(
         state,
         list(client.sessions.iter(who, page_size=WHOLE_LIST_PAGE)),
         columns=("id", "via", "created_at", "last_seen_at", "absolute_expires_at", "browser"),

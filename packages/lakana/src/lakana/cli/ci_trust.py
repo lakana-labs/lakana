@@ -7,9 +7,7 @@ CI job's claims against the rules without any token.
 
 from __future__ import annotations
 
-import json
 import shlex
-import sys
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -17,6 +15,7 @@ import typer
 
 from lakana._http import WHOLE_LIST_PAGE
 from lakana.cli import _output
+from lakana.cli._local_files import parse_json, read_stdin, read_text
 from lakana.cli._override import OVERRIDE_MANAGED, OVERRIDE_REASON, override_reason
 from lakana.cli._state import CliError, confirm, parse_key_values, state_of
 
@@ -128,7 +127,7 @@ def list_rules(ctx: typer.Context) -> None:
         The Typer context.
     """
     state = state_of(ctx)
-    _output.emit(
+    _output.emit_list(
         state,
         list(state.client().ci_trust_rules.iter(page_size=WHOLE_LIST_PAGE)),
         columns=_LIST_COLUMNS,
@@ -311,6 +310,13 @@ def delete(
     _output.done(state, f"Deleted CI trust rule {_output.inline(rule_id)}.")
 
 
+_CLAIMS = (
+    "The claims must be one JSON object, the decoded payload of the ID token (not the token "
+    'itself), such as {"iss": "...", "repository_id": "...", "ref": "..."}'
+)
+"""What `--claims` takes: the likely mistake is to give the encoded token."""
+
+
 def _read_claims(source: str) -> dict[str, Any]:
     """Read the claims of an ID token from a JSON file, or from standard input for ``-``.
 
@@ -327,27 +333,14 @@ def _read_claims(source: str) -> dict[str, Any]:
     Raises
     ------
     CliError
-        If the file cannot be read, is larger than 64 KiB, or is not a JSON object.
+        If the file cannot be read, is larger than 64 KiB, or is not a JSON object (exit 8).
     """
-    try:
-        text = (
-            sys.stdin.read(_MAX_CLAIMS_BYTES + 1)
-            if source == "-"
-            else Path(source).read_text(encoding="utf-8")
-        )
-    except OSError as exc:
-        raise CliError(f"Cannot read {_output.inline(source)}: {exc.strerror}.") from exc
+    text = read_stdin(_MAX_CLAIMS_BYTES + 1) if source == "-" else read_text(Path(source))
     if len(text) > _MAX_CLAIMS_BYTES:
-        raise CliError("The claims are larger than 64 KiB; paste only the ID token's claims.")
-    try:
-        claims = json.loads(text)
-    except ValueError:
-        claims = None
+        raise CliError("The claims are larger than 64 KiB; paste only the ID token's claims.", 8)
+    claims = parse_json(text, "the claims", advice=f". {_CLAIMS}")
     if not isinstance(claims, dict):
-        raise CliError(
-            "The claims must be one JSON object, the decoded payload of the ID token (not the "
-            'token itself), such as {"iss": "...", "repository_id": "...", "ref": "..."}.'
-        )
+        raise CliError(f"{_CLAIMS}.", 8)
     return claims
 
 

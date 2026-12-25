@@ -65,6 +65,9 @@ class LakanaError(Exception):
         them (a 422 of a request that does not have the route's shape), else empty.
     """
 
+    _server_address: str | None = None
+    """The address the request went to, as it is shown, without a user, password or query."""
+
     def __init__(
         self,
         message: str,
@@ -196,7 +199,7 @@ class LakanaConnectionError(LakanaError):
 
 
 class ServerTooOld(LakanaError):
-    """The server is older than this client and refused it (HTTP 400).
+    """The server is older than this client and refused it (HTTP 400), or ignored a new field.
 
     The server compares ``major.minor`` only: it refuses a client whose minor version is
     newer than its own, because such a client may call routes or send fields the server does

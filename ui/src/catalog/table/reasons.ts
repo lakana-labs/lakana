@@ -126,7 +126,7 @@ export function grantListCommand(
 ): string {
   const parts = ["lakana grant list", `--env ${shellQuote(environment)}`];
   if (namespace !== null) {
-    parts.push(`--ns ${shellQuote(namespace)}`);
+    parts.push(`--namespace ${shellQuote(namespace)}`);
   }
   if (table !== null) {
     parts.push(`--table ${shellQuote(table)}`);

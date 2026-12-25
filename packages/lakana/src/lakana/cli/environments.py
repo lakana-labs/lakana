@@ -133,14 +133,14 @@ def list_environments(
     """
     state = state_of(ctx)
     if deleted:
-        _output.emit(
+        _output.emit_list(
             state,
             list(state.client().environments.iter(deleted=True, page_size=WHOLE_LIST_PAGE)),
             columns=["name", "deleted_at", "purge_after", "storage_root"],
             droppable=["storage_root"],
         )
         return
-    _output.emit(
+    _output.emit_list(
         state,
         list(state.client().environments.iter(page_size=WHOLE_LIST_PAGE)),
         columns=["name", "storage_root", "is_protected"],
@@ -148,7 +148,7 @@ def list_environments(
     )
 
 
-@env_app.command("get")
+@env_app.command("show")
 def get(ctx: typer.Context, name: str) -> None:
     """Show environment NAME.
 
@@ -434,7 +434,7 @@ def protect(ctx: typer.Context, name: str) -> None:
 
     A protected environment refuses every write outside runs of the deployed
     code (SQL, SDK, CLI and Iceberg REST clients alike) whatever the caller's
-    grants; choose the identity a deployed job runs as with `lakana deployments set-run-as`. A
+    grants; choose the identity a deployed job runs as with `lakana deployment set-run-as`. A
     holder of MANAGE_ENVIRONMENT can make one audited write with `--break-glass
     --reason`. It also refuses deletion and storage changes, and runs Python
     assets only on workers that run tasks in containers (LAKANA_RUN__RUNNER=docker).
@@ -868,7 +868,7 @@ def _usage_rows(state: CliState, name: str | None) -> tuple[list[EnvironmentUsag
             "There is no environment whose storage you may see: the usage needs "
             "MANAGE_ENVIRONMENT on the environment. Ask an administrator for the grant, or name "
             "an environment you manage: lakana env usage NAME.",
-            exit_code=1,
+            exit_code=5,
         )
     return found, refused
 

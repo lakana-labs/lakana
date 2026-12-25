@@ -93,7 +93,7 @@ shows in the main language and ends in `[en]`. The `Translations` line counts th
 
 <!-- source: docs/examples/translate-a-table/run.sh#get-fr -->
 ```bash
-lakana table get gold.sales --env dev --lang fr
+lakana table show gold.sales --env dev --lang fr
 ```
 
 <!-- output: translate-a-table#get-fr -->
@@ -150,8 +150,8 @@ REST answer without `?lang=`, then shows French where there is a French text:
 
 <!-- source: docs/examples/translate-a-table/run.sh#me -->
 ```bash
-lakana me set --language fr
-lakana table get gold.sales --env dev
+lakana me update --language fr
+lakana table show gold.sales --env dev
 ```
 
 <!-- output: translate-a-table#me -->
@@ -177,13 +177,13 @@ Translations: fr 2 of 5
 └────────────┴───────────────┴──────────┴─────────┴─────────────────────────────────────┘
 ```
 
-`lakana me set --reset` removes it again. A task or CI token cannot set a language; use your
+`lakana me update --reset` removes it again. A task or CI token cannot set a language; use your
 personal access token.
 
 In the web interface you choose the same language in the user menu, under **Language of table
 and column texts**. **Automatic** follows your browser's language and, where no table or term has
 texts in it, the instance's main language. The page you are on shows the new language as soon
-as you save it, without a reload. Choosing a language there is what `lakana me set` does, so the
+as you save it, without a reload. Choosing a language there is what `lakana me update` does, so the
 command line and the web interface always agree.
 
 A script that wants to offer the choice reads the languages the catalog has texts in with

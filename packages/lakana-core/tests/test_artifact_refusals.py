@@ -283,7 +283,7 @@ def test_a_rename_that_fails_for_another_integrity_reason_is_a_conflict_with_a_n
             ),
             ValidationError,
             "gold.churn is an artifact; only managed tables can be written. Drop the artifact "
-            "(`lakana artifact drop gold.churn`) or write to another name.",
+            "(`lakana artifact delete gold.churn`) or write to another name.",
         ),
         (
             lambda c, p: c.write_batches(
@@ -291,7 +291,7 @@ def test_a_rename_that_fails_for_another_integrity_reason_is_a_conflict_with_a_n
             ),
             ValidationError,
             "gold.churn is an artifact; only managed tables can be written. Drop the artifact "
-            "(`lakana artifact drop gold.churn`) or write to another name.",
+            "(`lakana artifact delete gold.churn`) or write to another name.",
         ),
         (
             lambda c, p: c.write_or_create(
@@ -299,12 +299,12 @@ def test_a_rename_that_fails_for_another_integrity_reason_is_a_conflict_with_a_n
             ),
             ValidationError,
             "gold.churn is an artifact; only managed tables can be written. Drop the artifact "
-            "(`lakana artifact drop gold.churn`) or write to another name.",
+            "(`lakana artifact delete gold.churn`) or write to another name.",
         ),
         (
             lambda c, p: c.drop_table(p, _REF),
             ValidationError,
-            "gold.churn is an artifact; drop it with `lakana artifact drop gold.churn`, which "
+            "gold.churn is an artifact; drop it with `lakana artifact delete gold.churn`, which "
             "also deletes its versions' bytes.",
         ),
     ],
@@ -331,11 +331,11 @@ def test_a_view_or_a_table_cannot_take_an_artifacts_name(session: Session, tmp_p
         catalog.create_or_replace_view(p, _REF, sql="SELECT 1 AS id", references=[], columns=[])
     assert str(view.value) == (
         "gold.churn is an artifact; a view can't replace it. Drop it first "
-        "(`lakana artifact drop gold.churn`), or choose another name."
+        "(`lakana artifact delete gold.churn`), or choose another name."
     )
     taken = (
         "'churn' already exists in gold as an artifact. Choose another name, or drop the "
-        "artifact first (`lakana artifact drop gold.churn`)."
+        "artifact first (`lakana artifact delete gold.churn`)."
     )
     schema = Schema(NestedField(1, "id", LongType(), required=True))
     for call in (
@@ -397,7 +397,7 @@ def test_a_namespace_with_an_artifact_is_not_dropped(session: Session, tmp_path:
     with pytest.raises(ConflictError) as caught:
         catalog.drop_namespace(p, "dev", _REF.namespace)
     assert str(caught.value) == (
-        "gold still holds 1 artifact; drop each first (`lakana artifact drop`)."
+        "gold still holds 1 artifact; drop each first (`lakana artifact delete`)."
     )
 
 

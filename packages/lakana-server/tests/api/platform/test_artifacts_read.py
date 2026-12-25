@@ -291,7 +291,7 @@ def test_a_deleted_version_lists_without_files_and_its_bytes_are_gone(stored: Te
     assert gone.status_code == 404
     assert gone.json()["detail"] == (
         "Version 1 of models.churn was deleted; its bytes are gone. "
-        "Read a version that exists: `lakana artifact versions list models.churn --env dev` "
+        "Read a version that exists: `lakana artifact version list models.churn --env dev` "
         "shows which."
     )
 

@@ -47,7 +47,7 @@ _NOUNS = {
 }
 _OPTIONS = {
     SecretUseKind.PACKAGE_INDEX: "--index",
-    SecretUseKind.REPOSITORY: "--repository",
+    SecretUseKind.REPOSITORY: "--repo",
     SecretUseKind.CONNECTION: "--connection",
 }
 _ENVIRONMENT_USE = "its environment (storage and webhooks)"
@@ -223,7 +223,7 @@ class SecretUse:
         Returns
         -------
         str
-            ``--index <name>``, ``--repository <name>``, ``--connection <name>`` or
+            ``--index <name>``, ``--repo <name>``, ``--connection <name>`` or
             ``--own-env``.
         """
         if self.kind is SecretUseKind.ENVIRONMENT:
@@ -1076,7 +1076,7 @@ def require_secret_management_for_url_change(
         secret, env = plain(secret_name), plain(environment)
         bind = (
             f"lakana secret bind {shlex.quote(secret)} --env {shlex.quote(env)} (with --index "
-            "NAME, --repository NAME, --connection NAME or --own-env)"
+            "NAME, --repo NAME, --connection NAME or --own-env)"
         )
         if use.kind is SecretUseKind.CONNECTION:
             name = shlex.quote(plain(use.target_name or ""))

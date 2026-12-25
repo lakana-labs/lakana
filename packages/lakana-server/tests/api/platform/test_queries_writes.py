@@ -121,7 +121,7 @@ def test_a_malformed_target_is_a_422(client: TestClient, target: dict[str, objec
 
 
 def test_a_view_is_listed_with_its_kind_sql_and_references(client: TestClient) -> None:
-    """`table get` on a view shows its SQL, references and columns; list shows `kind`."""
+    """`table show` on a view shows its SQL, references and columns; list shows `kind`."""
     _setup(client)
     _submit_and_run(
         client,
@@ -274,7 +274,7 @@ def test_a_view_reader_without_read_environment_gets_no_sql_and_a_read_is_audite
 def test_a_failed_audit_write_of_a_views_sql_is_503_with_no_sql(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`table get` records the SQL before it shows it; a refused write shows nothing (#587)."""
+    """`table show` records the SQL before it shows it; a refused write shows nothing (#587)."""
     _setup(client)
     status = _submit_and_run(
         client,

@@ -9,9 +9,16 @@ Usage: `lakana repo [OPTIONS] COMMAND [ARGS]...`
 
 Register and manage git repositories.
 
-## `lakana repo add`
+Deprecated spellings, which still work until they are removed:
 
-Usage: `lakana repo add [OPTIONS] {name}`
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana repo add` | 2026-12-24 | 1.0.0 | `lakana repo create` |
+| `lakana repo remove` | 2026-12-24 | 1.0.0 | `lakana repo delete` |
+
+## `lakana repo create`
+
+Usage: `lakana repo create [OPTIONS] {name}`
 
 Register repository NAME.
 
@@ -57,9 +64,9 @@ Change repository NAME; only the options given change.
 | `--default-ref` | text | none |  |
 | `--clear` | text, repeatable | none | Clear a field (repeatable). |
 
-## `lakana repo remove`
+## `lakana repo delete`
 
-Usage: `lakana repo remove [OPTIONS] {name}`
+Usage: `lakana repo delete [OPTIONS] {name}`
 
 Delete repository NAME and its deploy history.
 
@@ -74,12 +81,12 @@ Usage: `lakana repo host-keys [OPTIONS] {url}`
 
 Fetch the SSH host keys of URL's host and print their fingerprints.
 
-A worker connects to the host (the server never does); the command waits up to 60 seconds. Compare each fingerprint with your git host's published fingerprints before you trust a key. Exits 1 unless the worker found keys.
+A worker connects to the host (the server never does); the command waits up to 60 seconds. Compare each fingerprint with your git host's published fingerprints before you trust a key. Exits 13 unless the worker found keys.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `URL` | text | required |  |
-| `--save` | path | none | Write the known_hosts line of the strongest key (ssh-ed25519 when offered) to FILE, for `repo add --known-hosts-file`. |
+| `--save` | path | none | Write the known_hosts line of the strongest key (ssh-ed25519 when offered) to FILE, for `repo create --known-hosts-file`. |
 | `--type` | text, repeatable | none | With --save: write this key type instead (repeatable), e.g. ssh-rsa. |
 | `--force` | flag | off | With --save: replace FILE if it already exists. |
 
@@ -89,7 +96,7 @@ Usage: `lakana repo test [OPTIONS] {name}`
 
 Test that a worker can read repository NAME with ENV's credential.
 
-The worker runs `git ls-remote` with the repository's known hosts and ENV's secret, as a deploy would, and fetches nothing. Prints ``ok: …`` or ``<outcome>: …`` with what to do next; exits 1 unless the outcome is ``ok``. Waits up to 120 seconds, then exits 14.
+The worker runs `git ls-remote` with the repository's known hosts and ENV's secret, as a deploy would, and fetches nothing. Prints ``ok: …`` or ``<outcome>: …`` with what to do next; exits 13 unless the outcome is ``ok``. Waits up to 120 seconds, then exits 14.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -102,11 +109,17 @@ Usage: `lakana repo deploy-key [OPTIONS] {name}`
 
 Make an SSH deploy key for repository NAME in each environment.
 
-The server makes one key pair per environment and keeps the private key as that environment's secret; it is never shown. The command prints each environment's public key: add each one at your git host as a read-only deploy key. An environment that has a key keeps it unless you name it with --environment and --replace.
+The server makes one key pair per environment and keeps the private key as that environment's secret; it is never shown. The command prints each environment's public key: add each one at your git host as a read-only deploy key. An environment that has a key keeps it unless you name it with --env and --replace.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `NAME` | text | required |  |
-| `--environment`, `--env` | text, repeatable | none | Only this environment (repeatable). Default: every environment you may manage secrets in that has no key yet. |
-| `--replace` | flag | off | Replace the key of each --environment; the old key stops working. |
+| `--env` | text, repeatable | none | Only this environment (repeatable). Default: every environment you may manage secrets in that has no key yet. |
+| `--replace` | flag | off | Replace the key of each --env; the old key stops working. |
 | `--secret` | text | none | Secret name for the keys (default: NAME-deploy-key). |
+
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana repo deploy-key --environment` | 2026-12-24 | 1.0.0 | `--env` |

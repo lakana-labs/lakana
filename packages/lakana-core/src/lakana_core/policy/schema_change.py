@@ -13,7 +13,7 @@ found (`merge_schema_change`): ``{"tables": [...], "policies": [BrokenPolicy.to_
 and, for a retyped column that other repositories use, ``"impact"``
 (`lakana_core.catalog.retype_impact`).
 Only a principal who may manage policies learns from it that a policy exists
-(`schema_change_for_reader`): `lakana table get` shows no policies, and listing them needs that
+(`schema_change_for_reader`): `lakana table show` shows no policies, and listing them needs that
 right. Everyone else sees one neutral line, the same whether or not a policy is affected, on every
 run that removed or replaced a column. The expression is never stored here.
 """

@@ -291,7 +291,7 @@ def test_read_commands(tmp_path: Path) -> None:
     assert "succeeded" in _plain(
         invoke(state, "deploys", "show", _ID, "--env", "dev", env=_CI).stdout
     )
-    assert _SHA in _plain(invoke(state, "deployments", "--env", "dev", env=_CI).stdout)
+    assert _SHA in _plain(invoke(state, "deployment", "--env", "dev", env=_CI).stdout)
     shown = invoke(state, "project-version", "show", "jv1", "--env", "dev", env=_CI).stdout
     assert "bronze.raw" in shown and "└─ silver.clean" in shown
     orphans = _plain(invoke(state, "orphans", "--env", "dev", env=_CI).stdout)
@@ -767,7 +767,7 @@ def test_orphans_json_and_empty(tmp_path: Path) -> None:
     )
     state = make_state(tmp_path, api)
     assert json.loads(invoke(state, "--output", "json", "orphans", "--env", "dev").stdout) == {
-        "orphans": [],
+        "items": [],
         "hidden": 0,
         "next_cursor": None,
     }
@@ -843,7 +843,7 @@ _DEPLOYMENT = {
 
 
 def test_deployments_group_lists_with_and_without_the_subcommand(tmp_path: Path) -> None:
-    """`lakana deployments --env E` still lists; so does `deployments list`."""
+    """`lakana deployment --env E` still lists; so does `deployment list`."""
     api = FakeApi()
     api.on(
         "GET",
@@ -851,7 +851,7 @@ def test_deployments_group_lists_with_and_without_the_subcommand(tmp_path: Path)
         json={"items": [_DEPLOYMENT], "next_cursor": None},
     )
     state = make_state(tmp_path, api)
-    for args in (("deployments", "--env", "dev"), ("deployments", "list", "--env", "dev")):
+    for args in (("deployment", "--env", "dev"), ("deployment", "list", "--env", "dev")):
         result = invoke(state, *args, env=_CI)
         assert result.exit_code == 0, result.output
         assert "etl" in _plain(result.stdout)
@@ -873,16 +873,16 @@ def test_set_run_as_and_clear(tmp_path: Path) -> None:
     )
     state = make_state(tmp_path, api)
     set_result = invoke(
-        state, "deployments", "set-run-as", "analytics", "--env", "prod", "--principal", "etl"
+        state, "deployment", "set-run-as", "analytics", "--env", "prod", "--principal", "etl"
     )
     assert set_result.exit_code == 0, set_result.output
     assert json.loads(api.requests[-1].content) == {"principal": "etl"}
-    clear = invoke(state, "deployments", "set-run-as", "analytics", "--env", "prod", "--clear")
+    clear = invoke(state, "deployment", "set-run-as", "analytics", "--env", "prod", "--clear")
     assert clear.exit_code == 0, clear.output
     assert [request.method for request in api.requests[-2:]] == ["DELETE", "GET"]
     assert "analytics" in _plain(clear.stdout)
     for extra in ((), ("--clear", "--principal", "etl")):
-        bad = invoke(state, "deployments", "set-run-as", "analytics", "--env", "prod", *extra)
+        bad = invoke(state, "deployment", "set-run-as", "analytics", "--env", "prod", *extra)
         assert bad.exit_code == 2
 
 
@@ -894,7 +894,7 @@ def test_clear_run_as_succeeds_when_the_deployment_cannot_be_read_after_it(
     base = "/api/v1/environments/prod/deployments"
     api.on("DELETE", f"{base}/analytics/run-as", status=204)
     api.on("GET", base, status=403, json={"detail": "no", "code": "permission_denied"})
-    args = ("deployments", "set-run-as", "analytics", "--env", "prod", "--clear")
+    args = ("deployment", "set-run-as", "analytics", "--env", "prod", "--clear")
     result = invoke(make_state(tmp_path, api), *args)
     assert result.exit_code == 0, result.output
     assert "analytics has no service account of its own any more" in _plain(result.stdout)
@@ -1350,13 +1350,13 @@ def test_group_level_env_reaches_the_subcommand(tmp_path: Path) -> None:
     api.on("PUT", "/api/v1/environments/dev/deployments/analytics/run-as", json=_DEPLOYMENT)
     state = make_state(tmp_path, api)
     grouped = invoke(
-        state, "deployments", "--env", "prod", "set-run-as", "analytics", "--principal", "etl"
+        state, "deployment", "--env", "prod", "set-run-as", "analytics", "--principal", "etl"
     )
     assert grouped.exit_code == 0, grouped.output
     assert api.requests[-1].url.path.startswith("/api/v1/environments/prod/")
     explicit = invoke(
         state,
-        "deployments", "--env", "prod", "set-run-as", "analytics", "--env", "dev",
+        "deployment", "--env", "prod", "set-run-as", "analytics", "--env", "dev",
         "--principal", "etl",
     )  # fmt: skip
     assert explicit.exit_code == 0, explicit.output
@@ -2235,7 +2235,7 @@ def test_deploys_list_shows_the_commit_subject_after_the_commit(tmp_path: Path) 
     assert "Review 4-6: four jobs" in _plain(result.stdout)
     as_json = json.loads(
         invoke(state, "--output", "json", "deploys", "list", "--env", "dev").stdout
-    )
+    )["items"]
     assert [d["commit_subject"] for d in as_json] == ["Review 4-6: four jobs", None]
 
 
@@ -2301,7 +2301,7 @@ def test_stored_credential_list_prints_each_line(tmp_path: Path) -> None:
     assert "aws-access-token" in shown
     as_json = json.loads(
         invoke(state, "--output", "json", "stored-credential", "list", "--env", "dev").stdout
-    )
+    )["items"]
     assert [row["id"] for row in as_json] == [_STORED["id"]]
 
 
@@ -2309,7 +2309,7 @@ def test_stored_credential_list_prints_each_line(tmp_path: Path) -> None:
     ("marked", "said"),
     [(2, "Marked rotated in 2 stored version(s)."), (0, "It was already marked rotated.")],
 )
-def test_stored_credential_rotated_says_what_it_marked(
+def test_stored_credential_mark_rotated_says_what_it_marked(
     tmp_path: Path, marked: int, said: str
 ) -> None:
     """The count of rows marked, or that someone marked them before; JSON carries the count.
@@ -2328,12 +2328,21 @@ def test_stored_credential_rotated_says_what_it_marked(
     path = f"/api/v1/environments/dev/stored-credentials/{credential_id}/rotated"
     api.on("POST", path, json={"marked": marked})
     state = make_state(tmp_path, api)
-    result = invoke(state, "stored-credential", "rotated", credential_id, "--env", "dev", env=_CI)
+    result = invoke(
+        state, "stored-credential", "mark-rotated", credential_id, "--env", "dev", env=_CI
+    )
     assert result.exit_code == 0, result.output
     assert result.stdout.strip() == said
     as_json = json.loads(
         invoke(
-            state, "--output", "json", "stored-credential", "rotated", credential_id, "--env", "dev"
+            state,
+            "--output",
+            "json",
+            "stored-credential",
+            "mark-rotated",
+            credential_id,
+            "--env",
+            "dev",
         ).stdout
     )
     assert as_json == {"marked": marked}

@@ -122,7 +122,7 @@ def test_grant_list_shows_the_note_only_when_a_grant_has_one(tmp_path: Path) -> 
         json={"items": [{**_GRANT, "note": None}, stale], "next_cursor": None},
     )
     rows = json.loads(invoke(make_state(tmp_path, api), "--output", "json", "grant", "list").stdout)
-    assert [row["note"] for row in rows] == [None, note]
+    assert [row["note"] for row in rows["items"]] == [None, note]
 
 
 def test_row_filter_create_splits_the_table_name(tmp_path: Path) -> None:
@@ -423,7 +423,7 @@ def test_secret_create_from_stdin_never_echoes_values(tmp_path: Path) -> None:
 
 
 def test_secret_values_input_is_validated(tmp_path: Path) -> None:
-    """Neither/both inputs, bad JSON, non-object JSON, or non-string values are usage errors."""
+    """Neither or both inputs is a usage error (2); input that is not an object of text is 8."""
     state = make_state(tmp_path, FakeApi())
 
     assert invoke(state, "secret", "create", "s3", "--env", "dev").exit_code == 2
@@ -446,19 +446,19 @@ def test_secret_values_input_is_validated(tmp_path: Path) -> None:
         invoke(
             state, "secret", "create", "s3", "--env", "dev", "--values-stdin", input="not json"
         ).exit_code
-        == 2
+        == 8
     )
     assert (
         invoke(
             state, "secret", "create", "s3", "--env", "dev", "--values-stdin", input="[1]"
         ).exit_code
-        == 2
+        == 8
     )
     assert (
         invoke(
             state, "secret", "create", "s3", "--env", "dev", "--values-stdin", input='{"a": 1}'
         ).exit_code
-        == 2
+        == 8
     )
 
 
@@ -516,7 +516,7 @@ def test_secret_list_rotate_and_revoke(tmp_path: Path) -> None:
 
 
 def test_audit_list_one_page_and_all_pages(tmp_path: Path) -> None:
-    """Without `--all` JSON is the page; with `--all` it follows cursors into one list."""
+    """Without `--all` JSON is the page; with `--all` it is one page of everything."""
     event = {
         "id": "e1",
         "occurred_at": "2026-01-01T00:00:00+00:00",
@@ -543,7 +543,8 @@ def test_audit_list_one_page_and_all_pages(tmp_path: Path) -> None:
     )
 
     assert json.loads(one.stdout)["next_cursor"] == "c1"
-    assert [e["id"] for e in json.loads(everything.stdout)] == ["e1", "e2"]
+    whole = json.loads(everything.stdout)
+    assert ([e["id"] for e in whole["items"]], whole["next_cursor"]) == (["e1", "e2"], None)
 
 
 def test_audit_list_shows_a_cursor_hint_in_table_mode(tmp_path: Path) -> None:
@@ -643,7 +644,7 @@ def test_secret_list_shows_when_a_secret_was_rotated(tmp_path: Path) -> None:
     )
 
     assert listing.exit_code == 0, listing.stderr
-    assert json.loads(listing.stdout)[0]["rotated_at"] == "2026-02-01T00:00:00+00:00"
+    assert json.loads(listing.stdout)["items"][0]["rotated_at"] == "2026-02-01T00:00:00+00:00"
 
 
 def test_secret_bind_sends_exactly_one_use(tmp_path: Path) -> None:
@@ -690,14 +691,14 @@ def test_secret_bind_sends_exactly_one_use(tmp_path: Path) -> None:
         "--own-env",
     )
     assert both.exit_code == 2
-    assert "Pass only one of --index, --repository, --connection or --own-env" in both.output
+    assert "Pass only one of --index, --repo, --connection or --own-env" in both.output
     neither = invoke(make_state(tmp_path, api), "secret", "bind", "pypi", "--env", "dev")
     assert neither.exit_code == 2
-    assert "Pass exactly one of --index, --repository, --connection or --own-env" in neither.output
+    assert "Pass exactly one of --index, --repo, --connection or --own-env" in neither.output
 
 
 def test_secret_create_with_a_use_sends_it(tmp_path: Path) -> None:
-    """`--index`, `--repository` and `--own-env` put the use into the create request."""
+    """`--index`, `--repo` and `--own-env` put the use into the create request."""
     secret = {
         "id": "s1",
         "name": "pypi",
@@ -776,12 +777,12 @@ def test_secret_create_refuses_two_uses(tmp_path: Path) -> None:
         "password=pw",
         "--index",
         "corp",
-        "--repository",
+        "--repo",
         "repo",
     )
 
     assert result.exit_code == 2
-    assert "Pass only one of --index, --repository, --connection or --own-env" in result.output
+    assert "Pass only one of --index, --repo, --connection or --own-env" in result.output
     assert api.requests == []
 
 
@@ -859,7 +860,7 @@ def test_secret_bind_to_a_connection(tmp_path: Path) -> None:
         "corp",
     )
     assert both.exit_code == 2
-    assert "Pass only one of --index, --repository, --connection or --own-env" in both.output
+    assert "Pass only one of --index, --repo, --connection or --own-env" in both.output
 
 
 def test_audit_list_by_kind(tmp_path: Path) -> None:

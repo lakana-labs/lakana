@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from lakana.cli._local_files import file_error
 from lakana.cli._state import CliError
 
 _MASTER_KEY_BYTES = 32
@@ -226,25 +227,28 @@ def prepare_data_dir(path: Path) -> DataDir:
     Raises
     ------
     CliError
-        If `path` (or its parent) exists and is not a directory, if the
-        parent isn't writable, if the parent is other-writable without the
+        If `path` (or its parent) exists and is not a directory, or the
+        parent isn't writable (exit 8); if the parent is other-writable without the
         sticky bit, or if the leaf is a symlink, isn't owned by the current
-        user, or is accessible to group/other (exit 2 for all of these). If
+        user, or is accessible to group/other (exit 3 for all of these). If
         an `OSError` not covered by one of those specific checks occurs
         while creating either directory — e.g. an ancestor of `path` that
         is itself a regular file, raising `NotADirectoryError` — it is
-        reported the same way, naming `path` (exit 3; plan ruling C). The
+        reported the same way, naming `path` (exit 8; plan ruling C). The
         leaf's permissions are never changed once it exists.
     """
     path = resolve_data_dir(path)
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     except FileExistsError as exc:
-        raise CliError(f"{path.parent} exists and is not a directory") from exc
+        error = file_error("create", path, f"{path.parent} is not a directory")
+        raise error from exc
     except PermissionError as exc:
-        raise CliError(f"{path.parent} is not writable") from exc
+        error = file_error("create", path, f"{path.parent} is not writable")
+        raise error from exc
     except OSError as exc:
-        raise CliError(f"Can't prepare data directory {path}: {exc}", 3) from exc
+        error = file_error("create", path, exc)
+        raise error from exc
 
     parent_mode = stat.S_IMODE(os.stat(path.parent).st_mode)
     # Only *other*-writable without the sticky bit is refused: a
@@ -253,33 +257,39 @@ def prepare_data_dir(path: Path) -> DataDir:
     if os.name != "nt" and parent_mode & 0o002 and not parent_mode & stat.S_ISVTX:
         raise CliError(
             f"{path.parent} is writable by other users without the sticky bit; "
-            f"refusing to create {path} inside it"
+            f"refusing to create {path} inside it",
+            3,
         )
 
     try:
         path.mkdir(mode=0o700, exist_ok=True)
     except FileExistsError as exc:
-        raise CliError(f"{path} exists and is not a directory") from exc
+        error = file_error("create", path, "it exists and is not a directory")
+        raise error from exc
     except PermissionError as exc:
-        raise CliError(f"{path.parent} is not writable") from exc
+        error = file_error("create", path, f"{path.parent} is not writable")
+        raise error from exc
     except OSError as exc:
-        raise CliError(f"Can't prepare data directory {path}: {exc}", 3) from exc
+        error = file_error("create", path, exc)
+        raise error from exc
 
     info = os.lstat(path)
     if stat.S_ISLNK(info.st_mode):
-        raise CliError(f"{path} is a symlink; refusing to use it as the data directory")
+        raise CliError(f"{path} is a symlink; refusing to use it as the data directory", 3)
     if os.name != "nt" and info.st_uid != os.getuid():
         raise CliError(
-            f"{path} is not owned by the current user; refusing to use it as the data directory"
+            f"{path} is not owned by the current user; refusing to use it as the data directory",
+            3,
         )
     if os.name != "nt" and stat.S_IMODE(info.st_mode) & 0o077:
-        raise CliError(f"{path} is accessible by other users; run: chmod 700 {path}")
+        raise CliError(f"{path} is accessible by other users; run: chmod 700 {path}", 3)
     data_dir = DataDir(path)
     try:
         data_dir.lake.mkdir(exist_ok=True)
         write_marker(path)
     except OSError as exc:
-        raise CliError(f"Can't prepare data directory {data_dir.lake}: {exc}", 3) from exc
+        error = file_error("write", data_dir.lake, exc)
+        raise error from exc
     return data_dir
 
 
@@ -307,14 +317,14 @@ def _read_master_key(path: Path) -> str:
     FileNotFoundError
         If the file doesn't exist.
     CliError
-        If the path is a symlink (exit 2); if, on POSIX, it isn't owned by
-        the current user or is accessible to group/other (exit 2); if its
+        If the path is a symlink (exit 3); if, on POSIX, it isn't owned by
+        the current user or is accessible to group/other (exit 3); if its
         contents don't decode as exactly 32 bytes of base64, or aren't
-        valid UTF-8 (exit 3, with a hint to run `lakana server reset --local` and
+        valid UTF-8 (exit 8, with a hint to run `lakana server reset --local` and
         rotate the key — the file itself is corrupt or wrong-mode); or if
         opening or reading it otherwise raises `OSError` for any other
         reason, e.g. the path is a directory, or a transient I/O error
-        (exit 3, naming `path`, with **no** rotate advice — nothing here
+        (exit 8, naming `path`, with **no** rotate advice — nothing here
         says the key itself is bad, so telling the caller to delete their
         secrets over what might be a transient `EIO`/`EACCES` would be
         wrong; plan ruling C).
@@ -326,40 +336,46 @@ def _read_master_key(path: Path) -> str:
         raise
     except OSError as exc:
         if o_nofollow and exc.errno == errno.ELOOP:
-            raise CliError(f"{path} is a symlink; refusing to read it") from exc
-        raise CliError(f"Can't read {path}: {exc}", 3) from exc
+            raise CliError(f"{path} is a symlink; refusing to read it", 3) from exc
+        error = file_error("read", path, exc)
+        raise error from exc
     try:
         with os.fdopen(fd) as handle:
             info = os.fstat(handle.fileno())
             if os.name != "nt" and info.st_uid != os.getuid():
                 raise CliError(
                     f"{path} is not owned by the current user; stop Lakana and run "
-                    f"'lakana server reset --local' to rotate the key"
+                    f"'lakana server reset --local' to rotate the key",
+                    3,
                 )
             if os.name != "nt" and stat.S_IMODE(info.st_mode) & 0o077:
-                raise CliError(f"{path} is accessible by other users; run: chmod 600 {path}")
+                raise CliError(f"{path} is accessible by other users; run: chmod 600 {path}", 3)
             text = handle.read().strip()
     except UnicodeDecodeError as exc:
         raise CliError(
             f"{path} is not a valid master key; stop Lakana and run "
             "'lakana server reset --local' to rotate it",
-            3,
+            8,
+            kind="FileError",
         ) from exc
     except OSError as exc:
-        raise CliError(f"Can't read {path}: {exc}", 3) from exc
+        error = file_error("read", path, exc)
+        raise error from exc
     try:
         key_bytes = base64.b64decode(text, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise CliError(
             f"{path} is not a valid master key; stop Lakana and run "
             "'lakana server reset --local' to rotate it",
-            3,
+            8,
+            kind="FileError",
         ) from exc
     if len(key_bytes) != _MASTER_KEY_BYTES:
         raise CliError(
             f"{path} is not a valid master key; stop Lakana and run "
             "'lakana server reset --local' to rotate it",
-            3,
+            8,
+            kind="FileError",
         )
     return text
 
@@ -381,7 +397,7 @@ def load_or_create_master_key(data_dir: DataDir) -> str:
     ------
     CliError
         See `_read_master_key` for the checks applied to an existing key.
-        Also raised (exit 3, naming `path`) if creating a fresh key fails
+        Also raised (exit 8, naming `path`) if creating a fresh key fails
         with an `OSError` at any step — writing the temp file, `os.link`
         (which fails with more than `FileExistsError` on filesystems
         without hard-link support, e.g. some FUSE, SMB or exFAT mounts),
@@ -423,7 +439,8 @@ def load_or_create_master_key(data_dir: DataDir) -> str:
         _fsync_directory(path.parent)
         return key
     except OSError as exc:
-        raise CliError(f"Can't create master key {path}: {exc}", 3) from exc
+        error = file_error("create", path, exc)
+        raise error from exc
 
 
 def _fsync_directory(path: Path) -> None:

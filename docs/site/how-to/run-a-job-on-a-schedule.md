@@ -82,7 +82,7 @@ Dry run of readings in dev at 24bc0c3b3040b76773d8ada2381a4e16ad3ce8db
 Jobs:
   added daily_silver
   added hourly_bronze
-warning: job `daily_silver` has a schedule but no run principal is bound in `dev`; it would not run until an admin binds one with `lakana deployments set-run-as`
+warning: job `daily_silver` has a schedule but no run principal is bound in `dev`; it would not run until an admin binds one with `lakana deployment set-run-as`
 ```
 
 The section `Jobs:` lists the jobs added, removed and changed; a changed job names what changed:
@@ -104,7 +104,7 @@ A deploy prints a `warning:` line on stderr for each of these (`--output json` h
 
 | Warning | What it means | What to do |
 |---|---|---|
-| ``job `daily_silver` has a schedule but no run principal is bound in `dev`; it does not run until an admin binds one with `lakana deployments set-run-as` `` | The job has a schedule in this environment, but nothing for it to run as. The dry run says `it would not run`. | Bind a principal: [next section](#bind-a-run-principal). The warning is stored with the deploy and stays on its record even after you bind one later; to see the current state, run `lakana job list`. |
+| ``job `daily_silver` has a schedule but no run principal is bound in `dev`; it does not run until an admin binds one with `lakana deployment set-run-as` `` | The job has a schedule in this environment, but nothing for it to run as. The dry run says `it would not run`. | Bind a principal: [next section](#bind-a-run-principal). The warning is stored with the deploy and stays on its record even after you bind one later; to see the current state, run `lakana job list`. |
 | ``job `daily_silver` is not in this manifest and a start of it is waiting for the active run; that start is dropped; add the job back and deploy again, or start its assets with `lakana run --select` `` | The deploy removes a job whose start was waiting for the active run. The waiting start goes with the job. The dry run says `that start would be dropped`. | Nothing, if you meant to remove the job. Otherwise add it back and deploy again. |
 | ``job `daily_silver` notifies through secret `team-alerts`, which does not exist in `dev`; it does not notify until you create it: …`` (or ``… which is revoked in `dev` …``) | The job names a webhook secret that is missing, or revoked, in this environment. The deploy goes through and the job does not notify. The dry run says `would not notify`. | Create the secret, or for a revoked one a secret under another name that you put in `notify.webhook`: [Get told when a job fails](get-told-when-a-job-fails.md#create-the-secret). |
 | One `warning:` per table that is kept after a failed check and whose asset the deploy removes | Unchanged; see [Check your data](check-your-data.md). | |
@@ -123,7 +123,7 @@ so what it may read and write is exactly what you granted that account. An admin
 ```bash
 lakana principal create etl-dev --type SERVICE_ACCOUNT
 lakana grant create --principal etl-dev --role DATA_ENGINEER --kind ENVIRONMENT --env dev
-lakana deployments set-run-as readings --env dev --principal etl-dev
+lakana deployment set-run-as readings --env dev --principal etl-dev
 ```
 
 In the web interface, **Set run-as** on the deployment in the environment's page under
@@ -244,8 +244,8 @@ Run 154e7bca-6967-4645-a882-1817466b5730 succeeded
 └─────────────────┴───────────┴─────────┴──────────┴──────┴───────┘
 ```
 
-`lakana job run NAME` follows the run like `lakana run` and exits 0 when it succeeds and 1 when it
-fails, is cancelled or `--timeout` elapses; `--no-wait` prints the id and returns. It needs `RUN` on
+`lakana job run NAME` follows the run like `lakana run` and exits 0 when it succeeds, 13 when it
+fails or is cancelled and 14 when `--timeout` elapses; `--no-wait` prints the id and returns. It needs `RUN` on
 the environment. The run carries the job, so it shows in `lakana runs show` and in the JSON of
 `lakana runs list`:
 

@@ -17,6 +17,7 @@ from typer.testing import CliRunner
 
 from lakana.cli import _profiles, _state
 from lakana.cli import app as _app_module
+from lakana.cli._exit_codes import EXIT_CODES, EXIT_MEANINGS, exit_code_for
 from lakana.cli._state import (
     CliError,
     CliState,
@@ -25,7 +26,7 @@ from lakana.cli._state import (
     resolve_environment,
     split_table_name,
 )
-from lakana.cli.app import EXIT_CODES, build_app
+from lakana.cli.app import build_app
 from lakana.errors import (
     ArtifactCorrupt,
     AuthenticationError,
@@ -131,6 +132,16 @@ def test_the_json_error_carries_the_code() -> None:
     assert json.loads(result.stderr) == {
         "error": {"type": "NotFound", "message": "no model yet", "code": "no_model_version_yet"}
     }
+
+
+@pytest.mark.parametrize(("code", "exit_code"), [("route_not_found", 16), ("table_not_found", 6)])
+def test_a_route_the_server_does_not_have_exits_16_and_a_missing_object_6(
+    code: str, exit_code: int
+) -> None:
+    """Both are a 404; only the first one says that the server is older than the command line."""
+    result = _run(_app_raising(NotFound("Not there", status=404, code=code)), "boom")
+
+    assert result.exit_code == exit_code
 
 
 def test_server_too_old_exits_16() -> None:
@@ -292,22 +303,43 @@ def test_default_client_factory_uses_the_profile_without_url_override(
 
 
 @pytest.mark.parametrize(
-    "override",
+    ("override", "shown", "suggested"),
     [
-        "https://evil.example.com/api",
-        "http://lakana.example.com/api",
-        "https://lakana.example.com:8443/api",
-        "https://lakana.example.com:notaport/api",
-        "https://lakana.example.com:0/api",
-        "https://lakana.example.com@evil.example.com/api",
+        (
+            "https://evil.example.com/api",
+            "https://evil.example.com/api",
+            "https://evil.example.com/api",
+        ),
+        (
+            "http://lakana.example.com/api",
+            "http://lakana.example.com/api",
+            "http://lakana.example.com/api",
+        ),
+        (
+            "https://lakana.example.com:8443/api",
+            "https://lakana.example.com:8443/api",
+            "https://lakana.example.com:8443/api",
+        ),
+        (
+            "https://lakana.example.com:0/api",
+            "https://lakana.example.com:0/api",
+            "https://lakana.example.com:0/api",
+        ),
+        (
+            "https://lakana.example.com@evil.example.com/api",
+            "https://evil.example.com/api",
+            "URL",
+        ),
     ],
-    ids=["host", "scheme", "port", "bad-port", "port-zero", "userinfo"],
+    ids=["host", "scheme", "port", "port-zero", "userinfo"],
 )
 def test_default_client_factory_refuses_a_url_off_the_profile_origin(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     no_env_credentials: None,
     override: str,
+    shown: str,
+    suggested: str,
 ) -> None:
     """Final review I1: `--url` may not carry the profile's token to another origin."""
     built: list[object] = []
@@ -318,10 +350,37 @@ def test_default_client_factory_refuses_a_url_off_the_profile_origin(
         _state.default_client_factory(state)
 
     assert str(caught.value) == (
-        f"--url {override} doesn't match profile 'work' (https://lakana.example.com/api); "
+        f"--url {shown} doesn't match profile 'work' (https://lakana.example.com/api); "
         "refusing to send its token elsewhere. Use LAKANA_URL/LAKANA_TOKEN or "
-        f"`lakana login --profile NAME --url {override}`."
+        f"`lakana login --profile NAME --url {suggested}`."
     )
+    assert built == []
+
+
+def test_default_client_factory_takes_a_url_with_an_at_sign_in_its_path(
+    tmp_path: Path, no_env_credentials: None
+) -> None:
+    """The address is not shown in full, but it is as good as any other."""
+    url = "https://lakana.example.com/@team/x"
+
+    with _state.default_client_factory(
+        CliState(config_path=_work_profile(tmp_path), url=url)
+    ) as client:
+        assert client.url == url
+
+
+def test_default_client_factory_refuses_a_url_with_a_bad_port(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_env_credentials: None
+) -> None:
+    """An address that cannot be read is never compared with the profile's, nor connected to."""
+    built: list[object] = []
+    monkeypatch.setattr(_state.lakana, "Client", lambda **kwargs: built.append(kwargs))
+    url = "https://lakana.example.com:notaport/api"
+    state = CliState(config_path=_work_profile(tmp_path), url=url)
+
+    with pytest.raises(ConfigError, match="--url is not a valid URL"):
+        _state.default_client_factory(state)
+
     assert built == []
 
 
@@ -532,24 +591,46 @@ def test_profiles_load_rejects_invalid_toml(tmp_path: Path) -> None:
         _profiles.load(path)
 
 
+@pytest.mark.parametrize(("stopped_by", "code"), [(KeyboardInterrupt(), 130), (EOFError(), 2)])
+def test_a_question_left_with_ctrl_c_exits_130_and_one_without_an_answer_2(
+    stopped_by: BaseException, code: int
+) -> None:
+    app = build_app()
+
+    @app.command("ask")
+    def ask() -> None:
+        """Do what a prompt does when it is stopped.
+
+        Raises
+        ------
+        typer.Abort
+            Always.
+        """
+        try:
+            raise stopped_by
+        except (KeyboardInterrupt, EOFError):
+            raise typer.Abort from None
+
+    result = _run(app, "ask")
+    assert (result.exit_code, result.stderr) == (code, "Error: Aborted.\n")
+
+
 def test_exit_code_for_an_unlisted_lakana_error_is_1() -> None:
     """A bare `LakanaError`, matching no `EXIT_CODES` entry, exits 1."""
-    assert _app_module.exit_code_for(LakanaError("boom")) == 1
+    assert exit_code_for(LakanaError("boom")) == 1
 
 
-def test_the_exit_codes_with_an_error_of_their_own_name_it_in_the_readme_table() -> None:
+def test_the_exit_codes_with_an_error_of_their_own_name_it_in_the_table() -> None:
     """A corrupt download and an unreadable answer have a row that names the class."""
-    readme = (Path(__file__).resolve().parents[2] / "README.md").read_text()
     for error, code in ((ArtifactCorrupt, 17), (InvalidResponse, 11)):
-        assert _app_module.exit_code_for(error("x")) == code
-        (row,) = [line for line in readme.splitlines() if line.startswith(f"| {code} | ")]
-        assert error.__name__ in row
+        assert exit_code_for(error("x")) == code
+        assert error.__name__ in EXIT_MEANINGS[code]
 
 
 def test_a_busy_server_exits_15_not_11() -> None:
     """`ServerBusy` is a `ServerError` too; the wait it asks for decides."""
-    assert _app_module.exit_code_for(ServerBusy("busy", status=503, retry_after=2)) == 15
-    assert _app_module.exit_code_for(ServerError("down", status=503)) == 11
+    assert exit_code_for(ServerBusy("busy", status=503, retry_after=2)) == 15
+    assert exit_code_for(ServerError("down", status=503)) == 11
 
 
 def test_hint_suggests_login_for_a_missing_credentials_config_error() -> None:
@@ -611,7 +692,7 @@ def test_the_lakana_console_script_points_at_main() -> None:
 
 @pytest.mark.parametrize(
     "args",
-    [("nosuchcommand",), ("env", "get"), ("env", "create", "dev", "--bogus")],
+    [("nosuchcommand",), ("env", "show"), ("env", "create", "dev", "--bogus")],
 )
 def test_usage_errors_use_the_json_envelope_in_json_mode(args: tuple[str, ...]) -> None:
     """Under `--output json`, Typer's own usage errors print `{"error": …}` on stderr."""
@@ -625,7 +706,7 @@ def test_usage_errors_use_the_json_envelope_in_json_mode(args: tuple[str, ...]) 
 
 def test_usage_errors_stay_plain_text_in_table_mode() -> None:
     """Table mode keeps Typer's normal usage message."""
-    result = _run(build_app(), "env", "get")
+    result = _run(build_app(), "env", "show")
 
     assert result.exit_code == 2
     assert "Usage" in result.stderr

@@ -101,7 +101,7 @@ Commit the files, then deploy and run as for any project:
 
 <!-- source: docs/examples/batched-scoring/run.sh#deploy -->
 ```bash
-lakana repo add shop --kind local --url "$PWD"
+lakana repo create shop --kind local --url "$PWD"
 lakana deploy --env dev
 ```
 

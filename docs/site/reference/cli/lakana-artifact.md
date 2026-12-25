@@ -9,6 +9,14 @@ Usage: `lakana artifact [OPTIONS] COMMAND [ARGS]...`
 
 Manage artifacts: versioned files such as models.
 
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana artifact drop` | 2026-12-24 | 1.0.0 | `lakana artifact delete` |
+| `lakana artifact versions` | 2026-12-24 | 1.0.0 | `lakana artifact version` |
+| `lakana artifact uploads` | 2026-12-24 | 1.0.0 | `lakana artifact open-upload` |
+
 ## `lakana artifact upload`
 
 Usage: `lakana artifact upload [OPTIONS] {name} {path}`
@@ -40,9 +48,9 @@ Shows the current version, the size, how many versions a deployed project keeps 
 | `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 
-## `lakana artifact drop`
+## `lakana artifact delete`
 
-Usage: `lakana artifact drop [OPTIONS] {name}`
+Usage: `lakana artifact delete [OPTIONS] {name}`
 
 Drop artifact NAME (namespace.name): every version, its files and its grants.
 
@@ -73,30 +81,30 @@ The copy is private to you, because the artifact's contents are access-controlle
 | `--version` | whole number, 1 or more | none | The version to download (default: the current one). |
 | `--env` | text | none | Environment (default: the profile's). |
 
-## `lakana artifact versions`
+## `lakana artifact version`
 
-Usage: `lakana artifact versions [OPTIONS] COMMAND [ARGS]...`
+Usage: `lakana artifact version [OPTIONS] COMMAND [ARGS]...`
 
 Show the versions of an artifact: when each was made, its size, its file count, its digest, and whether it was deleted.
 
-### `lakana artifact versions list`
+### `lakana artifact version list`
 
-Usage: `lakana artifact versions list [OPTIONS] {name}`
+Usage: `lakana artifact version list [OPTIONS] {name}`
 
 List the versions of artifact NAME (namespace.name), newest first.
 
 A deleted version is listed too, with when it was deleted; its bytes are gone. Version numbers can have gaps. If an upload said the server did not confirm its commit, look here for a version with the manifest_sha256 it names.
 
-On a narrow terminal the table leaves out columns, the digest last, and says which; the JSON form always has them all and the whole digest: `lakana --output json artifact versions list NAME`.
+On a narrow terminal the table leaves out columns, the digest last, and says which; the JSON form always has them all and the whole digest: `lakana --output json artifact version list NAME`.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `NAME` | text | required |  |
 | `--env` | text | none | Environment (default: the profile's). |
 
-### `lakana artifact versions delete`
+### `lakana artifact version delete`
 
-Usage: `lakana artifact versions delete [OPTIONS] {name} {version}`
+Usage: `lakana artifact version delete [OPTIONS] {name} {version}`
 
 Delete one version of artifact NAME (namespace.name). This cannot be undone.
 
@@ -111,19 +119,19 @@ The version's files are removed from Lakana's storage, except a file another ver
 | `--break-glass` | flag | off | Write to a protected environment outside a run (needs MANAGE_ENVIRONMENT; audited). |
 | `--reason` | text | none | Why, 10-500 characters on one line (with --break-glass). |
 
-## `lakana artifact uploads`
+## `lakana artifact open-upload`
 
-Usage: `lakana artifact uploads [OPTIONS] COMMAND [ARGS]...`
+Usage: `lakana artifact open-upload [OPTIONS] COMMAND [ARGS]...`
 
 List and withdraw uploads that were begun and not finished. `lakana artifact upload` withdraws its own when it fails; use `list` to find one a killed process left behind and `abort` to withdraw it.
 
-### `lakana artifact uploads list`
+### `lakana artifact open-upload list`
 
-Usage: `lakana artifact uploads list [OPTIONS] [name]`
+Usage: `lakana artifact open-upload list [OPTIONS] [name]`
 
 List your own open uploads, newest first: the id, the artifact, when it began and expires.
 
-Only your own: another person's uploads are never listed. An upload that was begun and never finished (after a killed process, a lost connection or a power cut) holds one of its artifact's 16 upload places until it expires, one hour by default. Withdraw one with `lakana artifact uploads abort NAME UPLOAD_ID`. The list does not say how many files an upload has sent.
+Only your own: another person's uploads are never listed. An upload that was begun and never finished (after a killed process, a lost connection or a power cut) holds one of its artifact's 16 upload places until it expires, one hour by default. Withdraw one with `lakana artifact open-upload abort NAME UPLOAD_ID`. The list does not say how many files an upload has sent.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -133,9 +141,9 @@ Only your own: another person's uploads are never listed. An upload that was beg
 | `--cursor` | text | none | Continue from a previous page. |
 | `--all` | flag | off | Follow every page. |
 
-### `lakana artifact uploads abort`
+### `lakana artifact open-upload abort`
 
-Usage: `lakana artifact uploads abort [OPTIONS] {name} {upload_id}`
+Usage: `lakana artifact open-upload abort [OPTIONS] {name} {upload_id}`
 
 Withdraw upload UPLOAD_ID of artifact NAME (namespace.name) that was never finished.
 

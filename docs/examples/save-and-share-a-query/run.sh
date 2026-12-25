@@ -20,8 +20,8 @@ lakana query saved create "Orders by status" "SELECT status, count(*) FROM gold.
 # docs:end create
 
 out=$(lakana --output json query saved list --env dev)
-test "$(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])))' "$out")" = "1"
-id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[0]["id"])' "$out")
+test "$(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])["items"]))' "$out")" = "1"
+id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["items"][0]["id"])' "$out")
 one=$(lakana --output json query saved show "$id" --env dev)
 test "$(field "$one" 'q["name"]')" = "Orders by status"
 test "$(field "$one" 'q["visibility"]')" = "private"
@@ -64,4 +64,4 @@ lakana query saved delete "$id" --env dev --yes
 # docs:end delete
 
 out=$(lakana --output json query saved list --env dev)
-test "$out" = "[]"
+python3 -c 'import json,sys; assert json.loads(sys.argv[1])["items"] == [], sys.argv[1]' "$out"

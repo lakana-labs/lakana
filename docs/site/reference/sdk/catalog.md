@@ -63,7 +63,7 @@ Signature: `client.catalog.languages(*, environment: str | None = None) -> Catal
 
 List the languages the catalog has texts in.
 
-The languages of the tables and columns you may read, of the glossary terms of the environments you may read, and the instance's main language. Any of them is a value for the language of catalog texts (``lakana me set``).
+The languages of the tables and columns you may read, of the glossary terms of the environments you may read, and the instance's main language. Any of them is a value for the language of catalog texts (``lakana me update``).
 
 | Name | Type | Default | Description |
 |---|---|---|---|

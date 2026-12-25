@@ -19,6 +19,30 @@ Usage: `lakana [OPTIONS] COMMAND [ARGS]...`
 | `--verbose` | flag | off | Show tracebacks for unexpected errors. |
 | `--version` | flag | off | Show the CLI's version and the instance's, then exit. |
 
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success. |
+| 1 | An unexpected error, which is a bug: `--verbose` shows a traceback. |
+| 2 | Usage: bad arguments, no environment, a question answered with no, or no terminal to ask on and no `--yes`. |
+| 3 | This machine is not set up for the command: no credentials; a profile file or a data directory of the local instance that is unsafe (a link, or open to other users); or a missing program, package or system feature. |
+| 4 | Authentication failed (401), or a sign-in was cancelled or refused in the browser. |
+| 5 | Permission denied (403). |
+| 6 | Not found (404), also a profile or a kind of host key, or gone (410), also a version that was deleted. |
+| 7 | Conflict with the present state (409): also a local instance that runs already or that cannot be told apart, a profile name that is taken, and maintenance that was not applied because the table changed. |
+| 8 | Invalid input (400, 422), or a problem with a local file or folder: it cannot be read or written, exists already, or what is in it does not fit. |
+| 9 | A query failed, or somebody else cancelled it. |
+| 10 | The payload is too large (413), or a file is larger than one upload may be. |
+| 11 | The server failed (5xx), could not be reached or answered something unexpected (`InvalidResponse`: check the profile's URL), or the local instance could not be started or stopped, for example because its port is in use, or stopped by itself. |
+| 12 | The instance is not up: `lakana status` found it Down (Healthy and Degraded exit 0), or `lakana server status` found none running. The command itself worked. |
+| 13 | What the command started did not succeed: a deploy, a rollback or a run failed or was cancelled, a connection or repository test is not `ok`, or a test notification was not delivered. |
+| 14 | A `--timeout` or a fixed wait ended first; the query, deploy, run or test may still go on. Also a request that took too long to arrive (408). |
+| 15 | Busy or rate-limited: wait and try again (429, or 503 with a `Retry-After`). |
+| 16 | The server is older than this command line, and refused it or lacks what the command needs: upgrade the server, or install the `lakana` of the server's minor version. Also an address that has no Lakana API: check the URL that the message names. |
+| 17 | A download did not match its manifest (`ArtifactCorrupt`). Nothing of it is kept: download it again. |
+| 130 | Ctrl-C. A query that was waited for is cancelled if the server can be reached; a run goes on. |
+
 ## Commands
 
 - [Top-level commands](cli/commands.md): `login`, `logout`, `whoami`, `load`, `sql`, `configuration`, `deploy`, `rollback`, `undeploy`, `orphans`, `run`, `status`, `search`, `init`
@@ -50,7 +74,7 @@ Usage: `lakana [OPTIONS] COMMAND [ARGS]...`
 - [`lakana index`](cli/lakana-index.md): Register and manage package indexes for Python assets.
 - [`lakana ci-trust`](cli/lakana-ci-trust.md): Let CI jobs (GitHub Actions, GitLab CI) deploy with their OIDC ID token, without a stored token.
 - [`lakana deploys`](cli/lakana-deploys.md): Deploy history.
-- [`lakana deployments`](cli/lakana-deployments.md): Current deployments and the identity each one runs as.
+- [`lakana deployment`](cli/lakana-deployment.md): Current deployments and the identity each one runs as.
 - [`lakana project-version`](cli/lakana-project-version.md): Immutable project versions.
 - [`lakana stored-credential`](cli/lakana-stored-credential.md): Lines of stored project versions that look like a credential.
 - [`lakana runs`](cli/lakana-runs.md): Runs of deployed project versions.

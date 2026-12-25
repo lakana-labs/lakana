@@ -1,6 +1,6 @@
 /**
  * The question before one version of an artifact is deleted, as
- * `lakana artifact versions delete` asks it, and what the delete freed and kept.
+ * `lakana artifact version delete` asks it, and what the delete freed and kept.
  *
  * @packageDocumentation
  */

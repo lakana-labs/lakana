@@ -16,7 +16,7 @@ Build it:
 
 ```
 git init && git add -A && git commit -m 'Initial project'
-lakana repo add retail --kind local --url "$PWD"
+lakana repo create retail --kind local --url "$PWD"
 lakana deploy --env dev
 lakana run --env dev
 lakana sql "SELECT store, SUM(net_amount) AS net_amount FROM gold.sales_wide GROUP BY store ORDER BY store"

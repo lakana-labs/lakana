@@ -12,7 +12,7 @@ export COLUMNS=120
 # The status of the newest run of the environment `dev`.
 latest_run_status() {
   lakana --output json runs list --env dev --limit 1 \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["status"])'
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["status"])'
 }
 
 cd ~
@@ -48,7 +48,7 @@ git commit -m "Orders, regions and five checks"
 # docs:end commit
 
 # docs:start dry-run
-lakana repo add shop --kind local --url "$PWD"
+lakana repo create shop --kind local --url "$PWD"
 lakana deploy --env dev --dry-run
 # docs:end dry-run
 

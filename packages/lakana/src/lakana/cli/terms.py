@@ -25,7 +25,7 @@ _LANG = Annotated[
 ]
 _OWNER = Annotated[str | None, typer.Option("--owner", help="Only terms with exactly this owner.")]
 _REPOSITORY = Annotated[
-    str | None, typer.Option("--repository", help="Only terms this repository defines.")
+    str | None, typer.Option("--repo", help="Only terms this repository defines.")
 ]
 _SEARCH = Annotated[
     str | None,
@@ -73,7 +73,7 @@ def list_terms(
     if not terms and state.output != "json":
         _output.emit(state, _no_terms(environment, owner, repository, search))
         return
-    _output.emit(
+    _output.emit_list(
         state, terms, columns=["key", "name", "owner", "repository"], droppable=["repository"]
     )
 
@@ -90,7 +90,7 @@ def _no_terms(
     owner
         The `--owner` filter, if given.
     repository
-        The `--repository` filter, if given.
+        The `--repo` filter, if given.
     search
         The `--search` text, if given.
 
@@ -101,11 +101,12 @@ def _no_terms(
     """
     where = _output.inline(environment)
     filters = {"owner": owner, "repository": repository, "search": search}
+    flags = {"owner": "--owner", "repository": "--repo", "search": "--search"}
     given = {name: value for name, value in filters.items() if value is not None}
     if not given:
         return f"No terms in {where}. A repository defines them in glossary/*.yaml: {_GLOSSARY_URL}"
     named = " and ".join(f"{name} {_output.inline(repr(value))}" for name, value in given.items())
-    options = " and ".join(f"--{name}" for name in given)
+    options = " and ".join(flags[name] for name in given)
     return f"No terms in {where} with {named}. Drop {options} to see every term."
 
 
@@ -142,7 +143,7 @@ def _link_line(link: TermLink) -> str:
     return _output.inline(f"  {target} ({'missing' if link.missing else link.kind})", 500)
 
 
-@term_app.command("get")
+@term_app.command("show")
 def get(ctx: typer.Context, key: str, lang: _LANG = None, env: _ENV = None) -> None:
     """Show term KEY: its definition, synonyms, owner, links and related terms.
 

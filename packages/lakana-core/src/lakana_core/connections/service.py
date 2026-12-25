@@ -122,7 +122,7 @@ TEST_STUCK_AFTER = timedelta(minutes=10)
 older one as failed."""
 _TEST_STUCK = (
     "no worker finished this test within 10 minutes; check that a worker is running and read its "
-    "log (`docker compose logs worker`, or the `lakana local` terminal)"
+    "log (`docker compose logs worker`, or the terminal of `lakana server start --local`)"
 )
 TEST_ALL_MAX = 200
 """The most connections one Test all request queues (`ConnectionService.request_tests`)."""

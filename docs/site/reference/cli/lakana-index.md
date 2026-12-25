@@ -9,9 +9,16 @@ Usage: `lakana index [OPTIONS] COMMAND [ARGS]...`
 
 Register and manage package indexes for Python assets.
 
-## `lakana index add`
+Deprecated spellings, which still work until they are removed:
 
-Usage: `lakana index add [OPTIONS] {name}`
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana index add` | 2026-12-24 | 1.0.0 | `lakana index create` |
+| `lakana index remove` | 2026-12-24 | 1.0.0 | `lakana index delete` |
+
+## `lakana index create`
+
+Usage: `lakana index create [OPTIONS] {name}`
 
 Register package index NAME.
 
@@ -50,9 +57,9 @@ Change package index NAME; only the options given change.
 | `--credential-secret` | text | none |  |
 | `--clear` | text, repeatable | none | Clear a field (repeatable). |
 
-## `lakana index remove`
+## `lakana index delete`
 
-Usage: `lakana index remove [OPTIONS] {name}`
+Usage: `lakana index delete [OPTIONS] {name}`
 
 Delete package index NAME.
 

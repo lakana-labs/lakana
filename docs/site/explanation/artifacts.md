@@ -160,7 +160,7 @@ stays in the bucket until the bucket's own rule removes it.
 What stays after a deletion:
 
 - the **version's record**: its number, size, who made it, which run and commit, and who deleted
-  it and when. `artifact versions list` still shows it, marked deleted. The number is never used
+  it and when. `artifact version list` still shows it, marked deleted. The number is never used
   again.
 - the **names and hashes** of its files, kept in the catalog with the record. Their contents are
   gone.

@@ -418,7 +418,7 @@ def test_protected_environment_needs_a_bound_principal(
 ) -> None:
     """Protected → the bound principal or 409 with the hint."""
     _protect(session)
-    with pytest.raises(ConflictError, match="lakana deployments set-run-as"):
+    with pytest.raises(ConflictError, match="lakana deployment set-run-as"):
         _service(session).start(principal, "dev", "analytics", Selection())
     etl = _service_account(session)
     _bind(session, etl.id)

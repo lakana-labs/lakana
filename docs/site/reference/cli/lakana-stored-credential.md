@@ -9,21 +9,27 @@ Usage: `lakana stored-credential [OPTIONS] COMMAND [ARGS]...`
 
 Lines of stored project versions that look like a credential.
 
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana stored-credential rotated` | 2026-12-24 | 1.0.0 | `lakana stored-credential mark-rotated` |
+
 ## `lakana stored-credential list`
 
 Usage: `lakana stored-credential list [OPTIONS]`
 
 List the lines of stored project versions that look like a credential.
 
-Lakana found them when it scanned the versions deployed before it checked files for credentials, and shows each value as `••••`. Rotate each credential where it was issued, then mark it with `lakana stored-credential rotated ID`.
+Lakana found them when it scanned the versions deployed before it checked files for credentials, and shows each value as `••••`. Rotate each credential where it was issued, then mark it with `lakana stored-credential mark-rotated ID`.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `--env` | text | none | Environment (default: the profile's). |
 
-## `lakana stored-credential rotated`
+## `lakana stored-credential mark-rotated`
 
-Usage: `lakana stored-credential rotated [OPTIONS] {credential_id}`
+Usage: `lakana stored-credential mark-rotated [OPTIONS] {credential_id}`
 
 Say that the credential of stored credential ID was rotated, so it is no longer listed.
 

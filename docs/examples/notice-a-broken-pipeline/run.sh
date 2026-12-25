@@ -26,7 +26,7 @@ trap '[ -z "$capturing" ] || { exec >&3 2>&4; cat "$captured"; }; rm -f "$captur
 # The id of the newest run of the environment `dev`.
 latest_run() {
   lakana --output json runs list --env dev --limit 1 \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])'
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["id"])'
 }
 
 # The run's status, and the state and message of one task, as JSON the checks below read.
@@ -54,7 +54,7 @@ git config --global user.email "you@example.com"
 git init -q
 git add -A
 git commit -q -m "Orders, and a job that builds silver"
-lakana repo add readings --kind local --url "$PWD" >/dev/null
+lakana repo create readings --kind local --url "$PWD" >/dev/null
 
 capture_start
 # docs:start deploy-and-run
@@ -124,9 +124,9 @@ grep -Eq '^Run [0-9a-f-]{36} succeeded$' "$captured"
 test "$(column_count)" = 3
 out=$(lakana --output json table health silver.orders --env dev --signals --signal schema)
 python3 -c 'import json,sys; i=json.loads(sys.argv[1])["items"][0]; assert i["state"] == "fired" and i["effect"] == "warn" and not i["set_back"], i' "$out"
-# `schema: warn` is the default, so `table get` lists no effect.
+# `schema: warn` is the default, so `table show` lists no effect.
 capture_start
-lakana table get silver.orders --env dev
+lakana table show silver.orders --env dev
 capture_end
 ! grep -Fq 'Health (not the default warn)' "$captured"
 

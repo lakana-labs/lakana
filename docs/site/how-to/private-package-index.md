@@ -24,7 +24,7 @@ a password or token for it.
 <!-- source: docs/examples/getting-started/run.sh#private-index-register -->
 ```bash
 lakana secret create team-index --env dev --values-stdin < credential.json
-lakana index add team --url https://pkgs.example.org/simple --credential-secret team-index
+lakana index create team --url https://pkgs.example.org/simple --credential-secret team-index
 ```
 
 `credential.json` holds the user name and the password:
@@ -156,9 +156,9 @@ removes it from everything `uv` prints. A later task uses the environment that w
 reads no secret. The package indexes a deployed project uses are shown by `project-version show`,
 one per line under `package indexes:` (`  - team`):
 
-<!-- not tested: ID is a placeholder for a project_version_id, which `lakana deployments` prints for a deployed project -->
+<!-- not tested: ID is a placeholder for a project_version_id, which `lakana deployment` prints for a deployed project -->
 ```bash
-lakana deployments --env dev
+lakana deployment --env dev
 lakana project-version show ID --env dev
 ```
 
@@ -238,7 +238,7 @@ next build.
 
 | Message begins | Cause | What to do |
 |---|---|---|
-| `uv.lock: takes … from the package index …, which is not registered on this instance` | The lock names an index nobody registered, or its URL is not the registered one. Two URLs are the same index when they differ only in the letter case of the host, in a default port that is written out (`:443`) and in trailing slashes; a path that differs, in letter case too, is another index. | Ask an administrator to run `lakana index add`, or use the URL that `lakana index list` shows and run `uv lock` again. |
+| `uv.lock: takes … from the package index …, which is not registered on this instance` | The lock names an index nobody registered, or its URL is not the registered one. Two URLs are the same index when they differ only in the letter case of the host, in a default port that is written out (`:443`) and in trailing slashes; a path that differs, in letter case too, is another index. | Ask an administrator to run `lakana index create`, or use the URL that `lakana index list` shows and run `uv lock` again. |
 | `uv.lock: takes … from the package index …, which is not a registered package index, and this URL cannot be registered as written: …` | The index's URL breaks a rule of "What the URL may look like". | Take the package from a registered index, or from an index with a plain `https` URL. |
 | `uv.lock: takes … from the local folder …` or `… from a file outside the folder `wheelhouse`` | A package comes from a folder other than `wheelhouse`, or a file of `wheelhouse` has a path that leaves it. | Put the files into `wheelhouse`, or take the package from a package index, then run `uv lock`. |
 | `uv.lock: takes … from a git repository, which is not supported` (or `… from a direct URL …`) | A dependency comes from git or from a single file URL. | Publish it to a package index and register that index. |
@@ -259,7 +259,7 @@ next build.
 | `environment build failed: The package index … asked for a credential, and none is registered for it` | The index asks for a password and has no `credential_secret`. | An administrator creates the secret first, with `lakana secret create SECRET --env ENV --values-stdin`, then runs `lakana index update NAME --credential-secret SECRET`. Naming it binds it. |
 | `environment build failed: uv exited with status 1` | Most often an index whose files sit on another host that asks for a credential: the credential is not sent there. The task's log shows uv's own error. | This layout is not supported: keep the index's files on its own host and port. |
 | `environment build failed: … has no wheel for this platform and Python` | See "Wheels only". | Publish a wheel, or remove the dependency. |
-| `The package index … already has this URL` or `A package index named … already exists` (from `lakana index add`) | A name or a URL can be registered once. | Use that index, or remove it first with the command the message shows. |
+| `The package index … already has this URL` or `A package index named … already exists` (from `lakana index create`) | A name or a URL can be registered once. | Use that index, or remove it first with the command the message shows. |
 | `… The package indexes registered on this instance no longer match this project version` | An index was removed or its URL changed after the deploy. | Register it again and start the run again (no deploy is needed), or change the project and deploy again. |
 | `… A package index is registered on this instance that the project declares in a way that is not allowed` | The project declares an index in `pyproject.toml` without `explicit = true`, or as `index-url` or `extra-index-url`, and the index was registered after the deploy. Registering it again does not help. | Declare the index as a `[[tool.uv.index]]` table with `explicit = true`, name its packages under `[tool.uv.sources]`, run `uv lock` and deploy again. |
 

@@ -178,7 +178,7 @@ _COMMIT_BACKOFF_SECONDS = 2.0
 _LOST_COMMIT = (
     "The server did not confirm the commit of {name} (upload {upload}) after {attempts} tries "
     "({cause}), so the version may or may not have been stored. If the server is reachable, run "
-    "`lakana --output json artifact versions list {name} --env {environment}` to see whether it "
+    "`lakana --output json artifact version list {name} --env {environment}` to see whether it "
     "was (the table may leave the digest out on a narrow terminal; the JSON never does): look for "
     "a new version with a manifest_sha256 starting {digest}. Run the upload again only if it was "
     "not: a second upload of files the server already has sends nothing, but stores the same "
@@ -196,7 +196,7 @@ _GATEWAY_STATUSES = (502, 503, 504)
 
 _DELETE_LOST = (
     "The server did not answer the request to delete version {version} of {environment}/{name} "
-    "({cause}), so the version may or may not have been deleted. Run `lakana artifact versions "
+    "({cause}), so the version may or may not have been deleted. Run `lakana artifact version "
     "list {name} --env {environment}`: if it is not shown as deleted, run the delete again."
 )
 _DROP_LOST = (
@@ -251,7 +251,7 @@ _NOT_IN_UPLOAD = (
 )
 _VERSION_DELETED = (
     "Version {version} of {name} was deleted; its bytes are gone. Read a version that exists: "
-    "`lakana artifact versions list {name} --env {environment}` shows which."
+    "`lakana artifact version list {name} --env {environment}` shows which."
 )
 _ODD_ANSWER = "The server's answer to {what} was not what a Lakana server sends. Check the URL."
 

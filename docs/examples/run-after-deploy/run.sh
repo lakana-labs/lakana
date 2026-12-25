@@ -38,7 +38,7 @@ cat "$EXAMPLE_DIR/project/jobs.yaml" >> lakana.yaml
 git init -q
 git add -A
 git commit -q -m "Readings and a job that runs after each deploy"
-lakana repo add readings --kind local --url "$PWD" >/dev/null
+lakana repo create readings --kind local --url "$PWD" >/dev/null
 
 capture_start
 # docs:start deploy
@@ -76,7 +76,7 @@ lakana grant create --principal ci-deploy --action DEPLOY --kind ENVIRONMENT --e
 capture_end
 grep -Fq 'Created service account ci-deploy' "$captured"
 ci_token=$(lakana --output json token issue ci-deploy script | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-ci_url=$(lakana --output json profile list | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["url"])')
+ci_url=$(lakana --output json profile list | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["url"])')
 git commit -q --allow-empty -m "A change"
 
 export LAKANA_URL="$ci_url" LAKANA_TOKEN="$ci_token"

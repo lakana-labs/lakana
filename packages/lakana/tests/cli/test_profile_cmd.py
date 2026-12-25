@@ -52,7 +52,7 @@ def test_profile_list_shows_names_without_tokens(tmp_path: Path) -> None:
     result = invoke(state, "--output", "json", "profile", "list")
 
     assert result.exit_code == 0, result.stderr
-    assert json.loads(result.stdout) == [
+    assert json.loads(result.stdout)["items"] == [
         {"name": "a", "url": "http://a", "default_environment": None, "is_default": True},
         {"name": "b", "url": "http://b", "default_environment": None, "is_default": False},
     ]
@@ -87,15 +87,15 @@ def test_profile_use_refuses_an_unknown_profile(tmp_path: Path) -> None:
     """Switching to a profile that doesn't exist is a usage error."""
     result = invoke(_state_with_two_profiles(tmp_path), "profile", "use", "zzz")
 
-    assert result.exit_code == 2
+    assert result.exit_code == 6
 
 
 def test_profile_remove_asks_first(tmp_path: Path) -> None:
-    """`profile remove` refuses without a TTY, and removes with `--yes`."""
+    """`profile delete` refuses without a TTY, and removes with `--yes`."""
     state = _state_with_two_profiles(tmp_path)
 
-    refused = invoke(state, "profile", "remove", "b")
-    removed = invoke(state, "profile", "remove", "b", "--yes")
+    refused = invoke(state, "profile", "delete", "b")
+    removed = invoke(state, "profile", "delete", "b", "--yes")
 
     assert refused.exit_code == 2
     assert removed.exit_code == 0, removed.stderr
@@ -106,7 +106,7 @@ def test_profile_remove_can_be_declined_interactively(tmp_path: Path) -> None:
     """Answering `n` keeps the profile and exits 2."""
     state = _state_with_two_profiles(tmp_path, interactive=True)
 
-    result = invoke(state, "profile", "remove", "b", input="n\n")
+    result = invoke(state, "profile", "delete", "b", input="n\n")
 
     assert result.exit_code == 2
     assert "b" in tomllib.loads(state.profile_path().read_text())["profiles"]

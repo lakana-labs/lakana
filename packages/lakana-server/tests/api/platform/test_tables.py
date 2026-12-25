@@ -582,7 +582,7 @@ def test_an_artifact_is_listed_and_described_with_its_kind(
     )
     refused = client.delete(f"{base}/churn", headers=AUTH_HEADER)
     assert refused.status_code == 422
-    assert "drop it with `lakana artifact drop gold.churn`" in refused.json()["detail"]
+    assert "drop it with `lakana artifact delete gold.churn`" in refused.json()["detail"]
 
 
 def _mark_not_published(settings: Settings, name: str, run_id: uuid.UUID) -> None:

@@ -671,7 +671,7 @@ def test_a_namespace_that_is_not_empty_says_how_many_it_holds(
 
     assert said == [
         "widgets still holds 2 tables.",
-        "models still holds 1 artifact; drop each first (`lakana artifact drop`).",
+        "models still holds 1 artifact; drop each first (`lakana artifact delete`).",
         "parent still holds 1 namespace.",
     ]
 

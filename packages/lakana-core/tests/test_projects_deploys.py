@@ -2639,7 +2639,7 @@ def test_a_sql_asset_cannot_read_an_artifact(
             TableType.ARTIFACT,
             "table",
             "`models.churn` already exists in dev as an artifact; drop it first "
-            "(`lakana artifact drop models.churn`), or choose another name.",
+            "(`lakana artifact delete models.churn`), or choose another name.",
         ),
     ],
 )
@@ -2847,7 +2847,7 @@ def test_a_sql_asset_on_an_artifact_name_is_a_clash(
     )
     assert [issue.message for issue in issues] == [
         "`models.churn` already exists in dev as an artifact; drop it first "
-        "(`lakana artifact drop models.churn`), or choose another name."
+        "(`lakana artifact delete models.churn`), or choose another name."
     ]
 
 
@@ -2891,7 +2891,7 @@ def test_an_artifact_this_project_deployed_before_is_not_a_clash(
     )
     assert [issue.message for issue in issues] == [
         "`models.churn` already exists in dev as an artifact; drop it first "
-        "(`lakana artifact drop models.churn`), or choose another name."
+        "(`lakana artifact delete models.churn`), or choose another name."
     ]
 
 
@@ -4211,7 +4211,7 @@ def test_a_scheduled_job_without_a_run_principal_warns(
     service = DeployService(session, AllowAllAuthorization())
     assert service.get(principal, "dev", run.id).warnings == [
         "job `daily` has a schedule but no run principal is bound in `dev`; it does not run "
-        "until an admin binds one with `lakana deployments set-run-as`"
+        "until an admin binds one with `lakana deployment set-run-as`"
     ]
     _bind(session, principal)
     run = _deployed_jobs(session, principal, repo, "b" * 40, {"daily": _job()})
@@ -5097,7 +5097,7 @@ def test_a_target_the_bound_run_principal_may_not_read_is_refused_by_name(
     assert [i.message for i in issues] == [
         f"Reference target `dim.store` cannot be read by `{run_as}`, the run principal bound to "
         "this repository in `dev`, so its runs could not check it; grant it READ_TABLE on "
-        "`dim.store`, or bind another run principal with `lakana deployments set-run-as`."
+        "`dim.store`, or bind another run principal with `lakana deployment set-run-as`."
     ]
     assert resolved == {}
     assert (issues[0].targets, issues[0].withheld) == (

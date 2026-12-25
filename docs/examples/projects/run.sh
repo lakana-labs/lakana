@@ -43,14 +43,14 @@ test "$(find assets -name '*.sql' | wc -l)" -eq 2
 git init -q
 git add -A
 git commit -q -m "Two SQL assets"
-lakana repo add analytics --kind local --url "$PWD" >/dev/null
+lakana repo create analytics --kind local --url "$PWD" >/dev/null
 lakana deploy --env dev >/dev/null
 lakana run --env dev >/dev/null
 out=$(lakana --output json sql "SELECT count(*) AS n FROM bronze.readings" --env dev)
 python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"n": 4}], sys.argv[1]' "$out"
 out=$(lakana --output json sql "SELECT count(*) AS n FROM bronze.stations" --env dev)
 python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"n": 2}], sys.argv[1]' "$out"
-deployed=$(lakana deployments --env dev)
+deployed=$(lakana deployment --env dev)
 grep -q analytics <<<"$deployed"
 
 # "Deploy, dry-run, roll back" and "Run": the commands of the two blocks, without their optional
@@ -69,7 +69,7 @@ lakana runs list --env dev --repo analytics --limit 5 >/dev/null
 # docs:start undeploy
 lakana undeploy analytics --env dev --yes
 # docs:end undeploy
-deployed=$(lakana deployments --env dev)
+deployed=$(lakana deployment --env dev)
 if grep -q analytics <<<"$deployed"; then
   echo "analytics is still deployed after lakana undeploy" >&2
   exit 1

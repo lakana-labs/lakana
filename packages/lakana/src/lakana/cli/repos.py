@@ -12,7 +12,10 @@ import typer
 
 from lakana._http import WHOLE_LIST_PAGE
 from lakana._models import HostKey, RepositoryProbe
+from lakana._shown_url import without_credentials
 from lakana.cli import _output
+from lakana.cli._exit_codes import NOT_OK_EXIT_CODE
+from lakana.cli._local_files import read_text, writing
 from lakana.cli._state import CliError, CliState, confirm, resolve_environment, state_of
 from lakana.resources.repositories import UPDATABLE
 
@@ -37,17 +40,14 @@ def _read_known_hosts(path: Path | None) -> str | None:
     Raises
     ------
     CliError
-        If it cannot be read (exit 2).
+        If it cannot be read (exit 8).
     """
     if path is None:
         return None
-    try:
-        return path.read_text()
-    except OSError as exc:
-        raise CliError(f"Can't read {path}: {exc}") from exc
+    return read_text(path)
 
 
-@repo_app.command("add")
+@repo_app.command("create")
 def add(
     ctx: typer.Context,
     name: str,
@@ -113,7 +113,7 @@ def list_repos(ctx: typer.Context) -> None:
         The Typer context.
     """
     state = state_of(ctx)
-    _output.emit(
+    _output.emit_list(
         state,
         list(state.client().repositories.iter(page_size=WHOLE_LIST_PAGE)),
         columns=_LIST_COLUMNS,
@@ -211,7 +211,7 @@ def update(
     _output.done(state, f"Updated repository {_output.inline(name)}", repo)
 
 
-@repo_app.command("remove")
+@repo_app.command("delete")
 def remove(
     ctx: typer.Context,
     name: str,
@@ -290,7 +290,7 @@ class _StatusLine:
 
 
 def _finish(state: CliState, probe: RepositoryProbe) -> None:
-    """Print a done check's outcome; exit 1 when it is not ``ok``.
+    """Print a done check's outcome; exit 13 when it is not ``ok``.
 
     A host-key check that is ``ok`` printed its fingerprints already.
 
@@ -304,7 +304,7 @@ def _finish(state: CliState, probe: RepositoryProbe) -> None:
     Raises
     ------
     typer.Exit
-        With code 1 when the outcome is not ``ok``.
+        With code 13 when the outcome is not ``ok``.
     """
     if state.output == "json":
         _output.print_json(probe)
@@ -312,7 +312,7 @@ def _finish(state: CliState, probe: RepositoryProbe) -> None:
         line = f"{_output.inline(probe.outcome or 'failed')}: {_output.inline(probe.message or '')}"
         sys.stdout.write(_output.safe_text(line) + "\n")
     if probe.outcome != "ok":
-        raise typer.Exit(1)
+        raise typer.Exit(NOT_OK_EXIT_CODE)
 
 
 def _chosen_keys(keys: list[HostKey], types: list[str] | None) -> list[HostKey]:
@@ -333,7 +333,7 @@ def _chosen_keys(keys: list[HostKey], types: list[str] | None) -> list[HostKey]:
     Raises
     ------
     CliError
-        If a given type was not offered (exit 2).
+        If a given type was not offered (exit 6).
     """
     if not types:
         ranked = sorted(
@@ -346,7 +346,9 @@ def _chosen_keys(keys: list[HostKey], types: list[str] | None) -> list[HostKey]:
     if missing:
         raise CliError(
             f"The host offered no {', '.join(missing)} key; it offered "
-            f"{', '.join(sorted(offered)) or 'none'}. Pick one of those with --type."
+            f"{', '.join(sorted(offered)) or 'none'}. Pick one of those with --type.",
+            6,
+            kind="NotFound",
         )
     return [k for k in keys if k.type in types]
 
@@ -362,12 +364,14 @@ def _refuse_link(path: Path) -> None:
     Raises
     ------
     CliError
-        If it is a symbolic link, dangling or not (exit 2).
+        If it is a symbolic link, dangling or not (exit 8).
     """
     if path.is_symlink():
         raise CliError(
             f"{path} is a symbolic link; --save never writes through one, so it cannot replace "
-            "a file elsewhere. Name the real file, or a new path."
+            "a file elsewhere. Name the real file, or a new path.",
+            8,
+            kind="FileError",
         )
 
 
@@ -384,13 +388,15 @@ def _check_target(path: Path, force: bool) -> None:
     Raises
     ------
     CliError
-        For a symbolic link, or an existing file without `force` (exit 2).
+        For a symbolic link, or an existing file without `force` (exit 8).
     """
     _refuse_link(path)
     if path.exists() and not force:
         raise CliError(
             f"{path} already exists; --save would replace it (if it is your own known_hosts, "
-            "its keys would be lost). Name a new file, or add --force to replace it."
+            "its keys would be lost). Name a new file, or add --force to replace it.",
+            8,
+            kind="FileError",
         )
 
 
@@ -409,19 +415,34 @@ def _write_known_hosts(path: Path, text: str, *, force: bool) -> None:
     Raises
     ------
     CliError
-        If the target became a link or appeared meanwhile, or cannot be written (exit 2).
+        If the target became a link or appeared meanwhile, or cannot be written (exit 8).
     """
     _refuse_link(path)
     flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     flags |= os.O_TRUNC if force else os.O_EXCL
-    try:
+    with writing(path, hint=None if force else "add --force to replace an existing file"):
         fd = os.open(path, flags, 0o644)
-    except FileExistsError as exc:
-        raise CliError(f"{path} already exists; add --force to replace it.") from exc
-    except OSError as exc:
-        raise CliError(f"Can't write {path}: {exc.strerror or exc}") from exc
-    with os.fdopen(fd, "w") as handle:
-        handle.write(text)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(text)
+
+
+def _shown_repository(url: str) -> str:
+    """Write an SSH repository's URL without a password; its user name is part of the address.
+
+    Parameters
+    ----------
+    url
+        The URL as given, also in the short form ``git@github.com:team/analytics.git``.
+
+    Returns
+    -------
+    str
+        The URL itself, or without everything that may be a credential when it is not a plain
+        SSH URL.
+    """
+    user = url.removeprefix("ssh://").rpartition("@")[0]
+    plain = not any(mark in user for mark in ":/") and not any(mark in url for mark in "?#")
+    return url if plain else without_credentials(url)
 
 
 @repo_app.command("host-keys")
@@ -433,7 +454,7 @@ def host_keys(
         typer.Option(
             "--save",
             help="Write the known_hosts line of the strongest key (ssh-ed25519 when offered) "
-            "to FILE, for `repo add --known-hosts-file`.",
+            "to FILE, for `repo create --known-hosts-file`.",
         ),
     ] = None,
     key_type: Annotated[
@@ -450,7 +471,7 @@ def host_keys(
 
     A worker connects to the host (the server never does); the command waits up to 60 seconds.
     Compare each fingerprint with your git host's published fingerprints before you trust a
-    key. Exits 1 unless the worker found keys.
+    key. Exits 13 unless the worker found keys.
 
     Parameters
     ----------
@@ -470,9 +491,9 @@ def host_keys(
     ------
     CliError
         If no worker finished the check in time (exit 14); or, before anything is asked, for
-        `--type` or `--force` without `--save`, an existing FILE without `--force` or a FILE
-        that is a symbolic link; or if the file cannot be written or a `--type` was not offered
-        (exit 2).
+        `--type` or `--force` without `--save` (exit 2), an existing FILE without `--force`
+        or a FILE that is a symbolic link (exit 8); if the file cannot be written (exit 8) or
+        a `--type` was not offered (exit 6).
     """
     state = state_of(ctx)
     if save is None and (key_type or force):
@@ -482,9 +503,10 @@ def host_keys(
         )
     if save is not None:
         _check_target(save, force)
+    shown = _shown_repository(url)
     try:
         probe = state.client().repositories.host_keys(
-            url, on_update=_StatusLine(state, f"the host keys of {_output.inline(url)}")
+            url, on_update=_StatusLine(state, f"the host keys of {_output.inline(shown)}")
         )
     except TimeoutError as exc:
         raise CliError(str(exc), 14, kind="RepositoryCheckTimeout") from exc
@@ -497,10 +519,10 @@ def host_keys(
         for key in chosen:
             _output.next_step(state, f"Saved {key.type} {key.fingerprint} to {save}.")
         _output.next_step(state, COMPARE)
+        again = _output.inline(url) if shown == url else "URL"
         _output.next_step(
             state,
-            f"Then: lakana repo add NAME --kind ssh --url {_output.inline(url)} "
-            f"--known-hosts-file {save}",
+            f"Then: lakana repo create NAME --kind ssh --url {again} --known-hosts-file {save}",
         )
     _finish(state, probe)
 
@@ -517,7 +539,7 @@ def test_access(
 
     The worker runs `git ls-remote` with the repository's known hosts and ENV's secret, as a
     deploy would, and fetches nothing. Prints ``ok: …`` or ``<outcome>: …`` with what to do
-    next; exits 1 unless the outcome is ``ok``. Waits up to 120 seconds, then exits 14.
+    next; exits 13 unless the outcome is ``ok``. Waits up to 120 seconds, then exits 14.
 
     Parameters
     ----------
@@ -553,7 +575,6 @@ def deploy_key(
     environment: Annotated[
         list[str] | None,
         typer.Option(
-            "--environment",
             "--env",
             help="Only this environment (repeatable). Default: every environment you may manage "
             "secrets in that has no key yet.",
@@ -563,7 +584,7 @@ def deploy_key(
         bool,
         typer.Option(
             "--replace",
-            help="Replace the key of each --environment; the old key stops working.",
+            help="Replace the key of each --env; the old key stops working.",
         ),
     ] = False,
     secret: Annotated[
@@ -576,7 +597,7 @@ def deploy_key(
     The server makes one key pair per environment and keeps the private key as that
     environment's secret; it is never shown. The command prints each environment's public key:
     add each one at your git host as a read-only deploy key. An environment that has a key
-    keeps it unless you name it with --environment and --replace.
+    keeps it unless you name it with --env and --replace.
 
     Parameters
     ----------

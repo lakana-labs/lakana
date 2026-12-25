@@ -115,6 +115,7 @@ def real_pages(root: Path = ROOT) -> dict[str, str]:
         ``api-nav`` region written and the contract snapshots in ``docs/contract/``.
     """
     import lakana
+    from lakana.cli._exit_codes import EXIT_MEANINGS
     from lakana.cli.app import build_app
     from lakana.client import Client
     from lakana_core.config import Settings as CoreSettings
@@ -123,7 +124,7 @@ def real_pages(root: Path = ROOT) -> dict[str, str]:
     from lakana_server.app import ROUTERS
     from lakana_server.settings import Settings as ServerSettings
 
-    cli = render_cli_pages(build_app(), prog="lakana")
+    cli = render_cli_pages(build_app(), prog="lakana", exit_codes=EXIT_MEANINGS)
     openapi = render_openapi([router for router in ROUTERS if router is not iceberg_router])
     doc = json.loads(openapi)
     rest = render_rest_pages(doc)

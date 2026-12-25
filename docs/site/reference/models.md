@@ -39,9 +39,7 @@ from lakana import asset
 
 @asset(
     inputs={
-        "train": lakana.training_set(
-            spine="gold.churn_spine", features=["gold.customer_features"]
-        )
+        "train": lakana.training_set(spine="gold.churn_spine", features=["gold.customer_features"])
     },
     output="model",
     keep_versions=10,
@@ -350,7 +348,7 @@ A model input may name one version: `inputs={"model": "gold.churn_model@7"}`. Th
 a number that is not a live model version in the environment it deploys to:
 
 ``Input `model` pins version 7 of `gold.churn_model`, which `prod` does not have as a live model
-version; `lakana artifact versions list gold.churn_model --env prod` shows which exist. Version
+version; `lakana artifact version list gold.churn_model --env prod` shows which exist. Version
 numbers belong to one environment.``
 
 Version numbers count per environment: version 7 in `dev` and version 7 in `prod` are two
@@ -1474,11 +1472,11 @@ for you, on every route and in every SDK method:
 
 A model a reader may not read answers 403 with the same text as a model that does not exist. An
 artifact that is not a model answers 404:
-`models.notes is an artifact, not a model; see lakana artifact versions list.`
+`models.notes is an artifact, not a model; see lakana artifact version list.`
 
 ## What deleting keeps
 
-A model version is deleted like an artifact version: by hand with `lakana artifact versions
+A model version is deleted like an artifact version: by hand with `lakana artifact version
 delete`, or by the asset's `keep_versions` when a run stores a new one. The file goes, and the
 record stays: what the model learned from and how it scored is history that later versions are
 compared against. A deleted version still appears in the version list with its `deleted_at`, and

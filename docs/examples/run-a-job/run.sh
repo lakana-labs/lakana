@@ -37,7 +37,7 @@ cat "$EXAMPLE_DIR/project/jobs.yaml" >> lakana.yaml
 git init -q
 git add -A
 git commit -q -m "Readings and two jobs"
-lakana repo add readings --kind local --url "$PWD" >/dev/null
+lakana repo create readings --kind local --url "$PWD" >/dev/null
 
 capture_start
 # docs:start dry-run
@@ -67,7 +67,7 @@ capture_start
 # docs:start bind
 lakana principal create etl-dev --type SERVICE_ACCOUNT
 lakana grant create --principal etl-dev --role DATA_ENGINEER --kind ENVIRONMENT --env dev
-lakana deployments set-run-as readings --env dev --principal etl-dev
+lakana deployment set-run-as readings --env dev --principal etl-dev
 # docs:end bind
 capture_end
 
@@ -128,7 +128,7 @@ lakana grant create --principal ci-jobs --action RUN --kind ENVIRONMENT --env de
 capture_end
 grep -Fq 'Created service account ci-jobs' "$captured"
 ci_token=$(lakana --output json token issue ci-jobs script | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-ci_url=$(lakana --output json profile list | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["url"])')
+ci_url=$(lakana --output json profile list | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["url"])')
 
 # In the pipeline LAKANA_URL and LAKANA_TOKEN come from CI secrets; here they are set the same way.
 export LAKANA_URL="$ci_url" LAKANA_TOKEN="$ci_token"

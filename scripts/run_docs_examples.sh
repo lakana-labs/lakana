@@ -184,7 +184,7 @@ print_failed_run_logs() {
   done < <(python3 -c '
 import json, sys
 try:
-    runs = json.load(sys.stdin)
+    runs = json.load(sys.stdin)["items"]
 except ValueError:
     runs = []
 for run in runs if isinstance(runs, list) else []:

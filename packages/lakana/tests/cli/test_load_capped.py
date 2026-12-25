@@ -107,18 +107,26 @@ def test_a_file_that_needs_more_memory_than_the_cap_ends_in_the_size_refusal(
     with pytest.raises(CliError) as caught:
         _capped.read(path, "parquet", sheet=None, header_row=1, limit=4 * _MIB)
 
-    assert caught.value.exit_code == 2
+    assert caught.value.exit_code == 10
     assert str(caught.value) == (
         "bomb.parquet is larger than one upload may be (4 MiB) once read; load it with a Python "
         "asset and a directory or object-store connection"
     )
 
 
+_TOO_LARGE = "f`.parquet is larger than one upload may be (1 MiB) once"
+
+
 @pytest.mark.parametrize(
     ("code", "stderr", "exit_code", "message"),
     [
-        (_capped.OUT_OF_MEMORY, b"", 2, "f`.parquet is larger than one upload may be (1 MiB) once"),
-        (-signal.SIGKILL, b"", 2, "f`.parquet is larger than one upload may be (1 MiB) once"),
+        (
+            _capped.OUT_OF_MEMORY,
+            b"",
+            10,
+            _TOO_LARGE,
+        ),
+        (-signal.SIGKILL, b"", 10, _TOO_LARGE),
         (
             _capped.REFUSED,
             json.dumps({"message": "f is bad", "exit_code": 8, "kind": "FileError"}).encode(),
@@ -128,8 +136,8 @@ def test_a_file_that_needs_more_memory_than_the_cap_ends_in_the_size_refusal(
         (
             127,
             b"python3: cannot allocate memory for thread-local data: ABORT\n",
-            2,
-            "f`.parquet is larger than one upload may be (1 MiB) once",
+            10,
+            _TOO_LARGE,
         ),
         (
             127,

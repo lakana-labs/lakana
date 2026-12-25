@@ -177,7 +177,7 @@ such a lock with `LAKANA_RUN__INDEX_URL` set and refuses it without.
 
 With the Compose bundle's docker runner, a build reaches only the host of `LAKANA_RUN__INDEX_URL`
 instead of the public index, over `https`, on the port of the URL (443 unless the URL says
-otherwise); a mirror under `http://` is refused (with the docker runner `LAKANA_RUN__INDEX_URL` refuses every `http://` URL, loopback included, and the worker does not start; only `lakana index add` accepts `http` for `localhost` and loopback addresses). A mirror with a certificate of a private authority
+otherwise); a mirror under `http://` is refused (with the docker runner `LAKANA_RUN__INDEX_URL` refuses every `http://` URL, loopback included, and the worker does not start; only `lakana index create` accepts `http` for `localhost` and loopback addresses). A mirror with a certificate of a private authority
 needs `LAKANA_RUN__CA_BUNDLE` on the worker, with the file mounted into it. See
 [Package indexes and proxies](run-python-tasks-in-containers.md#package-indexes-and-proxies) for
 the proxy (`LAKANA_EGRESS_UPSTREAM_PROXY`), the private authority and the addresses a build never
@@ -218,7 +218,7 @@ message also names), and the proxy variables of its environment. Then lock the p
 A deploy reads a git commit. The worker runs `git` against the remotes you register and nothing
 else; it does not need github.com. Use one of these:
 
-- **A repository on the worker's disk.** `lakana repo add NAME --kind local --url /path` needs no
+- **A repository on the worker's disk.** `lakana repo create NAME --kind local --url /path` needs no
   network at all. The path must be under one of the instance's `LAKANA_REPO_ROOTS` (the bundle
   mounts `repos/`); see [Projects and deploys](projects.md#register-the-repository-admin).
 - **An internal git server over `https` or `ssh`.** Register it with `--kind https` or

@@ -162,7 +162,7 @@ def scope_filter(
     if table is not None and namespace is None:
         raise ValidationError(
             "A table needs its namespace and environment: pass `namespace` and `environment` "
-            "too (`--ns` and `--env` on the command line)."
+            "too (`--namespace` and `--env` on the command line)."
         )
     if environment is None:
         return None

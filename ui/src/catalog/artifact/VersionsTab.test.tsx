@@ -37,7 +37,7 @@ const DELETE = "DELETE /api/v1/environments/prod/namespaces/ml/artifacts/model/v
 const DONE =
   "Deleted version 3 of ml.model. Freed 1 file (6 B). Kept 1 file (7 B) that version 2 also uses.";
 const GONE =
-  "Version 3 of ml.model was deleted; its bytes are gone. Read a version that exists: `lakana artifact versions list ml.model --env prod` shows which.";
+  "Version 3 of ml.model was deleted; its bytes are gone. Read a version that exists: `lakana artifact version list ml.model --env prod` shows which.";
 
 /**
  * The versions after version 3 was deleted: 2 is the newest live one.

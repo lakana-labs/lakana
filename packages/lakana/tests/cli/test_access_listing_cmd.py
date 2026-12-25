@@ -63,7 +63,7 @@ def test_grant_list_sends_every_filter_and_names_the_next_page(tmp_path: Path) -
         "read_table",
         "--env",
         "dev",
-        "--ns",
+        "--namespace",
         "gold",
         "--table",
         "orders",
@@ -80,8 +80,8 @@ def test_grant_list_sends_every_filter_and_names_the_next_page(tmp_path: Path) -
         "limit": "1",
     }
     assert (
-        "More results: lakana grant list --group team --action READ_TABLE --env dev --ns gold "
-        "--table orders --limit 1 --cursor next-1" in result.stdout
+        "More results: lakana grant list --group team --action READ_TABLE --env dev "
+        "--namespace gold --table orders --limit 1 --cursor next-1" in result.stdout
     )
 
 

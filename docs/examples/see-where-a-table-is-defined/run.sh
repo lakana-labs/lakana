@@ -18,7 +18,7 @@ git init -q
 git add -A
 GIT_AUTHOR_DATE=2026-11-12T10:00:00Z GIT_COMMITTER_DATE=2026-11-12T10:00:00Z \
   git commit -q -m "One SQL asset"
-lakana repo add analytics --kind local --url "$PWD" >/dev/null
+lakana repo create analytics --kind local --url "$PWD" >/dev/null
 lakana deploy --env dev >/dev/null
 lakana run --env dev >/dev/null
 first_line=$(head -n 1 assets/silver/orders.sql)

@@ -4135,7 +4135,7 @@ class PythonRuntime:
                 raise TaskFailure(
                     FailureKind.PERMANENT,
                     f"{ref.dotted()} is an artifact, and this asset produces a table. Drop the "
-                    f"artifact (`lakana artifact drop {ref.dotted()}`) or give the asset "
+                    f"artifact (`lakana artifact delete {ref.dotted()}`) or give the asset "
                     "another name and redeploy.",
                     FailureCode.BUILD_FAILED,
                 )

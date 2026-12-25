@@ -1217,7 +1217,7 @@ def test_translations_cost_no_statement_per_table(world: World) -> None:
 
 
 def test_a_leftover_translation_in_the_tables_main_language_is_never_found(world: World) -> None:
-    """A row in the main language is a leftover from before it changed; `table get` ignores it."""
+    """A row in the main language is a leftover from before it changed; `table show` ignores it."""
     _translate(world, "orders", "de", "label", "Alte Bestellungen")
     _translate(world, "orders", "de", "label", "Alter Status", subject="column", column="status")
     assert len(_search(world, world.bob, "alte", ("de",)).items) == 2

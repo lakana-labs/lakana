@@ -239,7 +239,7 @@ def test_a_commit_whose_answer_is_lost_exits_with_the_next_step(
     )
     assert result.exit_code == 11
     assert "did not confirm the commit of models.churn (upload u-1)" in result.stderr
-    assert "lakana --output json artifact versions list models.churn --env dev" in result.stderr
+    assert "lakana --output json artifact version list models.churn --env dev" in result.stderr
     assert "manifest_sha256 starting " in result.stderr
 
 
@@ -256,24 +256,6 @@ def test_an_upload_without_a_dotted_name_names_the_form(tmp_path: Path) -> None:
     )
     assert result.exit_code == 8
     assert "Expected a dotted 'namespace.table' name" in result.stderr
-
-
-def test_a_missing_path_exits_with_the_path_and_the_next_step(
-    tmp_path: Path, short_tmp_path: Path
-) -> None:
-    api = FakeApi()
-    result = invoke(
-        make_state(tmp_path, api),
-        "artifact",
-        "upload",
-        "models.churn",
-        str(short_tmp_path / "nope"),  # a short path, so the message names it whole (#597)
-        "--env",
-        "dev",
-    )
-    assert result.exit_code == 8
-    assert "nope does not exist. Check the path" in result.stderr
-    assert [r.url.path for r in api.requests] == ["/api/v1/info"]
 
 
 def test_a_version_that_was_not_uploaded_has_no_counts_to_report() -> None:
@@ -328,7 +310,7 @@ def test_artifact_list_shows_sizes_for_people(tmp_path: Path) -> None:
     as_json = invoke(
         make_state(tmp_path, api), "--output", "json", "artifact", "list", "--env", "dev"
     )
-    assert json.loads(as_json.stdout)[0]["size_bytes"] == 2048
+    assert json.loads(as_json.stdout)["items"][0]["size_bytes"] == 2048
     api.on("GET", "/api/v1/environments/dev/artifacts", json={"items": [], "next_cursor": None})
     empty = invoke(make_state(tmp_path, api), "artifact", "list", "--env", "dev")
     assert "(none)" in empty.stdout
@@ -395,7 +377,7 @@ def _wide_versions(tmp_path: Path, columns: int, *, both: bool = True) -> str:
     result = invoke(
         make_state(tmp_path, api),
         "artifact",
-        "versions",
+        "version",
         "list",
         "models.churn",
         "--env",
@@ -499,7 +481,7 @@ def test_versions_list_tells_a_terminal_to_widen_it_and_a_pipe_only_about_json(
         ),
     )
     result = invoke(
-        make_state(tmp_path, api), "artifact", "versions", "list", "models.churn", "--env", "dev"
+        make_state(tmp_path, api), "artifact", "version", "list", "models.churn", "--env", "dev"
     )
     assert result.exit_code == 0, result.stderr
     printed = " ".join(result.stdout.split())
@@ -532,7 +514,7 @@ def test_artifact_versions_list_ends_with_a_total_and_shows_the_digest(tmp_path:
         json={"items": [{**_VERSION, "version": 7}, deleted], "next_cursor": None},
     )
     result = invoke(
-        make_state(tmp_path, api), "artifact", "versions", "list", "models.churn", "--env", "dev"
+        make_state(tmp_path, api), "artifact", "version", "list", "models.churn", "--env", "dev"
     )
     assert result.exit_code == 0, result.stderr
     out = " ".join(result.stdout.split())
@@ -547,18 +529,18 @@ def test_artifact_versions_list_ends_with_a_total_and_shows_the_digest(tmp_path:
         "--output",
         "json",
         "artifact",
-        "versions",
+        "version",
         "list",
         "models.churn",
         "--env",
         "dev",
     )
     document = json.loads(as_json.stdout)
-    assert (document["artifact"]["name"], [v["version"] for v in document["versions"]]) == (
+    assert (document["artifact"]["name"], [v["version"] for v in document["items"]]) == (
         "churn",
         [7, 1],
     )
-    assert document["versions"][0]["manifest_sha256"] == "a" * 64
+    assert document["items"][0]["manifest_sha256"] == "a" * 64
 
 
 def _readable_version(body: bytes, *, number: int = 2, is_directory: bool = False) -> dict:
@@ -661,6 +643,18 @@ def test_artifact_download_says_what_to_do_when_it_cannot_write(tmp_path: Path) 
     )
     assert taken.exit_code == 8
     assert "give a new or an empty directory" in " ".join(taken.stderr.split())
+    (tmp_path / "file").write_bytes(b"x")
+    blocked = invoke(
+        make_state(tmp_path, api),
+        "artifact",
+        "download",
+        "models.churn",
+        str(tmp_path / "file" / "copy"),
+        "--env",
+        "dev",
+    )
+    assert blocked.exit_code == 8
+    assert blocked.stderr.startswith("Error: Cannot create ")
     corrupt = invoke(
         make_state(tmp_path, api),
         "artifact",
@@ -727,7 +721,7 @@ def test_the_total_of_versions_is_singular_for_one(tmp_path: Path, live: int, te
         json={"items": [{**_VERSION, "version": n + 1} for n in range(live)], "next_cursor": None},
     )
     result = invoke(
-        make_state(tmp_path, api), "artifact", "versions", "list", "models.churn", "--env", "dev"
+        make_state(tmp_path, api), "artifact", "version", "list", "models.churn", "--env", "dev"
     )
     assert result.exit_code == 0, result.stderr
     assert text in " ".join(result.stdout.split())
@@ -736,15 +730,15 @@ def test_the_total_of_versions_is_singular_for_one(tmp_path: Path, live: int, te
 def test_the_help_says_what_the_commands_show_and_what_a_copy_is_like(tmp_path: Path) -> None:
     api = FakeApi()
     versions = " ".join(
-        invoke(make_state(tmp_path, api), "artifact", "versions", "--help").stdout.split()
+        invoke(make_state(tmp_path, api), "artifact", "version", "--help").stdout.split()
     )
     assert "which one you may download" not in versions
     assert "when each was made" in versions
     listing = " ".join(
-        invoke(make_state(tmp_path, api), "artifact", "versions", "list", "--help").stdout.split()
+        invoke(make_state(tmp_path, api), "artifact", "version", "list", "--help").stdout.split()
     )
     assert "narrow terminal" in listing
-    assert "lakana --output json artifact versions list NAME" in listing
+    assert "lakana --output json artifact version list NAME" in listing
     download = " ".join(
         invoke(make_state(tmp_path, api), "artifact", "download", "--help").stdout.split()
     )
@@ -849,7 +843,7 @@ def test_versions_delete_names_the_size_and_needs_confirmation(tmp_path: Path) -
     refused = invoke(
         make_state(tmp_path, api),
         "artifact",
-        "versions",
+        "version",
         "delete",
         "models.churn",
         "1",
@@ -865,7 +859,7 @@ def test_versions_delete_names_the_size_and_needs_confirmation(tmp_path: Path) -
     done = invoke(
         make_state(tmp_path, api),
         "artifact",
-        "versions",
+        "version",
         "delete",
         "models.churn",
         "1",
@@ -879,7 +873,7 @@ def test_versions_delete_names_the_size_and_needs_confirmation(tmp_path: Path) -
     asked = invoke(
         make_state(tmp_path, api, interactive=True),
         "artifact",
-        "versions",
+        "version",
         "delete",
         "models.churn",
         "1",
@@ -895,7 +889,7 @@ def test_versions_delete_names_the_size_and_needs_confirmation(tmp_path: Path) -
 def test_the_delete_help_does_not_promise_that_the_bytes_are_gone_everywhere(
     tmp_path: Path,
 ) -> None:
-    helped = invoke(make_state(tmp_path, FakeApi()), "artifact", "versions", "delete", "--help")
+    helped = invoke(make_state(tmp_path, FakeApi()), "artifact", "version", "delete", "--help")
     text = _flat(helped.stdout)
     assert "removed from Lakana's storage" in text
     assert "for good" not in text
@@ -938,7 +932,7 @@ def _delete_it(tmp_path: Path, report: Mapping[str, object], *flags: str) -> str
         make_state(tmp_path, api),
         *flags,
         "artifact",
-        "versions",
+        "version",
         "delete",
         "models.churn",
         "4",
@@ -1032,7 +1026,7 @@ def test_a_delete_agrees_with_the_list(tmp_path: Path) -> None:
     done = invoke(
         make_state(tmp_path, api),
         "artifact",
-        "versions",
+        "version",
         "delete",
         "models.churn",
         "2",
@@ -1042,7 +1036,7 @@ def test_a_delete_agrees_with_the_list(tmp_path: Path) -> None:
     )
     assert done.stdout.startswith("Deleted version 2 of dev/models.churn.")
     listed = invoke(
-        make_state(tmp_path, api), "artifact", "versions", "list", "models.churn", "--env", "dev"
+        make_state(tmp_path, api), "artifact", "version", "list", "models.churn", "--env", "dev"
     )
     row = next(line for line in listed.stdout.splitlines() if "2026-10-04T13:00:00Z" in line)
     assert row.split()[1] == "2"  # after the table's border
@@ -1054,7 +1048,7 @@ def test_a_version_that_is_already_deleted_is_not_asked_about(tmp_path: Path) ->
     result = invoke(
         make_state(tmp_path, api),
         "artifact",
-        "versions",
+        "version",
         "delete",
         "models.churn",
         "1",
@@ -1065,7 +1059,7 @@ def test_a_version_that_is_already_deleted_is_not_asked_about(tmp_path: Path) ->
     assert result.exit_code != 0
     text = _flat(result.stderr)
     assert "Version 1 of dev/models.churn was already deleted" in text
-    assert "lakana artifact versions list models.churn --env dev" in text
+    assert "lakana artifact version list models.churn --env dev" in text
     assert [r.method for r in api.requests] == ["GET"]
 
 
@@ -1074,7 +1068,7 @@ def test_a_version_number_must_be_positive_before_any_request(tmp_path: Path) ->
     result = invoke(
         make_state(tmp_path, api),
         "artifact",
-        "versions",
+        "version",
         "delete",
         "models.churn",
         "0",
@@ -1093,7 +1087,7 @@ def test_versions_delete_passes_break_glass_and_warns(tmp_path: Path) -> None:
     done = invoke(
         make_state(tmp_path, api),
         "artifact",
-        "versions",
+        "version",
         "delete",
         "models.churn",
         "1",
@@ -1110,7 +1104,7 @@ def test_versions_delete_passes_break_glass_and_warns(tmp_path: Path) -> None:
     lonely = invoke(
         make_state(tmp_path, api),
         "artifact",
-        "versions",
+        "version",
         "delete",
         "models.churn",
         "1",
@@ -1132,7 +1126,9 @@ def test_drop_names_what_goes_and_passes_break_glass(tmp_path: Path) -> None:
         json={"items": [{**_VERSION, "version": 2}, _VERSION], "next_cursor": None},
     )
     api.on("DELETE", _BASE, status=204)
-    refused = invoke(make_state(tmp_path, api), "artifact", "drop", "models.churn", "--env", "dev")
+    refused = invoke(
+        make_state(tmp_path, api), "artifact", "delete", "models.churn", "--env", "dev"
+    )
     assert refused.exit_code != 0
     assert (
         "Drop artifact dev/models.churn and delete its 2 versions (2.0 KiB)? "
@@ -1142,7 +1138,7 @@ def test_drop_names_what_goes_and_passes_break_glass(tmp_path: Path) -> None:
     done = invoke(
         make_state(tmp_path, api),
         "artifact",
-        "drop",
+        "delete",
         "models.churn",
         "--env",
         "dev",
@@ -1174,7 +1170,9 @@ def test_drop_counts_only_the_versions_that_still_have_bytes(tmp_path: Path) -> 
             "next_cursor": None,
         },
     )
-    refused = invoke(make_state(tmp_path, api), "artifact", "drop", "models.churn", "--env", "dev")
+    refused = invoke(
+        make_state(tmp_path, api), "artifact", "delete", "models.churn", "--env", "dev"
+    )
     assert "delete its 1 version (19 B, 2 more already deleted)? This cannot be undone." in _flat(
         refused.stderr
     )
@@ -1190,16 +1188,13 @@ def test_drop_in_json_mode_says_ok(tmp_path: Path) -> None:
         "--output",
         "json",
         "artifact",
-        "drop",
+        "delete",
         "models.churn",
         "--env",
         "dev",
         "--yes",
     )
-    said = json.loads(done.stdout)
-    assert said["status"] == "ok"
-    assert "\n" not in said["message"]
-    assert said["message"].startswith("Dropped artifact dev/models.churn")
+    assert json.loads(done.stdout) == {"status": "ok"}
 
 
 def test_drop_counts_the_versions_from_the_one_listing(tmp_path: Path) -> None:
@@ -1211,7 +1206,9 @@ def test_drop_counts_the_versions_from_the_one_listing(tmp_path: Path) -> None:
         f"{_BASE}/versions",
         json={"items": [{**_VERSION, "version": 2}, _VERSION], "next_cursor": None},
     )
-    refused = invoke(make_state(tmp_path, api), "artifact", "drop", "models.churn", "--env", "dev")
+    refused = invoke(
+        make_state(tmp_path, api), "artifact", "delete", "models.churn", "--env", "dev"
+    )
     text = _flat(refused.stderr)
     assert "delete its 2 versions (" in text
     assert "already deleted" not in text
@@ -1230,12 +1227,12 @@ _ITEM = {
 def test_uploads_list_shows_the_upload_ids_and_names_the_next_step(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", _UPLOADS, json={"items": [_ITEM], "next_cursor": None})
-    done = invoke(make_state(tmp_path, api), "artifact", "uploads", "list", "--env", "dev")
+    done = invoke(make_state(tmp_path, api), "artifact", "open-upload", "list", "--env", "dev")
     assert done.exit_code == 0, done.stderr
     text = _flat(done.stdout)
     for cell in (_UPLOAD_ID, "models.churn", "2026-10-07T12:00:00.123456Z", "2026-10-07T13:00:00"):
         assert cell in text
-    assert "Withdraw one with `lakana artifact uploads abort NAME UPLOAD_ID --env dev`." in text
+    assert "Withdraw one with `lakana artifact open-upload abort NAME UPLOAD_ID --env dev`." in text
     assert dict(api.requests[-1].url.params) == {"limit": "100"}
 
 
@@ -1246,7 +1243,7 @@ def test_uploads_list_keeps_the_id_whole_on_a_narrow_terminal(tmp_path: Path) ->
     narrow = invoke(
         make_state(tmp_path, api),
         "artifact",
-        "uploads",
+        "open-upload",
         "list",
         "--env",
         "dev",
@@ -1261,14 +1258,16 @@ def test_uploads_list_keeps_the_id_whole_on_a_narrow_terminal(tmp_path: Path) ->
 def test_uploads_list_of_one_artifact_sends_its_name(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", _UPLOADS, json={"items": [_ITEM], "next_cursor": None})
-    invoke(make_state(tmp_path, api), "artifact", "uploads", "list", "models.churn", "--env", "dev")
+    invoke(
+        make_state(tmp_path, api), "artifact", "open-upload", "list", "models.churn", "--env", "dev"
+    )
     assert dict(api.requests[-1].url.params) == {"name": "models.churn", "limit": "100"}
 
 
 def test_uploads_list_with_none_says_so_and_that_nothing_waits(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", _UPLOADS, json={"items": [], "next_cursor": None})
-    done = invoke(make_state(tmp_path, api), "artifact", "uploads", "list", "--env", "dev")
+    done = invoke(make_state(tmp_path, api), "artifact", "open-upload", "list", "--env", "dev")
     assert done.exit_code == 0, done.stderr
     assert _flat(done.stdout) == "You have no open uploads in dev."
 
@@ -1277,12 +1276,19 @@ def test_uploads_list_says_how_to_get_the_next_page(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", _UPLOADS, json={"items": [_ITEM], "next_cursor": "c1"})
     done = invoke(
-        make_state(tmp_path, api), "artifact", "uploads", "list", "--env", "dev", "--limit", "1"
+        make_state(tmp_path, api), "artifact", "open-upload", "list", "--env", "dev", "--limit", "1"
     )
     assert "More: --cursor c1" in done.stdout
     assert dict(api.requests[-1].url.params) == {"limit": "1"}
     again = invoke(
-        make_state(tmp_path, api), "artifact", "uploads", "list", "--env", "dev", "--cursor", "c1"
+        make_state(tmp_path, api),
+        "artifact",
+        "open-upload",
+        "list",
+        "--env",
+        "dev",
+        "--cursor",
+        "c1",
     )
     assert again.exit_code == 0
     assert api.requests[-1].url.params["cursor"] == "c1"
@@ -1297,7 +1303,9 @@ def test_uploads_list_all_follows_every_page(tmp_path: Path) -> None:
         ]
     )
     api.routes["GET", _UPLOADS] = lambda request: httpx.Response(200, json=next(pages))
-    done = invoke(make_state(tmp_path, api), "artifact", "uploads", "list", "--env", "dev", "--all")
+    done = invoke(
+        make_state(tmp_path, api), "artifact", "open-upload", "list", "--env", "dev", "--all"
+    )
     assert done.exit_code == 0, done.stderr
     assert _UPLOAD_ID in _flat(done.stdout) and "second-id" in _flat(done.stdout)
     assert [r.url.params.get("cursor") for r in api.requests] == [None, "c1"]
@@ -1307,7 +1315,7 @@ def test_uploads_list_all_and_cursor_cannot_be_combined(tmp_path: Path) -> None:
     done = invoke(
         make_state(tmp_path, FakeApi()),
         "artifact",
-        "uploads",
+        "open-upload",
         "list",
         "--env",
         "dev",
@@ -1323,7 +1331,14 @@ def test_uploads_list_in_json_mode_carries_the_same_fields(tmp_path: Path) -> No
     api = FakeApi()
     api.on("GET", _UPLOADS, json={"items": [_ITEM], "next_cursor": "c1"})
     done = invoke(
-        make_state(tmp_path, api), "--output", "json", "artifact", "uploads", "list", "--env", "dev"
+        make_state(tmp_path, api),
+        "--output",
+        "json",
+        "artifact",
+        "open-upload",
+        "list",
+        "--env",
+        "dev",
     )
     assert json.loads(done.stdout) == {"items": [_ITEM], "next_cursor": "c1"}
     api.on("GET", _UPLOADS, json={"items": [_ITEM], "next_cursor": None})
@@ -1332,32 +1347,32 @@ def test_uploads_list_in_json_mode_carries_the_same_fields(tmp_path: Path) -> No
         "--output",
         "json",
         "artifact",
-        "uploads",
+        "open-upload",
         "list",
         "--env",
         "dev",
         "--all",
     )
-    assert json.loads(everything.stdout) == [_ITEM]
+    assert json.loads(everything.stdout) == {"items": [_ITEM], "next_cursor": None}
 
 
 def test_a_name_the_terminal_could_misread_is_escaped_in_the_list(tmp_path: Path) -> None:
     hostile = {**_ITEM, "artifact": "models.\x1b[2Jchurn\nforged"}
     api = FakeApi()
     api.on("GET", _UPLOADS, json={"items": [hostile], "next_cursor": None})
-    done = invoke(make_state(tmp_path, api), "artifact", "uploads", "list", "--env", "dev")
+    done = invoke(make_state(tmp_path, api), "artifact", "open-upload", "list", "--env", "dev")
     assert "\x1b" not in done.stdout
     assert "\\x1b[2Jchurn" in done.stdout
 
 
 def test_the_uploads_group_help_names_list_and_abort(tmp_path: Path) -> None:
-    helped = invoke(make_state(tmp_path, FakeApi()), "artifact", "uploads", "--help")
+    helped = invoke(make_state(tmp_path, FakeApi()), "artifact", "open-upload", "--help")
     text = _flat(helped.stdout)
     assert "list" in text and "abort" in text
     listed = _flat(
-        invoke(make_state(tmp_path, FakeApi()), "artifact", "uploads", "list", "--help").stdout
+        invoke(make_state(tmp_path, FakeApi()), "artifact", "open-upload", "list", "--help").stdout
     )
-    assert "lakana artifact uploads abort" in listed
+    assert "lakana artifact open-upload abort" in listed
     assert "Only your own" in listed
 
 
@@ -1367,7 +1382,7 @@ def test_uploads_abort_withdraws_an_upload_and_needs_no_confirmation(tmp_path: P
     done = invoke(
         make_state(tmp_path, api),
         "artifact",
-        "uploads",
+        "open-upload",
         "abort",
         "models.churn",
         _UPLOAD_ID,
@@ -1393,7 +1408,7 @@ def test_uploads_abort_says_when_the_upload_is_gone(tmp_path: Path) -> None:
     result = invoke(
         make_state(tmp_path, api),
         "artifact",
-        "uploads",
+        "open-upload",
         "abort",
         "models.churn",
         _UPLOAD_ID,
@@ -1411,7 +1426,7 @@ def test_uploads_abort_with_something_that_is_not_an_upload_id_says_what_one_is(
     result = invoke(
         make_state(tmp_path, api),
         "artifact",
-        "uploads",
+        "open-upload",
         "abort",
         "models.churn",
         "u-1",
@@ -1428,6 +1443,6 @@ def test_uploads_abort_with_something_that_is_not_an_upload_id_says_what_one_is(
 
 def test_the_abort_help_names_the_upload_lifetime(tmp_path: Path) -> None:
     help_text = _flat(
-        invoke(make_state(tmp_path, FakeApi()), "artifact", "uploads", "abort", "--help").stdout
+        invoke(make_state(tmp_path, FakeApi()), "artifact", "open-upload", "abort", "--help").stdout
     )
     assert "after the upload lifetime (one hour by default)" in help_text

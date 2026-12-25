@@ -166,7 +166,7 @@ describe("AccessFilePage", () => {
       screen.getByText("lakana access apply access.yaml --source-commit COMMIT"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("lakana access export --scope instance -o access.yaml"),
+      screen.getByText("lakana access export --scope instance --output-file access.yaml"),
     ).toBeInTheDocument();
     expect(screen.getByText("lakana access plan").tagName).toBe("CODE");
   });

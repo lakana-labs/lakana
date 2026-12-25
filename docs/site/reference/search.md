@@ -27,7 +27,7 @@ whole. The key finds them too: if the term `nrv` is named "Net revenue", searchi
 it links, with the snippet "Net revenue". A term is found by the synonyms it *shows* you: those of its main language, then those of
 your languages that come before the term's main language in your list (all of them when the main
 language is not in your list). A translated name or definition is found only in the one language the term shows them in: the first of
-those languages that has a translated name or definition, as `term get` picks it. With the languages
+those languages that has a translated name or definition, as `term show` picks it. With the languages
 `de, fr`, a term whose `de` text is a definition and whose `fr` text is a name shows its main-language
 name, so searching the `fr` name finds nothing by name; ask in `fr` alone to find it. The links are those the term declares, see
 [Glossary](glossary.md).
@@ -47,15 +47,15 @@ Labels, descriptions, grains and measure texts are matched in two kinds of langu
 - **The main language**: the texts of the asset header (and their edits) always match, whatever
   language you read in.
 - **Your languages**: a translated text matches only in your languages, chosen as for
-  `table get`: `lang` (`--lang`), else your profile's language (`lakana me set --language`), else
+  `table show`: `lang` (`--lang`), else your profile's language (`lakana me update --language`), else
   `Accept-Language`, else the instance's main language (`LAKANA_MAIN_LANGUAGE`). A regional tag
   also matches its language: `fr-CH` finds `fr` texts. The shown translation is the edit if there is
   one, else the translation file's text.
 
 A translation in the table's own main language is never matched: it can only be left over from
-before the main language changed, and `table get` does not show it either. Your other languages
+before the main language changed, and `table show` does not show it either. Your other languages
 all match, also those after the main language in your list (with `Accept-Language: en, fr` on a
-table in English, a French label is found, though `table get` shows the English one).
+table in English, a French label is found, though `table show` shows the English one).
 
 Every table and column result carries `language`: the language of the text that matched (`fr`
 for a French label, the table's main language for a header text) or `null` when its name matched,
@@ -97,7 +97,7 @@ may not see.
 
 A result you may not see is left out, never refused. A label, a description, a grain, a kind, a measure's label and description, and
 every translation of them are matched and shown, even as a snippet, only for a table you may read: a label of a table you may
-not read finds nothing, not even the table. A column mask hides a column's values, not its name or its texts, as in `table get`. An environment that does not exist is `404` for a caller who may read
+not read finds nothing, not even the table. A column mask hides a column's values, not its name or its texts, as in `table show`. An environment that does not exist is `404` for a caller who may read
 environments; for anyone else the answer is an empty page, as for an environment that exists.
 
 The search examines at most 5,000 candidate matches in the order above, and then stops; what it
@@ -166,10 +166,10 @@ one it does not know as a match in a text.
 
 `lakana search TEXT --by-kind [--lang LANG] [--env ENV]` counts the results of each kind (`100+` when more
 than 100) and shows the first of each kind that has one, then names the command that lists one kind; it
-does not take `--kind`, `--model-kind`, `--limit` or `--offset`. `lakana search TEXT [--kind KIND] [--model-kind MODEL_KIND] [--lang LANG] [--limit N] [--offset N] [--env ENV]` shows one page and, when more follow, the command for the next; a table that declares a kind shows it as `name [kind]`; a translated text shows its language after the field, `label [fr]`, while a text in the table's main language shows the field alone, `grain`; with `--output json`
-it prints the whole answer. `client.search(environment, q, kind=None, model_kind=None, limit=20, offset=0, lang=None)` returns a
-`SearchPage` with `results` (`SearchHit` objects with the fields above), `limit`, `offset` and
-`has_more`; it reads the pages up to `offset` for you, so to read many results take a larger `limit`. `client.search_kinds(environment, q, per_kind=5, lang=None)` returns `SearchKinds`, whose `kinds` are
+does not take `--kind`, `--model-kind`, `--limit`, `--offset` or `--cursor`. `lakana search TEXT [--kind KIND] [--model-kind MODEL_KIND] [--lang LANG] [--limit N] [--cursor CURSOR] [--offset N] [--env ENV]` shows one page and, when more follow, the command for the next; a table that declares a kind shows it as `name [kind]`; a translated text shows its language after the field, `label [fr]`, while a text in the table's main language shows the field alone, `grain`; with `--output json`
+it prints the results with every field in `items`, and `next_cursor`. `client.search(environment, q, kind=None, model_kind=None, limit=20, offset=0, cursor=None, lang=None)` returns a
+`SearchPage` with `results` (`SearchHit` objects with the fields above), `limit`, `offset`,
+`has_more` and `next_cursor`; pass `next_cursor` as `cursor` for the next page. It reads the pages up to `offset` for you, so to read many results page by the cursor. `client.search_kinds(environment, q, per_kind=5, lang=None)` returns `SearchKinds`, whose `kinds` are
 `SearchKindGroup` objects with `kind`, `searched`, `count`, `capped` and `results`; against a server older than
 this route it raises `lakana.errors.NotFound`.
 

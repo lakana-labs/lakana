@@ -1973,7 +1973,7 @@ _SEC = Securable.table_scope("dev", NamespacePath.from_parts(["gold"]), "orders"
 _REFUSED = "the database refused or interrupted the rollback"
 _NOT_KNOWN = (
     "the rollback was interrupted and its outcome could not be read back; whether it took "
-    "effect is not known: look at the table with `lakana table get`"
+    "effect is not known: look at the table with `lakana table show`"
 )
 
 

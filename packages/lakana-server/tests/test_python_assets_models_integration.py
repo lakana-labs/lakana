@@ -795,7 +795,7 @@ def test_a_version_pruned_before_the_download_fails_the_attempt_for_a_retry(
     assert attempts[0].error_message == (
         "reading input 'model' (models.pruned, version 1) failed: "
         "Version 1 of models.pruned was deleted; its bytes are gone. "
-        f"Read a version that exists: `lakana artifact versions list models.pruned --env {env}` "
+        f"Read a version that exists: `lakana artifact version list models.pruned --env {env}` "
         "shows which."
     )
     assert [

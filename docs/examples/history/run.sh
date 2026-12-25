@@ -17,7 +17,7 @@ cp -R "$EXAMPLE_DIR/project/." .
 git init -q
 git add -A
 git commit -q -m "A customer dimension that keeps its history"
-lakana repo add crm --kind local --url "$PWD" >/dev/null
+lakana repo create crm --kind local --url "$PWD" >/dev/null
 lakana deploy --env dev >/dev/null
 lakana run --env dev >/dev/null
 
@@ -54,7 +54,7 @@ assert rows == [
 # Every order finds the version of its customer valid when it was placed.
 check_outcome() {
   lakana --output json check list --env dev --table gold.fact_orders \
-    | python3 -c 'import json,sys; print([c["outcome"] for c in json.load(sys.stdin) if c["check"] == "ref_customer_id"][0])'
+    | python3 -c 'import json,sys; print([c["outcome"] for c in json.load(sys.stdin)["items"] if c["check"] == "ref_customer_id"][0])'
 }
 test "$(check_outcome)" = "passed"
 

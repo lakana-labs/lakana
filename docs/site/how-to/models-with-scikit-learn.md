@@ -168,7 +168,7 @@ The first run builds the project's environment, which takes a while. A later run
 ## What you see
 
 - After the run, the `artifact list` subcommand of `lakana` shows `models.churn_model` with its
-  current version, and `artifact versions list` shows one version per run, newest first. See
+  current version, and `artifact version list` shows one version per run, newest first. See
   [Inspect and download versions](inspect-and-download-artifact-versions.md).
 - The `table lineage` subcommand, for `gold.churn_scores`, shows `models.churn_model [artifact]` as an
   input.
@@ -188,7 +188,7 @@ The first run builds the project's environment, which takes a while. A later run
 | ``models.churn_model is a table, not an artifact. Drop it (`lakana table delete models.churn_model`) or give the asset another name and redeploy.`` (or `a view`, `an external table`) | A table was created with the producer's name after it was deployed. | Drop the table with the command the message gives, or choose another file name and deploy. |
 | `models.churn_model has 16 uploads in progress, the most allowed at once. ...` | Many uploads of the artifact are open. The task is retried. | Wait for the retry. See the [reference](../reference/artifacts.md), "Limits". |
 | `an artifact asset must return a pathlib.Path inside lakana.output_dir() ...` | The function returned something else. | Return the `Path` of the file you wrote. |
-| `` reading input 'model' (models.churn_model, version 3) failed: Version 3 of models.churn_model was deleted; its bytes are gone. Read a version that exists: `lakana artifact versions list models.churn_model --env dev` shows which. `` | A newer run pruned the version while this task started. | Nothing: the task is tried again and picks a version that exists. If it keeps failing, run again. |
+| `` reading input 'model' (models.churn_model, version 3) failed: Version 3 of models.churn_model was deleted; its bytes are gone. Read a version that exists: `lakana artifact version list models.churn_model --env dev` shows which. `` | A newer run pruned the version while this task started. | Nothing: the task is tried again and picks a version that exists. If it keeps failing, run again. |
 | `models.churn_model cannot be read by the run's principal 'svc-run', or does not exist; grant read on it or check the name` | The principal that runs the project has no `READ_TABLE` on the artifact, or the name is wrong. | Check the name, then grant read. See [Projects and deploys](projects.md), "Run principals". |
 | `InconsistentVersionWarning` in the task's log, or an error from `joblib.load` | The model was saved by another scikit-learn version. | Use the same version in the producer and the consumer. |
 

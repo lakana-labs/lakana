@@ -9,9 +9,15 @@ Usage: `lakana raw [OPTIONS] COMMAND [ARGS]...`
 
 Look under raw/, where the files of external tables lie.
 
-## `lakana raw ls`
+Deprecated spellings, which still work until they are removed:
 
-Usage: `lakana raw ls [OPTIONS] [path]`
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana raw ls` | 2026-12-24 | 1.0.0 | `lakana raw list` |
+
+## `lakana raw list`
+
+Usage: `lakana raw list [OPTIONS] [path]`
 
 List folder PATH of raw/, one page at a time: its folders and files with their sizes.
 

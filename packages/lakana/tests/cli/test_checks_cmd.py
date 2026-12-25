@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import json
 import re
 from pathlib import Path
@@ -10,7 +9,7 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.ipc
 import pyarrow.parquet as pq
-from conftest import FakeApi, invoke, make_state
+from conftest import FakeApi, arrow_bytes, invoke, make_state
 
 _RUN = "3f2c9d1e-8b7a-4c55-9e0a-1b2c3d4e5f60"
 _CHECKS = "/api/v1/environments/dev/checks"
@@ -137,7 +136,7 @@ def test_a_result_from_an_older_server_is_not_marked_generated(tmp_path: Path) -
     api = FakeApi()
     api.on("GET", _CHECKS, json=_page(body))
     result = invoke(make_state(tmp_path, api), "--output", "json", "check", "list", "--env", "dev")
-    (row,) = json.loads(result.stdout)
+    (row,) = json.loads(result.stdout)["items"]
     assert row["generated"] is False
 
 
@@ -217,6 +216,29 @@ def test_check_list_follows_pages_up_to_the_limit(tmp_path: Path) -> None:
     assert api.requests[1].url.params["cursor"] == "more"
 
 
+def test_a_script_goes_on_after_the_last_result_it_was_shown(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", _CHECKS, json={"items": [result_body("a")], "next_cursor": "more"})
+    argv = ("--output", "json", "check", "list", "--env", "dev", "--limit", "1", "--cursor", "c0")
+    result = invoke(make_state(tmp_path, api), *argv)
+    assert json.loads(result.stdout)["next_cursor"] == "more"
+    assert [r.url.params["cursor"] for r in api.requests] == ["c0"]
+    assert "lakana check list --env dev --limit 1 --cursor more" in result.stderr
+
+
+def test_the_results_of_one_run_have_no_cursor_and_say_what_the_limit_cut(tmp_path: Path) -> None:
+    api = FakeApi()
+    rows = [result_body("a"), result_body("b"), result_body("c")]
+    api.on("GET", _RUN_CHECKS, json={"items": rows, "next_cursor": None})
+    _fake_run(api)
+    argv = ("--output", "json", "check", "list", "--env", "dev", "--run", _RUN)
+    cut = invoke(make_state(tmp_path, api), *argv, "--limit", "1")
+    page = json.loads(cut.stdout)
+    assert (len(page["items"]), page["next_cursor"]) == (1, None)
+    assert "2 more of this run; raise --limit to see them." in cut.stderr
+    assert invoke(make_state(tmp_path, api), *argv, "--cursor", "c0").exit_code == 2
+
+
 def test_check_list_says_when_there_is_nothing(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", _CHECKS, json=_page())
@@ -234,7 +256,7 @@ def test_check_list_json_keeps_the_results_as_they_are(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", _CHECKS, json=_page(body))
     result = invoke(make_state(tmp_path, api), "--output", "json", "check", "list", "--env", "dev")
-    (row,) = json.loads(result.stdout)
+    (row,) = json.loads(result.stdout)["items"]
     assert set(row) == set(body)
     assert row["run_id"] == _RUN
     empty = FakeApi()
@@ -242,7 +264,7 @@ def test_check_list_json_keeps_the_results_as_they_are(tmp_path: Path) -> None:
     nothing = invoke(
         make_state(tmp_path, empty), "--output", "json", "check", "list", "--env", "dev"
     )
-    assert json.loads(nothing.stdout) == []
+    assert json.loads(nothing.stdout) == {"items": [], "next_cursor": None, "hidden": 0}
 
 
 def test_a_check_text_cannot_inject_terminal_controls(tmp_path: Path) -> None:
@@ -267,25 +289,6 @@ _QUERIES = "/api/v1/environments/dev/queries"
 _CHECK = "silver.orders/unique_id"
 
 
-def _arrow(table: pa.Table) -> bytes:
-    """Serialize a table as an Arrow IPC file, as the server's result route sends it.
-
-    Parameters
-    ----------
-    table
-        The table.
-
-    Returns
-    -------
-    bytes
-        The file.
-    """
-    sink = io.BytesIO()
-    with pyarrow.ipc.new_file(sink, table.schema) as writer:
-        writer.write_table(table)
-    return sink.getvalue()
-
-
 def _rows_api(table: pa.Table, *, status: str = "SUCCEEDED", error: str | None = None) -> FakeApi:
     """Build a fake that queues the rows of a check, reports `status` and serves `table`.
 
@@ -307,7 +310,7 @@ def _rows_api(table: pa.Table, *, status: str = "SUCCEEDED", error: str | None =
     run = {"query_id": "q1", "status": status, "error_message": error, "lineage": None}
     api.on("POST", _ROWS, status=202, json={"query_id": "q1"})
     api.on("GET", f"{_QUERIES}/q1", json=run)
-    api.on("GET", f"{_QUERIES}/q1/result", content=_arrow(table))
+    api.on("GET", f"{_QUERIES}/q1/result", content=arrow_bytes(table))
     return api
 
 
@@ -349,7 +352,7 @@ def test_check_rows_prints_json_and_writes_a_file_like_sql(tmp_path: Path) -> No
         _CHECK,
         "--env",
         "dev",
-        "--out",
+        "--output-file",
         str(out),
         "--max-rows",
         "5",
@@ -381,7 +384,7 @@ def test_check_rows_to_a_csv_file_reports_the_runs_rows_and_the_files_size(
         _CHECK,
         "--env",
         "dev",
-        "--out",
+        "--output-file",
         str(out),
     )
 
@@ -403,7 +406,7 @@ def test_check_rows_refuses_an_unknown_out_extension_before_it_queues_anything(
         _CHECK,
         "--env",
         "dev",
-        "--out",
+        "--output-file",
         str(tmp_path / "rows.txt"),
     )
 
@@ -465,10 +468,10 @@ def test_check_rows_help_says_what_it_shows_and_what_it_needs(tmp_path: Path) ->
         "removes the snapshot, and the number of rows remains in `lakana check list`. A check "
         "that read no snapshot (a view, or SQL that does not read its table) has no rows to "
         "show; the message says where to run its SQL yourself. Prints a table like "
-        "`lakana sql`; --out writes every row to a file instead."
+        "`lakana sql`; --output-file writes every row to a file instead."
     )
     options = re.findall(r"--[a-z-]+", text.split("╭─ Options")[1])
-    assert options == ["--env", "--out", "--format", "--max-rows", "--timeout", "--help"]
+    assert options == ["--env", "--output-file", "--format", "--max-rows", "--timeout", "--help"]
 
 
 _WITHHELD = "1 check of a reference to a table you cannot read is not shown."

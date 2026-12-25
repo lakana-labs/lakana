@@ -34,13 +34,13 @@ trap '[ -z "$capturing" ] || { exec >&3 2>&4; cat "$captured"; }; rm -f "$captur
 # The id of the newest run of the environment `dev`.
 latest_run() {
   lakana --output json runs list --env dev --limit 1 \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])'
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["id"])'
 }
 
 # The outcome of each check of a run, as `TABLE/CHECK=OUTCOME` lines in name order.
 outcomes() {
   lakana --output json check list --env dev --run "$1" \
-    | python3 -c 'import json,sys; print("\n".join(sorted(x["name"] + "=" + x["outcome"] for x in json.load(sys.stdin))))'
+    | python3 -c 'import json,sys; print("\n".join(sorted(x["name"] + "=" + x["outcome"] for x in json.load(sys.stdin)["items"])))'
 }
 
 # A star of one fact and two dimensions, with the bronze tables they read. One sale is of a
@@ -54,7 +54,7 @@ git config --global user.email "you@example.com"
 git init -q
 git add -A
 git commit -q -m "A star"
-lakana repo add shop --kind local --url "$PWD" >/dev/null
+lakana repo create shop --kind local --url "$PWD" >/dev/null
 
 capture_start
 # docs:start deploy
@@ -128,16 +128,16 @@ grep -Eq '^gold\.fact_sales +passed +4 of 4 checks passed$' "$captured"
 test "$(outcomes "$(latest_run)" | grep -c '=passed$')" -eq 8
 
 # docs:start get
-lakana table get gold.fact_sales --env dev
+lakana table show gold.fact_sales --env dev
 # docs:end get
 
-out=$(lakana --output json table get gold.fact_sales --env dev)
+out=$(lakana --output json table show gold.fact_sales --env dev)
 test "$(field "$out" 't["model"]["kind"]')" = "fact"
 test "$(field "$out" 't["model"]["grain"]')" = "One row per store, product and calendar day."
 test "$(field "$out" 't["model"]["key"]')" = "['date', 'store_id', 'sku']"
 test "$(field "$out" '[(r["id"], r["target_exists"]) for r in t["model"]["references"]]')" = "[('gold.fact_sales/ref_sku', True), ('gold.fact_sales/ref_store_id', True)]"
 test "$(field "$out" '[(c["check"], c["outcome"], c["generated"]) for c in t["model"]["checks"]]')" = "[('key_not_null', 'passed', True), ('key_unique', 'passed', True), ('ref_sku', 'passed', True), ('ref_store_id', 'passed', True)]"
-out=$(lakana --output json table get bronze.sales --env dev)
+out=$(lakana --output json table show bronze.sales --env dev)
 test "$(field "$out" 't["model"]')" = "None"
 
 # docs:start references
@@ -154,7 +154,7 @@ lakana table list gold --model-kind fact --env dev
 # docs:end list
 
 out=$(lakana --output json table list gold --model-kind fact --env dev)
-test "$(field "$out" '[x["name"] for x in t]')" = "['fact_sales']"
+test "$(field "$out" '[x["name"] for x in t["items"]]')" = "['fact_sales']"
 
 # A kind no header can declare is refused with the five kinds.
 if message=$(lakana table list gold --model-kind cube --env dev 2>&1); then
@@ -173,7 +173,7 @@ lakana search "calendar" --model-kind fact --env dev
 # docs:end search
 capture_end
 out=$(lakana --output json search "calendar" --model-kind fact --env dev)
-test "$(field "$out" '[(h["name"], h["matched"]) for h in t["results"]]')" = "[('gold.fact_sales', 'grain')]"
+test "$(field "$out" '[(h["name"], h["matched"]) for h in t["items"]]')" = "[('gold.fact_sales', 'grain')]"
 
 # A product listed twice: the dimension's key check blocks, so the fact that references it is not
 # built. --upstream builds the dimension first because the fact references it.
@@ -232,11 +232,11 @@ lakana deploy --env dev >/dev/null
 lakana run --env dev >/dev/null
 
 # docs:start measures
-lakana table get gold.fact_sales --env dev
+lakana table show gold.fact_sales --env dev
 # docs:end measures
 
-out=$(lakana --output json table get gold.fact_sales --env dev)
+out=$(lakana --output json table show gold.fact_sales --env dev)
 test "$(field "$out" '[(m["id"], m["aggregation"], m["additivity"], m["currency"]) for m in t["model"]["measures"]]')" = "[('gold.fact_sales/measure_amount', 'sum', 'additive', 'EUR')]"
 test "$(field "$out" '[c["outcome"] for c in t["model"]["checks"] if c["check"] == "measures"]')" = "['passed']"
 out=$(lakana --output json search "Sales amount" --env dev)
-test "$(field "$out" '[(h["name"], h["matched"]) for h in t["results"]]')" = "[('gold.fact_sales.amount', 'measure')]"
+test "$(field "$out" '[(h["name"], h["matched"]) for h in t["items"]]')" = "[('gold.fact_sales.amount', 'measure')]"

@@ -173,7 +173,7 @@ def list_row_filters(
     filters = list(
         state.client().row_filters.iter(principal_name=principal, group_name=group, environment=env)
     )
-    _output.emit(
+    _output.emit_list(
         state,
         filters,
         columns=_COLUMNS,
@@ -289,7 +289,7 @@ def list_column_masks(
             principal_name=principal, group_name=group, environment=env
         )
     )
-    _output.emit(
+    _output.emit_list(
         state,
         masks,
         columns=[*_COLUMNS[:5], "column", "expression", "bound"],

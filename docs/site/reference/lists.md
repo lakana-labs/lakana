@@ -11,7 +11,7 @@ under [Other paged lists](#other-paged-lists).
 | List | Command | Needs | Order |
 |---|---|---|---|
 | Runs | `lakana runs list` | `READ_ENVIRONMENT` | creation time, newest first; equal times by id |
-| Queries | `lakana query list` | `SUBMIT_QUERY`; `MANAGE_ENVIRONMENT` shows everyone's | running, then queued, then (with `--all`, or an ended status) ended ones |
+| Queries | `lakana query list` | `SUBMIT_QUERY`; `MANAGE_ENVIRONMENT` shows everyone's | running, then queued, then (with `--ended`, or an ended status) ended ones |
 | Queries of every environment | `lakana query list --all-environments` | none: an environment where you hold neither `SUBMIT_QUERY` nor `MANAGE_ENVIRONMENT` is left out | as the queries of one environment, over all of them |
 | Runs of every environment | `lakana runs list --all-environments` | none: an environment where you lack `READ_ENVIRONMENT` is left out | as the runs of one environment, over all of them |
 | Deploys | `lakana deploys list` | `READ_ENVIRONMENT` | creation time, newest first; equal times by id |
@@ -62,8 +62,8 @@ is read in the time zone of your computer. The route needs the time zone: `since
 is refused with `422`.
 
 A query status that has ended (`succeeded`, `failed`, `cancelled`) lists the queries that ended in
-the last 24 hours, with or without `--all`. With `--since`, it lists those that ended at or after that
-time instead, however long ago: `--all --since 2026-10-01` lists every query that ended since
+the last 24 hours, with or without `--ended`. With `--since`, it lists those that ended at or after that
+time instead, however long ago: `--ended --since 2026-10-01` lists every query that ended since
 the first of October. `--since` changes only the ended queries; the running and queued ones are
 always listed.
 
@@ -92,7 +92,8 @@ page short. The command prints the line that shows the next page:
 More results: lakana runs list --env dev --status failed --limit 50 --cursor eyJrIjogInJ1bnMiLCAibyI6ICIyMDI2LTEwLTE4VDA5OjMwOjEyLjM0NTAwMCswMDowMCIsICJpIjogIjVjMGI3ZDRlLTJmMWEtNGI4ZS05ZDYzLTBhMWU3YzRmOWIyMSJ9
 ```
 
-With `--output json` the line goes to stderr, so the JSON on stdout stays one list. The cursor is
+With `--output json` the command prints one object, `{"items": [...], "next_cursor": ...}`, and the
+line goes to stderr. The cursor is
 opaque: pass it back unchanged, with the same filters and the same order. `limit` may change from one
 page to the next. Every page checks your rights again, so a cursor opens nothing.
 
@@ -207,7 +208,7 @@ administrator's read of someone else's private saved query (`lakana query saved 
 
 The event never holds the names of the people seen, the ids of their queries or any SQL. The same
 person, view, environment or table and targeting key write one event per window: the next page,
-another status or event type, `--all` and a screen that refreshes itself add nothing. Looking only at
+another status or event type, `--ended` and a screen that refreshes itself add nothing. Looking only at
 your own queries or your own events, filtering on yourself, and a task's token record nothing. An
 instance administrator is recorded like anyone else.
 

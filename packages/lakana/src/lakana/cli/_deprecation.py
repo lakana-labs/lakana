@@ -1,21 +1,24 @@
-"""How the CLI deprecates a command or an option: a hidden old spelling that still works.
+"""How the CLI deprecates a command, a group or an option: a hidden old spelling that still works.
 
 Each use prints one line on stderr, in table and JSON mode alike, so standard output still
 parses: ``lakana: "repo add" is deprecated since 2026-12-07 and is removed in 1.0.0; use "repo
 create".`` The line is printed once per invocation. The marker `DEPRECATED_ATTR` (on the command,
-and on an option's callback) lets the CLI reference list the old spellings.
+the group and an option's callback) lets the CLI reference list the old spellings. What is renamed
+is listed in `lakana.cli._renamed`.
 """
 
 from __future__ import annotations
 
+import copy
 import sys
 from collections.abc import Callable, Mapping
 from datetime import date
 from typing import Any, cast
 
 import typer
-from typer._click import Context
-from typer.core import TyperCommand
+from typer._click import Command, Context
+from typer._click.exceptions import NoSuchOption
+from typer.core import TyperCommand, TyperGroup, TyperOption
 
 from lakana._deprecation import DEPRECATED_ATTR, deprecation_message
 from lakana.cli._state import CliState, state_of
@@ -57,7 +60,7 @@ def _typed(ctx: Context) -> str:
     Returns
     -------
     str
-        For example ``repo add``.
+        For example ``repo create``.
     """
     words: list[str] = []
     while ctx.parent is not None:
@@ -86,6 +89,33 @@ def _marker(*, since: date, instead: str, removed_in: str) -> dict[str, str]:
     return {"since": since.isoformat(), "removed_in": removed_in, "instead": instead}
 
 
+class ShownNamesGroup(TyperGroup):
+    """A group that suggests only its current names when a command is mistyped."""
+
+    def resolve_command(
+        self, ctx: Context, args: list[str]
+    ) -> tuple[str | None, Command | None, list[str]]:
+        """Find the command that was typed.
+
+        Parameters
+        ----------
+        ctx
+            The group's context.
+        args
+            The words after the group's name.
+
+        Returns
+        -------
+        tuple
+            The command's name, the command and the words left for it.
+        """
+        if not args or args[0] in self.commands:
+            return super().resolve_command(ctx, args)
+        shown = copy.copy(self)
+        shown.commands = {name: c for name, c in self.commands.items() if not c.hidden}
+        return super(ShownNamesGroup, shown).resolve_command(ctx, args)
+
+
 def deprecated_command(
     app: typer.Typer,
     old: str,
@@ -94,6 +124,7 @@ def deprecated_command(
     since: date,
     instead: str,
     removed_in: str = "1.0.0",
+    cls: type[TyperCommand] = TyperCommand,
 ) -> None:
     """Keep the old name of a renamed command: hidden from help, it runs the new one and says so.
 
@@ -111,9 +142,11 @@ def deprecated_command(
         What to type instead, without the program name (``repo create``).
     removed_in
         The release the old name is removed in.
+    cls
+        The class of the command under its new name.
     """
 
-    class _Deprecated(TyperCommand):
+    class _Deprecated(cls):  # ty: ignore[unsupported-base]
         """The old name of a command, which tells the reader before it runs."""
 
         def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
@@ -140,6 +173,226 @@ def deprecated_command(
         _Deprecated, DEPRECATED_ATTR, _marker(since=since, instead=instead, removed_in=removed_in)
     )
     app.command(old, hidden=True, cls=_Deprecated)(target)
+
+
+def deprecated_group(
+    app: typer.Typer,
+    old: str,
+    target: typer.Typer,
+    *,
+    since: date,
+    instead: str,
+    removed_in: str = "1.0.0",
+) -> None:
+    """Keep the old name of a renamed group: hidden from help, its commands run and it says so.
+
+    Parameters
+    ----------
+    app
+        The group (or the root app) the old name is in.
+    old
+        The old name (``deployments``).
+    target
+        The group under its new name.
+    since
+        The day the old name was deprecated.
+    instead
+        What to type instead, without the program name (``deployment``).
+    removed_in
+        The release the old name is removed in.
+    """
+
+    class _DeprecatedGroup(ShownNamesGroup):
+        """The old name of a group, which tells the reader before its command runs."""
+
+        def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
+            """Print the notice, then read the arguments.
+
+            Parameters
+            ----------
+            ctx
+                The group's context.
+            args
+                The words after the group's name.
+
+            Returns
+            -------
+            list of str
+                What the group did not consume.
+            """
+            state = state_of(cast("typer.Context", ctx))
+            notice(state, _typed(ctx), since=since, instead=instead, removed_in=removed_in)
+            return super().parse_args(ctx, args)
+
+    setattr(
+        _DeprecatedGroup,
+        DEPRECATED_ATTR,
+        _marker(since=since, instead=instead, removed_in=removed_in),
+    )
+    app.add_typer(target, name=old, hidden=True, cls=_DeprecatedGroup)
+
+
+class _OldOption(TyperOption):
+    """The old spelling of an option: what is typed after it is read as the new option's.
+
+    Parameters
+    ----------
+    old
+        The old spelling (``--out``).
+    new
+        The new spelling (``--output-file``).
+    target
+        The option under its new spelling.
+    since
+        The day the old spelling was deprecated.
+    removed_in
+        The release it is removed in.
+    """
+
+    def __init__(
+        self, old: str, new: str, target: TyperOption, *, since: date, removed_in: str
+    ) -> None:
+        self.__dict__.update(vars(target))
+        self.name = f"{target.name} as {old}"
+        self.opts = [old]
+        self.secondary_opts = []
+        self.required = False
+        self.default = None
+        self.hidden = True
+        self.help = f'Deprecated: use "{new}".'
+        # Read before the option it stands for, and never a parameter of the command's function.
+        self.is_eager = True
+        self.expose_value = False
+        self._new = new
+        self._target = target.name
+        self._since = since
+        self._removed_in = removed_in
+
+        def marked() -> None:
+            """Carry the marker, where the reference and the contract look for it."""
+
+        setattr(marked, DEPRECATED_ATTR, _marker(since=since, instead=new, removed_in=removed_in))
+        self.callback = marked
+
+    def handle_parse_result(
+        self, ctx: Context, opts: Mapping[str, Any], args: list[str]
+    ) -> tuple[Any, list[str]]:
+        """Hand what was typed to the new option, with a notice.
+
+        Parameters
+        ----------
+        ctx
+            The command's context.
+        opts
+            What was typed, by the name of each option.
+        args
+            The words no option took.
+
+        Returns
+        -------
+        tuple
+            No value, and `args`.
+        """
+        typed = cast("dict[str, Any]", opts)
+        if self.name in typed:
+            value = typed.pop(self.name)
+            old = self.opts[0]
+            if self._target in typed:
+                ctx.fail(f"{old} is the old spelling of {self._new}: give only {self._new}.")
+            what = f"{_typed(ctx)} {old}"
+            state = state_of(cast("typer.Context", ctx))
+            notice(state, what, since=self._since, instead=self._new, removed_in=self._removed_in)
+            typed[self._target] = value
+        return None, args
+
+
+class RenamedOptionsCommand(TyperCommand):
+    """A command that still reads the old spellings of its options (`renamed_options`)."""
+
+    renamed: Mapping[str, str] = {}
+    since: date
+    removed_in: str
+
+    def __init__(self, **attrs: Any) -> None:  # ruff: ignore[any-type]
+        """Add the old spellings to the command's own options.
+
+        Parameters
+        ----------
+        **attrs
+            What Typer builds a command from.
+        """
+        super().__init__(**attrs)
+        by_spelling = {
+            spelling: param
+            for param in self.params
+            if isinstance(param, TyperOption)
+            for spelling in param.opts
+        }
+        self.params.extend(
+            _OldOption(old, new, by_spelling[new], since=self.since, removed_in=self.removed_in)
+            for old, new in self.renamed.items()
+        )
+
+    def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
+        """Read the arguments; a mistyped option is never answered with an old spelling.
+
+        Parameters
+        ----------
+        ctx
+            The command's context.
+        args
+            The words after the command's name.
+
+        Returns
+        -------
+        list of str
+            What the command did not consume.
+
+        Raises
+        ------
+        NoSuchOption
+            For an option the command does not have.
+        """
+        try:
+            return super().parse_args(ctx, args)
+        except NoSuchOption as exc:
+            exc.possibilities = [p for p in exc.possibilities or () if p not in self.renamed]
+            raise
+
+
+def renamed_options(
+    names: Mapping[str, str],
+    *,
+    since: date,
+    removed_in: str = "1.0.0",
+    cls: type[TyperCommand] = TyperCommand,
+) -> type[TyperCommand]:
+    """Build the class of a command whose options still have their old spellings.
+
+    The command declares the new spellings only. An old one is hidden from help, does exactly what
+    the new one does and says so; giving both is a usage error.
+
+    Parameters
+    ----------
+    names
+        Each old spelling and the one that replaced it (``{"--out": "--output-file"}``).
+    since
+        The day the old spellings were deprecated.
+    removed_in
+        The release they are removed in.
+    cls
+        The class the command has otherwise.
+
+    Returns
+    -------
+    type of TyperCommand
+        For ``@app.command(..., cls=...)``.
+    """
+    return type(
+        "RenamedOptions",
+        (RenamedOptionsCommand, cls) if cls is not TyperCommand else (RenamedOptionsCommand,),
+        {"renamed": dict(names), "since": since, "removed_in": removed_in},
+    )
 
 
 def renamed_values(
@@ -205,52 +458,3 @@ def renamed_values(
             return super().parse_args(ctx, words)
 
     return _RenamedValues
-
-
-def deprecated_option(old: str, *, since: date, instead: str, removed_in: str = "1.0.0") -> Any:  # ruff: ignore[any-type]
-    """Declare the old spelling of an option: hidden from help, it still works and says so.
-
-    The command keeps a parameter for it and uses its value when the new option is not given.
-
-    Parameters
-    ----------
-    old
-        The old spelling (``--caption``).
-    since
-        The day it was deprecated.
-    instead
-        What to type instead (``--title``).
-    removed_in
-        The release it is removed in.
-
-    Returns
-    -------
-    typer.models.OptionInfo
-        The option, for ``Annotated[str | None, deprecated_option(...)] = None``.
-    """
-
-    def warn(ctx: typer.Context, param: typer.CallbackParam, value: object) -> object:
-        """Print the notice when the old spelling was typed.
-
-        Parameters
-        ----------
-        ctx
-            The command's context.
-        param
-            The option.
-        value
-            Its value.
-
-        Returns
-        -------
-        object
-            The value, unchanged.
-        """
-        source = ctx.get_parameter_source(param.name or "")
-        if getattr(source, "name", None) == "COMMANDLINE":
-            what = f"{_typed(ctx)} {old}"
-            notice(state_of(ctx), what, since=since, instead=instead, removed_in=removed_in)
-        return value
-
-    setattr(warn, DEPRECATED_ATTR, _marker(since=since, instead=instead, removed_in=removed_in))
-    return typer.Option(old, hidden=True, callback=warn, help=f'Deprecated: use "{instead}".')

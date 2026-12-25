@@ -151,7 +151,7 @@ FAILURES: Mapping[FailureCode, tuple[str, str]] = {
     FailureCode.PERMISSION_DENIED: (
         "The principal that runs the task may not do what the task needs.",
         "Ask an administrator to grant the access, or to bind another run principal with "
-        "'lakana deployments set-run-as'.",
+        "'lakana deployment set-run-as'.",
     ),
     FailureCode.NOT_FOUND: (
         "Something the task needs does not exist.",

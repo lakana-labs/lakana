@@ -1,4 +1,4 @@
-"""`lakana repo add` → `lakana deploy` → `lakana rollback` against the real app and worker."""
+"""`lakana repo create` → `lakana deploy` → `lakana rollback` against the real app and worker."""
 
 from __future__ import annotations
 
@@ -113,10 +113,10 @@ def test_deploy_dry_run_redeploy_and_rollback(
     _git(project, "commit", "-qm", "one")
     first = _git(project, "rev-parse", "HEAD")
     monkeypatch.chdir(project)
-    _ok(invoke_cli(state, "repo", "add", "analytics", "--kind", "local", "--url", "."))
+    _ok(invoke_cli(state, "repo", "create", "analytics", "--kind", "local", "--url", "."))
     dry = _ok(invoke_cli(state, "deploy", "--env", "dev", "--dry-run"))
     assert "silver.clean" in dry.stdout
-    assert _ok(invoke_cli(state, "deployments", "--env", "dev")).stdout.count(first) == 0
+    assert _ok(invoke_cli(state, "deployment", "--env", "dev")).stdout.count(first) == 0
     _ok(invoke_cli(state, "deploy", "--env", "dev"))
     (project / "assets" / "silver" / "more.sql").write_text("SELECT id FROM bronze.events\n")
     _git(project, "add", "-A")
@@ -129,12 +129,12 @@ def test_deploy_dry_run_redeploy_and_rollback(
         in redeploy.stdout
     )
     _ok(invoke_cli(state, "rollback", "--env", "dev", "--to-previous"))
-    assert first in _ok(invoke_cli(state, "deployments", "--env", "dev")).stdout
+    assert first in _ok(invoke_cli(state, "deployment", "--env", "dev")).stdout
     _ok(invoke_cli(state, "rollback", "--env", "dev", "--to", second))
-    assert second in _ok(invoke_cli(state, "deployments", "--env", "dev")).stdout
+    assert second in _ok(invoke_cli(state, "deployment", "--env", "dev")).stdout
     _ok(invoke_cli(state, "rollback", "--env", "dev", "--to", first))
     orphans = _ok(invoke_cli(state, "--output", "json", "orphans", "--env", "dev")).stdout
-    assert '"orphans": []' in orphans  # silver.more was never materialized, so it does not exist
+    assert '"items": []' in orphans  # silver.more was never materialized, so it does not exist
 
 
 def test_init_output_deploys_unchanged(
@@ -157,7 +157,7 @@ def test_init_output_deploys_unchanged(
     _git(project, "add", "-A")
     _git(project, "commit", "-qm", "init")
     monkeypatch.chdir(project)
-    _ok(invoke_cli(state, "repo", "add", "demo", "--kind", "local", "--url", "."))
+    _ok(invoke_cli(state, "repo", "create", "demo", "--kind", "local", "--url", "."))
     result = _ok(invoke_cli(state, "deploy", "--env", "dev"))
     for table in ("bronze.readings", "silver.station_temperatures", "gold.station_ranking"):
         assert table in result.stdout

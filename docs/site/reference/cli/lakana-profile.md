@@ -9,6 +9,12 @@ Usage: `lakana profile [OPTIONS] COMMAND [ARGS]...`
 
 Manage saved profiles (local only).
 
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana profile remove` | 2026-12-24 | 1.0.0 | `lakana profile delete` |
+
 ## `lakana profile list`
 
 Usage: `lakana profile list [OPTIONS]`
@@ -26,9 +32,9 @@ Make NAME the default profile.
 | `NAME` | text | required |  |
 | `--env` | text | none | Also set its default environment. |
 
-## `lakana profile remove`
+## `lakana profile delete`
 
-Usage: `lakana profile remove [OPTIONS] {name}`
+Usage: `lakana profile delete [OPTIONS] {name}`
 
 Delete profile NAME and its token.
 

@@ -12,7 +12,8 @@ from urllib.parse import urlsplit
 
 import typer
 
-from lakana.cli import _profiles
+from lakana._shown_url import names_a_host, query_mark, without_credentials
+from lakana.cli import _output, _profiles
 from lakana.cli._state import CliError, state_of
 from lakana.cli.deploy import _init
 from lakana.cli.deploy._init import TEMPLATE_NAME
@@ -52,11 +53,15 @@ def _validate_public_url(url: str) -> None:
     Raises
     ------
     CliError
-        If the scheme isn't `http`/`https` or no host is present (exit 2).
+        If the scheme isn't `http`/`https`, no host is present, the port isn't a number, or
+        there is a query or a fragment (exit 2).
     """
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise CliError(f"--public-url must be an absolute http:// or https:// URL, got {url!r}")
+    if not names_a_host(url) or urlsplit(url).scheme not in ("http", "https"):
+        shown = without_credentials(url)
+        raise CliError(f"--public-url must be an absolute http:// or https:// URL, got {shown!r}")
+    mark = query_mark(url)
+    if mark is not None:
+        raise CliError(f"--public-url must end before the `{mark}`: leave that and the rest out.")
 
 
 def _is_ip_address(host: str) -> bool:
@@ -105,7 +110,7 @@ def _interface_url(public_url: str | None, port: int, ui: bool) -> tuple[str, bo
     ------
     CliError
         With `--ui`: for an IP address or anything else that is not a host name (passkeys
-        need a name), or plain `http://` off `localhost` (exit 1). Without `--ui` such an address
+        need a name), or plain `http://` off `localhost` (exit 2). Without `--ui` such an address
         still serves the CLI profile, and the interface gets the fallback.
     """
     fallback = f"http://localhost:{port}"
@@ -119,8 +124,7 @@ def _interface_url(public_url: str | None, port: int, ui: bool) -> tuple[str, bo
         if ui:
             raise CliError(
                 "--public-url must use a host name for the web interface (passkeys are tied to "
-                f"a name): use a DNS name, or leave it out for {fallback}.",
-                1,
+                f"a name): use a DNS name, or leave it out for {fallback}."
             )
         return fallback, True
     if ui and parts.scheme == "http":
@@ -128,8 +132,7 @@ def _interface_url(public_url: str | None, port: int, ui: bool) -> tuple[str, bo
             "--public-url must start with https:// for the web interface on a team server: "
             "browsers keep passkeys and the sign-in cookie safe only on a secure address. Put "
             "TLS in front of the server, or leave --public-url out for "
-            f"{fallback} on this machine.",
-            1,
+            f"{fallback} on this machine."
         )
     shown = host if parts.port is None else f"{host}:{parts.port}"
     return f"{parts.scheme}://{shown}", False
@@ -309,14 +312,14 @@ def init(
     CliError
         If `--workers`, `--port`, `--image`, `--task-image`, `--bind` or
         `--public-url` are invalid (exit 2); with `--ui`, if `--public-url` is an IP address
-        or plain `http://` off `localhost` (exit 1); if `--image` has no tag and no
+        or plain `http://` off `localhost` (exit 2); if `--image` has no tag and no
         `--task-image` is given (exit 2, `task_image_for`); if a bundle
-        already exists at `directory` (exit 2, checked before the
+        already exists at `directory` (exit 8, checked before the
         profile-name check so the refusal shown is always the relevant
         one); if a profile of the target name already
-        exists (exit 2); if this CLI is a dev/local build and no `--image`
+        exists (exit 7); if this CLI is a dev/local build and no `--image`
         was given (exit 2, `default_image`); or if writing the bundle
-        fails (exit 3 for a filesystem error naming the path,
+        fails (exit 8 for a filesystem error naming the path,
         `write_bundle`). A failure saving the profile after the bundle was
         written removes the whole bundle before propagating.
     """
@@ -347,7 +350,9 @@ def init(
     if name in existing:
         raise CliError(
             f"Profile {name!r} already exists; pass --profile NAME to choose another name",
-            hint="or remove the old one first with 'lakana profile remove'",
+            exit_code=7,
+            kind="Conflict",
+            hint="or remove the old one first with 'lakana profile delete'",
         )
 
     resolved_image = image or _init.default_image(_init._cli_version())
@@ -401,8 +406,8 @@ def init(
         parts = urlsplit(public_url)
         if parts.scheme == "http" and not _is_loopback(parts.hostname or ""):
             sys.stderr.write(
-                f"Warning: --public-url {public_url} is plain HTTP; put TLS in front of "
-                "the server before exposing it.\n"
+                f"Warning: --public-url {without_credentials(public_url)} is plain HTTP; "
+                "put TLS in front of the server before exposing it.\n"
             )
 
     if fallback:
@@ -411,12 +416,13 @@ def init(
             f"{directory / '.env'}); for a team, set it to the https:// DNS name people open.\n"
         )
 
-    sign_in = "  lakana sign-in setup-link   # open it to sign in to the web interface\n"
-    sys.stdout.write(
+    sign_in = "\n  lakana sign-in setup-link   # open it to sign in to the web interface"
+    _output.done(
+        state,
         f"Wrote {directory / TEMPLATE_NAME} and {directory / '.env'}\n\n"
         "Next steps:\n"
         f"  cd {directory} && docker compose up -d --wait\n"
-        '  lakana sql "SELECT 42"\n' + (sign_in if ui else "")
+        '  lakana sql "SELECT 42"' + (sign_in if ui else ""),
     )
 
 

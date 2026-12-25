@@ -11,6 +11,7 @@ from importlib.resources import files
 from pathlib import Path
 
 import lakana
+from lakana.cli._local_files import file_error
 from lakana.cli._state import CliError
 
 IMAGE_REPOSITORY = "ghcr.io/lakana-labs/lakana"
@@ -252,13 +253,15 @@ def check_bundle_absent(directory: Path) -> None:
     Raises
     ------
     CliError
-        Exit 2, naming the file, if `compose.yaml` or `.env` already exists
+        Exit 8, naming the file, if `compose.yaml` or `.env` already exists
         there or is a symlink (a dangling symlink counts as existing).
     """
     for existing in _bundle_paths(directory):
         if existing.exists() or existing.is_symlink():
             raise CliError(
                 f"{existing} already exists; refusing to overwrite a deployment",
+                exit_code=8,
+                kind="FileError",
                 hint=_ALREADY_EXISTS_HINT,
             )
 
@@ -348,9 +351,9 @@ def write_bundle(directory: Path, env: dict[str, str]) -> None:
     Raises
     ------
     CliError
-        Exit 2 if either file already exists, including a `FileExistsError`
+        Exit 8 if either file already exists, including a `FileExistsError`
         raced into existence by a concurrent invocation between this call's
-        own `check_bundle_absent` and its `O_EXCL` opens; exit 3 naming the
+        own `check_bundle_absent` and its `O_EXCL` opens; exit 8 naming the
         path on any other filesystem error.
     """
     check_bundle_absent(directory)
@@ -359,12 +362,13 @@ def write_bundle(directory: Path, env: dict[str, str]) -> None:
     created: list[Path] = []
     try:
         # A separate try/except: a `FileExistsError` here means `directory` itself
-        # is an existing non-directory file (exit 3), never the
+        # is an existing non-directory file, never the
         # concurrent-bundle race the `_create_file` calls below distinguish.
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     except OSError as exc:
         _cleanup_bundle(created, directory, created_directory=created_directory)
-        raise CliError(f"Can't write the deployment into {directory}: {exc}", 3) from exc
+        error = file_error("write", directory, exc)
+        raise error from exc
 
     try:
         template = files("lakana.cli.deploy").joinpath(TEMPLATE_NAME).read_text()
@@ -384,14 +388,18 @@ def write_bundle(directory: Path, env: dict[str, str]) -> None:
         _cleanup_bundle(created, directory, created_directory=created_directory)
         raise CliError(
             f"{exc.filename or directory} already exists; refusing to overwrite a deployment",
+            exit_code=8,
+            kind="FileError",
             hint=_ALREADY_EXISTS_HINT,
         ) from exc
     except OSError as exc:
         _cleanup_bundle(created, directory, created_directory=created_directory)
-        raise CliError(f"Can't write the deployment into {directory}: {exc}", 3) from exc
+        error = file_error("write", directory, exc)
+        raise error from exc
 
     try:
         (directory / "repos").mkdir(mode=0o755, exist_ok=True)
     except OSError as exc:
         _cleanup_bundle(created, directory, created_directory=created_directory)
-        raise CliError(f"Can't create {directory / 'repos'}: {exc}", 3) from exc
+        error = file_error("create", directory / "repos", exc)
+        raise error from exc

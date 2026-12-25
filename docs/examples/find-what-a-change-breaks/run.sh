@@ -42,7 +42,7 @@ for name in stores sales; do
   git init -q
   git add -A
   git commit -q -m "First version"
-  lakana repo add "$name" --kind local --url "$PWD" >/dev/null
+  lakana repo create "$name" --kind local --url "$PWD" >/dev/null
 done
 
 cd ~/stores

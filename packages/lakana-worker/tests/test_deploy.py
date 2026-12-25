@@ -588,7 +588,7 @@ def test_https_wrong_token_fails_cleanly_and_redacted(
         (
             None,
             "secret 'git-token' does not exist in environment 'dev'. Create it with `lakana "
-            "secret create git-token --env dev --repository remote --values-stdin`",
+            "secret create git-token --env dev --repo remote --values-stdin`",
         ),
         ({"password": "x"}, "secret 'git-token' has no 'token' value"),
     ],
@@ -640,7 +640,7 @@ def test_a_repository_secret_bound_to_another_use_stops_the_deploy(
 
     assert run.error_message is not None
     assert current in run.error_message
-    assert run.error_message.endswith("lakana secret bind git-token --env dev --repository remote")
+    assert run.error_message.endswith("lakana secret bind git-token --env dev --repo remote")
     assert server.token not in run.error_message
 
 
@@ -2409,7 +2409,7 @@ def test_a_lock_that_names_an_unregistered_index_fails_the_deploy(
     assert run.error_message == (
         "uv.lock: takes team-utils from the package index https://pkgs.example.org/simple, "
         "which is not registered on this instance. Ask an administrator to register it "
-        "(`lakana index add NAME --url https://pkgs.example.org/simple`), or take the package "
+        "(`lakana index create NAME --url https://pkgs.example.org/simple`), or take the package "
         "from a registered index (`lakana index list`), then run `uv lock`"
     )
 

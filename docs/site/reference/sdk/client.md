@@ -39,7 +39,7 @@ The job's ID token is exchanged for a CI token (``lakana_ci_…``) that may queu
 | `repository` | `str` | required | The registered repository it deploys. |
 | `provider` | `Literal['github', 'gitlab'] | None` | `None` | ``github`` asks the GitHub Actions runner for a new ID token (the job needs ``permissions: id-token: write``); ``gitlab`` reads ``LAKANA_OIDC_TOKEN``, which the job's ``id_tokens:`` entry sets. `None` reads ``LAKANA_OIDC``, and without it takes the ID token from ``LAKANA_OIDC_TOKEN``. |
 | `id_token` | `str | None` | `None` | The ID token itself; wins over `provider`. |
-| `audience` | `str | None` | `None` | The audience to ask GitHub for: the server's ``LAKANA_CI_OIDC__AUDIENCE``. By default ``LAKANA_OIDC_AUDIENCE``, and without it `url` exactly as given. |
+| `audience` | `str | None` | `None` | The audience to ask GitHub for: the server's ``LAKANA_CI_OIDC__AUDIENCE``. By default ``LAKANA_OIDC_AUDIENCE``, and without it `url` exactly as given; a `url` with an ``@`` in it, which may belong to a password, is never the default, so name the audience then. |
 | `timeout` | `float` | `30.0` | Request timeout in seconds. |
 | `verify` | `bool | str` | `True` | TLS verification for the Lakana server: `True`, `False` or a CA bundle path. |
 | `http_client` | `httpx.Client | None` | `None` | An existing `httpx.Client` to send through, for example in tests. |
@@ -48,7 +48,7 @@ Returns: `Client`. A client authenticated with the CI token; `ci_token` describe
 
 | Error | When |
 |---|---|
-| `lakana.ConfigError` | If no ID token can be found; the message names the variable or permission to add. |
+| `lakana.ConfigError` | If no ID token can be found; the message names the variable or permission to add. Also if `url` cannot be used, such as one with a query, or, without `http_client`, one with a user or password; and if a `url` with an ``@`` is all that could be the audience. |
 | `lakana.AuthenticationError` | If the provider or the server refuses the ID token; the message says why. |
 | `lakana.PermissionDenied` | If no single enabled CI trust rule accepts it for this environment and repository. |
 
@@ -116,7 +116,7 @@ Returns: `Whoami`. Who you are, with the language now stored, in its canonical s
 
 ## `client.search`
 
-Signature: `client.search(environment: str, q: str, *, kind: str | None = None, model_kind: str | None = None, limit: int = 20, offset: int = 0, lang: str | None = None) -> SearchPage`
+Signature: `client.search(environment: str, q: str, *, kind: str | None = None, model_kind: str | None = None, limit: int = 20, offset: int = 0, cursor: str | None = None, lang: str | None = None) -> SearchPage`
 
 Find tables, columns, labels, descriptions, runs, principals and terms by a text.
 
@@ -129,10 +129,11 @@ Matching ignores case and finds the text anywhere in a name, label or descriptio
 | `kind` | `str | None` | `None` | Only this kind of hit: ``table``, ``column``, ``run``, ``principal`` or ``term`` today. The list is open: a newer server may add kinds, and this method passes any value on. |
 | `model_kind` | `str | None` | `None` | Only tables whose asset header declares this ``kind``: ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature`` today (an open list too); other hits are left out. |
 | `limit` | `int` | `20` | Hits per page, 1 to 1,000. |
-| `offset` | `int` | `0` | Hits to skip, for the next page. The hits before them are read again on every call: for a long list, ask for a larger `limit` instead. |
+| `offset` | `int` | `0` | Hits to skip. The hits before them are read again on every call: to go on after a page, pass its ``next_cursor`` instead. |
+| `cursor` | `str | None` | `None` | A previous page's ``next_cursor``, with the same text and filters; an `offset` then counts from there. |
 | `lang` | `str | None` | `None` | The language to match translated texts in, such as ``de`` or ``fr-CH``; without it, your profile's language, else the instance's main language. |
 
-Returns: `SearchPage`. The page; ``has_more`` says whether to ask again with a larger ``offset``.
+Returns: `SearchPage`. The page; ``next_cursor`` asks for the next one.
 
 | Error | When |
 |---|---|

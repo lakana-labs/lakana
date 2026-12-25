@@ -173,7 +173,7 @@ When it is refused, nothing was dropped:
 
 - **No project builds the table.** Drop it with `lakana table delete` instead (see above).
 - **It is an artifact.** Rebuild works on tables and views. Free space with
-  `lakana artifact versions delete NAME VERSION`.
+  `lakana artifact version delete NAME VERSION`.
 - **Another run of the project is active.** The message names it. Wait until it ends, then rebuild
   again.
 
@@ -218,7 +218,7 @@ The table comes back as it was when it was dropped:
   id sees the same table);
 - its description and the descriptions of its columns, and its owner;
 - the model its asset header declared when it was dropped (kind, grain, key, references and measures), as
-  `lakana table get` shows it; the next deploy brings it up to date with the header;
+  `lakana table show` shows it; the next deploy brings it up to date with the header;
 - exactly the grants, row filters and column masks that the drop took away. One that was revoked
   before the drop stays revoked.
 

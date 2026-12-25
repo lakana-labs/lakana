@@ -135,7 +135,7 @@ def test_rerun_into_an_existing_bundle_refuses_and_changes_nothing(
         state.profile_path().read_bytes(),
     )
     result = invoke(state, "--profile", "other", "bundle", "init", str(target))
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     assert (
         (target / ".env").read_bytes(),
         (target / "compose.yaml").read_bytes(),
@@ -150,7 +150,7 @@ def test_an_existing_profile_of_that_name_is_refused(tmp_path: Path, released: N
         state.profile_path(), "team", url="https://x", token="t", default_environment=None
     )
     result = invoke(state, "bundle", "init", str(tmp_path / "b"))
-    assert result.exit_code == 2
+    assert result.exit_code == 7
     assert "--profile" in result.stderr
     assert not (tmp_path / "b" / ".env").exists()
 
@@ -238,7 +238,7 @@ def test_out_of_range_numbers_are_refused(
     assert invoke(state, "bundle", "init", str(tmp_path / "b"), flag, value).exit_code == 2
 
 
-def test_target_path_that_is_a_file_exits_3(
+def test_target_path_that_is_a_file_exits_8(
     tmp_path: Path, short_tmp_path: Path, released: None
 ) -> None:
     """Filesystem errors exit 3 and name the path."""
@@ -246,7 +246,7 @@ def test_target_path_that_is_a_file_exits_3(
     target.write_text("x")
     state = make_state(tmp_path, FakeApi())
     result = invoke(state, "bundle", "init", str(target))
-    assert result.exit_code == 3
+    assert result.exit_code == 8
     assert str(target) in result.stderr
 
 
@@ -487,7 +487,7 @@ def test_concurrent_init_never_deletes_the_winners_env(
         m.setattr(_init, "check_bundle_absent", lambda directory: None)
         result = invoke(state, "bundle", "init", str(target))
 
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     assert (target / ".env").read_text() == winner_content
     assert not (target / "compose.yaml").exists()
 
@@ -506,7 +506,7 @@ def test_concurrent_init_rolls_back_only_its_own_env_when_compose_loses_the_race
         m.setattr(_init, "check_bundle_absent", lambda directory: None)
         result = invoke(state, "bundle", "init", str(target))
 
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     assert (target / "compose.yaml").read_text() == winner_compose
     assert not (target / ".env").exists()
 
@@ -519,8 +519,8 @@ def test_bundle_exists_check_runs_before_the_profile_exists_check(
     target = tmp_path / "b"
     invoke(state, "bundle", "init", str(target))
     result = invoke(state, "bundle", "init", str(target))
-    assert result.exit_code == 2
-    assert "already exists; refusing to overwrite a deployment" in result.stderr
+    assert result.exit_code == 8
+    assert "already exists; refusing to overwrite a deployment" in " ".join(result.stderr.split())
     assert "--profile" not in result.stderr
 
 
@@ -531,7 +531,7 @@ def test_dangling_env_symlink_refuses_and_writes_nothing(tmp_path: Path, release
     (target / ".env").symlink_to(target / "nonexistent-target")
     state = make_state(tmp_path, FakeApi())
     result = invoke(state, "bundle", "init", str(target))
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     assert not (target / "compose.yaml").exists()
     assert (target / ".env").is_symlink()
 
@@ -545,7 +545,7 @@ def test_dangling_compose_symlink_refuses_and_writes_nothing(
     (target / "compose.yaml").symlink_to(target / "nonexistent-target")
     state = make_state(tmp_path, FakeApi())
     result = invoke(state, "bundle", "init", str(target))
-    assert result.exit_code == 2
+    assert result.exit_code == 8
     assert not (target / ".env").exists()
     assert (target / "compose.yaml").is_symlink()
 
@@ -568,7 +568,7 @@ def test_compose_write_failure_leaves_no_env_and_a_rerun_then_succeeds(
     with monkeypatch.context() as m:
         m.setattr(_init.os, "open", fake_open)
         result = invoke(state, "bundle", "init", str(target))
-    assert result.exit_code == 3
+    assert result.exit_code == 8
     assert not (target / ".env").exists()
     assert not (target / "compose.yaml").exists()
 
@@ -685,7 +685,7 @@ def test_repos_directory_failure_leaves_no_bundle_and_a_rerun_then_succeeds(
     with monkeypatch.context() as m:
         m.setattr(Path, "mkdir", fake_mkdir)
         result = invoke(state, "bundle", "init", str(target))
-    assert result.exit_code == 3
+    assert result.exit_code == 8
     assert not (target / ".env").exists()
     assert not (target / "compose.yaml").exists()
 
@@ -1298,7 +1298,7 @@ def test_bundle_refuses_an_ip_public_url_with_the_interface_on(
         state, "bundle", "init", str(target), "--public-url", "https://10.0.0.5", "--ui"
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 2
     assert (
         "--public-url must use a host name for the web interface (passkeys are tied to a name): "
         "use a DNS name, or leave it out for http://localhost:8000."
@@ -1322,7 +1322,7 @@ def test_an_ip_public_url_without_the_interface_keeps_the_profile_and_uses_local
 def test_the_interface_refuses_plain_http_off_localhost_and_a_host_that_is_no_name(
     tmp_path: Path, released: None
 ) -> None:
-    """With `--ui`: `http://` off localhost or a host the server would refuse exits 1."""
+    """With `--ui`: `http://` off localhost or a host the server would refuse exits 2."""
     state = make_state(tmp_path, FakeApi())
     plain = invoke(
         state, "bundle", "init", str(tmp_path / "a"), "--ui", "--public-url", "http://lakana.ex"
@@ -1346,9 +1346,9 @@ def test_the_interface_refuses_plain_http_off_localhost_and_a_host_that_is_no_na
         f"https://{'a' * 64}.example",
     )
 
-    assert plain.exit_code == 1 and "https://" in plain.stderr
-    assert odd.exit_code == 1 and "host name" in odd.stderr
-    assert long_label.exit_code == 1 and "host name" in long_label.stderr
+    assert plain.exit_code == 2 and "https://" in plain.stderr
+    assert odd.exit_code == 2 and "host name" in odd.stderr
+    assert long_label.exit_code == 2 and "host name" in long_label.stderr
     for name in ("a", "b", "c"):
         assert not (tmp_path / name).exists()
 

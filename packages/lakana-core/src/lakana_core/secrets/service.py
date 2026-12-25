@@ -769,7 +769,7 @@ class SecretService:
                 f"Secret '{shown(secret.name)}' is the deploy key Lakana made for "
                 f"{self._made_for(secret)}; only Lakana replaces it, so its private key never "
                 "passes through anyone's hands. Make a new one: lakana repo deploy-key "
-                f"{self._made_for_name(secret)} --environment {shlex.quote(plain(env.name))} "
+                f"{self._made_for_name(secret)} --env {shlex.quote(plain(env.name))} "
                 "--replace (then replace the key at your git host)."
             )
         rotate_values(self._session, self._key_provider, p, secret, values)

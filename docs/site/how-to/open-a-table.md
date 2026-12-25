@@ -32,7 +32,7 @@ The page has:
 **Actions** opens a menu of what you may do to the table as a whole. It lists only what the
 server says you may do, so an item you see is one you are allowed to use; with none, the page has
 no **Actions** at all. An artifact's **Actions** has only **Drop…**, which drops the artifact as
-`lakana artifact drop` does (see
+`lakana artifact delete` does (see
 [Drop the whole artifact](delete-an-artifact-version.md#drop-the-whole-artifact)).
 
 - **Maintain now…** queues maintenance for the table, as `lakana table maintain` does. See
@@ -344,7 +344,7 @@ grants** opens it for this table).
   which applies to every table), each level under its own heading: the person or
   service account (a link to them), or the group, and the role or action with when it was
   granted. A level with more than 200 grants shows the first 200 and names the command that lists
-  all, such as `lakana grant list --env 'prod' --ns 'gold.sales' --table 'fact_sales'` (for the
+  all, such as `lakana grant list --env 'prod' --namespace 'gold.sales' --table 'fact_sales'` (for the
   instance, `lakana grant list --kind INSTANCE`). A grant whose person was removed while the list
   was read says "a removed person or group" with its id.
 - **Row filters** and **Column masks** (administrators only). Who each one is for, the masked

@@ -315,7 +315,7 @@ def test_a_text_source_this_release_does_not_know_is_printed_as_sent(tmp_path: P
     result = invoke(
         make_state(tmp_path, api),
         "table",
-        "get",
+        "show",
         "gold.fact_sales",
         "--env",
         "dev",

@@ -461,7 +461,7 @@ def test_an_artifact_is_not_listed_as_a_model(client: TestClient) -> None:
         got = client.get(_MODELS + suffix, headers=AUTH_HEADER)
         assert got.status_code == 404, suffix
         assert got.json()["detail"] == (
-            "models.churn is an artifact, not a model; see lakana artifact versions list."
+            "models.churn is an artifact, not a model; see lakana artifact version list."
         )
         assert got.json()["code"] == "not_a_model"
 

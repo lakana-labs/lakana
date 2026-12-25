@@ -136,6 +136,19 @@ def test_a_group_without_a_command_is_still_a_usage_error(tmp_path: Path) -> Non
     assert result.exit_code == 2
 
 
+@pytest.mark.parametrize("output", ["table", "json"])
+def test_version_names_a_profile_that_does_not_exist(tmp_path: Path, output: str) -> None:
+    """No server was asked, so its URL is not blamed."""
+    state = make_state(tmp_path, FakeApi())
+    state.client_factory = CliState().client_factory
+
+    result = invoke(state, "--profile", "nope", "--output", output, "--version")
+
+    assert result.exit_code == 0
+    assert "No profile named 'nope'" in result.stdout
+    assert "check the URL" not in result.stdout
+
+
 def test_version_reports_a_profile_problem_in_its_own_words(tmp_path: Path) -> None:
     state = make_state(tmp_path, FakeApi())
 

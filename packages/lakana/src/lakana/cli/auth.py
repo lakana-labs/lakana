@@ -13,10 +13,12 @@ from urllib.parse import urlencode
 import typer
 
 import lakana
-from lakana._http import WHOLE_LIST_PAGE
+from lakana._http import WHOLE_LIST_PAGE, server_connection
 from lakana._models import Whoami
 from lakana._pkce import s256
+from lakana._shown_url import without_credentials
 from lakana.cli import _output, _profiles
+from lakana.cli._exit_codes import TIMEOUT_EXIT_CODE
 from lakana.cli._loopback import LoopbackServer
 from lakana.cli._state import CliError, CliState, state_of
 from lakana.cli.tokens import expiry_text
@@ -72,7 +74,7 @@ def _choose_environment(state: CliState, client: lakana.Client, who: Whoami) -> 
     Raises
     ------
     CliError
-        If the user types an environment that isn't visible (exit 2).
+        If the user types an environment that isn't visible (exit 6).
     """
     if not state.is_interactive():
         return None
@@ -99,7 +101,11 @@ def _choose_environment(state: CliState, client: lakana.Client, who: Whoami) -> 
     if not choice:
         return None
     if choice not in names and (who.task_token is None or choice != who.task_token.environment):
-        raise CliError(f"Unknown environment {choice!r}; visible: {', '.join(names) or 'none'}")
+        raise CliError(
+            f"Unknown environment {choice!r}; visible: {', '.join(names) or 'none'}",
+            6,
+            kind="NotFound",
+        )
     return choice
 
 
@@ -181,7 +187,8 @@ def _browser_login(state: CliState, base_url: str) -> str:
     Raises
     ------
     CliError
-        When the sign-in was cancelled in the browser, or no answer came in time (exit 1).
+        When the sign-in was cancelled in the browser (exit 4), or no answer came in time
+        (exit 14).
     """
     verifier = secrets.token_urlsafe(64)
     expected = secrets.token_urlsafe(32)
@@ -194,9 +201,11 @@ def _browser_login(state: CliState, base_url: str) -> str:
                 "host": _host_name(state),
             }
         )
-        page = f"{base_url.rstrip('/')}/sign-in/cli?{query}"
+        path = f"/sign-in/cli?{query}"
+        page = f"{base_url.rstrip('/')}{path}"
+        shown = _output.inline(without_credentials(base_url), 1000)
         sys.stderr.write(
-            f"Opening your browser to sign in to {_output.inline(base_url)}…\n{page}\n"
+            f"Opening your browser to sign in to {shown}…\n{shown.rstrip('/')}{path}\n"
         )
         # `webbrowser` raises its own `Error`, an `OSError` or whatever a launcher raises: in
         # every case the address is on the screen already, and the person is told what to do.
@@ -208,11 +217,11 @@ def _browser_login(state: CliState, base_url: str) -> str:
             sys.stderr.write(NO_BROWSER + "\n")
         answer = server.wait(state.login_timeout)
     if answer is None:
-        raise CliError(LOGIN_TIMEOUT_HINT, exit_code=1, kind="LoginTimeout")
+        raise CliError(LOGIN_TIMEOUT_HINT, exit_code=TIMEOUT_EXIT_CODE, kind="LoginTimeout")
     if answer.code is None:
         raise CliError(
             "The sign-in was cancelled in the browser, so no token was created.",
-            exit_code=1,
+            exit_code=4,
             kind="LoginCancelled",
         )
     with state.login_client_factory(base_url, "") as client:
@@ -237,7 +246,7 @@ def _device_login(state: CliState, base_url: str) -> str:
     Raises
     ------
     CliError
-        When the sign-in was refused in the browser or the code expired (exit 1).
+        When the sign-in was refused in the browser (exit 4) or the code expired (exit 14).
     """
     with state.login_client_factory(base_url, "") as client:
         started = client.sign_in.start_device(_host_name(state))
@@ -251,7 +260,7 @@ def _device_login(state: CliState, base_url: str) -> str:
         while True:
             state.sleep(interval)
             if state.clock() >= deadline:
-                raise CliError(CODE_EXPIRED, exit_code=1, kind="LoginTimeout")
+                raise CliError(CODE_EXPIRED, exit_code=TIMEOUT_EXIT_CODE, kind="LoginTimeout")
             polled = client.sign_in.poll_device(started.device_code)
             if polled.state == "slow_down":
                 interval = max(interval + 5.0, polled.retry_after or 0.0)
@@ -260,11 +269,11 @@ def _device_login(state: CliState, base_url: str) -> str:
             elif polled.state == "denied":
                 raise CliError(
                     "The sign-in was refused in the browser, so no token was created.",
-                    exit_code=1,
+                    exit_code=4,
                     kind="LoginCancelled",
                 )
             elif polled.state == "expired":
-                raise CliError(CODE_EXPIRED, exit_code=1, kind="LoginTimeout")
+                raise CliError(CODE_EXPIRED, exit_code=TIMEOUT_EXIT_CODE, kind="LoginTimeout")
 
 
 def login(
@@ -326,20 +335,25 @@ def login(
     CliError
         For more than one of `--token-stdin`, `--paste`, `--device` and `--browser`,
         `--token-stdin` without `--url`, or an empty token (exit 2); a sign-in cancelled,
-        refused or timed out in the browser (exit 1).
+        refused (exit 4) or timed out (exit 14) in the browser.
+    ConfigError
+        For an address that cannot be used, such as one with a query (exit 3).
     """
     state = state_of(ctx)
     if sum((token_stdin, paste, device, browser)) > 1:
         raise CliError("Choose one of --token-stdin, --paste, --device and --browser.")
     name = profile or state.profile or os.environ.get("LAKANA_PROFILE") or "default"
     base_url = url or state.url
+    state.login_source = "--url" if base_url else ""
     if token_stdin:
         if not base_url:
             raise CliError("--token-stdin needs --url (stdin can't also answer a prompt)")
+        server_connection(base_url)  # an address that cannot work is refused, and never saved
         token = sys.stdin.readline().strip()
     else:
         if not base_url:
             base_url = typer.prompt("Lakana URL", err=True).strip()
+        server_connection(base_url)
         if device:
             token = _device_login(state, base_url)
         elif browser or (not paste and state.is_interactive() and _uses_oidc(state, base_url)):
@@ -359,11 +373,12 @@ def login(
         if who.task_token is None
         else f", task token for {_output.inline(who.task_token.environment)}"
     )
+    shown = without_credentials(base_url)
     _output.done(
         state,
         f"Logged in as {_output.inline(who.name)} ({who.type}{scope}) at "
-        f"{_output.inline(base_url)}; saved profile {name!r}",
-        LoginResult(profile=name, url=base_url, default_environment=environment, whoami=who),
+        f"{_output.inline(shown)}; saved profile {name!r}",
+        LoginResult(profile=name, url=shown, default_environment=environment, whoami=who),
     )
 
 
@@ -383,7 +398,7 @@ def logout(
     Raises
     ------
     CliError
-        If no profile is active or it doesn't exist (exit 2).
+        If no profile is active (exit 2) or it doesn't exist (exit 6).
     """
     state = state_of(ctx)
     path = state.profile_path()

@@ -32,7 +32,7 @@
     "text": "Plan and apply run from the command line or CI, with the file from Git. <code>lakana access plan</code> also tells whether Git holds a newer file than the one applied.",
     "planCommand": "lakana access plan {{- file}}",
     "applyCommand": "lakana access apply {{- file}} --source-commit COMMIT",
-    "exportCommand": "lakana access export --scope instance -o {{- file}}",
+    "exportCommand": "lakana access export --scope instance --output-file {{- file}}",
     "copy": "Copy command"
   },
   "download": {

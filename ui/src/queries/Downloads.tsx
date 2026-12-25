@@ -49,7 +49,7 @@ function resultCommand(
     shellQuote(id),
     `--env ${shellQuote(environment)}`,
     `--format ${format}`,
-    `--out ${shellQuote(file)}`,
+    `--output-file ${shellQuote(file)}`,
   ].join(" ");
 }
 

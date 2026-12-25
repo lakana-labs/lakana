@@ -1,5 +1,5 @@
 /**
- * What deleting a version did, in the words `lakana artifact versions delete` prints.
+ * What deleting a version did, in the words `lakana artifact version delete` prints.
  *
  * @packageDocumentation
  */

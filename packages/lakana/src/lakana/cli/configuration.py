@@ -27,7 +27,7 @@ def show_configuration(ctx: typer.Context) -> None:
     state = state_of(ctx)
     settings = list(state.client().configuration.iter(page_size=WHOLE_LIST_PAGE))
     if state.output == "json":
-        _output.print_json(settings)
+        _output.emit_list(state, settings)
     else:
         _output.emit_text_table(
             ["name", "value", "source"],

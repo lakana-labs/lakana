@@ -81,7 +81,7 @@ PIN_NOT_A_MODEL = (
 )
 PIN_MISSING = (
     "Input `{parameter}` pins version {version} of `{name}`, which `{environment}` does not have "
-    "as a live model version; `lakana artifact versions list {name} --env {environment}` shows "
+    "as a live model version; `lakana artifact version list {name} --env {environment}` shows "
     "which exist. Version numbers belong to one environment."
 )
 

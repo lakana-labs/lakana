@@ -6,13 +6,13 @@ set -euo pipefail
 # local instance and sets EXAMPLE_DIR and WORK.
 cd "$WORK"
 
-lakana index add corp --url https://pkgs.example.org/simple
+lakana index create corp --url https://pkgs.example.org/simple
 # docs:start create
 lakana secret create pypi-corp --env dev --index corp \
   --value username=ci --value password=not-a-real-one
 # docs:end create
 out=$(lakana --output json secret list --env dev)
-python3 -c 'import json,sys; s={x["name"]:(x["use"],x["use_target"]) for x in json.loads(sys.argv[1])}; assert s["pypi-corp"]==("package_index","corp"), s' "$out"
+python3 -c 'import json,sys; s={x["name"]:(x["use"],x["use_target"]) for x in json.loads(sys.argv[1])["items"]}; assert s["pypi-corp"]==("package_index","corp"), s' "$out"
 
 # docs:start list
 lakana secret list --env dev
@@ -23,4 +23,4 @@ lakana secret create hook --env dev --value url=https://hooks.example.org/x
 lakana secret bind hook --env dev --own-env
 # docs:end bind
 out=$(lakana --output json secret list --env dev)
-python3 -c 'import json,sys; s={x["name"]:x["use"] for x in json.loads(sys.argv[1])}; assert s["hook"]=="environment", s' "$out"
+python3 -c 'import json,sys; s={x["name"]:x["use"] for x in json.loads(sys.argv[1])["items"]}; assert s["hook"]=="environment", s' "$out"

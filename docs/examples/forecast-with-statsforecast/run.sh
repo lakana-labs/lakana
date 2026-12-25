@@ -56,7 +56,7 @@ git init -q
 uv lock
 git add -A
 git commit -qm "Forecast each shop's sales"
-lakana repo add sales --kind local --url "$PWD"
+lakana repo create sales --kind local --url "$PWD"
 lakana deploy --env dev
 # docs:end deploy
 

@@ -40,7 +40,7 @@ def test_ns_without_any_environment_is_a_usage_error(tmp_path: Path) -> None:
 
 
 def test_ns_get(tmp_path: Path) -> None:
-    """`ns get` shows a single namespace, resolved against `--env`."""
+    """`ns show` shows a single namespace, resolved against `--env`."""
     api = FakeApi()
     api.on(
         "GET",
@@ -49,7 +49,7 @@ def test_ns_get(tmp_path: Path) -> None:
     )
 
     result = invoke(
-        make_state(tmp_path, api), "--output", "json", "ns", "get", "bronze", "--env", "dev"
+        make_state(tmp_path, api), "--output", "json", "ns", "show", "bronze", "--env", "dev"
     )
 
     assert result.exit_code == 0, result.stderr

@@ -77,7 +77,7 @@ A Python asset gives the same keys to `@asset(write="history", valid_from=…, c
 
 The table has the `SELECT`'s columns (without the `valid_from:` column), then:
 
-| Column | Type | Description, as `lakana table get` shows it |
+| Column | Type | Description, as `lakana table show` shows it |
 |---|---|---|
 | `<table>_key` | `string`, required | Identifies this version: a hash of the key (`customer_id`) and `valid_from`. A fact can store it to point at exactly this version. |
 | `valid_from` | `timestamptz`, required | When this version became valid (UTC); a key's first version starts at the earliest time, 0001-01-01T00:00:00Z, so that every row that references the key finds it. |
@@ -327,7 +327,7 @@ means; tell their owners to add `at: <time column>` to each reference — the re
 adds `at:` and deploys again, its reference check fails with a text that says what to add (see
 [Checks](checks.md)).
 
-`lakana table get` shows the time next to the reference (`(exists, valid at ordered_at)`), and
+`lakana table show` shows the time next to the reference (`(exists, valid at ordered_at)`), and
 `lakana table references` has an `at` column in its "References" and its "Referenced by" lists;
 REST and the SDK carry it as `at`.
 

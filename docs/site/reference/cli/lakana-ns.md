@@ -9,6 +9,12 @@ Usage: `lakana ns [OPTIONS] COMMAND [ARGS]...`
 
 Manage namespaces.
 
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana ns get` | 2026-12-24 | 1.0.0 | `lakana ns show` |
+
 ## `lakana ns create`
 
 Usage: `lakana ns create [OPTIONS] {path}`
@@ -39,9 +45,9 @@ The last line names the command for the next page when there is one.
 | `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
 
-## `lakana ns get`
+## `lakana ns show`
 
-Usage: `lakana ns get [OPTIONS] {path}`
+Usage: `lakana ns show [OPTIONS] {path}`
 
 Show namespace PATH.
 

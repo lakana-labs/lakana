@@ -778,6 +778,7 @@ jobs:
             packages/lakana-worker/tests/test_pipeline_views.py
             packages/lakana/tests/cli/test_app.py
             packages/lakana/tests/cli/test_exit_codes_pinned.py
+            packages/lakana/tests/cli/test_renamed.py
             packages/lakana/tests/cli/test_tables_cmd.py
             packages/lakana/tests/test_model_types.py
           )

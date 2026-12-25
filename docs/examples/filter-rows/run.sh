@@ -44,8 +44,8 @@ lakana row-filter list --principal alice
 # docs:end list
 
 out=$(lakana --output json row-filter list --principal alice)
-test "$(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])))' "$out")" -eq 1
-ROW_FILTER_ID=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[0]["id"])' "$out")
+test "$(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])["items"]))' "$out")" -eq 1
+ROW_FILTER_ID=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["items"][0]["id"])' "$out")
 
 # docs:start revoke
 lakana row-filter revoke "$ROW_FILTER_ID" --yes

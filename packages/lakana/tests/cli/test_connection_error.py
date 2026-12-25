@@ -8,8 +8,9 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import FakeApi, invoke, make_state
+from conftest import FakeApi, aim, invoke, make_state
 
+import lakana
 from lakana.cli import _profiles
 from lakana.cli._state import CliState
 
@@ -51,7 +52,9 @@ def _unreachable(tmp_path: Path, cause: BaseException, *profiles: tuple[str, str
         raise httpx.ConnectError(str(cause), request=request) from cause
 
     api.routes["GET", _INVITES] = fail
+    api.routes["GET", "/api/v1/whoami"] = fail
     state = make_state(tmp_path, api)
+    aim(state, api)
     for name, url in profiles:
         _profiles.set_profile(
             state.profile_path(), name, url=url, token="lakana_pat_k_s", default_environment=None
@@ -132,12 +135,165 @@ def test_url_given_on_the_command_line_is_named_as_such(tmp_path: Path) -> None:
     assert "Could not reach http://127.0.0.1:18999/ (from --url) (ConnectError)." in text
 
 
-def test_no_profile_and_no_url_keeps_the_sdks_words(tmp_path: Path) -> None:
-    """Nothing names the server (a client built some other way): the SDK's text and a check."""
+def test_an_address_from_nowhere_known_is_named_without_a_source(tmp_path: Path) -> None:
+    """Nothing names the server (a client built some other way): the address and a check."""
     state = _unreachable(tmp_path, _REFUSED)
 
     result = invoke(state, "invite", "list")
 
     text = " ".join(result.stderr.split())
-    assert "Could not reach http://lakana.test: ConnectError (connection refused)." in text
+    assert "Could not reach http://lakana.test (connection refused)." in text
     assert "Check the URL and that the server is running." in text
+
+
+@pytest.mark.parametrize(
+    ("words", "env", "where"),
+    [
+        ((), {}, "in the profile 'team' may be wrong: http://lakana.example/zz."),
+        (
+            ("--url", "http://lakana.example/yy"),
+            {},
+            "in --url may be wrong: http://lakana.example/yy.",
+        ),
+        (
+            (),
+            {"LAKANA_URL": "http://ana:hush@env.example/zz?key=hush", "LAKANA_TOKEN": "t"},
+            "in LAKANA_URL may be wrong: http://env.example/zz.",
+        ),
+    ],
+    ids=["profile", "option", "environment"],
+)
+def test_a_missing_route_names_the_address_first_and_then_an_older_server(
+    tmp_path: Path, words: tuple[str, ...], env: dict[str, str], where: str
+) -> None:
+    """Another web server answers so too; a credential in the URL is never shown."""
+    api = FakeApi()
+    api.on("GET", "/api/v1/environments", status=404, json={"detail": "Not Found"})
+    state = make_state(tmp_path, api)
+    aim(state, api)
+    _profiles.set_profile(
+        state.profile_path(),
+        "team",
+        url="http://ana:hush@lakana.example/zz",
+        token="t",
+        default_environment=None,
+    )
+
+    result = invoke(state, "--output", "json", *words, "env", "list", env=env)
+
+    assert result.exit_code == 16
+    message = json.loads(result.stderr)["error"]["message"]
+    assert message.startswith(f"The address {where} If the address is right: ")
+    assert "older than this command line. Upgrade the server" in message
+    assert "hush" not in result.output
+
+
+def test_the_page_of_another_web_server_is_a_wrong_address_and_not_shown(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", "/api/v1/environments", status=404, content=b"<html>Oops</html>")
+    state = make_state(tmp_path, api)
+    aim(state, api)
+
+    result = invoke(state, "--url", "http://lakana.example", "env", "list")
+
+    assert result.exit_code == 16
+    assert "The address in --url may be wrong: http://lakana.example." in result.stderr
+    assert "Oops" not in result.stderr
+
+
+def test_a_missing_route_keeps_the_advice_the_sdk_has_for_it(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on(
+        "GET",
+        "/api/v1/runs/failed",
+        status=404,
+        json={"detail": "Not Found", "code": "route_not_found"},
+    )
+    state = make_state(tmp_path, api)
+    aim(state, api)
+
+    result = invoke(state, "--url", "http://lakana.example", "runs", "failed")
+
+    text = " ".join(result.stderr.split())
+    assert result.exit_code == 16
+    assert "The address in --url may be wrong: http://lakana.example. If" in text
+    assert "This server does not have GET /api/v1/runs/failed" in text
+
+
+@pytest.mark.parametrize(
+    ("words", "typed", "where"),
+    [
+        (("login", "--url", "http://new.example/x", "--paste"), "t\n", " in --url"),
+        (("--url", "http://new.example/x", "login", "--paste"), "t\n", " in --url"),
+        (
+            ("login", "--url", "http://new.example/x", "--profile", "new", "--paste"),
+            "t\n",
+            " in --url",
+        ),
+        (("login", "--paste"), "http://new.example/x\nt\n", ""),
+    ],
+    ids=["option", "global-option", "new-profile", "typed"],
+)
+@pytest.mark.parametrize("env", [{}, {"LAKANA_URL": "http://env.example", "LAKANA_TOKEN": "t"}])
+def test_login_names_the_address_it_asked_and_no_other(
+    tmp_path: Path, words: tuple[str, ...], typed: str, where: str, env: dict[str, str]
+) -> None:
+    """A good default profile and `LAKANA_URL` have no part in it, so neither is blamed."""
+    down = _unreachable(tmp_path / "down", _REFUSED, ("team", "http://good.example"))
+    api = FakeApi()
+    api.on("GET", "/api/v1/whoami", status=404, json={"detail": "Not Found"})
+    wrong = make_state(tmp_path / "wrong", api)
+    aim(wrong, api)
+    _profiles.set_profile(
+        wrong.profile_path(), "team", url="http://good.example", token="t", default_environment=None
+    )
+
+    unreachable = " ".join(invoke(down, *words, input=typed, env=env).stderr.split())
+    no_route = " ".join(invoke(wrong, *words, input=typed, env=env).stderr.split())
+
+    source = " (from --url)" if where else ""
+    assert f"Could not reach http://new.example/x{source} (connection refused)." in unreachable
+    assert f"The address{where} may be wrong: http://new.example/x." in no_route
+    for text in (unreachable, no_route):
+        assert "team" not in text and "good.example" not in text and "env.example" not in text
+
+
+def test_an_error_about_another_service_does_not_blame_the_server(tmp_path: Path) -> None:
+    """The CI runner's token service was asked, not the profile's server."""
+    state = _unreachable(tmp_path, _REFUSED, ("team", "http://good.example"))
+
+    def fail(_state: CliState) -> lakana.Client:
+        raise lakana.LakanaConnectionError("Could not reach GitHub Actions' ID token service.")
+
+    state.client_factory = fail
+
+    result = invoke(state, "invite", "list")
+
+    assert result.exit_code == 11
+    assert result.stderr == "Error: Could not reach GitHub Actions' ID token service.\n"
+
+
+@pytest.mark.parametrize(
+    ("words", "env"),
+    [
+        (("--profile", "nope", "env", "list"), {}),
+        (("--profile", "nope", "table", "list"), {}),
+        (("env", "list"), {"LAKANA_PROFILE": "nope"}),
+        (("server", "stop"), {"LAKANA_PROFILE": "nope"}),
+        (("profile", "use", "nope"), {}),
+        (("--profile", "nope", "logout"), {}),
+    ],
+    ids=["option", "option-and-environment", "variable", "server-stop", "use", "logout"],
+)
+def test_a_profile_that_does_not_exist_is_6_however_it_is_named(
+    tmp_path: Path, words: tuple[str, ...], env: dict[str, str]
+) -> None:
+    api = FakeApi()
+    state = make_state(tmp_path, api)
+    state.client_factory = CliState().client_factory
+
+    result = invoke(state, *words, env=env)
+
+    assert result.exit_code == 6, result.output
+    assert "No profile named 'nope'" in result.stderr
+    assert api.requests == []

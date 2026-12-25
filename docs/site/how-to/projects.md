@@ -208,7 +208,7 @@ directory); for a hosted repository it is a pushed commit.
 <!-- not tested: commits and deploys the page's Python asset, whose environment needs a lock and the public package index; the steps run in the example `train-and-predict` -->
 ```bash
 git init && git add -A && git commit -m "Add station scores"
-lakana repo add analytics --kind local --url "$PWD"      # once, admin
+lakana repo create analytics --kind local --url "$PWD"      # once, admin
 lakana deploy --env dev
 ```
 
@@ -243,7 +243,7 @@ So deploy A first, run it once, then deploy B.
 ```bash
 lakana secret create github-token --env prod --value token=ghp_…   # per environment
 lakana secret create github-token --env dev  --value token=ghp_…
-lakana repo add analytics --kind https --url https://github.com/acme/analytics.git \
+lakana repo create analytics --kind https --url https://github.com/acme/analytics.git \
     --credential-secret github-token --default-ref main
 ```
 
@@ -268,7 +268,7 @@ secret goes.
   only**: a `.git` file, `objects/info/alternates` or `commondir` inside a repository can point
   outside the roots, so never put repositories you did not create under one.
 
-`lakana repo remove NAME --yes` deletes a repository and its deploy history, but only while no
+`lakana repo delete NAME --yes` deletes a repository and its deploy history, but only while no
 environment has a current deployment from it: undeploy it there first. Deploy keys Lakana made
 for it stay valid until you remove them at the git host and revoke their secrets
 ([Connect a repository](connect-a-repository.md#remove-a-repository)).
@@ -285,7 +285,7 @@ lakana repo test analytics --env prod
 
 The worker runs `git ls-remote` exactly as a deploy fetches (the repository's own known hosts,
 the environment's secret) and fetches nothing. It prints `ok: …`, or the outcome and the next
-step, and exits 1 unless it is `ok`:
+step, and exits 13 unless it is `ok`:
 
 | Outcome | What to do |
 |---|---|
@@ -307,13 +307,13 @@ lakana deploy --env dev [--ref main] [--dry-run]
 lakana rollback --env dev --to-previous      # or --to <full sha>
 lakana deploys list --env dev [--repo analytics] [--limit N]
 lakana deploys list --all-environments       # every environment you may read, with an environment column
-lakana deployments --env dev
+lakana deployment --env dev
 lakana project-version show <id> --env dev
 lakana orphans --env dev                     # produced earlier, by no current deploy; --limit, --cursor
 ```
 
 A table, view or artifact that a current deployment builds is changed in git: `lakana table
-delete` and `lakana artifact drop` refuse it, naming the file that defines it, and nothing may be
+delete` and `lakana artifact delete` refuse it, naming the file that defines it, and nothing may be
 created under a name a deployment declares. Remove the asset and deploy; the table becomes an
 orphan, which you can then drop (see
 [Drop and restore a table](drop-and-restore-a-table.md#when-a-project-builds-the-table)).
@@ -437,7 +437,7 @@ Dropped** link opens the Dropped view.
 
 <!-- not tested: the optional parts in brackets and `RUN_ID` are the reader's to fill in; `run` with its selections and `runs list` run in the example `projects`, while `runs show`, `logs`, `cancel` and `resume` need the id of a run -->
 ```bash
-lakana run --env dev                                   # the whole DAG, waits, exit 0/1
+lakana run --env dev                                   # the whole DAG, waits, exit 0 or 13
 lakana run --env dev --select 'gold.*' --upstream      # gold and everything it reads
 lakana run --env dev --select silver.clean --downstream
 lakana run --env dev --no-wait                         # print the run id and return
@@ -463,7 +463,7 @@ a few seconds; at worst it is the worker's profiling of one task, at most 10 pro
 minutes each. `--timeout` bounds the whole wait, run and drift together. `lakana runs list` returns the newest 100 runs, or `--limit N` (1–1,000); `--status`, `--trigger`,
 `--job`, `--since` and `--repo` narrow it and a long list names the command for the next page (see
 [Find a run, a query or a deploy](find-a-run.md)). Exit 0 on
-success; 1 when the run fails, is cancelled or `--timeout` elapses, which covers the drift too (the run keeps going; the message names `lakana runs show RUN_ID --env ENV`); 7 when a run of the repository
+success; 13 when the run fails or is cancelled; 14 when `--timeout` elapses, which covers the drift too (the run keeps going; the message names `lakana runs show RUN_ID --env ENV`); 7 when a run of the repository
 is already active. `--no-wait` prints only the id.
 
 A task that has not started says why: the task table of `lakana runs show` has a `waiting_for`
@@ -601,7 +601,7 @@ queued or running there: the message names that deploy (`Deploy 7c1f… of 'anal
 'dev'; wait for it to finish before undeploying.`). Follow it with `lakana deploys show ID --env
 dev` and undeploy once it has finished. A dry run does not hold it. A deploy you ask for after the
 undeploy deploys the repository again, without the identity the undeploy removed: bind it again
-with `lakana deployments set-run-as` before its runs need it.
+with `lakana deployment set-run-as` before its runs need it.
 
 Through the API, `DELETE /api/v1/environments/{env}/deployments/{repo}` takes an optional
 `expected_project_version_id`, the `project_version_id` you read from the deployment: when the
@@ -725,9 +725,9 @@ whoever triggered it:
 
 <!-- not tested: needs a service account `etl-prod` and a protected `prod` environment, which the one-instance examples do not set up -->
 ```bash
-lakana deployments set-run-as analytics --env prod --principal etl-prod
-lakana deployments --env prod            # shows run_as per repository
-lakana deployments set-run-as analytics --env prod --clear
+lakana deployment set-run-as analytics --env prod --principal etl-prod
+lakana deployment --env prod            # shows run_as per repository
+lakana deployment set-run-as analytics --env prod --clear
 ```
 
 In the web interface, an environment's page under **Settings › Environments** lists its

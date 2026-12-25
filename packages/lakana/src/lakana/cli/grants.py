@@ -19,7 +19,7 @@ grant_app = typer.Typer(help="Manage grants.", no_args_is_help=True)
 _PRINCIPAL = Annotated[str | None, typer.Option("--principal", help="Principal name.")]
 _GROUP = Annotated[str | None, typer.Option("--group", help="Group name.")]
 _ENV = Annotated[str | None, typer.Option("--env", help="Environment.")]
-_NS = Annotated[str | None, typer.Option("--ns", help="Namespace (dotted).")]
+_NS = Annotated[str | None, typer.Option("--namespace", help="Namespace (dotted).")]
 _TABLE = Annotated[str | None, typer.Option("--table", help="Table name.")]
 
 
@@ -337,7 +337,7 @@ def list_grants(
     Filters combine. `--principal` and `--group` list the grants made to them (not those a
     principal has through its groups: `lakana access explain` says that). `--action` lists the
     grants that give an action, by itself or through a role; `--role` those of exactly one role
-    (not with `--action`). `--env`, with `--ns` and `--table`,
+    (not with `--action`). `--env`, with `--namespace` and `--table`,
     lists the grants on exactly that object. `--kind INSTANCE` lists the grants on the whole
     instance, which apply to every environment, namespace and table; `--kind` with `--env` must
     name that object's kind. A long list prints a "More results" line with the command that
@@ -420,9 +420,9 @@ def list_grants(
     if any(grant.note for grant in grants):
         columns.append("note")
         footnotes["note"] = "\n".join([_NO_EFFECT_LINE, *_revoke_lines(grants, subject_of)])
-    _output.emit(
+    _output.emit_page(
         state,
-        grants,
+        page,
         columns=columns,
         droppable=droppable,
         derived={"subject": subject_of, "note": _marker, _GIVES: _gives},
@@ -438,7 +438,7 @@ def list_grants(
             "--action": wanted,
             "--role": exact_role,
             "--env": env,
-            "--ns": ns,
+            "--namespace": ns,
             "--table": table,
             "--kind": level,
             "--limit": limit,

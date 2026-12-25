@@ -13,6 +13,7 @@ from typing import Literal
 
 import httpx
 
+from lakana._shown_url import holds_credentials
 from lakana.errors import AuthenticationError, ConfigError, InvalidResponse, LakanaConnectionError
 
 Provider = Literal["github", "gitlab"]
@@ -61,6 +62,65 @@ GITLAB_ONE_SUBMISSION = (
     f"second command with {TOKEN_VARIABLE} set to it, or run each in a job of its own."
 )
 """Added to the server's refusal of a replayed ID token when it came from a variable."""
+
+
+_CREDENTIALS_IN_URL = (
+    "A CI job cannot sign in at a server address with a user or password in it: they are sent in "
+    "place of the CI token. Leave them out of the address."
+)
+"""Without a client of the caller's own, which may send requests in another way."""
+
+_AUDIENCE_NEEDED = (
+    "The server's address has an @ in it, which can belong to a user or password, so it is not "
+    "sent to GitHub as the audience. Name the audience: pass audience=, or set "
+    "LAKANA_OIDC_AUDIENCE, to the server's LAKANA_CI_OIDC__AUDIENCE."
+)
+
+
+def refuse_credentials(url: str) -> None:
+    """Refuse a server address with a user or password for a sign-in with an ID token.
+
+    Parameters
+    ----------
+    url
+        The Lakana server's address.
+
+    Raises
+    ------
+    ConfigError
+        If it has one; the address is not repeated.
+    """
+    if holds_credentials(url):
+        raise ConfigError(_CREDENTIALS_IN_URL)
+
+
+def choose_audience(audience: str | None, url: str, environ: Mapping[str, str]) -> str:
+    """Choose the audience to ask GitHub for.
+
+    Parameters
+    ----------
+    audience
+        The one asked for; `None` reads `LAKANA_OIDC_AUDIENCE`.
+    url
+        The Lakana server's address, the audience when neither names one.
+    environ
+        The environment.
+
+    Returns
+    -------
+    str
+        The audience.
+
+    Raises
+    ------
+    ConfigError
+        If only the address is left and it has an ``@``: a password with a ``/`` in it cannot be
+        told from a path, and GitHub must not get one.
+    """
+    named = audience or environ.get(AUDIENCE_VARIABLE)
+    if not named and "@" in url:
+        raise ConfigError(_AUDIENCE_NEEDED)
+    return named or url
 
 
 def resolve_provider(provider: str | None, environ: Mapping[str, str]) -> Provider | None:

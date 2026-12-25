@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import get_args
 
 import typer
@@ -311,7 +312,28 @@ def _first_sentence(text: str) -> str:
     return match.group(1) if match else first
 
 
-def render_cli_pages(app: typer.Typer, prog: str = "lakana") -> dict[str, str]:
+def _exit_code_table(exit_codes: Mapping[int, str]) -> list[str]:
+    """Render what each exit code means.
+
+    Parameters
+    ----------
+    exit_codes
+        The meaning of each code, in Markdown.
+
+    Returns
+    -------
+    list of str
+        The section's lines; none without codes.
+    """
+    if not exit_codes:
+        return []
+    rows = [f"| {code} | {meaning} |" for code, meaning in exit_codes.items()]
+    return ["## Exit codes", "", "| Code | Meaning |", "|---|---|", *rows, ""]
+
+
+def render_cli_pages(
+    app: typer.Typer, prog: str = "lakana", exit_codes: Mapping[int, str] | None = None
+) -> dict[str, str]:
     """Render the CLI reference: an index, the top-level commands, and one page per group.
 
     Parameters
@@ -320,6 +342,8 @@ def render_cli_pages(app: typer.Typer, prog: str = "lakana") -> dict[str, str]:
         The Typer app.
     prog
         The program name the commands are typed with.
+    exit_codes
+        What each exit code of the program means, for a table on the index; none without it.
 
     Returns
     -------
@@ -348,6 +372,7 @@ def render_cli_pages(app: typer.Typer, prog: str = "lakana") -> dict[str, str]:
         f"Usage: `{' '.join([prog, *root.collect_usage_pieces(ctx)])}`",
         "",
         *_param_table(root, ctx),
+        *_exit_code_table(exit_codes or {}),
         "## Commands",
         "",
     ]

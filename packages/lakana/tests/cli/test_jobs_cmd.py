@@ -382,7 +382,7 @@ def test_list_as_json_is_the_whole_object(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", _JOBS, json={"items": [_job()], "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "--output", "json", "job", "list", "--env", "dev")
-    body = json.loads(result.stdout)
+    body = json.loads(result.stdout)["items"]
     assert body[0]["name"] == "daily" and body[0]["next_run_local"].endswith("+02:00")
 
 
@@ -639,11 +639,11 @@ def test_notify_test_waits_for_the_delivery_and_exits_0_when_it_arrives(tmp_path
     assert [r.method for r in api.requests] == ["POST", "GET", "GET", "GET"]
 
 
-def test_notify_test_prints_the_refusal_and_the_next_step_and_exits_1(tmp_path: Path) -> None:
+def test_notify_test_prints_the_refusal_and_the_next_step_and_exits_13(tmp_path: Path) -> None:
     reason = "the address is private; allow it with LAKANA_WEBHOOK__ALLOW_HOSTS"
     api = _api_with_answers(_delivery("failed", attempts=1, last_result=reason))
     result = _notify_test(tmp_path, api)
-    assert result.exit_code == 1
+    assert result.exit_code == 13
     err = _plain(result.stderr)
     assert f"failed: {reason}" in err
     assert "lakana job notify-test daily --env dev" in err
@@ -656,7 +656,7 @@ def test_notify_test_that_is_still_trying_names_the_command_to_look_later(
         _delivery(attempts=2, last_result="the server answered 503, will try again")
     )
     result = _notify_test(tmp_path, api)
-    assert result.exit_code == 1
+    assert result.exit_code == 14
     err = _plain(result.stderr)
     assert "still trying (attempt 2 of 5)" in err
     assert f"lakana job notification {_DELIVERY} --env dev" in err
@@ -667,7 +667,7 @@ def test_notify_test_before_any_attempt_says_a_worker_has_not_picked_it_up(
     tmp_path: Path,
 ) -> None:
     result = _notify_test(tmp_path, _api_with_answers(_delivery()))
-    assert result.exit_code == 1
+    assert result.exit_code == 14
     assert "no attempt yet" in _plain(result.stderr)
 
 
@@ -765,12 +765,12 @@ def test_runs_show_of_a_run_without_notifications_prints_no_section(tmp_path: Pa
     assert "Notifications" not in out
 
 
-def test_notify_test_as_json_that_failed_still_exits_1_and_prints_only_json(
+def test_notify_test_as_json_that_failed_still_exits_13_and_prints_only_json(
     tmp_path: Path,
 ) -> None:
     api = _api_with_answers(_delivery("failed", attempts=1, last_result="the server answered 404"))
     result = _notify_test(tmp_path, api, "--output", "json")
-    assert result.exit_code == 1
+    assert result.exit_code == 13
     assert json.loads(result.stdout)["last_result"] == "the server answered 404"
     assert result.stderr == ""
 

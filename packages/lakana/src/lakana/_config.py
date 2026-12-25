@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lakana._shown_url import without_credentials
 from lakana._tokens import mask_token
 from lakana.errors import ConfigError
 
@@ -36,7 +37,7 @@ class ResolvedConfig:
     token: str = field(repr=False)
 
     def __repr__(self) -> str:
-        """Return a repr with the token masked.
+        """Return a repr with the token masked and the URL without credentials.
 
         Returns
         -------
@@ -44,7 +45,8 @@ class ResolvedConfig:
             `"ResolvedConfig(url='...', token='lakana_pat_<key>_***')"`, never
             including the token's secret part.
         """
-        return f"ResolvedConfig(url={self.url!r}, token={mask_token(self.token)!r})"
+        url = without_credentials(self.url)
+        return f"ResolvedConfig(url={url!r}, token={mask_token(self.token)!r})"
 
 
 def default_config_path(environ: Mapping[str, str] | None = None) -> Path:

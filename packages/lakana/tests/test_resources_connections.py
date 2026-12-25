@@ -374,7 +374,7 @@ def test_a_test_nobody_took_times_out_naming_the_worker(monkeypatch: pytest.Monk
     assert str(raised.value) == (
         "the test of `crm-db` is still queued after 60s: no worker has taken it. A worker "
         "of either runner runs connection tests: check that one is running (`docker compose "
-        "ps worker`, or the `lakana local` terminal). Look again "
+        "ps worker`, or the terminal of `lakana server start --local`). Look again "
         f"with lakana connection test crm-db --env prod --id {_TEST_ID}"
     )
 
@@ -387,7 +387,8 @@ def test_a_test_a_worker_took_times_out_naming_its_log(monkeypatch: pytest.Monke
 
     assert str(raised.value).startswith("the test of `crm-db` is still running after 10s: ")
     assert (
-        "read the worker's log (`docker compose logs worker`, or the `lakana local` terminal)"
+        "read the worker's log (`docker compose logs worker`, or the terminal of "
+        "`lakana server start --local`)"
     ) in str(raised.value)
     assert str(raised.value).endswith(f"--env prod --id {_TEST_ID}")
 
@@ -730,8 +731,9 @@ def test_test_all_times_out_naming_the_open_ones(monkeypatch: pytest.MonkeyPatch
         "lakana connection test a --env prod --id t-a), `b` is still running (look again with "
         "lakana connection test b --env prod --id t-b). No worker has taken a queued test: "
         "check that a worker of either runner is running (`docker compose ps worker`, or the "
-        "`lakana local` terminal). A worker took a running test: read the worker's log "
-        "(`docker compose logs worker`, or the `lakana local` terminal)."
+        "terminal of `lakana server start --local`). A worker took a running test: read the "
+        "worker's log "
+        "(`docker compose logs worker`, or the terminal of `lakana server start --local`)."
     )
 
     one, _ = _test_all_api(
@@ -762,5 +764,5 @@ def test_test_all_with_only_running_tests_names_only_the_workers_log(
     assert "No worker has taken" not in str(raised.value)
     assert str(raised.value).endswith(
         "A worker took a running test: read the worker's log "
-        "(`docker compose logs worker`, or the `lakana local` terminal)."
+        "(`docker compose logs worker`, or the terminal of `lakana server start --local`)."
     )

@@ -50,7 +50,7 @@ def list_links(ctx: typer.Context) -> None:
         The Typer context.
     """
     state = state_of(ctx)
-    _output.emit(state, list(state.client().recovery_links.iter(page_size=WHOLE_LIST_PAGE)))
+    _output.emit_list(state, list(state.client().recovery_links.iter(page_size=WHOLE_LIST_PAGE)))
 
 
 @recovery_app.command("withdraw")

@@ -11,6 +11,7 @@ import typer
 from lakana._http import WHOLE_LIST_PAGE
 from lakana._models import Job, Trigger
 from lakana.cli import _output
+from lakana.cli._exit_codes import NOT_OK_EXIT_CODE, TIMEOUT_EXIT_CODE
 from lakana.cli._paging import ORDER, sort_option
 from lakana.cli._state import resolve_environment, state_of
 from lakana.cli.deploys import resolve_repository
@@ -246,7 +247,7 @@ def list_jobs(
             page_size=WHOLE_LIST_PAGE,
         )
     )
-    _output.emit(
+    _output.emit_list(
         state,
         jobs,
         columns=_COLUMNS,
@@ -320,9 +321,9 @@ def run_job(
 ) -> None:
     """Start job NAME now; if its project is busy, the start waits and begins when it is free.
 
-    Exit 0 when the run succeeds, 1 when it fails, is cancelled or the timeout elapses. When the
-    start waits, the command prints what it waits for and exits 0: that means accepted, not run;
-    a script that needs the result follows the run it names with `lakana runs show`.
+    Exit 0 when the run succeeds, 13 when it fails or is cancelled, 14 when the timeout elapses.
+    When the start waits, the command prints what it waits for and exits 0: that means accepted,
+    not run; a script that needs the result follows the run it names with `lakana runs show`.
 
     Parameters
     ----------
@@ -412,8 +413,8 @@ def resume(ctx: typer.Context, name: _NAME, env: _ENV = None, repo: _REPO = None
 def notify_test(ctx: typer.Context, name: _NAME, env: _ENV = None, repo: _REPO = None) -> None:
     """Send a test message to job NAME's webhook and wait up to 30 seconds for the result.
 
-    The message carries clearly fake run data. Exit 0 when it was delivered; 1 when the webhook
-    refused it or was not reached (the reason is printed), and also 1 when it is still being
+    The message carries clearly fake run data. Exits 0 when it was delivered, 13 when the webhook
+    refused it or was not reached (the reason is printed), and 14 when it is still being
     tried after the wait (look later with `lakana job notification`). Needs the deploy right.
 
     Parameters
@@ -430,7 +431,7 @@ def notify_test(ctx: typer.Context, name: _NAME, env: _ENV = None, repo: _REPO =
     Raises
     ------
     typer.Exit
-        With 1 unless the message was delivered.
+        With 13 when the message was not delivered, 14 when that is not known yet.
     """
     state = state_of(ctx)
     repository = resolve_repository(repo)
@@ -468,7 +469,7 @@ def notify_test(ctx: typer.Context, name: _NAME, env: _ENV = None, repo: _REPO =
                 else "still queued (no attempt yet; is a worker running?)"
             )
             typer.echo(f"{tried}; see '{later}'.", err=True)
-    raise typer.Exit(1)
+    raise typer.Exit(NOT_OK_EXIT_CODE if delivery.state == "failed" else TIMEOUT_EXIT_CODE)
 
 
 @job_app.command("notification")

@@ -97,7 +97,7 @@ def read(
     Raises
     ------
     CliError
-        As `read_file` raises it, or the size refusal (exit 2) when the child ran out of
+        As `read_file` raises it, or the size refusal (exit 10) when the child ran out of
         memory or was killed.
     """
     from lakana.cli.load import read_file
@@ -154,7 +154,7 @@ def failure(path: Path, limit: int, code: int, stderr: bytes) -> CliError:
     Returns
     -------
     CliError
-        The child's own refusal; the size refusal (exit 2) when it ran out of memory, was
+        The child's own refusal; the size refusal (exit 10) when it ran out of memory, was
         killed, or could not start a thread under the cap (the C library then aborts with exit
         127 and says so; the only case told by its words, as no type crosses a process); else an
         unreadable file (exit 8) with the last line it wrote.

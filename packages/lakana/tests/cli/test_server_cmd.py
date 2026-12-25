@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import signal
 import socket
@@ -12,13 +13,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TextIO
 
 import pytest
 from conftest import FakeApi, invoke, make_state
 from scripts.test_support.ports import closed_port
 from typer.testing import Result
 
-from lakana.cli import _profiles, server
+from lakana.cli import _output, _profiles, server
 from lakana.cli._filelock import try_locked
 from lakana.cli.local._datadir import DataDir, prepare_data_dir
 from lakana.cli.local._pidfile import write_pidfile
@@ -58,6 +60,7 @@ class FakeSupervisor:
     worker_pid: int = 4343
     calls: list[str] = field(default_factory=list)
     config: SupervisorConfig | None = None
+    out: TextIO | None = None
 
     def migrate(self) -> None:
         """Record the call and raise `migrate_error`, if set."""
@@ -126,13 +129,15 @@ def _install_fake_supervisor(monkeypatch: pytest.MonkeyPatch, fake: FakeSupervis
         The fake supervisor to return; its `config` is filled in.
     """
 
-    def factory(config: SupervisorConfig) -> FakeSupervisor:
-        """Return `fake`, recording the config it was built with.
+    def factory(config: SupervisorConfig, out: TextIO) -> FakeSupervisor:
+        """Return `fake`, recording what it was built with.
 
         Parameters
         ----------
         config
             The supervisor configuration `start` built.
+        out
+            Where the children's output goes.
 
         Returns
         -------
@@ -140,6 +145,7 @@ def _install_fake_supervisor(monkeypatch: pytest.MonkeyPatch, fake: FakeSupervis
             `fake`.
         """
         fake.config = config
+        fake.out = out
         return fake
 
     monkeypatch.setattr(server, "make_supervisor", factory)
@@ -194,7 +200,7 @@ def test_a_python_without_waitid_is_refused_before_anything_is_started(
 
     result = invoke(make_state(tmp_path, FakeApi()), *_start_args(tmp_path / "data"))
 
-    assert result.exit_code == 2
+    assert result.exit_code == 3
     err = " ".join(result.stderr.split())
     assert "this Python lacks os.waitid, which the worker needs to supervise query processes" in err
     assert "(macOS has it from Python 3.13)" in err
@@ -245,18 +251,20 @@ def test_missing_extra_exits_3_with_the_install_hint(
     assert 'pip install "lakana[server]"' in result.stderr
 
 
-def test_port_in_use_exits_2_without_calling_the_supervisor(
+def test_port_in_use_exits_11_without_calling_the_supervisor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A port already in use is refused before any child is built."""
     monkeypatch.setattr(server, "port_free", lambda port: False)
 
-    def fail(config: SupervisorConfig) -> FakeSupervisor:
+    def fail(config: SupervisorConfig, out: TextIO) -> FakeSupervisor:
         """Fail the test if the supervisor is ever built.
 
         Parameters
         ----------
         config
+            Unused.
+        out
             Unused.
 
         Raises
@@ -279,7 +287,7 @@ def test_port_in_use_exits_2_without_calling_the_supervisor(
         "9999",
     )
 
-    assert result.exit_code == 2
+    assert result.exit_code == 11
     assert "9999" in result.stderr
     err = " ".join(result.stderr.split())
     assert "Error: Port 9999 is in use." in err
@@ -339,7 +347,7 @@ def test_a_held_lock_refuses_start_before_migrate(
         assert held
         result = invoke(make_state(tmp_path, FakeApi()), *_start_args(data_dir_path))
 
-    assert result.exit_code == 2
+    assert result.exit_code == 7
     assert f"Lakana is already running from {root.root}" in result.stderr
     assert " at http://" not in result.stderr
     assert fake.calls == []
@@ -360,7 +368,7 @@ def test_a_held_lock_refuses_start_even_if_healthz_does_not_answer(
     with try_locked(root.lock_path):
         result = invoke(make_state(tmp_path, FakeApi()), *_start_args(data_dir_path))
 
-    assert result.exit_code == 2
+    assert result.exit_code == 7
     assert "already running" in result.stderr
     assert "at http://localhost:8765" in result.stderr
     assert root.server_pid.exists()
@@ -381,7 +389,7 @@ def test_a_free_lock_with_a_live_healthy_pidfile_still_refuses(
 
     result = invoke(make_state(tmp_path, FakeApi()), *_start_args(data_dir_path))
 
-    assert result.exit_code == 2
+    assert result.exit_code == 7
     assert "already running" in result.stderr
     assert fake.calls == []
     assert root.server_pid.exists()
@@ -649,7 +657,8 @@ def test_the_ready_line_is_flushed_before_watch(
     monkeypatch.setattr(server, "pid_alive", lambda pid: False)
     data_dir_path = tmp_path / "data"
     fake_stdout = _RecordingStdout()
-    monkeypatch.setattr(server, "sys", SimpleNamespace(stdout=fake_stdout, stderr=sys.stderr))
+    for module in (server, _output):
+        monkeypatch.setattr(module, "sys", SimpleNamespace(stdout=fake_stdout, stderr=sys.stderr))
     fake = _FlushOrderSupervisor(fake_stdout=fake_stdout)
     _install_fake_supervisor(monkeypatch, fake)
     api = FakeApi()
@@ -718,7 +727,7 @@ def test_first_run_warns_before_replacing_a_non_loopback_local_profile(
     _profiles.set_profile(
         state.profile_path(),
         "local",
-        url="https://lakana.example.com",
+        url="https://user:s3cret@lakana.example.com",
         token="lakana_pat_remote_token",
         default_environment=None,
     )
@@ -728,7 +737,8 @@ def test_first_run_warns_before_replacing_a_non_loopback_local_profile(
     )
 
     assert result.exit_code == 0, result.stderr
-    assert "https://lakana.example.com" in result.stderr
+    assert "pointed at 'https://lakana.example.com'," in result.stderr
+    assert "s3cret" not in result.stderr
     profiles = _profiles.load(state.profile_path())
     local = profiles["profiles"]["local"]
     assert local["url"] == "http://127.0.0.1:8765"
@@ -896,7 +906,7 @@ def test_later_run_leaves_a_non_loopback_local_profile_untouched_and_warns(
     _profiles.set_profile(
         state.profile_path(),
         "local",
-        url="https://lakana.example.com",
+        url="https://user:s3cret@lakana.example.com",
         token="lakana_pat_remote_token",
         default_environment="dev",
     )
@@ -907,11 +917,11 @@ def test_later_run_leaves_a_non_loopback_local_profile_untouched_and_warns(
 
     assert result.exit_code == 0, result.stderr
     assert "Updated profile 'local'" not in result.stderr
-    assert "points at" in result.stderr
-    assert "https://lakana.example.com" in result.stderr
+    assert "points at 'https://lakana.example.com'," in result.stderr
+    assert "s3cret" not in result.stderr
     profiles = _profiles.load(state.profile_path())
     local = profiles["profiles"]["local"]
-    assert local["url"] == "https://lakana.example.com"
+    assert local["url"] == "https://user:s3cret@lakana.example.com"
     assert local["token"] == "lakana_pat_remote_token"
 
 
@@ -1138,10 +1148,10 @@ def test_ctrl_c_during_first_run_setup_cleans_up_without_a_profile(
     assert "local" not in profiles.get("profiles", {})
 
 
-def test_migration_failure_exits_1_with_the_output_tail(
+def test_migration_failure_exits_11_with_the_output_tail(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A `SupervisorError` from `migrate` exits 1, printing the message and output."""
+    """A `SupervisorError` from `migrate` exits 11, printing the message and output."""
     _stub_environment(monkeypatch)
     monkeypatch.setattr(server, "pid_alive", lambda pid: False)
     fake = FakeSupervisor(
@@ -1160,13 +1170,13 @@ def test_migration_failure_exits_1_with_the_output_tail(
         "8765",
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 11
     assert "Error: lakana-server migrate exited with code 3" in result.stderr
     assert "boom" in result.stderr
     assert "stop" in fake.calls
 
 
-def test_migration_failure_with_no_output_still_exits_1(
+def test_migration_failure_with_no_output_still_exits_11(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A `SupervisorError` with no captured output (the default) is handled too."""
@@ -1186,12 +1196,14 @@ def test_migration_failure_with_no_output_still_exits_1(
         "8765",
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 11
     assert "Error: lakana-server migrate exited with code 1" in result.stderr
 
 
-def test_watch_exit_code_propagates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`watch()` returning a non-zero code becomes `start`'s own exit code."""
+def test_a_child_that_ends_by_itself_exits_11(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The child's own code would mean something else to a script."""
     _stub_environment(monkeypatch)
     monkeypatch.setattr(server, "pid_alive", lambda pid: False)
     fake = FakeSupervisor(watch_code=2)
@@ -1210,7 +1222,7 @@ def test_watch_exit_code_propagates(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         "8765",
     )
 
-    assert result.exit_code == 2
+    assert result.exit_code == 11
 
 
 def test_a_write_pidfile_failure_is_reported_as_a_clean_error(
@@ -1254,7 +1266,7 @@ def test_a_write_pidfile_failure_is_reported_as_a_clean_error(
         "8765",
     )
 
-    assert result.exit_code == 3
+    assert result.exit_code == 8
     assert "simulated disk failure" in result.stderr
 
 
@@ -1282,7 +1294,7 @@ def test_a_pidfile_that_is_a_directory_is_a_clean_error_on_start(
         "8765",
     )
 
-    assert result.exit_code == 3
+    assert result.exit_code == 8
     assert str(root.server_pid) in result.stderr
 
 
@@ -1298,7 +1310,7 @@ def test_a_pidfile_that_is_a_directory_is_a_clean_error_on_status(
         make_state(tmp_path, FakeApi()), "server", "status", "--data-dir", str(data_dir_path)
     )
 
-    assert result.exit_code == 3
+    assert result.exit_code == 8
     assert str(root.server_pid) in result.stderr
 
 
@@ -1349,7 +1361,7 @@ def test_pidfile_removal_attempts_both_files_and_still_restores_sigterm(
         "8765",
     )
 
-    assert result.exit_code == 3
+    assert result.exit_code == 8
     assert "simulated removal failure" in result.stderr
     root = DataDir(data_dir_path)
     assert attempted == [root.server_pid, root.worker_pid]
@@ -1627,7 +1639,7 @@ def test_status_resolves_a_relative_data_dir_to_an_absolute_path(
         "data",
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 12
     payload = json.loads(result.stdout)
     assert payload["data_dir"] == str(tmp_path / "data")
 
@@ -1690,7 +1702,7 @@ def test_status_does_not_create_the_data_directory_or_lock(tmp_path: Path) -> No
         make_state(tmp_path, FakeApi()), "server", "status", "--data-dir", str(data_dir_path)
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 12
     assert not data_dir_path.exists()
 
 
@@ -1704,7 +1716,7 @@ def test_status_reports_not_running_with_no_pidfiles(tmp_path: Path) -> None:
         str(tmp_path / "data"),
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 12
 
 
 def test_status_reports_not_running_for_a_stale_pidfile(
@@ -1725,7 +1737,7 @@ def test_status_reports_not_running_for_a_stale_pidfile(
         str(data_dir_path),
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 12
 
 
 def test_make_supervisor_builds_a_real_supervisor() -> None:
@@ -1734,7 +1746,7 @@ def test_make_supervisor_builds_a_real_supervisor() -> None:
         server_cmd=["x"], worker_cmd=["y"], migrate_cmd=["z"], env={}, health_url="http://x/healthz"
     )
 
-    assert isinstance(server.make_supervisor(config), Supervisor)
+    assert isinstance(server.make_supervisor(config, io.StringIO()), Supervisor)
 
 
 def test_probe_health_against_a_closed_port_is_false() -> None:
@@ -1992,7 +2004,8 @@ def test_the_ready_line_is_the_last_thing_start_prints(
     _stub_environment(monkeypatch)
     monkeypatch.setattr(server, "pid_alive", lambda pid: False)
     fake_stdout = _RecordingStdout()
-    monkeypatch.setattr(server, "sys", SimpleNamespace(stdout=fake_stdout, stderr=sys.stderr))
+    for module in (server, _output):
+        monkeypatch.setattr(module, "sys", SimpleNamespace(stdout=fake_stdout, stderr=sys.stderr))
     _install_fake_supervisor(monkeypatch, FakeSupervisor())
     api = FakeApi()
     api.on("POST", "/api/v1/environments", status=201, json=_DEV)
@@ -2003,6 +2016,39 @@ def test_the_ready_line_is_the_last_thing_start_prints(
     assert result.exit_code == 0, result.stderr
     writes = [call for call in fake_stdout.calls if call.startswith("write:")]
     assert writes[-1].startswith("write:Lakana is running at")
+
+
+def test_start_in_json_prints_one_object_and_its_childrens_output_goes_to_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stdout is the status and the address; the logs of the children are on stderr."""
+    _stub_environment(monkeypatch)
+    monkeypatch.setattr(server, "pid_alive", lambda pid: False)
+
+    class Chatty(FakeSupervisor):
+        """A supervisor whose children write a line while it watches them."""
+
+        def watch(self) -> int:
+            """Write what a child says.
+
+            Returns
+            -------
+            int
+                `watch_code`.
+            """
+            assert self.out is not None
+            self.out.write("server | Application startup complete\n")
+            return super().watch()
+
+    _install_fake_supervisor(monkeypatch, Chatty())
+    api = FakeApi()
+    api.on("POST", "/api/v1/environments", status=201, json=_DEV)
+
+    result = invoke(make_state(tmp_path, api), "--output", "json", *_start_args(tmp_path / "data"))
+
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout) == {"status": "ok", "url": "http://localhost:8765"}
+    assert "server | Application startup complete" in result.stderr
 
 
 _LOCAL_LINK = "http://localhost:8765/sign-in/k1#s=topsecret"

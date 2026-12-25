@@ -8,17 +8,17 @@ cd "$WORK"
 lakana table create silver.orders --column id:long --column 'status:string?'
 
 uuid() {
-  # uuid JSON_TEXT: print the `uuid` of `lakana table get` output.
+  # uuid JSON_TEXT: print the `uuid` of `lakana table show` output.
   python3 -c 'import json,sys; print(json.loads(sys.argv[1])["uuid"])' "$1"
 }
 
-before=$(uuid "$(lakana --output json table get silver.orders)")
+before=$(uuid "$(lakana --output json table show silver.orders)")
 
 # docs:start drop
 lakana table delete silver.orders --yes
 # docs:end drop
 
-if lakana table get silver.orders >/dev/null 2>&1; then
+if lakana table show silver.orders >/dev/null 2>&1; then
   echo "the dropped table is still there" >&2
   exit 1
 fi
@@ -30,7 +30,7 @@ lakana table list silver --dropped
 out=$(lakana --output json table list silver --dropped)
 python3 -c '
 import json, sys
-(entry,) = json.loads(sys.argv[1])
+(entry,) = json.loads(sys.argv[1])["items"]
 assert entry["name"] == "orders" and entry["restorable"] is True, entry
 assert entry["purge_after"] > entry["dropped_at"], entry
 ' "$out"
@@ -39,8 +39,8 @@ assert entry["purge_after"] > entry["dropped_at"], entry
 lakana table undrop silver.orders
 # docs:end undrop
 
-test "$(uuid "$(lakana --output json table get silver.orders)")" = "$before"
-test "$(lakana --output json table list silver --dropped)" = "[]"
+test "$(uuid "$(lakana --output json table show silver.orders)")" = "$before"
+lakana --output json table list silver --dropped | python3 -c 'import json,sys; assert json.load(sys.stdin)["items"] == []'
 
 lakana table delete silver.orders --yes
 lakana table create silver.orders --column id:long
@@ -49,7 +49,7 @@ lakana table create silver.orders --column id:long
 lakana table undrop silver.orders --as orders_before
 # docs:end as
 
-test "$(uuid "$(lakana --output json table get silver.orders_before)")" = "$before"
+test "$(uuid "$(lakana --output json table show silver.orders_before)")" = "$before"
 
 # docs:start purge
 lakana table delete silver.orders_before --purge --yes
@@ -69,13 +69,13 @@ esac
 mkdir -p "$WORK/sandbox"
 lakana env create sandbox --storage-root "file://$WORK/sandbox"
 lakana table create silver.events --column id:long --env sandbox
-events=$(uuid "$(lakana --output json table get silver.events --env sandbox)")
+events=$(uuid "$(lakana --output json table show silver.events --env sandbox)")
 
 # docs:start env-delete
 lakana env delete sandbox --yes
 # docs:end env-delete
 
-if lakana env get sandbox >/dev/null 2>&1; then
+if lakana env show sandbox >/dev/null 2>&1; then
   echo "the deleted environment is still there" >&2
   exit 1
 fi
@@ -87,7 +87,7 @@ lakana env list --deleted
 out=$(lakana --output json env list --deleted)
 python3 -c '
 import json, sys
-(entry,) = json.loads(sys.argv[1])
+(entry,) = json.loads(sys.argv[1])["items"]
 assert entry["name"] == "sandbox" and entry["purge_after"] > entry["deleted_at"], entry
 ' "$out"
 
@@ -95,8 +95,8 @@ assert entry["name"] == "sandbox" and entry["purge_after"] > entry["deleted_at"]
 lakana env restore sandbox
 # docs:end env-restore
 
-test "$(uuid "$(lakana --output json table get silver.events --env sandbox)")" = "$events"
-test "$(lakana --output json env list --deleted)" = "[]"
+test "$(uuid "$(lakana --output json table show silver.events --env sandbox)")" = "$events"
+lakana --output json env list --deleted | python3 -c 'import json,sys; assert json.load(sys.stdin)["items"] == []'
 
 # docs:start env-purge
 lakana env delete sandbox --purge --yes
@@ -159,7 +159,7 @@ printf '%s\n' '/* lakana' 'description: A table that stays.' '*/' 'SELECT 1 AS i
 git init -q
 git add -A
 git commit -q -m "A table the project builds"
-lakana repo add analytics --kind local --url "$PWD" >/dev/null
+lakana repo create analytics --kind local --url "$PWD" >/dev/null
 lakana deploy --env dev >/dev/null
 lakana run --env dev >/dev/null
 
@@ -168,7 +168,7 @@ lakana table delete silver.clean --env dev --yes
 status=$?
 set -e
 test "$status" -ne 0
-lakana table get silver.clean --env dev >/dev/null
+lakana table show silver.clean --env dev >/dev/null
 
 git rm -q assets/silver/clean.sql
 git commit -q -m "Stop building the table"
@@ -179,7 +179,7 @@ lakana orphans --env dev
 lakana table delete silver.clean --env dev --yes
 # docs:end drop-orphan
 
-if lakana table get silver.clean --env dev >/dev/null 2>&1; then
+if lakana table show silver.clean --env dev >/dev/null 2>&1; then
   echo "the dropped orphan is still there" >&2
   exit 1
 fi
@@ -196,10 +196,10 @@ lakana table rebuild silver.clean --env dev --reason "history columns lost after
 
 # The rebuild run builds the table again; wait for the table itself, not for any run.
 for _ in $(seq 1 60); do
-  lakana table get silver.clean --env dev >/dev/null 2>&1 && break
+  lakana table show silver.clean --env dev >/dev/null 2>&1 && break
   sleep 1
 done
-lakana table get silver.clean --env dev >/dev/null || {
+lakana table show silver.clean --env dev >/dev/null || {
   echo "the rebuild run did not build silver.clean within 60 s" >&2
   exit 1
 }

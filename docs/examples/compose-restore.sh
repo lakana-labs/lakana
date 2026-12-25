@@ -17,8 +17,8 @@ printf '{"token": "drill"}' | lakana secret create drill-secret --env dev --valu
 lakana table create bronze.drill --env prod --column id:long >/dev/null
 printf 'id\n7\n8\n' > drill.csv
 lakana table append bronze.drill drill.csv --env prod >/dev/null
-snapshot() { lakana --output json table get bronze.demo | python3 -c 'import json,sys; print(json.load(sys.stdin)["snapshot_id"])'; }
-secrets() { lakana --output json secret list --env dev | python3 -c 'import json,sys; print(sorted(x["name"] for x in json.load(sys.stdin)))'; }
+snapshot() { lakana --output json table show bronze.demo | python3 -c 'import json,sys; print(json.load(sys.stdin)["snapshot_id"])'; }
+secrets() { lakana --output json secret list --env dev | python3 -c 'import json,sys; print(sorted(x["name"] for x in json.load(sys.stdin)["items"]))'; }
 grants_before=$(lakana --output json grant list --env dev)
 secrets_before=$(secrets)
 snapshot_before=$(snapshot)
@@ -73,7 +73,7 @@ lakana runs list --env dev
 out=$(lakana --output json sql "SELECT id, name FROM bronze.demo ORDER BY id")
 python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == json.loads(sys.argv[2]), sys.argv[1]' "$out" "$rows"
 after=$(lakana --output json runs list --env dev)
-python3 -c 'import json,sys; ids=lambda t: sorted(r["id"] for r in json.loads(t)); assert ids(sys.argv[1]) == ids(sys.argv[2]) != [], sys.argv[2]' "$before" "$after"
+python3 -c 'import json,sys; ids=lambda t: sorted(r["id"] for r in json.loads(t)["items"]); assert ids(sys.argv[1]) == ids(sys.argv[2]) != [], sys.argv[2]' "$before" "$after"
 
 # The restore must be exact: the snapshot the backup saw is the current one again (not the one the
 # change after it made), the grants and secrets are the same, and the second environment's table

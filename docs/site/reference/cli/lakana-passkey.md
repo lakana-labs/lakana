@@ -9,6 +9,12 @@ Usage: `lakana passkey [OPTIONS] COMMAND [ARGS]...`
 
 List and remove passkeys; add one in the web interface.
 
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana passkey remove` | 2026-12-24 | 1.0.0 | `lakana passkey delete` |
+
 ## `lakana passkey list`
 
 Usage: `lakana passkey list [OPTIONS] [name]`
@@ -21,9 +27,9 @@ Another person's passkeys need the ADMIN role. A passkey that is not usable here
 |---|---|---|---|
 | `NAME` | text | none | The person (default: you). |
 
-## `lakana passkey remove`
+## `lakana passkey delete`
 
-Usage: `lakana passkey remove [OPTIONS] {name} {ID}`
+Usage: `lakana passkey delete [OPTIONS] {name} {ID}`
 
 Remove passkey ID of NAME.
 

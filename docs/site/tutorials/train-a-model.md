@@ -280,7 +280,7 @@ Tell Lakana where the repository is, and deploy it to `dev`:
 
 <!-- source: docs/examples/predict-churn/run.sh#deploy -->
 ```bash
-lakana repo add churn --kind local --url "$PWD"
+lakana repo create churn --kind local --url "$PWD"
 lakana deploy --env dev
 ```
 
@@ -868,7 +868,7 @@ Checks:
   gold.dim_customer: key_not_null (generated), key_unique (generated), surrogate_key_unique (generated)
   gold.fact_orders: key_not_null (generated), key_unique (generated)
   silver.customers: key_not_null (generated), key_unique (generated)
-warning: job `score_churn` has a schedule but no run principal is bound in `dev`; it does not run until an admin binds one with `lakana deployments set-run-as`
+warning: job `score_churn` has a schedule but no run principal is bound in `dev`; it does not run until an admin binds one with `lakana deployment set-run-as`
 Hint: run 'lakana run --env dev' to run what you just deployed.
 ```
 
@@ -881,7 +881,7 @@ give it the role of a data engineer in `dev`, and bind it to the deployment. The
 ```bash
 lakana principal create etl-dev --type SERVICE_ACCOUNT
 lakana grant create --principal etl-dev --role DATA_ENGINEER --kind ENVIRONMENT --env dev
-lakana deployments set-run-as churn --env dev --principal etl-dev
+lakana deployment set-run-as churn --env dev --principal etl-dev
 ```
 
 <!-- output: predict-churn#schedule-bind -->
@@ -1023,7 +1023,7 @@ her a token:
 ```bash
 lakana principal create ana --type USER
 lakana grant create --principal ana --action SUBMIT_QUERY --kind ENVIRONMENT --env dev
-lakana grant create --principal ana --action READ_TABLE --kind TABLE --env dev --ns gold --table churn_scores
+lakana grant create --principal ana --action READ_TABLE --kind TABLE --env dev --namespace gold --table churn_scores
 lakana token issue ana ana-laptop
 ```
 

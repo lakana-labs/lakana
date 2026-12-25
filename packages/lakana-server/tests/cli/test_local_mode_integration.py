@@ -205,7 +205,7 @@ def test_local_mode_start_query_and_stop(tmp_path: Path) -> None:
             "--port",
             str(_free_port()),
         )
-        assert second.returncode == 2, second.stderr
+        assert second.returncode == 7, second.stderr
         assert f"Lakana is already running from {data_dir}" in "".join(second.stderr.split("\n"))
 
         assert (
@@ -245,7 +245,7 @@ def test_local_mode_start_query_and_stop(tmp_path: Path) -> None:
         (data_dir / "server.pid").unlink()
         (data_dir / "worker.pid").unlink()
         third = _cli(env, "server", "start", "--local", "--data-dir", str(data_dir))
-        assert third.returncode == 2, third.stderr
+        assert third.returncode == 7, third.stderr
         flat = "".join(third.stderr.split("\n"))
         assert f"Lakana is already running from {data_dir}" in flat
         assert "at http://" not in flat
@@ -277,7 +277,7 @@ def test_local_mode_start_query_and_stop(tmp_path: Path) -> None:
     assert code == 0
     assert not (data_dir / "server.pid").exists()
     assert not (data_dir / "worker.pid").exists()
-    assert _cli(env, "server", "status", "--data-dir", str(data_dir)).returncode == 1
+    assert _cli(env, "server", "status", "--data-dir", str(data_dir)).returncode == 12
     # The lock goes with the supervisor: a fresh `start` is not refused.
     with try_locked(data_dir / "lock") as free:
         assert free

@@ -143,11 +143,11 @@ refused with `This environment's storage cannot be browsed: ... Type the locatio
 
 ## Look under raw/ from the command line
 
-`lakana raw ls` lists a folder the same way, one page at a time:
+`lakana raw list` lists a folder the same way, one page at a time:
 
 <!-- source: docs/examples/register-files-as-an-external-table/run.sh#ls -->
 ```bash
-lakana raw ls raw/orders --env dev
+lakana raw list raw/orders --env dev
 ```
 
 It prints each entry's name (a folder with a `/` after it), kind, size and the table that uses
@@ -178,6 +178,6 @@ restored; register it again (see [Drop and restore a table](drop-and-restore-a-t
 `TABLE_CREATED` in the audit log records the registration, by the person who did it, from the
 command line, the SDK or the web interface alike (see
 [Export and keep the audit log](export-and-keep-the-audit-log.md)). Each folder of `raw/` someone
-lists, with **Browse…**, `lakana raw ls` or the API, is recorded as `ACTIVITY_VIEWED` with the view
+lists, with **Browse…**, `lakana raw list` or the API, is recorded as `ACTIVITY_VIEWED` with the view
 `raw_files` and the folder, once per person and folder within `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`;
 if that record cannot be written, the listing is refused with 503 and shows nothing.

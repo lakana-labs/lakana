@@ -1997,7 +1997,7 @@ def test_an_xlsx_refusal_is_422_with_the_sentence_and_writes_no_export_event(
         "detail": (
             "This result has 3 rows; a spreadsheet holds at most 2 below its header row. "
             f"Download it as CSV instead: lakana query result {qid} --env dev --format csv "
-            f"--out query-{qid}.csv"
+            f"--output-file query-{qid}.csv"
         ),
         "code": "invalid",
     }
@@ -2421,7 +2421,7 @@ def test_a_column_no_file_holds_is_422_before_any_export_or_byte(
         refused = client.get(result_url(qid, f"format={result_format}"), headers=AUTH_HEADER)
         assert refused.status_code == 422, (result_format, refused.text)
         assert refused.json()["code"] == "invalid"
-        assert f"--format arrow --out query-{qid}.arrow" in refused.json()["detail"]
+        assert f"--format arrow --output-file query-{qid}.arrow" in refused.json()["detail"]
     assert len(_exports(client)) == exported
     assert client.app.state.result_file_limiter.try_acquire(admin) is None
 

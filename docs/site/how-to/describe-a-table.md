@@ -1,6 +1,6 @@
 # Describe a table
 
-After this guide a table and its columns carry a description that people see in `lakana table get`
+After this guide a table and its columns carry a description that people see in `lakana table show`
 and through the REST API. You know where the text comes from, how to change it by hand, and how to
 go back to the text in your project. You need a table (see [Getting started](../tutorials/getting-started.md))
 and to own it or to hold the right to drop it, which the data engineer and admin roles include.
@@ -46,19 +46,19 @@ lakana table describe silver.orders --column status --text "open, shipped or can
 A description is at most 4,000 characters and is not blank. A longer one is refused with the limit
 and a request to write a shorter one. A column must be in the table's schema now.
 
-`lakana table get` shows the table's text, whether it is your edit or the project's, and the text of
+`lakana table show` shows the table's text, whether it is your edit or the project's, and the text of
 each column:
 
 <!-- source: docs/examples/describe-a-table/run.sh#get -->
 ```bash
-lakana table get silver.orders
+lakana table show silver.orders
 ```
 
 With `--output json` the answer also says where each text came from: `description_source` is
 `edited` for your text and `project` for the header's.
 
 When the project's [glossary](../reference/glossary.md) links the table, or one of its columns, to a
-term, `lakana table get` ends the columns with a `Terms:` section: the terms of the table first,
+term, `lakana table show` ends the columns with a `Terms:` section: the terms of the table first,
 then `column: term id — name` for each column. You see it if you may read the environment as well as
 the table; without that right the section is left out.
 
@@ -148,12 +148,12 @@ FROM bronze.sales
 GROUP BY date, store_id, sku
 ```
 
-After a deploy and a run, `lakana table get` shows the model after the columns, with the newest
+After a deploy and a run, `lakana table show` shows the model after the columns, with the newest
 result of each check the header generates:
 
 <!-- source: docs/examples/see-a-tables-model/run.sh#get -->
 ```bash
-lakana table get gold.fact_sales --env dev
+lakana table show gold.fact_sales --env dev
 ```
 
 <!-- output: see-a-tables-model#get -->
@@ -241,7 +241,7 @@ over REST it is `model` in the table's body, `GET .../tables/{name}/references` 
 `?model_kind=fact` on the listing.
 
 **What you see depends on what you may read.** You need to be able to read the table. A reference
-to a table you may not read is not listed: `lakana table get` says how many there are
+to a table you may not read is not listed: `lakana table show` says how many there are
 (`1 more reference to a table you cannot read`), and so does `hidden_references` in the body.
 The same holds for the tables that reference this one (`3 more from tables you cannot read`,
 `hidden_incoming`). A hidden reference never says whether its target exists, and neither does its
@@ -259,7 +259,7 @@ check is left to mention. A message that names such a check in a way that cannot
 is replaced by ``This task's message is not shown: it names a check of a reference to a table you
 cannot read. The checks you may see are listed with the task.``; the checks it lists are still in
 `lakana runs show` and `lakana check list`. Key checks and hand-written checks are shown as before.
-The note of a table that was kept or not published (`lakana table get`) names only the checks you
+The note of a table that was kept or not published (`lakana table show`) names only the checks you
 may see. The free-text log of a task (`lakana runs logs`) is the same for everyone who reads the
 run, so it never shows the outcome or row count of a `ref_<column>` check (``check ref_store_id:
 outcome withheld from the log; see `lakana runs show RUN --env ENV` ``), and its `error:` line leaves such checks out. Notifications of a

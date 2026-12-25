@@ -45,7 +45,7 @@ def test_index_add_sends_the_fields_and_says_what_to_do_next(tmp_path: Path) -> 
     result = invoke(
         make_state(tmp_path, api),
         "index",
-        "add",
+        "create",
         "team",
         "--url",
         "https://pkgs.example.org/simple",
@@ -73,7 +73,7 @@ def test_index_add_quotes_a_secret_name_in_the_hint(tmp_path: Path) -> None:
 
 
 def _add_with_secret(tmp_path: Path, secret: str, index: str = "team") -> str:
-    """Run `index add` with a credential secret and return what it wrote to stderr.
+    """Run `index create` with a credential secret and return what it wrote to stderr.
 
     Parameters
     ----------
@@ -94,7 +94,7 @@ def _add_with_secret(tmp_path: Path, secret: str, index: str = "team") -> str:
     result = invoke(
         make_state(tmp_path, api),
         "index",
-        "add",
+        "create",
         index,
         "--url",
         "https://pkgs.example.org/simple",
@@ -124,7 +124,7 @@ def test_index_add_makes_no_request_to_the_secret_routes(tmp_path: Path) -> None
     result = invoke(
         make_state(tmp_path, api),
         "index",
-        "add",
+        "create",
         "team",
         "--url",
         "https://pkgs.example.org/simple",
@@ -143,7 +143,7 @@ def test_index_add_without_a_secret_gives_no_hint_and_json_stays_json(tmp_path: 
         "--output",
         "json",
         "index",
-        "add",
+        "create",
         "team",
         "--url",
         "https://pkgs.example.org/simple",
@@ -166,7 +166,7 @@ def test_index_add_with_a_secret_keeps_json_stdout_one_document(tmp_path: Path) 
         "--output",
         "json",
         "index",
-        "add",
+        "create",
         "team",
         "--url",
         "https://pkgs.example.org/simple",
@@ -226,10 +226,10 @@ def test_index_remove_needs_confirmation(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("DELETE", f"{_BASE}/team", status=204)
     state = make_state(tmp_path, api)
-    refused = invoke(state, "index", "remove", "team")
+    refused = invoke(state, "index", "delete", "team")
     assert refused.exit_code == 2
     assert api.requests == []
-    result = invoke(state, "index", "remove", "team", "--yes")
+    result = invoke(state, "index", "delete", "team", "--yes")
     assert result.exit_code == 0, result.output
     assert "Deleted package index team" in result.stdout
 
@@ -246,12 +246,12 @@ def test_a_name_with_control_characters_is_shown_escaped_in_every_message(
     api.on("DELETE", f"{_BASE}/{_HOSTILE}", status=204)
     state = make_state(tmp_path, api)
     added = invoke(
-        state, "index", "add", _HOSTILE, "--url", "https://x.example.org/s",
+        state, "index", "create", _HOSTILE, "--url", "https://x.example.org/s",
         "--credential-secret", _HOSTILE,
     )  # fmt: skip
     updated = invoke(state, "index", "update", _HOSTILE, "--clear", "credential_secret")
-    removed = invoke(state, "index", "remove", _HOSTILE, "--yes")
-    refused = invoke(state, "index", "remove", _HOSTILE)
+    removed = invoke(state, "index", "delete", _HOSTILE, "--yes")
+    refused = invoke(state, "index", "delete", _HOSTILE)
     for result in (added, updated, removed, refused):
         text = result.stdout + result.stderr + result.output
         assert "\x1b" not in text, text

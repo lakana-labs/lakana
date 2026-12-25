@@ -76,5 +76,5 @@ def test_configuration_ends_with_the_restart_line(tmp_path: Path) -> None:
 
 def test_configuration_json_prints_the_rows_and_no_restart_line(tmp_path: Path) -> None:
     result = invoke(make_state(tmp_path, _api()), "--output", "json", "configuration")
-    assert next(row["name"] for row in json.loads(result.stdout)) == "LAKANA_PORT"
+    assert next(row["name"] for row in json.loads(result.stdout)["items"]) == "LAKANA_PORT"
     assert "restart" not in result.stderr

@@ -816,7 +816,7 @@ def test_a_rollback_whose_outcome_is_not_known_is_not_called_again(
         1,
         "Check `silver.orders/unique_id` failed: 1 row (checks/silver/orders/unique_id.sql). "
         "The rollback was interrupted and whether it took effect is not known; look at the "
-        "table with `lakana table get silver.orders --env dev`. Nothing downstream was built. "
+        "table with `lakana table show silver.orders --env dev`. Nothing downstream was built. "
         f"{_unique_rows(run_id)}{_after(run_id)}",
     )
     (result,) = _results(world, task.id)

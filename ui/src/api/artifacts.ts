@@ -1,7 +1,7 @@
 /**
  * The calls of an artifact's page: the artifact, its versions and their files, deleting a version,
  * the reader's open uploads and withdrawing one, and downloading one file, the same routes
- * `lakana artifact versions list|delete`, `artifact uploads list|abort` and `artifact download`
+ * `lakana artifact version list|delete`, `artifact open-upload list|abort` and `artifact download`
  * use. The artifact's drop is `manage.ts`'s `dropArtifact`.
  *
  * @packageDocumentation

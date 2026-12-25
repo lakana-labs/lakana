@@ -40,7 +40,7 @@ TOKEN=$(sed -n 's/^Token: //p' "$captured")
 case "$TOKEN" in lakana_pat_*) ;; *) echo "no token in the output" >&2; exit 1 ;; esac
 
 # From here on the commands run as that account, with a configuration folder of its own.
-URL=$(lakana --output json profile list | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["url"])')
+URL=$(lakana --output json profile list | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["url"])')
 export XDG_CONFIG_HOME="$WORK/access-admin-config"
 mkdir -p "$XDG_CONFIG_HOME"
 printf '%s\n' "$TOKEN" | lakana login --url "$URL" --env dev --token-stdin >/dev/null
@@ -48,7 +48,7 @@ lakana whoami | grep -Fq access-admin
 
 capture_start
 # docs:start export
-lakana access export -o access.yaml
+lakana access export --output-file access.yaml
 # docs:end export
 capture_end
 grep -Fxq 'manages:' access.yaml
