@@ -1,4 +1,4 @@
-"""`lakana me set`: your own preferences on the instance."""
+"""`lakana me update`: your own preferences on the instance."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from lakana.cli._state import CliError, state_of
 me_app = typer.Typer(help="Your own preferences on the instance.", no_args_is_help=True)
 
 
-@me_app.command("set")
-def set_preferences(
+@me_app.command("update")
+def update_preferences(
     ctx: typer.Context,
     language: Annotated[
         str | None,

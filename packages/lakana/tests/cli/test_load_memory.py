@@ -216,7 +216,7 @@ def test_an_old_parquet_mr_file_ends_in_the_size_refusal(tmp_path: Path) -> None
 
     result = invoke(make_state(tmp_path, _api(1024 * 1024)), "load", str(path), "t", "--env", "dev")
 
-    assert result.exit_code == 2, result.output
+    assert result.exit_code == 10, result.output
     assert "is larger than one upload may be (1 MiB)" in result.output
 
 
@@ -258,7 +258,7 @@ def test_views_over_one_value_count_every_row(
 
     result = invoke(make_state(tmp_path, _api(1024 * 1024)), "load", str(path), "t", "--env", "dev")
 
-    assert result.exit_code == 2, result.output
+    assert result.exit_code == 10, result.output
     assert "is larger than one upload may be (1 MiB)" in result.output
 
 
@@ -287,5 +287,5 @@ def test_many_view_batches_count_their_values_as_they_are_added(
 
     result = invoke(make_state(tmp_path, _api(1024 * 1024)), "load", str(path), "t", "--env", "dev")
 
-    assert result.exit_code == 2, result.output
+    assert result.exit_code == 10, result.output
     assert "is larger than one upload may be (1 MiB)" in result.output

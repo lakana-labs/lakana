@@ -101,7 +101,7 @@ def test_prepare_refuses_a_group_accessible_directory(tmp_path: Path) -> None:
     with pytest.raises(CliError, match="chmod 700") as caught:
         prepare_data_dir(root)
 
-    assert caught.value.exit_code == 2
+    assert caught.value.exit_code == 3
     assert _mode(root) == 0o755
 
 
@@ -128,7 +128,7 @@ def test_prepare_refuses_a_directory_owned_by_someone_else(
     with pytest.raises(CliError, match="owned") as caught:
         prepare_data_dir(root)
 
-    assert caught.value.exit_code == 2
+    assert caught.value.exit_code == 3
 
 
 def test_prepare_refuses_an_other_writable_parent_without_sticky_bit(tmp_path: Path) -> None:
@@ -140,7 +140,7 @@ def test_prepare_refuses_an_other_writable_parent_without_sticky_bit(tmp_path: P
     with pytest.raises(CliError, match="sticky") as caught:
         prepare_data_dir(parent / "local")
 
-    assert caught.value.exit_code == 2
+    assert caught.value.exit_code == 3
 
 
 def test_prepare_accepts_a_group_writable_parent(tmp_path: Path) -> None:
@@ -178,7 +178,7 @@ def test_prepare_refuses_a_data_dir_that_is_an_existing_file(tmp_path: Path) -> 
     with pytest.raises(CliError) as caught:
         prepare_data_dir(path)
 
-    assert caught.value.exit_code == 2
+    assert caught.value.exit_code == 8
 
 
 def test_prepare_refuses_an_unwritable_parent(tmp_path: Path) -> None:
@@ -189,7 +189,7 @@ def test_prepare_refuses_an_unwritable_parent(tmp_path: Path) -> None:
     with pytest.raises(CliError) as caught:
         prepare_data_dir(parent / "local")
 
-    assert caught.value.exit_code == 2
+    assert caught.value.exit_code == 8
 
 
 def test_prepare_refuses_when_the_parent_is_an_existing_file(tmp_path: Path) -> None:
@@ -200,7 +200,7 @@ def test_prepare_refuses_when_the_parent_is_an_existing_file(tmp_path: Path) -> 
     with pytest.raises(CliError, match="not a directory") as caught:
         prepare_data_dir(parent / "local")
 
-    assert caught.value.exit_code == 2
+    assert caught.value.exit_code == 8
 
 
 def test_prepare_refuses_an_unwritable_grandparent(tmp_path: Path) -> None:
@@ -211,7 +211,7 @@ def test_prepare_refuses_an_unwritable_grandparent(tmp_path: Path) -> None:
     with pytest.raises(CliError) as caught:
         prepare_data_dir(grandparent / "parent" / "local")
 
-    assert caught.value.exit_code == 2
+    assert caught.value.exit_code == 8
 
 
 def test_prepare_refuses_lake_as_an_existing_regular_file(tmp_path: Path) -> None:
@@ -223,7 +223,7 @@ def test_prepare_refuses_lake_as_an_existing_regular_file(tmp_path: Path) -> Non
     with pytest.raises(CliError) as caught:
         prepare_data_dir(root)
 
-    assert caught.value.exit_code == 3
+    assert caught.value.exit_code == 8
     assert str(root / "lake") in str(caught.value)
 
 
@@ -256,10 +256,10 @@ def test_an_os_link_failure_creating_the_master_key_is_a_clean_error(
 
     monkeypatch.setattr(_datadir.os, "link", boom)
 
-    with pytest.raises(CliError, match="Can't create master key") as caught:
+    with pytest.raises(CliError, match=r"Cannot create .*: Operation not permitted") as caught:
         load_or_create_master_key(data_dir)
 
-    assert caught.value.exit_code == 3
+    assert caught.value.exit_code == 8
 
 
 def test_paths_and_urls(tmp_path: Path) -> None:
@@ -348,7 +348,7 @@ def test_a_zero_byte_master_key_is_refused(tmp_path: Path) -> None:
     with pytest.raises(CliError, match="not a valid master key") as caught:
         load_or_create_master_key(data_dir)
 
-    assert caught.value.exit_code == 3
+    assert caught.value.exit_code == 8
 
 
 def test_a_garbage_master_key_is_refused(tmp_path: Path) -> None:
@@ -429,7 +429,7 @@ def test_prepare_refuses_a_data_dir_whose_ancestor_is_a_regular_file(tmp_path: P
     with pytest.raises(CliError) as caught:
         prepare_data_dir(ancestor / "parent" / "local")
 
-    assert caught.value.exit_code == 3
+    assert caught.value.exit_code == 8
     assert str(ancestor / "parent" / "local") in str(caught.value)
 
 
@@ -448,10 +448,10 @@ def test_a_master_key_that_is_a_directory_is_refused(tmp_path: Path) -> None:
     data_dir = prepare_data_dir(tmp_path / "local")
     data_dir.master_key_path.mkdir(mode=0o700)
 
-    with pytest.raises(CliError, match="Can't read") as caught:
+    with pytest.raises(CliError, match=r"Cannot read .*master\.key") as caught:
         load_or_create_master_key(data_dir)
 
-    assert caught.value.exit_code == 3
+    assert caught.value.exit_code == 8
     assert "rotate" not in str(caught.value)
 
 
@@ -461,10 +461,10 @@ def test_a_zero_mode_master_key_is_refused_without_rotate_advice(tmp_path: Path)
     data_dir.master_key_path.write_text(base64.b64encode(b"\x05" * 32).decode("ascii") + "\n")
     os.chmod(data_dir.master_key_path, 0o000)
 
-    with pytest.raises(CliError, match="Can't read") as caught:
+    with pytest.raises(CliError, match=r"Cannot read .*master\.key") as caught:
         load_or_create_master_key(data_dir)
 
-    assert caught.value.exit_code == 3
+    assert caught.value.exit_code == 8
     assert "rotate" not in str(caught.value)
 
 
@@ -509,7 +509,7 @@ def test_prepare_reports_an_unexpected_os_error_creating_the_leaf(
     with pytest.raises(CliError) as caught:
         prepare_data_dir(target)
 
-    assert caught.value.exit_code == 3
+    assert caught.value.exit_code == 8
     assert str(target) in str(caught.value)
 
 
@@ -522,4 +522,4 @@ def test_a_non_utf8_master_key_is_refused(tmp_path: Path) -> None:
     with pytest.raises(CliError, match="not a valid master key") as caught:
         load_or_create_master_key(data_dir)
 
-    assert caught.value.exit_code == 3
+    assert caught.value.exit_code == 8

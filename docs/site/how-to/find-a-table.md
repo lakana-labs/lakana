@@ -14,7 +14,7 @@ terminal, the SDK or through REST. You need an environment with at least one tab
   column shows a translation's language, `label [fr]` (see
   [Translate labels and descriptions](translate-labels-and-descriptions.md#find-a-table-by-its-label));
 - the descriptions of tables and of columns (see [Describe a table](describe-a-table.md)); the
-  text shown is the one `lakana table get` shows;
+  text shown is the one `lakana table show` shows;
 - the grain a table's asset header declares (`grain: One row per store and day`), which shows when
   you search for a part of that sentence;
 - the label and description of a column's measure (`label: Sales amount`, see
@@ -245,8 +245,8 @@ new row. The line above the list says "The first 50 tables" until the last page 
 lakana --output json search status --kind column
 ```
 
-The JSON has `results`, `limit`, `offset` and `has_more`. When `has_more` is `true`, ask for the
-next page with `--offset`; the command prints the exact command to run. It shows 20 results unless
+The JSON has `items`, the results, and `next_cursor`. When `next_cursor` is not `null`, ask for the
+next page with `--cursor`; the command prints the exact command to run. It shows 20 results unless
 you pass `--limit` (at most 1,000).
 
 ## What you see

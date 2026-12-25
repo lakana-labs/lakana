@@ -40,7 +40,7 @@ Usage: `lakana job run [OPTIONS] {name}`
 
 Start job NAME now; if its project is busy, the start waits and begins when it is free.
 
-Exit 0 when the run succeeds, 1 when it fails, is cancelled or the timeout elapses. When the start waits, the command prints what it waits for and exits 0: that means accepted, not run; a script that needs the result follows the run it names with `lakana runs show`.
+Exit 0 when the run succeeds, 13 when it fails or is cancelled, 14 when the timeout elapses. When the start waits, the command prints what it waits for and exits 0: that means accepted, not run; a script that needs the result follows the run it names with `lakana runs show`.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -80,7 +80,7 @@ Usage: `lakana job notify-test [OPTIONS] {name}`
 
 Send a test message to job NAME's webhook and wait up to 30 seconds for the result.
 
-The message carries clearly fake run data. Exit 0 when it was delivered; 1 when the webhook refused it or was not reached (the reason is printed), and also 1 when it is still being tried after the wait (look later with `lakana job notification`). Needs the deploy right.
+The message carries clearly fake run data. Exits 0 when it was delivered, 13 when the webhook refused it or was not reached (the reason is printed), and 14 when it is still being tried after the wait (look later with `lakana job notification`). Needs the deploy right.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

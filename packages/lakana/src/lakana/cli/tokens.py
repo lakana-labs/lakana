@@ -145,7 +145,8 @@ def list_tokens(
     all_owners: Annotated[
         bool,
         typer.Option(
-            "--all", help="List every owner's live tokens, with an owner column (admin only)."
+            "--every-owner",
+            help="List every owner's live tokens, with an owner column (admin only).",
         ),
     ] = False,
     limit: LIMIT = None,
@@ -156,7 +157,7 @@ def list_tokens(
     Each row says when the token expires, and exceeds_policy is True for a working token that
     lives longer than the instance's token policy would let a new one (no expiry, or more days
     than the maximum): replace it with a new token and revoke the old one. Without a name, your
-    own. `--all` lists the live tokens of every owner, newest first, with
+    own. `--every-owner` lists the live tokens of every owner, newest first, with
     an owner column; it needs the ADMIN role and prints a "More results" line with the command
     that shows the next page.
 
@@ -167,33 +168,36 @@ def list_tokens(
     principal
         The principal; yourself when left out.
     all_owners
-        `--all`: every owner's live tokens.
+        `--every-owner`: every owner's live tokens.
     limit
-        Most tokens returned (1 to 1,000) with `--all`; the server's default when omitted.
+        Most tokens returned (1 to 1,000) with `--every-owner`; the server's default when omitted.
     cursor
-        The cursor of the page to show with `--all`.
+        The cursor of the page to show with `--every-owner`.
 
     Raises
     ------
     CliError
-        With exit code 2, if `--all` is given with a name, or `--limit` or `--cursor` without
-        `--all`.
+        With exit code 2, if `--every-owner` is given with a name, or `--limit` or `--cursor`
+        without `--every-owner`.
     """
     if all_owners and principal is not None:
-        raise CliError("--all lists every owner's tokens; leave out PRINCIPAL.")
+        raise CliError("--every-owner lists every owner's tokens; leave out PRINCIPAL.")
     if not all_owners and (limit is not None or cursor is not None):
-        raise CliError("--limit and --cursor page the --all list.")
+        raise CliError("--limit and --cursor page the --every-owner list.")
     state = state_of(ctx)
     client = state.client()
     if all_owners:
         page = client.tokens.list(limit=limit, cursor=cursor)
-        _output.emit(state, page.items, droppable=_DROPPABLE)
+        _output.emit_page(state, page, droppable=_DROPPABLE)
         more_results(
-            state, ["lakana", "token", "list", "--all"], {"--limit": limit}, page.next_cursor
+            state,
+            ["lakana", "token", "list", "--every-owner"],
+            {"--limit": limit},
+            page.next_cursor,
         )
         return
     who = principal if principal is not None else client.whoami().name
-    _output.emit(
+    _output.emit_list(
         state,
         list(client.tokens.iter(principal=who, page_size=WHOLE_LIST_PAGE)),
         droppable=_DROPPABLE,
@@ -256,7 +260,7 @@ def list_task_tokens(
     """
     state = state_of(ctx)
     page = state.client().task_tokens.list(environment=env, limit=limit, cursor=cursor)
-    _output.emit(state, page.items, droppable=_TASK_DROPPABLE)
+    _output.emit_page(state, page, droppable=_TASK_DROPPABLE)
     more_results(
         state,
         ["lakana", "task-token", "list"],

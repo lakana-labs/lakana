@@ -160,10 +160,10 @@ artifact's name, `'svc-run'` for the run principal's name.
 | `models.x is a table, but this deploy recorded it as an artifact; redeploy so that the asset reads it as a table` (or `a view`, `an external table`) | When the consumer was deployed, the name was an artifact (or was taken to be one because another repository deploys it as one); now it is a table. Not retried. | Redeploy the consuming repository. The asset then gets a DataFrame. |
 | `models.x is an artifact, but this deploy recorded it as a table; redeploy so that the asset receives a path` | When the consumer was deployed, the name was a table; now it is an artifact. Not retried. | Redeploy the consuming repository. The asset then gets a path. |
 | ``models.x is a table, not an artifact. Drop it (`lakana table delete models.x`) or give the asset another name and redeploy.`` (or `a view`, `an external table`) | An artifact asset has the name of a table, view or external table that appeared after its deploy. Not retried. | Drop the table with the command the message gives, or give the asset another file name and deploy. |
-| `reading input 'model' (models.x, version 3) failed: <reason>` | The download of an input failed; the reason is the server's or the SDK's text. A 404, such as `` Version 3 of models.x was deleted; its bytes are gone. Read a version that exists: `lakana artifact versions list models.x --env dev` shows which. ``, is retried, and the next attempt resolves the version again. A refusal (403, for example a grant that was revoked after the task was prepared) is not retried. A stored manifest the client rejects (damaged, or over a limit such as a path it refuses) is not retried either: `The stored manifest of version 3 does not match its digest, so this version is damaged on the server and downloading it again will not help. Tell the operator, and store the artifact again (run the asset that produces it, or use `lakana artifact upload`).` | Read the reason. For a deleted version, nothing: the retry picks a version that exists. For a rejected manifest, tell the operator and store the artifact again. |
+| `reading input 'model' (models.x, version 3) failed: <reason>` | The download of an input failed; the reason is the server's or the SDK's text. A 404, such as `` Version 3 of models.x was deleted; its bytes are gone. Read a version that exists: `lakana artifact version list models.x --env dev` shows which. ``, is retried, and the next attempt resolves the version again. A refusal (403, for example a grant that was revoked after the task was prepared) is not retried. A stored manifest the client rejects (damaged, or over a limit such as a path it refuses) is not retried either: `The stored manifest of version 3 does not match its digest, so this version is damaged on the server and downloading it again will not help. Tell the operator, and store the artifact again (run the asset that produces it, or use `lakana artifact upload`).` | Read the reason. For a deleted version, nothing: the retry picks a version that exists. For a rejected manifest, tell the operator and store the artifact again. |
 | `Task 'models.x' produces a table; it cannot add an artifact version. To store an artifact, declare the asset with output="artifact".` | Code in a table asset called `client.artifacts.upload` for its own name. | Declare the asset with `output="artifact"`, or do not store an artifact from it. |
 | `Task 'models.x' produces an artifact; it cannot write a table. Write the artifact's files into lakana.output_dir() instead.` | Code in an artifact asset tried to write a table of its own name. | Write files into `lakana.output_dir()` and return the path. |
-| ``models.x has 16 uploads in progress, the most allowed at once. Commit one, withdraw one you began (`lakana artifact uploads list models.x` shows yours, `lakana artifact uploads abort models.x UPLOAD_ID` withdraws one), or wait for one to expire (they expire after 3600 seconds), then try again.`` | The artifact has 16 open uploads. A task attempt is retried. A new attempt of a task first deletes its own earlier open uploads and those of that task run's earlier attempts, so only uploads of people and of other task runs can still fill the 16 places. | Wait for the retry, list your uploads and withdraw one you began, or wait up to the upload lifetime. |
+| ``models.x has 16 uploads in progress, the most allowed at once. Commit one, withdraw one you began (`lakana artifact open-upload list models.x` shows yours, `lakana artifact open-upload abort models.x UPLOAD_ID` withdraws one), or wait for one to expire (they expire after 3600 seconds), then try again.`` | The artifact has 16 open uploads. A task attempt is retried. A new attempt of a task first deletes its own earlier open uploads and those of that task run's earlier attempts, so only uploads of people and of other task runs can still fill the 16 places. | Wait for the retry, list your uploads and withdraw one you began, or wait up to the upload lifetime. |
 | `the project version's manifest has version 5, but this worker understands versions 1 to 4; update the worker to the platform version that deployed it, or redeploy with this worker's version` (the numbers differ) | The worker is older than the platform that deployed the project. Not retried. | Update the worker, or redeploy with the worker's version. |
 
 A task whose process is killed or times out **after** its version was committed is shown as failed or
@@ -248,7 +248,7 @@ Limits that are fixed:
 
 | Limit | Value | What you see |
 |---|---|---|
-| Open uploads of one artifact | 16 | ``<name> has 16 uploads in progress, the most allowed at once. Commit one, withdraw one you began (`lakana artifact uploads list <name>` shows yours, `lakana artifact uploads abort <name> UPLOAD_ID` withdraws one), or wait for one to expire (they expire after 3600 seconds), then try again.`` A commit, a withdrawal and expiry free a place. So does a new attempt of a task: before it counts, it deletes the open uploads of its own task run that carry its own claim number or a lower one (its earlier uploads and those of earlier attempts, which can never commit). Uploads of people and of other task runs, and uploads that were committed, stay. |
+| Open uploads of one artifact | 16 | ``<name> has 16 uploads in progress, the most allowed at once. Commit one, withdraw one you began (`lakana artifact open-upload list <name>` shows yours, `lakana artifact open-upload abort <name> UPLOAD_ID` withdraws one), or wait for one to expire (they expire after 3600 seconds), then try again.`` A commit, a withdrawal and expiry free a place. So does a new attempt of a task: before it counts, it deletes the open uploads of its own task run that carry its own claim number or a lower one (its earlier uploads and those of earlier attempts, which can never commit). Uploads of people and of other task runs, and uploads that were committed, stay. |
 | Version number | at most 2147483647 | `<name> has reached the highest version number (2147483647); store further versions under a new artifact name.` |
 | Request that opens an upload (the manifest) | 16 MiB | `The manifest request is larger than 16777216 bytes. It lists every file with its path and hash: store fewer files or give them shorter paths (the limit is fixed).` (413). The SDK raises `PayloadTooLarge` at once, and a task fails for good: it is not retried. |
 | Manifest requests read and decoded at once, per server process | 2 | A request over the limit is answered 503 with `Retry-After: 1` and the text `Too many concurrent uploads; retry shortly.`, before its body is read. A slow writer holds one of the two places while its body arrives, for at most `LAKANA_APPEND__READ_TIMEOUT_SECONDS`. The SDK asks again to open the upload: one second after each refusal, up to five tries in all (it does not read `Retry-After`). |
@@ -265,7 +265,7 @@ answers 503 with the code `append_concurrency_limit` and the SDK waits and sends
 - Versions are numbered from 1 for each artifact. A number is never used twice, and numbers can
   have gaps (a version that was deleted keeps its number, and so does one whose commit failed
   after the number was chosen). The next version is not always the highest number plus one.
-- The **current version** is the highest version whose files still exist. `artifact versions list`
+- The **current version** is the highest version whose files still exist. `artifact version list`
   and the SDK show deleted versions too.
 - A version is **immutable**: Lakana never changes its files. The same files give the same
   `manifest_sha256`: the SHA-256 of a canonical list of the paths, sizes and file hashes. Two
@@ -302,15 +302,15 @@ that needs a name takes `NAMESPACE.NAME`, such as `models.churn_model`.
 | Command | What it does | Needs |
 |---|---|---|
 | `lakana artifact list [--namespace NS] [--limit N] [--cursor C]` | Lists the artifacts you may read, 100 per page: name, namespace, current version, how many versions, size of the live versions, `keep` (the `keep_versions` of the project that declares it; empty keeps all) and `defined in` (the repository and file that declare it; empty for one no deployed project declares). | `READ_TABLE` on each |
-| `lakana artifact versions list NAME` | Lists the versions, newest first: number, time, size, file count, the start of the digest, the run, when deleted. The last line says how many versions have bytes and their size. A narrow window leaves columns out, least useful first, and says which. The whole digest is in `--output json`. | `READ_TABLE` |
+| `lakana artifact version list NAME` | Lists the versions, newest first: number, time, size, file count, the start of the digest, the run, when deleted. The last line says how many versions have bytes and their size. A narrow window leaves columns out, least useful first, and says which. The whole digest is in `--output json`. | `READ_TABLE` |
 | `lakana artifact download NAME DIRECTORY [--version N]` | Downloads a version (the current one without `--version`) into a new or an empty directory. | `READ_TABLE` |
 | `lakana artifact upload NAME PATH` | Stores a file or directory as a new version. Creates the artifact on first use. | `WRITE_TABLE`, and `CREATE_TABLE` for a new name |
-| `lakana artifact versions delete NAME N [--yes]` | Deletes the files of version N and says how many files and bytes it freed, and how many it kept and why. | `DROP_TABLE` |
-| `lakana artifact drop NAME [--yes]` | Drops the artifact: every version, its files and its grants. | `DROP_TABLE` |
-| `lakana artifact uploads list [NAME]` | Lists your own open uploads, newest first: id, artifact, when begun, when it expires. | `READ_ENVIRONMENT`, and `WRITE_TABLE` on each artifact |
-| `lakana artifact uploads abort NAME UPLOAD_ID` | Withdraws an upload that was begun and never finished. | `WRITE_TABLE` |
+| `lakana artifact version delete NAME N [--yes]` | Deletes the files of version N and says how many files and bytes it freed, and how many it kept and why. | `DROP_TABLE` |
+| `lakana artifact delete NAME [--yes]` | Drops the artifact: every version, its files and its grants. | `DROP_TABLE` |
+| `lakana artifact open-upload list [NAME]` | Lists your own open uploads, newest first: id, artifact, when begun, when it expires. | `READ_ENVIRONMENT`, and `WRITE_TABLE` on each artifact |
+| `lakana artifact open-upload abort NAME UPLOAD_ID` | Withdraws an upload that was begun and never finished. | `WRITE_TABLE` |
 
-`upload`, `versions delete` and `drop` also take `--break-glass --reason "<why>"` for a protected
+`upload`, `version delete` and `delete` also take `--break-glass --reason "<why>"` for a protected
 environment (see "Permissions").
 
 ### list
@@ -336,11 +336,11 @@ The list shows at most 100 artifacts, in the order of namespace and name. When m
 last line is `More results: lakana artifact list ... --cursor ...`; run it for the next page. See
 [Lists](lists.md#other-paged-lists).
 
-### versions list
+### version list
 
 <!-- source: docs/examples/train-and-predict/run.sh#artifact-versions -->
 ```bash
-lakana artifact versions list models.spend_model --env dev
+lakana artifact version list models.spend_model --env dev
 ```
 
 You see one row per version, newest first. A time or a run identifier is never cut. If the window
@@ -446,14 +446,14 @@ to someone who may not read the name).
 If the upload fails, or the server refuses the commit, the command withdraws its upload, so it does
 not keep one of the artifact's 16 places. If the server's answer to the last request is lost,
 the command says that the version may or may not exist, and names the `manifest_sha256` to look
-for with `lakana --output json artifact versions list` (the table can leave the digest out in a
+for with `lakana --output json artifact version list` (the table can leave the digest out in a
 narrow window; the JSON never does). Run the upload again only if that version is not there.
 
-### versions delete
+### version delete
 
 <!-- source: docs/examples/train-and-predict/run.sh#delete-version -->
 ```bash
-lakana artifact versions delete models.scratch_model 3 --env dev --yes
+lakana artifact version delete models.scratch_model 3 --env dev --yes
 ```
 
 The example removes version 3 of `models.scratch_model`, the test artifact from `upload`, which
@@ -477,11 +477,11 @@ the REST answer:
 paths of the version point at them. A server older than this release does not send the counts; the
 command then says so.
 
-### drop
+### delete
 
 <!-- source: docs/examples/train-and-predict/run.sh#drop -->
 ```bash
-lakana artifact drop models.scratch_model --env dev --yes
+lakana artifact delete models.scratch_model --env dev --yes
 ```
 
 The example drops `models.scratch_model`, the test artifact from `upload`. Put the name of **your**
@@ -498,14 +498,14 @@ nothing is deleted:
 
 | You see | What it means | What to do |
 |---|---|---|
-| ``` `models.churn` is produced by a deployed project. Defined in analytics/assets/models/churn.py. ... ``` | A current deployment declares the asset that produces this artifact. | To free space now, delete single versions (`lakana artifact versions delete models.churn VERSION --env dev`). To drop it, remove the asset in git and deploy, then drop it from `lakana orphans --env dev`. |
+| ``` `models.churn` is produced by a deployed project. Defined in analytics/assets/models/churn.py. ... ``` | A current deployment declares the asset that produces this artifact. | To free space now, delete single versions (`lakana artifact version delete models.churn VERSION --env dev`). To drop it, remove the asset in git and deploy, then drop it from `lakana orphans --env dev`. |
 | `A deployed project defines this artifact; change it in git.` | The same, for someone who may not read the artifact. | Ask someone who may read it which project produces it. |
 
-### uploads list
+### open-upload list
 
 <!-- source: docs/examples/train-and-predict/run.sh#uploads-list -->
 ```bash
-lakana artifact uploads list --env dev
+lakana artifact open-upload list --env dev
 ```
 
 The example runs where a process was killed in the middle of an upload of
@@ -513,38 +513,37 @@ The example runs where a process was killed in the middle of an upload of
 upload](../how-to/withdraw-an-artifact-upload.md) for its output.
 
 Lists the uploads you began and did not finish, newest first, across the environment; give an
-artifact's name (`lakana artifact uploads list models.churn`) to see only its uploads. Only your
+artifact's name (`lakana artifact open-upload list models.churn`) to see only its uploads. Only your
 own are listed, never another principal's, and the answer does not say that others exist. A
 task attempt sees the uploads of its own attempt. An upload in an artifact you may no longer
 write is left out, because you could not withdraw it. The list does not say how many files an
-upload has sent. A line below the table names the next step, `uploads abort`.
+upload has sent. A line below the table names the next step, `open-upload abort`.
 
 `--limit` (1 to 1,000, default 100) is the page size, `--cursor` continues from the `More:
 --cursor ...` line of the previous page (with the same artifact name), and `--all` follows every
 page (not together with `--cursor`). `--output json` prints `items` (each `upload_id`,
-`artifact`, `created_at`, `expires_at`) and `next_cursor`; with `--all` it prints the list of
-items.
+`artifact`, `created_at`, `expires_at`) and `next_cursor`, which is `null` with `--all`.
 
-### uploads abort
+### open-upload abort
 
 <!-- not tested: needs the id of an upload that was begun and not finished; the how-to page runs it -->
 ```bash
-lakana artifact uploads abort models.churn_model 3f2b9c1e-5a4d-4c8e-9b1a-0d6e7f8a9b0c --env dev
+lakana artifact open-upload abort models.churn_model 3f2b9c1e-5a4d-4c8e-9b1a-0d6e7f8a9b0c --env dev
 ```
 
 You rarely need this, because `upload` withdraws its own upload when it fails or you press Ctrl-C.
-An artifact allows 16 open uploads. An upload whose process was killed is found with `uploads
-list`; if you do not withdraw it, it frees its place after the upload lifetime, one hour by
+An artifact allows 16 open uploads. An upload whose process was killed is found with
+`open-upload list`; if you do not withdraw it, it frees its place after the upload lifetime, one hour by
 default. Only the principal that began an upload can withdraw it, and only while it is open. Files
 it already stored stay until Lakana's periodic clean-up finds that nothing needs them.
 
 ### What other `lakana` commands show
 
-- `lakana table get NAME` shows the artifact's name, namespace, kind `ARTIFACT` and id, and
-  points to `artifact versions list`.
+- `lakana table show NAME` shows the artifact's name, namespace, kind `ARTIFACT` and id, and
+  points to `artifact version list`.
 - `lakana table list NAMESPACE` and `lakana table list` (all namespaces) include the artifacts you may read.
 - `lakana table lineage NAME` shows an artifact as `<name> [artifact]`.
-- `lakana table delete NAME` refuses an artifact and says to use `lakana artifact drop`. `table
+- `lakana table delete NAME` refuses an artifact and says to use `lakana artifact delete`. `table
   append`, `table replace`, `table maintain` and a rename refuse it too. Row filters and column
   masks cannot be attached to it.
 - The Iceberg REST catalog does not show artifacts.
@@ -684,7 +683,7 @@ server's info route (`GET /api/v1/info`).
 | `POST /namespaces/{path}/artifacts/{name}/uploads/{upload_id}/commit` | Turn the complete upload into the next version. Repeating it for the same upload returns the same version (the sources of the first commit stand). A model's upload is committed with its record through [the model's own route](models.md#rest) instead. | `WRITE_TABLE`, and `READ_TABLE` on each source |
 | `GET /artifacts/uploads` (optional `name`, `limit`, `cursor` queries) | List your own open uploads, newest first: `{items: [{upload_id, artifact, created_at, expires_at}], next_cursor}`. `name` is `namespace.name`; `limit` is 1 to 1,000 (default 100); `cursor` is the previous `next_cursor`. | `READ_ENVIRONMENT`, and `WRITE_TABLE` on each artifact |
 | `DELETE /namespaces/{path}/artifacts/{name}/uploads/{upload_id}` | Withdraw an open upload. | `WRITE_TABLE` |
-| `DELETE /namespaces/{path}/artifacts/{name}/versions/{version}` | Delete one version's files. The answer is `200` with the version and, added to its fields, `freed_files`, `freed_bytes`, `kept_files`, `kept_bytes` and `kept` (`reason`, `files`, `bytes`, `version`), as under `versions delete`. | `DROP_TABLE`; from the web interface also a passkey touch within the last 15 minutes (403 `step_up_required`) |
+| `DELETE /namespaces/{path}/artifacts/{name}/versions/{version}` | Delete one version's files. The answer is `200` with the version and, added to its fields, `freed_files`, `freed_bytes`, `kept_files`, `kept_bytes` and `kept` (`reason`, `files`, `bytes`, `version`), as under `version delete`. | `DROP_TABLE`; from the web interface also a passkey touch within the last 15 minutes (403 `step_up_required`) |
 | `DELETE /namespaces/{path}/artifacts/{name}` | Drop the artifact. | `DROP_TABLE`; from the web interface also a passkey touch within the last 15 minutes (403 `step_up_required`) |
 | `GET /artifacts` (optional `namespace`, `limit`, `cursor` queries) | List the artifacts you may read, in namespace and name order: `{items: [...], next_cursor}`. Each item has `defined_by` (`{repository, path}` or `null`), `keep_versions` (a number or `null`) and `actions` (see below). `limit` is 1 to 1,000 (default 100); `cursor` is the previous `next_cursor`. | `READ_ENVIRONMENT`, then `READ_TABLE` for each |
 | `GET /namespaces/{path}/artifacts/{name}` | Show one artifact. | `READ_TABLE` |

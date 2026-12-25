@@ -576,7 +576,7 @@ NAMESPACE_HOLDS_TABLES = "{namespace} still holds {n} table{s}."
 """A namespace drop refused for the tables (and views) it holds, to a caller who may read them."""
 
 NAMESPACE_HOLDS_ARTIFACTS = (
-    "{namespace} still holds {n} artifact{s}; drop each first (`lakana artifact drop`)."
+    "{namespace} still holds {n} artifact{s}; drop each first (`lakana artifact delete`)."
 )
 """A namespace drop refused for the artifacts it holds, to a caller who may read them."""
 
@@ -649,7 +649,7 @@ def _name_taken_message(existing: Table, name: str, namespace: NamespacePath) ->
     if existing.table_type is TableType.ARTIFACT:
         return (
             f"{name!r} already exists in {namespace} as an artifact. Choose another name, or "
-            f"drop the artifact first (`lakana artifact drop {namespace}.{name}`)."
+            f"drop the artifact first (`lakana artifact delete {namespace}.{name}`)."
         )
     return f"Table {name!r} already exists in {namespace}."
 
@@ -1272,7 +1272,7 @@ ROLLBACK_REFUSED_REASON = "the database refused or interrupted the rollback"
 
 ROLLBACK_NOT_KNOWN_REASON = (
     "the rollback was interrupted and its outcome could not be read back; whether it took "
-    "effect is not known: look at the table with `lakana table get`"
+    "effect is not known: look at the table with `lakana table show`"
 )
 """`Rollback.reason` when the rollback was interrupted and what became of it cannot be read.
 
@@ -10185,7 +10185,7 @@ class CatalogService:
         if row.table_type is not TableType.ICEBERG:
             article = "an" if row.kind[0] in "AEIOU" else "a"
             next_step = (
-                f" Drop the artifact (`lakana artifact drop {ref.dotted()}`) or write to "
+                f" Drop the artifact (`lakana artifact delete {ref.dotted()}`) or write to "
                 "another name."
                 if row.table_type is TableType.ARTIFACT
                 else ""
@@ -10590,7 +10590,7 @@ class CatalogService:
         if existing is not None and existing.table_type is TableType.ARTIFACT:
             raise AlreadyExistsError(
                 f"{ref.dotted()} is an artifact; a view can't replace it. Drop it first "
-                f"(`lakana artifact drop {ref.dotted()}`), or choose another name."
+                f"(`lakana artifact delete {ref.dotted()}`), or choose another name."
             )
         if existing is not None and existing.table_type is not TableType.VIEW:
             raise AlreadyExistsError(f"{ref.dotted()} is a table; a view can't replace it.")
@@ -11703,7 +11703,7 @@ class CatalogService:
             it is a view or an artifact.
         ValidationError
             If it is an artifact: those are dropped with `lakana artifact
-            drop`, which also deletes the bytes.
+            delete`, which also deletes the bytes.
         ConflictError
             If a deployed project builds the table or view (the declaration and the row are
             of the same kind): only git may remove it
@@ -11725,7 +11725,7 @@ class CatalogService:
             if not include_views:
                 raise NotFoundError(_not_exposed_artifact_message(ref.dotted()))
             raise ValidationError(
-                f"{ref.dotted()} is an artifact; drop it with `lakana artifact drop "
+                f"{ref.dotted()} is an artifact; drop it with `lakana artifact delete "
                 f"{ref.dotted()}`, which also deletes its versions' bytes."
             )
         if not include_views and row.table_type is TableType.VIEW:

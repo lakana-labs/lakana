@@ -49,7 +49,7 @@ NOT_BUILT_BY_A_PROJECT = (
 
 REBUILD_ARTIFACT = (
     "`{name}` is an artifact; rebuild works on tables and views. Delete versions with "
-    "`lakana artifact versions delete`."
+    "`lakana artifact version delete`."
 )
 """The refusal of a rebuild of an artifact."""
 

@@ -44,7 +44,7 @@ lakana table expiring --within 7d
 out=$(lakana --output json table expiring --within 7d)
 python3 -c '
 import json, sys
-names = [entry["name"] for entry in json.loads(sys.argv[1])]
+names = [entry["name"] for entry in json.loads(sys.argv[1])["items"]]
 assert names == ["trial"], names
 ' "$out"
 
@@ -58,10 +58,10 @@ test "$(field "$(lakana --output json table retention bronze.trial)" never)" = "
 lakana env retention dev --days 30 --yes
 # docs:end env
 
-test "$(field "$(lakana --output json env get dev)" retention_days)" = "30"
+test "$(field "$(lakana --output json env show dev)" retention_days)" = "30"
 
 # docs:start env-off
 lakana env retention dev --off
 # docs:end env-off
 
-test "$(field "$(lakana --output json env get dev)" retention_days)" = "None"
+test "$(field "$(lakana --output json env show dev)" retention_days)" = "None"

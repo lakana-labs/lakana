@@ -181,7 +181,7 @@ A launcher that
 refuses the check or cannot be reached makes the test `failed` with the reason and the launcher's
 log to read (`docker compose logs launcher`). A connection with a secret needs the worker's secrets master
 key (`LAKANA_SECRETS__MASTER_KEY_FILE`, as on the server). The command waits
-up to 120 seconds (then it exits 14), prints the outcome and exits 1 unless it is `ok`. Only one test of a connection
+up to 120 seconds (then it exits 14), prints the outcome and exits 13 unless it is `ok`. Only one test of a connection
 runs at a time; asking again meanwhile is refused (409), naming the open test and the command
 that shows it (`lakana connection test NAME --env ENV --id ID`). Test all (below) never answers
 409 for an open test. A test still queued or running after 10 minutes is stuck: the next request finishes it as
@@ -191,18 +191,20 @@ and queues a new one.
 `lakana connection test --all --env prod` tests every connection of the environment at once
 (`MANAGE_CONNECTION`, as for one). It queues a test of each, waits up to 120 seconds for all of
 them, prints one line per connection, sorted by name (`crm-db: refused: <message>`), with each
-outcome's next step on standard error, and exits 1 unless every outcome is `ok`. A connection
+outcome's next step on standard error, and exits 13 unless every outcome is `ok`. A connection
 whose test is already queued or running, and under 10 minutes old, is not queued again: its open
 test is the one waited for. A wait that runs out names every connection still open and the
 `lakana connection test NAME --env ENV --id ID` that looks at its test. With `--no-wait` it
 prints `<name>: queued <id>` or `<name>: already open <id>` and exits 0. It asks the server 200
-connections at a time; NAME, and `--id`, are refused with `--all`.
+connections at a time; NAME, and `--id`, are refused with `--all`. `--output json` prints
+`{"items": [...], "next_cursor": null}` with and without `--no-wait`; each item has the connection's
+`name`.
 
 `--no-wait` queues the test and prints its id; `--id ID` shows that test later (or the one a
 timed-out wait named). A test nobody takes within the wait ends with an error that says whether a
 worker took it; a test nobody took says to check that a worker is running (`docker compose ps
-worker`, or the `lakana local` terminal), and one a worker took names the worker's log (`docker compose logs worker`, or the
-`lakana local` terminal). The test itself goes on.
+worker`, or the terminal of `lakana server start --local`), and one a worker took names the
+worker's log (`docker compose logs worker`, or the same terminal). The test itself goes on.
 
 | Outcome | What it means | What to do |
 |---|---|---|

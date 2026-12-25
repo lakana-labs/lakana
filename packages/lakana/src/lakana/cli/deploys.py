@@ -409,7 +409,7 @@ def register(app: typer.Typer) -> None:
     app.command("deploy")(deploy)
     app.command("rollback")(rollback)
     app.add_typer(deploys_app, name="deploys")
-    app.add_typer(deployments_app, name="deployments")
+    app.add_typer(deployments_app, name="deployment")
     app.command("undeploy")(undeploy)
     app.add_typer(project_version_app, name="project-version")
     app.command("orphans")(orphans)
@@ -422,7 +422,7 @@ def list_stored_credentials(ctx: typer.Context, env: _ENV = None) -> None:
 
     Lakana found them when it scanned the versions deployed before it checked files for
     credentials, and shows each value as `••••`. Rotate each credential where it was issued,
-    then mark it with `lakana stored-credential rotated ID`.
+    then mark it with `lakana stored-credential mark-rotated ID`.
 
     Parameters
     ----------
@@ -437,7 +437,7 @@ def list_stored_credentials(ctx: typer.Context, env: _ENV = None) -> None:
             resolve_environment(state, env), page_size=WHOLE_LIST_PAGE
         )
     )
-    _output.emit(
+    _output.emit_list(
         state,
         rows,
         columns=["id", "repository", "path", "line", "rule", "commit", "versions", "found_at"],
@@ -445,7 +445,7 @@ def list_stored_credentials(ctx: typer.Context, env: _ENV = None) -> None:
     )
 
 
-@stored_credential_app.command("rotated")
+@stored_credential_app.command("mark-rotated")
 def mark_stored_credential_rotated(
     ctx: typer.Context, credential_id: str, env: _ENV = None
 ) -> None:
@@ -686,9 +686,9 @@ def list_deploys(
         "commit_subject",
         "created_at",
     ]
-    _output.emit(
+    _output.emit_page(
         state,
-        page.items,
+        page,
         columns=[columns[0], "environment", *columns[1:]] if all_environments else columns,
         droppable=["commit_subject", "kind", "resolved_sha", "repository", "created_at"],
         flexible=["commit_subject"],
@@ -773,7 +773,7 @@ def _list_deployments(ctx: typer.Context, env: str | None) -> None:
     rows = list(
         state.client().deployments.iter(resolve_environment(state, env), page_size=WHOLE_LIST_PAGE)
     )
-    _output.emit(
+    _output.emit_list(
         state,
         rows,
         columns=["repository", "commit_sha", "run_as", "project_version_id", "updated_at"],
@@ -783,7 +783,7 @@ def _list_deployments(ctx: typer.Context, env: str | None) -> None:
 
 @deployments_app.callback()
 def deployments(ctx: typer.Context, env: _ENV = None) -> None:
-    """Show the current project version per repository (also `deployments list`).
+    """Show the current project version per repository (also `deployment list`).
 
     Parameters
     ----------
@@ -1302,9 +1302,7 @@ def orphans(
         resolve_environment(state, env), limit=limit, cursor=cursor
     )
     if state.output == "json":
-        _output.print_json(
-            {"orphans": report.items, "hidden": report.hidden, "next_cursor": report.next_cursor}
-        )
+        _output.print_json(report)
     else:
         _output.emit(
             state,

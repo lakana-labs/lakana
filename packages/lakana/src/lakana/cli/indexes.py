@@ -21,7 +21,7 @@ _WHOLE = 100_000
 """Far above any name, so that a name in a command is escaped but never cut."""
 
 
-@index_app.command("add")
+@index_app.command("create")
 def add(
     ctx: typer.Context,
     name: str,
@@ -79,7 +79,7 @@ def list_indexes(ctx: typer.Context) -> None:
         The Typer context.
     """
     state = state_of(ctx)
-    _output.emit(
+    _output.emit_list(
         state,
         list(state.client().package_indexes.iter(page_size=WHOLE_LIST_PAGE)),
         columns=_LIST_COLUMNS,
@@ -154,7 +154,7 @@ def update(
     _output.done(state, f"Updated package index {_output.inline(name)}", index)
 
 
-@index_app.command("remove")
+@index_app.command("delete")
 def remove(
     ctx: typer.Context,
     name: str,

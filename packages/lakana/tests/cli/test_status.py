@@ -10,8 +10,6 @@ import pytest
 from conftest import FakeApi, invoke, make_state
 from test_runs_cmd import _WNOW, _worker
 
-from lakana.cli.status import DOWN_EXIT_CODE
-
 _STATUS = "/api/v1/status"
 _GIB = 1024**3
 
@@ -126,7 +124,7 @@ def test_each_cause_has_its_sentence(
     tmp_path: Path, state: str, causes: list[str], line: str
 ) -> None:
     code, out = _run(tmp_path, _status(state, causes))
-    assert code == (DOWN_EXIT_CODE if state == "down" else 0)
+    assert code == (12 if state == "down" else 0)
     assert out.startswith(line)
 
 
@@ -167,10 +165,9 @@ def test_status_json_keeps_the_body(tmp_path: Path) -> None:
 
 
 def test_down_exits_with_its_own_code_also_as_json(tmp_path: Path) -> None:
-    assert DOWN_EXIT_CODE == 12
     body = _status("down", ["no_worker"])
     code, out = _run(tmp_path, body, "--output", "json")
-    assert (code, json.loads(out)) == (DOWN_EXIT_CODE, body)
+    assert (code, json.loads(out)) == (12, body)
     assert _run(tmp_path, _status("degraded", ["worker_lost"]))[0] == 0
 
 

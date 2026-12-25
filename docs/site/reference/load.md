@@ -185,10 +185,10 @@ is audited; the dry run checks this too, so nothing is uploaded before the refus
 | `409`, exit 7 | the table changed since the command looked at it | ``bronze.customers changed during the write; retry.`` |
 | `409`, exit 7 | the command expects the table not to exist (`expected_snapshot_id` is `none`), but it has data; refused before any rows are read | ``bronze.customers already has data, so it cannot be created again. A run or load that creates a table: retry, it will update the table. A call that sets expected_snapshot_id: pass the table's current snapshot id or leave it out.`` |
 | `422`, exit 8 | the file's columns do not fit the existing table | the column that differs, as for an append |
-| exit 2 | a protected environment without `--yes`, `--break-glass` and `--reason` | `` `prod` is protected: a load there needs --yes --break-glass --reason REASON (MANAGE_ENVIRONMENT, audited); recurring loads belong in an asset `` |
-| exit 2 | a file larger than one upload may be | `big.parquet (300000000 bytes) is larger than one upload may be (256 MiB); load it with a Python asset and a directory or object-store connection` |
-| exit 2 | a Parquet or Arrow file that needs more memory to read than the cap allows (Linux) | `bomb.parquet is larger than one upload may be (256 MiB) once read; load it with a Python asset and a directory or object-store connection` |
-| exit 2 | a JSON array or spreadsheet without the `assets` extra | `reading .xlsx needs the assets extra: pip install 'lakana[assets]'` |
+| exit 5 | a protected environment without `--yes`, `--break-glass` and `--reason` | `` `prod` is protected: a load there needs --yes --break-glass --reason REASON (MANAGE_ENVIRONMENT, audited); recurring loads belong in an asset `` |
+| exit 10 | a file larger than one upload may be | `big.parquet (300000000 bytes) is larger than one upload may be (256 MiB); load it with a Python asset and a directory or object-store connection` |
+| exit 10 | a Parquet or Arrow file that needs more memory to read than the cap allows (Linux) | `bomb.parquet is larger than one upload may be (256 MiB) once read; load it with a Python asset and a directory or object-store connection` |
+| exit 3 | a JSON array or spreadsheet without the `assets` extra | `reading .xlsx needs the assets extra: pip install 'lakana[assets]'` |
 | exit 2 | you answer no | `Aborted.` |
 | exit 8 | a CSV or NDJSON file that is not UTF-8 | `data.csv is not UTF-8 (byte 0xfc at position 6); convert it to UTF-8 and run the command again` |
 | exit 8 | a file without columns (such as a JSON file `[]`) | `empty.json has no columns; a load needs at least one column and one row: add them and load it again` |
@@ -197,7 +197,8 @@ is audited; the dry run checks this too, so nothing is uploaded before the refus
 | exit 8 | a column name twice | ``dup.csv has the column `a` more than once; rename one and load it again`` |
 | exit 8 | a compressed Arrow file | `zeros.arrow is compressed, which Lakana does not read: write it uncompressed (or as Parquet) and load it again` |
 | `422` | a column name twice in the rows of a load that would create the table (the SDK and the route) | ``Column 'a' appears more than once in the rows sent; rename one and load again.`` |
-| exit 8 | the file is missing, cannot be read in its format, nests deeper than the helpers read, or has a column a table cannot store | the file and the cause |
+| exit 8 | the file is missing or cannot be opened | `Cannot read data.csv: No such file or directory.` |
+| exit 8 | the file cannot be read in its format, nests deeper than the helpers read, or has a column a table cannot store | the file and the cause |
 
 ## Audit
 

@@ -22,7 +22,7 @@ people seen, row ids or SQL.
 `record_source_view` writes `SOURCE_VIEWED` for a read of a project file ("Defined in",
 `lakana_core.projects.definition`, and a project version), the same way: once per reader, table,
 commit and path within the same window, failing closed. `record_view_sql_view` writes it for a
-read of a view's stored SQL (`lakana table get`, #587), once per reader, view and text. All of
+read of a view's stored SQL (`lakana table show`, #587), once per reader, view and text. All of
 them share `_record_once`.
 """
 

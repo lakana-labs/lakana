@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import io
 import json
 import re
 from datetime import UTC, datetime, timedelta
@@ -16,7 +15,7 @@ import pyarrow.ipc
 import pyarrow.parquet as pq
 import pytest
 import typer
-from conftest import FakeApi, invoke, make_state
+from conftest import FakeApi, arrow_bytes, invoke, make_state
 from typer.testing import Result
 
 from lakana._models import QueryStatus, WaitingFor
@@ -24,30 +23,6 @@ from lakana.cli._state import CliState
 from lakana.cli._waiting import WAIT_LINE_AFTER_SECONDS, WaitLine
 
 _Q = "/api/v1/environments/dev/queries"
-
-
-def _arrow_bytes(table: pa.Table) -> bytes:
-    """Serialize a table as an Arrow IPC file.
-
-    `QueryRun.result` reads the server's response with `pyarrow.ipc.open_file`,
-    which needs the Arrow IPC **file** format (magic bytes and footer), not
-    the stream format — a fake built with `pyarrow.ipc.new_stream` fails with
-    `ArrowInvalid: Not an Arrow file`.
-
-    Parameters
-    ----------
-    table
-        The table.
-
-    Returns
-    -------
-    bytes
-        The serialized file.
-    """
-    sink = io.BytesIO()
-    with pyarrow.ipc.new_file(sink, table.schema) as writer:
-        writer.write_table(table)
-    return sink.getvalue()
 
 
 def _api(result: pa.Table, status: str = "SUCCEEDED", error: str | None = None) -> FakeApi:
@@ -74,7 +49,7 @@ def _api(result: pa.Table, status: str = "SUCCEEDED", error: str | None = None) 
     run = {"query_id": "q1", "status": status, "error_message": error, "lineage": None}
     api.on("POST", _Q, status=202, json=run)
     api.on("GET", f"{_Q}/q1", json=run)
-    api.on("GET", f"{_Q}/q1/result", content=_arrow_bytes(result))
+    api.on("GET", f"{_Q}/q1/result", content=arrow_bytes(result))
     return api
 
 
@@ -116,7 +91,7 @@ def test_sql_reads_the_query_from_stdin(tmp_path: Path) -> None:
 
 
 def test_sql_writes_the_full_result_to_a_file(tmp_path: Path) -> None:
-    """`--out result.parquet` writes every row, regardless of `--max-rows`."""
+    """`--output-file result.parquet` writes every row, regardless of `--max-rows`."""
     out = tmp_path / "result.parquet"
     table = pa.table({"id": list(range(100))})
 
@@ -126,7 +101,7 @@ def test_sql_writes_the_full_result_to_a_file(tmp_path: Path) -> None:
         "SELECT 1",
         "--env",
         "dev",
-        "--out",
+        "--output-file",
         str(out),
         "--max-rows",
         "5",
@@ -218,7 +193,7 @@ def test_query_result_of_a_write_prints_the_servers_message_and_exits_7(tmp_path
 
 
 def test_sql_refuses_an_unknown_out_extension_before_submitting(tmp_path: Path) -> None:
-    """Final review minor 6: a bad `--out` extension fails (exit 2) with no request made."""
+    """Final review minor 6: a bad `--output-file` extension fails (exit 2) with no request made."""
     api = _api(pa.table({"n": [1]}))
 
     result = invoke(
@@ -227,7 +202,7 @@ def test_sql_refuses_an_unknown_out_extension_before_submitting(tmp_path: Path) 
         "SELECT 1",
         "--env",
         "dev",
-        "--out",
+        "--output-file",
         str(tmp_path / "x.txt"),
     )
 
@@ -237,7 +212,7 @@ def test_sql_refuses_an_unknown_out_extension_before_submitting(tmp_path: Path) 
 
 
 def test_sql_refuses_an_invalid_explicit_format_before_submitting(tmp_path: Path) -> None:
-    """An invalid `--format` for `--out` is also refused before the query runs."""
+    """An invalid `--format` for `--output-file` is also refused before the query runs."""
     api = _api(pa.table({"n": [1]}))
 
     result = invoke(
@@ -246,7 +221,7 @@ def test_sql_refuses_an_invalid_explicit_format_before_submitting(tmp_path: Path
         "SELECT 1",
         "--env",
         "dev",
-        "--out",
+        "--output-file",
         str(tmp_path / "x.parquet"),
         "--format",
         "docx",
@@ -257,7 +232,7 @@ def test_sql_refuses_an_invalid_explicit_format_before_submitting(tmp_path: Path
 
 
 def test_query_result_refuses_an_unknown_out_extension_before_fetching(tmp_path: Path) -> None:
-    """Final review minor 6: `query result --out x.txt` makes no request either."""
+    """Final review minor 6: `query result --output-file x.txt` makes no request either."""
     api = _api(pa.table({"n": [1]}))
 
     result = invoke(
@@ -267,7 +242,7 @@ def test_query_result_refuses_an_unknown_out_extension_before_fetching(tmp_path:
         "q1",
         "--env",
         "dev",
-        "--out",
+        "--output-file",
         str(tmp_path / "x.txt"),
     )
 
@@ -318,7 +293,7 @@ def _asked_format(api: FakeApi) -> str | None:
 
 
 def test_query_result_format_csv_saves_the_servers_bytes(tmp_path: Path) -> None:
-    """`--format csv --out` saves the server's CSV as it is, asked for with `format=csv`."""
+    """`--format csv --output-file` saves the server's CSV as it is, asked for with `format=csv`."""
     api = _file_api(_CSV)
     out = tmp_path / "one.csv"
 
@@ -331,7 +306,7 @@ def test_query_result_format_csv_saves_the_servers_bytes(tmp_path: Path) -> None
         "dev",
         "--format",
         "csv",
-        "--out",
+        "--output-file",
         str(out),
     )
 
@@ -380,9 +355,16 @@ def test_a_servers_file_reports_the_runs_rows_and_its_size(
     api = _counted_file_api(_CSV, 1)
 
     as_json = invoke(
-        make_state(tmp_path, api), "--output", "json", *command, "--env", "dev", "--out", str(out)
+        make_state(tmp_path, api),
+        "--output",
+        "json",
+        *command,
+        "--env",
+        "dev",
+        "--output-file",
+        str(out),
     )
-    human = invoke(make_state(tmp_path, api), *command, "--env", "dev", "--out", str(out))
+    human = invoke(make_state(tmp_path, api), *command, "--env", "dev", "--output-file", str(out))
 
     assert as_json.exit_code == 0, as_json.stderr
     assert json.loads(as_json.stdout) == {"rows": 1, "path": str(out), "size_bytes": len(_CSV)}
@@ -403,7 +385,7 @@ def test_a_servers_file_of_a_run_without_recorded_rows_reports_null_rows(tmp_pat
         "q1",
         "--env",
         "dev",
-        "--out",
+        "--output-file",
         str(out),
     )
 
@@ -412,7 +394,7 @@ def test_a_servers_file_of_a_run_without_recorded_rows_reports_null_rows(tmp_pat
 
 
 def test_query_result_xlsx_from_the_extension(tmp_path: Path) -> None:
-    """`--out x.xlsx` means `--format xlsx` and saves the server's file."""
+    """`--output-file x.xlsx` means `--format xlsx` and saves the server's file."""
     api = _file_api(_XLSX)
     out = tmp_path / "one.xlsx"
 
@@ -423,7 +405,7 @@ def test_query_result_xlsx_from_the_extension(tmp_path: Path) -> None:
         "q1",
         "--env",
         "dev",
-        "--out",
+        "--output-file",
         str(out),
     )
 
@@ -496,7 +478,7 @@ def test_query_result_format_xlsx_without_out_is_exit_2_with_the_sentence(tmp_pa
     )
 
     assert result.exit_code == 2
-    assert "--format xlsx writes a binary file; add --out FILE.xlsx" in result.stderr
+    assert "--format xlsx writes a binary file; add --output-file FILE.xlsx" in result.stderr
     assert api.requests == []
 
 
@@ -507,7 +489,14 @@ def test_query_result_parquet_is_still_written_locally(tmp_path: Path) -> None:
     out = tmp_path / "r.parquet"
 
     result = invoke(
-        make_state(tmp_path, api), "query", "result", "q1", "--env", "dev", "--out", str(out)
+        make_state(tmp_path, api),
+        "query",
+        "result",
+        "q1",
+        "--env",
+        "dev",
+        "--output-file",
+        str(out),
     )
 
     assert result.exit_code == 0, result.stderr
@@ -517,11 +506,13 @@ def test_query_result_parquet_is_still_written_locally(tmp_path: Path) -> None:
 
 
 def test_sql_out_xlsx_uses_the_server(tmp_path: Path) -> None:
-    """`lakana sql --out x.xlsx` waits for the run, then saves the server's spreadsheet."""
+    """`lakana sql --output-file x.xlsx` waits for the run, then saves the server's spreadsheet."""
     api = _file_api(_XLSX)
     out = tmp_path / "x.xlsx"
 
-    result = invoke(make_state(tmp_path, api), "sql", "SELECT 1", "--env", "dev", "--out", str(out))
+    result = invoke(
+        make_state(tmp_path, api), "sql", "SELECT 1", "--env", "dev", "--output-file", str(out)
+    )
 
     assert result.exit_code == 0, result.stderr
     assert out.read_bytes() == _XLSX
@@ -637,7 +628,7 @@ def test_sql_into_a_view_says_so(tmp_path: Path) -> None:
         ["--into", "gold.daily", "--mode", "merge"],
         ["--into", "gold.daily", "--mode", "replace", "--incremental-key", "id"],
         ["--into", "gold.daily", "--mode", "create", "--evolve-schema"],
-        ["--into", "gold.daily", "--mode", "replace", "--out", "x.parquet"],
+        ["--into", "gold.daily", "--mode", "replace", "--output-file", "x.parquet"],
     ],
 )
 def test_sql_refuses_write_flags_that_dont_go_together(tmp_path: Path, flags: list[str]) -> None:
@@ -1037,7 +1028,7 @@ def test_ctrl_c_before_the_query_is_submitted_sends_no_cancel(tmp_path: Path) ->
     assert result.stderr.strip() == (
         "Interrupted before the server confirmed the query. No query id is known, so nothing "
         "was cancelled. If the request had already reached the server, the query may still be "
-        "queued or running: list your queries with 'lakana query list --env dev' (add --all "
+        "queued or running: list your queries with 'lakana query list --env dev' (add --ended "
         "for the ones that just ended) and cancel it with 'lakana query cancel ID --env dev'."
     )
 
@@ -1250,7 +1241,7 @@ def test_query_list_shows_the_table(tmp_path: Path) -> None:
 def test_query_list_all_asks_for_ended_runs(tmp_path: Path) -> None:
     api = _list_api(_entry(status="SUCCEEDED", finished_at=_NOW.isoformat()))
     result = invoke(
-        make_state(tmp_path, api), "query", "list", "--env", "dev", "--all", "--limit", "7"
+        make_state(tmp_path, api), "query", "list", "--env", "dev", "--ended", "--limit", "7"
     )
     assert result.exit_code == 0, result.stderr
     assert api.requests[-1].url.params["include_ended"] == "true"
@@ -1265,7 +1256,7 @@ def test_query_list_json_has_the_whole_reason_and_no_sql(tmp_path: Path) -> None
         make_state(tmp_path, _list_api(*rows)), "--output", "json", "query", "list", "--env", "dev"
     )
     assert result.exit_code == 0, result.stderr
-    (row,) = json.loads(result.stdout)
+    (row,) = json.loads(result.stdout)["items"]
     assert set(row) == set(rows[0])
     assert row["waiting_for"]["code"] == "starting"
     assert row["waiting_for"]["ahead"] == 0
@@ -1326,10 +1317,10 @@ def test_an_empty_list_says_so(tmp_path: Path) -> None:
     state = make_state(tmp_path, _list_api())
     queued = invoke(state, "query", "list", "--env", "dev")
     assert queued.stdout.strip() == "No queued or running queries in dev."
-    ended = invoke(state, "query", "list", "--env", "dev", "--all")
+    ended = invoke(state, "query", "list", "--env", "dev", "--ended")
     assert ended.stdout.strip() == "No queries in dev in the last 24 hours."
     as_json = invoke(state, "--output", "json", "query", "list", "--env", "dev")
-    assert json.loads(as_json.stdout) == []
+    assert json.loads(as_json.stdout) == {"items": [], "next_cursor": None}
 
 
 def _limited_api(count: int) -> FakeApi:
@@ -1369,7 +1360,7 @@ def test_a_cut_list_names_the_command_for_the_next_page(tmp_path: Path) -> None:
         "dev",
         "--limit",
         "3",
-        "--all",
+        "--ended",
         "--status",
         "queued,failed",
         "--submitter",
@@ -1378,7 +1369,7 @@ def test_a_cut_list_names_the_command_for_the_next_page(tmp_path: Path) -> None:
     )
     assert cut.stdout.count("-8b7a-4c55") == 3
     assert (
-        "More results: lakana query list --env dev --all --status queued,failed "
+        "More results: lakana query list --env dev --ended --status queued,failed "
         "--submitter bob --limit 3 --cursor cursor-3" in cut.stdout
     )
     exact = invoke(
@@ -1409,7 +1400,8 @@ def test_the_next_page_hint_of_a_json_listing_goes_to_stderr(tmp_path: Path) -> 
     )
     assert "More results" not in as_json.stdout
     assert "--cursor cursor-3" in as_json.stderr
-    assert len(json.loads(as_json.stdout)) == 3
+    page = json.loads(as_json.stdout)
+    assert (len(page["items"]), page["next_cursor"]) == (3, "cursor-3")
 
 
 def test_a_cursor_is_sent_and_a_filter_that_finds_nothing_says_so(tmp_path: Path) -> None:
@@ -1427,7 +1419,7 @@ def test_a_cursor_is_sent_and_a_filter_that_finds_nothing_says_so(tmp_path: Path
 
 @pytest.mark.parametrize("where", [("--env", "dev"), ("--all-environments",)])
 def test_query_list_since_implies_all(tmp_path: Path, where: tuple[str, ...]) -> None:
-    """`--since` asks for the queries that ended since then, so it lists them without --all."""
+    """`--since` asks for the queries that ended since then, so it lists them without --ended."""
     api = FakeApi()
     api.on("GET", "/api/v1/queries", json={"items": [], "next_cursor": None})
     api.on("GET", "/api/v1/environments/dev/queries", json={"items": [], "next_cursor": None})
@@ -1452,7 +1444,7 @@ def test_query_list_all_environments_adds_the_environment_column(tmp_path: Path)
         "query",
         "list",
         "--all-environments",
-        "--all",
+        "--ended",
         "--since",
         "2026-10-01T00:00:00Z",
         env={"COLUMNS": "200"},
@@ -1467,7 +1459,7 @@ def test_query_list_all_environments_adds_the_environment_column(tmp_path: Path)
     assert "environment" not in params
     assert (params["include_ended"], params["since"]) == ("true", "2026-10-01T00:00:00+00:00")
     assert (
-        "More results: lakana query list --all-environments --all --since 2026-10-01T00:00:00Z "
+        "More results: lakana query list --all-environments --ended --since 2026-10-01T00:00:00Z "
         "--cursor all-1" in result.stdout
     )
     both = invoke(make_state(tmp_path, api), "query", "list", "--all-environments", "--env", "dev")
@@ -1485,7 +1477,7 @@ def test_query_list_all_environments_against_an_older_server_says_to_upgrade(
     api = FakeApi()
     api.on("GET", "/api/v1/queries", status=404, json={"detail": "Not Found"})
     result = invoke(make_state(tmp_path, api), "query", "list", "--all-environments")
-    assert result.exit_code == 6
+    assert result.exit_code == 16
     assert " ".join(result.stderr.split()).endswith(
         "This server does not have GET /api/v1/queries; it is older than this lakana package. "
         "Upgrade the server, or list one environment with `lakana query list --env ENV`."

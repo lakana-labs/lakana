@@ -86,11 +86,12 @@ one of three things:
 
 - `delivered`: the receiver answered with a success status. Check that the message arrived.
 - `failed: REASON`, with the next step: see [What a delivery can show](#what-a-delivery-can-show).
-  The exit code is 1.
+  The exit code is 13.
 - `still trying (attempt 2 of 5); see 'lakana job notification ID --env dev'.`: the receiver has
   not answered yet, or the first attempt failed and the next is waiting. Look again later with
   that command. `still queued (no attempt yet; is a worker running?)` means no worker has taken
-  the delivery yet: see [Operator settings](#operator-settings).
+  the delivery yet: see [Operator settings](#operator-settings). The exit code of both
+  is 14: the result is not known yet.
 
 A job with no `notify:` in the environment is refused, with the next step. On a working setup the
 command prints:

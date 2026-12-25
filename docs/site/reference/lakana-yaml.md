@@ -174,7 +174,7 @@ about once a second, so a run usually starts within a few seconds of the time; a
 a lock held by a deploy delays it to a later check. Four rules to know:
 
 - **A scheduled run needs a run principal.** It runs as the service account bound to the
-  deployment (`lakana deployments set-run-as`), never as a person. Without one nothing starts, the
+  deployment (`lakana deployment set-run-as`), never as a person. Without one nothing starts, the
   job shows the state `no run principal`, and the times that pass are not caught up: after you
   bind one, the next time fires, not the ones before it.
 - **Only one run is active in a project.** A time that comes while another run is active waits

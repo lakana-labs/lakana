@@ -3932,7 +3932,7 @@ def test_a_manifest_this_worker_cannot_read_fails_permanently(py: PyWorld, versi
 
 
 def test_a_table_target_that_is_an_artifact_names_it_and_the_way_out(py: PyWorld) -> None:
-    """Point 8: the Python path says artifact, and names `lakana artifact drop`."""
+    """Point 8: the Python path says artifact, and names `lakana artifact delete`."""
     engine = py.engine(_writer(py.world))
     claimed = py.claim_python(engine)
     _commit_as_admin(py.world, "gold.scores", b"x", as_a_run=True)
@@ -3943,7 +3943,7 @@ def test_a_table_target_that_is_an_artifact_names_it_and_the_way_out(py: PyWorld
     assert (task.status, task.attempt) == (TaskStatus.FAILED, 1)
     assert message == (
         "gold.scores is an artifact, and this asset produces a table. Drop the artifact "
-        "(`lakana artifact drop gold.scores`) or give the asset another name and redeploy."
+        "(`lakana artifact delete gold.scores`) or give the asset another name and redeploy."
     )
     assert py.runner.tasks == []
 
@@ -4699,7 +4699,7 @@ def test_a_lock_whose_index_is_no_longer_registered_fails_permanently_and_says_s
     assert message == (
         "uv.lock: takes team-utils from the package index https://pkgs.example.org/simple, "
         "which is not registered on this instance. Ask an administrator to register it "
-        "(`lakana index add NAME --url https://pkgs.example.org/simple`), or take the package "
+        "(`lakana index create NAME --url https://pkgs.example.org/simple`), or take the package "
         "from a registered index (`lakana index list`), then run `uv lock`. The package indexes "
         "registered on this instance no longer match this project version: register the index "
         "again (`lakana index list` shows what is registered) and start the run again, or change "
@@ -4769,7 +4769,7 @@ def test_the_issues_at_execution_are_cut_at_an_issue_boundary(count: int) -> Non
             "uv.lock",
             None,
             f"takes pkg{n} from the package index https://pkgs{n}.example.org/simple, "
-            f"which is not registered (`lakana index add NAME --url https://pkgs{n}.example.org/simple`)",
+            f"which is not registered (`lakana index create NAME --url https://pkgs{n}.example.org/simple`)",
         )
         for n in range(count)
     ]

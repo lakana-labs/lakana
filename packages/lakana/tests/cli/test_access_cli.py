@@ -273,7 +273,7 @@ def test_grant_create_names_a_table_and_a_group(tmp_path: Path) -> None:
         "table",
         "--env",
         "dev",
-        "--ns",
+        "--namespace",
         "gold.sales",
         "--table",
         "orders",
@@ -332,7 +332,7 @@ def test_grant_create_on_a_namespace(tmp_path: Path) -> None:
         "namespace",
         "--env",
         "dev",
-        "--ns",
+        "--namespace",
         "gold.sales",
     )
 
@@ -415,7 +415,7 @@ def test_grant_list_json_keeps_its_fields(tmp_path: Path) -> None:
     result = invoke(make_state(tmp_path, _api()), "--output", "json", "grant", "list")
 
     rows = json.loads(result.stdout)
-    assert rows == _GRANTS
+    assert rows == {"items": _GRANTS, "next_cursor": None}
 
 
 def test_an_80_column_listing_keeps_what_revoking_needs(tmp_path: Path) -> None:

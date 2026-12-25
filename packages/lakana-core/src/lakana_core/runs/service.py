@@ -143,18 +143,18 @@ from lakana_core.storage.resolver import StorageResolver
 
 NO_RUN_PRINCIPAL_MESSAGE = (
     "No run principal is bound to {repository} in protected environment {environment!r}; an "
-    "admin can set one with `lakana deployments set-run-as`."
+    "admin can set one with `lakana deployment set-run-as`."
 )
 _CHECKS_AT_ONCE = 500
 """How many check results a page reads at a time once hidden ones have left it short."""
 
 _INACTIVE_MESSAGE = (
     "The run principal {name!r} is deactivated or deleted; an admin can bind another with "
-    "`lakana deployments set-run-as`."
+    "`lakana deployment set-run-as`."
 )
 _NOT_SERVICE_ACCOUNT_MESSAGE = (
     "The run principal {name!r} is not a service account; an admin can bind one with "
-    "`lakana deployments set-run-as`."
+    "`lakana deployment set-run-as`."
 )
 _RESUMABLE = frozenset({TaskStatus.FAILED, TaskStatus.UPSTREAM_FAILED, TaskStatus.CANCELLED})
 

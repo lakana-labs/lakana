@@ -52,7 +52,7 @@ newest first:
 
 <!-- source: docs/examples/train-and-predict/run.sh#artifact-versions -->
 ```bash
-lakana artifact versions list models.spend_model --env dev
+lakana artifact version list models.spend_model --env dev
 ```
 
 You see one row for each version. The times and run identifiers differ on your machine. A time or
@@ -176,11 +176,11 @@ chmod -R u+w DIR && rm -r DIR
 | You see | What it means | What to do |
 |---|---|---|
 | `models.spend_model has no version yet; run the asset that produces it.` | The artifact exists but holds no live version. | Run the project (or the producing asset) so that it stores one. |
-| `models.spend_model has no version 7.` | There is no version with that number. | Look at the numbers in `artifact versions list`: they can have gaps. |
-| `` Version 3 of models.spend_model was deleted; its bytes are gone. Read a version that exists: `lakana artifact versions list models.spend_model --env dev` shows which. `` | The version was deleted by a person or by `keep_versions`. | Download a version that is not marked deleted. |
+| `models.spend_model has no version 7.` | There is no version with that number. | Look at the numbers in `artifact version list`: they can have gaps. |
+| `` Version 3 of models.spend_model was deleted; its bytes are gone. Read a version that exists: `lakana artifact version list models.spend_model --env dev` shows which. `` | The version was deleted by a person or by `keep_versions`. | Download a version that is not marked deleted. |
 | An error with exit code 5 (permission denied) | You may not read the artifact, or it does not exist: the answer is the same, on purpose. | Check the name, then ask the owner of the namespace for read. |
 | `Artifact 'models.churn_modle' not found in 'dev'.` (exit code 6) | You may read the namespace, and there is no artifact with this name: usually a typing mistake. | Check the spelling against the list command. A name you may not read gives exit code 5 instead. |
-| `` models.spend_model is a table, not an artifact. See `lakana table get models.spend_model`. `` (exit code 8) | The name belongs to a table, a view or an external table. | Use the commands for tables on it. |
+| `` models.spend_model is a table, not an artifact. See `lakana table show models.spend_model`. `` (exit code 8) | The name belongs to a table, a view or an external table. | Use the commands for tables on it. |
 | `<directory> already exists and is not an empty directory; give a new or an empty directory.` | The target has files in it. | Choose a new directory. |
 | `The artifact needs <n> bytes but only <m> are free in <directory>; ...` | The disk is too small. | Free space or choose another directory. |
 | `The server was busy with other downloads ... Nothing was kept; try again in a minute.` | The server allows 32 file downloads at a time and they were all taken for about 30 seconds. | Try again in a minute. |

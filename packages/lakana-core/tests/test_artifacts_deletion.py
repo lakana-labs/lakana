@@ -211,7 +211,7 @@ def test_deleting_a_version_keeps_a_file_another_version_shares(
         service.open_blob(principal, ARTIFACT_REF, 1, _sha(b"one"))
     assert str(gone.value) == (
         "Version 1 of models.churn was deleted; its bytes are gone. "
-        "Read a version that exists: `lakana artifact versions list models.churn --env dev` "
+        "Read a version that exists: `lakana artifact version list models.churn --env dev` "
         "shows which."
     )
     assert service.get_version(principal, ARTIFACT_REF, 1).files == ()

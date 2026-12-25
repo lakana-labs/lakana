@@ -74,7 +74,7 @@ describe("GetStarted", () => {
     [
       "deploy_project_local",
       /from a folder on this machine/,
-      'lakana repo add analytics --kind local --url "$PWD"',
+      'lakana repo create analytics --kind local --url "$PWD"',
     ],
   ])("offers the tutorial and the command to copy for %s", async (id, text, command) => {
     withSteps([{ id, done: false }]);

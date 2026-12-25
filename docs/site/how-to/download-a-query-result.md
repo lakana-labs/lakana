@@ -11,12 +11,12 @@ then sends it in pieces, so a large result does not have to fit in your computer
 
 ## A whole result as CSV or a spreadsheet
 
-`lakana sql` saves the result of a query when you give `--out`. The format comes from the file's
+`lakana sql` saves the result of a query when you give `--output-file`. The format comes from the file's
 extension (`.csv` or `.xlsx`), or from `--format`:
 
 <!-- source: docs/examples/download-a-query-result/run.sh#sql-out -->
 ```bash
-lakana sql "SELECT 1 AS n, 'a,b' AS s" --env dev --out one.xlsx
+lakana sql "SELECT 1 AS n, 'a,b' AS s" --env dev --output-file one.xlsx
 ```
 
 To save the result of a query you already ran, give its id to `lakana query result`:
@@ -25,15 +25,15 @@ To save the result of a query you already ran, give its id to `lakana query resu
 ```bash
 id=$(lakana --output json query submit "SELECT 1 AS n, 'a,b' AS s" --env dev | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
 lakana query wait "$id" --env dev
-lakana query result "$id" --env dev --format csv --out one.csv
+lakana query result "$id" --env dev --format csv --output-file one.csv
 ```
 
-`--format` is one of `parquet`, `csv`, `arrow` and `xlsx`. Without `--out`:
+`--format` is one of `parquet`, `csv`, `arrow` and `xlsx`. Without `--output-file`:
 
 - `lakana query result ID --format csv` writes the CSV to standard output, so you can pipe it into
   another program;
 - `--format xlsx` is refused with exit status 2 and the sentence `--format xlsx writes a binary file;
-  add --out FILE.xlsx`, since a spreadsheet is not text a terminal can show.
+  add --output-file FILE.xlsx`, since a spreadsheet is not text a terminal can show.
 
 The file is written beside its final name as `one.csv.part` and renamed when it is complete. A
 download that breaks half way leaves no `.part` file, and a file that was there before stays as it
@@ -43,7 +43,7 @@ was.
 
 `--format parquet` and `--format arrow` (or the extension `.parquet`, `.arrow`) are written by the
 CLI itself, from the result it fetches in Arrow. They are not made by the server, and
-`lakana sql … --out x.parquet` works as before.
+`lakana sql … --output-file x.parquet` works as before.
 
 ## From Python
 
@@ -90,7 +90,7 @@ value that the spreadsheet would change without saying so, and never cuts one:
   saves a CSV instead:
 
   > This result has 2,000,000 rows; a spreadsheet holds at most 1,048,575 below its header row.
-  > Download it as CSV instead: lakana query result 7f3c… --env dev --format csv --out query-7f3c….csv
+  > Download it as CSV instead: lakana query result 7f3c… --env dev --format csv --output-file query-7f3c….csv
 
   The `lakana query result` command in the sentence is complete: copy it. A result is refused the
   same way for a text of more than 32,767 characters in one cell, naming the column.
@@ -143,12 +143,12 @@ origins):
 
 <!-- source: docs/examples/download-a-query-result/run.sh#list -->
 ```bash
-lakana query list --all-environments --origin written --since 2026-01-01 --all
+lakana query list --all-environments --origin written --since 2026-01-01 --ended
 ```
 
 `--since` takes a date, or a date and time; without a zone it is read in your computer's local
-time. It lists the queries that ended from then on, of any age, and implies `--all`; without it,
-`--all` lists those of the last 24 hours. The table has an `environment` column, and its first
+time. It lists the queries that ended from then on, of any age, and implies `--ended`; without it,
+`--ended` lists those of the last 24 hours. The table has an `environment` column, and its first
 column is the id that `lakana query result` takes. Add `--env NAME` instead of
 `--all-environments` to see one environment.
 

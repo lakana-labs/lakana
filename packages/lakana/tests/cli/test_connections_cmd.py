@@ -259,7 +259,7 @@ def test_create_with_values_stdin(tmp_path: Path) -> None:
         "--values-stdin",
         input='{"secret_access_key": 1}',
     )
-    assert bad.exit_code == 2
+    assert bad.exit_code == 8
     assert "--values-stdin expects a JSON object of string keys and values" in bad.output
 
 
@@ -364,8 +364,9 @@ def test_ca_file_is_read_into_the_settings(tmp_path: Path) -> None:
 
     assert result.exit_code == 0, result.output
     assert _sent(api, "POST")[0]["settings"] == {"user": "reader", "ca_certificate": pem}
-    assert missing.exit_code == 2
-    assert "cannot read --ca-file ca.pem: No such file or directory" in missing.output
+    assert missing.exit_code == 8
+    assert missing.stderr.startswith("Error: Cannot read ca.pem: No such file or directory.\n")
+    assert "--ca-file" in missing.stderr
     assert len(api.requests) == 1
 
 
@@ -417,7 +418,7 @@ def test_list_follows_every_page(tmp_path: Path) -> None:
     result = invoke(
         make_state(tmp_path, api), "--output", "json", "connection", "list", "--env", "prod"
     )
-    assert [c["name"] for c in json.loads(result.stdout)] == ["crm-db", "landing"]
+    assert [c["name"] for c in json.loads(result.stdout)["items"]] == ["crm-db", "landing"]
 
 
 def test_update_rotates_the_secret_and_clears_a_setting(tmp_path: Path) -> None:
@@ -663,7 +664,7 @@ def _test_body(
     }
 
 
-def test_a_refused_test_prints_the_outcome_and_its_next_step_and_exits_1(tmp_path: Path) -> None:
+def test_a_refused_test_prints_the_outcome_and_its_next_step_and_exits_13(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("POST", f"{_BASE}/crm-db/tests", status=202, json=_test_body("queued"))
     api.on(
@@ -674,7 +675,7 @@ def test_a_refused_test_prints_the_outcome_and_its_next_step_and_exits_1(tmp_pat
 
     result = invoke(make_state(tmp_path, api), "connection", "test", "crm-db", "--env", "prod")
 
-    assert result.exit_code == 1
+    assert result.exit_code == 13
     assert "refused: db.example.com:5432 refused the connection" in result.stdout
     assert "the port and the source's firewall" in result.stdout + result.stderr
 
@@ -716,7 +717,7 @@ def test_every_outcome_that_is_not_ok_names_its_next_step(
 
     result = invoke(make_state(tmp_path, api), "connection", "test", "crm-db", "--env", "prod")
 
-    assert result.exit_code == 1
+    assert result.exit_code == 13
     assert f"{outcome}: what happened" in result.stdout
     assert next_step in result.stdout + result.stderr
     assert "proxy" not in result.stdout + result.stderr
@@ -764,7 +765,7 @@ def test_id_looks_at_an_earlier_test(tmp_path: Path) -> None:
         _TEST_ID,
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 13
     assert "dns: no such host" in result.stdout
     assert "Check the host name." in result.stdout + result.stderr
     assert [r.method for r in api.requests] == ["GET"]
@@ -830,7 +831,7 @@ def test_a_test_with_json_output_prints_the_test_as_json_and_exits_by_its_outcom
         "prod",
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 13
     body = json.loads(result.stdout)
     assert (body["id"], body["outcome"], body["state"]) == (_TEST_ID, "refused", "done")
 
@@ -848,7 +849,7 @@ def test_an_outcome_this_version_does_not_know_is_printed_without_a_next_step(
 
     result = invoke(make_state(tmp_path, api), "connection", "test", "crm-db", "--env", "prod")
 
-    assert result.exit_code == 1
+    assert result.exit_code == 13
     assert "quota: the source said no" in result.stdout
     assert "Next:" not in result.stdout + result.stderr
 
@@ -1129,14 +1130,14 @@ def _test_all_api(outcomes: dict[str, str], *, open_ones: tuple[str, ...] = ()) 
     return api
 
 
-def test_test_all_prints_one_line_per_connection_and_exits_1_unless_all_ok(
+def test_test_all_prints_one_line_per_connection_and_exits_13_unless_all_ok(
     tmp_path: Path,
 ) -> None:
     api = _test_all_api({"crm-db": "refused", "billing": "ok", "files": "ok"})
 
     result = invoke(make_state(tmp_path, api), "connection", "test", "--all", "--env", "prod")
 
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == 13, result.output
     assert result.stdout.splitlines() == [
         "billing: ok: billing said ok",
         "crm-db: refused: crm-db said refused",
@@ -1211,7 +1212,7 @@ def test_test_all_no_wait_of_an_environment_without_connections_says_so(tmp_path
     assert result.stderr == ""
 
 
-def test_test_all_prints_json_by_connection_with_or_without_waiting(tmp_path: Path) -> None:
+def test_test_all_prints_a_json_list_with_names_with_or_without_waiting(tmp_path: Path) -> None:
     waited = invoke(
         make_state(tmp_path, _test_all_api({"files": "ok", "crm-db": "refused"})),
         "--output",
@@ -1234,23 +1235,27 @@ def test_test_all_prints_json_by_connection_with_or_without_waiting(tmp_path: Pa
         "--no-wait",
     )
 
-    assert (waited.exit_code, queued.exit_code) == (1, 0), waited.output + queued.output
-    tests = json.loads(waited.stdout)
-    assert list(tests) == ["crm-db", "files"]
-    assert (tests["crm-db"]["id"], tests["crm-db"]["outcome"]) == ("t-crm-db", "refused")
-    assert [
-        (item["connection"], item["test_id"], item["queued"]) for item in json.loads(queued.stdout)
-    ] == [("crm-db", "t-crm-db", True), ("files", "t-files", False)]
+    assert (waited.exit_code, queued.exit_code) == (13, 0), waited.output + queued.output
+    done, begun = json.loads(waited.stdout), json.loads(queued.stdout)
+    assert set(done) == set(begun) == {"items", "next_cursor"}
+    assert [(item["name"], item["id"], item["outcome"]) for item in done["items"]] == [
+        ("crm-db", "t-crm-db", "refused"),
+        ("files", "t-files", "ok"),
+    ]
+    assert [(item["name"], item["test_id"], item["queued"]) for item in begun["items"]] == [
+        ("crm-db", "t-crm-db", True),
+        ("files", "t-files", False),
+    ]
 
 
-def test_test_all_with_an_outcome_this_version_does_not_know_exits_1_without_advice(
+def test_test_all_with_an_outcome_this_version_does_not_know_exits_13_without_advice(
     tmp_path: Path,
 ) -> None:
     api = _test_all_api({"crm-db": "something_new", "files": "ok"})
 
     result = invoke(make_state(tmp_path, api), "connection", "test", "--all", "--env", "prod")
 
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == 13, result.output
     assert "crm-db: something_new: crm-db said something_new" in result.stdout.splitlines()
     assert "something_new" not in result.stderr
 

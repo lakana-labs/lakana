@@ -12,10 +12,10 @@ from enum import StrEnum
 from typing import Annotated, Any
 
 import typer
-from typer.core import TyperGroup
 from typer.models import CommandInfo, TyperInfo
 
 import lakana
+from lakana._shown_url import without_credentials
 from lakana.cli import (
     _output,
     access,
@@ -60,56 +60,21 @@ from lakana.cli import (
     terms,
     tokens,
 )
+from lakana.cli._deprecation import ShownNamesGroup
+from lakana.cli._exit_codes import TIMEOUT_EXIT_CODE, exit_code_for, lacks_route
+from lakana.cli._local_files import file_error
+from lakana.cli._renamed import keep_old_names
 from lakana.cli._state import CliError, CliState, ci_oidc_in_use, state_of
-from lakana.cli._unreachable import unreachable_message
+from lakana.cli._unreachable import no_route_message, unreachable_message
 from lakana.errors import (
-    ArtifactCorrupt,
     AuthenticationError,
-    BadRequest,
     ConfigError,
-    Conflict,
-    DeployFailed,
-    Gone,
     InvalidResponse,
-    JobStartsNotRecorded,
     LakanaConnectionError,
     LakanaError,
     NotFound,
-    PayloadTooLarge,
     PermissionDenied,
-    QueryFailed,
-    RateLimited,
-    RequestTimeout,
-    RunFailed,
-    ServerError,
-    ServerTooOld,
-    ValidationError,
 )
-
-EXIT_CODES: tuple[tuple[type[LakanaError], int], ...] = (
-    (ConfigError, 3),
-    (AuthenticationError, 4),
-    (PermissionDenied, 5),
-    (NotFound, 6),
-    (Gone, 6),
-    (Conflict, 7),
-    (BadRequest, 8),
-    (ValidationError, 8),
-    (QueryFailed, 9),
-    (PayloadTooLarge, 10),
-    (RateLimited, 15),
-    (ServerError, 11),
-    (LakanaConnectionError, 11),
-    (InvalidResponse, 11),
-    (DeployFailed, 13),
-    (RunFailed, 13),
-    (RequestTimeout, 14),
-    (JobStartsNotRecorded, 14),
-    (ServerTooOld, 16),
-    (ArtifactCorrupt, 17),
-)
-"""SDK error type → process exit code; the first that matches counts, so `RateLimited` comes
-before `ServerError` (a `ServerBusy` is both). Documented in `packages/lakana/README.md`."""
 
 
 class OutputFormat(StrEnum):
@@ -117,25 +82,6 @@ class OutputFormat(StrEnum):
 
     table = "table"
     json = "json"
-
-
-def exit_code_for(exc: LakanaError) -> int:
-    """Map an SDK error to its exit code.
-
-    Parameters
-    ----------
-    exc
-        The error.
-
-    Returns
-    -------
-    int
-        The documented code, or 1 for an unlisted `LakanaError`.
-    """
-    for exc_type, code in EXIT_CODES:
-        if isinstance(exc, exc_type):
-            return code
-    return 1
 
 
 def _hint(exc: LakanaError) -> str | None:
@@ -163,7 +109,7 @@ def _hint(exc: LakanaError) -> str | None:
     return None
 
 
-class _LakanaGroup(TyperGroup):
+class _LakanaGroup(ShownNamesGroup):
     """The root command group: turns exceptions into messages and exit codes."""
 
     # `typer.Context` is a subclass of typer's own vendored `_click.Context`
@@ -191,8 +137,6 @@ class _LakanaGroup(TyperGroup):
         ------
         typer.Exit
             With the mapped exit code, after printing the error.
-        typer.Abort
-            Propagated unchanged.
         typer.TyperException
             Propagated unchanged, except that a usage error under
             `--output json` is reported as a JSON envelope and becomes
@@ -200,8 +144,12 @@ class _LakanaGroup(TyperGroup):
         """
         try:
             return super().invoke(ctx)
-        except (typer.Exit, typer.Abort):
+        except typer.Exit:
             raise
+        except typer.Abort as exc:
+            # Ctrl-C at a question is Ctrl-C; the end of the input is a question not answered.
+            _output.error(state_of(ctx), "Aborted", "Aborted.", None)
+            raise typer.Exit(2 if isinstance(exc.__context__, EOFError) else 130) from exc
         except typer.TyperException as exc:
             state = state_of(ctx)
             # An unknown command is resolved before the root callback stores the
@@ -226,16 +174,24 @@ class _LakanaGroup(TyperGroup):
             _output.error(state, type(exc).__name__, unreachable_message(state, exc), None)
             raise typer.Exit(exit_code_for(exc)) from exc
         except LakanaError as exc:
-            _output.error(state_of(ctx), type(exc).__name__, str(exc), _hint(exc), exc.code)
+            state = state_of(ctx)
+            message = no_route_message(state, exc) if lacks_route(exc) else str(exc)
+            _output.error(state, type(exc).__name__, message, _hint(exc), exc.code)
             raise typer.Exit(exit_code_for(exc)) from exc
         except TimeoutError as exc:
             query_hint = "check later with 'lakana query status <id>'"
             _output.error(state_of(ctx), "QueryTimeout", str(exc), query_hint)
-            raise typer.Exit(14) from exc
+            raise typer.Exit(TIMEOUT_EXIT_CODE) from exc
         except Exception as exc:
             state = state_of(ctx)
             if state.verbose:
                 traceback.print_exc(file=sys.stderr)
+            if isinstance(exc, OSError) and isinstance(exc.filename, str):
+                # A command says itself what it did to a file. This is the profile file, and
+                # what a command did not foresee.
+                problem = file_error("use", exc.filename, exc)
+                _output.error(state, problem.kind, str(problem), problem.hint)
+                raise typer.Exit(problem.exit_code) from exc
             _output.error(
                 state,
                 "UnexpectedError",
@@ -261,7 +217,7 @@ def _ask_instance(state: CliState, result: dict[str, str | None]) -> None:
     version: str | None = None
     try:
         client = state.client()
-        url = client.url
+        url = without_credentials(client.url)
         result["url"] = url
         version = client.info().version
         error = None
@@ -270,6 +226,8 @@ def _ask_instance(state: CliState, result: dict[str, str | None]) -> None:
             error = "no profile is configured; run 'lakana login'"
         else:
             error = str(exc)
+    except CliError as exc:  # such as a profile that does not exist
+        error = str(exc)
     except AuthenticationError:
         error = "the server rejected the credential; run 'lakana login'"
     except LakanaConnectionError as exc:
@@ -496,8 +454,10 @@ _REGISTRARS: tuple[Callable[[typer.Typer], None], ...] = (
     audit.register,
     server.register,
     deploy.register,
+    keep_old_names,
 )
-"""Each command module's `register`, in help order. Later tasks extend this."""
+"""Each command module's `register`, in help order; last, the old names of what
+was renamed, which need every command to be there."""
 
 
 def build_app() -> typer.Typer:

@@ -1280,7 +1280,7 @@ def test_a_rollback_whose_outcome_is_not_known_does_not_say_the_table_holds_the_
         "Check `silver.station_temperatures/unique_reading` failed: 3 rows "
         "(checks/silver/station_temperatures/unique_reading.sql). The rollback was interrupted "
         "and whether it took effect is not known; look at the table with "
-        "`lakana table get silver.station_temperatures --env dev`. Nothing downstream was built. "
+        "`lakana table show silver.station_temperatures --env dev`. Nothing downstream was built. "
         f"{_AFTER}"
     )
     assert "still holds" not in message
@@ -1448,7 +1448,7 @@ def test_a_refused_rollback_says_only_that_it_changed_nothing(reason: str) -> No
             Rollback(RollbackOutcome.FAILED, ROLLBACK_NOT_KNOWN_REASON),
             False,
             "boom. The rollback was interrupted and whether it took effect is not known; look "
-            "at the table with `lakana table get gold.scores --env dev`. Nothing downstream "
+            "at the table with `lakana table show gold.scores --env dev`. Nothing downstream "
             "was built.",
         ),
         (
@@ -1629,7 +1629,7 @@ def test_names_in_the_messages_are_escaped() -> None:
         assert "od\\x1b[31md" in text
     assert "`silver.t\\x1b`" in one and "--env de\\x1bv`" in one
     assert "2 checks of `silver.t\\x1b` failed" in several
-    assert "`lakana table get silver.t\\x1b --env dev`" in several
+    assert "`lakana table show silver.t\\x1b --env dev`" in several
 
 
 _COMMANDS = {
@@ -1640,7 +1640,7 @@ _COMMANDS = {
     "runs cancel",
     "runs resume",
     "runs show",
-    "table get",
+    "table show",
     "table health",
 }
 """The commands the texts of this module may name: every one exists in the CLI."""
@@ -1743,7 +1743,7 @@ _DROPPED_REASON = "the table was dropped, renamed or replaced while the rollback
             Rollback(RollbackOutcome.FAILED, ROLLBACK_NOT_KNOWN_REASON),
             False,
             "Why. The rollback was interrupted and whether it took effect is not known; look at "
-            "the table with `lakana table get silver.orders --env dev`. Nothing downstream was "
+            "the table with `lakana table show silver.orders --env dev`. Nothing downstream was "
             "built.",
         ),
         (Rollback(RollbackOutcome.FAILED, "x"), False, set_back_failed_message("Why.")),

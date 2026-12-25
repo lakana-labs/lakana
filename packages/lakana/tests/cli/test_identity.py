@@ -63,7 +63,7 @@ def test_principal_list_get_and_deactivate(tmp_path: Path) -> None:
     assert "bob" in invoke(make_state(tmp_path, api), "principal", "list").stdout
     assert (
         json.loads(
-            invoke(make_state(tmp_path, api), "--output", "json", "principal", "get", "bob").stdout
+            invoke(make_state(tmp_path, api), "--output", "json", "principal", "show", "bob").stdout
         )
         == _BOB
     )
@@ -218,7 +218,7 @@ def test_token_list_without_a_name_lists_your_own(tmp_path: Path) -> None:
 
 
 def test_token_list_all_has_an_owner_column(tmp_path: Path) -> None:
-    """`--all` lists every owner's tokens, pages them and names the next page."""
+    """`--every-owner` lists every owner's tokens, pages them and names the next page."""
     api = FakeApi()
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -226,28 +226,28 @@ def test_token_list_all_has_an_owner_column(tmp_path: Path) -> None:
 
     api.routes["GET", "/api/v1/tokens"] = respond
 
-    result = invoke(make_state(tmp_path, api), "token", "list", "--all", "--limit", "5")
+    result = invoke(make_state(tmp_path, api), "token", "list", "--every-owner", "--limit", "5")
 
     assert result.exit_code == 0, result.stderr
     assert dict(api.requests[0].url.params) == {"limit": "5"}
     assert "owner" in result.stdout
     assert "bob" in result.stdout
-    assert "More results: lakana token list --all --limit 5 --cursor n1" in result.stdout
+    assert "More results: lakana token list --every-owner --limit 5 --cursor n1" in result.stdout
 
 
 def test_token_list_all_with_a_name_is_exit_2(tmp_path: Path) -> None:
-    """A name and `--all` contradict each other."""
-    result = invoke(make_state(tmp_path, FakeApi()), "token", "list", "bob", "--all")
+    """A name and `--every-owner` contradict each other."""
+    result = invoke(make_state(tmp_path, FakeApi()), "token", "list", "bob", "--every-owner")
     assert result.exit_code == 2
-    assert "--all lists every owner's tokens; leave out PRINCIPAL." in result.stderr
+    assert "--every-owner lists every owner's tokens; leave out PRINCIPAL." in result.stderr
 
 
 @pytest.mark.parametrize("option", [["--limit", "5"], ["--cursor", "c"]])
 def test_token_list_limit_without_all_is_exit_2(tmp_path: Path, option: list[str]) -> None:
-    """Paging options belong to `--all`."""
+    """Paging options belong to `--every-owner`."""
     result = invoke(make_state(tmp_path, FakeApi()), "token", "list", *option)
     assert result.exit_code == 2
-    assert "--limit and --cursor page the --all list." in result.stderr
+    assert "--limit and --cursor page the --every-owner list." in result.stderr
 
 
 _TASK_TOKEN_ROW = {

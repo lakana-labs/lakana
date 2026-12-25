@@ -15,6 +15,7 @@ import typer
 
 import lakana
 from lakana._config import default_config_path, resolve_config
+from lakana._shown_url import without_credentials
 from lakana.cli import _output, _profiles
 from lakana.errors import ConfigError
 
@@ -169,14 +170,14 @@ def _origin(url: str) -> tuple[str, str, int | None] | None:
     -------
     tuple or None
         `(scheme, host, port)`, lower-cased, with the scheme's default port
-        filled in; `None` if the port isn't a valid number.
+        filled in; `None` if the URL can't be read or its port isn't a valid number.
     """
-    parts = urlsplit(url)
-    scheme = parts.scheme.lower()
     try:
+        parts = urlsplit(url)
         port = parts.port
     except ValueError:
         return None
+    scheme = parts.scheme.lower()
     effective = port if port is not None else _DEFAULT_PORTS.get(scheme)
     return scheme, (parts.hostname or "").lower(), effective
 
@@ -203,22 +204,31 @@ def default_client_factory(state: CliState) -> lakana.Client:
     Raises
     ------
     ConfigError
-        If `--url` leaves the origin of the profile whose token would be
+        If `--url` can't be read or leaves the origin of the profile whose token would be
         sent, or if `LAKANA_OIDC` asks for a CI exchange, which only `lakana deploy`
         makes (exit 3).
     """
     if ci_oidc_requested():
         raise ConfigError(_ONLY_DEPLOY)
+    if not env_supplies_credentials():
+        # The SDK calls a profile that does not exist a configuration error; here it is not found.
+        _profiles.active_profile(_profiles.load(state.profile_path()), state.profile)
     config = resolve_config(profile=state.profile, config_path=state.config_path)
     if state.url is None or env_supplies_credentials():
         return lakana.Client(url=state.url or config.url, token=config.token, timeout=state.timeout)
     target = _origin(state.url)
-    if target is None or target != _origin(config.url):
+    if target is None:
+        raise ConfigError("--url is not a valid URL. Write it like https://lakana.example.com.")
+    if target != _origin(config.url):
+        shown = without_credentials(state.url)
+        # A command that would connect somewhere else than the given URL is not offered.
+        again = state.url if shown == state.url else "URL"
         name = _profiles.active_profile_name(_profiles.load(state.profile_path()), state.profile)
         raise ConfigError(
-            f"--url {state.url} doesn't match profile {name!r} ({config.url}); "
+            f"--url {shown} doesn't match profile {name!r} "
+            f"({without_credentials(config.url)}); "
             "refusing to send its token elsewhere. Use LAKANA_URL/LAKANA_TOKEN or "
-            f"`lakana login --profile NAME --url {state.url}`."
+            f"`lakana login --profile NAME --url {again}`."
         )
     return lakana.Client(url=state.url, token=config.token, timeout=state.timeout)
 
@@ -248,6 +258,8 @@ def selected_url(state: CliState, *, include_default: bool = False) -> str | Non
     ------
     ConfigError
         If the profile file can't be read (symlink, permissions, invalid TOML).
+    CliError
+        If the profile does not exist (exit 6).
     """
     url = state.url or os.environ.get("LAKANA_URL")
     if url:
@@ -256,11 +268,8 @@ def selected_url(state: CliState, *, include_default: bool = False) -> str | Non
     if name is None and not include_default:
         return None
     data = _profiles.load(state.profile_path())
-    if name is None:
-        name = data.get("default_profile")
-    if name is None:
-        return None
-    return data.get("profiles", {}).get(name, {}).get("url")
+    chosen = _profiles.active_profile(data, name)
+    return None if chosen is None else chosen.get("url")
 
 
 def is_loopback_url(url: str) -> bool:
@@ -274,9 +283,12 @@ def is_loopback_url(url: str) -> bool:
     Returns
     -------
     bool
-        `True` for `127.0.0.1`, `localhost` and `::1`.
+        `True` for `127.0.0.1`, `localhost` and `::1`; `False` for a URL that can't be read.
     """
-    return urlsplit(url).hostname in _LOOPBACK_HOSTS
+    try:
+        return urlsplit(url).hostname in _LOOPBACK_HOSTS
+    except ValueError:
+        return False
 
 
 def _login_client(url: str, token: str) -> lakana.Client:
@@ -364,6 +376,9 @@ class CliState:
         Request timeout in seconds of the client `default_client_factory` builds.
     version_deadline
         Seconds `lakana --version` waits in all for the instance's answer.
+    login_source
+        What named the server `lakana login` asks: ``--url``, or empty when it was typed. `None`
+        for every other command, which asks the server of `--url`, `LAKANA_URL` or the profile.
     notices
         The deprecation notices this invocation has printed, so that each is printed once.
     """
@@ -384,6 +399,7 @@ class CliState:
     config_path: Path | None = None
     timeout: float = 30.0
     version_deadline: float = 3.0
+    login_source: str | None = None
     notices: set[str] = field(default_factory=set, repr=False)
     _client: lakana.Client | None = field(default=None, repr=False)
 

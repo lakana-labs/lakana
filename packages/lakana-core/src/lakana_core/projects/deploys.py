@@ -5090,7 +5090,7 @@ class DeployService:
                 f"Reference target `{target}` cannot be read by `{shown(run_as.name)}`, the run "
                 f"principal bound to this repository in `{environment}`, so its runs could not "
                 f"check it; grant it READ_TABLE on `{target}`, or bind another run principal "
-                "with `lakana deployments set-run-as`."
+                "with `lakana deployment set-run-as`."
             )
 
         return resolve_references(assets, lookup, environment=environment, refusal=refusal)
@@ -6284,7 +6284,7 @@ class DeployService:
         elif not stores_artifact(asset.output) and existing is TableType.ARTIFACT:
             issue(
                 f"`{asset.table}` already exists in {environment} as an artifact; drop it "
-                f"first (`lakana artifact drop {asset.table}`), or choose another name.",
+                f"first (`lakana artifact delete {asset.table}`), or choose another name.",
                 (asset.table,),
             )
         return issues
@@ -6737,7 +6737,7 @@ class DeployService:
             warnings.extend(
                 f"job `{name}` has a schedule but no run principal is bound in "
                 f"`{environment_name}`; it {run} until an admin binds one with "
-                "`lakana deployments set-run-as`"
+                "`lakana deployment set-run-as`"
                 for name, job in sorted(jobs.items())
                 if job_schedule(job) is not None
             )

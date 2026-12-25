@@ -135,12 +135,12 @@ case "$*" in
   "runs logs "*) echo "BUILD OUTPUT of $3" ;;
 esac
 """
-_LIST = """[
+_LIST = """{"items": [
   {"id": "run-ok", "status": "succeeded", "repository": "r"},
   {"id": "bad-log", "status": "failed", "repository": "r"},
   {"id": "run-failed", "status": "failed", "repository": "r"},
   {"id": "run-cancelled", "status": "cancelled", "repository": "r"}
-]"""
+], "next_cursor": null}"""
 
 
 def _print_failed_run_logs(

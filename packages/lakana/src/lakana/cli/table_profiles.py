@@ -296,7 +296,7 @@ def _every(seconds: int) -> str:
 
 
 def drift_line(drift: TableDrift) -> str:
-    """Say what a table's `drift:` does, for `lakana table get`.
+    """Say what a table's `drift:` does, for `lakana table show`.
 
     Parameters
     ----------

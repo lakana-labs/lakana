@@ -48,6 +48,8 @@ Usage: `lakana runs logs [OPTIONS] {run_id}`
 
 Print a run's task logs.
 
+With `--output json` one list of the tasks and their text is printed at the end, also with `--follow`, and also when Ctrl-C or an error ends the command: then it holds what was read until there.
+
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `RUN_ID` | text | required |  |
@@ -89,3 +91,4 @@ The rule is Home's "Needs your attention": per job, or per repository for runs o
 |---|---|---|---|
 | `--env` | text | none | Only this environment (default: every environment you may read). |
 | `--limit` | whole number, 1 to 1000 | none | Most failed runs to list (default 100). |
+| `--cursor` | text | none | Continue after the page that printed this cursor. |

@@ -103,7 +103,7 @@ A namespace that is not empty is refused, and the sentence says what it holds:
 
 - `gold.sales still holds 2 tables.` Drop them first (see
   [Drop and restore a table](drop-and-restore-a-table.md)).
-- ``gold.sales still holds 1 artifact; drop each first (`lakana artifact drop`).``
+- ``gold.sales still holds 1 artifact; drop each first (`lakana artifact delete`).``
 - `gold.sales still holds 1 namespace.` Delete the namespaces below it first.
 - `gold.sales is not empty; drop what it holds first.` It holds something you may not read; ask
   someone who may read it what it is.
@@ -185,7 +185,7 @@ log at start lists each one, in one warning, with the command that renames it, s
 `lakana table rename --parts gold orders__old --to orders_old --env dev`. The rename keeps the
 table's grants, row filters, column masks and history; then change the queries, views and project
 files that named the old name. An artifact cannot be renamed: store it under a new name, then drop
-the old one with `lakana artifact drop`.
+the old one with `lakana artifact delete`.
 
 ## In a protected environment
 

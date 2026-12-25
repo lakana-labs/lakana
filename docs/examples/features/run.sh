@@ -18,11 +18,11 @@ cp -R "$EXAMPLE_DIR/project/." .
 git init -q
 git add -A
 git commit -q -m "Two feature tables about customers"
-lakana repo add shop --kind local --url "$PWD" >/dev/null
+lakana repo create shop --kind local --url "$PWD" >/dev/null
 lakana deploy --env dev >/dev/null
 lakana run --env dev >/dev/null
 # The run's id, as `lakana runs list --env dev` shows it first.
-RUN_ID=$(lakana --output json runs list --env dev --limit 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+RUN_ID=$(lakana --output json runs list --env dev --limit 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["id"])')
 
 # One row per customer and day, with that day's revenue, known at the midnight after the day.
 out=$(lakana --output json sql "SELECT customer_id, CAST(event_time AS VARCHAR) AS event_time, revenue FROM gold.customer_revenue ORDER BY ALL" --env dev)
@@ -49,7 +49,7 @@ assert rows == [("C-001", "large", True, True), ("C-002", "small", True, True)],
 # in the same instant could be listed either way.
 outcomes() {
   lakana --output json check list --env dev --run "$RUN_ID" --table "$1" \
-    | python3 -c 'import json,sys; print(" ".join(sorted(c["check"] + "=" + c["outcome"] for c in json.load(sys.stdin) if c["check"].startswith("key_"))))'
+    | python3 -c 'import json,sys; print(" ".join(sorted(c["check"] + "=" + c["outcome"] for c in json.load(sys.stdin)["items"] if c["check"].startswith("key_"))))'
 }
 test "$(outcomes gold.customer_revenue)" = "key_not_null=passed key_unique=passed"
 

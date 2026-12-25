@@ -12,7 +12,7 @@ import typer
 from lakana._http import WHOLE_LIST_PAGE
 from lakana._models import CheckResult, FailedRun, Notification, Run, RunTask, WorkerInfo
 from lakana.cli import _output
-from lakana.cli._paging import ORDER, more_results, parse_since, sort_option
+from lakana.cli._paging import CURSOR, ORDER, more_results, parse_since, sort_option
 from lakana.cli._state import CliError, CliState, resolve_environment, state_of
 from lakana.cli.artifacts import human_size
 from lakana.cli.checks import check_shown, withheld_line
@@ -728,7 +728,7 @@ def run(
     Raises
     ------
     typer.Exit
-        With code 1 when the run fails, is cancelled or the timeout elapses, and
+        With code 13 when the run fails or is cancelled, 14 when the timeout elapses, and
         130 when interrupted.
     """
     state = state_of(ctx)
@@ -764,7 +764,7 @@ def follow_run(
     Raises
     ------
     typer.Exit
-        With code 1 when the run fails, is cancelled or the timeout elapses, and
+        With code 13 when the run fails or is cancelled, 14 when the timeout elapses, and
         130 when interrupted.
     """
     client = state.client()
@@ -913,7 +913,7 @@ def list_runs(
     columns = (
         [_RUN_COLUMNS[0], "environment", *_RUN_COLUMNS[1:]] if all_environments else _RUN_COLUMNS
     )
-    _output.emit(state, page.items, columns=columns, droppable=_RUN_DROPPABLE)
+    _output.emit_page(state, page, columns=columns, droppable=_RUN_DROPPABLE)
     more_results(
         state,
         ["lakana", "runs", "list"],
@@ -972,11 +972,14 @@ class _Followed:
         Tasks whose ``== asset ==`` header was printed.
     complete
         Tasks whose log is finished and read to the end.
+    texts
+        The text per task, kept for one JSON document at the end; empty in table mode.
     """
 
     offsets: dict[str, int] = field(default_factory=dict)
     headed: set[str] = field(default_factory=set)
     complete: set[str] = field(default_factory=set)
+    texts: dict[str, str] = field(default_factory=dict)
 
 
 def _print_log(
@@ -984,10 +987,14 @@ def _print_log(
     environment: str,
     run_id: str,
     asset: str,
-    followed: _Followed | None,
+    followed: _Followed,
+    *,
+    follow: bool,
     header: bool,
 ) -> None:
     """Print one task's log: all of it, or only what a follow has not printed yet.
+
+    With JSON output the text is kept in `followed` instead, for `logs` to print at the end.
 
     Parameters
     ----------
@@ -1000,20 +1007,23 @@ def _print_log(
     asset
         The task.
     followed
-        The follow's progress, updated; `None` prints the whole log with one request.
+        What was printed so far, updated.
+    follow
+        Ask only for what is new; `False` reads the whole log with one request.
     header
         Print an ``== asset ==`` header before the first output.
     """
     while True:
-        offset = None if followed is None else followed.offsets.get(asset, 0)
+        offset = followed.offsets.get(asset, 0) if follow else None
         log = state.client().runs.log(environment, run_id, asset, offset=offset)
-        if log.text:
-            if header and (followed is None or asset not in followed.headed):
+        if state.output == "json":
+            followed.texts[asset] = followed.texts.get(asset, "") + log.text
+        elif log.text:
+            if header and asset not in followed.headed:
                 typer.echo(f"== {asset} ==")
             typer.echo(log.text, nl=False)
-            if followed is not None:
-                followed.headed.add(asset)
-        if followed is None:
+            followed.headed.add(asset)
+        if not follow:
             return
         followed.offsets[asset] = log.next_offset
         if log.complete:
@@ -1038,6 +1048,10 @@ def logs(
 ) -> None:
     """Print a run's task logs.
 
+    With `--output json` one list of the tasks and their text is printed at the end, also with
+    `--follow`, and also when Ctrl-C or an error ends the command: then it holds what was read
+    until there.
+
     Parameters
     ----------
     ctx
@@ -1058,21 +1072,37 @@ def logs(
     """
     state = state_of(ctx)
     environment = resolve_environment(state, env)
-    followed = _Followed() if follow else None
+    followed = _Followed()
+    failed = True
     try:
         while True:
             current = state.client().runs.get(environment, run_id)
             assets = [task] if task is not None else [t.asset for t in current.tasks]
             for asset in assets:
-                if followed is None or asset not in followed.complete:
-                    _print_log(state, environment, run_id, asset, followed, header=task is None)
-            if followed is None or current.status in _FINISHED:
-                return
+                if asset not in followed.complete:
+                    _print_log(
+                        state,
+                        environment,
+                        run_id,
+                        asset,
+                        followed,
+                        follow=follow,
+                        header=task is None,
+                    )
+            if not follow or current.status in _FINISHED:
+                break
             if assets and followed.complete.issuperset(assets):
-                return
+                break
             time.sleep(_FOLLOW_SECONDS)
+        failed = False
     except KeyboardInterrupt as exc:
+        failed = False
         raise typer.Exit(130) from exc
+    finally:
+        # An error before anything was read leaves stdout empty, as for every command.
+        if state.output == "json" and (followed.texts or not failed):
+            texts = followed.texts.items()
+            _output.emit_list(state, [{"asset": asset, "text": text} for asset, text in texts])
 
 
 @runs_app.command("cancel")
@@ -1264,7 +1294,7 @@ def emit_workers(state: CliState, workers: list[WorkerInfo]) -> None:
     workers
         The workers.
     """
-    _output.emit(
+    _output.emit_list(
         state,
         workers,
         columns=_WORKER_COLUMNS,
@@ -1341,6 +1371,7 @@ def failed_runs(
         int | None,
         typer.Option("--limit", min=1, max=1000, help="Most failed runs to list (default 100)."),
     ] = None,
+    cursor: CURSOR = None,
 ) -> None:
     """List the jobs whose newest finished run failed, with why.
 
@@ -1356,15 +1387,14 @@ def failed_runs(
         Only this environment.
     limit
         Most entries returned (1 to 1,000); the server's default when omitted.
+    cursor
+        The cursor of the previous page.
     """
     state = state_of(ctx)
-    failed = state.client().runs.failed(environment=env, limit=limit)
-    if state.output == "json":
-        _output.print_json({"items": failed.items, "truncated": failed.next_cursor is not None})
-        return
-    _output.emit(
+    failed = state.client().runs.failed(environment=env, limit=limit, cursor=cursor)
+    _output.emit_page(
         state,
-        failed.items,
+        failed,
         columns=_FAILED_COLUMNS,
         droppable=_FAILED_DROPPABLE,
         derived={
@@ -1376,10 +1406,15 @@ def failed_runs(
             "code": lambda e: "" if e.failure is None else e.failure.code,
         },
     )
-    for entry in failed.items:
-        name = _output.inline(_failed_name(entry))
-        why = _failed_why(entry)
-        where = f"{name} ({_output.inline(entry.run.environment)})"
-        typer.echo(f"{where}: {why}" if why.strip() else where)
-    if failed.next_cursor is not None:
-        typer.echo("More failed runs than shown; narrow with --env.")
+    if state.output != "json":
+        for entry in failed.items:
+            name = _output.inline(_failed_name(entry))
+            why = _failed_why(entry)
+            where = f"{name} ({_output.inline(entry.run.environment)})"
+            typer.echo(f"{where}: {why}" if why.strip() else where)
+    more_results(
+        state,
+        ["lakana", "runs", "failed"],
+        {"--env": env, "--limit": limit},
+        failed.next_cursor,
+    )

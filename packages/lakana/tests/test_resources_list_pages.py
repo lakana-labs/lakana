@@ -741,7 +741,7 @@ _READERS: dict[str, Callable[[HttpTransport], Any]] = {
     "tables": lambda t: list(Catalog(t).iter()),
     "runs": lambda t: list(Runs(t).iter("dev")),
     "uploads": lambda t: list(Artifacts(t).iter_uploads("dev")),
-    "the command's checks": lambda t: _listed(Checks(t), "dev", None, 50),
+    "the command's checks": lambda t: _listed(Checks(t), "dev", None, 50, None).items,
 }
 """What reads a list to its end, by the list."""
 

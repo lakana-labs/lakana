@@ -165,7 +165,7 @@ def grants(
     state = state_of(ctx)
     client = state.client()
     who = principal if principal is not None else client.whoami().name
-    _output.emit(
+    _output.emit_list(
         state,
         client.principals.grants(who),
         columns=[

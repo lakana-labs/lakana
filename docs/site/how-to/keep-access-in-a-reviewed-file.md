@@ -35,7 +35,7 @@ Export the live access once and put the file in the repository:
 
 <!-- source: docs/examples/access-file/run.sh#export -->
 ```bash
-lakana access export -o access.yaml
+lakana access export --output-file access.yaml
 ```
 
 The file lists groups, service accounts, grants, row filters, column masks and CI trust rules.
@@ -85,7 +85,7 @@ Fingerprint: <hash>
 changed by hand there is refused from then on (an administrator can override it with a reason).
 
 Read every `-` line twice: it is access someone had and the file does not list. A problem in the
-file stops the plan with exit code 1 and lists all of them.
+file stops the plan with exit code 8 and lists all of them.
 
 ## 4. Review in a pull request, apply after the merge
 

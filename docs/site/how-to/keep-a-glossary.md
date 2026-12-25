@@ -99,12 +99,12 @@ search` gives the key in `term`. Ranking and who sees what are in [Search](../re
 
 ## Read a term, and a table's terms
 
-`lakana term get` shows the definition, the owner, the links with their kind, and the terms that
+`lakana term show` shows the definition, the owner, the links with their kind, and the terms that
 name this one:
 
 <!-- source: docs/examples/glossary/run.sh#term-get -->
 ```bash
-lakana term get net_revenue --env dev
+lakana term show net_revenue --env dev
 ```
 
 <!-- output: glossary#term-get -->
@@ -137,11 +137,11 @@ The other way round, a table's **Overview** lists the terms that link the table 
 lists the terms that depend on it. Each name opens the term's page.
 
 `lakana term list` lists all terms. A table shows the terms that point to it, and to each of its
-columns, in a `Terms:` section of `table get`:
+columns, in a `Terms:` section of `table show`:
 
 <!-- source: docs/examples/glossary/run.sh#table-get -->
 ```bash
-lakana table get gold.fact_sales --env dev
+lakana table show gold.fact_sales --env dev
 ```
 
 <!-- output: glossary#table-get -->

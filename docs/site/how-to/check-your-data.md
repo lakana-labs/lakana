@@ -250,7 +250,7 @@ reference: `rolled_back`, `unpublished`, `nothing_written`, `not_a_table`, `chan
 `lakana runs show` reads `rolled back` for the first of them.
 
 Two messages are rarer. If the database was interrupted during the set-back and Lakana could not
-find out whether it took effect, the message says so and names `lakana table get`; look at the
+find out whether it took effect, the message says so and names `lakana table show`; look at the
 table. If the platform refused the set-back, the message gives the reason and says that the table
 was not changed.
 
@@ -335,12 +335,12 @@ Error: `silver.station_temperatures` has not been published: its first build fai
 silver.station_temperatures/no_missing_station --env dev`. It is published by the next run in which its checks pass.
 ```
 
-`lakana table get` and `lakana table list NAMESPACE` show the state in a column named `state`. (The
-`metadata_location` row of `table get` holds a path of your machine; yours differs.)
+`lakana table show` and `lakana table list NAMESPACE` show the state in a column named `state`. (The
+`metadata_location` row of `table show` holds a path of your machine; yours differs.)
 
 <!-- source: docs/examples/check-your-data/run.sh#table-get -->
 ```bash
-lakana table get silver.station_temperatures --env dev
+lakana table show silver.station_temperatures --env dev
 ```
 
 <!-- output: check-your-data#table-get -->
@@ -444,7 +444,7 @@ lakana check rows "$RUN_ID" silver.station_temperatures/no_missing_station --env
 The check found one average without a station. The table was never published, so no query of it
 works, yet the rows are shown: Lakana kept the data of the failed run for a while (see
 [How long the rows can be shown](#how-long-the-rows-can-be-shown)). The command takes the output
-options of `lakana sql`: `--out FILE` writes every row to a file, `--max-rows N` shows more or
+options of `lakana sql`: `--output-file FILE` writes every row to a file, `--max-rows N` shows more or
 fewer rows, and `--timeout SECONDS` limits the wait.
 
 ### What it shows
@@ -1140,11 +1140,11 @@ Read it as you read a blocking failure, with these differences:
   it was built.` Nothing was set back, and the check reads `failed (kept)`.
 - `silver.battery_report` is `upstream_failed`, as after any failed table.
 - The table now has the state `kept`, and says why (the `metadata_location` row holds a path of
-  your machine, as above; the table of columns that follows it is what `table get` always prints):
+  your machine, as above; the table of columns that follows it is what `table show` always prints):
 
 <!-- source: docs/examples/check-your-data/run.sh#keep-table-get -->
 ```bash
-lakana table get bronze.sensor_log --env dev
+lakana table show bronze.sensor_log --env dev
 ```
 
 <!-- output: check-your-data#keep-table-get -->
@@ -1263,14 +1263,14 @@ Four more things follow from "nothing that reads it is built":
   table that another project builds and that is kept (a join, for example) is recorded as
   `errored`, with the error `a table this check reads
   was kept after its checks failed or could not run, or was set back to data whose checks are not
-  known, and has not passed its checks since, so the check could not read it. `lakana table get` on each table the check reads shows which one, and why.`, and acts by its
+  known, and has not passed its checks since, so the check could not read it. `lakana table show` on each table the check reads shows which one, and why.`, and acts by its
   own `on_failure`. A check may read a kept table of its own project: counting rows builds
   nothing. When every `keep` check of a task could not run for that reason, the task's own
   table is not marked, unless it carried a mark already: it was built again, no check could run on
   the new data, so the mark moves to the new run and names the check as one that could not run.
-  `lakana table get` then says ``Kept after a check that could not run (`CHECK`, run RUN): the table holds data no check could run on. Tasks do not read it until its checks pass.`` Readers stay refused until
+  `lakana table show` then says ``Kept after a check that could not run (`CHECK`, run RUN): the table holds data no check could run on. Tasks do not read it until its checks pass.`` Readers stay refused until
   the table passes its checks. The task's message says: `` The checks of `TABLE` could not run, so nothing that reads it was built. After the kept table that a check reads is cleared, run again; if the project did not change: `lakana runs resume RUN --env ENV`.``
-  Run `lakana table get` on the tables the check reads to see which one is kept.
+  Run `lakana table show` on the tables the check reads to see which one is kept.
 - **A project that removes the asset of a kept table** has no run that clears the mark. Add the
   asset back and build it, or drop the table with `lakana table delete TABLE --env dev`, as the
   message of a stopped task says. Reads outside tasks work throughout.
@@ -1333,7 +1333,7 @@ bronze.sensor_log   passed   1 of 1 checks passed
 
 <!-- source: docs/examples/check-your-data/run.sh#keep-published -->
 ```bash
-lakana table get bronze.sensor_log --env dev
+lakana table show bronze.sensor_log --env dev
 ```
 
 <!-- output: check-your-data#keep-published -->
@@ -1572,7 +1572,7 @@ silver.station_temperatures   warned   8 of 8 checks passed
 
 A kept table can be built again and fail a `keep` check again: the mark moves to the new run. If
 that run is then set back (you cancel it before its failure is recorded, or its checks run again
-and a `block` check fails), the table holds the earlier data again. `lakana table get` shows what
+and a `block` check fails), the table holds the earlier data again. `lakana table show` shows what
 that data was left with: its mark, naming the run of that data and not the one that was removed,
 or no mark if it had passed its checks, and then tasks read the table again. The same holds when
 another run's check passed on the new data and cleared the mark before the new run was set back:
@@ -1665,7 +1665,7 @@ code `checks_unfinished` (see [Log events](../reference/log-events.md)). What to
 - Read the attempts with `lakana runs logs RUN_ID --task ASSET --env dev`.
 - Lost attempts: raise the worker's memory limit (`LAKANA_WORKER__MEMORY_LIMIT`, or
   `LAKANA_WORKER_MEMORY` in the Compose bundle's `.env`), or make the check read less.
-- Checks that could not start: bind a run principal with `lakana deployments set-run-as`, or
+- Checks that could not start: bind a run principal with `lakana deployment set-run-as`, or
   upgrade the worker, as the message says.
 - A count that kept failing: check that the object store and the database answer.
 - Then run the job again.

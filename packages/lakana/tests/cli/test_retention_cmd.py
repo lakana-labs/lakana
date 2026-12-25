@@ -1,6 +1,6 @@
 """Tests for retention in the CLI: `table retention`, `table expiring`, `env retention`.
 
-Also the warning in `table list` and `table get`, and `--expire-after` on `table create` and on
+Also the warning in `table list` and `table show`, and `--expire-after` on `table create` and on
 `sql --into ... --mode create`.
 """
 
@@ -255,7 +255,7 @@ def test_table_get_warns_of_an_expiry(tmp_path: Path) -> None:
         f"{_BASE}/orders",
         json={**_TABLE, "expires_at": "2026-10-23T12:00:00Z", "expires_soon": True},
     )
-    result = invoke(make_state(tmp_path, api), "table", "get", "gold.orders", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", "gold.orders", "--env", "dev")
     assert result.exit_code == 0, result.stderr
     text = _plain(result.stdout)
     assert "This table expires in 3 days (2026-10-23 12:00 UTC)" in text
@@ -299,7 +299,7 @@ def test_expire_after_that_fails_says_the_table_exists_and_how_to_retry(tmp_path
         "--env",
         "dev",
     )
-    assert result.exit_code == 1
+    assert result.exit_code == 5
     text = _plain(result.stderr + result.stdout)
     assert "Created table dev/gold.orders, but could not set its retention" in text
     assert "lakana table retention gold.orders --days 30 --env dev" in text
@@ -324,7 +324,7 @@ def test_expire_after_that_fails_keeps_the_server_code_in_json(tmp_path: Path) -
         "--env",
         "dev",
     )
-    assert result.exit_code == 1
+    assert result.exit_code == 5
     error = json.loads(result.stderr.strip().splitlines()[-1])["error"]
     assert (error["code"], error["code"]) == ("permission_denied", "permission_denied")
 
@@ -491,7 +491,7 @@ def test_json_output_prints_the_retention_objects(tmp_path: Path) -> None:
 def test_table_get_says_nothing_of_an_expiry_outside_the_window(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", f"{_BASE}/orders", json={**_TABLE, "expires_at": "2026-12-01T00:00:00Z"})
-    result = invoke(make_state(tmp_path, api), "table", "get", "gold.orders", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", "gold.orders", "--env", "dev")
     assert result.exit_code == 0, result.stderr
     assert "expires" not in _plain(result.stdout)
 

@@ -54,7 +54,7 @@ KEY_ID=$(sed -n 's/^Issued token \([A-Za-z0-9]*\) .*/\1/p' "$captured")
 
 # What the new person types, on a machine of their own: a configuration folder that has no
 # profile yet. The address of the instance is the one the administrator's profile holds.
-URL=$(lakana --output json profile list | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["url"])')
+URL=$(lakana --output json profile list | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["url"])')
 admin_config=$XDG_CONFIG_HOME
 export XDG_CONFIG_HOME="$WORK/alice-config"
 mkdir -p "$XDG_CONFIG_HOME"
@@ -93,7 +93,7 @@ capture_end
 grep -Fq 'user alice' "$captured"
 grep -Eq '^Revoke it with: lakana grant revoke [0-9a-f-]{36}$' "$captured"
 
-GRANT_ID=$(lakana --output json grant list --principal alice | python3 -c 'import json,sys; g=json.load(sys.stdin); assert len(g) == 1, g; print(g[0]["id"])')
+GRANT_ID=$(lakana --output json grant list --principal alice | python3 -c 'import json,sys; g=json.load(sys.stdin)["items"]; assert len(g) == 1, g; print(g[0]["id"])')
 
 as_alice() { XDG_CONFIG_HOME="$WORK/alice-config" "$@"; }
 refused() { local status=0; "$@" >/dev/null 2>&1 || status=$?; test "$status" -ne 0; }

@@ -17,7 +17,7 @@ export const STEP_WAYS: Record<GetStartedStepId, Way> = {
   deploy_project: { href: TUTORIAL_URL, command: "lakana deploy --env dev" },
   deploy_project_local: {
     href: TUTORIAL_URL,
-    command: 'lakana repo add analytics --kind local --url "$PWD"',
+    command: 'lakana repo create analytics --kind local --url "$PWD"',
   },
   ci_deploy: { href: `${DOCS_URL}how-to/deploy-from-github-actions/` },
   open_table: { to: "/catalog" },

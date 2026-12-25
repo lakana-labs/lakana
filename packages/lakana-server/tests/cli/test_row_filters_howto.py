@@ -133,7 +133,7 @@ def test_the_row_filter_how_to_does_what_the_page_says(
 
     listed = json.loads(
         ok(cli_state, "--output", "json", "row-filter", "list", "--principal", "alice")
-    )
+    )["items"]
     assert [(f["table"], f["expression"]) for f in listed] == [("customers", "region = 'EU'")]
 
     where = ("--principal", "alice", "--env", "dev")
@@ -173,5 +173,5 @@ def test_the_row_filter_how_to_does_what_the_page_says(
     ok(cli_state, "row-filter", "revoke", listed[0]["id"], "--yes")
     left = json.loads(
         ok(cli_state, "--output", "json", "row-filter", "list", "--principal", "alice")
-    )
+    )["items"]
     assert [f["expression"] for f in left] == ["REGION = 'EU'"]

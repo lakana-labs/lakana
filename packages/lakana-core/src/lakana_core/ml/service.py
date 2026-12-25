@@ -184,11 +184,11 @@ MODEL_FEATURE_COLUMNS_UNKNOWN = (
 MODEL_COLUMNS_STORAGE = (
     "The columns of feature table `{table}` could not be read (storage error); run the asset again."
 )
-NOT_A_MODEL = "{name} is an artifact, not a model; see lakana artifact versions list."
+NOT_A_MODEL = "{name} is an artifact, not a model; see lakana artifact version list."
 NO_MODEL_VERSION_YET = "{name} has no model version yet; run the asset that trains it."
 NO_RECORD = (
     "Version {version} of {name} was stored before {name} became a model and has no training "
-    "record; `lakana artifact versions list {name}` shows it."
+    "record; `lakana artifact version list {name}` shows it."
 )
 
 

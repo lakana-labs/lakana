@@ -1,4 +1,4 @@
-"""Reading data files for `table append` and writing query results for `--out`."""
+"""Reading data files for `table append` and writing query results for `--output-file`."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ import pyarrow.parquet as pq
 from lakana._arrow import json_to_arrow_type
 from lakana._models import Column
 from lakana.cli import _capped
+from lakana.cli._local_files import file_error, reading
 from lakana.cli._output import inline
 from lakana.cli._state import CliError
 from lakana.errors import ValidationError
@@ -251,12 +252,12 @@ def read_table(
     ------
     CliError
         If the file is missing or can't be read in that format, a Parquet
-        or Arrow file is over `limit` (exit 2), or a CSV value doesn't parse as
+        or Arrow file is over `limit` (exit 10), or a CSV value doesn't parse as
         its column's type (exit 8, naming the column where it can be identified).
     """
     if fmt != "csv":
-        if not path.exists():
-            raise CliError(f"No such file: {path}", 8, kind="FileError")
+        with reading(path):
+            path.stat()
         return _capped.read(path, fmt, sheet=None, header_row=1, limit=limit, as_read=True)
     try:
         convert_options = pacsv.ConvertOptions(
@@ -271,9 +272,10 @@ def read_table(
         except pa.ArrowInvalid as exc:
             error = _csv_error(path, exc, csv_columns or [])
             raise error from exc
-    except FileNotFoundError as exc:
-        raise CliError(f"No such file: {path}", 8, kind="FileError") from exc
-    except (pa.ArrowException, OSError) as exc:
+    except OSError as exc:
+        error = file_error("read", path, exc)
+        raise error from exc
+    except pa.ArrowException as exc:
         raise CliError(f"Could not read {path} as {fmt}: {exc}", 8, kind="FileError") from exc
 
 
@@ -302,7 +304,10 @@ def write_table(table: pa.Table, path: Path, fmt: str) -> None:
         else:
             with ipc.new_file(str(path), table.schema) as writer:
                 writer.write_table(table)
-    except (pa.ArrowException, OSError) as exc:
+    except OSError as exc:
+        error = file_error("write", path, exc)
+        raise error from exc
+    except pa.ArrowException as exc:
         raise CliError(f"Could not write {path} as {fmt}: {exc}", 8, kind="FileError") from exc
 
 

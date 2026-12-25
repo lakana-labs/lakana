@@ -321,7 +321,7 @@ def test_login_rejects_an_unknown_environment_choice(tmp_path: Path) -> None:
 
     result = invoke(state, "login", input=f"http://p\n{TOKEN}\nstaging\n")
 
-    assert result.exit_code == 2
+    assert result.exit_code == 6
     assert not state.profile_path().exists()
 
 
@@ -647,6 +647,20 @@ def test_with_oidc_login_opens_the_browser_and_saves_the_profile(tmp_path: Path)
     assert profile == {"url": "http://p", "token": TOKEN, "default_environment": "dev"}
 
 
+def test_the_browser_gets_the_whole_address_and_the_terminal_no_password(tmp_path: Path) -> None:
+    """The address on the screen can still be opened by hand; only the password is left out."""
+    browser = _Browser({"code": "c0de"})
+    state = _browser_state(tmp_path, _oidc_api(), browser, interactive=True)
+
+    result = invoke(state, "login", "--url", "http://user:s3cret@p", input="\n")
+
+    assert result.exit_code == 0, result.stderr
+    page = browser.opened[0]
+    assert page.startswith("http://user:s3cret@p/sign-in/cli?")
+    assert page.replace("user:s3cret@", "") in result.stderr
+    assert "s3cret" not in result.stdout + result.stderr
+
+
 def test_browser_flag_opens_the_browser_without_oidc(tmp_path: Path) -> None:
     api = _oidc_api(enabled=False)
     browser = _Browser({"code": "c0de"})
@@ -749,7 +763,7 @@ def test_device_stops_at_the_codes_expiry_when_every_poll_is_refused(tmp_path: P
 
     result = invoke(state, "login", "--url", "http://p", "--device")
 
-    assert result.exit_code == 1
+    assert result.exit_code == 14
     assert "The code expired before it was confirmed" in result.stderr
     assert 600.0 <= now[0] < 700.0
 
@@ -813,12 +827,12 @@ def test_the_sign_in_flags_exclude_each_other(tmp_path: Path) -> None:
     assert "Choose one of --token-stdin, --paste, --device and --browser" in result.stderr
 
 
-def test_cancel_in_the_browser_exits_1_with_a_sentence(tmp_path: Path) -> None:
+def test_cancel_in_the_browser_exits_4_with_a_sentence(tmp_path: Path) -> None:
     state = _browser_state(tmp_path, _oidc_api(), _Browser({"error": "access_denied"}))
 
     result = invoke(state, "login", "--url", "http://p", "--browser")
 
-    assert result.exit_code == 1
+    assert result.exit_code == 4
     assert "The sign-in was cancelled in the browser, so no token was created." in result.stderr
     assert not state.profile_path().exists()
 
@@ -831,7 +845,7 @@ def test_wrong_state_is_refused(tmp_path: Path) -> None:
     result = invoke(state, "login", "--url", "http://p", "--browser")
 
     browser.query()
-    assert result.exit_code == 1
+    assert result.exit_code == 14
     assert not state.profile_path().exists()
 
 
@@ -841,7 +855,7 @@ def test_loopback_timeout_names_device_and_paste(tmp_path: Path) -> None:
 
     result = invoke(state, "login", "--url", "http://p", "--browser")
 
-    assert result.exit_code == 1
+    assert result.exit_code == 14
     assert "lakana login --device" in result.stderr
     assert "lakana login --paste" in result.stderr
 
@@ -961,13 +975,15 @@ def test_device_prints_url_and_code_and_saves_the_profile(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize(
-    ("state_name", "sentence"),
+    ("state_name", "sentence", "code"),
     [
-        ("denied", "The sign-in was refused in the browser"),
-        ("expired", "The code expired before it was confirmed"),
+        ("denied", "The sign-in was refused in the browser", 4),
+        ("expired", "The code expired before it was confirmed", 14),
     ],
 )
-def test_device_ends_on_a_refusal_or_expiry(tmp_path: Path, state_name: str, sentence: str) -> None:
+def test_device_ends_on_a_refusal_or_expiry(
+    tmp_path: Path, state_name: str, sentence: str, code: int
+) -> None:
     state = _browser_state(
         tmp_path, _device_api({"state": state_name, "token": None}), _Browser(None)
     )
@@ -975,7 +991,7 @@ def test_device_ends_on_a_refusal_or_expiry(tmp_path: Path, state_name: str, sen
 
     result = invoke(state, "login", "--url", "http://p", "--device")
 
-    assert result.exit_code == 1
+    assert result.exit_code == code
     assert sentence in result.stderr
 
 

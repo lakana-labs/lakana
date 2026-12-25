@@ -7,6 +7,7 @@ import logging
 import traceback
 from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 import pytest
@@ -162,6 +163,121 @@ def test_github_asks_the_runner_for_an_id_token_for_the_instance_and_exchanges_i
     assert client.ci_token is not None and client.ci_token.rule_id == RULE_ID
     assert client.url == URL
     _never_shown(repr(client), repr(client.ci_token), caplog.text)
+
+
+_CREDENTIALS_URL = "https://user:s3cret@lakana.example.com"
+
+
+@pytest.mark.parametrize("audience", [None, "lakana-prod"])
+@pytest.mark.parametrize("given", [{"provider": "github"}, {"id_token": ID_TOKEN}])
+@pytest.mark.parametrize("url", [_CREDENTIALS_URL, "https://s3cret@lakana.example.com"])
+def test_an_address_with_a_password_is_refused_before_anybody_is_asked(
+    monkeypatch: pytest.MonkeyPatch, given: dict[str, Any], audience: str | None, url: str
+) -> None:
+    """The SDK's own client would send the password in place of the CI token."""
+    _github_runner(monkeypatch)
+    sent: list[httpx.Request] = []
+    monkeypatch.setattr(
+        httpx.HTTPTransport, "handle_request", lambda _self, request: sent.append(request)
+    )
+
+    with pytest.raises(ConfigError, match="Leave them out of the address") as caught:
+        Client.from_ci_oidc(
+            url, environment="prod", repository="analytics", audience=audience, **given
+        )
+
+    assert sent == []
+    assert "s3cret" not in "".join(traceback.format_exception(caught.value))
+
+
+@pytest.mark.parametrize(
+    ("url", "own_client"),
+    [
+        (_CREDENTIALS_URL, True),
+        ("https://user:s3cret/x@lakana.example.com", True),
+        ("https://user:12/s3cret@lakana.example.com", False),
+        (f"{URL}/@s3cret/", False),
+    ],
+)
+def test_an_address_that_may_hold_a_password_is_never_the_default_audience(
+    monkeypatch: pytest.MonkeyPatch, url: str, own_client: bool
+) -> None:
+    """A password with a ``/`` in it reads like a path, so any ``@`` needs a named audience."""
+    _github_runner(monkeypatch)
+    seen: list[httpx.Request] = []
+
+    with pytest.raises(ConfigError, match="LAKANA_OIDC_AUDIENCE") as caught:
+        Client.from_ci_oidc(
+            url,
+            environment="prod",
+            repository="analytics",
+            provider="github",
+            http_client=_http(seen) if own_client else None,
+        )
+
+    assert seen == []
+    assert "s3cret" not in str(caught.value)
+
+
+@pytest.mark.parametrize("by_variable", [False, True])
+@pytest.mark.parametrize(
+    ("base_url", "exchange", "later"),
+    [
+        (URL, None, f"Bearer {CI_TOKEN}"),
+        (_CREDENTIALS_URL, "Basic dXNlcjpzM2NyZXQ=", "Basic dXNlcjpzM2NyZXQ="),
+    ],
+    ids=["plain-client", "client-with-the-password"],
+)
+def test_with_a_named_audience_a_client_of_ones_own_sends_what_it_is_set_up_to_send(
+    monkeypatch: pytest.MonkeyPatch,
+    by_variable: bool,
+    base_url: str,
+    exchange: str | None,
+    later: str,
+) -> None:
+    """The runner gets the named audience and no password; the address's own is not used."""
+    _github_runner(monkeypatch)
+    if by_variable:
+        monkeypatch.setenv("LAKANA_OIDC_AUDIENCE", "lakana-prod")
+    seen: list[httpx.Request] = []
+    http = _http(seen)
+    http.base_url = httpx.URL(base_url)
+
+    client = Client.from_ci_oidc(
+        _CREDENTIALS_URL,
+        environment="prod",
+        repository="analytics",
+        provider="github",
+        audience=None if by_variable else "lakana-prod",
+        http_client=http,
+    )
+    client.whoami()
+
+    runner, exchanged, asked = seen
+    assert runner.url.params["audience"] == "lakana-prod"
+    assert runner.headers["authorization"] == f"Bearer {REQUEST_TOKEN}"
+    assert "s3cret" not in str(runner.url)
+    assert exchanged.headers.get("authorization") == exchange
+    assert asked.headers["authorization"] == later
+
+
+def test_an_at_sign_in_the_path_works_with_a_named_audience(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _github_runner(monkeypatch)
+    seen: list[httpx.Request] = []
+
+    client = Client.from_ci_oidc(
+        f"{URL}/@team/",
+        environment="prod",
+        repository="analytics",
+        provider="github",
+        audience="lakana-prod",
+        http_client=_http(seen),
+    )
+
+    assert seen[0].url.params["audience"] == "lakana-prod"
+    assert client.ci_token is not None
 
 
 def test_the_audience_can_be_set_when_the_operator_chose_another(

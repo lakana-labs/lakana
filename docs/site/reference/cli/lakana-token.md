@@ -29,14 +29,20 @@ Usage: `lakana token list [OPTIONS] [principal]`
 
 List your tokens, or PRINCIPAL's (never their secrets).
 
-Each row says when the token expires, and exceeds_policy is True for a working token that lives longer than the instance's token policy would let a new one (no expiry, or more days than the maximum): replace it with a new token and revoke the old one. Without a name, your own. `--all` lists the live tokens of every owner, newest first, with an owner column; it needs the ADMIN role and prints a "More results" line with the command that shows the next page.
+Each row says when the token expires, and exceeds_policy is True for a working token that lives longer than the instance's token policy would let a new one (no expiry, or more days than the maximum): replace it with a new token and revoke the old one. Without a name, your own. `--every-owner` lists the live tokens of every owner, newest first, with an owner column; it needs the ADMIN role and prints a "More results" line with the command that shows the next page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `PRINCIPAL` | text | none | Whose tokens to list; yours when left out. |
-| `--all` | flag | off | List every owner's live tokens, with an owner column (admin only). |
+| `--every-owner` | flag | off | List every owner's live tokens, with an owner column (admin only). |
 | `--limit` | whole number, 1 to 1000 | none | Most rows to list (1 to 1,000; default 100). |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
+
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana token list --all` | 2026-12-24 | 1.0.0 | `--every-owner` |
 
 ## `lakana token revoke`
 

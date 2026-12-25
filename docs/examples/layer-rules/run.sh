@@ -35,7 +35,7 @@ git config --global user.email "you@example.com"
 git init -q
 git add -A
 git commit -q -m "Readings in three layers"
-lakana repo add plant --kind local --url "$PWD" >/dev/null
+lakana repo create plant --kind local --url "$PWD" >/dev/null
 
 capture_start
 # docs:start dry-run

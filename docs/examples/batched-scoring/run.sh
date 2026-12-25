@@ -52,7 +52,7 @@ git add -A
 git commit -q -m "Churn scores in batches"
 
 # docs:start deploy
-lakana repo add shop --kind local --url "$PWD"
+lakana repo create shop --kind local --url "$PWD"
 lakana deploy --env dev
 # docs:end deploy
 
@@ -62,7 +62,7 @@ lakana run --env dev
 out=$(lakana --output json runs list --env dev --limit 1)
 run_id=$(python3 -c '
 import json, sys
-(run,) = json.loads(sys.argv[1])
+(run,) = json.loads(sys.argv[1])["items"]
 assert run["status"] == "succeeded", run
 print(run["id"])
 ' "$out")
@@ -92,10 +92,10 @@ assert rows == [(0, 1.0), (1, 0.926), (2, 0.852)], rows
 ' "$out"
 
 # A second run writes every row again, as one new version of the table.
-out=$(lakana --output json table get gold.churn_scores --env dev)
+out=$(lakana --output json table show gold.churn_scores --env dev)
 first=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["snapshot_id"])' "$out")
 lakana run --env dev --select gold.churn_scores >/dev/null
-out=$(lakana --output json table get gold.churn_scores --env dev)
+out=$(lakana --output json table show gold.churn_scores --env dev)
 python3 -c '
 import json, sys
 table = json.loads(sys.argv[1])

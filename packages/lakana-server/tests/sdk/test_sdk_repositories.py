@@ -84,5 +84,5 @@ def test_deploy_key_round_trip(lakana_client: lakana.Client, storage_root: str) 
         "analytics", environments=["dev"], replace=True
     )
     assert replaced.replaced == ["dev"] and len(replaced.notes) == 1
-    with pytest.raises(ValidationError, match="--environment"):
+    with pytest.raises(ValidationError, match="--env"):
         lakana_client.repositories.deploy_key("analytics", replace=True)

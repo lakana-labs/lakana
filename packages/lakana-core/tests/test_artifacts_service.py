@@ -708,7 +708,7 @@ def test_reading_says_what_is_missing_to_one_who_may_read(
     with pytest.raises(ValidationError) as table:
         service.get_artifact(principal, TableRef("dev", ARTIFACT_REF.namespace, "taken"))
     assert str(table.value) == (
-        "models.taken is a table, not an artifact. See `lakana table get models.taken`."
+        "models.taken is a table, not an artifact. See `lakana table show models.taken`."
     )
     with pytest.raises(NotFoundError, match=re.escape("No environment named 'nope'.")):
         service.list_artifacts(principal, "nope")
@@ -785,7 +785,7 @@ def test_download_streams_the_stored_bytes(
     assert str(lost.value) == (
         "A file of version 1 of models.churn is missing from storage, and the catalog still "
         "lists it as stored, so running the asset again would not store it. Delete this version "
-        "and every other version that has the file (`lakana artifact versions delete`), then run "
+        "and every other version that has the file (`lakana artifact version delete`), then run "
         "the asset again."
     )
     assert "artifacts/" not in str(lost.value)
@@ -1228,7 +1228,7 @@ def test_a_deleted_version_cannot_be_downloaded_and_shows_no_files(
         service.open_blob(principal, ARTIFACT_REF, 1, _MODEL_SHA)
     assert str(gone.value) == (
         "Version 1 of models.churn was deleted; its bytes are gone. "
-        "Read a version that exists: `lakana artifact versions list models.churn --env dev` "
+        "Read a version that exists: `lakana artifact version list models.churn --env dev` "
         "shows which."
     )
     deleted = service.get_version(principal, ARTIFACT_REF, 1)
@@ -1598,9 +1598,9 @@ def test_the_seventeenth_open_upload_is_refused(
         service.begin_upload(writers[-1], ARTIFACT_REF, artifact_document({"a": b"a"}))
     assert str(caught.value) == (
         "models.churn has 16 uploads in progress, the most allowed at once. Commit one, "
-        "withdraw one you began (`lakana artifact uploads list models.churn` shows yours, "
-        "`lakana artifact uploads abort models.churn UPLOAD_ID` withdraws one), or wait for one "
-        "to expire (they expire after 3600 seconds), then try again."
+        "withdraw one you began (`lakana artifact open-upload list models.churn` shows yours, "
+        "`lakana artifact open-upload abort models.churn UPLOAD_ID` withdraws one), or wait for "
+        "one to expire (they expire after 3600 seconds), then try again."
     )
     assert len(session.scalars(select(ArtifactUpload.id)).all()) == MAX_OPEN_UPLOADS
     assert MAX_OPEN_UPLOADS == 16

@@ -14,6 +14,7 @@ import yaml
 from yaml.events import AliasEvent, CollectionStartEvent, ScalarEvent
 from yaml.nodes import Node
 
+from lakana.cli._local_files import reading
 from lakana.cli._state import CliError
 
 CONFIG_FILE = "lakana.yaml"
@@ -66,14 +67,14 @@ def load_project_yaml(text: str) -> object:
     Raises
     ------
     CliError
-        If it is too large, malformed or uses an anchor or alias (exit 2).
+        If it is too large, malformed or uses an anchor or alias (exit 8).
     """
     if len(text.encode()) > _MAX_BYTES:
-        raise CliError("lakana.yaml is larger than 64 KiB")
+        raise CliError("lakana.yaml is larger than 64 KiB", 8, kind="FileError")
     try:
         return yaml.load(text, Loader=_NoAliasLoader)  # nosec B506 -- SafeLoader subclass
     except yaml.YAMLError as exc:
-        raise CliError(f"lakana.yaml is not valid: {exc}") from exc
+        raise CliError(f"lakana.yaml is not valid: {exc}", 8, kind="FileError") from exc
 
 
 def _read_capped(path: Path) -> str:
@@ -92,19 +93,14 @@ def _read_capped(path: Path) -> str:
     Raises
     ------
     CliError
-        If it cannot be read, is larger than the cap, or is not UTF-8 (exit 2).
+        If it cannot be read, is larger than the cap, or is not UTF-8 (exit 8).
     """
-    try:
-        with path.open("rb") as handle:
-            raw = handle.read(_MAX_BYTES + 1)
-    except OSError as exc:
-        raise CliError(f"Can't read {path}: {exc}") from exc
+    with reading(path), path.open("rb") as handle:
+        raw = handle.read(_MAX_BYTES + 1)
     if len(raw) > _MAX_BYTES:
-        raise CliError("lakana.yaml is larger than 64 KiB")
-    try:
+        raise CliError("lakana.yaml is larger than 64 KiB", 8, kind="FileError")
+    with reading(path):
         return raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise CliError("lakana.yaml is not valid UTF-8") from exc
 
 
 def find_project_root(start: Path) -> Path | None:

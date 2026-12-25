@@ -9,11 +9,11 @@ cd "$WORK"
 lakana table create silver.orders --column id:long --column 'status:string?'
 
 field() {
-  # field JSON_TEXT PYTHON_EXPRESSION_OF_t: print one value of `lakana table get` output.
+  # field JSON_TEXT PYTHON_EXPRESSION_OF_t: print one value of `lakana table show` output.
   python3 -c 'import json,sys; t=json.loads(sys.argv[1]); print(eval(sys.argv[2]))' "$1" "$2"
 }
 
-out=$(lakana --output json table get silver.orders)
+out=$(lakana --output json table show silver.orders)
 test "$(field "$out" 't["description"]')" = "None"
 
 # docs:start describe
@@ -22,10 +22,10 @@ lakana table describe silver.orders --column status --text "open, shipped or can
 # docs:end describe
 
 # docs:start get
-lakana table get silver.orders
+lakana table show silver.orders
 # docs:end get
 
-out=$(lakana --output json table get silver.orders)
+out=$(lakana --output json table show silver.orders)
 test "$(field "$out" 't["description"]')" = "One row per customer order, whatever its state."
 test "$(field "$out" 't["description_source"]')" = "edited"
 test "$(field "$out" '[c["description"] for c in t["columns"] if c["name"] == "status"][0]')" = "open, shipped or cancelled."
@@ -35,7 +35,7 @@ lakana table describe silver.orders --reset
 lakana table describe silver.orders --column status --reset
 # docs:end reset
 
-out=$(lakana --output json table get silver.orders)
+out=$(lakana --output json table show silver.orders)
 test "$(field "$out" 't["description"]')" = "None"
 test "$(field "$out" '[c["description"] for c in t["columns"] if c["name"] == "status"][0]')" = "None"
 

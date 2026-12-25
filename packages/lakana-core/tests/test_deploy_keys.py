@@ -490,7 +490,7 @@ def test_replace_needs_named_environments_and_touches_only_them(world: World) ->
     before = {env: world.private_key(env) for env in _ENVIRONMENTS}
     public_before = {env: s.public_key for env, s in world.secrets().items()}
 
-    with pytest.raises(ValidationError, match="--environment"):
+    with pytest.raises(ValidationError, match="--env"):
         service.generate(world.admin, "analytics", replace=True)
 
     result = service.generate(world.admin, "analytics", environments=["prod"], replace=True)
@@ -543,7 +543,7 @@ def test_a_new_name_must_reach_every_environment(world: World) -> None:
     """Switching the name for some environments only would leave the others without a key."""
     world.service().generate(world.admin, "analytics")
 
-    with pytest.raises(ValidationError, match="--environment"):
+    with pytest.raises(ValidationError, match="--env"):
         world.service().generate(world.admin, "analytics", secret="k2", environments=["dev"])
     assert world.secrets("k2") == {}
 
@@ -683,7 +683,7 @@ def test_a_generated_deploy_key_cannot_be_rotated_by_hand(world: World) -> None:
     dev = world.secrets()["dev"]
     before = world.private_key("dev")
 
-    with pytest.raises(ValidationError, match="--environment dev --replace"):
+    with pytest.raises(ValidationError, match="--env dev --replace"):
         secrets.rotate(world.admin, dev.id, values={"private_key": "MINE"})
     assert world.private_key("dev") == before
 

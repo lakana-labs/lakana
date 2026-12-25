@@ -37,14 +37,14 @@ def list_passkeys(
     state = state_of(ctx)
     client = state.client()
     who = name if name is not None else client.whoami().name
-    _output.emit(
+    _output.emit_list(
         state,
         list(client.passkeys.iter(who, page_size=WHOLE_LIST_PAGE)),
         droppable=("backup_eligible",),
     )
 
 
-@passkey_app.command("remove")
+@passkey_app.command("delete")
 def remove(
     ctx: typer.Context,
     name: str,

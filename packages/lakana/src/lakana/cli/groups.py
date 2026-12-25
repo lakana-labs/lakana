@@ -78,7 +78,7 @@ def list_groups(
     """
     state = state_of(ctx)
     page = state.client().groups.list(search=search, member=member, limit=limit, cursor=cursor)
-    _output.emit(state, page.items)
+    _output.emit_page(state, page)
     more_results(
         state,
         ["lakana", "group", "list"],
@@ -129,7 +129,9 @@ def members(ctx: typer.Context, name: str) -> None:
         The group name.
     """
     state = state_of(ctx)
-    _output.emit(state, list(state.client().groups.iter_members(name, page_size=WHOLE_LIST_PAGE)))
+    _output.emit_list(
+        state, list(state.client().groups.iter_members(name, page_size=WHOLE_LIST_PAGE))
+    )
 
 
 @group_app.command("add-member")

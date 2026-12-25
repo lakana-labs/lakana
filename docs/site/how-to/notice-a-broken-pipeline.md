@@ -186,7 +186,7 @@ lakana job run nightly --env dev
 
 The run succeeded and `silver.orders` has three columns. The `schema` signal fired again, because
 it compares with the snapshot the table was set back to, and it now only warns: the table's
-history shows `fired` with the effect `warn`. `warn` is the default, so `lakana table get` lists
+history shows `fired` with the effect `warn`. `warn` is the default, so `lakana table show` lists
 no effect for the table.
 
 The other forms of `health:` go in the same place, the `/* lakana */` block of an asset. Switch

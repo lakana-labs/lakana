@@ -1,4 +1,4 @@
-"""`lakana table profile list|show`, and the `drift` line of `lakana table get` (#341)."""
+"""`lakana table profile list|show`, and the `drift` line of `lakana table show` (#341)."""
 
 from __future__ import annotations
 
@@ -260,8 +260,8 @@ def test_table_show_prints_drift(tmp_path: Path) -> None:
         },
     )
 
-    shown = invoke(make_state(tmp_path, api), "table", "get", "bronze.sales", "--env", "dev")
-    every = invoke(make_state(tmp_path, api), "table", "get", "bronze.every", "--env", "dev")
+    shown = invoke(make_state(tmp_path, api), "table", "show", "bronze.sales", "--env", "dev")
+    every = invoke(make_state(tmp_path, api), "table", "show", "bronze.every", "--env", "dev")
 
     assert shown.exit_code == 0, shown.stderr
     assert (
@@ -278,7 +278,7 @@ def test_table_show_prints_a_partial_drift(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", f"{_BASE}/sales", json={**_TABLE, "drift": {}})
 
-    shown = invoke(make_state(tmp_path, api), "table", "get", "bronze.sales", "--env", "dev")
+    shown = invoke(make_state(tmp_path, api), "table", "show", "bronze.sales", "--env", "dev")
 
     assert shown.exit_code == 0, shown.stderr
     assert (
@@ -320,7 +320,7 @@ def test_a_drift_interval_of_odd_seconds_is_shown_in_seconds(tmp_path: Path) -> 
     api = FakeApi()
     api.on("GET", f"{_BASE}/sales", json={**_TABLE, "drift": {"every": 90}})
 
-    shown = invoke(make_state(tmp_path, api), "table", "get", "bronze.sales", "--env", "dev")
+    shown = invoke(make_state(tmp_path, api), "table", "show", "bronze.sales", "--env", "dev")
 
     assert shown.exit_code == 0, shown.stderr
     assert "at most every 90s." in shown.stdout

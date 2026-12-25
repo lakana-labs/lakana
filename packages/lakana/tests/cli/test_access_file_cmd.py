@@ -175,11 +175,11 @@ def test_plan_that_only_starts_managing_is_not_no_changes(tmp_path: Path) -> Non
     assert "No changes." not in result.stdout.splitlines()
 
 
-def test_plan_exits_1_on_problems_and_prints_them_all(tmp_path: Path) -> None:
+def test_plan_exits_8_on_problems_and_prints_them_all(tmp_path: Path) -> None:
     """Problems go to stderr, every line; the exit code is 1."""
     broken = {**_PLAN, "problems": ["access.yaml: grants[3]: no role", "access.yaml: x: bad"]}
     result = _invoke(make_state(tmp_path, _api(broken)), "access", "plan", str(_file(tmp_path)))
-    assert result.exit_code == 1
+    assert result.exit_code == 8
     assert "access.yaml: grants[3]: no role" in result.stderr
     assert "access.yaml: x: bad" in result.stderr
 
@@ -204,7 +204,7 @@ def test_plan_refuses_a_file_over_one_mib_before_sending(tmp_path: Path) -> None
     big.write_bytes(b"#" * (1024 * 1024 + 1))
     api = FakeApi()
     result = _invoke(make_state(tmp_path, api), "access", "plan", str(big))
-    assert result.exit_code == 1
+    assert result.exit_code == 8
     assert "1048576 bytes" in result.stderr
     assert api.requests == []
 
@@ -216,7 +216,7 @@ def test_plan_refuses_a_file_whose_request_body_exceeds_one_mib(tmp_path: Path) 
     assert big.stat().st_size < 1024 * 1024
     api = FakeApi()
     result = _invoke(make_state(tmp_path, api), "access", "plan", str(big))
-    assert result.exit_code == 1
+    assert result.exit_code == 8
     stderr = " ".join(result.stderr.split())
     assert "1048576 bytes" in stderr
     assert "request" in stderr
@@ -231,7 +231,7 @@ def test_plan_names_a_missing_or_unreadable_file(
     # A relative name: the message caps a long path, and the test's must not depend on it (#597).
     monkeypatch.chdir(tmp_path)
     result = _invoke(make_state(tmp_path, FakeApi()), "access", "plan", "no.yaml")
-    assert result.exit_code == 1
+    assert result.exit_code == 8
     assert "no.yaml" in result.stderr
     assert "lakana access export" in result.stderr
 
@@ -241,7 +241,7 @@ def test_plan_refuses_a_file_that_is_not_utf8(tmp_path: Path) -> None:
     bad = tmp_path / "access.yaml"
     bad.write_bytes(b"\xff\xfe")
     result = _invoke(make_state(tmp_path, FakeApi()), "access", "plan", str(bad))
-    assert result.exit_code == 1
+    assert result.exit_code == 8
     assert "UTF-8" in result.stderr
 
 
@@ -257,13 +257,21 @@ def test_export_prints_the_text_without_o(tmp_path: Path) -> None:
     assert api.requests[-1].url.query == b"scope=prod&scope=staging"
 
 
+def test_export_to_stdout_as_json_is_an_object_with_the_text(tmp_path: Path) -> None:
+    api = FakeApi()
+    api.on("GET", "/api/v1/access/export", json={"text": "version: 1\n"})
+    result = invoke(make_state(tmp_path, api), "--output", "json", "access", "export")
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout) == {"text": "version: 1\n"}
+
+
 def test_export_writes_the_file_with_o(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`-o` writes the text and says where."""
     api = FakeApi()
     api.on("GET", "/api/v1/access/export", json={"text": "version: 1\n"})
     target = tmp_path / "out.yaml"
     monkeypatch.chdir(tmp_path)  # a relative name, as above
-    result = _invoke(make_state(tmp_path, api), "access", "export", "-o", "out.yaml")
+    result = _invoke(make_state(tmp_path, api), "access", "export", "--output-file", "out.yaml")
     assert result.exit_code == 0, result.stderr
     assert target.read_text(encoding="utf-8") == "version: 1\n"
     assert "out.yaml" in result.stdout
@@ -275,12 +283,12 @@ def test_export_names_an_unwritable_target(tmp_path: Path, monkeypatch: pytest.M
     api = FakeApi()
     api.on("GET", "/api/v1/access/export", json={"text": "x"})
     monkeypatch.chdir(tmp_path)  # a relative name, as above
-    result = _invoke(make_state(tmp_path, api), "access", "export", "-o", "no/out.yaml")
-    assert result.exit_code == 1
+    result = _invoke(make_state(tmp_path, api), "access", "export", "--output-file", "no/out.yaml")
+    assert result.exit_code == 8
     assert "out.yaml" in result.stderr
 
 
-def test_plan_json_with_problems_exits_1(tmp_path: Path) -> None:
+def test_plan_json_with_problems_exits_8(tmp_path: Path) -> None:
     """The JSON plan is printed, and the exit code still says the file has problems."""
     broken = {**_PLAN, "problems": ["access.yaml: x: bad"]}
     result = _invoke(
@@ -291,7 +299,7 @@ def test_plan_json_with_problems_exits_1(tmp_path: Path) -> None:
         "plan",
         str(_file(tmp_path)),
     )
-    assert result.exit_code == 1
+    assert result.exit_code == 8
     assert json.loads(result.stdout)["problems"] == ["access.yaml: x: bad"]
 
 
@@ -381,10 +389,10 @@ def test_apply_declined_changes_nothing(tmp_path: Path) -> None:
 
 
 def test_apply_refuses_to_ask_without_a_terminal(tmp_path: Path) -> None:
-    """No --yes and no terminal: exit 1, nothing applied, the message names --yes."""
+    """No --yes and no terminal: exit 2, nothing applied, the message names --yes."""
     api = _apply_api()
     result = _invoke(make_state(tmp_path, api), "access", "apply", str(_file(tmp_path)))
-    assert result.exit_code == 1
+    assert result.exit_code == 2
     assert "--yes" in result.stderr
     assert "--plan-fingerprint" in result.stderr
     assert _sent(api, _APPLY) == []
@@ -427,7 +435,7 @@ def test_apply_with_problems_prints_them_and_applies_nothing(tmp_path: Path) -> 
     broken = {**_PLAN, "problems": ["access.yaml: x: bad"]}
     api = _apply_api(broken)
     result = _invoke(make_state(tmp_path, api), "access", "apply", str(_file(tmp_path)), "--yes")
-    assert result.exit_code == 1
+    assert result.exit_code == 8
     assert "access.yaml: x: bad" in result.stderr
     assert _sent(api, _APPLY) == []
 
@@ -488,7 +496,7 @@ def test_apply_with_json_output_refuses_to_ask_without_showing_the_plan(tmp_path
         str(_file(tmp_path)),
         input="y\n",
     )
-    assert result.exit_code == 1
+    assert result.exit_code == 2
     assert "--yes" in result.stderr
     assert _sent(api, _APPLY) == []
 
@@ -499,7 +507,7 @@ def test_apply_refuses_a_file_over_one_mib_before_sending(tmp_path: Path) -> Non
     big.write_bytes(b"#" * (1024 * 1024 + 1))
     api = _apply_api()
     result = _invoke(make_state(tmp_path, api), "access", "apply", str(big), "--yes")
-    assert result.exit_code == 1
+    assert result.exit_code == 8
     assert api.requests == []
 
 

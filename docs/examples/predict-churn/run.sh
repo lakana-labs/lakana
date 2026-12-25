@@ -103,7 +103,7 @@ capture_end
 
 capture_start
 # docs:start deploy
-lakana repo add churn --kind local --url "$PWD"
+lakana repo create churn --kind local --url "$PWD"
 lakana deploy --env dev
 # docs:end deploy
 capture_end
@@ -177,7 +177,7 @@ python3 -c "$FEATURE_SOURCES" "$out" \
   '[["gold.customer_plan", "gold.dim_customer"], ["gold.dim_customer", "silver.customers"]]' \
   '{"gold.customer_plan": "feature", "gold.dim_customer": "dimension", "silver.customers": "dimension"}'
 for table in gold.customer_activity gold.customer_plan; do
-  out=$(lakana --output json table get "$table" --env dev)
+  out=$(lakana --output json table show "$table" --env dev)
   python3 -c '
 import json, sys
 model = json.loads(sys.argv[1])["model"]
@@ -338,14 +338,14 @@ capture_end
 grep -Eq '^Deployed churn in dev at [0-9a-f]{40}$' "$captured"
 grep -Eq '^│ added +│ gold\.churn_scores +│$' "$captured"
 grep -Fxq '  added score_churn' "$captured"
-grep -Fxq 'warning: job `score_churn` has a schedule but no run principal is bound in `dev`; it does not run until an admin binds one with `lakana deployments set-run-as`' "$captured"
+grep -Fxq 'warning: job `score_churn` has a schedule but no run principal is bound in `dev`; it does not run until an admin binds one with `lakana deployment set-run-as`' "$captured"
 test "$(grep -c "warning:" "$captured")" -eq 1
 
 capture_start
 # docs:start schedule-bind
 lakana principal create etl-dev --type SERVICE_ACCOUNT
 lakana grant create --principal etl-dev --role DATA_ENGINEER --kind ENVIRONMENT --env dev
-lakana deployments set-run-as churn --env dev --principal etl-dev
+lakana deployment set-run-as churn --env dev --principal etl-dev
 # docs:end schedule-bind
 capture_end
 grep -Fxq 'Created service account etl-dev' "$captured"
@@ -359,10 +359,10 @@ deadline=$((SECONDS + 150))
 while [ "$SECONDS" -lt "$deadline" ]; do
   out=$(lakana --output json runs list --env dev --job score_churn --status succeeded --limit 1) \
     || { echo "lakana runs list failed" >&2; exit 1; }
-  scheduled=$(python3 -c 'import json,sys; runs=json.loads(sys.argv[1]); print(runs[0]["id"] if runs else "")' "$out")
+  scheduled=$(python3 -c 'import json,sys; runs=json.loads(sys.argv[1])["items"]; print(runs[0]["id"] if runs else "")' "$out")
   [ -z "$scheduled" ] || break
   out=$(lakana --output json runs list --env dev --job score_churn --status failed --status cancelled)
-  python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [], sys.argv[1]' "$out"
+  python3 -c 'import json,sys; assert json.loads(sys.argv[1])["items"] == [], sys.argv[1]' "$out"
   sleep 3
 done
 test -n "$scheduled" || { echo "no scheduled run succeeded within 150 s" >&2; exit 1; }
@@ -372,7 +372,7 @@ capture_start
 lakana runs list --env dev --job score_churn --status succeeded --limit 1
 # docs:end schedule-runs
 capture_end
-RUN_ID=$(lakana --output json runs list --env dev --job score_churn --status succeeded --limit 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+RUN_ID=$(lakana --output json runs list --env dev --job score_churn --status succeeded --limit 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["id"])')
 grep -Fq "$RUN_ID" "$captured"
 
 capture_start
@@ -415,7 +415,7 @@ capture_start
 # docs:start analyst
 lakana principal create ana --type USER
 lakana grant create --principal ana --action SUBMIT_QUERY --kind ENVIRONMENT --env dev
-lakana grant create --principal ana --action READ_TABLE --kind TABLE --env dev --ns gold --table churn_scores
+lakana grant create --principal ana --action READ_TABLE --kind TABLE --env dev --namespace gold --table churn_scores
 lakana token issue ana ana-laptop
 # docs:end analyst
 capture_end
@@ -428,7 +428,7 @@ case "$TOKEN" in lakana_pat_*) ;; *) echo "no token in the output" >&2; exit 1 ;
 # own, named on each command, beside the administrator's profile `local`, which stays the default.
 # The address of the instance is the one the administrator's profile holds (the page names
 # http://localhost:8765 and `lakana profile list`).
-URL=$(lakana --output json profile list | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["url"])')
+URL=$(lakana --output json profile list | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["url"])')
 capture_start
 # docs:start analyst-login
 printf '%s\n' "$TOKEN" | lakana login --profile ana --url "$URL" --env dev --token-stdin
@@ -502,7 +502,7 @@ assert "gold.churn_scores" in names, names
 out=$(lakana --output json runs list --env dev --job score_churn)
 python3 -c '
 import json, sys
-runs = json.loads(sys.argv[1])
+runs = json.loads(sys.argv[1])["items"]
 assert runs and {(r["trigger"], r["run_as"]) for r in runs} == {("schedule", "etl-dev")}, runs
 ' "$out"
 
@@ -545,9 +545,9 @@ capture_end
 grep -Fxq "Paused score_churn in dev; resume it with 'lakana job resume score_churn --env dev'." "$captured"
 # A paused job starts nothing: after the next minute has begun, no run was added. A run that had
 # started before the pause may still end; it is in both lists.
-before=$(lakana --output json runs list --env dev --job score_churn | python3 -c 'import json,sys; print(" ".join(sorted(r["id"] for r in json.load(sys.stdin))))')
+before=$(lakana --output json runs list --env dev --job score_churn | python3 -c 'import json,sys; print(" ".join(sorted(r["id"] for r in json.load(sys.stdin)["items"])))')
 sleep 65
-after=$(lakana --output json runs list --env dev --job score_churn | python3 -c 'import json,sys; print(" ".join(sorted(r["id"] for r in json.load(sys.stdin))))')
+after=$(lakana --output json runs list --env dev --job score_churn | python3 -c 'import json,sys; print(" ".join(sorted(r["id"] for r in json.load(sys.stdin)["items"])))')
 test "$before" = "$after" || { echo "the paused job started a run: $before -> $after" >&2; exit 1; }
 
 # Part 2, "Compare, test and watch a model". It starts where part 1 ends: the job is paused, so
@@ -965,5 +965,5 @@ assert [(t["name"], t["status"]) for t in page["items"]] == [("retention_april",
 ' "$out"
 
 # The job stayed paused through part 2: it started no run of its own.
-now=$(lakana --output json runs list --env dev --job score_churn | python3 -c 'import json,sys; print(" ".join(sorted(r["id"] for r in json.load(sys.stdin))))')
+now=$(lakana --output json runs list --env dev --job score_churn | python3 -c 'import json,sys; print(" ".join(sorted(r["id"] for r in json.load(sys.stdin)["items"])))')
 test "$now" = "$after" || { echo "the paused job started a run: $after -> $now" >&2; exit 1; }

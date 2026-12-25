@@ -302,7 +302,7 @@ class DeployKeyService:
         name = self._secret_name(repository, secret)
         if replace and not environments:
             raise ValidationError(
-                "--replace replaces the keys of the environments you name: add --environment "
+                "--replace replaces the keys of the environments you name: add --env "
                 "ENV for each key to replace (repeatable). A call without --replace only makes "
                 "keys where none exists yet."
             )
@@ -710,7 +710,7 @@ class DeployKeyService:
                 raise ValidationError(
                     f"Switching repository '{shown(repo.name)}' to secret '{shown(name)}' would "
                     f"leave environment '{shown(env.name)}' on its old key, which deploys could "
-                    "then no longer find. Leave out --environment, or name every environment "
+                    "then no longer find. Leave out --env, or name every environment "
                     "that has a key."
                 )
             quoted = shlex.quote(plain(env.name))

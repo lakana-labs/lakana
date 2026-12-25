@@ -69,10 +69,10 @@ from lakana._routes import ROUTES
 from lakana.context import FILES_READ_KEY
 from lakana.errors import (
     Conflict,
-    InvalidResponse,
     LakanaConnectionError,
     LakanaError,
     ServerError,
+    ServerTooOld,
     ValidationError,
 )
 from lakana.resources._table_names import split_table_name as _split_namespace_table
@@ -1594,7 +1594,7 @@ class Tables:
             Without the right to describe the table.
         lakana.errors.ValidationError
             If a text breaks its rules, or `lang` or `label_language` is not a language tag.
-        lakana.errors.InvalidResponse
+        lakana.errors.ServerTooOld
             With `label_language`, when the server is older than it and edited the label in the
             description's language instead; the message names that language. A label in another
             language is read back once to check this.
@@ -1672,7 +1672,7 @@ class Tables:
 
         Raises
         ------
-        lakana.errors.InvalidResponse
+        lakana.errors.ServerTooOld
             If the label was not edited in `label_language`.
         """
         wanted = canonical_language(label_language)
@@ -1697,7 +1697,7 @@ class Tables:
             if label is not None
             else f" to reset the label in {wanted}, upgrade the server first."
         )
-        raise InvalidResponse(
+        raise ServerTooOld(
             f"The server ignored label_language: it is older than this SDK, so the label was "
             f"{done} in {saved}, {where}, not in {wanted}. Upgrade the server to save a label in "
             f"its own language;{undo}"

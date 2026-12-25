@@ -59,10 +59,10 @@ from lakana._routes import ROUTES, Route
 from lakana.client import Client
 from lakana.errors import (
     Conflict,
-    InvalidResponse,
     LakanaConnectionError,
     LakanaError,
     QueryFailed,
+    ServerTooOld,
     ValidationError,
 )
 from lakana.resources.checks import Checks
@@ -694,7 +694,7 @@ def test_tables_describe_says_an_older_server_saved_the_label_in_the_description
             return httpx.Response(200, json=_labelled("Sales", "edited", "fr"))
         return httpx.Response(200, json=_labelled("Orders", "project", "en"))
 
-    with pytest.raises(InvalidResponse) as caught:
+    with pytest.raises(ServerTooOld) as caught:
         Tables(_transport(handler)).describe(
             "dev", "bronze.sales", label="Sales", lang="fr", label_language="en"
         )
@@ -723,7 +723,7 @@ def test_tables_describe_says_an_older_server_reset_the_label_in_the_description
             return httpx.Response(200, json=column(None, None, None))
         return httpx.Response(200, json=column("Number", "edited", "en"))
 
-    with pytest.raises(InvalidResponse, match=r"so the label was reset in fr, the description's"):
+    with pytest.raises(ServerTooOld, match=r"so the label was reset in fr, the description's"):
         Tables(_transport(handler)).describe(
             "dev", "bronze.sales", label=None, column="id", lang="fr", label_language="en"
         )
@@ -750,7 +750,7 @@ def test_tables_describe_without_lang_names_the_main_language_an_older_server_us
             return httpx.Response(200, json=_labelled("Ventes", "edited", "en"))
         return httpx.Response(200, json=_labelled(None, None, None))
 
-    with pytest.raises(InvalidResponse, match=r"saved in en, the table's main language, not in fr"):
+    with pytest.raises(ServerTooOld, match=r"saved in en, the table's main language, not in fr"):
         Tables(_transport(handler)).describe(
             "dev", "bronze.sales", label="Ventes", label_language="fr"
         )
@@ -4250,7 +4250,7 @@ def test_write_file_raises_the_servers_422_sentence_for_xlsx() -> None:
     sentence = (
         "This result has 2,000,000 rows; a spreadsheet holds at most 1,048,575 below its "
         "header row. Download it as CSV instead: lakana query result q1 --env dev "
-        "--format csv --out query-q1.csv"
+        "--format csv --output-file query-q1.csv"
     )
     run = QueryRun(
         _transport(lambda request: httpx.Response(422, json={"detail": sentence})),

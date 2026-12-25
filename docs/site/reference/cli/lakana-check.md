@@ -23,6 +23,7 @@ The run column shows 8 characters of the run id; --output json has the whole id.
 | `--run` | text | none | Only the results of this run. |
 | `--table` | text | none | Only this table's (namespace.table). |
 | `--limit` | whole number, 1 to 1000 | `50` | Most results to list. |
+| `--cursor` | text | none | Continue after the page that printed this cursor. |
 
 ## `lakana check rows`
 
@@ -36,14 +37,20 @@ It runs as a query of yours, under your own rights, row filters and column masks
 
 The rows stay readable for seven days after a failed blocking check; then `lakana table maintain` removes the snapshot, and the number of rows remains in `lakana check list`. A check that read no snapshot (a view, or SQL that does not read its table) has no rows to show; the message says where to run its SQL yourself.
 
-Prints a table like `lakana sql`; --out writes every row to a file instead.
+Prints a table like `lakana sql`; --output-file writes every row to a file instead.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `RUN` | text | required | The whole run id, as `lakana runs list` shows it. |
 | `CHECK` | text | required | The check, as `lakana check list` shows it: table/check. |
 | `--env` | text | none | Environment (default: the profile's). |
-| `--out` | path | none | Write the full result to this file. |
+| `--output-file` | path | none | Write the full result to this file. |
 | `--format` | text | none | parquet, csv, arrow or xlsx (default: from the extension). |
 | `--max-rows` | whole number, 0 or more | `50` | Most rows to display. |
 | `--timeout` | number | none | Seconds to wait before giving up. |
+
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana check rows --out` | 2026-12-24 | 1.0.0 | `--output-file` |

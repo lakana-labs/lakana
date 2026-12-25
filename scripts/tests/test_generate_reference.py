@@ -13,7 +13,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from lakana.cli._deprecation import deprecated_command, deprecated_option
+from lakana.cli._deprecation import deprecated_command, deprecated_group, renamed_options
 from lakana_core.deprecation import RenamedSetting
 from scripts import generate_reference
 from scripts.reference.cli import CLI_PAGE, render_cli_pages
@@ -163,20 +163,19 @@ def test_the_cli_reference_lists_deprecated_spellings() -> None:
     def create(
         name: str = typer.Argument(..., help="The name."),
         title: str | None = typer.Option(None, "--title", help="The title."),
-        caption: Annotated[
-            str | None, deprecated_option("--caption", since=since, instead="--title")
-        ] = None,
     ) -> None:
         """Create a thing."""
 
     def ping() -> None:
         """Ask the server."""
 
-    group.command("create")(create)
+    names = renamed_options({"--caption": "--title"}, since=since)
+    group.command("create", cls=names)(create)
     deprecated_command(group, "add", create, since=since, instead="thing create")
     app.command("ping")(ping)
     deprecated_command(app, "hello", ping, since=since, instead="ping", removed_in="2.0.0")
     app.add_typer(group, name="thing")
+    deprecated_group(app, "things", group, since=since, instead="thing")
 
     pages = render_cli_pages(app, prog="tiny")
     thing = pages["reference/cli/tiny-thing.md"]
@@ -189,7 +188,9 @@ def test_the_cli_reference_lists_deprecated_spellings() -> None:
     assert "### `tiny thing add`" not in thing and "| `--caption` |" not in thing
     commands = pages["reference/cli/commands.md"]
     assert "| `tiny hello` | 2026-12-07 | 2.0.0 | `tiny ping` |\n" in commands
+    assert "| `tiny things` | 2026-12-07 | 1.0.0 | `tiny thing` |\n" in commands
     assert "Deprecated spellings" not in pages[CLI_PAGE]
+    assert "reference/cli/tiny-things.md" not in pages
 
 
 def test_a_command_added_to_the_app_shows_up() -> None:
@@ -253,6 +254,15 @@ def test_a_group_line_is_the_first_sentence_of_its_help_or_nothing() -> None:
     assert "- [`tiny silent`](cli/tiny-silent.md)\n" in index
     assert "hidden" not in index
     assert "- [Top-level commands](cli/commands.md)\n" in index
+
+
+def test_the_index_lists_what_each_exit_code_means() -> None:
+    pages = render_cli_pages(_fixture_app(), prog="tiny", exit_codes={0: "Good.", 7: "`Bad`."})
+    assert (
+        "## Exit codes\n\n| Code | Meaning |\n|---|---|\n| 0 | Good. |\n| 7 | `Bad`. |\n"
+        in (pages["reference/cli.md"])
+    )
+    assert "Exit codes" not in render_cli_pages(_fixture_app(), prog="tiny")["reference/cli.md"]
 
 
 def test_a_group_page_is_named_after_the_command_so_it_never_takes_a_reserved_name() -> None:

@@ -195,7 +195,7 @@ def test_replace_without_an_environment_is_422(client: TestClient) -> None:
     )
 
     assert answer.status_code == 422
-    assert "--environment" in answer.text
+    assert "--env" in answer.text
 
 
 def test_a_taken_name_is_409_and_an_unknown_repository_404(client: TestClient) -> None:

@@ -179,17 +179,17 @@ def test_table_create_reports_a_schema_file_that_is_not_a_list_with_exit_8(tmp_p
 
 
 def test_table_get_shows_the_columns(tmp_path: Path) -> None:
-    """`table get` prints the table and its schema; JSON carries `columns`."""
+    """`table show` prints the table and its schema; JSON carries `columns`."""
     api = FakeApi()
     api.on("GET", f"{_BASE}/sales", json=_TABLE)
 
-    table_mode = invoke(make_state(tmp_path, api), "table", "get", "bronze.sales", "--env", "dev")
+    table_mode = invoke(make_state(tmp_path, api), "table", "show", "bronze.sales", "--env", "dev")
     json_mode = invoke(
         make_state(tmp_path, api),
         "--output",
         "json",
         "table",
-        "get",
+        "show",
         "bronze.sales",
         "--env",
         "dev",
@@ -235,7 +235,7 @@ def test_table_get_prints_a_terms_section(tmp_path: Path) -> None:
             ],
         },
     )
-    result = invoke(make_state(tmp_path, api), "table", "get", "bronze.sales", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", "bronze.sales", "--env", "dev")
     assert result.exit_code == 0, result.stderr
     lines = [line.strip() for line in result.stdout.splitlines()]
     at = lines.index("Terms:")
@@ -250,8 +250,8 @@ def test_table_get_names_the_file_that_defines_it(tmp_path: Path, kind: str) -> 
     api.on("GET", f"{_BASE}/sales", json={**_TABLE, "kind": kind, "defined_by": owned})
     api.on("GET", f"{_BASE}/free", json={**_TABLE, "kind": kind, "name": "free"})
 
-    result = invoke(make_state(tmp_path, api), "table", "get", "bronze.sales", "--env", "dev")
-    free = invoke(make_state(tmp_path, api), "table", "get", "bronze.free", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", "bronze.sales", "--env", "dev")
+    free = invoke(make_state(tmp_path, api), "table", "show", "bronze.free", "--env", "dev")
 
     assert result.exit_code == 0, result.stderr
     assert "Defined in: analytics/assets/bronze/sales.sql" in result.stdout
@@ -263,7 +263,7 @@ def test_table_get_without_terms_prints_no_terms_section(tmp_path: Path) -> None
     """An older server's answer has no `terms`: no `Terms:` line."""
     api = FakeApi()
     api.on("GET", f"{_BASE}/sales", json=_TABLE)
-    result = invoke(make_state(tmp_path, api), "table", "get", "bronze.sales", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", "bronze.sales", "--env", "dev")
     assert result.exit_code == 0, result.stderr
     assert "Terms:" not in result.stdout
 
@@ -276,7 +276,7 @@ def test_table_get_on_a_view_prints_its_terms(tmp_path: Path) -> None:
         f"{_BASE}/v",
         json={**_TABLE, "kind": "VIEW", "terms": [{"key": "orders", "name": "Orders"}]},
     )
-    result = invoke(make_state(tmp_path, api), "table", "get", "bronze.v", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", "bronze.v", "--env", "dev")
     assert result.exit_code == 0, result.stderr
     assert "orders — Orders" in result.stdout
 
@@ -299,7 +299,7 @@ def test_table_get_shows_the_description_and_the_columns_descriptions(tmp_path: 
         },
     )
 
-    result = invoke(make_state(tmp_path, api), "table", "get", "bronze.sales", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", "bronze.sales", "--env", "dev")
 
     assert result.exit_code == 0, result.stderr
     plain = _plain(result.stdout)
@@ -674,7 +674,7 @@ def test_a_parquet_file_over_the_upload_limit_is_refused_before_anything_is_sent
         *extra,
     )
 
-    assert result.exit_code == 2, result.output
+    assert result.exit_code == 10, result.output
     assert "larger than one upload may be (1000 bytes)" in _plain(result.stderr)
     assert all(r.method == "GET" for r in api.requests)
 
@@ -791,7 +791,7 @@ def test_table_list_dropped_shows_the_tombstones(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.stderr
     text = _plain(result.stdout)
     assert "sales" in text and "2026-10-26" in text and "yes" in text
-    assert json.loads(as_json.stdout)[0]["restorable"] is True
+    assert json.loads(as_json.stdout)["items"][0]["restorable"] is True
 
 
 def test_table_undrop_restores_and_names_the_new_name(tmp_path: Path) -> None:
@@ -1053,7 +1053,7 @@ def test_table_append_against_a_server_without_schemas_says_to_upgrade(tmp_path:
         make_state(tmp_path, api), "table", "append", "bronze.sales", str(csv), "--env", "dev"
     )
 
-    assert result.exit_code == 11
+    assert result.exit_code == 16
     assert "upgrade" in result.stderr.lower()
     assert [r.method for r in api.requests] == ["GET"]
 
@@ -1219,7 +1219,7 @@ def test_table_list_shows_the_kind(tmp_path: Path) -> None:
 
 
 def test_table_get_on_a_view_shows_its_sql_and_references(tmp_path: Path) -> None:
-    """`table get` on a view shows its SQL, references and columns."""
+    """`table show` on a view shows its SQL, references and columns."""
     api = FakeApi()
     api.on(
         "GET",
@@ -1234,7 +1234,7 @@ def test_table_get_on_a_view_shows_its_sql_and_references(tmp_path: Path) -> Non
         },
     )
 
-    result = invoke(make_state(tmp_path, api), "table", "get", "bronze.v", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", "bronze.v", "--env", "dev")
 
     assert result.exit_code == 0, result.stderr
     assert "SELECT id FROM bronze.sales" in result.stdout
@@ -1260,7 +1260,7 @@ def test_table_get_on_a_view_with_hidden_references_says_the_sql_is_hidden(
         },
     )
 
-    result = invoke(make_state(tmp_path, api), "table", "get", "bronze.v", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", "bronze.v", "--env", "dev")
 
     assert result.exit_code == 0, result.stderr
     assert "SQL hidden: 2 referenced table(s) you can't read" in result.stdout
@@ -1287,7 +1287,7 @@ def test_table_get_on_a_view_whose_sql_the_content_gate_withholds_says_why(
         },
     )
 
-    result = invoke(make_state(tmp_path, api), "table", "get", "bronze.v", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", "bronze.v", "--env", "dev")
 
     assert result.exit_code == 0, result.stderr
     assert "SQL hidden: The file is shown only to people" in result.stdout
@@ -1314,7 +1314,7 @@ def test_table_get_of_a_view_says_why_a_value_of_its_sql_is_hidden(tmp_path: Pat
         },
     )
 
-    result = invoke(make_state(tmp_path, api), "table", "get", "bronze.v", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", "bronze.v", "--env", "dev")
 
     assert result.exit_code == 0, result.stderr
     assert "SELECT '••••' AS k FROM bronze.sales" in result.stdout
@@ -1813,11 +1813,11 @@ def test_table_get_on_an_artifact_points_to_the_artifact_commands(tmp_path: Path
         "schema": [],
     }
     api.on("GET", "/api/v1/environments/dev/namespaces/models/tables/churn", json=artifact)
-    result = invoke(make_state(tmp_path, api), "table", "get", "models.churn", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", "models.churn", "--env", "dev")
     assert result.exit_code == 0, result.stderr
     assert (
         "models.churn is an artifact. See its versions with: "
-        "lakana artifact versions list models.churn" in _plain(result.stdout)
+        "lakana artifact version list models.churn" in _plain(result.stdout)
     )
     assert "ARTIFACT" in result.stdout
     as_json = invoke(
@@ -1825,7 +1825,7 @@ def test_table_get_on_an_artifact_points_to_the_artifact_commands(tmp_path: Path
         "--output",
         "json",
         "table",
-        "get",
+        "show",
         "models.churn",
         "--env",
         "dev",
@@ -1846,7 +1846,7 @@ def test_table_get_on_an_artifact_with_a_hostile_name_shows_it_escaped(tmp_path:
         "schema": [],
     }
     api.on("GET", f"/api/v1/environments/dev/namespaces/models/tables/{name}", json=artifact)
-    result = invoke(make_state(tmp_path, api), "table", "get", f"models.{name}", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", f"models.{name}", "--env", "dev")
     assert result.exit_code == 0, result.stderr
     assert "\x1b" not in result.stdout
     assert "ch\\x1b[2Jurn is an artifact" in _plain(result.stdout)
@@ -1896,8 +1896,8 @@ def test_table_get_prints_why_a_table_is_not_published(tmp_path: Path) -> None:
     api.on("GET", f"{_BASE}/sales", json=_NOT_PUBLISHED)
     api.on("GET", f"{_BASE}/fine", json={**_TABLE, "name": "fine"})
 
-    stopped = invoke(make_state(tmp_path, api), "table", "get", "bronze.sales", "--env", "dev")
-    fine = invoke(make_state(tmp_path, api), "table", "get", "bronze.fine", "--env", "dev")
+    stopped = invoke(make_state(tmp_path, api), "table", "show", "bronze.sales", "--env", "dev")
+    fine = invoke(make_state(tmp_path, api), "table", "show", "bronze.fine", "--env", "dev")
 
     assert stopped.exit_code == 0, stopped.stderr
     lines = [line.strip() for line in stopped.stdout.splitlines()]
@@ -1918,7 +1918,7 @@ def test_table_get_prints_why_a_table_is_kept(tmp_path: Path) -> None:
     )
     api.on("GET", f"{_BASE}/sales", json={**_TABLE, "state": "kept", "state_message": message})
 
-    kept = invoke(make_state(tmp_path, api), "table", "get", "bronze.sales", "--env", "dev")
+    kept = invoke(make_state(tmp_path, api), "table", "show", "bronze.sales", "--env", "dev")
 
     assert kept.exit_code == 0, kept.stderr
     lines = [line.strip() for line in kept.stdout.splitlines()]
@@ -1935,7 +1935,7 @@ def test_table_get_in_json_carries_the_state_as_the_server_sent_it(tmp_path: Pat
         "--output",
         "json",
         "table",
-        "get",
+        "show",
         "bronze.sales",
         "--env",
         "dev",
@@ -1953,7 +1953,7 @@ def test_the_state_message_cannot_inject_terminal_controls(tmp_path: Path) -> No
         json={**_NOT_PUBLISHED, "state_message": "stopped \x1b[2J\x1b]0;owned\x07 here"},
     )
 
-    result = invoke(make_state(tmp_path, api), "table", "get", "bronze.sales", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", "bronze.sales", "--env", "dev")
 
     assert result.exit_code == 0, result.stderr
     assert "\x1b" not in result.stdout
@@ -1967,7 +1967,7 @@ def _state_row(stdout: str) -> list[str] | None:
     Parameters
     ----------
     stdout
-        What `table get` printed.
+        What `table show` printed.
 
     Returns
     -------
@@ -2000,7 +2000,7 @@ def test_table_get_has_a_state_row_for_every_kind(
     name = str(body.get("name", "sales"))
     api.on("GET", f"{_BASE}/{name}", json={**_TABLE, **body})
 
-    result = invoke(make_state(tmp_path, api), "table", "get", f"bronze.{name}", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", f"bronze.{name}", "--env", "dev")
 
     assert result.exit_code == 0, result.stderr
     assert _state_row(result.stdout) == expected
@@ -2505,7 +2505,7 @@ _FACT = {**_TABLE, "name": "fact_sales", "namespace": "gold", "model": _MODEL}
 
 
 def _get_fact(tmp_path: Path, model: dict[str, Any]) -> str:
-    """Run `table get gold.fact_sales` against a fact with this model.
+    """Run `table show gold.fact_sales` against a fact with this model.
 
     Parameters
     ----------
@@ -2524,7 +2524,7 @@ def _get_fact(tmp_path: Path, model: dict[str, Any]) -> str:
     result = invoke(
         make_state(tmp_path, api),
         "table",
-        "get",
+        "show",
         "gold.fact_sales",
         "--env",
         "dev",
@@ -2602,7 +2602,7 @@ _AMOUNT = {
     "label": None,
     "description": None,
 }
-"""A measure in the body of `table get`."""
+"""A measure in the body of `table show`."""
 
 
 def test_table_get_writes_no_trailing_comma_without_a_unit_or_currency(tmp_path: Path) -> None:
@@ -2632,7 +2632,7 @@ def test_table_get_json_carries_the_measures(tmp_path: Path) -> None:
         "--output",
         "json",
         "table",
-        "get",
+        "show",
         "gold.fact_sales",
         "--env",
         "dev",
@@ -2676,7 +2676,7 @@ def test_table_get_without_a_kind_or_a_key(tmp_path: Path) -> None:
 def test_table_get_of_a_table_without_a_model_shows_no_block(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", f"{_BASE}/sales", json=_TABLE)
-    result = invoke(make_state(tmp_path, api), "table", "get", "bronze.sales", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", "bronze.sales", "--env", "dev")
     assert result.exit_code == 0, result.stderr
     assert "Model:" not in result.stdout
 
@@ -2689,7 +2689,7 @@ def test_table_get_json_carries_the_model(tmp_path: Path) -> None:
         "--output",
         "json",
         "table",
-        "get",
+        "show",
         "gold.fact_sales",
         "--env",
         "dev",
@@ -2851,7 +2851,7 @@ def test_table_health_with_only_withheld_checks_says_so_and_not_none(tmp_path: P
 
 
 def test_table_get_shows_the_label_the_languages_and_the_coverage(tmp_path: Path) -> None:
-    """`table get --lang` sends `lang` and shows the label, a text's language and the coverage."""
+    """`table show --lang` sends `lang` and shows the label, a text's language and the coverage."""
     api = FakeApi()
     api.on(
         "GET",
@@ -2872,7 +2872,7 @@ def test_table_get_shows_the_label_the_languages_and_the_coverage(tmp_path: Path
     result = invoke(
         make_state(tmp_path, api),
         "table",
-        "get",
+        "show",
         "gold.fact_sales",
         "--env",
         "dev",
@@ -2916,7 +2916,7 @@ def test_table_get_marks_each_text_in_another_language(tmp_path: Path) -> None:
     result = invoke(
         make_state(tmp_path, api),
         "table",
-        "get",
+        "show",
         "gold.fact_sales",
         "--env",
         "dev",
@@ -2950,7 +2950,7 @@ def _get_with_health(
     missing: list[str],
     never: dict[str, str] | None = None,
 ) -> str:
-    """Run `lakana table get` on a table with the given effects.
+    """Run `lakana table show` on a table with the given effects.
 
     Parameters
     ----------
@@ -2979,7 +2979,7 @@ def _get_with_health(
             "health_never_judged": never or {},
         },
     )
-    result = invoke(make_state(tmp_path, api), "table", "get", "bronze.sales", "--env", "dev")
+    result = invoke(make_state(tmp_path, api), "table", "show", "bronze.sales", "--env", "dev")
     assert result.exit_code == 0, result.stderr
     return _plain(result.stdout)
 
@@ -3272,7 +3272,9 @@ def test_unknown_values_are_shown_as_nothing(tmp_path: Path) -> None:
     assert "Healthy" in result.stdout and "(+" not in result.stdout
 
 
-def test_table_list_json_is_the_items_and_the_next_page_goes_to_stderr(tmp_path: Path) -> None:
+def test_table_list_json_carries_the_cursor_and_the_next_command_goes_to_stderr(
+    tmp_path: Path,
+) -> None:
     api = _catalog_api(_listed_item(), next_cursor="abc")
     result = invoke(
         make_state(tmp_path, api),
@@ -3280,7 +3282,8 @@ def test_table_list_json_is_the_items_and_the_next_page_goes_to_stderr(tmp_path:
         "--order", "desc", "--cursor", "c0",
     )  # fmt: skip
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout)[0]["name"] == "orders"
+    page = json.loads(result.stdout)
+    assert (page["items"][0]["name"], page["next_cursor"]) == ("orders", "abc")
     assert dict(api.requests[-1].url.params) == {
         "environment": "dev",
         "sort": "name",

@@ -9,6 +9,12 @@ Usage: `lakana env [OPTIONS] COMMAND [ARGS]...`
 
 Manage environments.
 
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana env get` | 2026-12-24 | 1.0.0 | `lakana env show` |
+
 ## `lakana env create`
 
 Usage: `lakana env create [OPTIONS] {name}`
@@ -39,9 +45,9 @@ A deleted environment keeps its tables' files until `purge_after` (the server's 
 |---|---|---|---|
 | `--deleted` | flag | off | List the deleted environments that can still be restored, and until when. |
 
-## `lakana env get`
+## `lakana env show`
 
-Usage: `lakana env get [OPTIONS] {name}`
+Usage: `lakana env show [OPTIONS] {name}`
 
 Show environment NAME.
 
@@ -125,7 +131,7 @@ Usage: `lakana env protect [OPTIONS] {name}`
 
 Protect environment NAME: lock writes down to deployed runs.
 
-A protected environment refuses every write outside runs of the deployed code (SQL, SDK, CLI and Iceberg REST clients alike) whatever the caller's grants; choose the identity a deployed job runs as with `lakana deployments set-run-as`. A holder of MANAGE_ENVIRONMENT can make one audited write with `--break-glass --reason`. It also refuses deletion and storage changes, and runs Python assets only on workers that run tasks in containers (LAKANA_RUN__RUNNER=docker).
+A protected environment refuses every write outside runs of the deployed code (SQL, SDK, CLI and Iceberg REST clients alike) whatever the caller's grants; choose the identity a deployed job runs as with `lakana deployment set-run-as`. A holder of MANAGE_ENVIRONMENT can make one audited write with `--break-glass --reason`. It also refuses deletion and storage changes, and runs Python assets only on workers that run tasks in containers (LAKANA_RUN__RUNNER=docker).
 
 | Name | Type | Default | Description |
 |---|---|---|---|

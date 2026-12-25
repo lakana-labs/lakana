@@ -277,13 +277,13 @@ lakana table create bronze.sales --column id:long --column 'region:string?'  # q
 lakana table append bronze.sales sales.csv      # Parquet, CSV or Arrow; a CSV is parsed with the table's types
 lakana load customers.csv customers --env dev  # once, into bronze.customers: shows schema and rows, asks; a first load creates the table
 lakana sql "SELECT region, count(*) FROM bronze.sales GROUP BY region"
-lakana sql - --out report.parquet < report.sql
+lakana sql - --output-file report.parquet < report.sql
 lakana sql "SELECT * FROM bronze.sales" --into silver.sales --mode create
 lakana sql "SELECT region, count(*) AS n FROM silver.sales GROUP BY region" --into gold.daily --mode replace
 lakana sql "SELECT * FROM bronze.events" --into silver.events --mode append --incremental-key ts
 lakana query submit "SELECT ..." | lakana query status ID | lakana query wait ID | lakana query result ID
 lakana query cancel ID                              # queued: cancelled at once; running: asked to stop
-lakana query list --env dev [--all] [--limit N]     # queued and running; --all adds the last 24 h; no SQL
+lakana query list --env dev [--ended] [--limit N]     # queued and running; --ended adds the last 24 h; no SQL
 lakana table replace gold.predictions predictions.parquet --source gold.features
 lakana table lineage gold.daily --depth 5          # --downstream for what it feeds; --output json
 lakana table maintain gold.daily --dry-run          # --keep-days 7 --keep-last 5 --older-than-hours 72
@@ -315,8 +315,10 @@ lakana search orders --kind column --limit 10 [--offset N]  # tables, columns, d
 - `--env` picks the environment; without it, the profile's `default_environment` is used
   (`lakana login --env dev`, `lakana profile use NAME --env dev`) — unless `LAKANA_URL`/`LAKANA_TOKEN`
   supply the credentials, in which case pass `--env`. There is no built-in default.
-- `--output json` (or `LAKANA_OUTPUT=json`) prints machine-readable JSON on stdout; errors go
-  to stderr as `{"error": {"type", "message"}}` — usage errors included (type `UsageError`,
+- `--output json` (or `LAKANA_OUTPUT=json`) prints machine-readable JSON on stdout: a list is
+  `{"items": [...], "next_cursor": ...}`, a command that gets nothing back prints
+  `{"status": "ok"}`, and the rows of a query are an array of objects. Notices, hints and progress go
+  to stderr. Errors go to stderr as `{"error": {"type", "message"}}` — usage errors included (type `UsageError`,
   exit 2), except a malformed global option, which Typer reports before the mode is known. An
   error the server answered adds the server's stable `code` (such as `not_found`).
 - Concurrent `lakana login` / `lakana profile` runs are safe: each update of the profile file
@@ -332,42 +334,42 @@ lakana search orders --kind column --limit 10 [--offset N]  # tables, columns, d
 
 | Exit code | Meaning |
 |---|---|
-| 0 | Success |
-| 1 | Unexpected error (`--verbose` for a traceback), or a command whose own check says no: a connection or repository test that is not `ok`, an access file with problems |
-| 2 | Usage error: bad arguments, no environment, confirmation refused |
-| 3 | Configuration: no credentials, or an unsafe profile file |
-| 4 | Authentication failed (401) |
-| 5 | Permission denied (403) |
-| 6 | Not found (404), or gone (410) |
-| 7 | Conflict (409), also maintenance that was not applied because the table changed (run it again) |
-| 8 | Invalid input (400, 422), or a local file/schema problem |
-| 9 | Query failed or was cancelled by someone else |
-| 130 | Ctrl-C in `lakana sql` or `lakana query wait`; the query was cancelled if the server could be reached |
-| 10 | Payload too large (413) |
-| 11 | Server error (5xx), connection failure, an answer that is not the JSON the CLI expects (`InvalidResponse`: check the profile's URL), or a server too old for the command: one that does not have the command's route, so the CLI could only tell from its 404 (a development build, or a server that differs only in the patch version). A server whose minor version is older than the CLI's refuses it in words first, with 16 |
-| 12 | `lakana status`: the instance is Down (the command itself worked; Healthy and Degraded exit 0) |
-| 13 | A deploy, rollback or run that failed (a cancelled run too) |
-| 14 | A `--timeout` or a fixed wait elapsed before a query, maintenance, a deploy, a run or a test ended (it may still go on), or the request took too long to arrive (408) |
-| 15 | Busy or rate-limited: wait and try again (429, or 503 with a `Retry-After`) |
-| 16 | The server is older than this CLI and refused it: upgrade the server, or install the `lakana` of the server's minor version |
-| 17 | A downloaded artifact did not match its manifest (`ArtifactCorrupt`); nothing of it is kept, download it again |
+| 0 | Success. |
+| 1 | An unexpected error, which is a bug: `--verbose` shows a traceback. |
+| 2 | Usage: bad arguments, no environment, a question answered with no, or no terminal to ask on and no `--yes`. |
+| 3 | This machine is not set up for the command: no credentials; a profile file or a data directory of the local instance that is unsafe (a link, or open to other users); or a missing program, package or system feature. |
+| 4 | Authentication failed (401), or a sign-in was cancelled or refused in the browser. |
+| 5 | Permission denied (403). |
+| 6 | Not found (404), also a profile or a kind of host key, or gone (410), also a version that was deleted. |
+| 7 | Conflict with the present state (409): also a local instance that runs already or that cannot be told apart, a profile name that is taken, and maintenance that was not applied because the table changed. |
+| 8 | Invalid input (400, 422), or a problem with a local file or folder: it cannot be read or written, exists already, or what is in it does not fit. |
+| 9 | A query failed, or somebody else cancelled it. |
+| 10 | The payload is too large (413), or a file is larger than one upload may be. |
+| 11 | The server failed (5xx), could not be reached or answered something unexpected (`InvalidResponse`: check the profile's URL), or the local instance could not be started or stopped, for example because its port is in use, or stopped by itself. |
+| 12 | The instance is not up: `lakana status` found it Down (Healthy and Degraded exit 0), or `lakana server status` found none running. The command itself worked. |
+| 13 | What the command started did not succeed: a deploy, a rollback or a run failed or was cancelled, a connection or repository test is not `ok`, or a test notification was not delivered. |
+| 14 | A `--timeout` or a fixed wait ended first; the query, deploy, run or test may still go on. Also a request that took too long to arrive (408). |
+| 15 | Busy or rate-limited: wait and try again (429, or 503 with a `Retry-After`). |
+| 16 | The server is older than this command line, and refused it or lacks what the command needs: upgrade the server, or install the `lakana` of the server's minor version. Also an address that has no Lakana API: check the URL that the message names. |
+| 17 | A download did not match its manifest (`ArtifactCorrupt`). Nothing of it is kept: download it again. |
+| 130 | Ctrl-C. A query that was waited for is cancelled if the server can be reached; a run goes on. |
 
 ### Repositories
 
 An admin (`MANAGE_REPOSITORY`) registers each git repository once; deployers name it.
 
 ```bash
-lakana repo add analytics --kind https --url https://github.com/acme/analytics.git \
+lakana repo create analytics --kind https --url https://github.com/acme/analytics.git \
     --credential-secret github-token --default-ref main
-lakana repo add infra --kind ssh --url git@gitlab.internal:data/infra.git \
+lakana repo create infra --kind ssh --url git@gitlab.internal:data/infra.git \
     --credential-secret deploy-key --known-hosts-file ./known_hosts
-lakana repo add demo --kind local --url ~/projects/demo   # under LAKANA_REPO_ROOTS
+lakana repo create demo --kind local --url ~/projects/demo   # under LAKANA_REPO_ROOTS
 lakana repo list | show NAME | update NAME [--clear default_ref] | remove NAME --yes
 ```
 
 `--credential-secret` names a secret, resolved in each target environment's scope at deploy
 time: key `token` for `https`, `private_key` for `ssh`. Secret values never leave the server.
-`repo remove` is refused while any environment has a current deployment from the repository;
+`repo delete` is refused while any environment has a current deployment from the repository;
 `lakana undeploy` removes it first.
 
 ### Deploying a project
@@ -377,8 +379,8 @@ time: key `token` for `https`, `private_key` for `ssh`. Secret values never leav
     lakana deploy [REPO] --env dev [--ref main] [--dry-run] [--no-wait]
     lakana rollback [REPO] --env dev (--to SHA | --to-previous)
     lakana deploys list --env dev | lakana deploys show ID --env dev
-    lakana deployments --env dev
-    lakana deployments set-run-as REPO --env prod (--principal P | --clear)
+    lakana deployment --env dev
+    lakana deployment set-run-as REPO --env prod (--principal P | --clear)
     lakana undeploy REPO --env dev [--yes]
     lakana project-version show ID --env dev
     lakana orphans --env dev
@@ -452,8 +454,8 @@ schedule. SDK: `client.jobs.list|start|pause|resume`, which return `Job` and
 `job notify-test` queues a test message (clearly fake run data) to the webhook the job's `notify:`
 names, then reads the delivery once a second for up to 30 seconds and prints the result:
 `delivered` (exit 0); `failed: <reason>` with the next step, for example "the address is private;
-allow it with LAKANA_WEBHOOK__ALLOW_HOSTS" (exit 1); or `still trying (attempt N of 5); see
-'lakana job notification ID --env dev'` (exit 1: the result is not known, so a script must not
+allow it with LAKANA_WEBHOOK__ALLOW_HOSTS" (exit 13); or `still trying (attempt N of 5); see
+'lakana job notification ID --env dev'` (exit 14: the result is not known, so a script must not
 treat it as success; `--output json` carries the `state`). It needs `DEPLOY` on the environment.
 A job without `notify:` gives exit 7 ("add or fix it in lakana.yaml and deploy"), an unknown job exit 6.
 `job notification` shows one delivery (needs `DEPLOY`, `RUN` or `READ_ENVIRONMENT`). `lakana runs
@@ -500,10 +502,10 @@ governed like a table. An asset declared `@asset(output="artifact", keep_version
 read-only copy. Everything is in <https://lakana-labs.github.io/lakana/reference/artifacts/>; the SDK is `client.artifacts`.
 
     lakana artifact list [--namespace NS] | upload NAME PATH | download NAME DIR [--version N]
-    lakana artifact versions list NAME | versions delete NAME N [--yes]
-    lakana artifact drop NAME [--yes] | uploads list [NAME] | uploads abort NAME UPLOAD_ID
+    lakana artifact version list NAME | version delete NAME N [--yes]
+    lakana artifact delete NAME [--yes] | open-upload list [NAME] | open-upload abort NAME UPLOAD_ID
 
-`upload`, `versions delete` and `drop` take `--break-glass --reason "…"` in a protected
+`upload`, `version delete` and `delete` take `--break-glass --reason "…"` in a protected
 environment. Loading a pickled model runs code: see
 <https://lakana-labs.github.io/lakana/explanation/artifacts/>, "A pickled model is code".
 
@@ -535,7 +537,7 @@ filesystem for storage, no Docker and no Postgres.
 pip install "lakana[server]"
 lakana server start --local          # runs in the foreground; no line per request
 lakana sql "SELECT 42"               # in another terminal, once it's ready
-lakana server status                 # exit 0 if running, 1 otherwise
+lakana server status                 # exit 0 if running, 12 otherwise
 lakana server stop                   # same as Ctrl-C in the instance's terminal
 ```
 
@@ -546,7 +548,7 @@ running is not an error, it exits non-zero when the instance is still there afte
 kills it), and it is refused for a remote or Compose instance (`docker compose down` stops those).
 
 A `--kind local` repository must lie under one of `LAKANA_REPO_ROOTS`; local mode defaults that to
-your home directory (resolved), so `lakana repo add demo --kind local --url "$PWD"` works anywhere
+your home directory (resolved), so `lakana repo create demo --kind local --url "$PWD"` works anywhere
 under `$HOME` and is refused elsewhere (`/tmp`, another mount); the error says to move the
 project under your home directory, or, on a server, that the operator sets `LAKANA_REPO_ROOTS`
 (it never prints the configured roots). To deploy from another place, start with `LAKANA_REPO_ROOTS='["/srv/projects"]' lakana server start --local`.
@@ -601,14 +603,16 @@ do it by hand instead, `lakana env create dev --storage-root file://<data-dir>/l
 | `start` exit code | Meaning |
 |---|---|
 | 0 | Shutdown completed (Ctrl-C/SIGTERM/SIGHUP), whether or not a straggler needed `SIGKILL` after the 10 s grace period |
-| 1 (or the child's own code) | Migration failed or the server didn't answer `/healthz` in time (1); a child exited after startup (its exit code, at least 1) |
-| 2 | `--local` is missing, an instance is already running from this data directory, the port is in use, or the data directory/`master.key` is unsafe (a symlink, another user's, or group/other-accessible) |
-| 3 | The `lakana[server]` extra isn't installed, or the data directory/`master.key`/a pidfile couldn't be prepared, read or written |
+| 2 | `--local` is missing |
+| 3 | The `lakana[server]` extra isn't installed, or the data directory/`master.key` is unsafe (a symlink, another user's, or group/other-accessible) |
+| 7 | An instance is already running from this data directory |
+| 8 | The data directory/`master.key`/a pidfile couldn't be prepared, read or written |
+| 11 | The port is in use, the migration failed, the server didn't answer `/healthz` in time, or the server or the worker ended by itself after the start |
 
 | `status` exit code | Meaning |
 |---|---|
 | 0 | An instance is running |
-| 1 | No instance is running from this data directory |
+| 12 | No instance is running from this data directory |
 
 ## Team mode: `lakana bundle init`
 

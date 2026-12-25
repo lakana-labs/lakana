@@ -249,9 +249,9 @@ def test_the_jobs_pages_of_832_leave_no_entry_waiting() -> None:
 
 
 _SETTINGS_832 = (
-    "index add",
+    "index create",
     "index list",
-    "index remove",
+    "index delete",
     "index show",
     "index update",
     "project-version show",
@@ -274,8 +274,8 @@ def test_the_settings_screens_of_832_leave_no_entry_waiting() -> None:
 
 _CATALOG_832 = (
     "term list",
-    "term get",
-    "me set",
+    "term show",
+    "me update",
     "GET /api/v1/environments/{env}/terms",
     "GET /api/v1/environments/{env}/terms/{key}",
     "PATCH /api/v1/whoami",

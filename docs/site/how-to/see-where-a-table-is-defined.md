@@ -143,11 +143,11 @@ above.
 
 ## The same rules for a view's SQL
 
-A view's SQL is the text of the asset that defines it (`materialize: view`), so `lakana table get`
+A view's SQL is the text of the asset that defines it (`materialize: view`), so `lakana table show`
 on a view (and `GET …/tables/{name}`, the table list and `--output json`) shows its `sql` only to a
 reader who would be shown a file here: you may read the environment and every table the view
 reads, none of them is a view or a file, and no row filter or column mask applies to you on any of
-them. Otherwise `lakana table get` prints `SQL hidden:` with the sentence of the table above, and
+them. Otherwise `lakana table show` prints `SQL hidden:` with the sentence of the table above, and
 the JSON has no `sql` but `content_reason` `restricted` and `content_message`; the references
 stay. A reader who may not read a referenced table sees, as before, only how many references are
 hidden. Each time the SQL is shown, the audit log records a `SOURCE_VIEWED` event for the view

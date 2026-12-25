@@ -26,7 +26,7 @@ if grep -Fq -e "$ERP_DB_PASSWORD" <<< "$out"; then
   exit 1
 fi
 
-# The host does not exist (.internal is never a public name), so the test says `dns` and exits 1:
+# The host does not exist (.internal is never a public name), so the test says `dns` and exits 13:
 # the region shows the command as a reader types it, the lines around it test the status.
 trap - ERR
 set +e
@@ -36,7 +36,7 @@ lakana connection test erp-db --env dev
 status=$?
 set -e
 trap 'echo "run.sh line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
-test "$status" -eq 1
+test "$status" -eq 13
 
 # The project of the page: `lakana init`'s SQL template with its asset and pyproject.toml replaced
 # by the page's (lakana[assets], python-tds and pyOpenSSL), locked and deployed.
@@ -60,7 +60,7 @@ git config --global user.email "you@example.com"
 git init --quiet
 git add -A
 git commit --quiet -m "Read the ERP's orders and customers"
-lakana repo add sources --kind local --url "$PWD" >/dev/null
+lakana repo create sources --kind local --url "$PWD" >/dev/null
 lakana deploy --env dev >/dev/null
 
 # The local instance has no trust bundle (LAKANA_RUN__CA_BUNDLE), so the recipe refuses to send
@@ -70,6 +70,6 @@ if lakana run --env dev --select bronze.erp_customers >/dev/null 2>&1; then
   exit 1
 fi
 out=$(lakana --output json runs list --env dev --limit 1 2>/dev/null)
-run_id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[0]["id"])' "$out")
+run_id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["items"][0]["id"])' "$out")
 out=$(lakana runs logs "$run_id" --env dev)
 grep -Fq "erp-db: no CA to check the server's certificate" <<< "$out"

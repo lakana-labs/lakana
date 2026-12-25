@@ -1114,7 +1114,7 @@ def get_query_result(
     lakana_server.result_files.XlsxRefused
         Mapped to 422, before the first byte and with no export recorded: the result has more
         rows or columns than one sheet holds, or a value longer than a cell. The message names
-        ``lakana query result ID --env ENV --format csv --out query-ID.csv`` instead.
+        ``lakana query result ID --env ENV --format csv --output-file query-ID.csv`` instead.
     lakana_server.result_files.ResultFileRefused
         Mapped to 422, before the first byte and with no export recorded: a column has a type
         that neither CSV nor a spreadsheet holds, or the file or one row would pass its size

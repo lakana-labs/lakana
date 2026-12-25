@@ -17,7 +17,7 @@ Create secret NAME; its values can never be read back.
 
 NAME is 1 to 255 characters with no space, control character, `:` or bidirectional control character, so that an index, a repository or a deploy key can name it.
 
-Name its use with `--index`, `--repository`, `--connection` or `--own-env` to bind it as it is created; that needs the right to manage secrets, as `secret bind` does. A connection's own secret is usually created with the connection (`lakana connection create ... --password-stdin`).
+Name its use with `--index`, `--repo`, `--connection` or `--own-env` to bind it as it is created; that needs the right to manage secrets, as `secret bind` does. A connection's own secret is usually created with the connection (`lakana connection create ... --password-stdin`).
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -26,9 +26,15 @@ Name its use with `--index`, `--repository`, `--connection` or `--own-env` to bi
 | `--value` | text, repeatable | none | key=value (repeatable). Lands in shell history; prefer --values-stdin. |
 | `--values-stdin` | flag | off | Read a JSON object of values from stdin (a leading byte order mark is dropped). |
 | `--index` | text | none | Bind it to this package index. |
-| `--repository` | text | none | Bind it to this repository. |
+| `--repo` | text | none | Bind it to this repository. |
 | `--connection` | text | none | Bind it to this connection; it becomes the secret it uses. |
 | `--own-env` | flag | off | Bind it to its environment: storage and webhooks. |
+
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana secret create --repository` | 2026-12-24 | 1.0.0 | `--repo` |
 
 ## `lakana secret list`
 
@@ -70,9 +76,15 @@ Bound to a connection with `--connection`, the secret becomes the one the connec
 | `NAME` | text | required |  |
 | `--env` | text | none | Environment (default: the profile's). |
 | `--index` | text | none | Bind it to this package index. |
-| `--repository` | text | none | Bind it to this repository. |
+| `--repo` | text | none | Bind it to this repository. |
 | `--connection` | text | none | Bind it to this connection; it becomes the secret it uses. |
 | `--own-env` | flag | off | Bind it to its environment: storage and webhooks. |
+
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana secret bind --repository` | 2026-12-24 | 1.0.0 | `--repo` |
 
 ## `lakana secret revoke`
 

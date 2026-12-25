@@ -46,7 +46,7 @@ def test_the_drill_is_valid_bash() -> None:
 def test_the_drill_records_the_state_before_the_backup() -> None:
     """The snapshot, grants and secrets are noted before the backup, to compare after."""
     before = _drill().split("# docs:start backup", 1)[0]
-    assert "table get bronze.demo" in before
+    assert "table show bronze.demo" in before
     assert "grant list" in before
     assert "secret list" in before
     assert "secret create" in before

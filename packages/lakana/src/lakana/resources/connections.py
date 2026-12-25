@@ -349,13 +349,13 @@ def _still(environment: str, name: str, test: ConnectionTest, timeout: float) ->
     if test.state == "queued":
         found = (
             "no worker has taken it. A worker of either runner runs connection tests: check "
-            "that one is running (`docker compose ps worker`, or the `lakana local` terminal). "
-            f"{again}"
+            "that one is running (`docker compose ps worker`, or the terminal of "
+            f"`lakana server start --local`). {again}"
         )
     else:
         found = (
             "a worker took it; read the worker's log (`docker compose logs worker`, or the "
-            f"`lakana local` terminal). {again}"
+            f"terminal of `lakana server start --local`). {again}"
         )
     return f"the test of `{name}` is still {test.state} after {timeout:g}s: {found}"
 
@@ -392,12 +392,12 @@ def _still_all(environment: str, open_tests: Mapping[str, ConnectionTest], timeo
     if "queued" in states:
         hints.append(
             "No worker has taken a queued test: check that a worker of either runner is running "
-            "(`docker compose ps worker`, or the `lakana local` terminal)."
+            "(`docker compose ps worker`, or the terminal of `lakana server start --local`)."
         )
     if states - {"queued"}:
         hints.append(
             "A worker took a running test: read the worker's log (`docker compose logs worker`, "
-            "or the `lakana local` terminal)."
+            "or the terminal of `lakana server start --local`)."
         )
     return (
         f"{len(open_tests)} connection tests are not done after {timeout:g}s: {each}. "

@@ -155,7 +155,7 @@ def history(
         resolve_environment(state, env), job, task, repository=repo, limit=last, cursor=cursor
     )
     if state.output == "json":
-        _output.emit(state, {"attempts": page.items, "next_cursor": page.next_cursor})
+        _output.print_json(page)
         return
     if not page.items:
         typer.echo(

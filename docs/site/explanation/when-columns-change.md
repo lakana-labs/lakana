@@ -94,7 +94,7 @@ Everyone who may see the run gets the same line, whether or not a policy uses th
 `lakana runs show RUN --env ENV` (and `lakana run`, when the run ends) prints it under the tasks,
 after ``gold.payments warning:``. The SDK has it in `RunTask.schema_note`, the REST API in
 `schema_note` on each task of `GET /api/v1/environments/{env}/runs/{id}`. Only an administrator may
-learn that a table has a row filter or column mask (`lakana table get` shows none), so the line is
+learn that a table has a row filter or column mask (`lakana table show` shows none), so the line is
 the same for a table with policies and one without. Nothing tells an administrator by itself: if
 you see the line and other people read the table, tell an administrator, who then opens the run.
 

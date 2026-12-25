@@ -62,8 +62,8 @@ RULES = {
     ),
     "sdk-optional-keyword-only": "Every optional parameter but the environment is keyword-only.",
     "cli-verb": (
-        "A command's verb is list, show, create, update or delete, or a domain verb the "
-        "conventions list."
+        "A command's verb is list, show, create, update or delete, or a domain verb or a named "
+        "view the conventions list."
     ),
     "cli-singular-group": "A group is singular; runs and deploys are the only plural ones.",
     "cli-flag-spelling": "One spelling per concept: --env, --repo, --namespace, --output-file.",
@@ -122,8 +122,77 @@ DOMAIN_VERBS = {
     "pause",
     "history",
     "compare",
+    "abort",
+    "append",
+    "apply",
+    "bind",
+    "create-external",
+    "deploy-key",
+    "describe",
+    "disable",
+    "download",
+    "enable",
+    "export",
+    "init",
+    "maintain",
+    "mark-rotated",
+    "merge",
+    "notify-test",
+    "plan",
+    "protect",
+    "purge",
+    "rebuild",
+    "replace",
+    "reset",
+    "restore",
+    "rotate",
+    "run",
+    "start",
+    "stop",
+    "submit",
+    "unlink-provider",
+    "unprotect",
+    "upload",
+    "use",
+    "wait",
 }
 """The domain verbs ``conventions.md`` lists; ``set-*`` is the one family."""
+
+NAMED_VIEWS = {
+    "access explain",
+    "access grants",
+    "access status",
+    "check rows",
+    "ci-trust explain",
+    "env orphaned-locations",
+    "env retention",
+    "env storage",
+    "env usage",
+    "graph impact",
+    "graph join-path",
+    "graph lineage",
+    "graph neighbours",
+    "group members",
+    "job notification",
+    "query result",
+    "query status",
+    "repo host-keys",
+    "runs failed",
+    "runs logs",
+    "scheduler status",
+    "server status",
+    "sign-in settings",
+    "sign-in setup-link",
+    "table definition",
+    "table expiring",
+    "table health",
+    "table lineage",
+    "table preview",
+    "table references",
+    "table retention",
+}
+"""The commands that show one named part of an object, by the words after ``lakana``, as
+``conventions.md`` lists them. A new one is added there first."""
 
 PLURAL_GROUPS = {"lakana runs", "lakana deploys"}
 SINGULAR_ENDING_IN_S = {"ns"}
@@ -751,7 +820,8 @@ def cli_violations(snapshot: Json) -> Iterator[Violation]:
             yield Violation("cli-singular-group", path)
         if kind == "command" and len(words) > 2:
             verb = words[-1]
-            if verb not in VERBS | DOMAIN_VERBS and not verb.startswith("set-"):
+            named = verb.startswith("set-") or " ".join(words[1:]) in NAMED_VIEWS
+            if verb not in VERBS | DOMAIN_VERBS and not named:
                 yield Violation("cli-verb", path)
         for option in item.get("options", []):
             if option.get("deprecated"):

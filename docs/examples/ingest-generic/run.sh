@@ -42,7 +42,7 @@ git config --global user.email "you@example.com"
 git init --quiet
 git add -A
 git commit --quiet -m "Read the items with httpx"
-lakana repo add sources --kind local --url "$PWD" >/dev/null
+lakana repo create sources --kind local --url "$PWD" >/dev/null
 lakana deploy --env dev >/dev/null
 
 lakana run --env dev >/dev/null
@@ -59,7 +59,7 @@ out=$(lakana --output json sql "SELECT id, name FROM bronze.items ORDER BY id")
 python3 -c 'import json,sys; rows=json.loads(sys.argv[1]); assert [(r["id"], r["name"]) for r in rows] == [(1, "Anchor"), (2, "Buoy, large"), (3, "Cleat"), (4, "Deck mop")], rows' "$out"
 # The token stays out of the task's log.
 out=$(lakana --output json runs list --env dev --limit 1 2>/dev/null)
-run_id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[0]["id"])' "$out")
+run_id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["items"][0]["id"])' "$out")
 if lakana runs logs "$run_id" --env dev | grep -Fq "$(cat ~/api/token.txt)"; then
   echo "the task's log holds the token" >&2
   exit 1

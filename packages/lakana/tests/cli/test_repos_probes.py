@@ -109,6 +109,26 @@ def test_cli_host_keys_prints_fingerprints_and_saves_lines(tmp_path: Path) -> No
     assert "--known-hosts-file" in result.stderr
 
 
+@pytest.mark.parametrize(
+    ("url", "suggested"),
+    [(_URL, _URL), ("ssh://git:s3cret@host/team/a.git", "URL")],
+)
+def test_cli_host_keys_never_repeats_a_password(tmp_path: Path, url: str, suggested: str) -> None:
+    """The next command names the repository, unless its URL holds a password."""
+    api = FakeApi()
+    api.on("POST", _PROBES, status=202, json=_probe("queued"))
+    api.on("GET", f"{_PROBES}/{_ID}", json=_probe("done", "ok", "found", _KEYS))
+
+    result = invoke(
+        make_state(tmp_path, api), "repo", "host-keys", url, "--save", str(tmp_path / "kh")
+    )
+
+    assert result.exit_code == 0, result.output
+    assert f"--kind ssh --url {suggested} " in result.stderr
+    assert "s3cret" not in result.output
+    assert json.loads(api.requests[0].content)["url"] == url
+
+
 def test_cli_saves_only_the_ed25519_line_by_default(tmp_path: Path) -> None:
     """Without `--type` one key is saved; `--type` picks others, each named."""
     api = FakeApi()
@@ -141,7 +161,7 @@ def test_cli_saves_only_the_ed25519_line_by_default(tmp_path: Path) -> None:
         "--type",
         "ecdsa-sha2-nistp521",
     )
-    assert missing.exit_code == 2
+    assert missing.exit_code == 6
     assert "ecdsa-sha2-nistp521" in missing.output
     assert not (tmp_path / "other").exists()
 
@@ -159,7 +179,7 @@ def test_cli_without_ed25519_saves_the_strongest_key_only(tmp_path: Path) -> Non
     assert target.read_text() == _KEYS[0]["line"] + "\n"
 
 
-def test_cli_host_keys_that_fail_print_the_outcome_and_exit_1(tmp_path: Path) -> None:
+def test_cli_host_keys_that_fail_print_the_outcome_and_exit_13(tmp_path: Path) -> None:
     """A probe that did not find keys says why and what to do; nothing is saved."""
     api = FakeApi()
     api.on("POST", _PROBES, status=202, json=_probe("queued"))
@@ -170,7 +190,7 @@ def test_cli_host_keys_that_fail_print_the_outcome_and_exit_1(tmp_path: Path) ->
 
     result = invoke(make_state(tmp_path, api), "repo", "host-keys", _URL, "--save", str(target))
 
-    assert result.exit_code == 1
+    assert result.exit_code == 13
     assert "refused_address: Use the public name." in result.stdout
     assert not target.exists()
 
@@ -248,7 +268,7 @@ def test_cli_repo_test_prints_the_outcome(tmp_path: Path) -> None:
 
     result = invoke(make_state(tmp_path, api), "repo", "test", "analytics", "--env", "prod")
 
-    assert result.exit_code == 1
+    assert result.exit_code == 13
     assert "auth_refused: Add the public key." in result.stdout
     assert json.loads(api.requests[0].content) == {
         "kind": "access",
@@ -291,7 +311,7 @@ def test_save_refuses_an_existing_file_unless_forced(tmp_path: Path) -> None:
 
     refused = invoke(make_state(tmp_path, api), "repo", "host-keys", _URL, "--save", str(target))
 
-    assert refused.exit_code == 2
+    assert refused.exit_code == 8
     assert "already exists" in refused.output and "--force" in refused.output
     assert target.read_text() == "mine\n"
     assert api.requests == [], "refused before a worker is asked"
@@ -322,7 +342,7 @@ def test_save_never_follows_a_symlink(tmp_path: Path, force: bool) -> None:
     for path in (link, dangling):
         args = ["repo", "host-keys", _URL, "--save", str(path), *(["--force"] if force else [])]
         result = invoke(make_state(tmp_path, _ok_api()), *args)
-        assert result.exit_code == 2
+        assert result.exit_code == 8
         assert "symbolic link" in result.output
     assert real.read_text() == "mine\n"
     assert not (tmp_path / "nowhere").exists()
@@ -404,8 +424,8 @@ def test_save_that_appears_meanwhile_is_kept(tmp_path: Path) -> None:
 
     result = invoke(make_state(tmp_path, api), "repo", "host-keys", _URL, "--save", str(target))
 
-    assert result.exit_code == 2
-    assert "already exists" in result.output and "--force" in result.output
+    assert result.exit_code == 8
+    assert "File exists" in result.output and "--force" in result.output
     assert target.read_text() == "mine\n"
 
 
@@ -417,8 +437,8 @@ def test_save_into_a_missing_directory_names_the_cause(tmp_path: Path) -> None:
         make_state(tmp_path, _ok_api()), "repo", "host-keys", _URL, "--save", str(target)
     )
 
-    assert result.exit_code == 2
-    assert "Can't write" in result.output
+    assert result.exit_code == 8
+    assert "Cannot write" in result.output
     assert "No such file or directory" in result.output
 
 

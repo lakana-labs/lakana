@@ -1,4 +1,4 @@
-"""`lakana raw ls`: the folders and files under an environment's `raw/`."""
+"""`lakana raw list`: the folders and files under an environment's `raw/`."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def _in_use_by(entry: RawEntry) -> str:
     return entry.claimed_by.table or "(a table you may not read)"
 
 
-@raw_app.command("ls")
+@raw_app.command("list")
 def ls(
     ctx: typer.Context,
     path: Annotated[
@@ -87,15 +87,15 @@ def ls(
     if not page.items and state.output != "json":
         _output.emit(state, f"Nothing in {_output.inline(page.path)}.")
     else:
-        _output.emit(
+        _output.emit_page(
             state,
-            page.items,
+            page,
             columns=["entry", "kind", "size", "in_use_by"],
             derived={"entry": _entry, "in_use_by": _in_use_by},
         )
     more_results(
         state,
-        ["lakana", "raw", "ls", path],
+        ["lakana", "raw", "list", path],
         {"--env": env, "--limit": limit},
         page.next_cursor,
     )

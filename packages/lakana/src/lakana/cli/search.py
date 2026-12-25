@@ -7,8 +7,9 @@ from typing import Annotated
 
 import typer
 
-from lakana._models import SearchHit, SearchKindGroup
+from lakana._models import Page, SearchHit, SearchKindGroup
 from lakana.cli import _output
+from lakana.cli._paging import CURSOR
 from lakana.cli._state import CliState, resolve_environment, state_of
 
 
@@ -177,12 +178,13 @@ def _by_kind(
     """
     if conflicting:
         raise typer.BadParameter(
-            "--by-kind counts every kind; leave out --kind, --model-kind, --limit and --offset."
+            "--by-kind counts every kind; leave out --kind, --model-kind, --limit, --offset "
+            "and --cursor."
         )
     state = state_of(ctx)
     found = state.client().search_kinds(environment, text, lang=lang)
     if state.output == "json":
-        _output.emit(state, found)
+        _output.emit_list(state, found.kinds)
         return
     shown = [group for group in found.kinds if group.searched and group.results]
     if not shown:
@@ -239,9 +241,8 @@ def search(
     limit: Annotated[
         int, typer.Option("--limit", min=1, max=1000, help="Most results to show (1 to 1,000).")
     ] = 20,
-    offset: Annotated[
-        int, typer.Option("--offset", min=0, help="Results to skip, to show the next page.")
-    ] = 0,
+    offset: Annotated[int, typer.Option("--offset", min=0, help="Results to skip.")] = 0,
+    cursor: CURSOR = None,
     lang: Annotated[
         str | None,
         typer.Option(
@@ -291,21 +292,32 @@ def search(
         Most results to show.
     offset
         Results to skip.
+    cursor
+        The cursor of the previous page.
     lang
         The language to match translated texts in.
     by_kind
         Count the results of each kind instead of listing them.
     env
         The environment.
+
+    Raises
+    ------
+    typer.BadParameter
+        If `--offset` and `--cursor` are both given.
     """
     state = state_of(ctx)
     environment = resolve_environment(state, env)
     if by_kind:
         given = [
-            name for name in ("kind", "model_kind", "limit", "offset") if _was_given(ctx, name)
+            name
+            for name in ("kind", "model_kind", "limit", "offset", "cursor")
+            if _was_given(ctx, name)
         ]
         _by_kind(ctx, text, environment, lang, conflicting=given)
         return
+    if cursor is not None and offset:
+        raise typer.BadParameter("--cursor continues after a page: leave out --offset.")
     page = state.client().search(
         environment,
         text,
@@ -313,22 +325,20 @@ def search(
         model_kind=model_kind,
         limit=limit,
         offset=offset,
+        cursor=cursor,
         lang=lang,
     )
-    if state.output == "json":
-        _output.emit(state, page)
-        return
-    if not page.results:
+    if not page.results and state.output != "json":
         _no_match(state, text)
         return
-    _output.emit(
+    _output.emit_page(
         state,
-        page.results,
+        Page(page.results, page.next_cursor),
         columns=["kind", "name", "matched", "where", "snippet"],
         derived={"where": _where, "name": _name, "matched": _matched},
         droppable=["snippet", "where"],
     )
-    if page.has_more:
+    if page.next_cursor is not None:
         options: list[str] = []
         if kind is not None:
             options += ["--kind", shlex.quote(_output.inline(kind))]
@@ -339,12 +349,12 @@ def search(
         if lang is not None:
             options += ["--lang", shlex.quote(_output.inline(lang))]
         options += [
-            "--offset",
-            str(offset + limit),
+            "--cursor",
+            shlex.quote(page.next_cursor),
             "--env",
             shlex.quote(_output.inline(environment)),
         ]
-        _output.emit(state, "More results: " + _quoted_command(text, options))
+        typer.echo("More results: " + _quoted_command(text, options), err=state.output == "json")
 
 
 def register(app: typer.Typer) -> None:

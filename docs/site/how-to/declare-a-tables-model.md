@@ -4,7 +4,7 @@ A table's model says what the table is and how it relates to others: its `kind` 
 `dimension`, a `wide` table for consumption, or a `staging` step), its `grain` (one sentence on what
 exactly one row stands for), its `key` (the columns that identify a row) and its `references` (for
 a column, the table its values point at). You write it in the header of the asset that builds the
-table. People read it in `lakana table get` and find tables by it; the platform turns the key and
+table. People read it in `lakana table show` and find tables by it; the platform turns the key and
 each reference into checks that run after every build, and builds a referenced table first. This
 page builds a small star, one fact and two dimensions, and walks through what each part does.
 
@@ -255,13 +255,13 @@ Now every check of the three tables passes.
 
 ## See the model, and find tables by it
 
-`lakana table get` shows the model after the columns, with the newest result of each generated
+`lakana table show` shows the model after the columns, with the newest result of each generated
 check; [See a table's model](describe-a-table.md#see-a-tables-model) shows the block and explains
 each line.
 
 <!-- source: docs/examples/see-a-tables-model/run.sh#get -->
 ```bash
-lakana table get gold.fact_sales --env dev
+lakana table show gold.fact_sales --env dev
 ```
 
 `lakana table references` shows the references in both directions: what a table points at, and
@@ -340,13 +340,13 @@ balance or a stock level that may be summed across stores but not across days sa
 `additivity: semi` and `not_over: date`; a price says `aggregation: avg` and is never summed.
 Every rule is in [Measures](../reference/asset-front-matter.md#measures).
 
-After a deploy and a run, `lakana table get` lists the measures under the model, and the
+After a deploy and a run, `lakana table show` lists the measures under the model, and the
 generated check `measures` has checked that `amount` is a number (a `decimal(38,1)` column), as
 `sum` needs:
 
 <!-- source: docs/examples/see-a-tables-model/run.sh#measures -->
 ```bash
-lakana table get gold.fact_sales --env dev
+lakana table show gold.fact_sales --env dev
 ```
 
 <!-- output: see-a-tables-model#measures -->
@@ -420,7 +420,7 @@ like a failed one. The message says which of these it is:
 | ``Key column `…` is double, a floating-point type`` | A float or double cannot identify a row | Cast the column in the asset, for example to `DECIMAL`, `BIGINT` or `VARCHAR`. |
 | ``Reference column `…` is not a column of …`` | The table has no such column | Fix `references:` or the `SELECT`, and deploy again. |
 | ``The reference `…` … cannot be checked`` | The target is gone, the run's principal may not read it, or it no longer has the key column; the message does not say which | Check the target and its column, and grant the run's principal `READ_TABLE` on it. |
-| ``The reference `…` … has a type that differs`` | The column and the target's key column have different types (only `int` and `long` match each other) | Cast the column to the type `lakana table get` shows for the target's column. |
+| ``The reference `…` … has a type that differs`` | The column and the target's key column have different types (only `int` and `long` match each other) | Cast the column to the type `lakana table show` shows for the target's column. |
 
 The full texts are in
 [Before a generated check counts](../reference/checks.md#before-a-generated-check-counts).
@@ -450,7 +450,7 @@ whose target does not exist or that you may not read, a target without a key, or
 ## What a reader sees
 
 Everyone who may read a table sees its model. A reference to a table the reader may not read is
-not listed: `lakana table get` says how many there are (`1 more reference to a table you cannot
+not listed: `lakana table show` says how many there are (`1 more reference to a table you cannot
 read`), `lakana table references` says the same of the tables that reference this one (`3 more from
 tables you cannot read`), and a hidden reference never says whether its target exists. The
 `ref_<column>` check of such a reference is left out of every listing of checks, which say instead

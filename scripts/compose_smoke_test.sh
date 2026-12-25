@@ -158,7 +158,7 @@ canary core.fsmonitor 'touch /tmp/lakana-canary-fsmonitor'
 canary core.hooksPath /repos/demo/.canary-hooks
 canary uploadpack.packObjectsHook 'touch /tmp/lakana-canary-packhook; false'
 canary core.alternateRefsCommand 'touch /tmp/lakana-canary-altrefs'
-lakana --profile team repo add demo --kind local --url /repos/demo
+lakana --profile team repo create demo --kind local --url /repos/demo
 out=$(lakana --profile team --output json deploy demo --env dev)
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["status"]=="succeeded", d' "$out"
 ran=$(docker compose exec -T worker sh -c 'ls /tmp/lakana-canary-* 2>/dev/null || true')
@@ -175,7 +175,7 @@ python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"id":1,"doubled
 # The launcher read the task container's peak memory and processor time from the host's cgroup tree
 # it mounts read-only at /host/cgroup (F7 of #282): the Python task shows both.
 out=$(lakana --profile team --output json runs list --env dev --limit 1)
-run_id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[0]["id"])' "$out")
+run_id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["items"][0]["id"])' "$out")
 out=$(lakana --profile team --output json runs show "$run_id" --env dev)
 python3 -c 'import json,sys; t=[t for t in json.loads(sys.argv[1])["tasks"] if t["asset"] == "silver.doubled"]; a=t[0]["attempts"][-1]; assert a["peak_memory_bytes"] and a["cpu_seconds"], "the container task has no peak memory or processor time: the launcher cannot read the host cgroup (/host/cgroup), " + str(a)' "$out"
 cache=/home/lakana/.cache/lakana-worker
@@ -188,7 +188,7 @@ docker volume ls -q --filter "label=lakana.launcher.stack=$project_name" | grep 
 out=$(lakana --profile team --output json sql "SELECT id, doubled FROM gold.by_model")
 python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [{"id":1,"doubled":2}], sys.argv[1]' "$out"
 out=$(lakana --profile team --output json artifact list --env dev)
-python3 -c 'import json,sys; a=json.loads(sys.argv[1]); assert [(x["name"], x["current_version"]) for x in a] == [("doubler", 1)], a' "$out"
+python3 -c 'import json,sys; a=json.loads(sys.argv[1])["items"]; assert [(x["name"], x["current_version"]) for x in a] == [("doubler", 1)], a' "$out"
 mkdir -p "$copy"
 lakana --profile team artifact download models.doubler "$copy/first" --env dev
 python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["factor"] == 2' "$copy/first/model.json"
@@ -247,7 +247,7 @@ check
 set_env() { sed -i "s/^$1=.*/$1='$2'/" .env; grep -q "^$1='$2'" .env; }
 alive_takes() {
   out=$(lakana --profile team --output json worker list)
-  python3 -c 'import json,sys; print(json.dumps(sorted(w["takes"] for w in json.loads(sys.argv[1]) if w["status"] == "alive")))' "$out"
+  python3 -c 'import json,sys; print(json.dumps(sorted(w["takes"] for w in json.loads(sys.argv[1])["items"] if w["status"] == "alive")))' "$out"
 }
 # A worker registers a moment after its container is healthy, and a stopped one removes its row.
 wait_for_takes() {
@@ -446,13 +446,13 @@ YAML
 git -C "$ingest" init -q
 git -C "$ingest" -c user.name=smoke -c user.email=smoke@lakana.invalid add -A
 git -C "$ingest" -c user.name=smoke -c user.email=smoke@lakana.invalid commit -qm "Ingest three sources"
-lakana repo add ingest --kind local --url /repos/ingest >/dev/null
+lakana repo create ingest --kind local --url /repos/ingest >/dev/null
 out=$(lakana --output json deploy ingest --env dev)
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["status"]=="succeeded", d' "$out"
 # The schedule starts once a run principal is bound (how-to "Run a job on a schedule").
 lakana principal create ingest-runner --type SERVICE_ACCOUNT >/dev/null
 lakana grant create --principal ingest-runner --role DATA_ENGINEER --kind ENVIRONMENT --env dev >/dev/null
-lakana deployments set-run-as ingest --env dev --principal ingest-runner >/dev/null
+lakana deployment set-run-as ingest --env dev --principal ingest-runner >/dev/null
 
 # Waits at most four minutes for a run of job `ingest` that its schedule started and that is not
 # run $1, pauses the job at once (so no later minute starts a second run), waits for the run to
@@ -462,7 +462,7 @@ wait_for_scheduled_run() {
   run_id=""
   while [ "$SECONDS" -lt "$deadline" ]; do
     out=$(lakana --output json runs list --env dev --job ingest --trigger schedule --limit 20)
-    run_id=$(python3 -c 'import json,sys; print(next((r["id"] for r in json.loads(sys.argv[1]) if r["id"] != sys.argv[2]), ""))' "$out" "$before")
+    run_id=$(python3 -c 'import json,sys; print(next((r["id"] for r in json.loads(sys.argv[1])["items"] if r["id"] != sys.argv[2]), ""))' "$out" "$before")
     if [ -n "$run_id" ]; then break; fi
     sleep 3
   done
@@ -540,7 +540,7 @@ if lakana run ingest --env dev --select bronze.elsewhere >/dev/null 2>&1; then
   exit 1
 fi
 out=$(lakana --output json runs list --env dev --limit 1)
-blocked=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[0]["id"])' "$out")
+blocked=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["items"][0]["id"])' "$out")
 logs=$(lakana runs logs "$blocked" --env dev)
 if ! grep -Fq "example.org:443 is not a destination this task may reach" <<<"$logs"; then
   echo "the refused run's log does not show the proxy's reason: $logs" >&2

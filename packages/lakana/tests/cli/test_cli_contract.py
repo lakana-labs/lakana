@@ -8,6 +8,7 @@ from pathlib import Path
 import typer
 
 import lakana
+from lakana._deprecation import DEPRECATED_ATTR
 from lakana.cli._commands import COMMANDS, LOCAL_COMMANDS
 from lakana.cli.app import build_app
 from lakana.resources.queries import QueryRun
@@ -24,7 +25,7 @@ def registered_commands(app: typer.Typer) -> set[str]:
     Returns
     -------
     set of str
-        Every leaf command, e.g. `{"sql", "env list", "table append"}`.
+        Every leaf command but the old names, e.g. `{"sql", "env list", "table append"}`.
     """
     paths: set[str] = set()
 
@@ -38,7 +39,8 @@ def registered_commands(app: typer.Typer) -> set[str]:
                 paths.add(prefix)
             return
         for name, sub in subcommands.items():
-            walk(sub, f"{prefix} {name}".strip())
+            if not hasattr(sub, DEPRECATED_ATTR):
+                walk(sub, f"{prefix} {name}".strip())
 
     walk(typer.main.get_command(app), "")
     return paths
@@ -148,7 +150,7 @@ Add connection (M7 part 6), where in a terminal a refused command says why; the 
 policy manager may know mark the policies of Row filters & masks (M7 part 7), where in a terminal an
 administrator runs `lakana access status` and a refused write names its file; the languages the
 catalog has texts in fill the dialog for the language of catalog texts (#832), where in a terminal
-`lakana me set --language` takes any tag."""
+`lakana me update --language` takes any tag."""
 
 _ASSET_ONLY = frozenset({"tables.history", "tables.begin_upload", "models.store"})
 """SDK methods a Python asset's harness calls and no person runs by hand: a history version

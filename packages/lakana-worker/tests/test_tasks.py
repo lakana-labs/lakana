@@ -1598,7 +1598,7 @@ def test_a_sql_asset_whose_name_is_an_artifact_is_refused_with_the_next_step(wor
     message = _attempts(world, claimed.task_run_id)[0].error_message
     assert message == (
         "silver.clean is an artifact; only managed tables can be written. Drop the artifact "
-        "(`lakana artifact drop silver.clean`) or write to another name."
+        "(`lakana artifact delete silver.clean`) or write to another name."
     )
 
 

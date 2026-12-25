@@ -17,14 +17,17 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
-from typing import Annotated, NoReturn, Protocol
+from typing import Annotated, NoReturn, Protocol, TextIO
 from urllib.parse import urlsplit
 
 import httpx
 import typer
 
+from lakana._shown_url import names_a_host, without_credentials
 from lakana.cli import _output, _profiles
+from lakana.cli._exit_codes import NOT_UP_EXIT_CODE, TIMEOUT_EXIT_CODE
 from lakana.cli._filelock import try_locked
+from lakana.cli._local_files import file_error, reading, writing
 from lakana.cli._state import (
     CliError,
     CliState,
@@ -100,7 +103,7 @@ class _SupportsSetSockOpt(Protocol):
         ...
 
 
-def make_supervisor(config: SupervisorConfig) -> Supervisor:
+def make_supervisor(config: SupervisorConfig, out: TextIO) -> Supervisor:
     """Build the process supervisor for one `start` run.
 
     A module-level seam: tests replace this with a fake supervisor via
@@ -110,13 +113,15 @@ def make_supervisor(config: SupervisorConfig) -> Supervisor:
     ----------
     config
         The supervisor's configuration.
+    out
+        Where the children's output goes, each line after its child's label.
 
     Returns
     -------
     Supervisor
         A new supervisor.
     """
-    return Supervisor(config)
+    return Supervisor(config, out=out)
 
 
 def _reuse_addr_if_supported(sock: _SupportsSetSockOpt) -> None:
@@ -282,7 +287,7 @@ def _sign_the_browser_in(
         The children's environment, for `LAKANA_UI__ENABLED`.
     """
     if not _ui_enabled(env):
-        sys.stdout.write(
+        _notices(state).write(
             "The web interface is off; to open it signed in, start again with "
             "LAKANA_UI__ENABLED=true.\n"
         )
@@ -318,11 +323,27 @@ def _sign_the_browser_in(
     if browser is not None:
         _start_opener(browser, link.url)
     if _stdout_is_terminal():
-        sys.stdout.write(
+        _notices(state).write(
             "If the browser did not open signed in, open this link within 1 minute (it works "
             "once; after that, start Lakana again for a new one): "
             f"{_output.safe_text(link.url)}\n"
         )
+
+
+def _notices(state: CliState) -> TextIO:
+    """Choose where a line that is not the command's result goes.
+
+    Parameters
+    ----------
+    state
+        The CLI state (for the output mode).
+
+    Returns
+    -------
+    TextIO
+        Stdout in table mode, stderr with ``--output json``.
+    """
+    return sys.stderr if state.output == "json" else sys.stdout
 
 
 def _probe_health(url: str) -> bool:
@@ -392,7 +413,7 @@ def _install_shutdown_handlers() -> dict[int, _SignalHandler]:
     started a foreground `start` orphaned both children with live
     pidfiles: the kernel's hangup never reaches them (they run in their own
     session), so nothing stops them, and the next `start` then refused with
-    exit 2.
+    exit 7.
 
     Returns
     -------
@@ -456,13 +477,11 @@ def _write_pidfile_or_fail(path: Path, pid: int, port: int | None = None) -> Non
     Raises
     ------
     CliError
-        If writing fails with an `OSError` (exit 3), naming `path` (plan
+        If writing fails with an `OSError` (exit 8), naming `path` (plan
         ruling C).
     """
-    try:
+    with writing(path):
         write_pidfile(path, pid, port)
-    except OSError as exc:
-        raise CliError(f"{path}: {exc}", 3) from exc
 
 
 def _read_pidfile_or_fail(path: Path) -> tuple[int, int | None] | None:
@@ -481,16 +500,14 @@ def _read_pidfile_or_fail(path: Path) -> tuple[int, int | None] | None:
     Raises
     ------
     CliError
-        If reading fails with an `OSError` (exit 3), naming `path` — e.g.
+        If reading fails with an `OSError` (exit 8), naming `path` — e.g.
         the pidfile path is actually a directory (plan ruling C). This is
         deliberately not treated as "no pidfile": a directory where a
         pidfile belongs is a broken data directory, not evidence that no
         instance is running.
     """
-    try:
+    with reading(path):
         return read_pidfile(path)
-    except OSError as exc:
-        raise CliError(f"{path}: {exc}", 3) from exc
 
 
 def _remove_pidfiles(data_dir: DataDir) -> None:
@@ -504,7 +521,7 @@ def _remove_pidfiles(data_dir: DataDir) -> None:
     Raises
     ------
     CliError
-        If any removal fails with an `OSError` (exit 3, naming that path;
+        If any removal fails with an `OSError` (exit 8, naming that path;
         plan ruling C) — raised only after every removal has been
         attempted, so one failing path never leaves the other behind.
     """
@@ -514,7 +531,7 @@ def _remove_pidfiles(data_dir: DataDir) -> None:
             remove_pidfile(path)
         except OSError as exc:
             if first_error is None:
-                first_error = CliError(f"{path}: {exc}", 3)
+                first_error = file_error("delete", path, exc)
     if first_error is not None:
         raise first_error
 
@@ -530,14 +547,14 @@ def _raise_already_running(data_dir: DataDir) -> NoReturn:
     Raises
     ------
     CliError
-        Exit 2, naming the instance's URL when a pidfile records its port;
-        exit 3 if the server pidfile can't be read.
+        Exit 7, naming the instance's URL when a pidfile records its port;
+        exit 8 if the server pidfile can't be read.
     """
     info = _read_pidfile_or_fail(data_dir.server_pid)
     message = f"Lakana is already running from {data_dir.root}"
     if info is not None and info[1] is not None:
         message += f" at {shown_url(info[1])}"
-    raise CliError(message)
+    raise CliError(message, 7, kind="Conflict")
 
 
 def _refuse_lockless_instance(data_dir: DataDir) -> None:
@@ -555,8 +572,8 @@ def _refuse_lockless_instance(data_dir: DataDir) -> None:
     Raises
     ------
     CliError
-        If such an instance is live (exit 2), or a pidfile can't be read or
-        removed (exit 3).
+        If such an instance is live (exit 7), or a pidfile can't be read or
+        removed (exit 8).
     """
     info = _read_pidfile_or_fail(data_dir.server_pid)
     if info is not None:
@@ -586,7 +603,7 @@ def _lock_held(data_dir: DataDir) -> bool:
     Raises
     ------
     CliError
-        If the lock file is a symlink (exit 2) or can't be opened (exit 3).
+        If the lock file is a symlink (exit 3) or can't be opened (exit 8).
     """
     if not os.path.lexists(data_dir.lock_path):
         return False
@@ -667,8 +684,8 @@ def _child_env(
     if inherited is not None and inherited != shown_url(port):
         sys.stderr.write(
             _output.safe_text(
-                f"Ignoring LAKANA_UI__PUBLIC_URL={inherited} from your shell: a local instance "
-                f"is opened at {shown_url(port)}."
+                f"Ignoring LAKANA_UI__PUBLIC_URL={without_credentials(inherited)} from your "
+                f"shell: a local instance is opened at {shown_url(port)}."
             )
             + "\n"
         )
@@ -725,8 +742,8 @@ def _first_run_setup(
     old_url = None if existing is None else existing.get("url")
     if old_url is not None and not _LOOPBACK_URL_RE.fullmatch(old_url):
         sys.stderr.write(
-            f"Replacing profile 'local', which pointed at {old_url!r}, not this machine's "
-            "loopback address.\n"
+            f"Replacing profile 'local', which pointed at {without_credentials(old_url)!r}, "
+            "not this machine's loopback address.\n"
         )
     _profiles.set_profile(
         state.profile_path(), "local", url=url, token=token, default_environment="dev"
@@ -788,8 +805,9 @@ def _later_run_profile_check(state: CliState, data_dir: DataDir, url: str) -> st
     old_url = local_profile.get("url")
     if old_url != url:
         if old_url is None or not _LOOPBACK_URL_RE.fullmatch(old_url):
+            shown = None if old_url is None else without_credentials(old_url)
             sys.stderr.write(
-                f"Profile 'local' points at {old_url!r}, not this machine's loopback address; "
+                f"Profile 'local' points at {shown!r}, not this machine's loopback address; "
                 "leaving it unchanged.\n"
             )
             return None
@@ -879,12 +897,14 @@ def _check_process_supervision() -> None:
     Raises
     ------
     CliError
-        If `os.waitid` does not exist (exit 2).
+        If `os.waitid` does not exist (exit 3).
     """
     if not hasattr(os, "waitid"):
         raise CliError(
             "Local mode cannot start: this Python lacks os.waitid, which the worker needs to "
             "supervise query processes (macOS has it from Python 3.13).",
+            3,
+            kind="ConfigError",
             hint=(
                 "on macOS, install lakana with Python 3.13 or newer, then run "
                 "'lakana server start --local' again."
@@ -943,15 +963,14 @@ def start(
     Raises
     ------
     CliError
-        Without `--local` (exit 2); on a Python without `os.waitid` (exit 2); if the data
-        directory, master key or a pidfile can't be prepared, read, written or removed
-        (exit 2 or 3, see the helpers); if an instance already runs from this data
-        directory or the port is in use (exit 2); if the `lakana[server]`
-        extra isn't installed (exit 3).
+        Without `--local` (exit 2); on a Python without `os.waitid` or without the
+        `lakana[server]` extra (exit 3); if the data directory or master key is unsafe
+        (exit 3); if one of them or a pidfile can't be prepared, read, written or removed
+        (exit 8); if an instance already runs from this data directory (exit 7); if the port
+        is in use (exit 11).
     typer.Exit
-        `0` on a clean Ctrl-C/SIGTERM shutdown; `1` if migration or a child
-        failed; otherwise the exiting child's own exit code (plan ruling
-        3).
+        `0` on a clean Ctrl-C/SIGTERM shutdown; `11` if the migration failed, the server
+        did not come up or a child ended by itself.
     """
     if not local:
         raise CliError(
@@ -1048,16 +1067,18 @@ def _run_locked(
     Raises
     ------
     CliError
-        If the port is in use (exit 2), the `lakana[server]` extra isn't
-        installed (exit 3), or the master key or a pidfile can't be read
-        or written (exit 2 or 3).
+        If the port is in use (exit 11), the `lakana[server]` extra isn't
+        installed or the master key is unsafe (exit 3), or the master key or a
+        pidfile can't be read or written (exit 8).
     typer.Exit
-        `0` on a clean Ctrl-C/SIGTERM shutdown; `1` if migration or a child
-        failed; otherwise the exiting child's own exit code.
+        `0` on a clean Ctrl-C/SIGTERM shutdown; `11` if the migration failed, the server
+        did not come up or a child ended by itself.
     """
     if not port_free(port):
         raise CliError(
             f"Port {port} is in use.",
+            11,
+            kind="LocalInstanceError",
             hint=(
                 "another program, or a Lakana instance started with a different --data-dir "
                 "(check it with 'lakana server status --data-dir DIR'), is using it. Pass "
@@ -1082,7 +1103,8 @@ def _run_locked(
             migrate_cmd=[str(server_script), "migrate"],
             env=env,
             health_url=f"http://127.0.0.1:{port}/healthz",
-        )
+        ),
+        _notices(state),
     )
 
     # An older version handed the link over in a page; a leftover holds a dead link.
@@ -1104,7 +1126,8 @@ def _run_locked(
             _write_pidfile_or_fail(root.worker_pid, worker.pid)
             if open_browser:
                 _sign_the_browser_in(state, port, token, env)
-            sys.stdout.write(_ready_line(shown_url(port)) + "\n")
+            url = shown_url(port)
+            _output.done(state, _ready_line(url), {"status": "ok", "url": url})
             # Flush explicitly: stdout is block-buffered, not line-buffered,
             # whenever it isn't a tty (piped to a file, `tee`, or a
             # subprocess reading it) -- a caller blocked in `readline()`
@@ -1114,14 +1137,14 @@ def _run_locked(
             # a 283 s "pass" of the end-to-end test was this bug, not slow
             # startup).
             sys.stdout.flush()
-            raise typer.Exit(sup.watch())
+            raise typer.Exit(11 if sup.watch() else 0)
         except KeyboardInterrupt:
             raise typer.Exit(0) from None
         except SupervisorError as exc:
             sys.stderr.write(f"Error: {exc}\n")
             if exc.output:
                 sys.stderr.write(exc.output)
-            raise typer.Exit(1) from exc
+            raise typer.Exit(11) from exc
     finally:
         _ignore_signals(previous_handlers)
         try:
@@ -1186,7 +1209,7 @@ def status(
         If a pidfile can't be read, e.g. it's actually a directory (exit
         3; plan ruling C).
     typer.Exit
-        `0` when running, `1` otherwise.
+        `0` when running, `12` otherwise.
     """
     state = state_of(ctx)
     root = DataDir(resolve_data_dir(data_dir or default_data_dir()))
@@ -1217,7 +1240,7 @@ def status(
             worker_pid=worker_pid,
         ),
     )
-    raise typer.Exit(0 if running else 1)
+    raise typer.Exit(0 if running else NOT_UP_EXIT_CODE)
 
 
 def _can_signal() -> bool:
@@ -1254,15 +1277,18 @@ def stop(
     Raises
     ------
     CliError
-        If aimed at a remote instance or run where signals are not supported (exit 2); if the
-        instance was started by an older lakana, which did not record its process (exit 2); if
-        it does not leave in time (exit 1); if a pidfile can't be read or removed (exit 3).
+        If aimed at a remote instance (exit 2); where signals are not supported (exit 3); if the
+        instance was started by an older lakana, which did not record its process, or the
+        recorded process is not it (exit 7); if it cannot be signalled (exit 11) or does not
+        leave in time (exit 14); if a pidfile can't be read or removed (exit 8).
     """
     state = state_of(ctx)
     _refuse_remote_target(state, stopping=True)
     if not _can_signal():
         raise CliError(
             "'lakana server stop' is not supported on this platform",
+            3,
+            kind="ConfigError",
             hint="stop the instance with Ctrl-C in the terminal where it runs",
         )
     root = DataDir(resolve_data_dir(data_dir or default_data_dir()))
@@ -1270,18 +1296,22 @@ def stop(
     port = info[1] if info is not None else None
     where = f"at {shown_url(port)}" if port is not None else f"in {root.root}"
     if not _lock_held(root):
-        _stop_without_lock(root, info)
+        _stop_without_lock(state, root, info)
         return
     owner = read_lock_owner(root.lock_path)
     if owner is None:
         raise CliError(
             f"Lakana is running from {root.root}, but this instance did not record which "
             "process to stop (it was started by an older lakana)",
+            7,
+            kind="Conflict",
             hint="stop it with Ctrl-C in its terminal",
         )
     if not pid_alive(owner):
         raise CliError(
             f"Lakana is running from {root.root}, but the process {owner} recorded for it is gone",
+            7,
+            kind="Conflict",
             hint="stop it with Ctrl-C in its terminal",
         )
     cmdline = _process_cmdline(owner)
@@ -1289,6 +1319,8 @@ def stop(
         raise CliError(
             f"Process {owner}, recorded as the one running from {root.root}, is not a Lakana "
             "process; nothing was signalled",
+            7,
+            kind="Conflict",
             hint="stop the instance with Ctrl-C in its terminal",
         )
     try:
@@ -1296,6 +1328,8 @@ def stop(
     except OSError as exc:
         raise CliError(
             f"Can't signal process {owner}, which holds {root.root}: {exc}",
+            11,
+            kind="LocalInstanceError",
             hint="stop it with Ctrl-C in its terminal, or as the user who started it",
         ) from exc
     deadline = time.monotonic() + _STOP_TIMEOUT_SECONDS
@@ -1304,19 +1338,21 @@ def stop(
             raise CliError(
                 f"The local instance (process {owner}) is still shutting down after "
                 f"{_STOP_TIMEOUT_SECONDS:g} seconds",
-                1,
+                TIMEOUT_EXIT_CODE,
                 hint=f"wait and run 'lakana server stop' again, or end it with 'kill {owner}' "
                 "(Lakana never kills it for you)",
             )
         time.sleep(_STOP_POLL_SECONDS)
-    sys.stdout.write(f"Stopped the local instance {where}.\n")
+    _output.done(state, f"Stopped the local instance {where}.")
 
 
-def _stop_without_lock(root: DataDir, info: tuple[int, int | None] | None) -> None:
+def _stop_without_lock(state: CliState, root: DataDir, info: tuple[int, int | None] | None) -> None:
     """Report that nothing holds the lock: clean stale pidfiles, or refuse an older instance.
 
     Parameters
     ----------
+    state
+        The CLI state (for the output mode).
     root
         The data directory.
     info
@@ -1325,8 +1361,8 @@ def _stop_without_lock(root: DataDir, info: tuple[int, int | None] | None) -> No
     Raises
     ------
     CliError
-        If a lock-less instance of an older lakana is alive (exit 2), or a pidfile can't be
-        read or removed (exit 3).
+        If a lock-less instance of an older lakana is alive (exit 7), or a pidfile can't be
+        read or removed (exit 8).
     """
     if info is not None:
         pid, port = info
@@ -1335,6 +1371,8 @@ def _stop_without_lock(root: DataDir, info: tuple[int, int | None] | None) -> No
                 f"Lakana is running from {root.root} at {shown_url(port)}, but this "
                 "instance did not record which process to stop (it was started by an older "
                 "lakana)",
+                7,
+                kind="Conflict",
                 hint="stop it with Ctrl-C in its terminal",
             )
     had_pidfiles = any(
@@ -1342,14 +1380,16 @@ def _stop_without_lock(root: DataDir, info: tuple[int, int | None] | None) -> No
     )
     if had_pidfiles:
         _remove_pidfiles(root)
-        sys.stdout.write(
+        _output.done(
+            state,
             f"No local instance is running in {root.root}; removed the stale pidfiles it left. "
-            "Start one with 'lakana server start --local'.\n"
+            "Start one with 'lakana server start --local'.",
         )
         return
-    sys.stdout.write(
+    _output.done(
+        state,
         f"No local instance is running in {root.root}. "
-        "Start one with 'lakana server start --local'.\n"
+        "Start one with 'lakana server start --local'.",
     )
 
 
@@ -1373,22 +1413,29 @@ def _refuse_remote_target(state: CliState, *, stopping: bool = False) -> None:
         `LAKANA_PROFILE`, is not a loopback address (exit 2).
     """
     url = selected_url(state)
-    if url is not None and not is_loopback_url(url) and stopping:
+    if url is None or is_loopback_url(url):
+        return
+    shown = without_credentials(url)
+    if not names_a_host(url):
         raise CliError(
-            f"{url} is a remote instance; 'lakana server stop' stops only the instance on "
+            f"The URL in --url, LAKANA_URL or the profile cannot be used: {shown}. "
+            "Write it like http://localhost:8000."
+        )
+    if stopping:
+        raise CliError(
+            f"{shown} is a remote instance; 'lakana server stop' stops only the instance on "
             "this machine",
             hint="a Compose stack stops with 'docker compose down' in the bundle directory "
             "(see https://lakana-labs.github.io/lakana/how-to/deploy-with-compose/). "
             "To stop this machine's instance, unset LAKANA_URL and leave out --url and --profile.",
         )
-    if url is not None and not is_loopback_url(url):
-        raise CliError(
-            f"{url} is a remote instance; 'lakana server reset' resets only the instance on "
-            "this machine",
-            hint="to reset this machine's instance, unset LAKANA_URL and leave out --url and "
-            "--profile. To start a team instance over, use the Compose bundle: see "
-            "'Starting over' in https://lakana-labs.github.io/lakana/how-to/deploy-with-compose/",
-        )
+    raise CliError(
+        f"{shown} is a remote instance; 'lakana server reset' resets only the instance on "
+        "this machine",
+        hint="to reset this machine's instance, unset LAKANA_URL and leave out --url and "
+        "--profile. To start a team instance over, use the Compose bundle: see "
+        "'Starting over' in https://lakana-labs.github.io/lakana/how-to/deploy-with-compose/",
+    )
 
 
 @server_app.command("reset")
@@ -1422,10 +1469,10 @@ def reset(
     Raises
     ------
     CliError
-        Without `--local`, or aimed at a remote instance (exit 2); if the directory is not a
-        local instance's, is a symlink, the home directory or a filesystem root, or an
-        instance runs (exit 2); if the user declines or there is no terminal and no
-        `--yes` (exit 2); if a pidfile or a deletion fails (exit 3).
+        Without `--local`, or aimed at a remote instance, the home directory or a filesystem
+        root (exit 2); if the directory is a symlink (exit 3) or not a local instance's
+        (exit 8); if an instance runs (exit 7); if the user declines or there is no terminal
+        and no `--yes` (exit 2); if a pidfile or a deletion fails (exit 8).
     """
     state = state_of(ctx)
     if not local:
@@ -1439,7 +1486,7 @@ def reset(
     given = data_dir or default_data_dir()
     root_path = _reset.refuse_unsafe_root(given, Path.home())
     if root_path is None:
-        sys.stdout.write(f"Nothing to reset: there is no local instance in {given}.\n")
+        _output.done(state, f"Nothing to reset: there is no local instance in {given}.")
         return
     root = DataDir(root_path)
     with try_locked(root.lock_path) as acquired:
@@ -1448,6 +1495,8 @@ def reset(
         if not acquired:
             raise CliError(
                 f"Lakana is running from {root.root}; nothing was deleted",
+                7,
+                kind="Conflict",
                 hint="stop it with 'lakana server stop' (or Ctrl-C in its terminal), then run the "
                 "reset again",
             )
@@ -1460,15 +1509,18 @@ def reset(
         ):
             raise CliError(
                 f"Lakana is running from {root.root} at {shown_url(info[1])}; nothing was deleted",
+                7,
+                kind="Conflict",
                 hint="stop it with 'lakana server stop' (or Ctrl-C in its terminal), then run the "
                 "reset again",
             )
         plan = _reset.plan_reset(root_path)
-        sys.stdout.write("\n".join(plan.describe()) + "\n")
+        _notices(state).write("\n".join(plan.describe()) + "\n")
         confirm(state, "Delete them?", yes)
         _reset.delete_targets(plan)
-    sys.stdout.write(
-        "Reset. Start again with 'lakana server start --local'; the next start is a first run.\n"
+    _output.done(
+        state,
+        "Reset. Start again with 'lakana server start --local'; the next start is a first run.",
     )
 
 

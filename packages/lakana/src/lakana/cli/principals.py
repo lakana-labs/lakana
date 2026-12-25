@@ -107,8 +107,8 @@ def list_principals(
     page = state.client().principals.list(
         search=search, limit=limit, cursor=cursor, sort=sort, order=order
     )
-    # The link to the identity provider is a record of its own: `principal get` shows it.
-    _output.emit(state, page.items, columns=("name", "type", "is_active", "held_admin"))
+    # The link to the identity provider is a record of its own: `principal show` shows it.
+    _output.emit_page(state, page, columns=("name", "type", "is_active", "held_admin"))
     more_results(
         state,
         ["lakana", "principal", "list"],
@@ -117,7 +117,7 @@ def list_principals(
     )
 
 
-@principal_app.command("get")
+@principal_app.command("show")
 def get(ctx: typer.Context, name: str) -> None:
     """Show principal NAME.
 

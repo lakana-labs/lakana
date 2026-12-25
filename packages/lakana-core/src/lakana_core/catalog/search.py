@@ -1350,7 +1350,7 @@ def _translation_order(languages: Sequence[str]) -> ColumnElement[int]:
 
 
 def _not_main_language(main_language: str) -> ColumnElement[bool]:
-    """Leave out a translation in its table's own main language, as `table get` does.
+    """Leave out a translation in its table's own main language, as `table show` does.
 
     Parameters
     ----------

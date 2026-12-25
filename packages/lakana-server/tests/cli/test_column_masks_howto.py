@@ -90,7 +90,7 @@ def test_the_column_mask_how_to_does_what_the_page_says(
 
     listed = json.loads(
         ok(cli_state, "--output", "json", "column-mask", "list", "--principal", "alice")
-    )
+    )["items"]
     assert [(m["table"], m["column"], m["expression"]) for m in listed] == [
         ("customers", "ssn", "'***'")
     ]

@@ -2825,7 +2825,8 @@ One page of search hits.
 | `results` | `list[SearchHit]` | The hits, best first. |
 | `limit` | `int` | The page size asked for. |
 | `offset` | `int` | How many hits were skipped. |
-| `has_more` | `bool` | Whether a hit follows this page; ask again with a larger `offset`. |
+| `has_more` | `bool` | Whether a hit follows this page. |
+| `next_cursor` | `str | None` | Pass it as ``cursor=`` with the same text and filters for the next page; `None` on the last. |
 
 ## `Secret`
 

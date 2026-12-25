@@ -343,9 +343,9 @@ describe("AccessTab", () => {
     await within(who).findAllByText(/lists all\.$/);
     const commands = [...who.querySelectorAll(".grants-cut code")].map((code) => code.textContent);
     expect(commands).toEqual([
-      "lakana grant list --env 'prod' --ns 'gold.sales' --table 'fact_sales'",
-      "lakana grant list --env 'prod' --ns 'gold.sales'",
-      "lakana grant list --env 'prod' --ns 'gold'",
+      "lakana grant list --env 'prod' --namespace 'gold.sales' --table 'fact_sales'",
+      "lakana grant list --env 'prod' --namespace 'gold.sales'",
+      "lakana grant list --env 'prod' --namespace 'gold'",
       "lakana grant list --env 'prod'",
       "lakana grant list --kind INSTANCE",
     ]);
@@ -425,7 +425,7 @@ describe("AccessTab", () => {
     await within(who).findAllByText(/lists all\.$/);
     const commands = [...who.querySelectorAll(".grants-cut code")].map((code) => code.textContent);
     expect(commands[0]).toBe(
-      "lakana grant list --env 'prU+202Eod' --ns 'gold.sales' --table 'fact_sales'",
+      "lakana grant list --env 'prU+202Eod' --namespace 'gold.sales' --table 'fact_sales'",
     );
     expect(who.textContent).not.toContain("\u202E");
   });
@@ -447,7 +447,7 @@ describe("AccessTab", () => {
     await within(who).findAllByText(/lists all\.$/);
     const commands = [...who.querySelectorAll(".grants-cut code")].map((code) => code.textContent);
     expect(commands[0]).toBe(
-      "lakana grant list --env '<b>prod</b>' --ns 'gold.sales' --table 'fact_sales'",
+      "lakana grant list --env '<b>prod</b>' --namespace 'gold.sales' --table 'fact_sales'",
     );
     expect(who.querySelector(".grants-cut b")).toBeNull();
   });

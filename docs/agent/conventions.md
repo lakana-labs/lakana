@@ -694,57 +694,59 @@ caller's own second manifest as for a full server.
 ### CLI
 
 - **Verbs:** `list`, `show`, `create`, `update`, `delete`. Not `get`, `add`, `remove`, `drop` or
-  `ls` (phase 2 renames the existing ones, with hidden aliases until v1.0.0). A domain verb is used
-  only where the act is not a plain create or delete, and each one is listed here: `revoke` (the
-  record stays: grant, token, task token, secret, row filter, column mask), `withdraw`,
-  `deactivate`, `end`, `cancel`, `resume`, `rename`, `undrop`, `test`, `issue`/`mint`
-  (credentials), `add-member`/`remove-member`, `set-*`, `pause`, `history` (the moves of one
-  object over time: `lakana model pointer history`), `compare` (versions of one model side by
-  side: `lakana model compare`). A new domain verb needs a line here first. Example: `lakana
-  job show NAME`. *(ratchet: `cli-verb`, for every command inside a group; top-level commands
-  such as `lakana deploy` and `lakana login` are the reviewer's)*
-- **Groups:** singular (`lakana table`, `lakana secret`), with two exceptions, `runs` and
+  `ls`. Example: `lakana job show NAME`. Two kinds of command take another word, and each is listed
+  here first. *(ratchet: `cli-verb`, for every command inside a group; top-level commands such as
+  `lakana deploy` and `lakana login` are the reviewer's)*
+  - **A domain verb**, where the act is not a plain create, update or delete: `revoke` (the record
+    stays: grant, token, task token, secret, row filter, column mask), `withdraw`, `deactivate`,
+    `end`, `cancel`, `abort`, `resume`, `rename`, `undrop`, `restore`, `purge`, `test`,
+    `issue`/`mint` (credentials), `add-member`/`remove-member`, `unlink-provider`, `set-*`,
+    `use`, `pause`, `enable`/`disable`, `protect`/`unprotect`, `bind`, `rotate`,
+    `mark-rotated`, `deploy-key`; `history` (the moves of one object over time: `lakana model pointer history`),
+    `compare` (versions of one model side by side: `lakana model compare`); for data `append`,
+    `merge`, `replace`, `rebuild`, `maintain`, `create-external`, `describe`, `upload`, `download`;
+    for work `submit`, `wait`, `run`, `notify-test`; for files `init`, `export`, `plan`, `apply`; for
+    the local instance `start`, `stop`, `reset`.
+  - **A named view**, which shows one named part of an object and is allowed for that object only:
+    `access explain`, `access grants`, `access status`, `check rows`, `ci-trust explain`,
+    `env orphaned-locations`, `env retention`, `env storage`, `env usage`, `graph impact`,
+    `graph join-path`, `graph lineage`, `graph neighbours`, `group members`, `job notification`,
+    `query result`, `query status`, `repo host-keys`, `runs failed`, `runs logs`,
+    `scheduler status`, `server status`, `sign-in settings`, `sign-in setup-link`,
+    `table definition`, `table expiring`, `table health`, `table lineage`, `table preview`,
+    `table references`, `table retention`. `retention` and `settings` also change what they show,
+    when an option says so.
+- **Groups:** singular (`lakana table`, `lakana deployment`), with two exceptions, `runs` and
   `deploys`, because `lakana run` and `lakana deploy` are the verbs people type most.
-  `deployments` becomes `deployment` in phase 2. *(ratchet: `cli-singular-group`)*
+  *(ratchet: `cli-singular-group`)*
 - **Flags:** one spelling per concept: `--env`, `--repo`, `--namespace`, `--output-file`.
   `--all` means only "every item, all pages"; other meanings take their own word (`--ended`,
-  `--every-owner`). No short forms (`-o` on `access export` goes in phase 2). *(ratchet:
-  `cli-flag-spelling` for `--environment`, `--repository`, `--ns` and `--out`, `cli-short-flag`;
-  the meaning of `--all` is the reviewer's)*
+  `--every-owner`). No short forms. *(ratchet: `cli-flag-spelling` for `--environment`,
+  `--repository`, `--ns` and `--out`, `cli-short-flag`; the meaning of `--all` is the reviewer's)*
+- **A rename** is one line in `packages/lakana/src/lakana/cli/_renamed.py`, which keeps the old name
+  as a hidden alias until v1.0.0. An old name is never given another meaning, and no text names one.
 - **`--output json`:** a list prints the page object `{"items": [...], "next_cursor": ...}`; a
   `show` or a mutation prints the object it read or changed, or `{"status": "ok"}` without a
-  message when there is none. Everything for people, a deprecation notice and the "more results"
+  message when there is none. `_output.emit_page`, `emit_list` and `done` do this, and `emit`
+  refuses a bare list. The rows of a query (`sql`, `query result`, `check rows`) are the user's
+  data and stay an array of objects. Everything for people, a deprecation notice and the "more results"
   hint included, goes to stderr and is not part of the contract; stdout always parses.
-- **Exit codes:** one meaning each. The target table:
+- **Exit codes:** one meaning each. `EXIT_MEANINGS` in
+  `packages/lakana/src/lakana/cli/_exit_codes.py` is the one table: the generated CLI reference
+  prints it, a test holds the table of `packages/lakana/README.md` to it, and `EXIT_CODES` beside
+  it maps the SDK's classes. A new command uses the table, never a new meaning for an existing
+  number. 1 is an unexpected error only, never what a command found out: a test that is not `ok` is
+  13, a file with problems 8, a wait that ended first 14. 2 is a command line that is wrong
+  whatever the state of the world; a refusal because of that state has its own code. A deploy that succeeded exits 0 even when
+  its `--timeout` ended before every job start was recorded; `JobStartsNotRecorded` exits 14 only
+  where a command lets it through.
 
-  | Code | Meaning |
-  |---|---|
-  | 0 | success |
-  | 1 | an unexpected error only |
-  | 2 | usage error |
-  | 3 | configuration |
-  | 4 | authentication failed (401) |
-  | 5 | permission denied (403) |
-  | 6 | not found or gone (404, 410) |
-  | 7 | conflict (409), including "maintenance not applied, the table changed" |
-  | 8 | invalid input (400, 422), or a local file or schema problem |
-  | 9 | a query failed or was cancelled |
-  | 10 | payload too large (413) |
-  | 11 | the server failed or could not be reached, or its answer is not the expected JSON |
-  | 12 | `lakana status`: the instance is Down |
-  | 13 | a deploy, rollback or run that failed |
-  | 14 | a `--timeout` elapsed (query, maintenance, deploy; 408; `JobStartsNotRecorded`) |
-  | 15 | busy or rate-limited, try again (429, 503 with `Retry-After`) |
-  | 16 | the server is older than this client |
-  | 17 | a download did not match its manifest |
-  | 130 | Ctrl-C |
-
-  The table for people is in `packages/lakana/README.md` and the mapping of the SDK's classes in
-  `EXIT_CODES` (`cli/app.py`). Not on `main` yet (#971): row 1 as written (a connection or
-  repository test that is not `ok`, and an access plan with problems, still exit 1) and the table's
-  place in the generated CLI reference. A deploy that succeeded exits 0 even when its `--timeout`
-  ended before every job start was recorded; `JobStartsNotRecorded` exits 14 only where a command
-  lets it through. A new command uses the table, never a new meaning for an existing number.
+- **A local file or folder:** a command opens it inside `reading` or `writing` of
+  `packages/lakana/src/lakana/cli/_local_files.py` (or builds the error with `file_error`), so
+  every command says `Cannot read PATH: reason.` and exits 8. No command lets an `OSError` out.
+  `read_stdin` and `parse_json` there do the same for standard input and for JSON that is data.
+- **A command that starts a program or follows a log** sends that program's output to stderr with
+  `--output json` and prints one document at the end or when it is ready.
 
 ### Settings
 

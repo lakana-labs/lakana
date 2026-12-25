@@ -156,7 +156,7 @@ It ends with `Resolved N packages`, where N depends on the packages on the index
 git init --quiet
 git add -A
 git commit --quiet -m "Read the exported orders"
-lakana repo add sources --kind local --url "$PWD"
+lakana repo create sources --kind local --url "$PWD"
 lakana deploy --env dev
 ```
 
@@ -240,7 +240,7 @@ Queued deploy 8cc564a8-cdb7-4df6-9c17-62d8c00abe7d
 Deployed sources in dev at 28119fe59494743163fa849406b67c3c026fcbb9
 Jobs:
   added load_exports
-warning: job `load_exports` has a schedule but no run principal is bound in `dev`; it does not run until an admin binds one with `lakana deployments set-run-as`
+warning: job `load_exports` has a schedule but no run principal is bound in `dev`; it does not run until an admin binds one with `lakana deployment set-run-as`
 Hint: run 'lakana run --env dev' to run what you just deployed.
 ```
 

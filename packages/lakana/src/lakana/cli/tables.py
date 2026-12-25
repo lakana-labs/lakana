@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import shlex
 import sys
 from collections.abc import Callable, Sequence
@@ -32,6 +31,8 @@ from lakana._models import (
 )
 from lakana.cli import _files, _output, _retention
 from lakana.cli._break_glass import BREAK_GLASS, REASON, break_glass_reason, warn_break_glass
+from lakana.cli._exit_codes import SERVER_TOO_OLD_EXIT_CODE
+from lakana.cli._local_files import parse_json, read_text
 from lakana.cli._paging import CURSOR, LIMIT, more_results
 from lakana.cli._renames import PARTS, name_parts
 from lakana.cli._state import CliError, CliState, confirm, resolve_environment, state_of
@@ -107,10 +108,7 @@ def _load_schema_file(path: Path) -> list[dict[str, object]]:
     CliError
         If the file is missing, not JSON, or not a list (exit 8).
     """
-    try:
-        data = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError) as exc:
-        raise CliError(f"Could not read schema file {path}: {exc}", 8, kind="FileError") from exc
+    data = parse_json(read_text(path), path)
     if not isinstance(data, list):
         raise CliError(f"{path} must contain a JSON list of columns", 8, kind="FileError")
     return data
@@ -257,7 +255,7 @@ def _state_cell(table: Table) -> str:
 
 
 _GET_COLUMNS = ["name", "namespace", "kind", "state", "uuid"]
-"""The rows `table get` shows for every kind; `state` is empty where a kind has none."""
+"""The rows `table show` shows for every kind; `state` is empty where a kind has none."""
 _DERIVED = {"state": _state_cell}
 
 
@@ -317,9 +315,9 @@ def _list_dropped_across(
     page = state.client().tables.list_dropped(
         resolve_environment(state, env), limit=limit, cursor=cursor
     )
-    _output.emit(
+    _output.emit_page(
         state,
-        page.items,
+        page,
         columns=["name", "namespace", "dropped_at", "purge_after", "restorable", "uuid"],
         droppable=["uuid", "namespace"],
         derived={"restorable": _restorable_cell},
@@ -503,7 +501,7 @@ def list_tables(
         )
     environment = resolve_environment(state, env)
     if dropped:
-        _output.emit(
+        _output.emit_list(
             state,
             list(
                 state.client().tables.iter_dropped(
@@ -519,7 +517,7 @@ def list_tables(
     columns = ["name", "namespace", "kind", "state", "uuid"]
     if any(table.expires_soon for table in tables):
         columns.insert(4, "expires")
-    _output.emit(
+    _output.emit_list(
         state,
         tables,
         columns=columns,
@@ -665,9 +663,9 @@ def _list_across(
     ]  # fmt: skip
     if search is not None:
         columns.append("match")
-    _output.emit(
+    _output.emit_page(
         state,
-        page.items,
+        page,
         columns=columns,
         droppable=["last_read", "kind", "environment", "size", "last_write"],
         derived=_ACROSS_DERIVED,
@@ -818,7 +816,7 @@ def _emit_defined_by(state: CliState, table: Table) -> None:
         _output.emit(state, _output.inline(f"Defined in: {found.repository}/{found.path}"))
 
 
-_DESCRIPTION_SOURCES = {"project": "from the project", "edited": "edited"}
+_TEXT_SOURCES = {"project": "from the project", "edited": "edited"}
 """Where a text comes from, in words; a source a newer server adds is printed as sent (#964)."""
 
 
@@ -836,14 +834,14 @@ def _emit_texts(state: CliState, table: Table) -> None:
         source = (
             ""
             if table.label_source in (None, "project")
-            else f" ({_DESCRIPTION_SOURCES.get(table.label_source, table.label_source)})"
+            else f" ({_TEXT_SOURCES.get(table.label_source, table.label_source)})"
         )
         _output.emit(
             state,
             _output.inline(f"Label{source}{_marker(table.label_language, table)}: {table.label}"),
         )
     if table.description:
-        source = _DESCRIPTION_SOURCES.get(
+        source = _TEXT_SOURCES.get(
             table.description_source or "project", _output.inline(table.description_source or "")
         )
         marker = _marker(table.description_language, table)
@@ -907,7 +905,7 @@ def _emit_columns(state: CliState, table: Table) -> None:
     )
 
 
-@table_app.command("get")
+@table_app.command("show")
 def get(ctx: typer.Context, name: str, lang: _LANG = None, env: _ENV = None) -> None:
     """Show table or view NAME, its columns, and a view's SQL and references.
 
@@ -916,7 +914,7 @@ def get(ctx: typer.Context, name: str, lang: _LANG = None, env: _ENV = None) -> 
     its retention lets expire within the server's warning window says when. A table whose
     `health:` differs from the default `warn` lists those effects, and marks one that names a
     column the table does not have.
-    An artifact is shown with its name and a pointer to `lakana artifact versions list`.
+    An artifact is shown with its name and a pointer to `lakana artifact version list`.
 
     Parameters
     ----------
@@ -958,7 +956,7 @@ def get(ctx: typer.Context, name: str, lang: _LANG = None, env: _ENV = None) -> 
         _output.emit(
             state,
             f"{_output.inline(name)} is an artifact. See its versions with: "
-            f"lakana artifact versions list {shlex.quote(_output.inline(name))}",
+            f"lakana artifact version list {shlex.quote(_output.inline(name))}",
         )
         return
     _output.emit(state, table, columns=[*_GET_COLUMNS, "metadata_location"], derived=_DERIVED)
@@ -1031,11 +1029,11 @@ def _reference_line(ref: ModelReference) -> str:
 
 
 _ADDITIVITY_SHOWN = {"additive": "additive", "semi": "semi-additive", "non": "non-additive"}
-"""How `table get` writes a measure's additivity."""
+"""How `table show` writes a measure's additivity."""
 
 
 def _measure_line(measure: Measure, table: Table) -> str:
-    """Write one measure as `table get` shows it.
+    """Write one measure as `table show` shows it.
 
     Parameters
     ----------
@@ -1371,9 +1369,9 @@ def health(
             )
             _output.emit(state, f"No health signals {window}.")
             return
-        _output.emit(
+        _output.emit_page(
             state,
-            page.items,
+            page,
             columns=_SIGNAL_HISTORY_COLUMNS,
             derived={"state": _signal_state},
         )
@@ -1832,7 +1830,7 @@ def _table_columns(client: lakana.Client, environment: str, name: str) -> list[C
     Raises
     ------
     CliError
-        If the server reports no columns (an older server; exit 11).
+        If the server reports no columns (an older server; exit 16).
     """
     table = client.tables.get(environment, name)
     if not table.columns:
@@ -1841,7 +1839,7 @@ def _table_columns(client: lakana.Client, environment: str, name: str) -> list[C
         raise CliError(
             f"The server didn't report {environment}/{name}'s columns; upgrade the Lakana "
             "server to a version that reports a table's columns to use this command.",
-            11,
+            SERVER_TOO_OLD_EXIT_CODE,
             kind="IncompatibleServer",
         )
     return table.columns
@@ -2650,14 +2648,13 @@ def expiring(
     page = state.client().tables.expiring(
         environment, within_days=days, namespace=namespace, limit=limit, cursor=cursor
     )
-    found = page.items
-    if not found and state.output != "json":
+    if not page.items and state.output != "json":
         window = "the warning window" if days is None else f"{days} days"
         typer.echo(f"No table in {_output.inline(environment)} expires within {window}.")
         return
-    _output.emit(
+    _output.emit_page(
         state,
-        found,
+        page,
         columns=["table", "expires", "rule", "set_by"],
         derived={
             "table": lambda entry: f"{entry.namespace}.{entry.name}",

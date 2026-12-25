@@ -13,7 +13,7 @@ from scripts.test_support.cli_env import clean_cli_env
 from typer.testing import CliRunner, Result
 
 from lakana.cli import _output
-from lakana.cli._deprecation import deprecated_command, deprecated_option, notice
+from lakana.cli._deprecation import deprecated_command, notice, renamed_options
 from lakana.cli._state import CliState, state_of
 from lakana.cli.app import build_app
 
@@ -24,9 +24,6 @@ def _create(
     ctx: typer.Context,
     name: Annotated[str, typer.Argument(help="The name.")],
     title: Annotated[str | None, typer.Option("--title", help="The title.")] = None,
-    old_title: Annotated[
-        str | None, deprecated_option("--caption", since=SINCE, instead="--title")
-    ] = None,
 ) -> None:
     """Create a demo.
 
@@ -38,10 +35,8 @@ def _create(
         The name.
     title
         `--title`.
-    old_title
-        The old spelling of the title.
     """
-    _output.done(state_of(ctx), f"Created {name}.", {"name": name, "title": title or old_title})
+    _output.done(state_of(ctx), f"Created {name}.", {"name": name, "title": title})
 
 
 @functools.cache
@@ -55,8 +50,9 @@ def _app() -> typer.Typer:
     """
     app = build_app()
     demo = typer.Typer(help="Demos.")
-    demo.command("create")(_create)
-    deprecated_command(demo, "add", _create, since=SINCE, instead="demo create")
+    names = renamed_options({"--caption": "--title"}, since=SINCE)
+    demo.command("create", cls=names)(_create)
+    deprecated_command(demo, "add", _create, since=SINCE, instead="demo create", cls=names)
     app.add_typer(demo, name="demo")
     return app
 

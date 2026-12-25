@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import io
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -11,6 +12,8 @@ from typing import Any
 from unittest import mock
 
 import httpx
+import pyarrow as pa
+import pyarrow.ipc
 import typer
 import typer.main
 import typer.testing
@@ -18,7 +21,7 @@ from scripts.test_support.cli_env import clean_cli_env
 from typer.testing import CliRunner, Result
 
 import lakana
-from lakana.cli._state import CliState
+from lakana.cli._state import CliState, selected_url
 from lakana.cli.app import build_app
 
 TOKEN = "lakana_pat_k1_supersecret"
@@ -142,6 +145,51 @@ def make_state(tmp_path: Path, api: FakeApi, *, interactive: bool = False) -> Cl
         is_interactive=lambda: interactive,
         config_path=tmp_path / "lakana" / "config.toml",
     )
+
+
+def aim(state: CliState, api: FakeApi) -> None:
+    """Let the clients of `state` have the address the command chose, and still reach `api`.
+
+    Parameters
+    ----------
+    state
+        A state of `make_state`.
+    api
+        Its fake platform API.
+    """
+
+    def client(url: str, token: str = TOKEN) -> lakana.Client:
+        http = httpx.Client(transport=httpx.MockTransport(api.handle), base_url=BASE_URL)
+        return lakana.Client(url=url, token=token, http_client=http)
+
+    state.client_factory = lambda chosen: client(
+        selected_url(chosen, include_default=True) or BASE_URL
+    )
+    state.login_client_factory = client
+
+
+def arrow_bytes(table: pa.Table) -> bytes:
+    """Serialize a table as an Arrow IPC file.
+
+    `QueryRun.result` reads the server's response with `pyarrow.ipc.open_file`,
+    which needs the Arrow IPC **file** format (magic bytes and footer), not
+    the stream format — a fake built with `pyarrow.ipc.new_stream` fails with
+    `ArrowInvalid: Not an Arrow file`.
+
+    Parameters
+    ----------
+    table
+        The table.
+
+    Returns
+    -------
+    bytes
+        The serialized file.
+    """
+    sink = io.BytesIO()
+    with pyarrow.ipc.new_file(sink, table.schema) as writer:
+        writer.write_table(table)
+    return sink.getvalue()
 
 
 @functools.cache

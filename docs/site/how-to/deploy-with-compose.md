@@ -116,7 +116,7 @@ saved the `team` profile.
 
 `lakana bundle init` creates `repos/` next to `compose.yaml`; the server and the workers see it
 read-only as `/repos`, and `LAKANA_REPO_ROOTS` is `["/repos"]`. Clone or `lakana init` a project
-there and register it with `lakana repo add NAME --kind local --url /repos/NAME`. Only committed
+there and register it with `lakana repo create NAME --kind local --url /repos/NAME`. Only committed
 state is deployed. Remote repositories (`https`, `ssh`) need no mount.
 
 ## What `init` generates
@@ -132,16 +132,16 @@ The keys of `.env`, with their purpose, are in
 already has a `compose.yaml` or `.env` would generate a *new* `LAKANA_SECRETS__MASTER_KEY`,
 silently locking you out of every secret already encrypted under the old one. `init` checks
 both files (a dangling symlink counts as existing) before writing anything, and refuses
-(exit 2) rather than risk that. If a run fails partway through — writing `.env` or
+(exit 8) rather than risk that. If a run fails partway through — writing `.env` or
 `compose.yaml`, or saving the profile afterwards — it removes whatever it already created,
 including the directory if it created that too, so a retry starts clean instead of tripping
 this same refusal over debris from a run that never produced a working deployment. A
 filesystem error unrelated to a pre-existing bundle (the directory can't be created or
-written to) exits 3 instead, naming the path.
+written to) exits 8 too, naming the path.
 
 **Profile name.** The saved profile's name comes from the CLI's global `--profile` option
 (default `team`), not from a `bundle init`-specific flag — `lakana --profile NAME bundle init`
-names it `NAME` instead. `init` refuses (exit 2) if a profile of that name already exists,
+names it `NAME` instead. `init` refuses (exit 7) if a profile of that name already exists,
 checked *after* the bundle-existence check above, so whichever conflict is actually relevant
 to the target directory is the one you see.
 
@@ -425,7 +425,7 @@ should also keep out what the server would refuse anyway, so that it never reach
   of a megabyte or so unless you raise the limit.
 - **No buffering of the request body** in memory or on disk, if the proxy can be told. A file is
   streamed, so buffering needs room for a whole file.
-- **A long timeout for a drop.** `lakana artifact drop` removes files inside the request and can run
+- **A long timeout for a drop.** `lakana artifact delete` removes files inside the request and can run
   for minutes (the client waits up to ten). A proxy that ends it sooner shows the user a 504 for a
   drop that still finishes.
 - **Pass the browser's `Host` header through.** With the web interface on, the server answers a
@@ -1025,17 +1025,17 @@ unset s3_key s3_secret
 lakana env set-storage prod --option s3.endpoint=http://seaweedfs:8333 --secret-ref seaweedfs-s3
 ```
 
-4. Check that it works: `env get` names the secret, and creating and dropping a table writes to
+4. Check that it works: `env show` names the secret, and creating and dropping a table writes to
    and removes from the storage with the secret's keys.
 
 <!-- source: docs/examples/compose-add-environment.sh#check -->
 ```bash
-lakana env get prod
+lakana env show prod
 lakana table create bronze.check --env prod --column id:long
 lakana table delete bronze.check --env prod --yes
 ```
 
-`env get` shows `storage_secret_ref` as `seaweedfs-s3`. If the table cannot be created, the error
+`env show` shows `storage_secret_ref` as `seaweedfs-s3`. If the table cannot be created, the error
 names the cause: a refusal says which right is missing (ask an administrator for it), and a
 storage error means the keys or the endpoint are wrong (set the secret again with
 `lakana secret rotate seaweedfs-s3 --env prod --values-stdin`, and see
@@ -1075,17 +1075,17 @@ Two things to check before editing `.env`:
    lakana --profile upgrade-check bundle init /tmp/lakana-upgrade-check --image ghcr.io/lakana-labs/lakana:<new version>
    diff lakana-deploy/compose.yaml /tmp/lakana-upgrade-check/compose.yaml
    rm -rf /tmp/lakana-upgrade-check
-   lakana profile remove upgrade-check --yes
+   lakana profile delete upgrade-check --yes
    ```
 
-   `--profile upgrade-check` is required here: `init` refuses (exit 2) if a profile of the
+   `--profile upgrade-check` is required here: `init` refuses (exit 7) if a profile of the
    target name already exists, and the operator running this already has a `team` profile
    by definition — a bare `lakana bundle init /tmp/lakana-upgrade-check` would just fail with
    "Profile 'team' already exists". Only compare `compose.yaml` —
    `/tmp/lakana-upgrade-check/.env` holds unrelated, freshly generated secrets, not anything
    to merge in. Apply any structural `compose.yaml` difference to your own bundle by hand;
    `init` never writes into a directory that already has a bundle. The final `lakana profile
-   remove` cleans up the scratch profile this check saved.
+   delete` cleans up the scratch profile this check saved.
 
 3. **A bundle made before the release with task containers** needs four `.env` lines and the new
    `compose.yaml` (compare as above):
@@ -1407,7 +1407,7 @@ them, so with `LAKANA_RUN__SWEEP_INTERVAL=0`, or before the first sweep has run,
    sweep until the object is removed or the catalog knows the version again. See "A manifest the catalog does
    not know" below. Without this line you can still find such objects: list
    `artifacts/<id>/manifests/` in storage; every `<n>.json` whose number `lakana --output json
-   artifact versions list` does not show (it shows deleted versions too) is one.
+   artifact version list` does not show (it shows deleted versions too) is one.
 3. `The artifact sweep left '<name>' whole for this run: manifest objects the catalog does not know
    could not all be read, or there are more than 20 of them; ...` The sweep checks at most 20 such
    objects of at most 16 MiB each. It removes nothing of that artifact until the cause is
@@ -1418,7 +1418,7 @@ them, so with `LAKANA_RUN__SWEEP_INTERVAL=0`, or before the first sweep has run,
    damaged. ...` Nobody can download that version. The log names the artifact, not the version: try
    a download of each of its versions, and the damaged one fails with `The stored manifest of
    version <n> of <name> is damaged; delete the version and run the asset again.` Delete it with
-   `artifact versions delete`. The delete also removes the version's manifest object
+   `artifact version delete`. The delete also removes the version's manifest object
    `manifests/<n>.json`, and the sweep then removes the files that no other version names. Copy
    that object and the files it names first if you want them.
 5. `<n> files of artifact '<name>' are named by a version or an upload but have no record; kept.
@@ -1430,10 +1430,10 @@ them, so with `LAKANA_RUN__SWEEP_INTERVAL=0`, or before the first sweep has run,
 `--output json` output of the `artifact list` subcommand, without the hyphens, is the directory
 name under `artifacts/` in the storage root. The object is
 `artifacts/<id>/manifests/<n>.json`. A manifest object is a small JSON list of file paths, sizes
-and hashes, and the SHA-256 of its bytes is the `manifest_sha256` that `artifact versions list`
+and hashes, and the SHA-256 of its bytes is the `manifest_sha256` that `artifact version list`
 shows for a version. Compute the SHA-256 of the object and compare it with the versions **of the
-same artifact**. The table of `artifact versions list` shows only the first 12 characters of the
-digest; for the whole digest use `lakana --output json artifact versions list <name> --env <env>`.
+same artifact**. The table of `artifact version list` shows only the first 12 characters of the
+digest; for the whole digest use `lakana --output json artifact version list <name> --env <env>`.
 
 - **It equals the `manifest_sha256` of a version that the list shows as not deleted: removing the
   object is safe.** That version has exactly the files the object names, and it keeps them. Only
@@ -1477,7 +1477,7 @@ version (or before a run with `keep_versions` pruned it), the catalog lists that
 its files were removed. A download then fails with
 `A file of version <n> of <name> is missing from storage, and the catalog still lists it as stored,
 so running the asset again would not store it. Delete this version and every other version that has
-the file (`lakana artifact versions delete`), then run the asset again.` **Running the asset again
+the file (`lakana artifact version delete`), then run the asset again.` **Running the asset again
 does not repair this** when its output is the same, because the catalog still believes the file is
 stored and sends nothing.
 
@@ -1489,7 +1489,7 @@ Two cases need no steps and lose nothing:
   version afterwards with `lakana artifact download`, which checks every file against the manifest:
   when that succeeds, the version is back and nothing was deleted.
 - **If you restored to a moment before you dropped the artifact,** its row is back and all its files
-  are gone, so every version is broken. `artifact drop` removes what is left, and the next run of
+  are gone, so every version is broken. `artifact delete` removes what is left, and the next run of
   the asset creates the artifact again as a new one (the grants given on the artifact itself are
   gone, see [Delete an artifact version](delete-an-artifact-version.md#drop-the-whole-artifact)).
 
@@ -1508,7 +1508,7 @@ list --env <env>` shows the runs: wait until none of the asset is queued or runn
 
    <!-- not tested: needs a restored instance; the names are placeholders -->
    ```bash
-   lakana --output json artifact versions list <name> --env <env>
+   lakana --output json artifact version list <name> --env <env>
    ```
 
    Note the artifact's `uuid` (the `<id>` in storage is the `uuid` without hyphens) and every
@@ -1538,7 +1538,7 @@ list --env <env>` shows the runs: wait until none of the asset is queued or runn
 
    <!-- not tested: deletes a version of a restored instance; the names are placeholders -->
    ```bash
-   lakana artifact versions delete <name> <n> --env <env> --yes
+   lakana artifact version delete <name> <n> --env <env> --yes
    ```
 
    That forgets the file's record, and it also removes the other files of that version, except
@@ -1601,7 +1601,7 @@ most 20 objects that are all readable, then go on at step 3.
 **Stop sign 3: the second round failed too.** Keep what is left and do not run the asset again:
 each run stores another broken version. Report it in [issue
 68](https://github.com/lakana-labs/lakana/issues/68) with the output of `lakana --output json
-artifact versions list` and the worker's log lines of the sweep.
+artifact version list` and the worker's log lines of the sweep.
 
 ## Revoking the bootstrap credential
 

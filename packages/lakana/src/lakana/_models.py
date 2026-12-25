@@ -5781,13 +5781,17 @@ class SearchPage:
     offset
         How many hits were skipped.
     has_more
-        Whether a hit follows this page; ask again with a larger `offset`.
+        Whether a hit follows this page.
+    next_cursor
+        Pass it as ``cursor=`` with the same text and filters for the next page; `None` on the
+        last.
     """
 
     results: list[SearchHit]
     limit: int
     offset: int
     has_more: bool
+    next_cursor: str | None = None
 
 
 @dataclass(frozen=True)

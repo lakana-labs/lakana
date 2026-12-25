@@ -21,13 +21,19 @@ Running queries come first, then queued ones in the order they will be taken, wi
 |---|---|---|---|
 | `--env` | text | none | Environment (default: the profile's). |
 | `--all-environments` | flag | off | The queries of every environment you may query, with an environment column. |
-| `--all` | flag | off | Also the queries that ended in the last 24 hours (or since --since). |
-| `--status` | text, repeatable | none | Only queries in this status: queued, running, succeeded, failed or cancelled. Repeat the option or separate the values with commas. An ended status lists the ended queries of the last 24 hours (or since --since) without --all. |
+| `--ended` | flag | off | Also the queries that ended in the last 24 hours (or since --since). |
+| `--status` | text, repeatable | none | Only queries in this status: queued, running, succeeded, failed or cancelled. Repeat the option or separate the values with commas. An ended status lists the ended queries of the last 24 hours (or since --since) without --ended. |
 | `--submitter` | text | none | Only the queries this principal submitted. |
 | `--origin` | text, repeatable | none | Only queries from here: written, preview, check, write, maintenance or task. Repeat the option or separate the values with commas. |
-| `--since` | text | none | List the queries that ended at or after this date or time (2026-10-18 or 2026-10-18T09:30:00Z, local time without a zone), of any age, instead of the last 24 hours; implies --all. |
+| `--since` | text | none | List the queries that ended at or after this date or time (2026-10-18 or 2026-10-18T09:30:00Z, local time without a zone), of any age, instead of the last 24 hours; implies --ended. |
 | `--limit` | whole number, 1 to 1000 | `100` | Most queries to list. |
 | `--cursor` | text | none | Continue after the page that printed this cursor. |
+
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana query list --all` | 2026-12-24 | 1.0.0 | `--ended` |
 
 ## `lakana query submit`
 
@@ -86,9 +92,15 @@ Fetch a finished query's result.
 |---|---|---|---|
 | `QUERY_ID` | text | required |  |
 | `--env` | text | none | Environment (default: the profile's). |
-| `--out` | path | none | Write the full result to this file. |
+| `--output-file` | path | none | Write the full result to this file. |
 | `--format` | text | none | parquet, csv, arrow or xlsx (default: from the extension). |
 | `--max-rows` | whole number, 0 or more | `50` | Most rows to display. |
+
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana query result --out` | 2026-12-24 | 1.0.0 | `--output-file` |
 
 ## `lakana query saved`
 
@@ -134,7 +146,7 @@ Usage: `lakana query saved show [OPTIONS] {ID}`
 
 Show a saved query: its fields, then its SQL.
 
-With --sql only the SQL is printed, so 'lakana query saved show ID --sql | lakana sql -' runs it. If the SQL holds control or invisible characters (a CRLF line ending is not one), --sql prints nothing and exits 1, as printing it escaped would run another query; read it with --output json, where --sql prints only {"sql": ...}. An administrator may not read the SQL of someone else's private query without READ_QUERY_TEXT; the command then says so.
+With --sql only the SQL is printed, so 'lakana query saved show ID --sql | lakana sql -' runs it. If the SQL holds control or invisible characters (a CRLF line ending is not one), --sql prints nothing and exits 8, as printing it escaped would run another query; read it with --output json, where --sql prints only {"sql": ...}. An administrator may not read the SQL of someone else's private query without READ_QUERY_TEXT; the command then says so.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

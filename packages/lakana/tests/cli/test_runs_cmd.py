@@ -376,6 +376,61 @@ def test_runs_logs_follow_fetches_each_byte_once(
     assert sum(sent) == len(stored[0])
 
 
+@pytest.mark.parametrize("follow", [(), ("--follow",)], ids=["once", "follow"])
+def test_runs_logs_as_json_is_one_list_of_tasks_and_their_text(
+    tmp_path: Path, follow: tuple[str, ...]
+) -> None:
+    """The chunks of a followed log are joined; stdout is one document."""
+    api = FakeApi()
+    _serve_log(api, [b"line 1\nline 2\n"], chunk=8 if follow else 100)
+    _sequence_run(api, iter(["succeeded"]))
+    words = ("--output", "json", "runs", "logs", _ID, "--env", "dev", *follow)
+
+    result = invoke(make_state(tmp_path, api), *words)
+
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout) == {
+        "items": [{"asset": "a.b", "text": "line 1\nline 2\n"}],
+        "next_cursor": None,
+    }
+
+
+@pytest.mark.parametrize(("status", "exit_code"), [(None, 130), (503, 11)], ids=["ctrl-c", "503"])
+def test_a_followed_log_that_ends_early_prints_what_was_read_as_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int | None, exit_code: int
+) -> None:
+    """Ctrl-C or an error of a later request: one document, and the code of what ended it."""
+    api = FakeApi()
+    _serve_log(api, [b"line 1\n"])
+    _sequence_run(api, iter(["running"]))
+
+    def sleep(_seconds: float) -> None:
+        if status is None:
+            raise KeyboardInterrupt
+        api.on("GET", _RUN_PATH, status=status, json={"detail": "down", "code": "unavailable"})
+
+    monkeypatch.setattr(runs_module.time, "sleep", sleep)
+    words = ("--output", "json", "runs", "logs", _ID, "--env", "dev", "--follow")
+
+    result = invoke(make_state(tmp_path, api), *words)
+
+    assert result.exit_code == exit_code
+    assert json.loads(result.stdout) == {
+        "items": [{"asset": "a.b", "text": "line 1\n"}],
+        "next_cursor": None,
+    }
+    if status is not None:
+        assert json.loads(result.stderr)["error"]["message"] == "down"
+
+
+def test_a_log_that_cannot_be_read_at_all_prints_only_the_error(tmp_path: Path) -> None:
+    result = invoke(
+        make_state(tmp_path, FakeApi()), "--output", "json", "runs", "logs", _ID, "--env", "dev"
+    )
+
+    assert (result.exit_code, result.stdout) == (6, "")
+
+
 def _sequence_run(api: FakeApi, states: Iterator[str]) -> None:
     """Answer the run request with one of `states` per request (the last repeats).
 
@@ -882,8 +937,8 @@ def test_worker_list_json_keeps_the_entries_as_they_are(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", _WORKERS, json={"items": rows, "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "--output", "json", "worker", "list")
-    assert [set(row) for row in json.loads(result.stdout)] == [set(rows[0])]
-    assert json.loads(result.stdout)[0]["takes"] == "all"
+    assert [set(row) for row in json.loads(result.stdout)["items"]] == [set(rows[0])]
+    assert json.loads(result.stdout)["items"][0]["takes"] == "all"
 
 
 @pytest.mark.usefixtures("_worker_clock")
@@ -952,7 +1007,7 @@ def test_doing_folds_the_three_ids(tmp_path: Path) -> None:
     ]
     assert "doing shows 8 characters of each run id; --output json has them whole." in result.stdout
     whole = invoke(make_state(tmp_path, api), "--output", "json", "worker", "list")
-    assert json.loads(whole.stdout)[4]["deploy_run_id"] == _D1
+    assert json.loads(whole.stdout)["items"][4]["deploy_run_id"] == _D1
 
 
 def test_no_worker_says_what_to_do(tmp_path: Path) -> None:
@@ -965,7 +1020,7 @@ def test_no_worker_says_what_to_do(tmp_path: Path) -> None:
         "No worker is registered. Start one; on a local instance, start it again with "
         "'lakana server start --local'."
     )
-    assert json.loads(invoke(state, "--output", "json", "worker", "list").stdout) == []
+    assert json.loads(invoke(state, "--output", "json", "worker", "list").stdout)["items"] == []
 
 
 @pytest.mark.usefixtures("_worker_clock")
@@ -1015,7 +1070,7 @@ def test_worker_list_shows_the_size_of_the_caches(tmp_path: Path) -> None:
     assert "lakana env usage" in result.stdout
     whole = json.loads(
         invoke(make_state(tmp_path, api), "--output", "json", "worker", "list").stdout
-    )
+    )["items"]
     assert whole[0]["caches"]["packages_bytes"] == 2 * 1024**3
     assert whole[2]["caches"] is None
 
@@ -2443,24 +2498,24 @@ def test_runs_failed_env_help_says_every_environment_is_the_default(tmp_path: Pa
     assert "Only this environment (default: every environment you may read)." in text
 
 
-def test_runs_failed_json_keeps_the_items_and_the_truncated_flag(tmp_path: Path) -> None:
+def test_runs_failed_json_carries_the_cursor_so_a_script_can_page(tmp_path: Path) -> None:
     api = FakeApi()
     body = {"items": [_failed_row("nightly", "prod", "a.b", "timeout")], "next_cursor": "f1"}
     api.on("GET", "/api/v1/runs/failed", json=body)
     result = invoke(make_state(tmp_path, api), "--output", "json", "runs", "failed", env=_CI)
     assert result.exit_code == 0, result.stderr
     payload = json.loads(result.stdout)
-    assert set(payload) == {"items", "truncated"}
-    assert payload["truncated"] is True
+    assert set(payload) == {"items", "next_cursor"}
+    assert payload["next_cursor"] == "f1"
     assert [(i["run"]["job"], i["task"]) for i in payload["items"]] == [("nightly", "a.b")]
 
 
-def test_runs_failed_says_when_more_were_cut(tmp_path: Path) -> None:
+def test_runs_failed_names_the_next_page(tmp_path: Path) -> None:
     api = FakeApi()
     body = {"items": [_failed_row("nightly", "prod", "a.b", "timeout")], "next_cursor": "f1"}
     api.on("GET", "/api/v1/runs/failed", json=body)
     result = invoke(make_state(tmp_path, api), "runs", "failed", env=_CI)
-    assert "More failed runs than shown; narrow with --env." in _plain(result.stdout)
+    assert "More results: lakana runs failed --cursor f1" in _plain(result.stdout)
 
 
 @pytest.mark.usefixtures("_worker_clock")
@@ -2490,5 +2545,5 @@ def test_worker_list_reads_the_package_cache_limit_and_none_from_an_older_server
     )
     whole = json.loads(
         invoke(make_state(tmp_path, api), "--output", "json", "worker", "list").stdout
-    )
+    )["items"]
     assert [w["caches"]["packages_limit_bytes"] for w in whole] == [10 * 1024**3, 0, None, None]

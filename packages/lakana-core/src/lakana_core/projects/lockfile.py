@@ -643,7 +643,7 @@ def _source_issues(lock: dict[str, object], sources: KnownSources) -> list[Proje
             None,
             f"takes {_listed(names)} from the package index {url}, which is not registered on "
             "this instance. Ask an administrator to register it "
-            f"(`lakana index add NAME --url {shlex.quote(url)}`), or take the package from a "
+            f"(`lakana index create NAME --url {shlex.quote(url)}`), or take the package from a "
             "registered index (`lakana index list`), then run `uv lock`",
         )
         for url, names in unknown.items()
@@ -687,7 +687,7 @@ def _source_issues(lock: dict[str, object], sources: KnownSources) -> list[Proje
                     None,
                     f"takes {_listed(names)} from {what}, which is not supported. Publish the "
                     "package to a package index, ask an administrator to register that index "
-                    "(`lakana index add`), then run `uv lock`",
+                    "(`lakana index create`), then run `uv lock`",
                 )
             )
     return issues

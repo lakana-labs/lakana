@@ -60,7 +60,7 @@ git config --global user.email "you@example.com"
 git init --quiet
 git add -A
 git commit --quiet -m "Read the items"
-lakana repo add sources --kind local --url "$PWD" >/dev/null
+lakana repo create sources --kind local --url "$PWD" >/dev/null
 lakana deploy --env dev >/dev/null
 
 # The first run reads every item, two pages; the API's text `updated_at` becomes a timestamp.
@@ -82,7 +82,7 @@ python3 -c 'import json,sys; rows=json.loads(sys.argv[1]); assert [(r["id"], r["
 # Nothing changed: the API answers an empty page, the run succeeds and writes nothing.
 lakana run --env dev >/dev/null
 out=$(lakana --output json runs list --env dev --limit 1 2>/dev/null)
-run_id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[0]["id"])' "$out")
+run_id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["items"][0]["id"])' "$out")
 out=$(lakana --output json runs show "$run_id" --env dev)
 python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r["status"] == "succeeded", r; assert [(t["asset"], t["status"], t["rows_written"]) for t in r["tasks"]] == [("bronze.items", "succeeded", 0)], r["tasks"]' "$out"
 out=$(lakana --output json sql "SELECT count(*) AS n FROM bronze.items")

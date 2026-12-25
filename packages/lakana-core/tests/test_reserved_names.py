@@ -290,7 +290,7 @@ def test_the_warning_tells_an_artifact_to_be_stored_anew_and_dropped(
     assert warning.endswith(
         "- dev: models.churn__v2: an artifact cannot be renamed: store it under a new name, such "
         "as churn_v2 (rename its asset in git and run it, or `lakana artifact upload`), then "
-        "drop it: lakana artifact drop models.churn__v2 --env dev"
+        "drop it: lakana artifact delete models.churn__v2 --env dev"
     )
 
 

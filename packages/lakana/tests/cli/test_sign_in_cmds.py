@@ -187,7 +187,7 @@ def test_session_list_defaults_to_yourself_and_end_asks_first(tmp_path: Path) ->
 
 
 def test_passkey_list_of_another_person_and_remove(tmp_path: Path) -> None:
-    """`passkey list NAME` and `passkey remove NAME ID --yes`."""
+    """`passkey list NAME` and `passkey delete NAME ID --yes`."""
     api = FakeApi()
     api.on(
         "GET",
@@ -211,7 +211,7 @@ def test_passkey_list_of_another_person_and_remove(tmp_path: Path) -> None:
     state = make_state(tmp_path, api)
 
     listed = invoke(state, "passkey", "list", "bob")
-    removed = invoke(state, "passkey", "remove", "bob", _ID, "--yes")
+    removed = invoke(state, "passkey", "delete", "bob", _ID, "--yes")
 
     assert listed.exit_code == 0 and "Laptop" in listed.stdout, listed.stderr
     assert removed.exit_code == 0 and "Removed" in removed.stdout, removed.stderr

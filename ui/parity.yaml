@@ -35,7 +35,7 @@
     done: true,
     note: "one file at a time, up to 256 MiB; a whole version with the CLI",
   }
-"artifact drop": { class: ui, part: 3, done: true }
+"artifact delete": { class: ui, part: 3, done: true }
 "artifact list":
   {
     class: ui,
@@ -44,10 +44,10 @@
     note: "artifacts are rows of the Catalog list, with the tables",
   }
 "artifact upload": { class: git, reason: "local file/dir upload from code or terminal" }
-"artifact uploads abort": { class: ui, part: 3, done: true }
-"artifact uploads list": { class: ui, part: 3, done: true }
-"artifact versions delete": { class: ui, part: 3, done: true }
-"artifact versions list": { class: ui, part: 3, done: true }
+"artifact open-upload abort": { class: ui, part: 3, done: true }
+"artifact open-upload list": { class: ui, part: 3, done: true }
+"artifact version delete": { class: ui, part: 3, done: true }
+"artifact version list": { class: ui, part: 3, done: true }
 "audit list": { class: ui, part: 8, done: true }
 "bundle init": { class: git, reason: "local deployment tooling (compose.yaml, .env)" }
 "check list":
@@ -77,13 +77,13 @@
 "connection test": { class: ui, part: 6, done: true }
 "connection update": { class: ui, part: 6, done: true }
 "deploy": { class: git, reason: "deploy of a new commit" }
-"deployments list": { class: read, part: 5, done: true }
-"deployments set-run-as": { class: ui, part: 7, done: true }
+"deployment list": { class: read, part: 5, done: true }
+"deployment set-run-as": { class: ui, part: 7, done: true }
 "deploys list": { class: read, part: 5, done: true }
 "deploys show": { class: read, part: 5, done: true }
 "env create": { class: ui, part: 8, done: true }
 "env delete": { class: ui, part: 8, done: true }
-"env get": { class: ui, part: 8, done: true }
+"env show": { class: ui, part: 8, done: true }
 "env list": { class: ui, part: 8, done: true }
 "env orphaned-locations": { class: ui, part: 8, done: true }
 "env protect": { class: ui, part: 8, done: true }
@@ -126,9 +126,9 @@
 "group list": { class: ui, part: 7, done: true }
 "group members": { class: ui, part: 7, done: true }
 "group remove-member": { class: ui, part: 7, done: true }
-"index add": { class: ui, part: 8, done: true, note: "Add index, in Settings › Package indexes" }
+"index create": { class: ui, part: 8, done: true, note: "Add index, in Settings › Package indexes" }
 "index list": { class: ui, part: 8, done: true, note: "Settings › Package indexes" }
-"index remove": { class: ui, part: 8, done: true, note: "Remove, on an index's page" }
+"index delete": { class: ui, part: 8, done: true, note: "Remove, on an index's page" }
 "index show":
   {
     class: ui,
@@ -158,7 +158,7 @@
 "load": { class: git, reason: "load of a local file; UI file load is #224/#29, optional in M7" }
 "login": { class: ui, part: 1, done: true }
 "logout": { class: ui, part: 1, done: true }
-"me set":
+"me update":
   { class: ui, part: 1, done: true, note: "the user menu's Language of table and column texts" }
 "model list": { class: read, part: 9, done: true }
 "model show": { class: read, part: 9, done: true }
@@ -187,7 +187,7 @@
     class: git,
     reason: "a rename runs from the command that Needs your attention names for a name with a dot in one part (#563); no screen renames",
   }
-"ns get":
+"ns show":
   {
     class: read,
     part: 3,
@@ -197,7 +197,7 @@
 "ns list": { class: read, part: 3, done: true, note: "properties are set from the CLI" }
 "orphans": { class: ui, part: 3, done: true }
 "passkey list": { class: ui, part: 1, done: true }
-"passkey remove": { class: ui, part: 1, done: true }
+"passkey delete": { class: ui, part: 1, done: true }
 "principal create":
   {
     class: ui,
@@ -206,12 +206,12 @@
     note: "service accounts only; a person comes in through an invite (Settings › Sign-in › Invites)",
   }
 "principal deactivate": { class: ui, part: 7, done: true }
-"principal get": { class: ui, part: 7, done: true }
+"principal show": { class: ui, part: 7, done: true }
 "principal list": { class: ui, part: 7, done: true }
 "principal unlink-provider":
   { class: ui, part: 7, note: "OIDC sign-in (#32): Access › a person, Unlink", done: true }
 "profile list": { class: git, reason: "local CLI credential file" }
-"profile remove": { class: git, reason: "local CLI credential file" }
+"profile delete": { class: git, reason: "local CLI credential file" }
 "profile use": { class: git, reason: "local CLI credential file" }
 "project-version show":
   {
@@ -237,15 +237,16 @@
 "query status": { class: ui, part: 4, done: true }
 "query submit": { class: ui, part: 4, done: true }
 "query wait": { class: ui, part: 4, done: true }
-"raw ls": { class: ui, part: 3, done: true, note: "Browse… beside Location in New external table" }
+"raw list":
+  { class: ui, part: 3, done: true, note: "Browse… beside Location in New external table" }
 "recovery create": { class: ui, part: 1, done: true }
 "recovery list": { class: ui, part: 1, done: true }
 "recovery withdraw": { class: ui, part: 1, done: true }
-"repo add": { class: ui, part: 8, done: true }
+"repo create": { class: ui, part: 8, done: true }
 "repo deploy-key": { class: ui, part: 2, done: true }
 "repo host-keys": { class: ui, part: 2, done: true }
 "repo list": { class: ui, part: 8, done: true }
-"repo remove": { class: ui, part: 8, done: true }
+"repo delete": { class: ui, part: 8, done: true }
 "repo show": { class: ui, part: 8, done: true }
 "repo test": { class: ui, part: 2, done: true }
 "repo update": { class: ui, part: 8, done: true }
@@ -299,7 +300,7 @@
 "table delete": { class: ui, part: 3, done: true }
 "table describe": { class: ui, part: 3, done: true }
 "table expiring": { class: ui, part: 3, done: true }
-"table get": { class: read, part: 3, done: true }
+"table show": { class: read, part: 3, done: true }
 "table health": { class: read, part: 3, done: true }
 "table profile list":
   {
@@ -349,7 +350,8 @@
 "task-token mint":
   { class: exception, reason: "debugging tool; minted by the platform for running tasks" }
 "task-token revoke": { class: ui, part: 7, done: true }
-"term get": { class: read, part: 3, done: true, note: "a term's page, from the Catalog's Glossary" }
+"term show":
+  { class: read, part: 3, done: true, note: "a term's page, from the Catalog's Glossary" }
 "term list":
   { class: read, part: 3, done: true, note: "the Catalog's Glossary view, with its search field" }
 "token issue":
@@ -938,7 +940,7 @@
     done: true,
     note: "Home's Needs your attention lists them for readers of the environment",
   }
-"stored-credential rotated":
+"stored-credential mark-rotated":
   { class: ui, part: 2, done: true, note: "I rotated it on the row of Needs your attention" }
 "GET /api/v1/environments/{env}/stored-credentials":
   {

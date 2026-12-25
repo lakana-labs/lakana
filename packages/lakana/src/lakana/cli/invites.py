@@ -56,7 +56,7 @@ def list_invites(ctx: typer.Context) -> None:
         The Typer context.
     """
     state = state_of(ctx)
-    _output.emit(state, list(state.client().invites.iter(page_size=WHOLE_LIST_PAGE)))
+    _output.emit_list(state, list(state.client().invites.iter(page_size=WHOLE_LIST_PAGE)))
 
 
 @invite_app.command("withdraw")

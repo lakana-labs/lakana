@@ -9,6 +9,12 @@ Usage: `lakana term [OPTIONS] COMMAND [ARGS]...`
 
 Read the glossary: business terms and the tables and columns they point to.
 
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana term get` | 2026-12-24 | 1.0.0 | `lakana term show` |
+
 ## `lakana term list`
 
 Usage: `lakana term list [OPTIONS]`
@@ -18,14 +24,20 @@ List the glossary's terms, sorted by key, with their names in your language.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `--owner` | text | none | Only terms with exactly this owner. |
-| `--repository` | text | none | Only terms this repository defines. |
+| `--repo` | text | none | Only terms this repository defines. |
 | `--search` | text | none | Only terms whose key, name, synonym or definition contains TEXT. |
 | `--lang` | text | none | Show the texts in this language, such as de or fr-CH. |
 | `--env` | text | none | Environment (default: the profile's). |
 
-## `lakana term get`
+Deprecated spellings, which still work until they are removed:
 
-Usage: `lakana term get [OPTIONS] {key}`
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana term list --repository` | 2026-12-24 | 1.0.0 | `--repo` |
+
+## `lakana term show`
+
+Usage: `lakana term show [OPTIONS] {key}`
 
 Show term KEY: its definition, synonyms, owner, links and related terms.
 

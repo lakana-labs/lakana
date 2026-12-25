@@ -166,7 +166,7 @@ def test_stop_that_times_out_names_the_pid_and_never_kills(
 
     result = _stop(tmp_path, tmp_path / "data")
 
-    assert result.exit_code == 1
+    assert result.exit_code == 14
     assert str(proc.pid) in result.output
     assert "kill" in result.output
     assert proc.poll() is None
@@ -181,7 +181,7 @@ def test_stop_without_a_recorded_owner_points_to_ctrl_c(tmp_path: Path, holder: 
 
     result = _stop(tmp_path, tmp_path / "data")
 
-    assert result.exit_code == 2
+    assert result.exit_code == 7
     assert "Ctrl-C" in result.output
     assert proc.poll() is None
 
@@ -203,7 +203,7 @@ def test_stop_is_refused_where_signals_are_not_supported(
 
     result = _stop(tmp_path, tmp_path / "data")
 
-    assert result.exit_code == 2
+    assert result.exit_code == 3
     assert "Ctrl-C" in result.output
 
 
@@ -308,7 +308,7 @@ def test_a_recorded_pid_that_is_not_lakana_is_not_signalled(
 
     result = _stop(tmp_path, tmp_path / "data")
 
-    assert result.exit_code == 2
+    assert result.exit_code == 7
     assert str(proc.pid) in result.output
     assert "Ctrl-C" in result.output
     assert proc.poll() is None
@@ -394,7 +394,7 @@ def test_a_recorded_owner_that_is_gone_is_not_signalled(
 
     result = _stop(tmp_path, tmp_path / "data")
 
-    assert result.exit_code == 2
+    assert result.exit_code == 7
     output = " ".join(result.output.split())  # a long data directory path wraps the message
     assert str(proc.pid) in output and "is gone" in output
     assert "Ctrl-C" in output
@@ -428,7 +428,7 @@ def test_a_refused_signal_is_reported_with_the_next_step(
 
     result = _stop(tmp_path, tmp_path / "data")
 
-    assert result.exit_code == 2
+    assert result.exit_code == 11
     output = " ".join(result.output.split())  # a long data directory path wraps the message
     assert f"Can't signal process {proc.pid}" in output
     assert "Operation not permitted" in output
@@ -454,7 +454,7 @@ def test_a_live_instance_without_a_lock_owner_is_refused(
     result = _stop(tmp_path, data_dir)
 
     output = " ".join(result.output.split())
-    assert result.exit_code == 2
+    assert result.exit_code == 7
     assert "http://localhost:8765" in output
     assert "did not record which process to stop" in output
     assert "Ctrl-C" in output

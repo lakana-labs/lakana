@@ -163,7 +163,7 @@ def test_a_second_spelling_of_a_registered_url_is_refused_and_names_the_index(
         service.create(admin, name="other", url="https://PKGS.example.org/simple/")
     assert str(caught.value) == (
         "The package index 'team' already has this URL. Use that index, or remove it first "
-        "(`lakana index remove team`)."
+        "(`lakana index delete team`)."
     )
     assert caught.value.field == "url"
     with pytest.raises(
@@ -647,7 +647,7 @@ def test_a_name_that_needs_quoting_is_quoted_in_the_command_the_message_suggests
         service.create(admin, name="other", url=_URL)
     assert str(caught.value) == (
         "The package index 'a b; rm -rf ~' already has this URL. Use that index, or remove it "
-        "first (`lakana index remove 'a b; rm -rf ~'`)."
+        "first (`lakana index delete 'a b; rm -rf ~'`)."
     )
 
 

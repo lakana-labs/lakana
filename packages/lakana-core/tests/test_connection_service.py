@@ -908,7 +908,7 @@ def test_an_address_change_of_a_connection_with_a_secret_needs_manage_secret(
         "secret in the same change instead (`lakana connection update src --env prod ... "
         "--password-stdin`, or --values-stdin), or ask someone who may manage secrets in 'prod' "
         "to make the change, or to bind the secret elsewhere first: lakana secret bind "
-        "src-connection --env prod (with --index NAME, --repository NAME, --connection NAME or "
+        "src-connection --env prod (with --index NAME, --repo NAME, --connection NAME or "
         "--own-env)"
     )
     assert world.denial_reasons()[-1] == "url_moves_bound_secret"
@@ -2335,7 +2335,7 @@ def test_a_message_is_cut_at_1000_characters(world: World) -> None:
 
 _STUCK = (
     "no worker finished this test within 10 minutes; check that a worker is running and read its "
-    "log (`docker compose logs worker`, or the `lakana local` terminal)"
+    "log (`docker compose logs worker`, or the terminal of `lakana server start --local`)"
 )
 
 

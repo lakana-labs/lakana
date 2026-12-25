@@ -2,7 +2,7 @@
 
 What Lakana tells you about the state of a table without reading its rows: when it was last
 written, how big it is, when it was last maintained, how its checks stand, who reads it, and what
-its recent snapshots say, and what to do when they say something is wrong. The numbers of the current snapshot are in `lakana table get`; the rest
+its recent snapshots say, and what to do when they say something is wrong. The numbers of the current snapshot are in `lakana table show`; the rest
 is in `lakana table health`.
 
 ## The numbers of the current snapshot
@@ -396,7 +396,7 @@ counts toward those 60 but does not teach the band, so a table whose recent comm
 loads in the window) until more loads arrive. A column
 that never records a value can never be judged: `range` of a column without a range (text,
 boolean, a nested type) and any column past the 200th. A deploy that knows the columns refuses
-`block` on a column past the 200th (counted as the refusal table below says); for the rest, `lakana table get` marks the entry, as in
+`block` on a column past the 200th (counted as the refusal table below says); for the rest, `lakana table show` marks the entry, as in
 `range of note block (never judged: a string column has no range)`. Use `null_rate` for such a
 column, or set it to `warn` or `off`. Which
 signals block comes from the deployment the run started with; for `null_rate: block` and
@@ -430,12 +430,12 @@ Write `off` unquoted or quoted; `on`, `yes` and `true` are not effects. A deploy
 
 The deploy checks a column only when it knows the asset's columns: from a SQL asset's column
 list. For a `SELECT *` and for a Python asset it cannot; an entry for a column the table does not
-have then has no effect, and `lakana table get` marks it, as in
+have then has no effect, and `lakana table show` marks it, as in
 `range of pricee off (no such column)`.
 
 The effects apply to a managed table from the next deploy on, or from its creation when a run
 creates it after the deploy. A table that no asset builds, whose asset a deploy removed, or whose
-repository was undeployed uses the defaults: every signal warns. `lakana table get NAME` lists
+repository was undeployed uses the defaults: every signal warns. `lakana table show NAME` lists
 every effect that is not the default `warn`, in the order of its keys, as in
 `Health (not the default warn): range of price off, volume block`.
 
@@ -623,7 +623,7 @@ A snapshot without a profile answers 404 with code `table_profile_not_found`:
 
 > gold.orders has no profile of snapshot 4711 in prod; `lakana table profile list gold.orders --env prod` lists the profiled snapshots.
 
-`TableOut.drift` (`lakana table get`, `Table.drift`) gives the deployed `drift:`: `columns` (a
+`TableOut.drift` (`lakana table show`, `Table.drift`) gives the deployed `drift:`: `columns` (a
 list, or `all`), `reference`, `threshold` and `every` in seconds; `null` for a table that does not
 opt in. The Health tab of the web interface shows each `drift` row with its PSI and median (or most
 common value), against the threshold and the usual value.
@@ -672,10 +672,10 @@ compared with, and the profile a `reference:` time names for as long as it names
 | `lakana table health NAME --days N` | The same with the readers of the last N days. |
 | `lakana table health NAME --signals` | Lists the history of the health signals, newest first; a signal whose snapshot a failed check set back has `(set back)` after its state. Narrow it with `--signal S`, `--column C` and `--days N`; page with `--limit N` and `--cursor X`. |
 | `lakana table health NAME --output json` | Every field of the answer as JSON. |
-| `lakana table get NAME` | Lists the effects of `health:` that are not the default `warn`, and marks one that names a column the table does not have. A table that opts into drift gets a `Drift:` line: its columns, its reference, its threshold and `every`. |
+| `lakana table show NAME` | Lists the effects of `health:` that are not the default `warn`, and marks one that names a column the table does not have. A table that opts into drift gets a `Drift:` line: its columns, its reference, its threshold and `every`. |
 | `lakana table profile list NAME` | Lists the table's [drift profiles](#read-a-tables-profiles), newest snapshot first: the snapshot, when, the rows and the sampled rows, and whether `reference:` names it. Page with `--limit N` (1 to 1,000) and `--cursor X`; `--output json` prints the page. |
 | `lakana table profile show NAME [SNAPSHOT]` | Shows one profile, the newest snapshot's without `SNAPSHOT`: per column its kind, rows, share of nulls, and the median with the 10th to 90th percentile or the three most common values; `values hidden` where a policy hides them. `--output json` prints the whole profile. |
-| `lakana table get NAME --output json` | Includes `last_write_at`, `row_count`, `size_bytes`, `file_count`, `health` (the effects that are not `warn`, by `signal` or `signal.column`), `health_missing` (the keys of `health` that name a column the table does not have) and `health_never_judged` (the `block` column entries no commit can judge, with the reason), `owner` (`name` and `kind`, or `null`), `created_at`, `last_read_at`, `readers_7d` and `health_summary` (the [one word](#the-health-in-one-word)). |
+| `lakana table show NAME --output json` | Includes `last_write_at`, `row_count`, `size_bytes`, `file_count`, `health` (the effects that are not `warn`, by `signal` or `signal.column`), `health_missing` (the keys of `health` that name a column the table does not have) and `health_never_judged` (the `block` column entries no commit can judge, with the reason), `owner` (`name` and `kind`, or `null`), `created_at`, `last_read_at`, `readers_7d` and `health_summary` (the [one word](#the-health-in-one-word)). |
 
 Without a right to see the grants the command says that the readers are not shown, and why.
 

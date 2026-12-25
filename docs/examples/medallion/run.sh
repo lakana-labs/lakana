@@ -25,7 +25,7 @@ diff -r --exclude=.github --exclude=.gitlab-ci.yml --exclude=pyproject.toml --ex
 git init -q
 git add -A
 git commit -q -m "A star schema from the medallion template"
-lakana repo add retail --kind local --url "$PWD" >/dev/null
+lakana repo create retail --kind local --url "$PWD" >/dev/null
 
 # Every asset follows the layer rules the template declares.
 out=$(lakana deploy --env dev --dry-run 2>&1)
@@ -47,7 +47,7 @@ assert_rows "SELECT count(*) AS n FROM gold.fact_sales" "[{'n': 12}]"
 assert_rows "SELECT CAST(sum(gross_amount) AS DOUBLE) AS gross, CAST(sum(net_amount) AS DOUBLE) AS net FROM gold.fact_sales" "[{'gross': 252.0, 'net': 240.0}]"
 lakana --output json check list --env dev --table gold.fact_sales | python3 -c '
 import json, sys
-rows = json.load(sys.stdin)
+rows = json.load(sys.stdin)["items"]
 names = {c["check"] for c in rows}
 assert {"key_unique", "ref_store_id", "ref_product_id", "ref_customer_id", "measures"} <= names, names
 assert all(c["outcome"] == "passed" for c in rows), rows

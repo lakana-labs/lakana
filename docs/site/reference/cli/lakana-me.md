@@ -9,9 +9,15 @@ Usage: `lakana me [OPTIONS] COMMAND [ARGS]...`
 
 Your own preferences on the instance.
 
-## `lakana me set`
+Deprecated spellings, which still work until they are removed:
 
-Usage: `lakana me set [OPTIONS]`
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana me set` | 2026-12-24 | 1.0.0 | `lakana me update` |
+
+## `lakana me update`
+
+Usage: `lakana me update [OPTIONS]`
 
 Set the language you see catalog texts in, or remove it.
 

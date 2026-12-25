@@ -53,7 +53,7 @@ def upgrade() -> None:
             f"secret(s) have an inconsistent use (secret ids: {', '.join(sorted(broken))}). "
             "A use is either both columns unset, the environment alone, or an index or "
             "repository with its id. Nothing was changed. Bind each of these secrets again "
-            "(`lakana secret bind <name> --index <name>`, `--repository <name>` or "
+            "(`lakana secret bind <name> --index <name>`, `--repo <name>` or "
             "`--own-env`) on the release you are upgrading from, then run the upgrade again."
         )
     with op.batch_alter_table("secrets") as batch_op:

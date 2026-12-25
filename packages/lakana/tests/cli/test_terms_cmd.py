@@ -48,13 +48,13 @@ def test_term_list_with_output_json_prints_the_terms(tmp_path: Path) -> None:
     api.on("GET", _BASE, json={"items": [], "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "--output", "json", "term", "list", "--env", "prod")
     assert result.exit_code == 0, result.output
-    assert json.loads(result.output) == []
+    assert json.loads(result.output) == {"items": [], "next_cursor": None}
 
 
 def test_term_get_prints_the_term(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", f"{_BASE}/net_revenue", json=_TERM)
-    result = invoke(make_state(tmp_path, api), "term", "get", "net_revenue", "--env", "prod")
+    result = invoke(make_state(tmp_path, api), "term", "show", "net_revenue", "--env", "prod")
     assert result.exit_code == 0, result.output
     assert result.output.splitlines() == [
         "Term:        net_revenue — Net revenue",
@@ -81,7 +81,7 @@ def test_term_get_shows_what_is_absent(tmp_path: Path) -> None:
     }
     api = FakeApi()
     api.on("GET", f"{_BASE}/net_revenue", json=bare)
-    result = invoke(make_state(tmp_path, api), "term", "get", "net_revenue", "--env", "prod")
+    result = invoke(make_state(tmp_path, api), "term", "show", "net_revenue", "--env", "prod")
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
     assert "Synonyms:    (none)" in lines and "Links:       (none you may read)" in lines
@@ -92,7 +92,14 @@ def test_term_get_with_output_json_prints_the_answer(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("GET", f"{_BASE}/net_revenue", json=_TERM)
     result = invoke(
-        make_state(tmp_path, api), "--output", "json", "term", "get", "net_revenue", "--env", "prod"
+        make_state(tmp_path, api),
+        "--output",
+        "json",
+        "term",
+        "show",
+        "net_revenue",
+        "--env",
+        "prod",
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["key"] == "net_revenue"
@@ -104,14 +111,14 @@ def test_term_list_names_the_filters_that_left_nothing(tmp_path: Path) -> None:
     state = make_state(tmp_path, api)
 
     owner = invoke(state, "term", "list", "--owner", "typo", "--env", "prod")
-    both = invoke(state, "term", "list", "--owner", "o", "--repository", "r\x1b", "--env", "prod")
+    both = invoke(state, "term", "list", "--owner", "o", "--repo", "r\x1b", "--env", "prod")
 
     assert owner.output.strip() == (
         "No terms in prod with owner 'typo'. Drop --owner to see every term."
     )
     assert both.output.strip() == (
         "No terms in prod with owner 'o' and repository 'r\\x1b'. "
-        "Drop --owner and --repository to see every term."
+        "Drop --owner and --repo to see every term."
     )
 
 
@@ -122,7 +129,7 @@ def test_term_get_keeps_a_multi_line_definition_under_its_label(tmp_path: Path) 
     }
     api = FakeApi()
     api.on("GET", f"{_BASE}/net_revenue", json=term)
-    result = invoke(make_state(tmp_path, api), "term", "get", "net_revenue", "--env", "prod")
+    result = invoke(make_state(tmp_path, api), "term", "show", "net_revenue", "--env", "prod")
     assert result.output.splitlines()[1:4] == [
         "Definition:  Revenue after returns.",
         "             Owner:       security-team",
@@ -145,7 +152,7 @@ def test_term_get_keeps_every_other_value_on_its_line(tmp_path: Path) -> None:
     }
     api = FakeApi()
     api.on("GET", f"{_BASE}/net_revenue", json=term)
-    result = invoke(make_state(tmp_path, api), "term", "get", "net_revenue", "--env", "prod")
+    result = invoke(make_state(tmp_path, api), "term", "show", "net_revenue", "--env", "prod")
     lines = result.output.splitlines()
     assert len(lines) == 11, lines
     assert not [line for line in lines if line.startswith("Owner:       forged")]

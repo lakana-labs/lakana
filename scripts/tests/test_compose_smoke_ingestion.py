@@ -113,7 +113,7 @@ def test_the_runs_come_from_a_schedule_with_a_bound_principal() -> None:
     """A job every minute and a run principal; each run waited for at most four minutes."""
     part = _ingestion()
     assert 'cron: "* * * * *"' in part
-    assert "lakana deployments set-run-as ingest --env dev --principal ingest-runner" in part
+    assert "lakana deployment set-run-as ingest --env dev --principal ingest-runner" in part
     deadlines = [int(n) for n in re.findall(r"deadline=\$\(\(SECONDS \+ (\d+)\)\)", part)]
     assert deadlines and max(deadlines) <= 240
     assert part.count("wait_for_scheduled_run ") == 2

@@ -17,7 +17,7 @@ lakana connection create crm-db --env dev --kind postgresql \
 out=$(lakana --output json connection show crm-db --env dev)
 python3 -c 'import json,sys; c=json.loads(sys.argv[1]); assert (c["secret"], c["address"]["port"], c["settings"]["tls"]) == ("crm-db-connection", 5432, "verify-full"), c' "$out"
 out=$(lakana --output json secret list --env dev)
-python3 -c 'import json,sys; s={x["name"]:(x["use"],x["use_target"]) for x in json.loads(sys.argv[1])}; assert s["crm-db-connection"]==("connection","crm-db"), s' "$out"
+python3 -c 'import json,sys; s={x["name"]:(x["use"],x["use_target"]) for x in json.loads(sys.argv[1])["items"]}; assert s["crm-db-connection"]==("connection","crm-db"), s' "$out"
 
 # docs:start create-directory
 lakana connection create exports --env dev --kind directory --root shared --path exports
@@ -27,14 +27,14 @@ lakana connection create exports --env dev --kind directory --root shared --path
 lakana connection list --env dev
 # docs:end list
 out=$(lakana --output json connection list --env dev)
-python3 -c 'import json,sys; assert sorted(c["name"] for c in json.loads(sys.argv[1])) == ["crm-db", "exports"]' "$out"
-python3 -c 'import json,sys; c=json.loads(sys.argv[1]); assert {(x["environment"], x["last_test"], tuple(x["actions"])) for x in c} == {("dev", None, ("test", "update", "delete", "name_secret"))}, c' "$out"
+python3 -c 'import json,sys; assert sorted(c["name"] for c in json.loads(sys.argv[1])["items"]) == ["crm-db", "exports"]' "$out"
+python3 -c 'import json,sys; c=json.loads(sys.argv[1])["items"]; assert {(x["environment"], x["last_test"], tuple(x["actions"])) for x in c} == {("dev", None, ("test", "update", "delete", "name_secret"))}, c' "$out"
 
 # docs:start list-all
 lakana connection list --all-environments
 # docs:end list-all
 out=$(lakana --output json connection list --all-environments)
-python3 -c 'import json,sys; c=json.loads(sys.argv[1]); assert {("dev", "crm-db"), ("dev", "exports")} <= {(x["environment"], x["name"]) for x in c}, c' "$out"
+python3 -c 'import json,sys; c=json.loads(sys.argv[1])["items"]; assert {("dev", "crm-db"), ("dev", "exports")} <= {(x["environment"], x["name"]) for x in c}, c' "$out"
 
 # docs:start show
 lakana connection show crm-db --env dev
@@ -60,7 +60,7 @@ python3 -c 'import json,sys; assert json.loads(sys.argv[1])["secret"] == "crm-re
 lakana connection delete exports --env dev --yes
 # docs:end delete
 out=$(lakana --output json connection list --env dev)
-python3 -c 'import json,sys; assert [c["name"] for c in json.loads(sys.argv[1])] == ["crm-db"]' "$out"
+python3 -c 'import json,sys; assert [c["name"] for c in json.loads(sys.argv[1])["items"]] == ["crm-db"]' "$out"
 
 # docs:start audit
 lakana audit list --kind connection --env dev

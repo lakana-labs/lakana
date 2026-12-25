@@ -86,14 +86,14 @@ NO_RUN_PRINCIPAL = "no_run_principal"
 """A job has a schedule and the deployment has no run principal bound, so it does not start."""
 NO_RUN_PRINCIPAL_JOB_MESSAGE = (
     "This job has a schedule but no run principal is bound, so it does not run by itself; an "
-    "admin can bind one with `lakana deployments set-run-as`."
+    "admin can bind one with `lakana deployment set-run-as`."
 )
 RUN_PRINCIPAL_UNUSABLE = "run_principal_unusable"
 """A job has a schedule and the bound run principal is inactive or not a service account."""
 RUN_PRINCIPAL_UNUSABLE_JOB_MESSAGE = (
     "This job has a schedule, but the run principal bound to the deployment is inactive or is "
     "not a service account, so it does not run by itself; an admin can bind another with "
-    "`lakana deployments set-run-as`."
+    "`lakana deployment set-run-as`."
 )
 
 MAX_UPSTREAM_NAMES = 5

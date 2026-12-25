@@ -4,7 +4,7 @@ A `null_rate`, `range` or `drift` row is **hidden** — `observed`, `band` and `
 `values_hidden` is `True` — when a row filter applies to the reader (every column), or when a
 column mask applies to the reader on that column (compared case-insensitively, because the query
 engine reads names that way), or when the reader's policies cannot be read (fail closed).
-`volume`, `freshness` and `schema` are never hidden: row counts are already in `table get`, and
+`volume`, `freshness` and `schema` are never hidden: row counts are already in `table show`, and
 the column list is the table's schema.
 
 Rows keep the name a column had when they were recorded. A mask bound to field ids

@@ -491,7 +491,9 @@ def _cli_parameter(param: Parameter) -> Item:
     return _deprecated(item, param.callback)
 
 
-def _command_items(command: Command, path: str) -> dict[str, Item]:
+def _command_items(
+    command: Command, path: str, parent: Mapping[str, str] | None = None
+) -> dict[str, Item]:
     """Describe a command and every command below it, hidden ones included.
 
     Parameters
@@ -500,6 +502,8 @@ def _command_items(command: Command, path: str) -> dict[str, Item]:
         A click command or group.
     path
         The words that reach it, for example ``lakana runs list``.
+    parent
+        The deprecation marker of the group the command is in, when that is an old name.
 
     Returns
     -------
@@ -516,9 +520,12 @@ def _command_items(command: Command, path: str) -> dict[str, Item]:
     if command.hidden:
         item["hidden"] = True
     items = {path: _deprecated(item, command)}
+    if parent is not None and "deprecated" not in item:
+        instead = f"{parent['instead']} {path.rsplit(' ', 1)[-1]}"
+        item["deprecated"] = {**parent, "instead": instead}
     if group:
         for name, child in command.commands.items():
-            items |= _command_items(child, f"{path} {name}")
+            items |= _command_items(child, f"{path} {name}", item.get("deprecated"))
     return items
 
 
@@ -907,7 +914,8 @@ def real_snapshot(surface: str) -> str:
         api = sdk_api(lakana, Client, "lakana.resources", DOCUMENTED_MODULES, TYPES_MODULE)
         return render_snapshot(surface, sdk_items(api, "lakana", Client))
     if surface == "cli":
-        from lakana.cli.app import EXIT_CODES, build_app
+        from lakana.cli._exit_codes import EXIT_CODES
+        from lakana.cli.app import build_app
 
         return render_snapshot(surface, cli_items(build_app(), EXIT_CODES))
     if surface == "settings":

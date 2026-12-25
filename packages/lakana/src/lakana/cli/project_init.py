@@ -21,6 +21,9 @@ from typing import Annotated
 import typer
 
 from lakana import __version__
+from lakana.cli import _output
+from lakana.cli._exit_codes import TIMEOUT_EXIT_CODE
+from lakana.cli._local_files import file_error, writing
 from lakana.cli._medallion import MEDALLION_QUERY, medallion_files
 from lakana.cli._sample import SAMPLE, SAMPLE_QUERY
 from lakana.cli._state import CliError, CliState, is_loopback_url, selected_url, state_of
@@ -523,7 +526,7 @@ commit both files.
 2. Register the repository, deploy and run. The first run builds the Python asset's environment,
    which takes a few minutes more:
 
-       lakana repo add {{repo}} --kind local --url <this directory>
+       lakana repo create {{repo}} --kind local --url <this directory>
        lakana deploy --env dev
        lakana run --env dev
 
@@ -642,7 +645,7 @@ A Lakana project whose asset `{table}` reads {source} through the connection `{c
 
 3. Register the repository, deploy and run:
 
-       lakana repo add {{repo}} --kind local --url <this directory>
+       lakana repo create {{repo}} --kind local --url <this directory>
        lakana deploy --env dev
        lakana run --env dev
 
@@ -914,12 +917,13 @@ def _lock(directory: Path, uv: str) -> None:
     Raises
     ------
     CliError
-        Exit 1 if uv cannot be run, fails or takes longer than `_LOCK_TIMEOUT`; the message
-        names uv's reason, the network it needs and the next step.
+        Exit 3 if uv cannot be run or fails, 14 if it takes longer than `_LOCK_TIMEOUT`; the
+        message names uv's reason, the network it needs and the next step.
     """
     workspace = _workspace_above(directory)
     parent_lock = None if workspace is None else workspace / "uv.lock"
     saved = _read_bytes(parent_lock)
+    code = 3
     try:
         result = subprocess.run(  # nosec B603 -- fixed argv, uv found on the PATH
             [uv, "lock", "--project", str(directory)],
@@ -930,6 +934,7 @@ def _lock(directory: Path, uv: str) -> None:
             timeout=_LOCK_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
+        code = TIMEOUT_EXIT_CODE
         reason = f"uv lock did not finish within {_LOCK_TIMEOUT // 60} minutes"
     except OSError as exc:
         reason = f"uv could not be run: {exc}"
@@ -945,7 +950,7 @@ def _lock(directory: Path, uv: str) -> None:
                 f"uv lock succeeded but wrote no uv.lock in {directory}{where}; nothing was "
                 "left in the project. Run `lakana init` in a folder outside that workspace, or "
                 "add this folder to the workspace's `exclude` and run the same command again.",
-                1,
+                3,
             )
         reason = f"uv lock failed: {_uv_error(result.stderr)}"
     message = (
@@ -961,7 +966,7 @@ def _lock(directory: Path, uv: str) -> None:
             "set UV_FIND_LINKS=wheelhouse and run the command again; commit the folder with the "
             "lock."
         )
-    raise CliError(message, 1)
+    raise CliError(message, code)
 
 
 def _read_bytes(path: Path | None) -> bytes | None:
@@ -1062,10 +1067,10 @@ def write_project(
     Raises
     ------
     CliError
-        Exit 2 if any target (or, for ``python``, `uv.lock`) exists or, for ``python``, the
-        directory is a member of a uv workspace above it; exit 3 if a parent is not
-        a directory or is a symbolic link (nothing is written in either case); exit 3 on a
-        filesystem error and exit 1 if the lock fails. On those, and on an interrupt, what was
+        Exit 8 if any target (or, for ``python``, `uv.lock`) exists or, for ``python``, the
+        directory is a member of a uv workspace above it; exit 8 if a parent is not
+        a directory or is a symbolic link (nothing is written in either case); exit 8 on a
+        filesystem error and exit 3 or 14 if the lock fails. On those, and on an interrupt, what was
         written is removed, with the folders it created.
     """
     templates = TEMPLATES | (PAT_CI_TEMPLATES if ci_auth == "pat" else {})
@@ -1096,30 +1101,34 @@ def write_project(
                 f"{directory} lies in the uv workspace of {workspace}, whose members include it, "
                 "so `uv lock` would lock that workspace instead of this project. Add the folder "
                 f'to that workspace\'s `exclude = ["{relative}"]` under [tool.uv.workspace], or '
-                "run `lakana init` outside the workspace; then run the same command again."
+                "run `lakana init` outside the workspace; then run the same command again.",
+                8,
+                kind="FileError",
             )
     reserved = [directory / "uv.lock"] if template == Template.python else []
     existing = [str(path) for path in [*targets, *reserved] if os.path.lexists(path)]
     if existing:
         raise CliError(
             f"Refusing to overwrite: {', '.join(existing)}. To start over, remove them (or the "
-            "folder, if nothing else in it is yours), or choose another directory."
+            "folder, if nothing else in it is yours), or choose another directory.",
+            8,
+            kind="FileError",
         )
     parents = {directory} | {
         directory / parent for relative in texts for parent in Path(relative).parents if parent.name
     }
     for parent in sorted(parents):
         if parent != directory and parent.is_symlink():
-            raise CliError(
-                f"Can't write the project into {directory}: {parent} is a symbolic link, which "
-                "could carry a file outside the project; remove the link or choose another "
-                "directory",
-                3,
+            error = file_error(
+                "write",
+                parent,
+                "it is a symbolic link, which could carry a file outside the project",
+                hint="remove the link or choose another directory",
             )
+            raise error
         if os.path.lexists(parent) and not parent.is_dir():
-            raise CliError(
-                f"Can't write the project into {directory}: {parent} is not a directory", 3
-            )
+            error = file_error("write", parent, "it is not a directory")
+            raise error
     above = [folder for folder in directory.parents if not os.path.lexists(folder)]
     created = [*reversed(above)] + [p for p in sorted(parents) if not os.path.lexists(p)]
     if on_checked is not None:
@@ -1127,14 +1136,12 @@ def write_project(
     written: list[Path] = []
     done = False
     try:
-        try:
+        with writing(directory):
             for path, text in targets.items():
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open("x") as handle:
                     handle.write(text)
                 written.append(path)
-        except OSError as exc:
-            raise CliError(f"Can't write the project into {directory}: {exc}", 3) from exc
         if template == Template.python:
             _lock(directory, uv)
         done = True
@@ -1202,7 +1209,7 @@ def _points_off_this_machine(state: CliState) -> bool:
     """
     try:
         url = selected_url(state, include_default=True)
-    except ConfigError:
+    except (ConfigError, CliError):
         return False
     return url is not None and not is_loopback_url(url)
 
@@ -1268,7 +1275,7 @@ def init(
     CliError
         If the name is not a valid repository name, `--sample` comes with `--template`, or
         `--no-sample` with `--template python` (exit 2); for ``python``, if `uv` is not on the
-        PATH or the lock fails (exit 1).
+        PATH or the lock fails (exit 3, or 14 after a timeout).
     """
     target = directory.resolve()
     name = repo or target.name
@@ -1297,7 +1304,7 @@ def init(
                 "--template python locks the project's Python packages with uv, which is not on "
                 "your PATH. Install uv (https://docs.astral.sh/uv/getting-started/installation/), "
                 "then run the same command again.",
-                1,
+                3,
             )
         uv = found
 
@@ -1307,7 +1314,8 @@ def init(
                 "The template python locks the project's Python packages with `uv lock` once it "
                 "is written. That needs network access to the public package index and can take "
                 "a few minutes: uv resolves every package the Python asset needs and pins it in "
-                "uv.lock."
+                "uv.lock.",
+                err=True,
             )
 
     skipped = template is None and sample is None and _points_off_this_machine(state_of(ctx))
@@ -1324,7 +1332,7 @@ def init(
     setup = [
         f"  cd {shlex.quote(str(target))}",
         "  git init && git add -A && git commit -m 'Initial project'",
-        f"  lakana repo add {name} --kind local --url {shlex.quote(str(target))}",
+        f"  lakana repo create {name} --kind local --url {shlex.quote(str(target))}",
     ]
     if template is Template.python:
         lines = [
@@ -1365,7 +1373,7 @@ def init(
             "  " + _create_command(INGEST_TEMPLATES[template]["README.md"]),
             "  uv lock",
             "  git init && git add -A && git commit -m 'Initial project'",
-            f"  lakana repo add {name} --kind local --url {shlex.quote(str(target))}",
+            f"  lakana repo create {name} --kind local --url {shlex.quote(str(target))}",
             "  lakana deploy --env dev",
             "  lakana run --env dev",
         ]
@@ -1423,7 +1431,7 @@ def init(
                 "([[tool.uv.index]], such as a flat folder with the wheel), or pin a released "
                 "version."
             )
-    typer.echo("\n".join(lines))
+    _output.done(state_of(ctx), "\n".join(lines))
 
 
 def register(app: typer.Typer) -> None:

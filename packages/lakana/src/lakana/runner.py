@@ -275,18 +275,18 @@ _TRAINING_SET_REFUSED_HINT = (
 _RUN_REFUSED_HINTS = {
     "The submitting principal no longer exists.": (
         " The run's principal no longer exists: ask an administrator of the environment to "
-        "bind another run principal (lakana deployments set-run-as)."
+        "bind another run principal (lakana deployment set-run-as)."
     ),
     "Principal is no longer active.": (
         " The run's principal is deactivated, which cannot be undone: ask an administrator of "
-        "the environment to bind another run principal (lakana deployments set-run-as)."
+        "the environment to bind another run principal (lakana deployment set-run-as)."
     ),
     "Task token no longer valid.": (
         " The run's task token stopped being valid before the read ran (it was revoked or "
         "expired, or the run's principal was deactivated): run the task again, and if it is "
         "refused the same way, ask an administrator of the environment whether the run's "
         "principal is still active; if it is not, ask them to bind another run principal "
-        "(lakana deployments set-run-as)."
+        "(lakana deployment set-run-as)."
     ),
 }
 """What to do when the worker refused the whole read for its principal or its token.

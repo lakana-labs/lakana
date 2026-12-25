@@ -8,7 +8,7 @@ cd "$WORK"
 paths() {
   # paths: print the namespaces of dev, one path per line.
   lakana --output json ns list --env dev \
-    | python3 -c 'import json,sys; print("\n".join(entry["path"] for entry in json.load(sys.stdin)))'
+    | python3 -c 'import json,sys; print("\n".join(entry["path"] for entry in json.load(sys.stdin)["items"]))'
 }
 
 # docs:start create
@@ -28,7 +28,7 @@ lakana ns list --env dev --parent gold --depth 1
 out=$(lakana --output json ns list --env dev --parent gold --depth 1)
 python3 -c '
 import json, sys
-assert [entry["path"] for entry in json.loads(sys.argv[1])] == ["gold.sales"], sys.argv[1]
+assert [entry["path"] for entry in json.loads(sys.argv[1])["items"]] == ["gold.sales"], sys.argv[1]
 ' "$out"
 
 # A namespace that holds a table is refused, with the sentence the page quotes.
@@ -71,7 +71,7 @@ fi
 lakana table rename gold.people.orders --to sales_orders --env dev
 # docs:end rename-table
 
-lakana --output json table get gold.people.sales_orders --env dev >/dev/null
+lakana --output json table show gold.people.sales_orders --env dev >/dev/null
 
 # A protected environment of its own.
 mkdir -p "$WORK/prod"
@@ -94,5 +94,5 @@ lakana ns delete gold.finance --env prod --yes --break-glass --reason "Created i
 out=$(lakana --output json ns list --env prod)
 python3 -c '
 import json, sys
-assert "gold.finance" not in [entry["path"] for entry in json.loads(sys.argv[1])], sys.argv[1]
+assert "gold.finance" not in [entry["path"] for entry in json.loads(sys.argv[1])["items"]], sys.argv[1]
 ' "$out"

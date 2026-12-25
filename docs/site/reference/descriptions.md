@@ -60,7 +60,7 @@ the first of them. Each text shows in the first of your languages that has it, a
 the rest:
 
 1. `?lang=` (REST), `--lang` (CLI) or `lang=` (SDK), such as `de` or `fr-CH`;
-2. your profile's language, if one is set (`lakana me set --language fr`, see
+2. your profile's language, if one is set (`lakana me update --language fr`, see
    [Your own language](#your-own-language));
 3. the request's `Accept-Language` header, by its weights (REST only; the CLI and the SDK do not
    send one);
@@ -74,14 +74,14 @@ A regional tag falls back to its language: `fr-CH` shows a `fr` text.
 The server's and the table's main language can differ. A project with `main_language: de` and a
 `translations/en.yaml` file, on a server with the default `LAKANA_MAIN_LANGUAGE=en`, shows a reader
 who chose nothing the English texts: `language` is `en`, and a text the English file lacks shows in
-German with `de` as its language (`[de]` in `lakana table get`).
+German with `de` as its language (`[de]` in `lakana table show`).
 
 One answer can therefore mix languages; that is what the `*_language` fields are for. A `lang`
 that is not a language tag is `422`, and the message gives examples such as `fr-CH`; a malformed
 `Accept-Language` is ignored. The tags, the files and the coverage are described in
 [Translations](translations.md).
 
-`lakana table get` prints the label and the description, a column table with a `label` column
+`lakana table show` prints the label and the description, a column table with a `label` column
 when a column has one, and the coverage, such as `Translations: fr 9 of 10`. A text in another
 language than the one asked for ends in its language, such as
 `Description (from the project) [en]: One row per sale.` with `--lang fr`.
@@ -93,14 +93,14 @@ the table then shows in it:
 
 <!-- source: docs/examples/translate-a-table/run.sh#me -->
 ```bash
-lakana me set --language fr
-lakana table get gold.sales --env dev
+lakana me update --language fr
+lakana table show gold.sales --env dev
 ```
 
-From then on, `lakana table get`, the table list and the REST answers show your tables in French
+From then on, `lakana table show`, the table list and the REST answers show your tables in French
 where the project or an edit has a French text, and in the table's main language elsewhere.
 `--lang` on a command, or `?lang=` on a request, still asks for another language.
-`lakana me set --reset` removes your language. The tag is stored in its canonical spelling
+`lakana me update --reset` removes your language. The tag is stored in its canonical spelling
 (`fr-ch` becomes `fr-CH`); a value that is not a tag is refused with examples. `lakana whoami`
 shows your language.
 
@@ -110,7 +110,7 @@ change is not audited: it is a display preference that changes nothing anyone el
 
 | Interface | How |
 |---|---|
-| CLI | `lakana me set --language TAG`, `lakana me set --reset` |
+| CLI | `lakana me update --language TAG`, `lakana me update --reset` |
 | SDK | `client.set_language("fr")`, `client.set_language(None)`; both return `Whoami`, whose `language` is the stored tag |
 | REST | `PATCH /api/v1/whoami` with `{"language": "fr"}` or `{"language": null}`; the field must be sent. `GET /api/v1/whoami` has `language`. |
 
@@ -124,9 +124,9 @@ change is not audited: it is a display preference that changes nothing anyone el
 | `lakana table describe NAME [--column COLUMN] --reset` | Removes the edits of the description and the label. |
 | `lakana table describe NAME … --lang LANGUAGE` | Does the same in that language; without `--lang`, in the table's main language. |
 | `lakana table describe NAME [--column COLUMN] … --label LABEL --label-lang LANGUAGE` | Sets the label in its own language, apart from the description's `--lang`; with `--reset` instead of `--label`, resets the label in that language. |
-| `lakana table get NAME [--lang LANGUAGE]` | Shows the label, the description, the columns' labels and descriptions, and the coverage. |
+| `lakana table show NAME [--lang LANGUAGE]` | Shows the label, the description, the columns' labels and descriptions, and the coverage. |
 | `lakana table list NAMESPACE [--lang LANGUAGE]` | Lists the tables of the namespace; with `--output json`, their texts in that language. |
-| `lakana me set --language TAG` | Sets your own language; `--reset` removes it. |
+| `lakana me update --language TAG` | Sets your own language; `--reset` removes it. |
 
 `--text`, `--label` or both set texts; `--reset` alone removes both edits. Anything else is
 refused with `Give --text TEXT and/or --label LABEL to set, or --reset to go back to the
@@ -153,7 +153,7 @@ label with it")`.
 `label_language` and `--label-lang` need a server of this release or later: an older server ignores
 the field and edits the label in the description's language. The SDK and the CLI check the
 answer, reading the label back in its language when the answer shows another, and raise
-`lakana.errors.InvalidResponse` (the CLI exits `11`) with `The server ignored label_language: it is
+`lakana.errors.ServerTooOld` (the CLI exits `16`) with `The server ignored label_language: it is
 older than this SDK, so the label was saved in fr, the description's language, not in en. …`, which
 also says how to undo the edit. A reset of a label that had no edit in `label_language` cannot be
 told apart this way: on an older server it removes the label's edit in the description's language.

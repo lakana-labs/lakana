@@ -237,6 +237,8 @@ administrator can.
   removed; `retry_after` is a number of seconds (`float`) or `None`, no longer the header's text.
 - `JobStartsNotRecorded` is a `LakanaError` as well as a `TimeoutError`: put its `except` before
   one for `LakanaError`.
+- `client.tables.describe` raises `ServerTooOld` instead of `InvalidResponse` when the server is too
+  old to know `label_language`.
 - `environments.delete` and `deployments.clear_run_as` return `None`. Read
   `environments.list(deleted=True)` or `deployments.list(environment)` for what they returned.
 
@@ -256,15 +258,53 @@ administrator can.
 | Something that is gone (410) | 1 | 6 |
 | An answer that is not the expected JSON | 1 | 11 |
 | A download that did not match its manifest | 1 | 17 |
+| A connection or repository test that is not `ok`; `lakana job notify-test` whose message was not delivered | 1 | 13 |
+| `lakana job notify-test` whose message is still being tried; a sign-in nobody confirmed in time; `lakana server stop` when the instance is still shutting down | 1 | 14 |
+| A sign-in cancelled or refused in the browser | 1 | 4 |
+| An access file with problems, or a file that cannot be read or written (`lakana access`); `lakana query saved show --sql` when the SQL holds a hidden character | 1 | 8 |
+| `lakana access apply` without a terminal, or with `--output json`, and without `--yes` or `--plan-fingerprint`; `lakana bundle init --ui` with an address the interface cannot use | 1 | 2 |
+| `lakana env usage` when you may see no environment; the SQL of a saved query that you may not read | 1 | 5 |
+| `lakana init --template python` when uv is missing or the lock fails | 1 | 3, or 14 after 10 minutes |
+| A table that was created, but whose retention could not be set (`--expire-after`) | 1 | the code of the refusal, such as 5 |
+| `lakana server status` when no instance runs | 1 | 12 |
+| `lakana server start` when the migration fails, or the server or the worker ends by itself | 1, or the code of the process that ended | 11 |
+| Ctrl-C at a question | 1 | 130 |
+| `lakana load` of a spreadsheet or JSON array without the `assets` extra | 2 | 3 |
+| `--output-file` of `lakana sql`, `lakana query result` or `lakana check rows` cannot write a CSV file or a spreadsheet | 1 | 8 |
+| A file named by `--known-hosts-file` or `--ca-file`, the claims of `lakana ci-trust explain`, `lakana.yaml` or the file of `lakana repo host-keys --save` cannot be read or written, is too large, holds something else or exists already | 2 | 8 |
+| `lakana init` or `lakana bundle init` where a project or bundle exists already, or in a member of a uv workspace | 2 | 8 |
+| `lakana init` or `lakana bundle init` in a folder that cannot be written | 3 | 8 |
+| The profile file cannot be read or written | 1, or 3 for its lock file | 8 |
+| The data directory of the local instance, its lock file, its master key or its process file cannot be made, read, written or deleted | 2 or 3 | 8 |
+| `lakana server reset` for a directory that is no local instance's or has a mount inside | 2 | 8 |
+| The data directory of the local instance, its lock file or its master key is a link, belongs to another user or is open to others | 2 | 3 |
+| `lakana server start` with a Python without `os.waitid`; `lakana server stop` where it is not supported | 2 | 3 |
+| `lakana server start` or `lakana server reset` while the instance runs; `lakana server stop` when it is not certain which process to stop | 2 | 7 |
+| `lakana bundle init` when a profile of that name exists | 2 | 7 |
+| Another `lakana` process keeps the profile file locked | 3 | 7 |
+| `lakana server start` when the port is in use; `lakana server stop` when the process cannot be signalled | 2 | 11 |
+| `lakana load`, `lakana table append`, `merge` or `replace` with a file larger than one upload may be | 2 | 10 |
+| `lakana load` into a protected environment without `--yes --break-glass --reason` | 2 | 5 |
+| `lakana artifact version delete` for a version that is deleted already | 2 | 6 |
+| A profile that does not exist, in `lakana profile use` and `lakana profile delete`; an environment that does not exist (`lakana login`), a `--type` the host does not offer (`lakana repo host-keys`) | 2 | 6 |
+| A profile that does not exist, named by `--profile`, `LAKANA_PROFILE` or the file's `default_profile` | 3, or 2 without an environment | 6 |
+| `--values-stdin` with something else than a JSON object of text | 2 | 8 |
+| Standard input that is not UTF-8 text | 1 | 8 |
+| A command that needs something the server is too old to have, or an address without a Lakana API: a route | 6 | 16 |
+| The same: the columns of a table | 11 | 16 |
+| The same: `--label-lang` of `lakana table describe` | 1 | 16 |
+
+1 now means an unexpected error only, and 2 a command line that is wrong whatever the state of the
+server and of this machine. A file or folder of this machine that cannot be read or written is 8 in
+every command, with the message `Cannot read PATH: reason.` (or `write`, `create`, `delete`).
 
 In the JSON error of `--output json`, `error.type` is the name of the exception's class, so it changes
 with the classes: a 503 with a `Retry-After` is `ServerBusy` instead of `ServerError`, and 400, 408, 410
 and 429 are `BadRequest`, `RequestTimeout`, `Gone` and `RateLimited` instead of `LakanaError`. Read
 `error.code`. `lakana env delete --output json`, and clearing a deployment's run-as account with it,
-print `{"status": "ok", "message": ...}` instead of the object when you may not read it afterwards.
+print `{"status": "ok"}` instead of the object when you may not read it afterwards.
 
-A script that only tells zero from non-zero keeps working. The whole table is in [the package's
-README](https://github.com/lakana-labs/lakana/blob/main/packages/lakana/README.md#command-line).
+A script that only tells zero from non-zero keeps working. The whole table is in the [command line reference](../reference/cli.md#exit-codes).
 
 ### Every list has one shape and one paging (breaking)
 
@@ -272,9 +312,9 @@ No migration. Upgrade the SDK and the command line together with the server. Ver
 refused with a 400, `client_older_than_server`, whose message names the version to install. Version
 0.24 and older do not tell the server their version, so they get the new answers and fail with a
 Python error, such as `TypeError: string indices must be integers, not 'str'`. A program that calls
-the REST API itself needs the changes below. The JSON of the command line keeps its shape; the
-methods of the SDK change as [the note on its paging](#one-way-to-page-and-one-order-of-arguments-in-the-python-sdk-breaking)
-says.
+the REST API itself needs the changes below. The JSON of the command line changes as [the note on
+the command line](#one-shape-for-the-command-line-breaking) says, and the methods of the SDK as [the note on its
+paging](#one-way-to-page-and-one-order-of-arguments-in-the-python-sdk-breaking) says.
 
 **The shape.** Every list answers `{"items": [...], "next_cursor": ...}`. The response header
 `X-Next-Cursor` is gone. Before, these answered a bare JSON array:
@@ -379,8 +419,8 @@ list of unions with such a type in them, reads `(not shown: TYPE)`; before, the 
 
 ### One way to page and one order of arguments in the Python SDK (breaking)
 
-No migration. This changes programs that use the Python SDK, asset code that calls it included;
-the command line keeps its commands, its options and its JSON. One thing differs there: an empty
+No migration. This changes programs that use the Python SDK, asset code that calls it included.
+On the command line it changes one thing: an empty
 `--env ""` on a list that spans environments is refused instead of showing every environment.
 The old names are gone, not deprecated: a call by an old name raises `AttributeError`.
 
@@ -473,6 +513,112 @@ such as `ty` or `mypy` finds them all before you run the program.
   `isinstance`. It is the promised place to import them from.
 - **`lakana.ingest`:** its errors, now with `DirectoryError`, and `files.SOURCE_MODIFIED` and
   `files.DEFAULT_MAX_BYTES` are part of [the stability promise](../reference/stability.md#python-sdk).
+
+### One shape for the command line (breaking)
+
+No migration.
+
+**The JSON of a list is an object.** With `--output json` every list prints
+`{"items": [...], "next_cursor": ...}`, the shape the REST API and the SDK have. Most lists printed a
+bare array before, so a script that reads one must be changed when you upgrade the command line;
+there is no old spelling for it. With `jq`, after `lakana --output json runs list |`:
+
+| Before | Now |
+|---|---|
+| `jq -r '.[].id'` | `jq -r '.items[].id'` |
+| `jq '.[0]'` | `jq '.items[0]'` |
+
+`length` becomes `.items | length`. In a script that must work with both versions, start the filter
+with `(.items? // .)`. `next_cursor` is `null` on the last page; otherwise pass it to `--cursor`.
+These lists were objects already, and a field has another name:
+
+| Command | Before | Now |
+|---|---|---|
+| `lakana artifact versions list` | `artifact`, `versions` | `lakana artifact version list`: `items`, `next_cursor`, `artifact` |
+| `lakana orphans` | `orphans`, `hidden`, `next_cursor` | `items`, `next_cursor`, `hidden` |
+| `lakana runs failed` | `items`, `truncated` | `items`, `next_cursor` |
+| `lakana search` | `results`, `limit`, `offset`, `has_more` | `items`, `next_cursor` |
+| `lakana search --by-kind` | `kinds` | `items`, `next_cursor` |
+| `lakana task history` | `attempts`, `next_cursor` | `items`, `next_cursor` |
+
+`lakana audit list --all` and `lakana artifact open-upload list --all` print the same object as
+without `--all`, with `next_cursor` `null`. The rows of a query stay an array of objects, because
+they are your data: `lakana sql`, `lakana query result` and `lakana check rows` are unchanged.
+
+A command that changes something and gets nothing back prints `{"status": "ok"}`, without the
+`message` it had before. `lakana init`, `lakana bundle init`, `lakana server stop`, `lakana server
+reset` and `lakana access export --output-file` print it too, where they printed a sentence.
+
+`lakana runs failed`, `lakana check list` and `lakana search` take `--cursor`; the line "More
+results" of the search now names it instead of `--offset`, which still works. In the SDK,
+`client.search` takes `cursor`, and `SearchPage` has `next_cursor`.
+
+These print one JSON document now, where they printed something else with `--output json`:
+
+| Command | Before | Now |
+|---|---|---|
+| `lakana connection test --all` | an object with one key per connection | `items`, `next_cursor`; each item has the connection's `name` beside the fields of the test |
+| `lakana connection test --all --no-wait` | an array of objects with `connection` | `items`, `next_cursor`; each item has `name` too |
+| `lakana runs logs`, also with `--follow` | the text of the logs | `items`, `next_cursor`, printed at the end, also after Ctrl-C or an error; each item has `asset` and `text` |
+| `lakana access export` | the text of the file | an object with `text` |
+| `lakana server start --local` | the logs of the server and the worker around `status` and `message` | `status` and `url`; the logs go to stderr |
+
+The `url` in the JSON of `lakana login`, `lakana profile list` and `lakana --version` no longer has a
+user name, password, path parameters (`;...`) or query; the profile file keeps the URL as you gave it.
+For an address that cannot be shown safely, such as one with an `@` in its path, `url` is a sentence
+that says so instead of a URL.
+A server address with a query or a fragment (`?...`, `#...`) is refused by the SDK, `lakana login` and
+`lakana bundle init`; end it before the `?` or `#`. This is new for an address with only a `#...`, which worked before.
+`lakana profile list` and `delete` still take one.
+A CI job cannot sign in (`LAKANA_OIDC`, `Client.from_ci_oidc`) at an address with a user or password in
+it, which never worked; with an `http_client` of your own, name the audience as well. An address with
+an `@` in its path needs a named audience too (`LAKANA_OIDC_AUDIENCE`).
+
+**New names.** The old names below work until 1.0.0. Each prints one line on stderr that names the
+new one, and does exactly what the new one does; an old option together with its new one is refused.
+Help, the reference and every message show the new names only.
+
+| Old command | New command |
+|---|---|
+| `lakana env get` | `lakana env show` |
+| `lakana ns get` | `lakana ns show` |
+| `lakana principal get` | `lakana principal show` |
+| `lakana table get` | `lakana table show` |
+| `lakana term get` | `lakana term show` |
+| `lakana index add` | `lakana index create` |
+| `lakana repo add` | `lakana repo create` |
+| `lakana artifact drop` | `lakana artifact delete` |
+| `lakana index remove` | `lakana index delete` |
+| `lakana passkey remove` | `lakana passkey delete` |
+| `lakana profile remove` | `lakana profile delete` |
+| `lakana repo remove` | `lakana repo delete` |
+| `lakana raw ls` | `lakana raw list` |
+| `lakana me set` | `lakana me update` |
+| `lakana stored-credential rotated` | `lakana stored-credential mark-rotated` |
+| `lakana deployments …` | `lakana deployment …` |
+| `lakana artifact versions …` | `lakana artifact version …` |
+| `lakana artifact uploads …` | `lakana artifact open-upload …` |
+
+`lakana artifact upload` still uploads: the uploads that were begun and not finished are
+`lakana artifact open-upload`.
+
+| Old option | New option |
+|---|---|
+| `lakana access export -o` | `lakana access export --output-file` |
+| `lakana check rows --out` | `lakana check rows --output-file` |
+| `lakana grant create --ns` | `lakana grant create --namespace` |
+| `lakana grant list --ns` | `lakana grant list --namespace` |
+| `lakana query list --all` | `lakana query list --ended` |
+| `lakana query result --out` | `lakana query result --output-file` |
+| `lakana repo deploy-key --environment` | `lakana repo deploy-key --env` |
+| `lakana secret bind --repository` | `lakana secret bind --repo` |
+| `lakana secret create --repository` | `lakana secret create --repo` |
+| `lakana sql --out` | `lakana sql --output-file` |
+| `lakana term list --repository` | `lakana term list --repo` |
+| `lakana token list --all` | `lakana token list --every-owner` |
+
+`--all` now means "every item" wherever it stays: `lakana audit list`,
+`lakana artifact open-upload list` and `lakana connection test`.
 
 ## Notes for 0.25.0
 

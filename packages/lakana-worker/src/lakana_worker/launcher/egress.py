@@ -92,7 +92,7 @@ _PHRASES = {
 _HINTS = {
     "build": (
         "a build reaches only the host and port of the package indexes its project uses; "
-        "register the index (lakana index add) or set LAKANA_RUN__INDEX_URL, with the port "
+        "register the index (lakana index create) or set LAKANA_RUN__INDEX_URL, with the port "
         "in its URL"
     ),
     "task": "declare it in @asset(connections=[...]) and create it with lakana connection create",

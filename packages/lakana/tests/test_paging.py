@@ -78,7 +78,13 @@ def _pages(request: httpx.Request) -> httpx.Response:
 
 
 _ALL = dict(_methods(Client(url=_CONFIG.url, token=_CONFIG.token)))
-_LISTS = sorted(n for n, m in _ALL.items() if "cursor" in inspect.signature(m).parameters)
+# A search answers a `SearchPage` of ranked hits and queued tests are a mutation: not lists.
+_LISTS = sorted(
+    n
+    for n, m in _ALL.items()
+    if "cursor" in inspect.signature(m).parameters
+    and n not in {"connections.queue_tests", "search"}
+)
 _ITERATORS = sorted(n for n in _ALL if n.rsplit(".", 1)[-1].split("_")[0] == "iter")
 
 
@@ -116,12 +122,12 @@ def test_a_page_survives_a_copy_and_a_pickle(page: Page[Any]) -> None:
 
 
 def test_every_list_has_its_iterator_and_the_other_way_round() -> None:
-    lists = set(_LISTS) - {"connections.queue_tests"}
+    lists = set(_LISTS)
     assert {_iterator_of(name) for name in lists} == set(_ITERATORS)
     assert {n for n in _ALL if n.rsplit(".", 1)[-1].split("_")[0] == "list"} <= lists
 
 
-@pytest.mark.parametrize("name", [n for n in _LISTS if n != "connections.queue_tests"])
+@pytest.mark.parametrize("name", _LISTS)
 def test_an_iterator_walks_the_pages_its_list_answers(name: str) -> None:
     seen: list[tuple[str, dict[str, str]]] = []
 

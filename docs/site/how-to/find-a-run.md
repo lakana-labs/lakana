@@ -130,7 +130,7 @@ More results: lakana runs list --env dev --status failed --limit 50 --cursor CUR
 ```
 
 Copy that line. The cursor goes with the same filters. With `--output json`
-the line goes to stderr and stdout stays one list.
+the line goes to stderr, and `next_cursor` beside the `items` on stdout holds the cursor.
 
 ## Find the queries of one person
 
@@ -142,7 +142,7 @@ principal. Everyone else sees their own queries only, and the name of someone el
 lakana query list --env dev --status failed --submitter admin
 ```
 
-A status that has ended lists the queries that ended in the last 24 hours, without `--all`;
+A status that has ended lists the queries that ended in the last 24 hours, without `--ended`;
 add `--since 2026-10-01` to look further back. `--all-environments` looks in every environment
 you may query at once.
 

@@ -716,7 +716,7 @@ def test_a_deploy_that_waits_behind_the_sweeps_open_transaction_sees_the_run_end
 
 
 def test_the_query_list_of_ended_runs_reads_the_finished_at_index(stack: QueryStack) -> None:
-    """`query list --all` on Postgres: the plan names the index, or the plan is reported."""
+    """`query list --ended` on Postgres: the plan names the index, or the plan is reported."""
     environment = stack.environment()
     others = [stack.environment() for _ in range(9)]
     with Session(stack.db) as session:

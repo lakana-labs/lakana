@@ -85,8 +85,9 @@ def _open(path: Path) -> int:
     Raises
     ------
     CliError
-        If `path` is a symlink (exit 2) or can't be opened (exit 3).
+        If `path` is a symlink (exit 3) or can't be opened (exit 8).
     """
+    from lakana.cli._local_files import file_error
     from lakana.cli._state import CliError
 
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
@@ -94,8 +95,9 @@ def _open(path: Path) -> int:
         return os.open(path, flags, 0o600)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
-            raise CliError(f"{path} is a symlink; refusing to use it as a lock file") from exc
-        raise CliError(f"Can't open lock file {path}: {exc}", 3) from exc
+            raise CliError(f"{path} is a symlink; refusing to use it as a lock file", 3) from exc
+        error = file_error("open", path, exc)
+        raise error from exc
 
 
 def _attempt(fd: int, path: Path) -> bool:
@@ -117,16 +119,15 @@ def _attempt(fd: int, path: Path) -> bool:
     ------
     CliError
         If locking fails for a reason other than contention, e.g. `ENOLCK`
-        or `EOPNOTSUPP` on a filesystem without lock support (exit 3).
+        or `EOPNOTSUPP` on a filesystem without lock support (exit 8).
     """
-    from lakana.cli._state import CliError
+    from lakana.cli._local_files import file_error
 
     try:
         return _try_lock(fd)
     except OSError as exc:
-        raise CliError(
-            f"Can't lock {path}: {exc}; does this filesystem support file locks?", 3
-        ) from exc
+        error = file_error("lock", path, exc, hint="does this filesystem support file locks?")
+        raise error from exc
 
 
 @contextmanager
@@ -147,8 +148,8 @@ def try_locked(path: Path) -> Generator[bool, None, None]:
     Raises
     ------
     CliError
-        If the lock file is a symlink (exit 2), can't be opened, or the
-        filesystem can't lock (exit 3).
+        If the lock file is a symlink (exit 3), can't be opened, or the
+        filesystem can't lock (exit 8).
     """
     fd = _open(path)
     try:
@@ -178,7 +179,7 @@ def locked(path: Path, *, timeout: float) -> Generator[None, None, None]:
     LockTimeout
         If another holder kept the lock for the whole `timeout`.
     CliError
-        If the lock file is a symlink (exit 2) or can't be opened (exit 3).
+        If the lock file is a symlink (exit 3) or can't be opened (exit 8).
     """
     fd = _open(path)
     try:

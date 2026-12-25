@@ -106,7 +106,7 @@ and no column comes from two of them.
 
 <!-- source: docs/examples/training-set/run.sh#deploy -->
 ```bash
-lakana repo add shop --kind local --url "$PWD"
+lakana repo create shop --kind local --url "$PWD"
 lakana deploy --env dev
 ```
 

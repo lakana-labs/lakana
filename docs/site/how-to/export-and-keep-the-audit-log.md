@@ -112,47 +112,51 @@ carries its `detail`; the default table drops it. `--all` follows every page:
 lakana --output json audit list --all > audit-all.json
 ```
 
-The file is a JSON list of events. These are the two events of one type in a new instance:
+The file is one JSON object: `items` holds the events, and `next_cursor` is `null`, because `--all` reads
+every page. These are the two events of one type in a new instance:
 
 <!-- output: audit-export#one-event -->
 ```text
-[
-  {
-    "id": "<uuid>",
-    "occurred_at": "<timestamp>",
-    "principal_id": "<uuid>",
-    "event_type": "PRINCIPAL_CREATED",
-    "securable_kind": null,
-    "securable_environment": null,
-    "securable_namespace": null,
-    "securable_table": null,
-    "detail": {
-      "principal": "auditor",
-      "type": "SERVICE_ACCOUNT"
+{
+  "items": [
+    {
+      "id": "<uuid>",
+      "occurred_at": "<timestamp>",
+      "principal_id": "<uuid>",
+      "event_type": "PRINCIPAL_CREATED",
+      "securable_kind": null,
+      "securable_environment": null,
+      "securable_namespace": null,
+      "securable_table": null,
+      "detail": {
+        "principal": "auditor",
+        "type": "SERVICE_ACCOUNT"
+      },
+      "event_type_raw": "PRINCIPAL_CREATED"
     },
-    "event_type_raw": "PRINCIPAL_CREATED"
-  },
-  {
-    "id": "<uuid>",
-    "occurred_at": "<timestamp>",
-    "principal_id": "<uuid>",
-    "event_type": "PRINCIPAL_CREATED",
-    "securable_kind": null,
-    "securable_environment": null,
-    "securable_namespace": null,
-    "securable_table": null,
-    "detail": {
-      "principal": "admin",
-      "type": "USER"
-    },
-    "event_type_raw": "PRINCIPAL_CREATED"
-  }
-]
+    {
+      "id": "<uuid>",
+      "occurred_at": "<timestamp>",
+      "principal_id": "<uuid>",
+      "event_type": "PRINCIPAL_CREATED",
+      "securable_kind": null,
+      "securable_environment": null,
+      "securable_namespace": null,
+      "securable_table": null,
+      "detail": {
+        "principal": "admin",
+        "type": "USER"
+      },
+      "event_type_raw": "PRINCIPAL_CREATED"
+    }
+  ],
+  "next_cursor": null
+}
 ```
 
 Narrow it with `--since` and `--until` (ISO 8601, UTC when there is no offset; both ends
 are included), `--event-type`, `--kind connection`, `--env` and `--principal-id`
-([the command](../reference/cli/lakana-audit.md#lakana-audit-list)). A period with no events gives `[]`:
+([the command](../reference/cli/lakana-audit.md#lakana-audit-list)). A period with no events has an empty `items`:
 
 <!-- source: docs/examples/audit-export/run.sh#export-period -->
 ```bash
@@ -163,7 +167,7 @@ Count what you got:
 
 <!-- source: docs/examples/audit-export/run.sh#check-count -->
 ```bash
-python3 -c 'import json; print(len(json.load(open("audit-all.json"))), "events")'
+python3 -c 'import json; print(len(json.load(open("audit-all.json"))["items"]), "events")'
 ```
 
 Without the CLI, the route is `GET /api/v1/audit-events` (the

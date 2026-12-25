@@ -217,7 +217,7 @@ administrator`, and the next plan lists it as drift.
 | File name | The base name only, 1 to 255 characters, without `/` or `\`. |
 
 An export of a large instance can exceed the size or entry limit; export one environment at a
-time to read it: `lakana access export --scope prod -o prod.yaml`. Keep one access file to
+time to read it: `lakana access export --scope prod --output-file prod.yaml`. Keep one access file to
 apply, though: an apply stops managing every scope its file does not list, so applying
 `prod.yaml` and then `staging.yaml` leaves `prod` unmanaged. An instance whose access does not
 fit in one file cannot be managed by a file yet.
@@ -238,7 +238,7 @@ deactivated cannot be used again: its name stays taken.
 ## Export
 
 `lakana access export` writes the instance; `lakana access export --scope prod --scope staging
--o access.yaml` writes two environments to a file.
+--output-file access.yaml` writes two environments to a file.
 
 `--scope` is `instance` (the default) or an environment, and can be repeated for environments.
 Without `-o` the file is printed. The file starts with a comment that says how to review and
@@ -268,7 +268,7 @@ changes nothing. It prints:
 
 The problems of the file are not changes. When there are any, `plan` prints all of them on
 stderr, each naming the file, the entry and its line, the cause and the next step, and exits with
-code 1. A plan without problems exits with 0. `--output json` prints the plan as an object.
+code 8. A plan without problems exits with 0. `--output json` prints the plan as an object.
 
 `--allow-lockout` accepts a file that drops your own `ADMIN` role while another active
 administrator remains. That administrator must be an existing active user or service account,
@@ -374,5 +374,5 @@ way, where CI only plans.
 | `the file removes your own ADMIN role in more than one change, so it would end before the rest of the changes can be made; nothing was applied. Apply in two steps: ...` | `409`. Your last way to administer is a group whose `ADMIN` grant and whose membership of you both go. Apply a first file that keeps one of them, then the file without it. |
 | `access.yaml: service_accounts: the file removes service:access-admin, the account applying it, which would end its access part-way through the apply; have another administrator apply this file` | A problem in the plan, so `422` on apply. The account applying the file cannot remove itself. Another administrator applies the file, or keep the account in `service_accounts`. |
 | `` `prod` is managed by an access file (last applied ...); change the file and run `lakana access apply`, or, in an emergency, repeat with `--override-managed --reason …` `` | `409`, from a command that changes access by hand. See [Changes outside the file](#changes-outside-the-file) and [The override](#the-override). |
-| `lakana access apply asks before it changes access; in CI pass --yes, with --plan-fingerprint from the plan step` | The CLI, exit 1: there is no terminal to ask on. Pass `--yes`. |
-| `lakana access apply --output json shows no plan to confirm; review it with lakana access plan, then pass --yes (or --plan-fingerprint from that plan)` | The CLI, exit 1: JSON output cannot show the plan, so the command does not ask. Plan first, then pass `--yes` or `--plan-fingerprint`. |
+| `lakana access apply asks before it changes access; in CI pass --yes, with --plan-fingerprint from the plan step` | The CLI, exit 2: there is no terminal to ask on. Pass `--yes`. |
+| `lakana access apply --output json shows no plan to confirm; review it with lakana access plan, then pass --yes (or --plan-fingerprint from that plan)` | The CLI, exit 2: JSON output cannot show the plan, so the command does not ask. Plan first, then pass `--yes` or `--plan-fingerprint`. |

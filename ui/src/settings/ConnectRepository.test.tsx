@@ -258,7 +258,7 @@ describe("ConnectRepository", () => {
     expect(screen.getByText(/Lakana cannot tell this host's SSH address/)).toBeInTheDocument();
     expect(
       screen.getByText(
-        "lakana repo add 'it'\\''s' --kind https --url 'https://git.example.com/team/it'\\''s.git' --credential-secret 'it'\\''s'",
+        "lakana repo create 'it'\\''s' --kind https --url 'https://git.example.com/team/it'\\''s.git' --credential-secret 'it'\\''s'",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText(/A token belongs to a person and expires/)).toBeInTheDocument();
@@ -275,7 +275,7 @@ describe("ConnectRepository", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(
       screen.getByText(
-        "lakana repo add 'analytics' --kind https --url 'https://github.com/acme/analytics' --credential-secret 'analytics'",
+        "lakana repo create 'analytics' --kind https --url 'https://github.com/acme/analytics' --credential-secret 'analytics'",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /How to store the token/ })).toHaveAttribute(

@@ -136,7 +136,7 @@ def instead(environment: str = "dev") -> str:
     """
     return (
         f"Download it as CSV instead: lakana query result {QID} --env {environment} "
-        f"--format csv --out query-{QID}.csv"
+        f"--format csv --output-file query-{QID}.csv"
     )
 
 
@@ -600,7 +600,7 @@ def test_a_column_no_file_holds_is_refused_naming_the_arrow_download(
         "Column 'big' has the type extension<arrow.opaque[storage_type=binary, "
         "type_name=bignum, vendor_name=DuckDB]>, which a csv file cannot hold. Download it as "
         f"Arrow instead: lakana query result {QID} --env 'my env' --format arrow "
-        f"--out query-{QID}.arrow"
+        f"--output-file query-{QID}.arrow"
     )
     monkeypatch.undo()
     refuse_unwritable(extension_table(), "xlsx", query_id=QID, environment="dev")
@@ -656,7 +656,9 @@ def _refused(limit: int, table: pa.Table) -> list[str]:
     return [str(csv.value), str(xlsx.value)]
 
 
-ARROW_COMMAND = f"lakana query result {QID} --env dev --format arrow --out query-{QID}.arrow"
+ARROW_COMMAND = (
+    f"lakana query result {QID} --env dev --format arrow --output-file query-{QID}.arrow"
+)
 
 
 @pytest.mark.parametrize("column", ["label", "s"])

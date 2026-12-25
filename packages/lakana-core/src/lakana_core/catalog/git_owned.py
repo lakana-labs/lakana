@@ -31,7 +31,7 @@ GIT_OWNED_DROP = (
 GIT_OWNED_ARTIFACT_DROP = (
     "`{name}` is produced by a deployed project. Defined in {repository}/{path}. Remove it "
     "there and deploy; then drop it from Orphans. To free space now, delete single versions: "
-    "`lakana artifact versions delete {name} VERSION --env {environment}`."
+    "`lakana artifact version delete {name} VERSION --env {environment}`."
 )
 """The refusal of a drop of an artifact a deployment produces, to a caller who may read it."""
 

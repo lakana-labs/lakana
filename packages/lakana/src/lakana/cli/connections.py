@@ -21,9 +21,11 @@ from lakana._http import every_page
 from lakana._models import Connection, ConnectionTest, LastConnectionTest
 from lakana.cli import _output
 from lakana.cli._deprecation import notice
+from lakana.cli._exit_codes import NOT_OK_EXIT_CODE
+from lakana.cli._local_files import read_stdin, read_text
 from lakana.cli._paging import ORDER, sort_option
 from lakana.cli._state import CliError, CliState, confirm, resolve_environment, state_of
-from lakana.cli.secrets import read_stdin, read_values
+from lakana.cli.secrets import read_values
 from lakana.resources.connections import DEPRECATED_KINDS, KINDS_SINCE
 
 connection_app = typer.Typer(
@@ -252,13 +254,9 @@ def _read_ca(path: Path) -> str:
     Raises
     ------
     CliError
-        If it cannot be read (exit 2).
+        If it cannot be read (exit 8).
     """
-    try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
-        raise CliError(f"cannot read --ca-file {path}: {reason}") from exc
+    return read_text(path, hint="--ca-file takes the PEM file of the certificate authority")
 
 
 def _parts(given: Mapping[str, object]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -309,7 +307,7 @@ def _secret_values(
     ------
     CliError
         If the kind or auth takes no secret, `--password-stdin` names a kind this release does
-        not know, or the JSON is not an object of text (exit 2).
+        not know (exit 2), or the JSON is not an object of text (exit 8).
     """
     if values_stdin:
         return read_values(None, True)
@@ -759,7 +757,7 @@ def list_connections(
     columns = ["name", "kind", "address", "secret", "declared_by", "last_test"]
     if all_environments:
         columns.insert(1, "environment")
-    _output.emit(
+    _output.emit_list(
         state,
         connections,
         columns=columns,
@@ -992,9 +990,9 @@ def test(
 ) -> None:
     """Test connection NAME, or with --all every connection: a worker checks each host.
 
-    Prints ``ok: <message>`` or ``<outcome>: <message>`` with what to do next; exits 1 unless the
+    Prints ``ok: <message>`` or ``<outcome>: <message>`` with what to do next; exits 13 unless the
     outcome is ``ok``. With --all, prints ``<name>: <outcome>: <message>`` for each connection,
-    sorted by name, and exits 1 unless every outcome is ``ok``; a connection whose test is
+    sorted by name, and exits 13 unless every outcome is ``ok``; a connection whose test is
     already open gets that test. Waits up to 120 seconds for a worker, then exits 14.
 
     Parameters
@@ -1018,7 +1016,7 @@ def test(
         If neither or both of NAME and `--all` are given, or `--id` with `--all` (exit 2); if a
         worker did not finish the test in time (exit 14).
     typer.Exit
-        With code 1 when the outcome is not ``ok``.
+        With code 13 when the outcome is not ``ok``.
     """
     if name is not None and all_connections:
         raise CliError("Give a connection NAME or --all, not both.")
@@ -1052,7 +1050,7 @@ def test(
     advice = next_step(result.outcome)
     if advice:
         _output.next_step(state, advice)
-    raise typer.Exit(1)
+    raise typer.Exit(NOT_OK_EXIT_CODE)
 
 
 def _test_all(state: CliState, environment: str, *, no_wait: bool) -> None:
@@ -1072,7 +1070,7 @@ def _test_all(state: CliState, environment: str, *, no_wait: bool) -> None:
     CliError
         If a worker did not finish every test in time (exit 14); the message names the open ones.
     typer.Exit
-        With code 1 when an outcome is not ``ok``.
+        With code 13 when an outcome is not ``ok``.
     """
     resource = state.client().connections
     if no_wait:
@@ -1081,7 +1079,10 @@ def _test_all(state: CliState, environment: str, *, no_wait: bool) -> None:
             key=lambda item: item.connection,
         )
         if state.output == "json":
-            _output.print_json(queued)
+            _output.emit_list(
+                state,
+                [{"name": item.connection, **_output.to_jsonable(item)} for item in queued],
+            )
             return
         for item in queued:
             how = "queued" if item.queued else "already open"
@@ -1101,7 +1102,9 @@ def _test_all(state: CliState, environment: str, *, no_wait: bool) -> None:
     except TimeoutError as exc:
         raise CliError(str(exc), 14, kind="ConnectionTestTimeout") from exc
     if state.output == "json":
-        _output.print_json(dict(sorted(tests.items())))
+        _output.emit_list(
+            state, [{"name": name, **_output.to_jsonable(tests[name])} for name in sorted(tests)]
+        )
     elif not tests:
         _no_connections(state, environment)
     else:
@@ -1114,7 +1117,7 @@ def _test_all(state: CliState, environment: str, *, no_wait: bool) -> None:
         if advice:
             _output.next_step(state, f"{_output.inline(outcome)}: {advice}")
     if failed:
-        raise typer.Exit(1)
+        raise typer.Exit(NOT_OK_EXIT_CODE)
 
 
 def _no_connections(state: CliState, environment: str) -> None:

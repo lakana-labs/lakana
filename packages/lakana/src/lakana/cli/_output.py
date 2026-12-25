@@ -20,6 +20,8 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from lakana._models import Page
+
 if TYPE_CHECKING:
     import pyarrow as pa
 
@@ -473,6 +475,42 @@ def _list_table(
     return table
 
 
+def emit_page(state: CliState, page: Page[Any], **options: Any) -> None:  # ruff: ignore[any-type]
+    """Print one page of a list: its rows as a table, or the page object as JSON.
+
+    Every list prints the same JSON object, ``{"items": [...], "next_cursor": ...}``, with the
+    facts a page class adds (``hidden``, ``capped``) beside them.
+
+    Parameters
+    ----------
+    state
+        The CLI state (for the output mode).
+    page
+        The page.
+    **options
+        How the table shows the rows, as `emit` takes it.
+    """
+    if state.output == "json":
+        print_json(page)
+    else:
+        emit(state, page.items, **options)
+
+
+def emit_list(state: CliState, items: Sequence[Any], **options: Any) -> None:  # ruff: ignore[any-type]
+    """Print a list that was read whole: `emit_page` with no next page.
+
+    Parameters
+    ----------
+    state
+        The CLI state (for the output mode).
+    items
+        Every item of the list.
+    **options
+        How the table shows the rows, as `emit` takes it.
+    """
+    emit_page(state, Page(list(items), None), **options)
+
+
 def emit(
     state: CliState,
     value: Any,  # ruff: ignore[any-type]
@@ -520,8 +558,15 @@ def emit(
     footnotes
         For a list in table mode: a line to print under the table, for each column that is
         shown in it, that explains what the column's cells mean. Never printed for JSON.
+
+    Raises
+    ------
+    TypeError
+        For a list in JSON mode, which `emit_list` and `emit_page` print.
     """
     if state.output == "json":
+        if isinstance(value, list):
+            raise TypeError("a list is printed with emit_list or emit_page, never as a bare array")
         print_json(value)
         return
     console = _console()
@@ -617,7 +662,7 @@ def emit_arrow(state: CliState, table: pa.Table, max_rows: int) -> None:
     console.print(rendered)
     hidden = table.num_rows - shown.num_rows
     if hidden > 0:
-        console.print(f"… {hidden} more rows not shown (use --max-rows or --out)")
+        console.print(f"… {hidden} more rows not shown (use --max-rows or --output-file)")
     console.print(f"{table.num_rows} rows")
 
 
@@ -653,11 +698,11 @@ def done(state: CliState, message: str, value: Any = None) -> None:  # ruff: ign
         kept for a message that has more than one line, and text that `inline` has escaped is
         left as it is, so nothing is escaped twice.
     value
-        The SDK result to print in JSON mode; `{"status": "ok", "message": ...}`
-        when there is none.
+        The object that changed, printed in JSON mode; ``{"status": "ok"}`` when the server
+        answered none.
     """
     if state.output == "json":
-        print_json(value if value is not None else {"status": "ok", "message": message})
+        print_json(value if value is not None else {"status": "ok"})
     else:
         sys.stdout.write(safe_text(message) + "\n")
 

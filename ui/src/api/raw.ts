@@ -1,5 +1,5 @@
 /**
- * The listing of `raw/`, one folder a page at a time, the route `lakana raw ls` uses: New
+ * The listing of `raw/`, one folder a page at a time, the route `lakana raw list` uses: New
  * external table's Browse… reads it to fill the location.
  *
  * @packageDocumentation

@@ -166,7 +166,7 @@ def test_deleting_a_version_keeps_the_other_readable(client: TestClient) -> None
     assert (gone.status_code, gone.json()["detail"]) == (
         404,
         "Version 1 of models.churn was deleted; its bytes are gone. "
-        "Read a version that exists: `lakana artifact versions list models.churn --env dev` "
+        "Read a version that exists: `lakana artifact version list models.churn --env dev` "
         "shows which.",
     )
     assert _versions(client) == [(2, True), (1, False)]

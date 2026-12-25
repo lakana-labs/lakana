@@ -524,7 +524,7 @@ def test_a_commit_that_never_gets_an_answer_ends_with_the_upload_named(
     text = str(caught.value)
     assert "commit of models.churn (upload u-1) after 4 tries" in text
     assert "may or may not have been stored" in text
-    assert "lakana --output json artifact versions list models.churn --env dev" in text
+    assert "lakana --output json artifact version list models.churn --env dev" in text
     assert "leave the digest out on a narrow terminal" in text
     assert "manifest_sha256 starting " in text
     assert "Run the upload again only if it was not" in text
@@ -572,7 +572,7 @@ def test_gone_after_a_lost_commit_is_not_uploaded_again(tmp_path: Path, waits: l
     text = str(caught.value)
     assert "commit of models.churn (upload u-1)" in text
     assert "may or may not have been stored" in text
-    assert "If the server is reachable, run `lakana --output json artifact versions list" in text
+    assert "If the server is reachable, run `lakana --output json artifact version list" in text
     assert "Once the server answers again" not in text
     assert [method for method, _ in api.calls] == ["POST", "PUT", "POST", "POST"]
     assert len(api.bodies) == 3  # one begin, two commits
@@ -1271,7 +1271,7 @@ def test_download_refuses_a_manifest_that_is_not_what_was_signed_or_is_deleted(
         NotFound,
         match=(
             r"Version 4 of models\.churn was deleted; its bytes are gone\. "
-            r"Read a version that exists: `lakana artifact versions list models\.churn "
+            r"Read a version that exists: `lakana artifact version list models\.churn "
             r"--env dev` shows which\."
         ),
     ):
@@ -2259,7 +2259,7 @@ def test_a_delete_whose_answer_is_lost_says_it_may_have_happened_and_what_to_run
         artifacts.delete_version("dev", "models.churn", 3)
     text = " ".join(str(deleting.value).split())
     assert "may or may not have been deleted" in text
-    assert "`lakana artifact versions list models.churn --env dev`" in text
+    assert "`lakana artifact version list models.churn --env dev`" in text
     assert "run the delete again" in text
     with pytest.raises(LakanaConnectionError) as dropping:
         artifacts.drop("dev", "models.churn")

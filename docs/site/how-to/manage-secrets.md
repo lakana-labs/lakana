@@ -48,13 +48,13 @@ URL of the index or repository: that URL is where the secret goes, so read it be
 
 A secret serves one entry. Where several indexes or repositories shared one credential, create
 one secret per entry (the same value is fine) and point each entry at its own:
-`lakana secret create NEW --env ENV --repository REPO --values-stdin`, then
+`lakana secret create NEW --env ENV --repo REPO --values-stdin`, then
 `lakana repo update REPO --credential-secret NEW` (`--index INDEX` and `lakana index update
 INDEX` for an index). The refusal for a secret bound to another entry leads with these two
 commands; moving the secret instead breaks the entry it served.
 
 The one-step way is to create the secret with its use. Register the index first, then create the
-secret bound to it (`--repository NAME` and `--own-env` work the same way):
+secret bound to it (`--repo NAME` and `--own-env` work the same way):
 
 <!-- source: docs/examples/bind-a-secret/run.sh#create -->
 ```bash
@@ -75,7 +75,7 @@ lakana secret list --env dev
 ```
 
 To bind a secret on its own, or to move it, an administrator runs `lakana secret bind` with
-exactly one of `--index NAME`, `--repository NAME`, `--connection NAME` or `--own-env`:
+exactly one of `--index NAME`, `--repo NAME`, `--connection NAME` or `--own-env`:
 
 <!-- source: docs/examples/bind-a-secret/run.sh#bind -->
 ```bash
@@ -111,12 +111,12 @@ secrets:
 Error: Secret 'pypi-corp' of environment 'prod' is not bound to package index 'corp'. Ask someone who may manage secrets in 'prod' to bind it to this index: lakana secret bind pypi-corp --env prod --index corp
 ```
 
-Creating a secret with `--index` or `--repository` is refused when its environment already uses
+Creating a secret with `--index` or `--repo` is refused when its environment already uses
 that name for storage or webhooks; create it with `--own-env`, or give the index a secret under
 another name. `lakana secret bind` moves such a secret on purpose.
 
 The same check guards the other places a secret is read: a deploy of a repository refuses a
-secret that is not bound to that repository (`lakana secret bind NAME --env ENV --repository
+secret that is not bound to that repository (`lakana secret bind NAME --env ENV --repo
 REPO`), and the environment's storage refuses one bound to an index or a repository
 (`--own-env` moves it on purpose, or give the storage its own secret). The message names the
 secret, what it is bound to now and the command.
@@ -136,7 +136,7 @@ environment already has changes nothing and needs no extra right.
 A deploy key that Lakana made (`lakana repo deploy-key`, see
 [Connect a repository](connect-a-repository.md)) stays with its repository: `lakana secret bind`
 refuses to move it to another use, and `lakana secret rotate` refuses to change it. Replace it
-with `lakana repo deploy-key NAME --environment ENV --replace` instead; `lakana secret revoke`
+with `lakana repo deploy-key NAME --env ENV --replace` instead; `lakana secret revoke`
 works as for any secret.
 
 Attaching a secret to an environment (`--secret-ref`) approves the options it has then: check

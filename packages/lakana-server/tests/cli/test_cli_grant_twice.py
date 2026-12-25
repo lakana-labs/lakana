@@ -51,7 +51,7 @@ def test_the_second_identical_grant_create_is_refused_and_names_the_first(
         "nothing was created." in " ".join(second.stderr.split())
     )
     listed = run(cli_state, "--output", "json", "grant", "list", "--principal", "tess")
-    assert [g["id"] for g in json.loads(listed.stdout)] == [grant_id]
+    assert [g["id"] for g in json.loads(listed.stdout)["items"]] == [grant_id]
     assert run(cli_state, "grant", "revoke", grant_id, "--yes").exit_code == 0
     listed = run(cli_state, "--output", "json", "grant", "list", "--principal", "tess")
-    assert json.loads(listed.stdout) == []
+    assert json.loads(listed.stdout)["items"] == []

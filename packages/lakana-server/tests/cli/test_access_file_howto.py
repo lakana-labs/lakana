@@ -123,7 +123,7 @@ def test_export_edit_and_plan_show_what_the_page_shows(
     """The exported file manages the instance; the page's edit plans three creations."""
     state = _admin_state(client, cli_state.client(), tmp_path)
     access = tmp_path / "access.yaml"
-    _stdout(invoke_cli(state, "access", "export", "-o", str(access)))
+    _stdout(invoke_cli(state, "access", "export", "--output-file", str(access)))
     exported = access.read_text()
     assert "manages:\n- instance\n" in exported
     assert "service_accounts:\n- access-admin\n" in exported
@@ -234,7 +234,7 @@ def test_a_file_that_removes_the_applying_account_is_a_problem(
     without.write_text(access.read_text().replace("service_accounts:\n- access-admin\n", ""))
 
     result = invoke_cli(state, "access", "plan", str(without))
-    assert result.exit_code == 1, result.stderr
+    assert result.exit_code == 8, result.stderr
     message = " ".join(result.stderr.split())
     assert "the file removes service:access-admin, the account applying it" in message
     assert "have another administrator apply this file" in message

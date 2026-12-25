@@ -775,7 +775,7 @@ def table_terms(
 ) -> TableTerms:
     """List the terms linked to a table and to each of its columns.
 
-    Authorization is the caller's: `table get` shows these to a reader of the table and of the
+    Authorization is the caller's: `table show` shows these to a reader of the table and of the
     environment.
 
     Parameters

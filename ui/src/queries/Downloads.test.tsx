@@ -144,12 +144,18 @@ describe("Downloads", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        new RegExp(`--env 'my env' --format csv --out 'query-${RUN_ID}-2026-11-16.csv'`, "u"),
+        new RegExp(
+          `--env 'my env' --format csv --output-file 'query-${RUN_ID}-2026-11-16.csv'`,
+          "u",
+        ),
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        new RegExp(`--env 'my env' --format xlsx --out 'query-${RUN_ID}-2026-11-16.xlsx'`, "u"),
+        new RegExp(
+          `--env 'my env' --format xlsx --output-file 'query-${RUN_ID}-2026-11-16.xlsx'`,
+          "u",
+        ),
       ),
     ).toBeInTheDocument();
     expect(server.sent).toHaveLength(0);

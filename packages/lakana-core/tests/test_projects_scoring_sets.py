@@ -1080,7 +1080,7 @@ def test_a_declared_column_clashing_with_lakanas_is_refused(
 
 _MISSING = (
     "Input `model` pins version {n} of `gold.m`, which `dev` does not have as a live model "
-    "version; `lakana artifact versions list gold.m --env dev` shows which exist. Version numbers "
+    "version; `lakana artifact version list gold.m --env dev` shows which exist. Version numbers "
     "belong to one environment."
 )
 

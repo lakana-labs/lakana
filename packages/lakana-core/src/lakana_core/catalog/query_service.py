@@ -89,7 +89,7 @@ QUERY_CANCELLED_MESSAGE = "The query was cancelled."
 BATCH_ROWS_TASK_ONLY = (
     "batch_rows is for a Python asset's task: a query run by a person or a service account "
     "returns one result. Leave batch_rows out, or download the result with `lakana query "
-    "--download`."
+    "result ID --output-file FILE`."
 )
 """Why a query from anyone but a token bound to a task attempt may not ask for parts."""
 

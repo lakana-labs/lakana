@@ -261,7 +261,7 @@ describe("VersionFiles", () => {
 
   it("shows the server's sentence when the version is gone and reads the versions again", async () => {
     const GONE =
-      "Version 3 of ml.model was deleted; its bytes are gone. Read a version that exists: `lakana artifact versions list ml.model --env prod` shows which.";
+      "Version 3 of ml.model was deleted; its bytes are gone. Read a version that exists: `lakana artifact version list ml.model --env prod` shows which.";
     fakeServer({ ...artifactRoutes(), [BLOB]: { status: 404, body: { detail: GONE } } });
     const { onGone, user } = renderFiles();
 

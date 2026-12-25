@@ -75,7 +75,7 @@ per file saying how many of them the file translates:
 - ``translations/fr.yaml: 45 of 48 texts translated; the other 3 show in `de` ``
 - `translations/fr.yaml: 48 of 48 texts translated`
 
-A text without a translation shows in the main language. `lakana table get` prints the same count
+A text without a translation shows in the main language. `lakana table show` prints the same count
 per language for one table (`Translations: fr 9 of 10`), and REST returns it as `translations`. To
 refuse a deploy with gaps in a language instead, list it under `translations.require`:
 

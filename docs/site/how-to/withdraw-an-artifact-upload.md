@@ -15,21 +15,21 @@ files, and commits. If the process is killed (a lost connection, a power cut, `k
 withdraws the upload. It stays open, holds one of the artifact's 16 upload places, and keeps the
 files it stored safe from deletion until it expires, one hour after it began by default. You see
 it when a new upload is refused: ``models.churn has 16 uploads in progress, the most allowed at
-once. Commit one, withdraw one you began (`lakana artifact uploads list models.churn` shows yours,
-`lakana artifact uploads abort models.churn UPLOAD_ID` withdraws one), or wait for one to expire
+once. Commit one, withdraw one you began (`lakana artifact open-upload list models.churn` shows yours,
+`lakana artifact open-upload abort models.churn UPLOAD_ID` withdraws one), or wait for one to expire
 (they expire after 3600 seconds), then try again.``
 
 Most of the time you can simply wait. Withdraw an upload when you cannot.
 
 ## List your open uploads
 
-The `artifact uploads list` subcommand of `lakana` shows your own open uploads, newest first,
+The `artifact open-upload list` subcommand of `lakana` shows your own open uploads, newest first,
 across the environment. Give an artifact's name to see only its uploads. The example runs in an
 environment where a process was killed in the middle of an upload of `models.abandoned_model`:
 
 <!-- source: docs/examples/train-and-predict/run.sh#uploads-list -->
 ```bash
-lakana artifact uploads list --env dev
+lakana artifact open-upload list --env dev
 ```
 
 <!-- output: train-and-predict#uploads-list -->
@@ -40,7 +40,7 @@ lakana artifact uploads list --env dev
 │ a8906dd2-aca6-46da-88cb-d8368776a48e │ models.abandoned_model │ 2026-10-07T04:54:44.223736Z │
 └──────────────────────────────────────┴────────────────────────┴─────────────────────────────┘
 Not shown: expires_at. Use --output json to see it.
-Withdraw one with `lakana artifact uploads abort NAME UPLOAD_ID --env dev`.
+Withdraw one with `lakana artifact open-upload abort NAME UPLOAD_ID --env dev`.
 ```
 
 Only your own uploads are listed. Another person's are never shown, and a service account sees
@@ -60,12 +60,12 @@ shows, says why and offers **Show more** again.
 
 ## Withdraw one
 
-Copy the id from the first column and give it, with the artifact's name, to `uploads abort`. The
+Copy the id from the first column and give it, with the artifact's name, to `open-upload abort`. The
 example reads the id into `UPLOAD_ID` first:
 
 <!-- source: docs/examples/train-and-predict/run.sh#uploads-abort -->
 ```bash
-lakana artifact uploads abort models.abandoned_model "$UPLOAD_ID" --env dev
+lakana artifact open-upload abort models.abandoned_model "$UPLOAD_ID" --env dev
 ```
 
 <!-- output: train-and-predict#uploads-abort -->
@@ -79,7 +79,7 @@ as `ARTIFACT_UPLOAD_ABORTED`, with the artifact's name and the upload's id. The 
 
 <!-- source: docs/examples/train-and-predict/run.sh#uploads-list-empty -->
 ```bash
-lakana artifact uploads list --env dev
+lakana artifact open-upload list --env dev
 ```
 
 <!-- output: train-and-predict#uploads-list-empty -->
@@ -88,7 +88,7 @@ You have no open uploads in dev.
 ```
 
 **In the web interface:** press **Withdraw** beside the upload in **Your open uploads**. It acts at
-once and asks nothing, as `uploads abort` asks nothing: the row goes, and the section says
+once and asks nothing, as `open-upload abort` asks nothing: the row goes, and the section says
 `Withdrew upload a8906dd2-aca6-46da-88cb-d8368776a48e.`; after the last one it says `You have no
 open uploads of models.abandoned_model.`. If the upload expired or was committed meanwhile, the
 section shows the server's sentence, `This upload has expired or does not exist; start the upload
@@ -105,5 +105,5 @@ again.`, and reads the list again.
 
 With more than 100 uploads, `--limit` (1 to 1,000) sets the page size, the last line names the
 `--cursor` for the next page, and `--all` follows every page. `--output json` gives `items` (each
-with `upload_id`, `artifact`, `created_at` and `expires_at`) and `next_cursor`, or, with `--all`,
-the list of items. Every option is in the [reference](../reference/artifacts.md#uploads-list).
+with `upload_id`, `artifact`, `created_at` and `expires_at`) and `next_cursor`, which is `null` with
+`--all`. Every option is in the [reference](../reference/artifacts.md#open-upload-list).

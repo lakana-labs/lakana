@@ -1523,7 +1523,7 @@ def test_a_check_that_reads_a_kept_table_of_another_run_is_recorded_errored(worl
     assert ERROR_KEPT == (
         "a table this check reads was kept after its checks failed or could not run, or was set "
         "back to data whose checks are not known, and has not passed its checks since, so the "
-        "check could not read it. `lakana table get` on each table the check reads shows which "
+        "check could not read it. `lakana table show` on each table the check reads shows which "
         "one, and why."
     )
     assert task.status is TaskStatus.FAILED
@@ -1574,7 +1574,7 @@ def test_a_keep_check_refused_a_kept_table_sets_no_note(world: World) -> None:
         "Check `silver.orders/known_key` could not run (checks/silver/orders/known_key.sql): "
         "a table this check reads was kept after its checks failed or could not run, or was set "
         "back to data whose checks are not known, and has not passed its checks since, so the "
-        "check could not read it. `lakana table get` on each table the check reads shows which "
+        "check could not read it. `lakana table show` on each table the check reads shows which "
         "one, and why. "
         "The checks of `silver.orders` could not run, so nothing that reads it was built. "
         "After the kept table that a check reads is cleared, run again; if the project did not "

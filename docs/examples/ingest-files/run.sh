@@ -54,7 +54,7 @@ git config --global user.email "you@example.com"
 git init --quiet
 git add -A
 git commit --quiet -m "Read the exported orders"
-lakana repo add sources --kind local --url "$PWD"
+lakana repo create sources --kind local --url "$PWD"
 lakana deploy --env dev
 # docs:end deploy
 
@@ -91,4 +91,4 @@ git commit --quiet -am "Load the exports every hour"
 lakana deploy --env dev
 # docs:end schedule
 out=$(lakana --output json job list --env dev)
-python3 -c 'import json,sys; jobs=json.loads(sys.argv[1]); assert [j["name"] for j in jobs] == ["load_exports"], jobs' "$out"
+python3 -c 'import json,sys; jobs=json.loads(sys.argv[1])["items"]; assert [j["name"] for j in jobs] == ["load_exports"], jobs' "$out"

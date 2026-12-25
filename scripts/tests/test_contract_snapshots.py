@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from lakana._deprecation import deprecated, deprecated_alias
-from lakana.cli._deprecation import deprecated_command, deprecated_option
+from lakana.cli._deprecation import deprecated_command, deprecated_group, renamed_options
 from lakana_core.deprecation import DeprecatedKey, RenamedSetting
 from scripts.reference.contract import (
     CONTRACT_DIR,
@@ -103,15 +103,14 @@ def test_a_hidden_alias_is_in_the_cli_snapshot() -> None:
     def create(
         name: str = typer.Argument(..., help="The name."),
         title: str | None = typer.Option(None, "--title", help="The title."),
-        caption: Annotated[
-            str | None, deprecated_option("--caption", since=SINCE, instead="--title")
-        ] = None,
     ) -> None:
         """Create a thing."""
 
-    group.command("create")(create)
+    names = renamed_options({"--caption": "--title"}, since=SINCE)
+    group.command("create", cls=names)(create)
     deprecated_command(group, "add", create, since=SINCE, instead="thing create")
     app.add_typer(group, name="thing")
+    deprecated_group(app, "things", group, since=SINCE, instead="thing")
 
     items = cli_items(app, (), prog="tiny")
     marker = {"since": "2026-12-07", "removed_in": "1.0.0", "instead": "thing create"}
@@ -126,6 +125,10 @@ def test_a_hidden_alias_is_in_the_cli_snapshot() -> None:
         "hidden": True,
         "deprecated": {"since": "2026-12-07", "removed_in": "1.0.0", "instead": "--title"},
     }
+    # A command of an old group is as deprecated as the group, and names its own replacement.
+    assert items["tiny things"]["deprecated"] == {**marker, "instead": "thing"}
+    assert items["tiny things create"]["deprecated"] == marker
+    assert items["tiny things add"]["deprecated"] == marker
 
 
 class _Mode(enum.Enum):

@@ -91,7 +91,7 @@ lakana query saved show "$id" --env dev --sql | lakana sql - --env dev
 ```
 
 The query runs as a query of yours, with your rights, and is in your list of queries like any other.
-If the SQL holds a control or invisible character (CRLF line endings are not one and print as stored), `--sql` prints nothing and exits with status 1,
+If the SQL holds a control or invisible character (CRLF line endings are not one and print as stored), `--sql` prints nothing and exits with status 8,
 since the escaped text it could print would be another query; read it with `--output json`. With
 `--output json`, `--sql` prints only `{"sql": "..."}`: parsed, it is the text exactly as stored, and
 every control, bidirectional or zero-width character in it is written as an escape such as
@@ -131,7 +131,7 @@ query, and may delete it. The SQL of someone else's private query stays hidden: 
 reads it only if they also hold `READ_QUERY_TEXT`, a right that no role holds, not even `ADMIN`
 (see [Access](../reference/access.md)). Without it, the answer has no `sql` field at all (the JSON has
 no `sql` key; the SDK reads `None`), `lakana query saved show` prints `You may not read the SQL of
-this query.`, and with `--sql` it prints that sentence as an error and exits with status 1. A shared
+this query.`, and with `--sql` it prints that sentence as an error and exits with status 5. A shared
 saved query's SQL is not hidden from an administrator.
 
 Seeing someone else's private saved query, by id or in a list, is itself recorded in the audit log

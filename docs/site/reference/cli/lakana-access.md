@@ -47,7 +47,13 @@ The file format: https://lakana-labs.github.io/lakana/reference/access-file/.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `--scope` | text, repeatable | none | `instance` (the default) or an environment; repeat it for several environments. |
-| `--output-file`, `-o` | path | none | Write the file here instead of printing it. |
+| `--output-file` | path | none | Write the file here instead of printing it. |
+
+Deprecated spellings, which still work until they are removed:
+
+| Spelling | Deprecated since | Removed in | Use instead |
+|---|---|---|---|
+| `lakana access export -o` | 2026-12-24 | 1.0.0 | `--output-file` |
 
 ## `lakana access plan`
 
@@ -55,7 +61,7 @@ Usage: `lakana access plan [OPTIONS] {file}`
 
 Show what applying an access file would change, and every problem that stops it.
 
-Nothing is changed. Prints `+` for what would be created, `~` for a CI trust rule changed in place and `-` for what would be removed, then access in the file's scopes that did not come from it (drift). Exits 1, with every problem on stderr, when the file has any. Needs the ADMIN role on the instance.
+Nothing is changed. Prints `+` for what would be created, `~` for a CI trust rule changed in place and `-` for what would be removed, then access in the file's scopes that did not come from it (drift). Exits 8, with every problem on stderr, when the file has any. Needs the ADMIN role on the instance.
 
 The file format: https://lakana-labs.github.io/lakana/reference/access-file/.
 
