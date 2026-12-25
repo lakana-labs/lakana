@@ -728,7 +728,7 @@ test("a deploy's commit opens its version, and one source is recorded once", asy
   await expect(open).toBeFocused();
 
   // Reopening reads the source again; the server records a file once per reader and commit
-  // within its window (LAKANA_VIEW_AUDIT__WINDOW_MINUTES), so the count stays.
+  // within its window (LAKANA_AUDIT__VIEW_WINDOW_MINUTES), so the count stays.
   await open.click();
   await expect(dialog.getByText("group by sale_date")).toBeVisible();
   await page.keyboard.press("Escape");

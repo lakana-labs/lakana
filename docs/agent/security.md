@@ -300,43 +300,28 @@ U+2010 HYPHEN and U+2212 MINUS SIGN, which look like it, are refused (`Pd`, `Sm`
 its table, and visible symbols do not hide or impersonate anything. So a column may hold `(`,
 `*`, `$`, `#`, `\`, `%`, U+2212 and the like; only the look-alike check applies.
 
-**Stored names.** Existing names are never judged: lookups, listings, `NamespacePath.parse`,
-renames away and drops take any stored name, and a child namespace may be created under a stored
-one. A table re-created under the name of a dropped table the catalog still holds (a
-tombstone: a rebuild's re-create, or any create within the undo period) is not a new name:
-`CatalogService._stored_dropped_names` reads the tombstones only when a rule refuses the name or
-a column, and then lets the name and the dropped table's top-level columns (`dropped_columns`)
-pass; `ResolvedStorage.table_location(stored_name=True)` still applies
-`validate_path_component`. This opens no way to a new bad name: only a name the catalog already
-held passes. A rebuild of a view or an external table (no tombstone) or with an undo period of 0
-days, whose stored name `check_new_name` refuses, is refused before anything is dropped
-(`REBUILD_STORED_NAME`, naming the problem and the way out: rename the asset's file). An Iceberg
-table whose drop turns out to leave no tombstone (`drop_row` returns `None`: two legacy tables
-sharing a directory) is refused the same way inside the rebuild's transaction, which rolls the
-drop back.
+**Stored names.** Lookups, listings, renames away and drops do not judge a name, and none needs to:
+the upgrade to 0.26 stops while a namespace, table, view or artifact has a name today's rules refuse
+(`lakana_core.upgrade_check`). Only a dropped table's record can still hold one, so `undrop_table`
+judges the old name and takes a new one with `--as`, a create judges it like any new name
+(`CatalogService._stored_dropped_names` lets only a reserved suffix and the dropped table's own
+top-level columns, `dropped_columns`, pass), a deploy refuses an asset of that name, and a rebuild
+judges the name before anything is dropped.
 
 **The same existence leak on create.** A person with `CREATE_TABLE` in a namespace who creates a
-table under a name today's rules refuse learns whether a dropped table of exactly that name has a
-tombstone there: the create succeeds instead of answering 422. Accepted, like the deploy's: it
-tells only that a name refused today existed at that path within the undo period, and the name
-is in the request, so nothing about other tables is learnt. That person can also take the name
-before its owner undrops the table, as with any dropped name: the undrop is then refused with
-`silver.c* cannot be restored as 'c*': a table of that name exists in silver now. Restore it
-under another name with lakana table undrop silver.c* --as NEW_NAME …`, and `--as` gives a name
-that meets today's rules (pin:
-`test_a_dropped_name_taken_again_makes_its_undrop_say_so_and_offer_another_name`). The boundary
-of the rule is pinned by
-`test_the_tombstone_rule_lets_only_the_dropped_tables_own_spelling_and_columns_through`: an
-extra new look-alike column, the same name in another namespace, and another spelling (a case
-change, an added mark) are all judged as new.
+table with a column name today's rules refuse learns whether a dropped table of that name with that
+column has a tombstone there: the create succeeds instead of answering 422. Accepted, like the
+deploy's: it tells only that such a table existed at that path within the undo period, and the name
+is in the request, so nothing about other tables is learnt (pin:
+`test_a_dropped_tables_columns_may_be_created_again_but_not_a_refused_name`).
 
 **Deploy** (`DeployService._new_name_issues`, in `validate_against_environment`): an asset whose
-table does not exist and whose name no tombstone holds has its table name and each namespace
-component that does not exist checked with `check_new_name`, so `price$.sql` fails the deploy
+table does not exist has its table name and each namespace component that does not exist checked
+with `check_new_name`, and a reserved suffix refused unless a tombstone holds the name, so `price$.sql` fails the deploy
 with the run's sentence and an NFD file name is told its NFC form; artifact assets are left out.
 Existence is read from the rows, whoever may read them, so a deployer learns that a table with a
-name today's rules refuse exists (or was dropped within the undo period); accepted, since only
-such names give a different answer.
+reserved suffix exists (or was dropped within the undo period); accepted, since only such names
+give a different answer.
 
 **The web interface** marks the wider set (`NAME_INVISIBLE` in `ui/src/shell/VisibleText.tsx`:
 default-ignorable, U+2800, U+16FE4, U+1D159, every space but U+0020, `Cn`, `Co`, besides
@@ -406,8 +391,11 @@ application logs no request body (`test_the_secret_appears_in_no_log_record`).
 
 ## The web interface's files (M7)
 
-`lakana_server.ui` serves the built interface at `/`, only with `LAKANA_UI__ENABLED=true`
-(default false). It is the same origin as the API, so the interface needs no CORS and no
+`lakana_server.ui` serves the built interface at `/`, unless `LAKANA_UI__ENABLED=false`.
+On by default and never configured, it answers browsers at `http://localhost:<LAKANA_PORT>` only
+(any other `Host` gets 421) and warns at start when the server listens beyond this machine; the REST
+API, `/healthz` and bearer clients answer at every address as before
+(`test_an_instance_that_never_configured_the_interface_serves_it_on_localhost_only`). It is the same origin as the API, so the interface needs no CORS and no
 cookie set for another host.
 
 - **No privileged way in (rule 2).** The interface calls only the public REST API, with the
@@ -628,7 +616,7 @@ Core: `lakana_core.identity.links` (`LinkService`, `is_operator`, `refuse_automa
   CI token and a service account's token never issue a link (and never start a session).
 - **The operator** is the holder of the bootstrap PAT itself: `is_operator` needs
   `credential == "pat"`, a `token_id` naming an unrevoked, unexpired PAT with `bootstrap = true`
-  owned by the caller, and the caller named `LAKANA_BOOTSTRAP_ADMIN`. A PAT an administrator
+  owned by the caller, and the caller named `LAKANA_BOOTSTRAP__ADMIN`. A PAT an administrator
   issues for the bootstrap principal, even one named `bootstrap`, a session and every other
   token are not. Only the operator issues the setup link (only while the bootstrap principal
   has no passkey at all) and a recovery link for an administrator: anyone who holds ADMIN now
@@ -1296,13 +1284,13 @@ reader is shown a term with its repository. Residuals:
 | The `readers` of that answer | `MANAGE_GRANT` and the `ADMIN` role at instance scope (`grants.admin.may_see_grants`) | The grants listing's rule asked as a yes or no: nothing is recorded as `AUTHORIZATION_DENIED` for a `False`, and the field is `null`, not an error. The helper lives in `grants/admin.py` because `test_admin_only_call_sites.py` allows the three actions nowhere else. `readers=false` returns no names and writes no `ACTIVITY_VIEWED`. The table page sends it from Overview, which does not need the names, and from the Health tab of everyone who is not an instance administrator (`whoami.admin`); an administrator's Health tab asks with the names and, when that read is refused with 503 because it could not be audited, reads again with `readers=false`, so it shows the count and no names. |
 | `last_read_at` and `readers_7d` (the table answer, and the catalog list) | `READ_TABLE` on the table | The deliberate loosening of the `readers` rule by a time and a count: anyone who may read a table sees when a succeeded query last read it and how many principals read it in the last 7 UTC days, never a name. Names stay with the row above. Seeing the time and the count writes no `ACTIVITY_VIEWED`; `readers` stays audited. Pins: `test_reader_names_stay_with_administrators`, `test_the_last_read_and_its_count_are_not_audited_as_activity_viewed`, `test_readers_7d_counts_principals_never_names_and_equals_the_readers_window`. |
 
-Signal values reveal data, so `catalog/health_read.py` (`Visibility`, `visibility_for`) decides per reader, and fails closed. A masked column with a mask that applies to the reader (no unmasked access): name, state, time and snapshot id stay, `observed`, `band` and `alert` are `None` and `values_hidden` is true. A mask bound to field ids (#120) is hidden by its field id, under every name that field has had in the table's schemas (`_every_name`); a health row carries only a name, so a name the field once had stays hidden after another column takes it, and other columns' values are shown. A mask of an earlier release (`pending`, `unbound`) or a raw table's (`names`) is hidden under every name the field of its written name has had (renames). When any mask applies to the reader, values under a name the current schema no longer has are hidden too (`Visibility.columns`), and a table whose metadata cannot be read, or that has none, hides all values for such a reader. A bound mask whose field the current schema no longer has, an earlier mask whose column was renamed since it was written, and a bound row the resolver cannot read (`UnreadablePolicyError`, e.g. no `column_field_id`) hide all values (the query path refuses such reads). A row filter that applies to the reader hides every value-revealing number (bounds, null rates, bands, alert values) for all columns; volume, freshness and schema stay (freshness is the time since the last snapshot, which `last_write_at` of the health and of `table show` shows the same reader). In a message, `payload._values_withheld` still withholds a freshness alert's times under any row filter, like every other signal's values (the value-free text names what writes the table). A kept table shows aggregates and snapshot ids, never rows, current metadata or file locations (`_NOTHING_OF_A_KEPT_TABLE` in `test_catalog_kept.py`). Pins: `test_health_read.py`, `test_tables_health.py`.
+Signal values reveal data, so `catalog/health_read.py` (`Visibility`, `visibility_for`) decides per reader, and fails closed. A masked column with a mask that applies to the reader (no unmasked access): name, state, time and snapshot id stay, `observed`, `band` and `alert` are `None` and `values_hidden` is true. A mask bound to field ids (#120) is hidden by its field id, under every name that field has had in the table's schemas (`_every_name`); a health row carries only a name, so a name the field once had stays hidden after another column takes it, and other columns' values are shown. When any mask applies to the reader, values under a name the current schema no longer has are hidden too (`Visibility.columns`), and a table whose metadata cannot be read, or that has none, hides all values for such a reader. A bound mask whose field the current schema no longer has, a mask on an Iceberg table that is not bound to a field, and a bound row the resolver cannot read (`UnreadablePolicyError`, e.g. no `column_field_id`) hide all values (the query path refuses such reads). A row filter that applies to the reader hides every value-revealing number (bounds, null rates, bands, alert values) for all columns; volume, freshness and schema stay (freshness is the time since the last snapshot, which `last_write_at` of the health and of `table show` shows the same reader). In a message, `payload._values_withheld` still withholds a freshness alert's times under any row filter, like every other signal's values (the value-free text names what writes the table). A kept table shows aggregates and snapshot ids, never rows, current metadata or file locations (`_NOTHING_OF_A_KEPT_TABLE` in `test_catalog_kept.py`). Pins: `test_health_read.py`, `test_tables_health.py`.
 
 **A blocking health signal (#340).** `health: {signal: block}` adds a generated `health_<signal>` check (`projects/health_checks.py`) that the worker judges from the recorded rows (`task_checks._health_result`). Its `error` (`runs/checks.HEALTH_BLOCKED`) names the signal, the column, the snapshot and the next step, never a value or band: it reaches the task's `error_message` and the free-text log, which every reader of the run reads (`authorize_run_read`: `RUN` or `READ_ENVIRONMENT`, no table right and no policy), so it points to `lakana table health … --signals`, where `Visibility` applies. `lakana check rows` of it is a `CheckSqlGoneError` with its own text, before any query is queued. A set-back marks the rows of the snapshots it takes out (`set_back_at`, `forget_set_back`) instead of deleting them, so the reason for the block stays in the history under the same `Visibility`; `NOT_SET_BACK` keeps them out of the current state, the last firings and the band. A first build left not published has its rows deleted: its data is refused to every reader, so no number of it is kept. Its check text (`HEALTH_BLOCKED_FIRST_BUILD`) then names no command, since there is nothing to show. The check judges every snapshot of the task run's own chain (`health_record.own_chain`, the walk `forget_set_back` uses), not only the tip. Pins: `test_a_fired_block_signal_fails_the_task_and_sets_the_table_back` (the check's `error` holds no value), `test_task_checks_health.py`, `test_runs_checks.py`, `test_catalog_rollback.py`, `test_health_read.py`.
 
 **Health messages (#340).** A fired signal is queued for the `notify:` of every job whose selection holds the table (`catalog/health_jobs.py`, `queue_health_notifications`), event `health`, in the commit's transaction: everything is read before `commit_metadata_pointer` (deployed manifests, the run's own checks, the previous observation, the queued pairs) and only added after it, so the `tables` row lock is held for no read. A non-database error there is logged and queues nothing, never failing the write; a database error fails the commit like the signal rows. The previous observation is read with `NOT_SET_BACK`, so a set-back firing never silences the next one; a delivery for a signal marked set back later is still sent (the FK, `ON DELETE CASCADE`, keeps it; a first build's deleted rows take their deliveries with them). A webhook's readers are outside Lakana's authorization: no policy can be asked about them, so `payload._values_withheld` decides by the table alone. Any row filter that is not revoked hides the values of every signal; any column mask that is not revoked hides those of every `null_rate` and `range` signal (all columns, since a mask written before a rename may name the column differently). Then the alert is `health_signals.value_free_alert`: table, signal, column, snapshot, time and next step, like `HEALTH_BLOCKED`, and never the reason, so the channel does not learn that a policy exists. Damaged stored values give the same text. Otherwise the alert carries the band and the value (spec §7, Q3: the targets belong to the repository that builds the table). A health message carries values and goes only to the `notify:` targets of the jobs that build the table, the repository's own webhooks, as decided in Q3; it is never sent to a target of another repository. Its run-context wiring is pinned by `test_a_judged_block_signal_of_a_task_run_is_not_also_sent`. Pins: `test_health_notifications.py`, `test_notifications_payload.py`, `test_notify.py`.
 
-Seeing `readers` that name anyone other than the caller writes `ACTIVITY_VIEWED` (`view: table_readers`, the table as scope, `filters: {days}`), once per caller and table per `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`, before the answer is built; if that row cannot be written the request is a 503 and returns nothing (see the query-list bullet on the view audit). `readers` that are `null`, empty or only the caller write nothing.
+Seeing `readers` that name anyone other than the caller writes `ACTIVITY_VIEWED` (`view: table_readers`, the table as scope, `filters: {days}`), once per caller and table per `LAKANA_AUDIT__VIEW_WINDOW_MINUTES`, before the answer is built; if that row cannot be written the request is a 503 and returns nothing (see the query-list bullet on the view audit). `readers` that are `null`, empty or only the caller write nothing.
 
 `table_reads` holds who read what, by day; it is written only by the worker, in the transaction that completes a succeeded query (`catalog/health.py`, `record_table_reads`), and deleted by the housekeeping sweep after `LAKANA_TABLE_READS__KEEP_DAYS`. A Python task reads its inputs through the query API (`lakana.runner._read_input`), so its reads count under the run's principal. Pins: `test_pipeline_table_reads.py`, `test_table_health.py`, `test_tables_health.py`.
 
@@ -2645,7 +2633,7 @@ connections; a connection opens exactly its endpoints and nothing else.
   - a declared host can receive the declared credentials and anything the task reads; the
     asset's `connections` are reviewed with its code;
   - the Docker host's LAN, VPN and other addresses are reachable unless the operator lists them
-    in `LAKANA_EGRESS_REFUSED` (the docs say to, and to bind host services to loopback);
+    in `LAKANA_LAUNCHER__EGRESS_REFUSED` (the docs say to, and to bind host services to loopback);
   - `tcp` traffic is encrypted only if the team's driver encrypts it; the relay never reads it;
   - a relay holds 64 MiB and 16 connections per route; a task can exhaust its own relay, never
     another task's;
@@ -5015,7 +5003,7 @@ carries any of the three, and a grant below instance scope never satisfied these
   which a test pins.
 - **A minted bootstrap token never reaches a log (#208).** When `bootstrap_if_needed` has to
   create the first administrator and no key id was supplied, it writes the token to
-  `LAKANA_BOOTSTRAP_TOKEN_FILE` (`write_token_file`: `O_CREAT | O_EXCL | O_NOFOLLOW`, mode 0600
+  `LAKANA_BOOTSTRAP__TOKEN_FILE` (`write_token_file`: `O_CREAT | O_EXCL | O_NOFOLLOW`, mode 0600
   whatever the umask, `fsync`ed, the file removed again if the commit fails) and the server
   logs, at WARNING, only the administrator's name, the key id and the path. The setting has no
   default (the server has no data directory of its own); unset in that case, start-up fails
@@ -5084,7 +5072,7 @@ flood the audit log one row per request. `lakana_server.auth_rate_limit.AuthAudi
 a per-client (`request.client.host`) token bucket, refilling and capped at
 `Settings.auth_audit.per_ip_per_minute` (`lakana_server.settings.AuthAuditConfig`,
 `Field(gt=0)`, default 10) tokens per 60 seconds, read from
-`LAKANA_AUTH_AUDIT__PER_IP_PER_MINUTE` and constructed once on
+`LAKANA_AUDIT__SIGN_IN_FAILURES_PER_IP_PER_MINUTE` and constructed once on
 `app.state.auth_audit_limiter` by the lifespan. `get_principal` consults it only on the
 failure path: a client past its rate still gets `401`, but no row is written for that
 attempt; the number of attempts suppressed since that client's last recorded failure is
@@ -6023,7 +6011,7 @@ work.
   literals and `has_group` arguments keep their text, and a qualified column, a column outside
   the binding, or text that no longer parses refuses as `UNREADABLE_POLICY_MESSAGE`, never applied
   as written. A mask is keyed by its column's name in the read; masks are grouped without regard
-  to case, so a bound and a legacy mask on one column collapse to `NULL`. Whether a field is gone
+  to case, so two masks on one column collapse to `NULL`. Whether a field is gone
   is judged against the **current** schema only (G2): a field the table no longer has, also when
   the checked snapshot still has it, refuses the read before the query runs
   (`PolicyColumnGoneError`, cause `invalid_query`, text `POLICY_COLUMN_GONE`, which names the
@@ -6032,32 +6020,42 @@ work.
   column, one dropped and added again, a non-promoting retype through `evolve_schema` and a
   set-back to a schema before the column all refuse the same way. A bound row whose ids are missing
   or not a map of names to integers (a mask without `column_field_id`, an expression key with an
-  id other than the mask's own), and a row whose `binding` is none of the four states, is refused
+  id other than the mask's own), and a row whose `binding` is neither `field_ids` nor `names`, is refused
   as unreadable (`UnreadablePolicyError`, text `UNREADABLE_POLICY_MESSAGE`), with or without a
-  schema, never skipped and never read as a legacy row; the worker passes that text through to
+  schema, never skipped and never applied by name; the worker passes that text through to
   the reader (it names no policy). Callers that only ask whether a policy applies (incremental
   append, the write refusal) pass no schema and get the text as written, which is enough to know
   that one applies. The health read passes no schema either: it takes the bound masks' field ids
   (`ResolvedPolicy.masked_field_ids`) and hides every name those fields have had
   (`catalog.health_read.visibility_for`, pinned by
   `test_a_bound_mask_hides_every_name_its_field_had`), or every value when one of those fields
-  is gone from the current schema. Policies of earlier releases
-  (`binding` `pending` or `unbound`) and a raw table's (`names`) keep the rename rule: each records
-  the table's schema id at creation (`schema_id`; null for a raw table, a view and an artifact, for
-  a filter that reads no column, and for a policy of a release before the column existed), and only
-  these are listed in `ResolvedPolicy.policies` for `policy.renames.renamed_policy_column`, which
-  compares two schemas at a time, never the ones between: the policy's and the CURRENT one (a
-  policy with no recorded id is judged against every schema the table has had), because schema
-  ids are chosen by clients and a set-back makes the current schema an older one. A name whose
-  owning field id differs, or a field id that changed its name with the old or the new name among
-  the policy's, refuses the read (`PolicyColumnRenamedError`, text `POLICY_COLUMN_RENAMED`). Both
-  refusals apply to a read at a checked snapshot too, before the at-check comparison. A refused
+  is gone from the current schema. A policy on an
+  external table, a view or an artifact is stored as `names`, as these have no field ids; one on an
+  Iceberg table is refused as unreadable, because a rename can have given the name to another column.
+  Releases before 0.26 also stored `pending` and `unbound` for a policy made before the binding and
+  applied it by name. That path is gone: the upgrade stops while an active one is left on a table
+  that can be read (`lakana_core.upgrade_check`, see "The upgrade stops while old forms are left"),
+  and one that a restored table brings back refuses every read of the people it applies to. A refused
   read shows nothing and never runs without the policy. The repair is: create the policy again for
   the column it is meant for, then revoke the old one; revoking first would leave a window without
   any policy (two masks on one column collapse to `NULL`, filters are ANDed). Pins:
-  `test_pipeline_schema_evolution.py` (the follow, gone, set-back and legacy tests),
+  `test_pipeline_schema_evolution.py` (the follow, gone, set-back and not-bound tests),
   `test_pipeline_check_rows.py` (`test_a_check_read_before_a_swap_never_shows_the_masked_field`),
-  `test_policy_field_binding.py`, `test_policy_resolver.py`, `test_policy_renames.py`.
+  `test_policy_field_binding.py`, `test_policy_resolver.py`, `test_upgrade_check.py`.
+- **The upgrade stops while old forms are left (M12 PR 6).** `migrate.upgrade` to the head runs
+  `upgrade_check.find_old_forms` before the first migration and raises `UpgradeStoppedError` when it
+  finds one; `lakana-server migrate` then ends with exit code 1, so a Compose bundle starts no server
+  of the new release. The check only reads (a read-only transaction on Postgres), names the tables and
+  columns it reads itself instead of using this release's models, and holds a batch of rows at a time.
+  It stops for an active row filter or column mask in any other state than `field_ids`, except `names`
+  on a table without field ids, so a state nobody knows stops it too; for a database whose policies
+  have no `binding` column yet; for a table, view, artifact or namespace name the rules of a new name
+  refuse, also in a deleted environment that can still be restored; and for a current deployment that
+  does not record how a table is written. The message names each object and the 0.25.0 command, never an
+  expression. What can come back later is refused where it is used: a dropped table with such a name
+  needs `undrop --as`, a policy that comes back unbound refuses the read, and a run of an older project
+  version without `write` fails before it writes. Pins: `test_upgrade_check.py`
+  (`test_nothing_masked_becomes_readable_by_the_upgrade`), `test_upgrade_check_postgres_integration.py`.
 - **A write that removes or replaces a column says so; only an administrator learns of a policy
   (#376).** `CatalogService.write_batches` compares the current schema with the planned one
   (`policy.schema_change.changed_columns`: a column whose name is gone, or whose name now owns
@@ -6963,13 +6961,13 @@ already allows.
 - **Reads of a deployed file are audited (M7 part 3a).** `table_definition_file`
   (`lakana_core.projects.definition`) writes `SOURCE_VIEWED` (the table as scope; `repository`,
   `path`, `commit`) through `record_source_view` before it returns a file's text, once per reader,
-  table, commit and path within `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`. `record_view` and
-  `record_source_view` share `_record_once` (lookup, write, fail closed). `LAKANA_VIEW_AUDIT__ENABLED`
+  table, commit and path within `LAKANA_AUDIT__VIEW_WINDOW_MINUTES`. `record_view` and
+  `record_source_view` share `_record_once` (lookup, write, fail closed). `LAKANA_AUDIT__VIEWS_ENABLED`
   never turns it off. A location answer, `restricted`, `not_recorded` and `too_large` write nothing
   beyond the usual `AUTHORIZATION_DENIED` of the first `READ_TABLE` check; the gate's own checks use
   `permits`. If the row cannot be written, `AuditUnavailableError` and no text.
 - **Denial rows are bounded per principal.** `DenialAuditLimiter`
-  (`lakana_core.audit.denial_limiter`) allows `LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE`
+  (`lakana_core.audit.denial_limiter`) allows `LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE`
   (30) rows per principal per minute, a token bucket modelled on the server's `AuthAuditLimiter`;
  one limiter per process is passed to every `AuditingAuthorization` (required argument:
   a server's `app.state.denial_audit_limiter`, a worker's `main`), because one per request would
@@ -6978,7 +6976,7 @@ already allows.
   operator reads it with `lakana audit list --event-type AUTHORIZATION_DENIED`). **Each denial that
   is not recorded is logged**: one INFO line from `AuditingAuthorization.authorize`, in the server's
   and the worker's log (`lakana_core.audit.authorization`), `AUTHORIZATION_DENIED not recorded in
-  the audit table, because principal <id> is over LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE:
+  the audit table, because principal <id> is over LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE:
   action=<ACTION> object=<KIND env.namespace.table>`. The names are escaped and cut at 200
   characters (`shown`); no SQL and no token is in it. The line is one per suppressed denial, so the
   log, unlike the table, grows with a flood; an operator filters it on the logger name. Above INFO
@@ -7131,7 +7129,7 @@ exit criterion is being re-run after the M3f fixes above — see
   tasks. The code is chosen by the worker and the scheduler from the exception class or the call
   site, never from the text of a message.
 - **The query list follows the cancel's rule and shows less than the status.** `QueryService.list_queries` (`GET /api/v1/environments/{env}/queries`) chooses its path as `cancel_query` does: a holder of `MANAGE_ENVIRONMENT` on that environment who authenticated with a personal token (`permits` chooses the path, `authorize(MANAGE_ENVIRONMENT)` is the gate) sees every row of that environment; everyone else is authorized with `SUBMIT_QUERY`, exactly as the status read, so a caller with no right on the environment gets that read's 403 (or 404 for an instance administrator and a missing environment), and sees only the rows their principal submitted (a task token: only its own token's). The rows of others are absent, not redacted, and no count or "N more" line includes them, so the list is no oracle for whether a query exists; the only figure drawn from other people's work is the wait reason's `ahead`, the instance-wide count above. A row holds `id`, `submitter` (the principal's name, `null` for a deleted one), `kind`, `target`, `status`, the three times, `error_cause` and `waiting_for`; **never** the SQL text, bound values, the error message, lineage, the result location or the worker (the SQL column is not even selected, and a test asserts the key set of the row and of the response). A manager therefore sees another user's query in the list and still cannot read it: the status route stays submitter-only. `target` (the dotted name of the table a write or maintenance run points at, as submitted) is shown to a manager without a `READ_TABLE` check, because the row is the environment administrator's overview; a table name is not table data. Reasons are computed for `QUEUED` rows only, from one read of the workers and one of the queued times (the oldest 10,001; beyond that the sentence says "more than 10000"), so the cost does not grow with the number of rows; the ended read (`--ended`) is served by the index on `query_runs (environment_id, finished_at)`. A manager's page that shows another principal's query, or that filters on another `submitter` (even when it finds nothing), writes `ACTIVITY_VIEWED` (`view: queries`, below); a page of the manager's own rows, a filter on the manager, every non-manager and every task token write nothing; a refusal is recorded exactly as the status read's is. The route adds no check of its own.
-- **A privileged view of other people's activity is audited, once per window, and fails closed (#88).** `lakana_core.audit.views.record_view` writes `ACTIVITY_VIEWED` for the manager path of `list_queries_page` (`view: queries`, environment scope), for `table_health` when `readers` is shown (`view: table_readers`, table scope) and for an administrator's read of someone else's private saved query (`view: saved_queries`, environment scope; see "Saved queries"); `view: audit_log` (instance scope) is written by `AuditService.query` for reads of the audit log (see "Audit log"); `view: raw_files` (environment scope, targeting key `{"path": folder}`, so every folder read is recorded once per window whoever's files it shows) by `CatalogService.list_raw` (see "The listing of `raw/`" below). Nothing is written when the answer holds no other principal's activity and the targeting key is `None`; a deleted submitter (`principal_id` NULL) counts as someone else. The instance `ADMIN` is not exempt. **Dedup** is a lookup in `audit_events` for a row of the same principal, view, scope (the four `securable_*` columns) and targeting key within `LAKANA_VIEW_AUDIT__WINDOW_MINUTES` (default 60, 1 to 1,440), served by `ix_audit_events_event_type_principal_id_occurred_at` (migration `0046`); the cursor, the status filter, `include_ended`, `limit` and `days` are not part of the key, so paging and polling write nothing more; another environment, table or `submitter` is another row. Two concurrent first reads may both write a row (no lock: the window saves rows, it never loses one). **Detail:** `view`, `filters` (those of the first read in the window; for queries the effective `include_ended`, true when `since` listed the ended runs, `status`, `origin`, `since` in ISO 8601 UTC when given, and `limit`, pinned by `test_a_managers_list_with_since_and_origin_records_them_and_the_ended_runs`), `rows_shown`, `others_shown`, `distinct_others`, `targeting_key` (`{"submitter": name}`, `{"principal_id": id}` for the audit log, or `null`); never the names of the people seen, row ids or SQL (pinned by `test_view_audit.py`). **Fail-closed:** the lookup and the row run on a session of their own (`sessions_like`, the service session's bind, never its transaction) that commits before the answer is built; any exception there becomes `AuditUnavailableError` (503, `Retry-After: 5`, the message names the cause by its exception class only and says the read was refused), and the activity is never returned. `LAKANA_VIEW_AUDIT__ENABLED=false` turns it off. The rows are readable with `READ_AUDIT_LOG` only.
+- **A privileged view of other people's activity is audited, once per window, and fails closed (#88).** `lakana_core.audit.views.record_view` writes `ACTIVITY_VIEWED` for the manager path of `list_queries_page` (`view: queries`, environment scope), for `table_health` when `readers` is shown (`view: table_readers`, table scope) and for an administrator's read of someone else's private saved query (`view: saved_queries`, environment scope; see "Saved queries"); `view: audit_log` (instance scope) is written by `AuditService.query` for reads of the audit log (see "Audit log"); `view: raw_files` (environment scope, targeting key `{"path": folder}`, so every folder read is recorded once per window whoever's files it shows) by `CatalogService.list_raw` (see "The listing of `raw/`" below). Nothing is written when the answer holds no other principal's activity and the targeting key is `None`; a deleted submitter (`principal_id` NULL) counts as someone else. The instance `ADMIN` is not exempt. **Dedup** is a lookup in `audit_events` for a row of the same principal, view, scope (the four `securable_*` columns) and targeting key within `LAKANA_AUDIT__VIEW_WINDOW_MINUTES` (default 60, 1 to 1,440), served by `ix_audit_events_event_type_principal_id_occurred_at` (migration `0046`); the cursor, the status filter, `include_ended`, `limit` and `days` are not part of the key, so paging and polling write nothing more; another environment, table or `submitter` is another row. Two concurrent first reads may both write a row (no lock: the window saves rows, it never loses one). **Detail:** `view`, `filters` (those of the first read in the window; for queries the effective `include_ended`, true when `since` listed the ended runs, `status`, `origin`, `since` in ISO 8601 UTC when given, and `limit`, pinned by `test_a_managers_list_with_since_and_origin_records_them_and_the_ended_runs`), `rows_shown`, `others_shown`, `distinct_others`, `targeting_key` (`{"submitter": name}`, `{"principal_id": id}` for the audit log, or `null`); never the names of the people seen, row ids or SQL (pinned by `test_view_audit.py`). **Fail-closed:** the lookup and the row run on a session of their own (`sessions_like`, the service session's bind, never its transaction) that commits before the answer is built; any exception there becomes `AuditUnavailableError` (503, `Retry-After: 5`, the message names the cause by its exception class only and says the read was refused), and the activity is never returned. `LAKANA_AUDIT__VIEWS_ENABLED=false` turns it off. The rows are readable with `READ_AUDIT_LOG` only.
 - **The query list across environments applies each environment's own rule, in one condition.** `QueryService.list_all_queries_page` (`GET /api/v1/queries`) without `environment` reads the live environments once and asks, in one `permits_each` batch, `SUBMIT_QUERY` on each and, for a personal token only, `MANAGE_ENVIRONMENT` (a task token never takes the manager's path, exactly as the per-environment list). The rows are kept by one SQL condition: `environment_id IN (managed) OR (environment_id IN (own_only) AND principal_id = caller [AND task_token_id = the token])`. So a person never sees another's run in an environment they do not manage, and an environment where they hold neither right contributes no row and no error: the route is never a 403 or a 404, so it says nothing about which environments exist beyond the caller's own. With `environment` it is the per-environment list itself (its 403, 404, rows and cursor). Its cursor names the list `all-queries`, so a cursor of one list is refused by the other. A manager's page is audited per managed environment through the same `_audit_listing` (`ACTIVITY_VIEWED`, `view: queries`, the environment as the object), with only that environment's rows of the page; an environment of own rows only, or not managed, writes nothing. The rows carry `environment` and `origin` and still never the SQL. `origin` and `since` (both lists) are filters that only narrow: `origin` is parsed against `QueryOrigin` (422 for another value) and `since` must carry a time zone (422 otherwise); `since` widens only the age of the ended part (and, given, lists that part without `include_ended`), never whose rows are shown. Tests: `test_the_cross_environment_list_pages_every_row_once_across_environments`, `test_the_cross_environment_list_skips_environments_you_may_not_query`, `test_a_managers_cross_environment_page_audits_each_environment_with_others_rows`, `test_a_task_token_sees_only_its_own_runs_across_environments`.
 - **A sort of the query lists shows the same rows (#856).** `sort=created|status`
   (`QUERY_SORTS`) reads the rows of the list's own order in one statement: the same visible
@@ -7206,7 +7204,7 @@ fuller text of each part where it already lives.
 |---|---|---|
 | The git-owned rule | A table or view a current deployment builds, and an artifact it produces, cannot be dropped, renamed away or replaced by a person; a name a deployment declares cannot be created (managed, external, Iceberg `createTable`, a person's create-mode write, an upload, an undrop `--as`, a person's view). Runs still create what their project declares. Purge and break-glass do not get past it. | `lakana_core.catalog.git_owned` (`refuse_owned_drop`, `refuse_declared_name`, `refuse_owned_replace`, `undrop_refusal`, and the copy), asking `defining_file` / `defining_ref` / `owned_by_git` in `lakana_core.projects.definition` over the current manifests of the environment (one read, `deployed_definitions`, one legacy-dotted-name guard). It sits in the core services (`CatalogService`, `ArtifactService`, the write and view paths), never only in a route, so the Iceberg REST catalog is covered. Pins: `test_git_owned_refusals.py` (every refusal, the run exemptions, `test_break_glass_does_not_get_past_the_refusal`, `test_purge_does_not_get_past_the_refusal`, `test_a_legacy_dotted_namespace_is_not_taken_for_another_declaration`, `test_a_run_of_one_repository_cannot_create_a_table_another_declares`). |
 | Naming the file | The repository and path are named only to a caller with `READ_TABLE` on the object (`GIT_OWNED_DROP`, `GIT_OWNED_CREATE`, `GIT_OWNED_RENAME`, `GIT_OWNED_REPLACE`, `GIT_OWNED_ARTIFACT_DROP`). Everyone else gets a fixed text (`GIT_OWNED_HIDDEN`, `GIT_OWNED_RENAME_HIDDEN`, `GIT_OWNED_ARTIFACT_HIDDEN`) that reveals neither that the name exists nor where it is defined. The same rule governs the rebuild's answer (`path` is `null` without `READ_TABLE`) and `defined_by`. | `git_owned_refusal` asks `READ_TABLE` once the name is found to be declared. Pins: `test_a_caller_who_may_not_read_the_table_is_not_told_the_file`, `test_a_create_under_a_declared_name_hides_the_file_from_a_caller_who_may_not_read_it`, `test_a_rename_away_hides_the_file_from_a_caller_who_may_not_read_the_table`, `test_an_upload_hides_the_file_from_a_caller_who_may_not_read_the_name`, `test_a_person_replacing_a_project_view_without_read_is_not_told_the_file`, `test_rebuild_names_the_file_only_to_a_caller_who_may_read_the_table`, `test_a_read_granted_on_the_table_itself_names_the_file`. |
-| Rebuild | `TableRebuild.rebuild`: `DROP_TABLE` on the table, then `RUN` on the environment, then step-up, the reason (10 to 500 characters, one line), the protected-environment guard (`DROP_TABLE`, break-glass in a protected environment), then the lookup. Only a table a deployment builds (or a table under an artifact asset's name) is rebuilt; an artifact is refused. The drop, the run's insert and `TABLE_REBUILT` are one transaction: an active run of the project (any run of its repository in the environment) means nothing is dropped, and a failure rolls back the run as well. The selection names exactly the table's asset (a glob character in a name is matched literally). The drop keeps the undo period, so `undrop` restores the old table. | `lakana_core.catalog.rebuild`. Pins: `test_rebuild_needs_drop_table_and_run`, `test_rebuild_while_a_run_is_active_drops_nothing`, `test_rebuild_in_a_protected_environment_needs_break_glass`, `test_rebuild_in_a_protected_environment_without_a_run_principal_drops_nothing`, `test_a_name_with_a_glob_character_queues_only_its_own_asset`, `test_a_selection_of_more_than_its_asset_drops_nothing`, `test_a_row_gone_after_the_run_is_inserted_leaves_no_run`, `test_rebuild_of_an_artifact_is_refused`. |
+| Rebuild | `TableRebuild.rebuild`: `DROP_TABLE` on the table, then `RUN` on the environment, then step-up, the reason (10 to 500 characters, one line), the protected-environment guard (`DROP_TABLE`, break-glass in a protected environment), then the lookup. Only a table a deployment builds (or a table under an artifact asset's name) is rebuilt; an artifact is refused. The drop, the run's insert and `TABLE_REBUILT` are one transaction: an active run of the project (any run of its repository in the environment) means nothing is dropped, and a failure rolls back the run as well. The selection names exactly the table's asset (a name no new table may have, so one with a glob character, is refused before the drop). The drop keeps the undo period, so `undrop` restores the old table. | `lakana_core.catalog.rebuild`. Pins: `test_rebuild_needs_drop_table_and_run`, `test_rebuild_while_a_run_is_active_drops_nothing`, `test_rebuild_in_a_protected_environment_needs_break_glass`, `test_rebuild_in_a_protected_environment_without_a_run_principal_drops_nothing`, `test_a_name_with_a_glob_character_queues_only_its_own_asset`, `test_a_selection_of_more_than_its_asset_drops_nothing`, `test_a_row_gone_after_the_run_is_inserted_leaves_no_run`, `test_rebuild_of_an_artifact_is_refused`. |
 | Step-up | A signed-in browser needs a recent passkey touch to drop a table (with or without `purge`), drop an artifact, delete an artifact version, delete a namespace, rebuild, and delete an environment with `purge` (#619). The check is the first thing after `authorize`, before the guard, the lookup and the git-owned refusal, so a stale session learns nothing, not even the file. Tokens are never asked. | Detail and the list of routes: "Passkeys (WebAuthn) and step-up". Pins: `test_catalog_step_up.py` (`test_a_stale_session_is_asked_for_a_touch_and_nothing_changes`, `test_a_stale_session_learns_nothing_of_the_file_that_defines_a_table`), `test_step_up_routes.py`. |
 | `defined_by` | **Loosening:** a row of a table, view or artifact names the deployed file that owns it (`{repository, path}`, never the text) to every reader of the row, which is the "Defined in" location. A caller without `READ_TABLE` never receives the row. | "The catalog list (M7 part 3a)", the `defined_by` row. |
 | `actions` | The words (`drop`, `rebuild`, …) the reader's rights allow, from one `permits_each` batch per list, no audit event. Rights only: the server decides each request again, and git ownership, protection, step-up and state still refuse. The batch asks `READ_TABLE` too, and the file is named only to a reader. | The `actions` row of the same table. Pins: `test_row_actions.py`. |
@@ -8178,7 +8176,7 @@ User documentation: `docs/site/reference/ci-trust-rules.md`. Threat model: "CI O
   ambiguous, unknown environment or repository, inactive principal, missing commit) answers one
   403 text that echoes the requested names only. The server records `OIDC_EXCHANGE_REFUSED`
   through `app.state.oidc_exchange_audit_limiter` (an `AuthAuditLimiter` of its own,
-  `LAKANA_AUTH_AUDIT__PER_IP_PER_MINUTE`): `code`, the issuer only when it is a configured one
+  `LAKANA_AUDIT__SIGN_IN_FAILURES_PER_IP_PER_MINUTE`): `code`, the issuer only when it is a configured one
   (`_claimed_issuer` reads the unverified `iss` of a refused token and keeps it only then), and the
   requested names, `jti_sha256` and rule ids only after verification. Never the JWT or the token.
   The 422 for a bad body names fields, never values (`hide_input_in_errors`).
@@ -8992,7 +8990,7 @@ answers SSH (or HTTPS), as a deploy's error already tells them.
   I/O error, or a mode fixable with `chmod`, doesn't mean the key itself is bad.
 - **The bootstrap credential is passed once, through the child's environment, and never
   logged.** On first run only, the CLI mints a key id (`secrets.token_hex(8)`) and secret
-  (`secrets.token_urlsafe(32)`) and sets `LAKANA_BOOTSTRAP_PAT_KEY_ID`/`_SECRET` in the
+  (`secrets.token_urlsafe(32)`) and sets `LAKANA_BOOTSTRAP__PAT_KEY_ID`/`_SECRET` in the
   environment passed to `lakana-server` (and, since both children share one constructed
   environment, to `lakana-worker` too, though the worker never reads either variable).
   Environment variables are readable only by processes running as the same user (via
@@ -9005,7 +9003,7 @@ answers SSH (or HTTPS), as a deploy's error already tells them.
   (the CLI) already holds the full value. The server never logs a token at all (#208, below).
   **Later runs never repeat this.** `_child_env` builds the child environment from
   `os.environ` plus explicit overrides; on any run after the first (`key_id`/`secret` both
-  `None`), it explicitly pops `LAKANA_BOOTSTRAP_PAT_KEY_ID`/`_SECRET` from that environment, so
+  `None`), it explicitly pops `LAKANA_BOOTSTRAP__PAT_KEY_ID`/`_SECRET` from that environment, so
   a value inherited from the parent shell can never silently re-bootstrap or leak into a
   later, unrelated run.
 - **A first run whose `migrate` fails after creating `lakana.db` is classified as a later run
@@ -9016,7 +9014,7 @@ answers SSH (or HTTPS), as a deploy's error already tells them.
   never completed — so the server's own lockout recovery (`bootstrap_if_needed`, above) acts
   exactly as it would for any instance found with no active admin: it mints a fresh
   credential and writes it to `<data dir>/bootstrap-token` (`_child_env` sets
-  `LAKANA_BOOTSTRAP_TOKEN_FILE` there, inside the 0700 data directory; an inherited value
+  `LAKANA_BOOTSTRAP__TOKEN_FILE` there, inside the 0700 data directory; an inherited value
   wins), never to the log. The CLI itself never sees or prints it, and its own message on this
   path still only tells the user to delete the data directory and start over — a correct
   instruction (the database is otherwise unmigrated and unusable).
@@ -9100,13 +9098,13 @@ team sharing one instance. Its security posture differs from local mode's in the
 matter for an operator deciding where to run it:
 
 - **Postgres and SeaweedFS publish no host ports.** `compose.yaml` gives them no `ports:`
-  mapping at all — only the `server` service does, on `${LAKANA_BIND}:${LAKANA_PORT}`. The
+  mapping at all — only the `server` service does, on `${LAKANA_PUBLISHED_ADDRESS}:${LAKANA_PUBLISHED_PORT}`. The
   catalog and object storage are reachable only from other containers on the Compose
   network, never directly from the host or the network beyond it.
 - **`.env` (mode `0600`) is the root of trust for the whole deployment**, and stays valid
   until explicitly revoked or rotated: the envelope-encryption master key
   (`LAKANA_SECRETS__MASTER_KEY`), the Postgres password, the SeaweedFS S3 keys, and the
-  bootstrap admin credential (`LAKANA_BOOTSTRAP_PAT_KEY_ID`/`_SECRET`) all live there in
+  bootstrap admin credential (`LAKANA_BOOTSTRAP__PAT_KEY_ID`/`_SECRET`) all live there in
   plaintext. Anyone who can read it can decrypt every stored secret, reach the catalog
   database directly, and authenticate as the instance's original admin. See "Revoking the
   bootstrap credential" in `docs/site/how-to/deploy-with-compose.md`.

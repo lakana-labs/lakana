@@ -140,7 +140,6 @@ APPEND_NEEDS_WATERMARK = (
 )
 MERGE_NEEDS_KEY = "`write: merge` needs `key:` — the columns that identify a row"
 VIEW_TAKES_NO_WRITE = "`materialize: view` cannot take `write:`"
-USE_ONE_SPELLING = "use one: `write: append` with `watermark:` replaces `materialize: incremental`"
 EVOLVE_NEEDS_REPLACE_OR_APPEND = (
     "`evolve_schema` works with `write: replace` (the default) and `write: append` only"
 )
@@ -529,10 +528,6 @@ def write_rule_issues(
         if evolve_schema is not None:
             issues.append(VIEW_TAKES_NO_EVOLVE)
         return [*issues, *history_only]
-    if materialize == "incremental":
-        if write is not None or watermark is not None:
-            issues.append(USE_ONE_SPELLING)
-        return [*issues, *history_only]
     mode = write or "replace"
     if mode == "append" and watermark is None:
         issues.append(APPEND_NEEDS_WATERMARK)
@@ -553,8 +548,8 @@ def write_rule_issues(
 
 def normalized_write(
     metadata: AssetMetadata,
-) -> tuple[str, tuple[str, ...], str | None, str | None]:
-    """Read an asset's write model in the one spelling the manifest records.
+) -> tuple[str, tuple[str, ...], str | None]:
+    """Read how a run writes an asset's table, as the manifest records it.
 
     Parameters
     ----------
@@ -564,42 +559,12 @@ def normalized_write(
     Returns
     -------
     tuple
-        ``(write, key, watermark, hint)``. ``materialize: incremental`` with
-        ``incremental_key: k`` is ``("append", key, k, <hint>)``, the hint saying how it is now
-        written; a `write` given is returned as written with no hint; neither is
-        ``("replace", key, None, None)``. `key` is the declared key's columns in every case.
+        ``(write, key, watermark)``. An asset that does not say `write` reads
+        ``("replace", key, None)``; `key` is the declared key's columns in every case.
     """
-    if metadata.write is not None:
-        return metadata.write, key_columns(metadata.key), metadata.watermark, None
-    if metadata.materialize == "incremental":
-        column = metadata.incremental_key
-        hint = (
-            f"`materialize: incremental` is now written `write: append` with "
-            f"`watermark: {column}`; both work"
-        )
-        return "append", key_columns(metadata.key), column, hint
-    return "replace", key_columns(metadata.key), None, None
-
-
-def deploy_hints(assets: Sequence[ParsedAsset]) -> tuple[str, ...]:
-    """Collect the hints a deploy prints about how its assets are written.
-
-    Parameters
-    ----------
-    assets
-        The parsed assets.
-
-    Returns
-    -------
-    tuple of str
-        ``<table>: <hint>`` for each asset that uses an older spelling, sorted by table.
-    """
-    hints = []
-    for asset in sorted(assets, key=lambda asset: asset.table):
-        hint = normalized_write(asset.metadata)[3]
-        if hint is not None:
-            hints.append(f"{asset.table}: {hint}")
-    return tuple(hints)
+    if metadata.write is None:
+        return "replace", key_columns(metadata.key), None
+    return metadata.write, key_columns(metadata.key), metadata.watermark
 
 
 @dataclass(frozen=True)

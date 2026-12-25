@@ -3,10 +3,10 @@
 A write with `evolve_schema` can remove a column, or replace it with a new column of the same
 name when its type changes in a way that does not widen. A row filter or column mask that uses
 such a column then refuses the reads of the people it applies to until an administrator creates
-it again (`lakana_core.policy.renames`). The write still lands; this module finds those policies
-when the write is planned, so that the run can say so at once rather than when readers' queries
-fail. A policy bound to field ids (`policy.field_binding`) is judged by them: a rename keeps it
-working and is no warning; only a dropped or replaced field is.
+it again (`lakana_core.policy.field_binding`). The write still lands; this module finds those
+policies when the write is planned, so that the run can say so at once rather than when readers'
+queries fail. A policy bound to field ids is judged by them: a rename keeps it working and is no
+warning; only a dropped or replaced field is.
 
 A task run stores, for its writes that removed or replaced a column, the tables and the policies
 found (`merge_schema_change`): ``{"tables": [...], "policies": [BrokenPolicy.to_json(), ...]}``,
@@ -242,8 +242,8 @@ def _changed_by_id(
     -------
     list of tuple or None
         Each column as written whose field the change leaves out, with `REMOVED` or `REPLACED`,
-        the mask's own column first; `None` when the row is not bound by field id or its ids
-        cannot be read, which the name rule then judges.
+        the mask's own column first; `None` when the row's ids cannot be read, and the names it
+        uses are judged instead.
     """
     if row.binding != FIELD_IDS:
         return None

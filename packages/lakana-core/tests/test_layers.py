@@ -44,10 +44,7 @@ _NOT_A_LAYER = (
     "is not a layer; list bronze, silver or gold. Tables outside them are sources, which only "
     "bronze reads"
 )
-_NOT_A_WRITE = (
-    "is not a write mode a layer takes; list replace, append, merge, history or view "
-    "(`materialize: incremental` counts as append)"
-)
+_NOT_A_WRITE = "is not a write mode a layer takes; list replace, append, merge, history or view"
 _KINDS_SHAPE = "must be `none` or a list of kinds, such as `[fact, dimension, wide]`"
 
 

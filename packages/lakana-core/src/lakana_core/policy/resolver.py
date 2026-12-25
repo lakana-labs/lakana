@@ -15,9 +15,10 @@ from lakana_core import sql_dialect
 from lakana_core.auth import PrincipalRef
 from lakana_core.identifiers import TableRef
 from lakana_core.models import ColumnMask, Group, GroupMembership, RowFilter
-from lakana_core.policy.expressions import HAS_GROUP, columns_of
+from lakana_core.policy.expressions import HAS_GROUP
 from lakana_core.policy.field_binding import (
-    BINDING_STATES,
+    BOUND_STATES,
+    BY_NAME,
     FIELD_IDS,
     PolicySchema,
     UnreadablePolicyError,
@@ -27,7 +28,6 @@ from lakana_core.policy.field_binding import (
 from lakana_core.policy.field_binding import (
     UNREADABLE_POLICY_MESSAGE as UNREADABLE_POLICY_MESSAGE,
 )
-from lakana_core.policy.renames import PolicyColumns
 from lakana_core.sql_syntax import SQL_SYNTAX_ERRORS
 
 
@@ -44,12 +44,6 @@ class ResolvedPolicy:
     column_masks
         Column name to its applicable, already-substituted mask expression.
         A column with no entry has no mask.
-    policies
-        One entry per applicable filter and mask that is not bound to field ids (`pending`,
-        `unbound`, or a raw table's `names`), with the columns it uses and the schema it was
-        written against: these keep the rename rule of `policy.renames`. Unlike
-        `column_masks`, two masks on a column that collapse to `NULL` are still two entries,
-        so the check for a rename sees both.
     typed_masks
         The columns whose applicable masks were all checked against the column's type when they
         were created (`ColumnMask.type_checked`). Only these are cast to the column's type on a
@@ -61,17 +55,16 @@ class ResolvedPolicy:
         when every bound policy resolved, and always without a schema.
     masked_field_ids
         The field id of the column of every applicable mask bound to field ids.
-    legacy_masked
-        The casefolded column of every other applicable mask.
+    masked_names
+        The casefolded column of every other applicable mask: one on a table without field ids.
     """
 
     row_filters: list[str] = field(default_factory=list)
     column_masks: dict[str, str] = field(default_factory=dict)
-    policies: list[PolicyColumns] = field(default_factory=list)
     typed_masks: frozenset[str] = frozenset()
     gone: str | None = None
     masked_field_ids: frozenset[int] = frozenset()
-    legacy_masked: frozenset[str] = frozenset()
+    masked_names: frozenset[str] = frozenset()
 
 
 def _by_case(name: str) -> tuple[str, str]:
@@ -112,10 +105,12 @@ def _resolved_text(
     Raises
     ------
     UnreadablePolicyError
-        If the binding state is none of `BINDING_STATES`, or the stored binding or expression of
-        a bound row cannot be read (fail closed), with or without a schema.
+        If the binding state is none of `BOUND_STATES`, or the stored binding or expression of
+        a bound row cannot be read (fail closed), with or without a schema; with a schema, also
+        if the row is bound by name, as an Iceberg table is read by field id and a rename may
+        have given the name to another column.
     """
-    if row.binding not in BINDING_STATES:
+    if row.binding not in BOUND_STATES or (row.binding == BY_NAME and schema is not None):
         raise UnreadablePolicyError
     column = row.column if isinstance(row, ColumnMask) else None
     if row.binding != FIELD_IDS:
@@ -470,7 +465,7 @@ def _resolved(
                 )
             )
     # Masks are grouped by their column without regard to case, as the database matches
-    # it: a bound mask and a legacy one on the same column, spelled two ways, are two masks
+    # it: two masks on the same column, spelled two ways, are two masks
     # on it. The first row's spelling (by id, so it never changes) is the key.
     by_column: dict[str, tuple[str, list[tuple[ColumnMask, str]]]] = {}
     for row in sorted(mask_rows, key=lambda each: str(each.id)):
@@ -490,15 +485,6 @@ def _resolved(
         )
         for key, rows in by_column.values()
     }
-    policies = [
-        PolicyColumns(frozenset(columns_of(row.expression)), row.schema_id)
-        for row in filter_rows
-        if row.binding != FIELD_IDS
-    ] + [
-        PolicyColumns(frozenset({row.column, *columns_of(row.expression)}), row.schema_id)
-        for row in mask_rows
-        if row.binding != FIELD_IDS
-    ]
     typed_masks = frozenset(
         key for key, rows in by_column.values() if all(row.type_checked for row, _ in rows)
     )
@@ -507,15 +493,12 @@ def _resolved(
         for row in mask_rows
         if row.binding == FIELD_IDS and row.column_field_id is not None
     )
-    legacy_masked = frozenset(
-        row.column.casefold() for row in mask_rows if row.binding != FIELD_IDS
-    )
+    masked_names = frozenset(row.column.casefold() for row in mask_rows if row.binding != FIELD_IDS)
     return ResolvedPolicy(
         row_filters=row_filters,
         column_masks=column_masks,
-        policies=policies,
         typed_masks=typed_masks,
         gone=min(gone, key=_by_case) if gone else None,
         masked_field_ids=masked_field_ids,
-        legacy_masked=legacy_masked,
+        masked_names=masked_names,
     )

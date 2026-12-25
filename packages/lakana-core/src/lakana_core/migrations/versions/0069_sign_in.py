@@ -26,13 +26,13 @@ class _BootstrapName(BaseSettings):
 
     Parameters
     ----------
-    bootstrap_admin
-        `LAKANA_BOOTSTRAP_ADMIN`, ``admin`` by default.
+    bootstrap__admin
+        `LAKANA_BOOTSTRAP__ADMIN`, ``admin`` by default.
     """
 
     model_config = SettingsConfigDict(env_prefix="LAKANA_", extra="ignore")
 
-    bootstrap_admin: str = "admin"
+    bootstrap__admin: str = "admin"
 
 
 def _fk(table: str, column: str, referred: str) -> str:
@@ -60,7 +60,7 @@ def upgrade() -> None:
 
     Six new, empty tables, a nullable WebAuthn user handle and display name on principals, and
     the `bootstrap` mark on personal access tokens. The mark is set on every unrevoked PAT
-    named ``bootstrap`` of the bootstrap principal (`LAKANA_BOOTSTRAP_ADMIN`): the name
+    named ``bootstrap`` of the bootstrap principal (`LAKANA_BOOTSTRAP__ADMIN`): the name
     `bootstrap_if_needed` has always given the token it mints, so an upgraded operator's token
     keeps counting as the operator's. A PAT named ``bootstrap`` of any other principal does
     not.
@@ -88,7 +88,7 @@ def upgrade() -> None:
             pats.c.revoked_at.is_(None),
             pats.c.principal_id.in_(
                 sa.select(principals.c.id).where(
-                    principals.c.name == _BootstrapName().bootstrap_admin
+                    principals.c.name == _BootstrapName().bootstrap__admin
                 )
             ),
         )

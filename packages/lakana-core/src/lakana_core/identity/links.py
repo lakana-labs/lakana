@@ -155,7 +155,7 @@ def already_set_up(bootstrap_name: str) -> str:
     Parameters
     ----------
     bootstrap_name
-        The bootstrap principal's name (`LAKANA_BOOTSTRAP_ADMIN`).
+        The bootstrap principal's name (`LAKANA_BOOTSTRAP__ADMIN`).
 
     Returns
     -------
@@ -297,7 +297,7 @@ def is_operator(session: Session, p: PrincipalRef, *, bootstrap_name: str) -> bo
     p
         The caller.
     bootstrap_name
-        The bootstrap principal's name (`LAKANA_BOOTSTRAP_ADMIN`).
+        The bootstrap principal's name (`LAKANA_BOOTSTRAP__ADMIN`).
 
     Returns
     -------
@@ -621,7 +621,7 @@ class LinkService:
     local_mode
         Whether local links may be issued (`LAKANA_UI__LOCAL_SIGN_IN`).
     bootstrap_name
-        The bootstrap principal's name (`LAKANA_BOOTSTRAP_ADMIN`), for `is_operator`.
+        The bootstrap principal's name (`LAKANA_BOOTSTRAP__ADMIN`), for `is_operator`.
     clock
         The clock; `utc_now` by default.
     """
@@ -878,7 +878,7 @@ class LinkService:
             raise ValidationError(f"display_name: at most {_NAME_LIMIT} characters.")
         if name_key(name) == name_key(self._bootstrap_name):
             raise AlreadyExistsError(
-                f"{name!r} is the server's first administrator (LAKANA_BOOTSTRAP_ADMIN) and "
+                f"{name!r} is the server's first administrator (LAKANA_BOOTSTRAP__ADMIN) and "
                 "cannot be invited. Choose another name."
             )
         existing = _clashing_principal(self._session, name)

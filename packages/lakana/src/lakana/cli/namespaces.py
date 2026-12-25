@@ -9,7 +9,6 @@ import typer
 from lakana.cli import _output
 from lakana.cli._break_glass import BREAK_GLASS, REASON, break_glass_reason
 from lakana.cli._paging import CURSOR, LIMIT, more_results
-from lakana.cli._renames import PARTS, name_parts
 from lakana.cli._state import confirm, parse_key_values, resolve_environment, state_of
 
 ns_app = typer.Typer(help="Manage namespaces.", no_args_is_help=True)
@@ -166,9 +165,8 @@ def delete(
 @ns_app.command("rename")
 def rename(
     ctx: typer.Context,
-    names: Annotated[list[str], typer.Argument(help="The dotted namespace path, or its parts.")],
+    name: Annotated[str, typer.Argument(help="The dotted namespace path.")],
     to: Annotated[str, typer.Option("--to", help="The new last part.")],
-    parts: PARTS = False,
     env: _ENV = None,
     break_glass: BREAK_GLASS = False,
     reason: REASON = None,
@@ -176,20 +174,16 @@ def rename(
     """Give namespace PATH's last part a new name; everything below it moves with it.
 
     No data moves. Its tables keep their grants, row filters, column masks and history, and
-    grants on the namespace and below it move to the new path. Needs `MANAGE_ENVIRONMENT`. A
-    name from before dots were refused, with a dot inside one part, is named with `--parts`,
-    one argument per part: `lakana ns rename --parts le.gacy --to le_gacy`.
+    grants on the namespace and below it move to the new path. Needs `MANAGE_ENVIRONMENT`.
 
     Parameters
     ----------
     ctx
         The Typer context.
-    names
-        The dotted path, or with `--parts` its parts.
+    name
+        The dotted path.
     to
         `--to`: the new last part.
-    parts
-        `--parts`.
     env
         The environment.
     break_glass
@@ -200,11 +194,10 @@ def rename(
     state = state_of(ctx)
     environment = resolve_environment(state, env)
     glass = break_glass_reason(break_glass, reason, environment)
-    path = name_parts(names, parts, "ns rename")
-    renamed = state.client().namespaces.rename(environment, path, to, break_glass_reason=glass)
+    renamed = state.client().namespaces.rename(environment, name, to, break_glass_reason=glass)
     _output.done(
         state,
-        f"Renamed namespace {_output.inline(environment)}/{_output.inline('.'.join(path))} to "
+        f"Renamed namespace {_output.inline(environment)}/{_output.inline(name)} to "
         f"{_output.inline(renamed)}",
         {"environment": environment, "name": renamed},
     )

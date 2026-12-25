@@ -31,7 +31,7 @@ from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine, db_now
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 
 pytestmark = pytest.mark.integration
 
@@ -63,8 +63,7 @@ def test_an_external_pyiceberg_client_creates_and_reads_a_table() -> None:
 
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
-            bootstrap_pat_key_id="exitcriterion",
-            bootstrap_pat_secret="faketoken",
+            bootstrap=ServerBootstrapConfig(pat_key_id="exitcriterion", pat_secret="faketoken"),
         )
 
         # The app's lifespan bootstraps the admin principal but does not run

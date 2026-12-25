@@ -18,7 +18,7 @@ from lakana_core.db import create_engine
 from lakana_core.identity.task_tokens import TaskTokenService
 from lakana_core.models import AuditEvent, AuditEventType, Base, Grant, Principal, TaskToken
 from lakana_server.app import create_app
-from lakana_server.settings import Settings, TaskTokensConfig
+from lakana_server.settings import ServerBootstrapConfig, Settings, TaskTokensConfig
 from tests.conftest import AUTH_HEADER
 from tests.server_test_helpers import session_headers, signed_in
 
@@ -44,8 +44,7 @@ def _client_with_max_ttl(tmp_path: Path, max_ttl_seconds: int) -> Generator[Test
     engine.dispose()
     settings = Settings(
         database=DatabaseConfig(url=f"sqlite:///{tmp_path}/lakana.db"),
-        bootstrap_pat_key_id="testkey",
-        bootstrap_pat_secret="testsecret",
+        bootstrap=ServerBootstrapConfig(pat_key_id="testkey", pat_secret="testsecret"),
         task_tokens=TaskTokensConfig(max_ttl_seconds=max_ttl_seconds),
     )
     with TestClient(create_app(settings)) as client:

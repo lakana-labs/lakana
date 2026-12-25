@@ -7,7 +7,6 @@ import uuid
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
-import pydantic
 import pytest
 from core_test_helpers import ActionAllowList, _prepared_catalog
 from sqlalchemy import select, text
@@ -215,18 +214,6 @@ def test_nothing_of_others_shown_and_no_one_targeted_writes_nothing(
 def test_the_setting_turns_it_off(session: Session, principal: PrincipalRef) -> None:
     assert _record(session, principal, config=ViewAuditConfig(enabled=False)) is False
     assert _views(session) == []
-
-
-@pytest.mark.parametrize("minutes", [0, 1441, -5])
-def test_the_window_is_bounded(minutes: int) -> None:
-    with pytest.raises(pydantic.ValidationError, match="window_minutes"):
-        ViewAuditConfig(window_minutes=minutes)
-
-
-def test_the_window_bounds_and_defaults() -> None:
-    assert (ViewAuditConfig().enabled, ViewAuditConfig().window_minutes) == (True, 60)
-    assert ViewAuditConfig(window_minutes=1).window_minutes == 1
-    assert ViewAuditConfig(window_minutes=1440).window_minutes == 1440
 
 
 def test_a_failed_write_refuses_the_read_with_the_cause(

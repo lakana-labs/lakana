@@ -90,7 +90,7 @@ from lakana_core.runs.store import (
 from lakana_core.runs.tasks import ClaimedTask, LeaseState, claim_task, record_attempt, renew_lease
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 from lakana_worker import checks as worker_checks
 from lakana_worker import pipeline
 from lakana_worker.deploy import DeploySettings
@@ -155,8 +155,9 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Stack]:
         seaweedfs.get_client().make_bucket("lakana")
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
-            bootstrap_pat_key_id="m5c1integration",
-            bootstrap_pat_secret="m5c1integrationsecret",
+            bootstrap=ServerBootstrapConfig(
+                pat_key_id="m5c1integration", pat_secret="m5c1integrationsecret"
+            ),
             repo_roots=[str(roots)],
         )
         config = seaweedfs.get_config()
@@ -1595,10 +1596,7 @@ _UNIQUE = "SELECT id FROM silver.orders GROUP BY id HAVING count(*) > 1"
 _ONES = "SELECT CAST(x AS BIGINT) AS id FROM (VALUES (1), (1)) AS t(x)\n"
 _REPORT = "SELECT count(*) AS n FROM silver.orders\n"
 _READINGS = pa.schema([pa.field("ts", pa.int64()), pa.field("v", pa.int64())])
-_INCREMENT = (
-    "/* lakana\nmaterialize: incremental\nincremental_key: ts\n*/\n"
-    "SELECT ts, v FROM bronze.readings\n"
-)
+_INCREMENT = "/* lakana\nwrite: append\nwatermark: ts\n*/\nSELECT ts, v FROM bronze.readings\n"
 
 
 def _redeploy(stack: _Stack, admin: lakana.Client, client: TestClient, env: str, repo: str) -> None:
@@ -2704,9 +2702,7 @@ def test_a_cancel_stops_a_running_count_and_a_resume_appends_nothing_twice(
     assert admin.sql(env, rows).to_pylist() == [{"n": 3, "d": 3}]
 
 
-_NEW_INCREMENT = (
-    "/* lakana\nmaterialize: incremental\nincremental_key: id\n*/\nSELECT id FROM bronze.events\n"
-)
+_NEW_INCREMENT = "/* lakana\nwrite: append\nwatermark: id\n*/\nSELECT id FROM bronze.events\n"
 
 
 def test_a_new_incremental_asset_creates_its_table_and_appends_only_the_new_rows(

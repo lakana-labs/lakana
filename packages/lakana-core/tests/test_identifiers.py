@@ -117,7 +117,7 @@ def test_parse_and_lenient_from_parts_keep_a_dotted_stored_name_readable() -> No
     """Names created before dots were refused stay reachable: the stored form is not re-checked."""
     stored = NamespacePath.parse(f"gold{NAMESPACE_SEPARATOR}a.b")
     assert stored.parts == ("gold", "a.b")
-    assert NamespacePath.from_parts(["a.b"], allow_dots=True).parts == ("a.b",)
+    assert NamespacePath(("a.b",)).parts == ("a.b",)
     with pytest.raises(ValidationError, match="'/'"):
         NamespacePath.parse("a.b/c")
 

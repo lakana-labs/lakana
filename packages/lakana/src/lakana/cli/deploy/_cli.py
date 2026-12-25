@@ -1,4 +1,4 @@
-"""The `lakana bundle init` command."""
+"""The `lakana bundle` commands."""
 
 from __future__ import annotations
 
@@ -14,11 +14,15 @@ import typer
 
 from lakana._shown_url import names_a_host, query_mark, without_credentials
 from lakana.cli import _output, _profiles
+from lakana.cli._local_files import read_text
+from lakana.cli._removed_settings import BUNDLE_RENAMED_SETTINGS, REMOVED_GROUPS
 from lakana.cli._state import CliError, state_of
 from lakana.cli.deploy import _init
 from lakana.cli.deploy._init import TEMPLATE_NAME
 
-deploy_app = typer.Typer(help="Generate a team deployment bundle.", no_args_is_help=True)
+deploy_app = typer.Typer(
+    help="Generate and upgrade a team deployment bundle.", no_args_is_help=True
+)
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _IMAGE_RE = re.compile(r"^[A-Za-z0-9._/:@-]+$")
@@ -98,7 +102,7 @@ def _interface_url(public_url: str | None, port: int, ui: bool) -> tuple[str, bo
     port
         `--port`, the host port browsers reach the server at.
     ui
-        `--ui`: whether the bundle turns the interface on.
+        Whether the bundle serves the interface (`--no-ui` turns it off).
 
     Returns
     -------
@@ -109,9 +113,9 @@ def _interface_url(public_url: str | None, port: int, ui: bool) -> tuple[str, bo
     Raises
     ------
     CliError
-        With `--ui`: for an IP address or anything else that is not a host name (passkeys
-        need a name), or plain `http://` off `localhost` (exit 2). Without `--ui` such an address
-        still serves the CLI profile, and the interface gets the fallback.
+        With the interface on: for an IP address or anything else that is not a host name (passkeys
+        need a name), or plain `http://` off `localhost` (exit 2). With `--no-ui` such an
+        address still serves the CLI profile, and the interface gets the fallback.
     """
     fallback = f"http://localhost:{port}"
     if public_url is None:
@@ -124,7 +128,8 @@ def _interface_url(public_url: str | None, port: int, ui: bool) -> tuple[str, bo
         if ui:
             raise CliError(
                 "--public-url must use a host name for the web interface (passkeys are tied to "
-                f"a name): use a DNS name, or leave it out for {fallback}."
+                f"a name): use a DNS name, or leave it out for {fallback}.",
+                hint="pass --no-ui to run without the web interface",
             )
         return fallback, True
     if ui and parts.scheme == "http":
@@ -132,7 +137,8 @@ def _interface_url(public_url: str | None, port: int, ui: bool) -> tuple[str, bo
             "--public-url must start with https:// for the web interface on a team server: "
             "browsers keep passkeys and the sign-in cookie safe only on a secure address. Put "
             "TLS in front of the server, or leave --public-url out for "
-            f"{fallback} on this machine."
+            f"{fallback} on this machine.",
+            hint="pass --no-ui to run without the web interface",
         )
     shown = host if parts.port is None else f"{host}:{parts.port}"
     return f"{parts.scheme}://{shown}", False
@@ -209,7 +215,7 @@ class _Bind:
     host
         `bind` itself, bracketed if it's an IPv6 address (`[::1]`) —
         Compose's short port syntax and a URL both need the brackets.
-        Used as `LAKANA_BIND` unconditionally, and as the profile URL's host
+        Used as `LAKANA_PUBLISHED_ADDRESS` unconditionally, and as the profile URL's host
         only for a specific, non-loopback, non-wildcard address.
     """
 
@@ -272,9 +278,10 @@ def init(
     ui: Annotated[
         bool,
         typer.Option(
-            "--ui", help="Turn the web interface on; --public-url must then be an https DNS name."
+            "--ui/--no-ui",
+            help="Serve the web interface; --public-url must then be an https DNS name.",
         ),
-    ] = False,
+    ] = True,
 ) -> None:
     """Generate compose.yaml and .env for a team deployment, and save a profile.
 
@@ -305,13 +312,13 @@ def init(
         defaults to the Lakana image's repository with ``-task`` and the same tag
         (`task_image_for`).
     ui
-        `--ui`: write `LAKANA_UI__ENABLED=true`, so the server serves the web interface.
+        `--no-ui`: write `LAKANA_UI__ENABLED=false`, so the server serves no web interface.
 
     Raises
     ------
     CliError
         If `--workers`, `--port`, `--image`, `--task-image`, `--bind` or
-        `--public-url` are invalid (exit 2); with `--ui`, if `--public-url` is an IP address
+        `--public-url` are invalid (exit 2); without `--no-ui`, if `--public-url` is an IP address
         or plain `http://` off `localhost` (exit 2); if `--image` has no tag and no
         `--task-image` is given (exit 2, `task_image_for`); if a bundle
         already exists at `directory` (exit 8, checked before the
@@ -358,7 +365,7 @@ def init(
     resolved_image = image or _init.default_image(_init._cli_version())
     resolved_task = task_image or _init.task_image_for(resolved_image)
     # Bracketed for any IPv6 address: Compose's short port syntax
-    # `${LAKANA_BIND}:${LAKANA_PORT}:8000` can't parse a bare `::1`, only `[::1]`.
+    # `ADDRESS:PORT:8000` can't parse a bare `::1`, only `[::1]`.
     # Docker's `host_ip` must be an IP literal, so `localhost` becomes `127.0.0.1`
     # rather than the bare word.
     env_bind = "127.0.0.1" if bind == "localhost" else parsed_bind.host
@@ -410,7 +417,7 @@ def init(
                 "put TLS in front of the server before exposing it.\n"
             )
 
-    if fallback:
+    if ui and fallback:
         sys.stderr.write(
             f"The web interface's address is {interface_url} (LAKANA_UI__PUBLIC_URL in "
             f"{directory / '.env'}); for a team, set it to the https:// DNS name people open.\n"
@@ -424,6 +431,127 @@ def init(
         f"  cd {directory} && docker compose up -d --wait\n"
         '  lakana sql "SELECT 42"' + (sign_in if ui else ""),
     )
+
+
+_ENV_LINE = re.compile(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*[=:]")
+"""A line of an `.env` file that sets a variable, as Docker Compose reads one."""
+
+
+@dataclass(frozen=True)
+class LineToChange:
+    """One line of a bundle's `.env` that sets a name no longer read.
+
+    Parameters
+    ----------
+    line
+        The line's number, from 1.
+    old
+        The name it sets.
+    new
+        The name read now.
+    change
+        What to do with the line; never its value.
+    """
+
+    line: int
+    old: str
+    new: str
+    change: str
+
+
+_GUARD = "x-lakana-renamed-settings:"
+"""The block of `compose.yaml` that refuses the old names; an earlier release's has none."""
+
+
+def _lines_to_change(text: str) -> list[LineToChange]:
+    """Find the lines of a bundle's `.env` that set a name no longer read.
+
+    Parameters
+    ----------
+    text
+        The file's text.
+
+    Returns
+    -------
+    list of LineToChange
+        The lines, in file order.
+    """
+    names = [
+        (number, match.group(1))
+        for number, line in enumerate(text.splitlines(), start=1)
+        if (match := _ENV_LINE.match(line))
+    ]
+    set_on = {name: number for number, name in names}
+    changes: list[LineToChange] = []
+    for number, old in names:
+        group = REMOVED_GROUPS.get(old)
+        new = BUNDLE_RENAMED_SETTINGS.get(old, group)
+        if new is None:
+            continue
+        change = (
+            f"delete this line: {new} is set on line {set_on[new]}"
+            if new in set_on
+            else f"write {new} instead of {old}, with the same value"
+            if group is None
+            else f"it held a group of settings: set each value on its own, as {new}"
+        )
+        changes.append(LineToChange(number, old, new, change))
+    return changes
+
+
+@deploy_app.command("plan")
+def plan(
+    ctx: typer.Context,
+    directory: Annotated[Path, typer.Argument(help="The bundle's directory.")] = Path(
+        "lakana-deploy"
+    ),
+) -> None:
+    """List the lines of an existing .env to change for this version. Changes nothing.
+
+    Says so first when the compose.yaml beside it is not of this version: replace that before you
+    edit .env, and run no docker compose command in between.
+
+    Parameters
+    ----------
+    ctx
+        The Typer context.
+    directory
+        The directory with the bundle's `.env` and `compose.yaml`.
+
+    Raises
+    ------
+    CliError
+        If `.env`, or a `compose.yaml` that is there, cannot be read (exit 8).
+    """
+    state = state_of(ctx)
+    path, compose = directory / ".env", directory / "compose.yaml"
+    changes = _lines_to_change(read_text(path))
+    guarded = compose.exists() and any(
+        line.startswith(_GUARD) for line in read_text(compose).splitlines()
+    )
+    if not guarded:
+        _output.next_step(
+            state,
+            f"Replace {compose} with the one of this version first, before you edit {path}: the "
+            "one there does not refuse old names. Do not run docker compose between the two edits; "
+            "it would leave the renamed settings empty, the published address among them, and a "
+            "start with the new image upgrades the database before the server refuses the old "
+            "names.",
+        )
+    _output.emit_list(state, changes, columns=("line", "old", "new", "change"))
+    if changes:
+        _output.next_step(
+            state,
+            f"Edit {path} yourself; this command never writes it."
+            + (
+                " Docker Compose refuses the old names, so nothing starts with a setting left "
+                "behind."
+                if guarded
+                else ""
+            ),
+        )
+    elif guarded:
+        _output.next_step(state, f"Nothing to change in {path}.")
 
 
 def register(app: typer.Typer) -> None:

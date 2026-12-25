@@ -25,7 +25,7 @@ from lakana_core.ci_oidc.jwks import JwksCache
 from lakana_core.ci_oidc.verification import IdTokenVerifier
 from lakana_core.models import AuditEvent, AuditEventType, CiToken
 from lakana_server.app import create_app
-from lakana_server.settings import AuthAuditConfig, Settings
+from lakana_server.settings import ServerAuditConfig, Settings
 from tests.conftest import AUTH_HEADER
 from tests.server_test_helpers import create_environment
 
@@ -153,7 +153,7 @@ def ci_client(settings: Settings) -> Iterator[TestClient]:
     configured = settings.model_copy(
         update={
             "ci_oidc": CiOidcConfig(issuers=["github"], audience=AUDIENCE),
-            "auth_audit": AuthAuditConfig(per_ip_per_minute=3),
+            "audit": ServerAuditConfig(sign_in_failures_per_ip_per_minute=3),
         }
     )
     yield from _app_client(configured)

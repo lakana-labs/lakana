@@ -180,7 +180,7 @@ instead of the public index, over `https`, on the port of the URL (443 unless th
 otherwise); a mirror under `http://` is refused (with the docker runner `LAKANA_RUN__INDEX_URL` refuses every `http://` URL, loopback included, and the worker does not start; only `lakana index create` accepts `http` for `localhost` and loopback addresses). A mirror with a certificate of a private authority
 needs `LAKANA_RUN__CA_BUNDLE` on the worker, with the file mounted into it. See
 [Package indexes and proxies](run-python-tasks-in-containers.md#package-indexes-and-proxies) for
-the proxy (`LAKANA_EGRESS_UPSTREAM_PROXY`), the private authority and the addresses a build never
+the proxy (`LAKANA_EGRESS__UPSTREAM_PROXY`), the private authority and the addresses a build never
 reaches, and [Network settings](../reference/network-settings.md#the-trust-bundle-of-builds-and-tasks)
 for the trust bundle. With the local runner (and local mode) the build runs on the worker's own
 network, through `LAKANA_RUN__HTTPS_PROXY` if you set it.

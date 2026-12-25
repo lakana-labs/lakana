@@ -14,15 +14,15 @@ from lakana_core.ci_oidc.config import CiOidcConfig
 from lakana_core.config import (
     ArtifactsConfig,
     AuditConfig,
+    BootstrapConfig,
     DatabaseConfig,
-    DenialAuditConfig,
     HealthConfig,
     LogConfig,
     QueryLimitsConfig,
     RunConfig,
     SecretsConfig,
     TableReadsConfig,
-    TableUndoConfig,
+    TablesConfig,
     TaskTokensConfig,
     ViewAuditConfig,
     validate_repo_roots,
@@ -75,18 +75,36 @@ class AppendConfig(BaseModel):
     max_arrays: int = Field(default=100_000, gt=0)
 
 
-class AuthAuditConfig(BaseModel):
-    """Operator-level bound on failed-authentication audit writes.
+class ServerBootstrapConfig(BootstrapConfig):
+    """The administrator created the first time the server starts, and its credential.
+
+    Read from ``LAKANA_BOOTSTRAP__*``. The name is documented on `BootstrapConfig`.
 
     Parameters
     ----------
-    per_ip_per_minute
-        Failed sign-ins that the audit log records per client per minute (default 10). Requests
-        past the rate are still refused with 401, but not each recorded, so repeated attempts
-        cannot flood the log.
+    pat_key_id
+        The key id half of a fixed credential for the bootstrap administrator, for tests and
+        local development; set it together with `LAKANA_BOOTSTRAP__PAT_SECRET`. Unset (the
+        default), a random credential is created at the first start and written to
+        `LAKANA_BOOTSTRAP__TOKEN_FILE`. A key id an earlier token already used stops the
+        start-up. The Compose bundle sets both in its `.env` file.
+    pat_secret
+        The secret half of a fixed credential for the bootstrap administrator; set it together
+        with `LAKANA_BOOTSTRAP__PAT_KEY_ID`. Unset (the default), a random credential is created
+        at the first start and written to `LAKANA_BOOTSTRAP__TOKEN_FILE`. Treat it like a
+        password.
+    token_file
+        Where the server writes the token of a first administrator it had to create without a
+        supplied credential: a new file, mode 0600, never overwritten (an existing file stops the
+        start-up; remove it after use). The server logs this path, never the token. No default,
+        because the server has no data directory of its own; required only in that case, where
+        start-up fails naming this setting if it is unset. Not used when
+        `LAKANA_BOOTSTRAP__PAT_KEY_ID` is set.
     """
 
-    per_ip_per_minute: int = Field(default=10, gt=0)
+    pat_key_id: str | None = None
+    pat_secret: SecretStr | None = None
+    token_file: Path | None = None
 
 
 class ServerAuditConfig(AuditConfig):
@@ -102,10 +120,43 @@ class ServerAuditConfig(AuditConfig):
         out. Each token counts on its own, and its first use always writes an event, as does
         its first use after it was refused. 0 writes an event for every request. Each server
         process counts on its own. Failed sign-ins are not affected
-        (`LAKANA_AUTH_AUDIT__PER_IP_PER_MINUTE`).
+        (`LAKANA_AUDIT__SIGN_IN_FAILURES_PER_IP_PER_MINUTE`).
+    sign_in_failures_per_ip_per_minute
+        Failed sign-ins that the audit log records per client per minute (default 10). Requests
+        past the rate are still refused with 401, but not each recorded, so repeated attempts
+        cannot flood the log.
+    views_enabled
+        Record an `ACTIVITY_VIEWED` event when someone sees other people's activity: a manager's
+        listing of other people's queries (`lakana query list`), the readers of a table
+        (`lakana table health`), a page of the audit log with other people's events
+        (`lakana audit list`) and an administrator's read of someone else's private saved
+        query (`lakana query saved`) (default true). If the event cannot be written, the read is
+        refused with 503. Turn it off only if you do not need to know who looked at whose
+        activity. It never turns off `SOURCE_VIEWED`: a read of a deployed file is always
+        recorded.
+    view_window_minutes
+        Minutes during which the same view by the same person writes no second event (default
+        60; 1 to 1,440). It also applies to `SOURCE_VIEWED`: the same person reading the same
+        table's file at the same commit is recorded once per window. The next page, another
+        status filter and a screen that refreshes itself are the same view; another environment,
+        another table, another `--submitter` or another `--principal-id` is another view.
     """
 
     sign_in_window_minutes: int = Field(default=15, ge=0, le=1440)
+    sign_in_failures_per_ip_per_minute: int = Field(default=10, gt=0)
+    views_enabled: bool = True
+    view_window_minutes: int = Field(default=60, ge=1, le=1440)
+
+    @property
+    def views(self) -> ViewAuditConfig:
+        """Say whether, and how often, a view of other people's activity is recorded.
+
+        Returns
+        -------
+        ViewAuditConfig
+            The two view settings, as the services take them.
+        """
+        return ViewAuditConfig(enabled=self.views_enabled, window_minutes=self.view_window_minutes)
 
 
 class RequestBodyConfig(BaseModel):
@@ -283,11 +334,12 @@ class UiConfig(BaseModel):
     Parameters
     ----------
     enabled
-        Whether the server serves the web interface at `/` (default false while the interface
-        is being built; turn it on to try it). The interface's files come with a released
-        server; in a source checkout, build them first:
-        `npm --prefix ui ci && npm --prefix ui run build`. The interface calls only the REST API,
-        with the user's own credential, so it shows only what that person may read. Session
+        Whether the server serves the web interface at `/` (default true). The interface's files
+        come with a released server; in a source checkout, build them first
+        (`npm --prefix ui ci && npm --prefix ui run build`) or set false: a server that finds no
+        files does not start. With false the server answers no page and no browser sign-in; the
+        REST API, the CLI and the SDK are the same either way. The interface calls only the REST
+        API, with the user's own credential, so it shows only what that person may read. Session
         lengths are not environment settings: Settings → Sign-in in the interface, or
         `lakana sign-in settings`.
     public_url
@@ -328,7 +380,7 @@ class UiConfig(BaseModel):
         many addresses of one /24 at once may need more.
     """
 
-    enabled: bool = False
+    enabled: bool = True
     public_url: str | None = None
     allowed_hosts: list[str] = []
     local_sign_in: bool = False
@@ -417,7 +469,8 @@ class UiConfig(BaseModel):
                 raise ValueError(
                     "LAKANA_UI__PUBLIC_URL must start with https:// on a team server: browsers "
                     "keep passkeys and the sign-in cookie safe only on a secure address. Plain "
-                    "http:// works only at http://localhost:<port>."
+                    "http:// works only at http://localhost:<port>. To run without the web "
+                    "interface, set LAKANA_UI__ENABLED=false."
                 )
         return self
 
@@ -429,28 +482,9 @@ class Settings(BaseSettings):
     ----------
     database
         Metadata database configuration, in the same shape `lakana-core` uses.
-    bootstrap_admin
-        Name of the administrator created the first time the server starts, if no principal of
-        that name exists. Its credential is supplied (`LAKANA_BOOTSTRAP_PAT_KEY_ID`) or written to
-        `LAKANA_BOOTSTRAP_TOKEN_FILE`, never logged. Change it only before the first start.
-    bootstrap_pat_key_id
-        The key id half of a fixed credential for the bootstrap administrator, for tests and
-        local development; set it together with `LAKANA_BOOTSTRAP_PAT_SECRET`. Unset (the
-        default), a random credential is created at the first start and written to
-        `LAKANA_BOOTSTRAP_TOKEN_FILE`. A key id an earlier token already used stops the start-up.
-        The Compose bundle sets both in its `.env` file.
-    bootstrap_pat_secret
-        The secret half of a fixed credential for the bootstrap administrator; set it together
-        with `LAKANA_BOOTSTRAP_PAT_KEY_ID`. Unset (the default), a random credential is created
-        at the first start and written to `LAKANA_BOOTSTRAP_TOKEN_FILE`. Treat it like a
-        password.
-    bootstrap_token_file
-        Where the server writes the token of a first administrator it had to create without a
-        supplied credential: a new file, mode 0600, never overwritten (an existing file stops the
-        start-up; remove it after use). The server logs this path, never the token. No default,
-        because the server has no data directory of its own; required only in that case, where
-        start-up fails naming this setting if it is unset. Not used when
-        `LAKANA_BOOTSTRAP_PAT_KEY_ID` is set.
+    bootstrap
+        The administrator created the first time the server starts, and its credential
+        (`LAKANA_BOOTSTRAP__*`).
     secrets
         Secrets subsystem configuration, in the same shape `lakana-core` uses.
     task_tokens
@@ -459,10 +493,8 @@ class Settings(BaseSettings):
         Artifact-store bounds (`LAKANA_ARTIFACTS__*`): file size, total size, file
         count and upload lifetime.
     tables
-        How many days a dropped table can be restored (`LAKANA_TABLES__UNDO_DAYS`), how
-        many days ahead an expiry is shown (`LAKANA_TABLES__EXPIRY_WARNING_DAYS`), and how long a
-        table write sent in parts stays open after its last part
-        (`LAKANA_TABLES__UPLOAD_TTL_SECONDS`).
+        How dropped, expiring and unfinished tables are kept and cleaned up
+        (`LAKANA_TABLES__*`), shared with the worker.
     table_reads
         How long the reads of a table are kept and how far back its health shows them
         (`LAKANA_TABLE_READS__KEEP_DAYS`, `LAKANA_TABLE_READS__DEFAULT_DAYS`); the worker reads
@@ -476,18 +508,10 @@ class Settings(BaseSettings):
         (`LAKANA_APPEND__MAX_ARRAYS`).
     request_body
         JSON request body bound (`LAKANA_REQUEST_BODY__MAX_BYTES`).
-    auth_audit
-        Failed-authentication audit rate limiting
-        (`LAKANA_AUTH_AUDIT__PER_IP_PER_MINUTE`).
-    denial_audit
-        `AUTHORIZATION_DENIED` audit rate limiting per principal
-        (`LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE`).
-    view_audit
-        Whether a view of other people's activity is recorded in the audit log, and how often
-        (`LAKANA_VIEW_AUDIT__ENABLED`, `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`).
     audit
-        How much of a query's SQL text the audit log stores (`LAKANA_AUDIT__QUERY_TEXT`), shared
-        with the worker: the server records the queries it cancels.
+        What the audit log records and how often (`LAKANA_AUDIT__*`): the text of queries,
+        refusals, sign-ins and views of other people's activity. The first two are shared with
+        the worker.
     query_limits
         Only `timeout_seconds` (the default and cap of a task timeout) and `max_write_rows` (the
         most rows a table write sent in parts may hold) are used here. Set them in the
@@ -510,7 +534,7 @@ class Settings(BaseSettings):
         The web interface, `UiConfig`.
     host
         Address the server listens on. `127.0.0.1` (the default) accepts connections from this
-        machine only; the Compose bundle publishes the port through `LAKANA_BIND`.
+        machine only; the Compose bundle publishes the port at `LAKANA_PUBLISHED_ADDRESS`.
     port
         Port the server listens on (default 8000).
     trusted_proxies
@@ -540,21 +564,15 @@ class Settings(BaseSettings):
     )
 
     database: DatabaseConfig
-    bootstrap_admin: str = "admin"
-    bootstrap_pat_key_id: str | None = None
-    bootstrap_pat_secret: SecretStr | None = None
-    bootstrap_token_file: Path | None = None
+    bootstrap: ServerBootstrapConfig = ServerBootstrapConfig()
     secrets: SecretsConfig = SecretsConfig()
     task_tokens: TaskTokensConfig = TaskTokensConfig()
     artifacts: ArtifactsConfig = ArtifactsConfig()
-    tables: TableUndoConfig = TableUndoConfig()
+    tables: TablesConfig = TablesConfig()
     table_reads: TableReadsConfig = TableReadsConfig()
     health: HealthConfig = HealthConfig()
     append: AppendConfig = AppendConfig()
     request_body: RequestBodyConfig = RequestBodyConfig()
-    auth_audit: AuthAuditConfig = AuthAuditConfig()
-    denial_audit: DenialAuditConfig = DenialAuditConfig()
-    view_audit: ViewAuditConfig = ViewAuditConfig()
     audit: ServerAuditConfig = ServerAuditConfig()
     query_limits: QueryLimitsConfig = QueryLimitsConfig()
     run: RunConfig = RunConfig()
@@ -660,7 +678,7 @@ class Settings(BaseSettings):
             Naming `LAKANA_UI__LOCAL_SIGN_IN` and `lakana server start --local`.
         """
         if self.ui.local_sign_in and not (
-            _is_loopback_bind(self.host) and self.public_origin().loopback
+            is_loopback_bind(self.host) and self.public_origin().loopback
         ):
             raise ValueError(
                 "LAKANA_UI__LOCAL_SIGN_IN is only for one person's own machine: it needs "
@@ -742,7 +760,7 @@ class Settings(BaseSettings):
         return frozenset(headers)
 
 
-def _is_loopback_bind(host: str) -> bool:
+def is_loopback_bind(host: str) -> bool:
     """Tell whether the server's listening address accepts this machine only.
 
     Parameters

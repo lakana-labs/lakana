@@ -264,7 +264,7 @@ def linking_refusal(
     principal
         The person.
     bootstrap_name
-        The bootstrap principal's name (`LAKANA_BOOTSTRAP_ADMIN`).
+        The bootstrap principal's name (`LAKANA_BOOTSTRAP__ADMIN`).
 
     Returns
     -------
@@ -293,7 +293,7 @@ class OidcLinkService:
     clock
         The clock; `utc_now` by default.
     bootstrap_name
-        The bootstrap principal's name (`LAKANA_BOOTSTRAP_ADMIN`): never linked.
+        The bootstrap principal's name (`LAKANA_BOOTSTRAP__ADMIN`): never linked.
     """
 
     def __init__(

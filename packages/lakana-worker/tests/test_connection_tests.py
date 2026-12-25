@@ -348,7 +348,7 @@ def test_a_worker_without_the_master_key_fails_a_test_of_a_connection_with_a_sec
     row = world.test(test_id)
     assert row.outcome == "failed"
     assert row.message == (
-        "this worker cannot decrypt secrets: set LAKANA_SECRETS__MASTER_KEY_FILE as on the server"
+        "this worker cannot decrypt secrets: set LAKANA_SECRETS__MASTER_KEY as on the server"
     )
     assert calls == []
 

@@ -103,11 +103,10 @@ def test_deeply_nested_sql_is_an_issue_not_a_crash() -> None:
 
 
 def test_defaults_are_merged_and_consistency_checked() -> None:
-    """`defaults.materialize: incremental` without a key fails every asset that inherits it."""
-    with pytest.raises(ProjectValidationError, match="incremental_key is required"):
-        parse_assets(
-            [_asset("SELECT a FROM bronze.x")], defaults=AssetDefaults(materialize="incremental")
-        )
+    """`defaults.materialize: view` fails an asset that says how its table is written."""
+    text = "/* lakana\nwrite: replace\n*/\nSELECT a FROM bronze.x"
+    with pytest.raises(ProjectValidationError, match="cannot take `write:`"):
+        parse_assets([_asset(text)], defaults=AssetDefaults(materialize="view"))
 
 
 def test_issues_across_assets_are_collected() -> None:

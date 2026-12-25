@@ -244,10 +244,7 @@ def rule_problems(layer: str, rule: str, value: object) -> list[str]:
         )
     else:
         allowed = LAYER_WRITES
-        unknown = (
-            f"is not a write mode a layer takes; list {or_list(LAYER_WRITES)} "
-            "(`materialize: incremental` counts as append)"
-        )
+        unknown = f"is not a write mode a layer takes; list {or_list(LAYER_WRITES)}"
     problems: list[str] = []
     seen: set[str] = set()
     for item in value:

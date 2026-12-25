@@ -53,8 +53,7 @@ from lakana_core.models import (
 )
 from lakana_core.policy.column_masks import ColumnMaskService
 from lakana_core.policy.field_binding import (
-    PENDING,
-    UNBOUND,
+    BY_NAME,
     UNREADABLE_POLICY_MESSAGE,
     PolicySchema,
 )
@@ -654,30 +653,6 @@ def test_every_duckdb_type_the_map_names_round_trips_through_duckdb(
     assert row[0].replace(" ", "") == duckdb_type.replace(" ", "")
 
 
-def _renamed_refusal(table: str, column: str) -> str:
-    """Give the text of the refusal of a read after a rename touched a legacy policy's column.
-
-    Parameters
-    ----------
-    table
-        The table's dotted name.
-    column
-        The policy's column.
-
-    Returns
-    -------
-    str
-        The message.
-    """
-    return (
-        f"`{table}` has a row filter or column mask that uses column `{column}`, and a column "
-        "was renamed or replaced since the policy was created, so the policy may now cover a "
-        "different column. Nothing is shown. An administrator must review the table's row "
-        "filters and column masks, create each one that uses a renamed or replaced column "
-        "again for the column it is meant for, and then revoke the old one."
-    )
-
-
 def _column_gone(table: str, column: str) -> str:
     """Give the text of the refusal of a read whose bound policy's column is gone.
 
@@ -710,7 +685,7 @@ def _unbind(session: Session, policy_id: uuid.UUID, binding: str) -> None:
     policy_id
         The row filter's or column mask's id.
     binding
-        `pending` or `unbound`.
+        The state to store.
     """
     row = session.get(ColumnMask, policy_id) or session.get(RowFilter, policy_id)
     assert row is not None
@@ -827,7 +802,7 @@ def _assert_refused(run: QueryRun, message: str) -> None:
     run
         The finished run.
     message
-        The refusal: `_renamed_refusal` or `_column_gone`.
+        The refusal: `_column_gone` or `UNREADABLE_POLICY_MESSAGE`.
     """
     assert run.status == QueryRunStatus.FAILED
     assert run.error_message == message
@@ -1015,32 +990,6 @@ def test_a_policy_created_after_the_rename_reads(
     assert {row["ssn_old"] for row in read.to_pylist()} == {"111", "222"}
 
 
-def test_the_documented_order_after_a_rename_never_shows_a_value_in_clear(
-    session: Session, principal: PrincipalRef, catalog: CatalogService, tmp_path: Path
-) -> None:
-    """A legacy mask: rename, create for the new name, revoke the old one: refused or masked."""
-    ref, _ = _people(catalog, principal, "staff")
-    stale = _mask(session, catalog, principal, "staff", "ssn")
-    _unbind(session, stale, UNBOUND)
-    _rename(catalog, principal, ref, ("ssn", "social"))
-
-    _assert_refused(
-        _query(session, principal, "SELECT * FROM gold.staff"),
-        _renamed_refusal("gold.staff", "ssn"),
-    )
-    _mask(session, catalog, principal, "staff", "social")
-    # The old mask is still in force and still touched, so the read is still refused.
-    _assert_refused(
-        _query(session, principal, "SELECT * FROM gold.staff"),
-        _renamed_refusal("gold.staff", "ssn"),
-    )
-    ColumnMaskService(session, AllowAllAuthorization(), catalog).revoke(principal, stale)
-
-    read = _result(tmp_path, _query(session, principal, "SELECT * FROM gold.staff"))
-    assert {row["social"] for row in read.to_pylist()} == {"hidden"}
-    assert {row["email"] for row in read.to_pylist()} == {"x@example.org", "y@example.org"}
-
-
 def test_a_schema_set_back_to_the_one_a_policy_was_written_for_reads_again(
     session: Session, principal: PrincipalRef, catalog: CatalogService, tmp_path: Path
 ) -> None:
@@ -1101,93 +1050,28 @@ def test_a_column_renamed_and_renamed_back_reads_as_before(
     assert {row["ssn"] for row in read.to_pylist()} == {"hidden"}
 
 
-def test_creating_the_policy_again_after_the_refusal_reads(
-    session: Session, principal: PrincipalRef, catalog: CatalogService, tmp_path: Path
-) -> None:
-    """A legacy mask: the administrator revokes it and creates it for the column it is meant for."""
-    ref, _ = _people(catalog, principal, "staff")
-    stale = _mask(session, catalog, principal, "staff", "ssn")
-    _unbind(session, stale, UNBOUND)
-    _rename(catalog, principal, ref, ("ssn", "ssn_old"))
-    _assert_refused(
-        _query(session, principal, "SELECT * FROM gold.staff"),
-        _renamed_refusal("gold.staff", "ssn"),
-    )
-
-    ColumnMaskService(session, AllowAllAuthorization(), catalog).revoke(principal, stale)
-    _mask(session, catalog, principal, "staff", "ssn_old")
-
-    read = _result(tmp_path, _query(session, principal, "SELECT * FROM gold.staff"))
-    assert {row["ssn_old"] for row in read.to_pylist()} == {"hidden"}
-
-
-def test_a_policy_without_a_recorded_schema_is_judged_from_the_oldest_schema(
-    session: Session, principal: PrincipalRef, catalog: CatalogService, tmp_path: Path
-) -> None:
-    """A policy of an earlier release has no schema id; a rename in the history touches it."""
-    ref, _ = _people(catalog, principal, "staff")
-    _rename(catalog, principal, ref, ("email", "mail"))
-    mask = _mask(session, catalog, principal, "staff", "mail")
-    _unbind(session, mask, UNBOUND)
-    read = _result(tmp_path, _query(session, principal, "SELECT * FROM gold.staff"))
-    assert {row["mail"] for row in read.to_pylist()} == {"hidden"}
-
-    row = session.get(ColumnMask, mask)
-    assert row is not None
-    row.schema_id = None
-    session.commit()
-
-    _assert_refused(
-        _query(session, principal, "SELECT * FROM gold.staff"),
-        _renamed_refusal("gold.staff", "mail"),
-    )
-
-
-def test_an_old_release_mask_on_a_column_added_later_is_refused_after_a_takeover(
-    session: Session, principal: PrincipalRef, catalog: CatalogService, tmp_path: Path
-) -> None:
-    """The mask names no schema and `ssn` was added after the table was made, then taken over."""
-    ref = _ref("staff")
-    created = catalog.create_table(principal, ref, schema=Schema(_optional(1, "id", LongType())))
-    table = _append(
-        catalog, principal, ref, created, pa.table({"id": pa.array([1, 2], pa.int64())})
-    )
-    table = _evolve(catalog, principal, ref, table, lambda u: u.add_column("ssn", StringType()))
-    mask = _mask(session, catalog, principal, "staff", "ssn")
-    _unbind(session, mask, UNBOUND)
-    row = session.get(ColumnMask, mask)
-    assert row is not None
-    row.schema_id = None
-    session.commit()
-    read = _result(tmp_path, _query(session, principal, "SELECT * FROM gold.staff"))
-    assert {r["ssn"] for r in read.to_pylist()} == {"hidden"}
-
-    table = _evolve(catalog, principal, ref, table, lambda u: u.rename_column("ssn", "ssn_old"))
-    _evolve(catalog, principal, ref, table, lambda u: u.add_column("ssn", StringType()))
-
-    _assert_refused(
-        _query(session, principal, "SELECT * FROM gold.staff"),
-        _renamed_refusal("gold.staff", "ssn"),
-    )
-
-
-@pytest.mark.parametrize("binding", [PENDING, UNBOUND])
-def test_a_policy_not_bound_by_id_keeps_the_rename_rule(
+@pytest.mark.parametrize("binding", ["pending", "unbound", BY_NAME])
+def test_a_mask_not_bound_to_a_field_refuses_until_it_is_replaced(
     session: Session,
     principal: PrincipalRef,
     catalog: CatalogService,
     tmp_path: Path,
     binding: str,
 ) -> None:
-    """A `pending` or `unbound` mask on `ssn`, then the swap: today's refusal, not a follow."""
-    ref, _ = _people(catalog, principal, "staff")
-    _unbind(session, _mask(session, catalog, principal, "staff", "ssn"), binding)
-    _rename(catalog, principal, ref, ("ssn", "ssn_old"), ("email", "ssn"))
+    """A mask of an earlier release that a restored table brought back is never read by name."""
+    _people(catalog, principal, "staff")
+    stale = _mask(session, catalog, principal, "staff", "ssn")
+    _unbind(session, stale, binding)
+    everything = "SELECT * FROM gold.staff"
 
-    _assert_refused(
-        _query(session, principal, "SELECT * FROM gold.staff"),
-        _renamed_refusal("gold.staff", "ssn"),
-    )
+    _assert_refused(_query(session, principal, everything), UNREADABLE_POLICY_MESSAGE)
+    _mask(session, catalog, principal, "staff", "ssn")
+    # The old mask is still in force, so the read is still refused.
+    _assert_refused(_query(session, principal, everything), UNREADABLE_POLICY_MESSAGE)
+    ColumnMaskService(session, AllowAllAuthorization(), catalog).revoke(principal, stale)
+
+    read = _result(tmp_path, _query(session, principal, everything))
+    assert {row["ssn"] for row in read.to_pylist()} == {"hidden"}
 
 
 def test_the_policy_is_resolved_against_the_fields_the_read_projects(

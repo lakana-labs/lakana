@@ -59,6 +59,7 @@ from typing import cast
 from urllib.parse import unquote, urlsplit
 
 from lakana_worker.launcher.egress_token import Grant, Network, read_key, valid_host, verify
+from lakana_worker.launcher.removed_settings import removed_settings_problem
 
 logger = logging.getLogger("lakana_worker.launcher.egress")
 
@@ -305,8 +306,12 @@ def load_settings(environ: Mapping[str, str]) -> EgressSettings:
     Raises
     ------
     SettingsError
-        For a malformed or unknown setting; the message names it.
+        For a malformed or unknown setting, or one under a name that is no longer read; the
+        message names it.
     """
+    removed = removed_settings_problem(environ)
+    if removed is not None:
+        raise SettingsError(removed)
     unknown = sorted(
         name for name in environ if name.startswith(PREFIX) and name[len(PREFIX) :] not in _NAMES
     )

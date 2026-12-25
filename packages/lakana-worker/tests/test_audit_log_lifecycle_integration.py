@@ -37,7 +37,7 @@ from lakana_core.identity.pats import PatService
 from lakana_core.models import Principal
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 from lakana_worker.pipeline import run_one
 
 pytestmark = pytest.mark.integration
@@ -129,8 +129,7 @@ def test_every_audited_category_is_recorded_and_readable_via_the_api() -> None:
 
             settings = Settings(
                 database=DatabaseConfig(url=pg.get_connection_url()),
-                bootstrap_pat_key_id=_PAT_KEY_ID,
-                bootstrap_pat_secret=_PAT_SECRET,
+                bootstrap=ServerBootstrapConfig(pat_key_id=_PAT_KEY_ID, pat_secret=_PAT_SECRET),
             )
             settings.secrets.master_key = SecretStr(_master_key())
             with TestClient(create_app(settings)) as api:

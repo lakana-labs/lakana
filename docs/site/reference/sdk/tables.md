@@ -639,7 +639,7 @@ Returns: `QueryRun`. A handle to the maintenance run.
 
 ### `client.tables.rename`
 
-Signature: `client.tables.rename(environment: str, table: str | Sequence[str], new_name: str, *, break_glass_reason: str | None = None) -> str`
+Signature: `client.tables.rename(environment: str, table: str, new_name: str, *, break_glass_reason: str | None = None) -> str`
 
 Give a table, view or external table a new name in its namespace.
 
@@ -648,7 +648,7 @@ No data moves, and the table keeps its grants, row filters, column masks and his
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
-| `table` | `str | Sequence[str]` | required | Dot-joined `"namespace.table"` name; or its parts, namespace first, such as `["gold", "a.b"]`, to name a table whose name or namespace holds a dot, from before dots were refused, exactly. |
+| `table` | `str` | required | Dot-joined `"namespace.table"` name, such as `"gold.sales.orders"`. |
 | `new_name` | `str` | required | The new name, without a dot. |
 | `break_glass_reason` | `str | None` | `None` | Write to a protected environment outside a run: 10-500 characters, needs `MANAGE_ENVIRONMENT`, audited. |
 
@@ -680,7 +680,7 @@ Returns: `QueryRun`. A handle to the preview run.
 |---|---|
 | `lakana.NotFound` | If the table does not exist. |
 | `lakana.PermissionDenied` | Without the right to run queries in the environment, or to read the table. |
-| `lakana.Conflict` | If the name is an artifact's, which holds files, not rows, or its namespace or table name holds a dot inside one part, which no query can name; the message names the command that renames it. |
+| `lakana.Conflict` | If the name is an artifact's, which holds files, not rows. |
 
 ### `client.tables.definition`
 

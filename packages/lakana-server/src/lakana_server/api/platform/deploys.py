@@ -635,7 +635,7 @@ def get_project_version(
         principal,
         env,
         project_version_id,
-        window_minutes=request.app.state.settings.view_audit.window_minutes,
+        window_minutes=request.app.state.settings.audit.view_window_minutes,
         sql=sql,
         entry=entry,
     )

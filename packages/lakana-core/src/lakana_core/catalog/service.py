@@ -312,6 +312,7 @@ from lakana_core.catalog.tombstones import (
     NO_TOMBSTONE_MESSAGE,
     PERIOD_PASSED_MESSAGE,
     PURGE_STARTED_MESSAGE,
+    RESTORE_UNDER_A_NEW_NAME,
     DroppedTable,
     drop_row,
     dropped_columns,
@@ -1788,7 +1789,7 @@ class CatalogService:
         `LAKANA_TABLES__EXPIRY_WARNING_DAYS`: a table that expires within this many days is
         described as expiring soon; 0 never describes one so.
     view_audit
-        `LAKANA_VIEW_AUDIT__*`: whether and how often seeing the readers of a table is recorded
+        `LAKANA_AUDIT__VIEW*`: whether and how often seeing the readers of a table is recorded
         as `ACTIVITY_VIEWED`. `None` (the default) is the settings' default: on, with a window
         of 60 minutes.
     main_language
@@ -2850,12 +2851,12 @@ class CatalogService:
             If the principal may not create namespaces here.
         ValidationError
             If the new (last) component is invalid, including containing a
-            ``.``. A component is exempt only when the namespace up to and
-            including it already exists (a child under a legacy dotted
-            parent); every newly named component is checked, at any depth.
+            ``.``. Every component is checked, since missing parents are not
+            required to exist.
         """
-        validate_path_component(path.parts[-1], what="Namespace component")
-        check_new_name(path.parts[-1], what="Namespace component")
+        for part in path.parts:
+            validate_path_component(part, what="Namespace component")
+            check_new_name(part, what="Namespace component")
         self._authz.authorize(
             p, Action.CREATE_NAMESPACE, Securable.namespace_scope(environment, path)
         )
@@ -2863,13 +2864,6 @@ class CatalogService:
         env = self._find_environment(environment)
         environment_id = env.id
         joined = path.joined()
-        # Missing parents are not required to exist, so any component whose
-        # prefix has no row is being newly named and must pass the strict
-        # rule; only a prefix that already exists may keep a legacy dot.
-        for depth, part in enumerate(path.parts, start=1):
-            if self._lookup_namespace(env, NamespacePath(path.parts[:depth])) is None:
-                validate_path_component(part, what="Namespace component")
-                check_new_name(part, what="Namespace component")
         if self._lookup_namespace(env, path) is not None:
             raise AlreadyExistsError(f"Namespace {path} already exists in {environment!r}.")
         ns = Namespace(
@@ -3275,10 +3269,8 @@ class CatalogService:
         moved, in the transaction of the change.
 
         Authorized with `MANAGE_ENVIRONMENT`: the rename moves every table below the
-        namespace and the namespace grants of other people with it. It is how a namespace
-        whose name holds a dot, from before dots were refused, is renamed
-        (`lakana_core.catalog.legacy_names`); the old path may hold dots, the new last part
-        follows the rules of a new name.
+        namespace and the namespace grants of other people with it. The new last part follows
+        the rules of a new name.
 
         Parameters
         ----------
@@ -3727,9 +3719,7 @@ class CatalogService:
         stored = self._stored_dropped_names(
             env, ref, schema, creator=creator, lakana_table=lakana_table
         )
-        table_location = resolved.table_location(
-            ref.namespace, ref.name, table_id, stored_name=stored is not None
-        )
+        table_location = resolved.table_location(ref.namespace, ref.name, table_id)
         metadata = build_table_metadata(
             schema=schema,
             location=table_location,
@@ -4185,9 +4175,10 @@ class CatalogService:
         """Find out whether a new table takes a name the catalog still holds for a dropped one.
 
         A table re-created under the name of a dropped table the catalog still holds (a
-        rebuild's re-create, or one within its undo period) does not take a new name, and
-        neither do that table's columns (#609). The tombstones are read only when a rule for
-        new names refuses the name or a column; a refusal stands when there is none.
+        rebuild's re-create, or one within its undo period) may keep the reserved suffix its
+        name had (#963) and the columns that table had (#609); every other rule for new names
+        applies. The tombstones are read only when one of the two is refused; a refusal stands
+        when there is none.
 
         Parameters
         ----------
@@ -4218,10 +4209,9 @@ class CatalogService:
             the name.
         """
         validate_path_component(ref.name, what="Table name")
+        check_new_name(ref.name, what="Table name")
         try:
-            if lakana_table:
-                check_new_name(ref.name, what="Table name")
-            else:
+            if not lakana_table:
                 self._check_new_table_name(creator, ref, env.id)
             refuse_hidden_column_names(schema)
         except ValidationError as refused:
@@ -4866,7 +4856,7 @@ class CatalogService:
         languages
             The reader's languages, most wanted first; empty: the main language.
         view_sql_window_minutes
-            `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`, from a route that shows a view's SQL. `None`
+            `LAKANA_AUDIT__VIEW_WINDOW_MINUTES`, from a route that shows a view's SQL. `None`
             (an internal caller that needs only the columns) never returns a view's SQL and
             records nothing.
         with_actions
@@ -11811,7 +11801,8 @@ class CatalogService:
         Raises
         ------
         ValidationError
-            If `new_name` is not a valid table name.
+            If `new_name` is not a valid table name, or the table's own name, given by an
+            earlier release, is none: then it comes back only under a new one.
         PermissionDenied
             Without either right, or in a protected environment outside a run without a
             break-glass reason.
@@ -11830,6 +11821,12 @@ class CatalogService:
         if new_name is not None:
             validate_path_component(new_name, what="Table name")
             check_new_table_name(new_name)
+        else:
+            try:
+                validate_path_component(ref.name, what="Table name")
+                check_new_name(ref.name, what="Table name")
+            except ValidationError as refused:
+                raise ValidationError(f"{refused} {RESTORE_UNDER_A_NEW_NAME}") from None
         self._authz.authorize(
             p, Action.DROP_TABLE, Securable.namespace_scope(ref.environment, ref.namespace)
         )
@@ -12178,15 +12175,14 @@ class CatalogService:
         """Give a table, view or external table a new name in its own namespace.
 
         The platform API's rename (`lakana table rename`). The checks and the change are
-        `_move_table`'s. It is how a table whose name holds a dot, from before dots were
-        refused, is renamed (`lakana_core.catalog.legacy_names`).
+        `_move_table`'s.
 
         Parameters
         ----------
         p
             The acting principal.
         source
-            The table to rename; its namespace and name may hold dots.
+            The table to rename.
         new_name
             The new name, which follows the rules of a new name.
 
@@ -12249,8 +12245,7 @@ class CatalogService:
         ------
         ValidationError
             If source and destination are in different environments, or the
-            destination name contains a ``.``. The source name is not
-            checked, so a table named before that rule can be renamed away.
+            destination name contains a ``.``.
         NotFoundError
             If the source table or the destination namespace does not
             exist, or the source is a view (unless `include_views`) or an artifact (an

@@ -25,7 +25,7 @@ from lakana_core.catalog.service import CatalogService
 from lakana_core.errors import PermissionDenied
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import ColumnMask, RowFilter, Table, TableType
-from lakana_core.policy.field_binding import BY_NAME, FIELD_IDS, PENDING, UNBOUND
+from lakana_core.policy.field_binding import BY_NAME, FIELD_IDS
 from lakana_core.policy.shown import ShownPolicy, shown_policies
 from lakana_core.storage.resolver import StorageResolver
 
@@ -158,7 +158,7 @@ def test_a_policy_whose_field_is_gone_is_shown_as_written() -> None:
 
 
 def test_an_unbound_or_pending_policy_is_shown_as_written_and_not_bound() -> None:
-    rows = [_filter(binding=PENDING), _filter(binding=UNBOUND), _mask(binding=PENDING)]
+    rows = [_filter(binding="pending"), _filter(binding="unbound"), _mask(binding="pending")]
 
     found = shown_policies(rows, _renamed)
 
@@ -177,7 +177,7 @@ def test_a_raw_tables_policy_is_shown_as_written_and_bound() -> None:
 
 
 def test_unreadable_metadata_shows_the_text_as_written() -> None:
-    bound, pending = _filter(), _mask(binding=PENDING)
+    bound, pending = _filter(), _mask(binding="pending")
 
     found = shown_policies([bound, pending], lambda _: None)
 

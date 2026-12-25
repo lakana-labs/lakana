@@ -1,5 +1,6 @@
 """Loads the memory limit, the temp cleanup and the CI test selection for the tests below."""
 
+import os
 from collections.abc import Iterator
 
 import pytest
@@ -11,6 +12,10 @@ from scripts.test_support.postgres import stop_shared_postgres
 from scripts.test_support.seaweedfs import stop_shared_seaweedfs
 
 __all__ = ["_writable_temp_trees", "pytest_collection_modifyitems", "pytest_configure"]
+
+# A checkout has no built interface, and a server that should serve one without its files does not
+# start. Tests of the interface turn it on with a stand-in build.
+os.environ.setdefault("LAKANA_UI__ENABLED", "false")
 
 
 @pytest.fixture(autouse=True)

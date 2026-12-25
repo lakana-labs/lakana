@@ -1579,7 +1579,7 @@
           "environments"
         ],
         "summary": "List one folder of `raw/`, to choose the location of an external table",
-        "description": "One level of one folder, one page at a time: its folders and files (with their sizes), in key order. An entry inside an external table's folder says so, and names the table when you may read it. Needs `CREATE_TABLE` on an existing namespace of the environment, the right to register an external table there; each folder read is recorded in the audit log (`ACTIVITY_VIEWED`, view `raw_files`), once per folder within `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`. Answers 403 without that right, 404 when the environment does not exist, 422 for a path that is not `raw` or a folder below it (no `..`, no leading `/`), a cursor of another list, or a storage that is neither local nor S3 (it cannot list one page without reading the whole folder), 502 when the storage refused the environment's credentials and 503 when it did not answer or the read could not be recorded.",
+        "description": "One level of one folder, one page at a time: its folders and files (with their sizes), in key order. An entry inside an external table's folder says so, and names the table when you may read it. Needs `CREATE_TABLE` on an existing namespace of the environment, the right to register an external table there; each folder read is recorded in the audit log (`ACTIVITY_VIEWED`, view `raw_files`), once per folder within `LAKANA_AUDIT__VIEW_WINDOW_MINUTES`. Answers 403 without that right, 404 when the environment does not exist, 422 for a path that is not `raw` or a folder below it (no `..`, no leading `/`), a cursor of another list, or a storage that is neither local nor S3 (it cannot list one page without reading the whole folder), 502 when the storage refused the environment's credentials and 503 when it did not answer or the read could not be recorded.",
         "operationId": "list_raw_api_v1_environments__env__raw_get",
         "parameters": [
           {
@@ -7175,7 +7175,7 @@
           "tables"
         ],
         "summary": "Give the file that defines a table, when you may see its text",
-        "description": "Answers the location as `…/definition` does, with the file's text read from what Lakana recorded at deploy, never from the repository or the git host. The text is shown only to someone who may read the environment (`READ_ENVIRONMENT`) and every table the file uses, the table itself included, with no row filter or column mask applying to them on any of those tables, when no other table the file uses is a view, and when the file reads no file path and uses no connection. Anyone else gets `content: null` with `reason: restricted` and one sentence that names no table and no failed condition. `not_recorded` means the deployed version has no record of the file (deploy a new commit), and `too_large` a file over 1 MiB. Each read of a text is recorded in the audit log as `SOURCE_VIEWED`, once per reader, table and commit within `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`, before the text is returned. Needs `READ_TABLE` on the table. A value in the text that looks like a credential (gitleaks' rules) is shown as `••••`, and `hidden_credentials` and `hidden_message` say how many and why; the rest of its line is shown. Answers 403 alike for a table you may not read and one that does not exist, 404 when the environment does not exist or for a table you may read that is gone, and 503 with `Retry-After` when the audit row could not be written; no text is returned then.",
+        "description": "Answers the location as `…/definition` does, with the file's text read from what Lakana recorded at deploy, never from the repository or the git host. The text is shown only to someone who may read the environment (`READ_ENVIRONMENT`) and every table the file uses, the table itself included, with no row filter or column mask applying to them on any of those tables, when no other table the file uses is a view, and when the file reads no file path and uses no connection. Anyone else gets `content: null` with `reason: restricted` and one sentence that names no table and no failed condition. `not_recorded` means the deployed version has no record of the file (deploy a new commit), and `too_large` a file over 1 MiB. Each read of a text is recorded in the audit log as `SOURCE_VIEWED`, once per reader, table and commit within `LAKANA_AUDIT__VIEW_WINDOW_MINUTES`, before the text is returned. Needs `READ_TABLE` on the table. A value in the text that looks like a credential (gitleaks' rules) is shown as `••••`, and `hidden_credentials` and `hidden_message` say how many and why; the rest of its line is shown. Answers 403 alike for a table you may not read and one that does not exist, 404 when the environment does not exist or for a table you may read that is gone, and 503 with `Retry-After` when the audit row could not be written; no text is returned then.",
         "operationId": "get_table_definition_file_api_v1_environments__env__namespaces__path__tables__name__definition_file_get",
         "parameters": [
           {
@@ -33205,7 +33205,7 @@
           "sign-in"
         ],
         "summary": "Issue the setup link that signs the first administrator in",
-        "description": "Only the server operator's bootstrap token (the one the server wrote to `LAKANA_BOOTSTRAP_TOKEN_FILE` or was given) may ask, and only while the first administrator has no passkey; afterwards 409 names a recovery link instead. The link works once, for 10 minutes; earlier open setup links are withdrawn.",
+        "description": "Only the server operator's bootstrap token (the one the server wrote to `LAKANA_BOOTSTRAP__TOKEN_FILE` or was given) may ask, and only while the first administrator has no passkey; afterwards 409 names a recovery link instead. The link works once, for 10 minutes; earlier open setup links are withdrawn.",
         "operationId": "issue_setup_link_api_v1_sign_in_setup_link_post",
         "parameters": [
           {
@@ -38153,7 +38153,7 @@
           "home"
         ],
         "summary": "Show what needs your attention",
-        "description": "Everyone sees the jobs whose newest finished run failed in the last seven days, in every environment they may read (`READ_ENVIRONMENT`), by the rule of `GET /api/v1/runs/failed`, and there the repositories whose newest finished deploy or rollback failed (dry runs do not count). A job, deploy or check that failed several times in a row is one row: the newest failure, with `count` and `since` saying how many and since when. Everyone who may read an environment also sees there each line of a project version deployed before credentials were scanned that looks like a credential (`credential_stored`, with `credential` naming the file, line, rule and commit), until someone who may manage the environment marks it rotated (`credential.actions` holds `rotate` for them; `POST /api/v1/environments/{env}/stored-credentials/{id}/rotated`). An administrator also sees the late tables, the checks whose newest result failed or errored, the open recovery links, the lost workers, their own queries that failed in that time, and every namespace or table name with a dot inside one part, which no query can name until it is renamed (`legacy_name`, with the command that renames it in `command`). Anyone else also sees the late tables and failed checks among the tables they read in the last seven days or opened, and their own queries that failed in that time. A row you may no longer read is left out, never refused. At most 50 rows, newest first. A task or CI token is refused with 403: this is a person's list.",
+        "description": "Everyone sees the jobs whose newest finished run failed in the last seven days, in every environment they may read (`READ_ENVIRONMENT`), by the rule of `GET /api/v1/runs/failed`, and there the repositories whose newest finished deploy or rollback failed (dry runs do not count). A job, deploy or check that failed several times in a row is one row: the newest failure, with `count` and `since` saying how many and since when. Everyone who may read an environment also sees there each line of a project version deployed before credentials were scanned that looks like a credential (`credential_stored`, with `credential` naming the file, line, rule and commit), until someone who may manage the environment marks it rotated (`credential.actions` holds `rotate` for them; `POST /api/v1/environments/{env}/stored-credentials/{id}/rotated`). An administrator also sees the late tables, the checks whose newest result failed or errored, the open recovery links, the lost workers, and their own queries that failed in that time. Anyone else also sees the late tables and failed checks among the tables they read in the last seven days or opened, and their own queries that failed in that time. A row you may no longer read is left out, never refused. At most 50 rows, newest first. A task or CI token is refused with 403: this is a person's list.",
         "operationId": "read_attention_api_v1_home_attention_get",
         "parameters": [
           {
@@ -40198,11 +40198,10 @@
               "query_failed",
               "recovery_link_open",
               "worker_lost",
-              "credential_stored",
-              "legacy_name"
+              "credential_stored"
             ],
             "title": "Kind",
-            "description": "`run_failed` (a job's newest finished run failed), `deploy_failed` (a repository's newest finished deploy or rollback there failed), `table_late` (its freshness signal fired), `check_failed` (a check's newest result failed or errored), `query_failed` (one of your own queries failed), `recovery_link_open`, `worker_lost`, `credential_stored` (a version deployed before credentials were scanned holds a line that looks like one: rotate it) or `legacy_name` (a namespace or table name with a dot inside one part, which no query can name until it is renamed); recovery links, workers and names to rename only for administrators, failed runs and deploys and stored credentials for everyone who may read the environment."
+            "description": "`run_failed` (a job's newest finished run failed), `deploy_failed` (a repository's newest finished deploy or rollback there failed), `table_late` (its freshness signal fired), `check_failed` (a check's newest result failed or errored), `query_failed` (one of your own queries failed), `recovery_link_open`, `worker_lost`, `credential_stored` (a version deployed before credentials were scanned holds a line that looks like one: rotate it); recovery links and workers only for administrators, failed runs and deploys and stored credentials for everyone who may read the environment."
           },
           "environment": {
             "anyOf": [
@@ -40219,18 +40218,18 @@
           "title": {
             "type": "string",
             "title": "Title",
-            "description": "The object's name: a job, the repository of a failed deploy, a dotted table name, a check, `Query` and the first eight characters of its id, the person a recovery link signs in, a worker's host, the dotted name to rename. Never a value, an error text or SQL."
+            "description": "The object's name: a job, the repository of a failed deploy, a dotted table name, a check, `Query` and the first eight characters of its id, the person a recovery link signs in, a worker's host. Never a value, an error text or SQL."
           },
           "ref": {
             "type": "string",
             "title": "Ref",
-            "description": "The object the row opens: a run's id (a failed run or check), a deploy's id, a dotted table name, a query's id, a recovery link's id or a worker's id; for `legacy_name` the dotted name, which opens nothing. For a failure in a row, the newest."
+            "description": "The object the row opens: a run's id (a failed run or check), a deploy's id, a dotted table name, a query's id, a recovery link's id or a worker's id. For a failure in a row, the newest."
           },
           "at": {
             "type": "string",
             "format": "date-time",
             "title": "At",
-            "description": "When it happened; for a failure in a row, when the newest ended; for `legacy_name`, when the list was read."
+            "description": "When it happened; for a failure in a row, when the newest ended."
           },
           "count": {
             "type": "integer",
@@ -40260,18 +40259,6 @@
               }
             ],
             "description": "For `credential_stored`, the file, line, rule and commit (the title is the path, the ref the newest version's id, `at` when the scan found it); `null` for every other kind."
-          },
-          "command": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Command",
-            "description": "For `legacy_name`, the command that renames it, keeping its grants, row filters, column masks and history; `null` for every other kind."
           }
         },
         "type": "object",
@@ -48756,7 +48743,7 @@
             "type": "array",
             "minItems": 1,
             "title": "Path",
-            "description": "The namespace's parts, outermost first: one string per part, so a part with a dot in it, from before dots were refused, is named exactly."
+            "description": "The namespace's parts, outermost first: one string per part."
           },
           "new_name": {
             "type": "string",
@@ -52981,7 +52968,7 @@
           "bound": {
             "type": "boolean",
             "title": "Bound",
-            "description": "`true` when the policy follows its columns by field id (a raw table's, by name). `false` right after an upgrade, while the worker binds earlier policies over the next passes (see the upgrade notes); only a policy that stays `false` after that needs creating again."
+            "description": "`true` when the policy follows its columns by field id (a raw table's, by name). `false` for one from before release 0.22 that came back with a restored table: it refuses every read, so create it again and revoke it."
           },
           "principal": {
             "anyOf": [
@@ -56517,12 +56504,12 @@
             "type": "array",
             "minItems": 1,
             "title": "Namespace",
-            "description": "The namespace's parts, outermost first: one string per part, so a part with a dot in it, from before dots were refused, is named exactly."
+            "description": "The namespace's parts, outermost first: one string per part."
           },
           "name": {
             "type": "string",
             "title": "Name",
-            "description": "The table's name as it is now; it may hold a dot."
+            "description": "The table's name as it is now."
           },
           "new_name": {
             "type": "string",

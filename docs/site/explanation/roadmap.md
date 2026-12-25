@@ -200,8 +200,8 @@ interface.
    question without the CLI. The interface and sign-in are reviewed for security with the rest of
    Lakana in M10. M7 is designed first (#66): a spec and its slices come before any screen, built
    around what the first audience needs. After M7 comes the rest of the plan; the release candidates
-   test the interface with real teams before v1.0.0. The web interface ships with 0.23.1 and is off
-   by default (`LAKANA_UI__ENABLED`).
+   test the interface with real teams before v1.0.0. The web interface ships with 0.23.1 and is on
+   by default since 0.26.0 (`LAKANA_UI__ENABLED=false` turns it off).
 7. **M8, ML (built).** Experiment tracking, the model registry, and the offline feature store, all
     queryable and tied to commits. The registry is the artifact store of M5c2b. It adds named
     pointers such as `champion`, pinned versions that a consumer can name, and metrics on a

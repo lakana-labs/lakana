@@ -6,7 +6,7 @@ Postgres and SeaweedFS via testcontainers, mirroring
 the same `with TestClient(create_app(settings)) as api:` idiom -- using
 `TestClient` as a context manager is what actually triggers the app's ASGI
 lifespan (which mints the bootstrap admin's deterministic PAT from
-`Settings.bootstrap_pat_key_id`/`bootstrap_pat_secret`); a bare
+`Settings.bootstrap.pat_key_id`/`pat_secret`); a bare
 `TestClient(app)` never runs it, and every request would then 401. Creates
 the environment's storage secret through the real REST API (not a direct
 service call), then proves a real query against that environment only
@@ -39,7 +39,7 @@ from lakana_core.models import QueryRunStatus
 from lakana_core.secrets.keys import EnvKeyProvider
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 from lakana_worker.pipeline import run_one
 
 pytestmark = pytest.mark.integration
@@ -48,7 +48,7 @@ _PAT_KEY_ID = "exitcriterion"
 _PAT_SECRET = "faketoken"
 _TOKEN = f"lakana_pat_{_PAT_KEY_ID}_{_PAT_SECRET}"
 """The bootstrap admin's PAT, minted deterministically by the app's own
-lifespan from `Settings.bootstrap_pat_key_id`/`bootstrap_pat_secret` --
+lifespan from `Settings.bootstrap.pat_key_id`/`pat_secret` --
 matching `test_policy_lifecycle_integration.py` exactly."""
 
 
@@ -76,8 +76,7 @@ def test_a_secret_created_via_the_api_backs_a_real_environments_storage() -> Non
 
         settings = Settings(
             database=DatabaseConfig(url=db_url),
-            bootstrap_pat_key_id=_PAT_KEY_ID,
-            bootstrap_pat_secret=_PAT_SECRET,
+            bootstrap=ServerBootstrapConfig(pat_key_id=_PAT_KEY_ID, pat_secret=_PAT_SECRET),
         )
         settings.secrets.master_key = SecretStr(_master_key())
         headers = {"Authorization": f"Bearer {_TOKEN}"}
@@ -129,7 +128,7 @@ def test_a_secret_created_via_the_api_backs_a_real_environments_storage() -> Non
         # above, and are decrypted for real here via the same provider.
         provider = EnvKeyProvider(settings.secrets.master_key_text())
         with Session(engine) as session:
-            admin = ensure_bootstrap_principal(session, settings.bootstrap_admin)
+            admin = ensure_bootstrap_principal(session, settings.bootstrap.admin)
             catalog = CatalogService(
                 session, StorageResolver(session, provider), GrantAuthorization(session)
             )

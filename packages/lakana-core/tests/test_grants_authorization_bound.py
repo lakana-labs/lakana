@@ -240,13 +240,9 @@ def test_messages_name_the_rule() -> None:
 
 def test_a_legacy_dotted_component_never_matches_by_its_display_name() -> None:
     """`["gold", "scores.daily"]` renders like the own asset but is another table."""
-    lookalike = Securable.table_scope(
-        "dev", NamespacePath.from_parts(["gold"], allow_dots=True), "scores.daily"
-    )
+    lookalike = Securable.table_scope("dev", NamespacePath(("gold",)), "scores.daily")
     assert _allowed(Action.WRITE_TABLE, lookalike) is False
-    odd_namespace = Securable.table_scope(
-        "dev", NamespacePath.from_parts(["gold.scores"], allow_dots=True), "daily"
-    )
+    odd_namespace = Securable.table_scope("dev", NamespacePath(("gold.scores",)), "daily")
     assert _allowed(Action.WRITE_TABLE, odd_namespace) is False
 
 
@@ -509,9 +505,7 @@ def _refusal(action: Action, securable: Securable) -> str:
 
 def test_a_lookalike_of_an_input_is_not_refused_as_itself() -> None:
     """The refusal of a dotted lookalike does not say "only X, not X"."""
-    read = Securable.table_scope(
-        "dev", NamespacePath.from_parts(["bronze.raw"], allow_dots=True), "stations"
-    )
+    read = Securable.table_scope("dev", NamespacePath(("bronze.raw",)), "stations")
     message = _refusal(Action.READ_TABLE, read)
     assert "not 'bronze.raw.stations'" not in message
     assert message == (
@@ -519,9 +513,7 @@ def test_a_lookalike_of_an_input_is_not_refused_as_itself() -> None:
         "scoring and outcome sets; 'bronze.raw.stations' has a dot inside one of its names, "
         "which makes it another table than the input of that name."
     )
-    write = Securable.table_scope(
-        "dev", NamespacePath.from_parts(["gold"], allow_dots=True), "scores.daily"
-    )
+    write = Securable.table_scope("dev", NamespacePath(("gold",)), "scores.daily")
     message = _refusal(Action.WRITE_TABLE, write)
     assert "not 'gold.scores.daily'" not in message
     assert message == (
@@ -542,9 +534,7 @@ def test_a_long_table_name_is_cut_in_the_refusal() -> None:
 
 def test_an_escape_in_a_table_name_is_written_out_in_the_refusal() -> None:
     """A control character in the name reaches the message as text."""
-    securable = Securable.table_scope(
-        "dev", NamespacePath.from_parts(["gold"], allow_dots=True), "a\x1b[31mb"
-    )
+    securable = Securable.table_scope("dev", NamespacePath(("gold",)), "a\x1b[31mb")
     message = _refusal(Action.READ_TABLE, securable)
     assert "\x1b" not in message
     assert "a\\x1b[31mb" in message
@@ -618,8 +608,6 @@ def test_a_training_set_widens_the_reads_to_its_tables_and_nothing_more(session:
             authz.authorize(p, action, _table("gold.customer_features"))
     with pytest.raises(PermissionDenied, match="may not DROP_TABLE"):
         authz.authorize(p, Action.DROP_TABLE, _table("gold.churn_spine"))
-    lookalike = Securable.table_scope(
-        "dev", NamespacePath.from_parts(["gold"], allow_dots=True), "customer_features.x"
-    )
+    lookalike = Securable.table_scope("dev", NamespacePath(("gold",)), "customer_features.x")
     with pytest.raises(PermissionDenied, match="declared inputs"):
         authz.authorize(p, Action.READ_TABLE, lookalike)

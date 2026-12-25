@@ -630,7 +630,7 @@ def _read(
     principal_id
         The `principal_id` filter.
     config
-        `LAKANA_VIEW_AUDIT__*`; the defaults when `None`.
+        `LAKANA_AUDIT__VIEW*`; the defaults when `None`.
     limit
         The page size.
 

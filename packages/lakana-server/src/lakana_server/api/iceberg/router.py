@@ -86,7 +86,7 @@ def create_namespace(
     NamespaceResponseBody
         The created namespace.
     """
-    path = NamespacePath.from_parts(body.namespace, allow_dots=True)
+    path = NamespacePath.from_parts(body.namespace)
     ns = catalog.create_namespace(principal, prefix, path, body.properties)
     return NamespaceResponseBody(namespace=encode_namespace(path), properties=ns.properties)
 
@@ -489,12 +489,12 @@ def rename_table(
     """
     source = TableRef(
         environment=prefix,
-        namespace=NamespacePath.from_parts(body.source.namespace, allow_dots=True),
+        namespace=NamespacePath.from_parts(body.source.namespace),
         name=body.source.name,
     )
     destination = TableRef(
         environment=prefix,
-        namespace=NamespacePath.from_parts(body.destination.namespace, allow_dots=True),
+        namespace=NamespacePath.from_parts(body.destination.namespace),
         name=body.destination.name,
     )
     catalog.rename_table(principal, source, destination)

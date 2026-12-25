@@ -752,8 +752,8 @@ caller's own second manifest as for a full server.
 
 One name per setting everywhere: the environment variable, the Compose `.env`, the docs and the
 messages. A nested setting is `LAKANA_<GROUP>__<NAME>` (`LAKANA_RUN__RUNNER`), and the Compose
-`.env` uses that same name, not a shorter alias (today's `LAKANA_RUNNER` is the counter-example
-#972 removes). One meaning per name, the same fields under a group on the server and the worker,
+`.env` uses that same name, not a shorter alias. A name that is no longer read stops the start and
+names its new one (`lakana_core.removed_settings`), so no setting falls back to its default unseen. One meaning per name, the same fields under a group on the server and the worker,
 and a default that works for a small team on one machine. Document it in the settings model's
 `Parameters` section; `reference/settings.md` is generated from it.
 
@@ -892,13 +892,13 @@ no character drawn as nothing,
 no space but U+0020, no unassigned or private-use code point, no loose, repeated or fifth mark,
 and it must be in NFC (`refuse_look_alike_characters`, #609; the decision and its reasons are in
 `docs/agent/security.md`, "New names that could look like another"). A table re-created under
-the name of a dropped table the catalog still holds is not a new name
-(`CatalogService._stored_dropped_names`), and a deploy checks the names its assets would create
+the name of a dropped table the catalog still holds may keep that table's columns and reserved
+suffix (`CatalogService._stored_dropped_names`), and a deploy checks the names its assets would create
 (`DeployService._new_name_issues`). All of them run through
 `check_new_name`, which is called only where a table or namespace
-name is created (`create_namespace` for each new component, `ResolvedStorage.table_location`,
-`create_external_table`, new views, the `rename_table` destination and the `undrop_table` new
-name), never in parsing, discovery, matching or a lookup, and never for job, check, repository,
+name is created (`create_namespace` for each component, `ResolvedStorage.table_location`,
+`create_external_table`, new views, the `rename_table` destination and the name
+`undrop_table` restores under), never in parsing, discovery, matching or a lookup, and never for job, check, repository,
 package-index or artifact names. A new column name meets the hidden-character,
 outer-space and look-alike checks but not the allowlist, so it may hold visible symbols such as
 `count(*)` (`check_new_column_name`): in
@@ -930,17 +930,10 @@ enforce, so the refusal is the server's sentence with the code `name_reserved`. 
 rule keeps the dotted display form (`gold.sales`) unambiguous: `["a.b"]` and
 `["a", "b"]` would otherwise render identically.
 
-Names created before those rules may contain a dot, a `%` or a hidden character. They stay readable, listable, droppable
-and renamable *away*, and are **deprecated**: only creating a name, or renaming *to* one,
-is refused. So `NamespacePath.parse` (stored and URL-encoded names) and
-`from_parts(..., allow_dots=True)` (Iceberg REST create/rename bodies, which may sit under
-an existing dotted parent) accept dots, and `CatalogService` validates the *new* component
-itself (`create_namespace` checks every component whose ancestor prefix is not already an
-existing namespace row, since missing parents are created implicitly; a dotted component is
-exempt only when the namespace up to and including it exists — a child under a legacy
-parent; `create_table`, `create_external_table`, new views,
-`rename_table` destination). Never call `validate_path_component` without `allow_dots` on a
-lookup path.
+No namespace, table, view or artifact breaks those rules: the upgrade to 0.26 stops while one does
+(`lakana_core.upgrade_check`). The record of a dropped table can still hold an old name, so
+`NamespacePath.parse`, which reads stored names, accepts a dot; `NamespacePath.from_parts`, which
+reads a request, refuses it. Never call `check_new_name` on a lookup path.
 
 Every `uses:` in `.github/workflows` names a full commit hash with the version in a trailing
 comment (`uses: actions/checkout@<40 hex>  # v7`); a tag can be moved after the fact, a hash

@@ -288,7 +288,7 @@ def test_a_percent_in_a_name_does_not_widen_the_listing(
             Namespace(
                 id=uuid.uuid4(),
                 environment_id=env.id,
-                path=NamespacePath.from_parts(parts, allow_dots=True).joined(),
+                path=NamespacePath(tuple(parts)).joined(),
                 properties={},
             )
         )
@@ -296,9 +296,7 @@ def test_a_percent_in_a_name_does_not_widen_the_listing(
     with pytest.raises(ValidationError, match="'%'"):
         catalog.create_namespace(principal, "dev", NamespacePath.from_parts(["b%"]))
 
-    listed = catalog.list_namespaces(
-        principal, "dev", NamespacePath.from_parts(["a%"], allow_dots=True)
-    )
+    listed = catalog.list_namespaces(principal, "dev", NamespacePath(("a%",)))
 
     assert [p.parts for p in listed] == [("a%", "child")]
 
@@ -575,62 +573,15 @@ def test_update_properties_requires_manage_not_read_or_create(
         catalog.update_namespace_properties(principal, "dev", path, {"k": "v"}, [])
 
 
-def _insert_dotted_namespace(
-    session: Session, catalog: CatalogService, principal: PrincipalRef, tmp_path: Path, name: str
-) -> NamespacePath:
-    """Create `dev` and insert a dotted namespace row, bypassing validation.
-
-    Parameters
-    ----------
-    session
-        Database session.
-    catalog
-        The catalog under test.
-    principal
-        The acting principal.
-    tmp_path
-        Directory backing the environment's storage.
-    name
-        The stored (joined) path.
-
-    Returns
-    -------
-    NamespacePath
-        The parsed path of the inserted row.
-    """
-    from lakana_core.models import Namespace
-
-    env = catalog.create_environment(principal, name="dev", storage=_config(tmp_path))
-    session.add(Namespace(id=uuid.uuid4(), environment_id=env.id, path=name, properties={}))
-    session.commit()
-    return NamespacePath.parse(name)
-
-
 def test_create_namespace_rejects_a_dotted_component(
     catalog: CatalogService, principal: PrincipalRef, tmp_path: Path
 ) -> None:
     """Only the new component is checked, so a lenient path cannot smuggle in a dotted name."""
     catalog.create_environment(principal, name="dev", storage=_config(tmp_path))
-    lenient = NamespacePath.from_parts(["a.b"], allow_dots=True)
+    lenient = NamespacePath(("a.b",))
 
     with pytest.raises(ValidationError, match=r"'a\.b'"):
         catalog.create_namespace(principal, "dev", lenient)
-
-
-def test_an_existing_dotted_namespace_stays_listable_loadable_and_droppable(
-    catalog: CatalogService, principal: PrincipalRef, tmp_path: Path, session: Session
-) -> None:
-    """A namespace created before dots were refused is deprecated, not unreachable."""
-    path = _insert_dotted_namespace(session, catalog, principal, tmp_path, "legacy.name")
-
-    assert path in catalog.list_namespaces(principal, "dev")
-    assert catalog.load_namespace(principal, "dev", path).path == "legacy.name"
-    child = catalog.create_namespace(principal, "dev", path.child("fine"))
-    assert child.path == "legacy.name\x1ffine"
-    catalog.drop_namespace(principal, "dev", path.child("fine"))
-    catalog.drop_namespace(principal, "dev", path)
-
-    assert path not in catalog.list_namespaces(principal, "dev")
 
 
 def _rows_in(session: Session, ns: Namespace, *names: str, kind: TableType) -> None:

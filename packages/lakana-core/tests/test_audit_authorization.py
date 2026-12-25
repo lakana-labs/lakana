@@ -325,7 +325,7 @@ def test_a_suppressed_denial_is_written_to_the_log_with_the_object(
     assert str(attacker.id) in message
     assert "READ_TABLE" in message
     assert "dev.gold.payroll" in message
-    assert "LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE" in message
+    assert "LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE" in message
 
 
 def test_the_log_line_of_a_suppressed_denial_is_escaped_and_bounded(

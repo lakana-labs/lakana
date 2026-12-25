@@ -1099,7 +1099,7 @@ def table_definition_file(
     session_factory
         Opens the session the audit row is written on (`sessions_like`).
     window_minutes
-        `LAKANA_VIEW_AUDIT__WINDOW_MINUTES`.
+        `LAKANA_AUDIT__VIEW_WINDOW_MINUTES`.
 
     Returns
     -------

@@ -6,7 +6,7 @@ Namespace paths are dot-joined strings, such as ``gold.sales``, matching
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from typing import Any
 
 from lakana._http import HttpTransport, every_page, page_of, query_params
@@ -221,7 +221,7 @@ class Namespaces:
     def rename(
         self,
         environment: str,
-        namespace: str | Sequence[str],
+        namespace: str,
         new_name: str,
         *,
         break_glass_reason: str | None = None,
@@ -237,9 +237,7 @@ class Namespaces:
         environment
             The environment name.
         namespace
-            Dot-joined namespace path, such as `"gold.sales"`; or its parts, such as
-            `["le.gacy"]`, to name a namespace whose name holds a dot, from before dots were
-            refused, exactly.
+            Dot-joined namespace path, such as `"gold.sales"`.
         new_name
             The new last part, without a dot.
         break_glass_reason
@@ -254,7 +252,7 @@ class Namespaces:
         Raises
         ------
         lakana.errors.ValidationError
-            If `namespace` has no part, or the server refuses `new_name`.
+            If `namespace` is empty, or the server refuses `new_name`.
         lakana.errors.NotFound
             If no namespace has this path or lies below it.
         lakana.errors.Conflict
@@ -263,10 +261,9 @@ class Namespaces:
         lakana.errors.PermissionDenied
             Without `MANAGE_ENVIRONMENT` on the environment.
         """
-        parts = namespace.split(".") if isinstance(namespace, str) else list(namespace)
-        if not parts:
-            raise ValidationError("Name the namespace to rename by at least one part.")
-        body: dict[str, object] = {"path": parts, "new_name": new_name}
+        if not namespace:
+            raise ValidationError("Name the namespace to rename.")
+        body: dict[str, object] = {"path": namespace.split("."), "new_name": new_name}
         if break_glass_reason is not None:
             body["break_glass_reason"] = break_glass_reason
         response = self._transport.request(

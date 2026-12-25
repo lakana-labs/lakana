@@ -1029,7 +1029,7 @@ def test_a_task_whose_run_vanished_before_the_checks_records_nothing(
 
 def test_a_check_of_a_view_asset_has_nothing_to_set_back(world: World) -> None:
     """Spec section 6, fifth row."""
-    _checked(world, _check("unique_id", _DUPLICATE_IDS), first_write_mode="view", write_mode="view")
+    _checked(world, _check("unique_id", _DUPLICATE_IDS), materialize="view")
     run_id = _start(world)
     _drain(world)
 
@@ -1371,7 +1371,7 @@ def test_a_rollback_refused_after_the_catalog_found_nothing_to_set_back_does_not
         world,
         _check("unique_id", _DUPLICATE_IDS),
         sql="SELECT id FROM bronze.src WHERE id > 100",
-        write_mode="append",
+        write="append",
     )
     run_id = _start(world)
     claimed = _run_until(world, "silver.orders")

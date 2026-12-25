@@ -24,24 +24,29 @@ its cgroup's limit and stops itself at 90 percent of it, so it fails with a mess
 kernel kills the container."""
 _ENV_COMMENTS = {
     "LAKANA_TASK_IMAGE": "Task images, one per Python: this name plus -py3.11 ... -py3.14.",
-    "LAKANA_RUNNER": (
+    "LAKANA_RUN__RUNNER": (
         "docker: each Python task runs in a container of its own (isolated); local: as the "
         "worker's own processes (not isolated)."
     ),
     "LAKANA_DOCKER_SOCKET": "The Docker socket the launcher service mounts.",
-    "LAKANA_EGRESS_UPSTREAM_PROXY": (
+    "LAKANA_EGRESS__UPSTREAM_PROXY": (
         "http://[user:password@]host:port of the proxy your network sends https through; empty "
         "for none."
     ),
-    "LAKANA_EGRESS_REFUSED": (
+    "LAKANA_LAUNCHER__EGRESS_REFUSED": (
         "Address ranges no task, build or connection may reach, comma-separated CIDRs or "
         "addresses: add this host's own LAN address or subnet, such as 192.168.1.0/24."
     ),
-    "LAKANA_INGESTION_ROOTS": (
+    "LAKANA_LAUNCHER__INGESTION_ROOTS": (
         "JSON object of root name to absolute host directory, such as "
         '{"exports": "/srv/exports"}; mounted read-only into each task with a directory or '
         "sqlite_file connection that names the root; the launcher refuses system directories."
     ),
+    "LAKANA_PUBLISHED_ADDRESS": (
+        "Address of this host the server is published on: 127.0.0.1 for this machine only, "
+        "0.0.0.0 for every interface."
+    ),
+    "LAKANA_PUBLISHED_PORT": "Port of this host the server is published on.",
     "LAKANA_WORKER_MEMORY": (
         "Memory limit of each worker container; the worker stops itself at 90% of it "
         "(it is a limit per replica: LAKANA_WORKERS + LAKANA_WORKERS_INTERACTIVE + "
@@ -55,8 +60,8 @@ _ENV_COMMENTS = {
         "Workers that take pipeline work only: deploys, tasks, maintenance (0: none)."
     ),
     "LAKANA_UI__ENABLED": (
-        "true serves the web interface at LAKANA_UI__PUBLIC_URL; sign in first with "
-        "`lakana sign-in setup-link`."
+        "true serves the web interface at LAKANA_UI__PUBLIC_URL (sign in first with "
+        "`lakana sign-in setup-link`); false turns it off."
     ),
     "LAKANA_UI__PUBLIC_URL": (
         "The address people open the web interface at: https:// and a DNS name for a team "
@@ -142,7 +147,7 @@ def generate_env(
     port: int,
     workers: int,
     public_url: str | None = None,
-    ui: bool = False,
+    ui: bool = True,
 ) -> dict[str, str]:
     """Generate every `.env` value, with fresh secrets.
 
@@ -174,13 +179,13 @@ def generate_env(
     return {
         "LAKANA_IMAGE": image,
         "LAKANA_TASK_IMAGE": task_image,
-        "LAKANA_RUNNER": "docker",
+        "LAKANA_RUN__RUNNER": "docker",
         "LAKANA_DOCKER_SOCKET": "/var/run/docker.sock",
-        "LAKANA_EGRESS_UPSTREAM_PROXY": "",
-        "LAKANA_EGRESS_REFUSED": "",
-        "LAKANA_INGESTION_ROOTS": "{}",
-        "LAKANA_BIND": bind,
-        "LAKANA_PORT": str(port),
+        "LAKANA_EGRESS__UPSTREAM_PROXY": "",
+        "LAKANA_LAUNCHER__EGRESS_REFUSED": "",
+        "LAKANA_LAUNCHER__INGESTION_ROOTS": "{}",
+        "LAKANA_PUBLISHED_ADDRESS": bind,
+        "LAKANA_PUBLISHED_PORT": str(port),
         "LAKANA_WORKERS": str(workers),
         "LAKANA_WORKERS_INTERACTIVE": "0",
         "LAKANA_WORKERS_PIPELINE": "0",
@@ -191,8 +196,8 @@ def generate_env(
         "LAKANA_S3_ACCESS_KEY": secrets.token_hex(10),
         "LAKANA_S3_SECRET_KEY": secrets.token_urlsafe(30),
         "LAKANA_SECRETS__MASTER_KEY": base64.b64encode(os.urandom(32)).decode(),
-        "LAKANA_BOOTSTRAP_PAT_KEY_ID": secrets.token_hex(8),
-        "LAKANA_BOOTSTRAP_PAT_SECRET": secrets.token_urlsafe(32),
+        "LAKANA_BOOTSTRAP__PAT_KEY_ID": secrets.token_hex(8),
+        "LAKANA_BOOTSTRAP__PAT_SECRET": secrets.token_urlsafe(32),
     }
 
 
@@ -209,7 +214,7 @@ def bootstrap_token(env: dict[str, str]) -> str:
     str
         `lakana_pat_<key id>_<secret>`.
     """
-    return f"lakana_pat_{env['LAKANA_BOOTSTRAP_PAT_KEY_ID']}_{env['LAKANA_BOOTSTRAP_PAT_SECRET']}"
+    return f"lakana_pat_{env['LAKANA_BOOTSTRAP__PAT_KEY_ID']}_{env['LAKANA_BOOTSTRAP__PAT_SECRET']}"
 
 
 def _bundle_paths(directory: Path) -> tuple[Path, Path]:

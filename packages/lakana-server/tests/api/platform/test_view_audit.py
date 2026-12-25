@@ -11,10 +11,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from lakana_core.config import ViewAuditConfig
 from lakana_core.models import AuditEvent, AuditEventType, Principal, Table, TableRead
 from lakana_server.app import create_app
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerAuditConfig, Settings
 from tests.api.platform.test_queries import _environment, _submit
 from tests.conftest import AUTH_HEADER
 from tests.server_test_helpers import person
@@ -141,7 +140,7 @@ def quiet_client(settings: Settings) -> Iterator[TestClient]:
     TestClient
         A client for the running app.
     """
-    off = settings.model_copy(update={"view_audit": ViewAuditConfig(enabled=False)})
+    off = settings.model_copy(update={"audit": ServerAuditConfig(views_enabled=False)})
     with TestClient(create_app(off)) as c:
         yield c
 

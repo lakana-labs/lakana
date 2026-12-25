@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from lakana_core.config import DatabaseConfig
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_server.app import create_app
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 from lakana_worker.poller import poll_once
 from tests.cli.conftest import ADMIN_TOKEN, make_cli_state, run_cli
 
@@ -58,8 +58,7 @@ def test_cli_round_trip_against_postgres_and_seaweedfs(tmp_path: Path) -> None:
 
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
-            bootstrap_pat_key_id="testkey",
-            bootstrap_pat_secret="testsecret",
+            bootstrap=ServerBootstrapConfig(pat_key_id="testkey", pat_secret="testsecret"),
         )
 
         # The app's lifespan bootstraps the admin principal but does not run

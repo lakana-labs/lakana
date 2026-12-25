@@ -15,7 +15,7 @@ from scripts.test_support.postgres import shared_postgres
 
 from lakana_core.config import DatabaseConfig
 from lakana_server.app import create_app
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 
 pytestmark = pytest.mark.integration
 
@@ -46,8 +46,7 @@ def test_grants_roles_task_scope_and_the_lockout_guard() -> None:
     with shared_postgres(schema="orm") as pg:
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
-            bootstrap_pat_key_id="exitcriterion",
-            bootstrap_pat_secret="faketoken",
+            bootstrap=ServerBootstrapConfig(pat_key_id="exitcriterion", pat_secret="faketoken"),
         )
 
         app = create_app(settings)

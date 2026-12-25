@@ -50,7 +50,6 @@ from lakana_core.models import (
     Table,
     WriteMode,
 )
-from lakana_core.policy.field_binding import UNBOUND
 from lakana_core.policy.read_errors import policy_read_failure
 from lakana_worker.pipeline import ReadOutcome, run_one
 
@@ -242,20 +241,19 @@ def test_a_preview_error_on_a_masked_table_carries_no_value(
     """A mask that fails on a value fails the preview with the fixed text, never the value.
 
     The mask service refuses a cast, so the mask is created and its stored text then replaced,
-    as an edit in the database can do, as a mask of an earlier release (not bound to field
-    ids).
+    as an edit in the database can do.
     """
     write(session, admin, orders([1], ["secret-region"]), WriteMode.CREATE)
     alice = _person(session, admin, "alice", "orders")
     mask_id = mask(session, admin, "alice", "region")
+    stored = session.get(ColumnMask, mask_id)
+    assert stored is not None
     session.execute(
         update(ColumnMask)
         .where(ColumnMask.id == mask_id)
         .values(
             expression='CAST("region" AS INTEGER)',
-            binding=UNBOUND,
-            field_ids=None,
-            column_field_id=None,
+            field_ids={"region": stored.column_field_id},
         )
     )
     session.commit()

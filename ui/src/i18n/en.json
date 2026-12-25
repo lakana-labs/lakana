@@ -206,8 +206,7 @@
         "query_failed": "Query failed",
         "recovery_link_open": "Recovery link open",
         "worker_lost": "Worker down",
-        "credential_stored": "Credential stored",
-        "legacy_name": "Rename needed"
+        "credential_stored": "Credential stored"
       }
     },
     "recent": {

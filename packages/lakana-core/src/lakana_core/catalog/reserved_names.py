@@ -25,7 +25,6 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from lakana_core.catalog.legacy_names import KEEPS
 from lakana_core.identifiers import (
     RESERVED_SUFFIX,
     NamespacePath,
@@ -42,6 +41,9 @@ from lakana_core.models import (
     TableType,
 )
 from lakana_core.projects.asset_model import METRICS_SUFFIX, PARAMS_SUFFIX
+
+KEEPS = "grants, row filters, column masks and history"
+"""What a rename keeps, as every message says it."""
 
 RESERVED_SINCE = date(2026, 12, 9)
 """The day a new name ending in two underscores and a word was first refused."""
@@ -87,9 +89,9 @@ class ReservedName:
         Returns
         -------
         str
-            For a table, view or external table, ``lakana table rename --parts … --to … --env
-            …``, proposing `unreserved_name`. An artifact cannot be renamed: store it under a
-            new name, then ``lakana artifact delete … --env …``.
+            For a table, view or external table, ``lakana table rename … --to … --env …``,
+            proposing `unreserved_name`. An artifact cannot be renamed: store it under a new name,
+            then ``lakana artifact delete … --env …``.
         """
         if self.artifact:
             drop = shlex.join(
@@ -105,9 +107,7 @@ class ReservedName:
                 "lakana",
                 "table",
                 "rename",
-                "--parts",
-                *self.namespace,
-                self.table,
+                self.dotted(),
                 "--to",
                 unreserved_name(self.table),
                 "--env",

@@ -21,7 +21,6 @@ import pytest
 from pyiceberg.schema import Schema
 from pyiceberg.table.update import AddSchemaUpdate
 from pyiceberg.types import LongType, NestedField
-from sqlalchemy import update
 from sqlalchemy.orm import Session
 from test_hidden_characters_in_names import _metadata_with_column
 from test_table_location_sweep import _schema
@@ -31,7 +30,7 @@ from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.json_schema import ColumnSpec
 from lakana_core.catalog.metadata import apply_updates
 from lakana_core.catalog.service import CatalogService
-from lakana_core.errors import NotFoundError, ValidationError
+from lakana_core.errors import ValidationError
 from lakana_core.identifiers import (
     MAX_COMBINING_MARKS,
     NAME_SYMBOLS,
@@ -44,7 +43,7 @@ from lakana_core.identifiers import (
     refuse_characters_outside_name_allowlist,
     refuse_look_alike_characters,
 )
-from lakana_core.models import Namespace, Table, WriteMode
+from lakana_core.models import WriteMode
 
 _NFD_CAFE = "cafe\u0301"
 _NFC_CAFE = "caf\xe9"
@@ -283,32 +282,6 @@ def test_every_way_of_creating_a_name_refuses_a_look_alike(
             with pytest.raises(ValidationError, match=match):
                 attempt()
     assert catalog.load_table(principal, _ref("gold.orders")).ref.name == "orders"
-
-
-def test_stored_names_with_look_alikes_keep_working(
-    session: Session, catalog: CatalogService, principal: PrincipalRef
-) -> None:
-    """An older release's names are loaded, renamed away and dropped; a child may go under one."""
-    catalog.create_table(principal, _ref("gold.old"), schema=_schema())
-    catalog.create_table(principal, _ref("gold.gone"), schema=_schema())
-    catalog.create_namespace(principal, "dev", NamespacePath.from_parts(["scratch"]))
-    session.execute(update(Table).where(Table.name == "old").values(name=_NFD_CAFE))
-    session.execute(update(Table).where(Table.name == "gone").values(name=f"gone{_CGJ}"))
-    session.execute(
-        update(Namespace).where(Namespace.path == "scratch").values(path="scratch\u3164")
-    )
-    session.commit()
-    stored = _ref(f"gold.{_NFD_CAFE}")
-
-    assert catalog.load_table(principal, stored).ref == stored
-    assert catalog.rename_table(principal, stored, _ref("gold.cafe")).ref.name == "cafe"
-    catalog.drop_table(principal, _ref(f"gold.gone{_CGJ}"))
-    with pytest.raises(NotFoundError):
-        catalog.load_table(principal, _ref(f"gold.gone{_CGJ}"))
-    nested = NamespacePath.from_parts(["scratch\u3164", "daily"])
-    catalog.create_namespace(principal, "dev", nested)
-    catalog.drop_namespace(principal, "dev", nested)
-    catalog.drop_namespace(principal, "dev", NamespacePath.from_parts(["scratch\u3164"]))
 
 
 def test_a_new_column_with_a_look_alike_is_refused_everywhere(

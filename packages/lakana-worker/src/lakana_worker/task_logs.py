@@ -15,8 +15,7 @@ from lakana_core.runs.service import task_log_path
 from lakana_core.secrets.keys import KeyProvider
 from lakana_core.storage.resolver import StorageResolver
 
-logger = logging.getLogger("lakana_worker.tasks")
-"""The name `lakana_worker.tasks` logged under before the split, kept for log filters."""
+logger = logging.getLogger(__name__)
 
 
 def _append_log(

@@ -2139,10 +2139,7 @@ def test_no_wait_line_with_json_output(tmp_path: Path) -> None:
     assert json.loads(result.stdout)["status"] == "succeeded"
 
 
-_HINT = (
-    "customers: `materialize: incremental` is now written `write: append` with "
-    "`watermark: ts`; both work"
-)
+_HINT = "`silver.clean` has no description in `de`, the second language of the project's texts"
 
 
 @pytest.mark.parametrize("dry_run", [False, True])

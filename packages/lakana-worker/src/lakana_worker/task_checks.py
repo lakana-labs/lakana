@@ -170,8 +170,7 @@ from lakana_worker.task_outcome import (
 if TYPE_CHECKING:
     from lakana_worker.tasks import RunEngine
 
-logger = logging.getLogger("lakana_worker.tasks")
-"""The name `lakana_worker.tasks` logged under before the split, kept for log filters."""
+logger = logging.getLogger(__name__)
 
 
 _NOT_RECORDED_REASON = "what this run wrote was not recorded"

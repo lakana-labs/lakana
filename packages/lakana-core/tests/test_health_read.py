@@ -33,8 +33,7 @@ from lakana_core.errors import PermissionDenied, StorageUnavailableError, Valida
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import ColumnMask, Namespace, Table, TableHealthSignal
 from lakana_core.pagination import Page
-from lakana_core.policy.field_binding import FIELD_IDS, UNBOUND
-from lakana_core.policy.renames import PolicyColumns
+from lakana_core.policy.field_binding import BY_NAME, FIELD_IDS
 from lakana_core.policy.resolver import ResolvedPolicy
 
 _SILVER = NamespacePath.from_parts(["silver"])
@@ -43,11 +42,8 @@ _NOW = datetime(2026, 11, 3, 6, 0, tzinfo=UTC)
 _NULLS = {"nulls": 38, "values": 100, "rate": 0.38}
 _RATE_BAND = {"low": -0.02, "high": 0.02, "median": 0.0}
 _SCHEMA = {"columns": [], "added": [], "dropped": [], "retyped": []}
-_PRICE_MASK = ResolvedPolicy(
-    column_masks={"price": "NULL"},
-    policies=[PolicyColumns(columns=frozenset({"price"}), schema_id=0)],
-    legacy_masked=frozenset({"price"}),
-)
+_PRICE_MASK = ResolvedPolicy(column_masks={"price": "NULL"}, masked_field_ids=frozenset({2}))
+"""A mask on field 2, `price` when it was written."""
 
 
 def _catalog(session: Session, tmp_path: Path, *allowed: Action) -> CatalogService:
@@ -221,28 +217,6 @@ def _salary_to_pay() -> TableMetadata:
         Field 2 is `salary`, then `pay`; field 3, the new `salary`, is current only.
     """
     return _schemas({2: "salary"}, {2: "pay"}, {2: "pay", 3: "salary"})
-
-
-def _mask_on(column: str, schema_id: int) -> ResolvedPolicy:
-    """Build the policy of a reader masked on one column.
-
-    Parameters
-    ----------
-    column
-        The masked column.
-    schema_id
-        The schema the mask was written against.
-
-    Returns
-    -------
-    ResolvedPolicy
-        The policy.
-    """
-    return ResolvedPolicy(
-        column_masks={column: "NULL"},
-        policies=[PolicyColumns(columns=frozenset({column}), schema_id=schema_id)],
-        legacy_masked=frozenset({column.casefold()}),
-    )
 
 
 def _answer_with(monkeypatch: pytest.MonkeyPatch, policy: ResolvedPolicy) -> None:
@@ -926,7 +900,7 @@ def test_visibility_reads_the_readers_policies(
         ResolvedPolicy(
             row_filters=["region = 'eu'"],
             column_masks={"Price": "NULL"},
-            legacy_masked=frozenset({"price"}),
+            masked_names=frozenset({"price"}),
         ),
     )
     assert _visibility(session, tmp_path, principal, _renamed_price) == Visibility(
@@ -972,28 +946,6 @@ def test_an_unreadable_policy_hides_every_value(
 
     monkeypatch.setattr(health_read.PolicyResolver, "resolve", unreadable)
     assert _visibility(session, tmp_path, principal, _no_metadata).filtered
-
-
-def test_a_mask_on_a_renamed_column_hides_every_value(
-    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Hide every value when a masked column was renamed since its mask was written (F11).
-
-    Parameters
-    ----------
-    session
-        Database session.
-    tmp_path
-        Storage root.
-    principal
-        The reader.
-    monkeypatch
-        Pytest's monkeypatch.
-    """
-    _answer_with(monkeypatch, _PRICE_MASK)
-    seen = _visibility(session, tmp_path, principal, _renamed_price)
-    assert seen.filtered
-    assert seen.hides("null_rate", "amount") and seen.hides("range", "amount")
 
 
 def _stored_mask(
@@ -1180,10 +1132,11 @@ def test_a_casefold_variant_of_a_masked_fields_name_is_hidden(
     assert not seen.hides("range", "id")
 
 
-def test_an_unbound_mask_keeps_the_rename_rule(
-    session: Session, tmp_path: Path, principal: PrincipalRef
+@pytest.mark.parametrize("binding", ["pending", "unbound", BY_NAME])
+def test_a_mask_not_bound_to_a_field_hides_every_value(
+    session: Session, tmp_path: Path, principal: PrincipalRef, binding: str
 ) -> None:
-    """A stored `unbound` mask on `price`, since renamed `amount`: every value hidden, as before.
+    """Which column a mask bound by name covers cannot be told, so no value is shown.
 
     Parameters
     ----------
@@ -1193,10 +1146,12 @@ def test_an_unbound_mask_keeps_the_rename_rule(
         Storage root.
     principal
         The reader.
+    binding
+        The mask's stored binding state.
     """
-    _stored_mask(session, tmp_path, principal, "price", binding=UNBOUND, schema_id=0)
+    _stored_mask(session, tmp_path, principal, "price", binding=binding, schema_id=0)
 
-    seen = _visibility(session, tmp_path, principal, _renamed_price)
+    seen = _visibility(session, tmp_path, principal, lambda: _schemas({2: "price"}))
 
     assert seen.filtered and seen.hides("null_rate", "id")
 
@@ -1249,57 +1204,6 @@ def test_a_row_filter_next_to_a_bound_mask_hides_every_value(
     assert seen.filtered and seen.hides("null_rate", "id")
 
 
-def test_a_mask_without_a_rename_hides_its_columns_every_name(
-    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Hide a masked column under every name its field had, and names the table no longer has.
-
-    Parameters
-    ----------
-    session
-        Database session.
-    tmp_path
-        Storage root.
-    principal
-        The reader.
-    monkeypatch
-        Pytest's monkeypatch.
-    """
-    _answer_with(monkeypatch, _mask_on("Amount", 1))
-    seen = _visibility(session, tmp_path, principal, _renamed_price)
-    assert seen == Visibility(
-        masked=frozenset({"amount", "price"}), columns=frozenset({"id", "amount"})
-    )
-    assert seen.hides("range", "price") and seen.hides("null_rate", "AMOUNT")
-    assert seen.hides("null_rate", "ghost") and not seen.hides("null_rate", "id")
-    assert not seen.hides("range", None)
-
-
-def test_a_mask_keeps_to_its_own_field(
-    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Widen a mask only by its own field's names: a newer field, or a name the table lacks.
-
-    Parameters
-    ----------
-    session
-        Database session.
-    tmp_path
-        Storage root.
-    principal
-        The reader.
-    monkeypatch
-        Pytest's monkeypatch.
-    """
-    _answer_with(monkeypatch, _mask_on("salary", 2))
-    seen = _visibility(session, tmp_path, principal, _salary_to_pay)
-    assert (seen.filtered, seen.masked) == (False, frozenset({"salary"}))
-    assert not seen.hides("null_rate", "pay")
-    _answer_with(monkeypatch, _mask_on("ghost", 1))
-    seen = _visibility(session, tmp_path, principal, _renamed_price)
-    assert (seen.filtered, seen.masked) == (False, frozenset({"ghost"}))
-
-
 def test_a_mask_on_a_table_without_metadata_hides_every_value(
     session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1316,59 +1220,8 @@ def test_a_mask_on_a_table_without_metadata_hides_every_value(
     monkeypatch
         Pytest's monkeypatch.
     """
-    _answer_with(monkeypatch, _mask_on("amount", 1))
+    _answer_with(monkeypatch, _PRICE_MASK)
     assert _visibility(session, tmp_path, principal, _no_metadata).filtered
-
-
-def test_a_mask_written_after_a_rename_hides_the_old_name(
-    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Hide `salary`'s rows from a reader masked on `pay`, the same field under its new name.
-
-    The new column that reuses the name `salary` is hidden too, as its rows cannot be told apart.
-
-    Parameters
-    ----------
-    session
-        Database session.
-    tmp_path
-        Storage root.
-    principal
-        The reader.
-    monkeypatch
-        Pytest's monkeypatch.
-    """
-    _answer_with(monkeypatch, _mask_on("pay", 2))
-    seen = _visibility(session, tmp_path, principal, _salary_to_pay)
-    assert not seen.filtered
-    assert seen.hides("null_rate", "salary") and seen.hides("range", "pay")
-    assert not seen.hides("range", "id")
-
-
-def test_a_mask_on_a_name_that_casefolds_apart_from_its_lower_case_hides_the_old_name(
-    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Hide `x`'s old rows from a reader masked on `Maß`, the same field renamed (I1).
-
-    `"Maß".casefold()` is ``mass`` and its `lower()` ``maß``: the field is found by comparing
-    case-folded names, so its earlier name `x`, reused by a new column, stays hidden.
-
-    Parameters
-    ----------
-    session
-        Database session.
-    tmp_path
-        Storage root.
-    principal
-        The reader.
-    monkeypatch
-        Pytest's monkeypatch.
-    """
-    _answer_with(monkeypatch, _mask_on("Maß", 1))
-    seen = _visibility(session, tmp_path, principal, lambda: _schemas({2: "x"}, {2: "Maß", 3: "x"}))
-    assert not seen.filtered
-    assert seen.hides("range", "x") and seen.hides("null_rate", "MASS")
-    assert not seen.hides("range", "id")
 
 
 @pytest.mark.parametrize(
@@ -1761,7 +1614,7 @@ def test_table_health_hides_a_column_renamed_before_its_mask(
     )
     shown = catalog.table_health(principal, _ORDERS, days=30, now=_NOW).signals
     assert [(s.column, s.observed is None) for s in shown] == [(None, False), ("salary", False)]
-    _answer_with(monkeypatch, _mask_on("pay", 1))
+    _answer_with(monkeypatch, _PRICE_MASK)
     (_, salary) = catalog.table_health(principal, _ORDERS, days=30, now=_NOW).signals
     assert (salary.observed, salary.band, salary.alert, salary.values_hidden) == (
         None,

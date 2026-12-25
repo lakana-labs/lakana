@@ -62,7 +62,7 @@ from lakana_core.models import (
 from lakana_core.secrets.crypto import decrypt_secret_row
 from lakana_core.secrets.keys import EnvKeyProvider
 from lakana_server.app import create_app
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 from lakana_worker.pipeline import run_one
 from tests.python_asset_helpers import serving
 
@@ -417,8 +417,9 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Generator[_Stack, None, N
         seaweedfs.get_client().make_bucket("lakana")
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
-            bootstrap_pat_key_id="m10secretuse",
-            bootstrap_pat_secret="m10secretusesecret",
+            bootstrap=ServerBootstrapConfig(
+                pat_key_id="m10secretuse", pat_secret="m10secretusesecret"
+            ),
             repo_roots=[str(roots)],
             secrets=SecretsConfig(master_key=_MASTER_KEY),
         )

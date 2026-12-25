@@ -54,7 +54,7 @@ Inside the container a task runs without capabilities, with a read-only root fil
   copy in another container, or after the task, opens nothing.
 - **The Docker host's own addresses, unless you list them.** `egress` and the relays refuse the
   Docker host's gateway addresses and names, but not its LAN, VPN or other addresses: list them in
-  `LAKANA_EGRESS_REFUSED` (see [Package indexes and proxies](#package-indexes-and-proxies)).
+  `LAKANA_LAUNCHER__EGRESS_REFUSED` (see [Package indexes and proxies](#package-indexes-and-proxies)).
 - **A `tcp` connection is encrypted only if your driver encrypts it.** The relay forwards bytes
   and never looks at them; TLS, where the protocol has it, stays between the task and the source.
 - **Builds run your dependencies' build code.** A package built from source (a source
@@ -83,8 +83,8 @@ Inside the container a task runs without capabilities, with a read-only root fil
 
 ## Turn it on or off
 
-In the Compose bundle it is on: `LAKANA_RUNNER=docker` in `.env`. To go back to tasks as the
-worker's own processes, set `LAKANA_RUNNER=local` and run the `docker compose` command of the
+In the Compose bundle it is on: `LAKANA_RUN__RUNNER=docker` in `.env`. To go back to tasks as the
+worker's own processes, set `LAKANA_RUN__RUNNER=local` and run the `docker compose` command of the
 [Quickstart](deploy-with-compose.md#quickstart) again. `launcher` and `egress` still start either
 way (see [Python assets](deploy-with-compose.md#python-assets) in "Deploying with Compose"). Local
 mode always runs tasks as processes.
@@ -123,7 +123,7 @@ declares (`@asset(connections=["crm-db"])`), and nothing else:
 What a task cannot reach, with or without connections: another task, the Lakana stack (the
 database, the object store, the launcher; the server only through its own network), the cloud
 metadata address, the Docker host's loopback, gateways and names, and the ranges of
-`LAKANA_EGRESS_REFUSED`. A connection's host that resolves to one of these is refused whatever
+`LAKANA_LAUNCHER__EGRESS_REFUSED`. A connection's host that resolves to one of these is refused whatever
 the asset declares. The full list is in
 [Addresses builds and tasks never reach](../reference/network-settings.md#addresses-builds-and-tasks-never-reach).
 
@@ -143,13 +143,13 @@ line that starts with `lakana-relay:`.
 `ca_certificate` (PostgreSQL, MariaDB, `http`), or set `LAKANA_RUN__CA_BUNDLE` for every build and
 task (see [Package indexes and proxies](#package-indexes-and-proxies)).
 
-**A company proxy.** `LAKANA_EGRESS_UPSTREAM_PROXY` applies to tasks and their relays too. Before
+**A company proxy.** `LAKANA_EGRESS__UPSTREAM_PROXY` applies to tasks and their relays too. Before
 `egress` asks that proxy, it refuses a host that resolves, on the Docker host's network, to one of
 the addresses above.
 
 **A source on the Docker host.** Its gateway address (such as `172.17.0.1`) and
 `host.docker.internal` are always refused. Reach it by another address of the host that you do
-not list in `LAKANA_EGRESS_REFUSED`, or better, move it off the host: every address of the
+not list in `LAKANA_LAUNCHER__EGRESS_REFUSED`, or better, move it off the host: every address of the
 Docker host that you leave out of that list is reachable by every task whose connection names it.
 
 ## Choose the Python
@@ -180,16 +180,16 @@ registered package indexes its lock names. A package's files must come from one 
   reserved addresses, into the networks it is attached to (the bundle's own network with the
   server, the database and the object store, and the build networks), to the gateway of any
   Docker network (such as `172.17.0.1`, where the Docker host answers), to the Docker host's
-  names (`host.docker.internal` and the like), nor to the ranges of `LAKANA_EGRESS_REFUSED` in
+  names (`host.docker.internal` and the like), nor to the ranges of `LAKANA_LAUNCHER__EGRESS_REFUSED` in
   `.env`. Other private addresses stay reachable, because a company's package index often has
-  one. List every address of the Docker host in `LAKANA_EGRESS_REFUSED` (`ip -br addr`): its LAN
+  one. List every address of the Docker host in `LAKANA_LAUNCHER__EGRESS_REFUSED` (`ip -br addr`): its LAN
   address or subnet, a VPN or Tailscale address (`100.64.0.0/10`), `virbr0`, and on Docker
   Desktop `192.168.65.0/24`, plus any other internal network a task must never reach; bind
   services on the Docker host to loopback (`127.0.0.1`), not `0.0.0.0`. Docker's gateways and
   the host names are refused without it.
   Details: [Addresses builds and tasks never reach](../reference/network-settings.md#addresses-builds-and-tasks-never-reach).
 - **A company proxy.** If your network sends https through a proxy, set
-  `LAKANA_EGRESS_UPSTREAM_PROXY` in `.env` (`http://[user:password@]host:port`). `egress` then
+  `LAKANA_EGRESS__UPSTREAM_PROXY` in `.env` (`http://[user:password@]host:port`). `egress` then
   tunnels through that proxy. It still refuses a numeric host in the ranges above before it asks
   that proxy, which resolves names itself, so keep internal ranges refused in its rules too; it
   still lets a build reach only its own indexes' hosts.
@@ -202,7 +202,7 @@ registered package indexes its lock names. A package's files must come from one 
   certificates are used; one with a private key stops the worker. Details and every start-up
   message: [The trust bundle of builds and tasks](../reference/network-settings.md#the-trust-bundle-of-builds-and-tasks).
 - **The local runner's proxy.** `LAKANA_RUN__HTTPS_PROXY` applies only to the local runner and
-  stops a worker with the docker runner at start; use `LAKANA_EGRESS_UPSTREAM_PROXY` instead.
+  stops a worker with the docker runner at start; use `LAKANA_EGRESS__UPSTREAM_PROXY` instead.
 
 A secret is sent only to the index it is bound to: see [Use a private package index](private-package-index.md).
 
@@ -266,7 +266,7 @@ first two. Keep your additions when you replace `compose.yaml` on an upgrade.
 | `LAKANA_LAUNCHER__MAX_CPUS` | `8` | The most CPUs one task or build may ask for. |
 | `LAKANA_LAUNCHER__MAX_PIDS` | `4096` | The most processes one task or build may ask for. |
 | `LAKANA_LAUNCHER__NETWORK_RANGE` | `10.207.0.0/16` | The private IPv4 range (a `/24` or larger) that each task and build network gets 8 addresses from. |
-| `LAKANA_LAUNCHER__EGRESS_REFUSED` | none (from `LAKANA_EGRESS_REFUSED` in `.env`) | Address ranges builds, tasks and connection tests never reach, besides Docker's gateways and the ranges always refused: comma-separated CIDR ranges or addresses, at most 64, such as `192.168.1.0/24,10.0.0.7`. List the Docker host's LAN address or subnet. A malformed entry stops the launcher, naming it. |
+| `LAKANA_LAUNCHER__EGRESS_REFUSED` | none (set it in `.env`) | Address ranges builds, tasks and connection tests never reach, besides Docker's gateways and the ranges always refused: comma-separated CIDR ranges or addresses, at most 64, such as `192.168.1.0/24,10.0.0.7`. List the Docker host's LAN address or subnet. A malformed entry stops the launcher, naming it. |
 | `LAKANA_LAUNCHER__INGESTION_ROOTS` | none | Host directories, by name, that a task may read at `/ingest/<name>`, as JSON such as `{"shared": "/srv/landing"}`. A task gets only the roots its `directory` and `sqlite_file` connections name. |
 | `LAKANA_LAUNCHER__PROBE_MAX_ENTRIES` | `100000` | The most entries the start-up check looks at in one ingestion root. |
 | `LAKANA_LAUNCHER__CGROUP_ROOT` | `/sys/fs/cgroup` (the Compose bundle sets `/host/cgroup`) | Where the launcher sees the host's cgroup v2 tree, to read each task container's peak memory and processor time. |
@@ -304,7 +304,7 @@ the launcher with `LAKANA_LAUNCHER__INGESTION_ROOTS` for the docker runner, the 
 `LAKANA_RUN__INGESTION_ROOTS` for the local runner. Both take the same JSON object, such as
 `{"shared": "/srv/landing"}`, and refuse the same directories; a refused value stops the
 launcher or the worker at start, naming the setting. The Compose bundle sets the launcher's from
-`LAKANA_INGESTION_ROOTS` in `.env` ([Files on this host](deploy-with-compose.md#files-on-this-host)). A task whose connection names a root its
+`LAKANA_LAUNCHER__INGESTION_ROOTS` in `.env` ([Files on this host](deploy-with-compose.md#files-on-this-host)). A task whose connection names a root its
 worker lacks fails without retry: ``` `exports` names ingestion root `shared`, which this worker
 does not have ... ```.
 
@@ -324,7 +324,7 @@ Set these under `environment:` of the `egress` service in `compose.yaml`.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `LAKANA_EGRESS__UPSTREAM_PROXY` | none (from `LAKANA_EGRESS_UPSTREAM_PROXY` in `.env`) | The proxy builds, tasks and their relays go through, `http://[user:password@]host:port`. |
+| `LAKANA_EGRESS__UPSTREAM_PROXY` | none (set it in `.env`) | The proxy builds, tasks and their relays go through, `http://[user:password@]host:port`. |
 | `LAKANA_EGRESS__MAX_CONNECTIONS` | `256` | Connections at once, 1 to 4096. |
 | `LAKANA_EGRESS__MAX_CONNECTIONS_PER_NETWORK` | `32` | Connections one build or task may hold at once, 1 to `LAKANA_EGRESS__MAX_CONNECTIONS`, so that one build cannot take the connections the others need. A build downloads at most 16 packages at once; keep this at 24 or more. A build past it gets `503` with the reason in uv's error. |
 | `LAKANA_EGRESS__LISTEN` | `0.0.0.0:3128` | Where the proxy listens. Leave it. |
@@ -369,18 +369,18 @@ If a project may have deployed a malicious dependency or package, or a worker ma
 | `runner unavailable: ... the task's relay did not start: ...` | The relay of a task with a database connection did not report ready within 10 seconds; the message ends with its last line. | Look at `docker compose logs launcher`. The launcher and `egress` run the same release's image: upgrade them together. The task is retried. |
 | `runner unavailable: ... a task's relay goes out through the egress service's own network ...` | The `egress` container is on more or fewer than one network that the launcher did not create. | Attach `egress` to exactly one network, the bundle's `default`, as `compose.yaml` does. |
 | `lakana-relay: closed a connection to ...: 16 are open already, the most one connection of a task may hold` (the task's log) | The task opened more than 16 connections at once to one database connection. | Use fewer at once: a connection pool of 16 or fewer. |
-| ``LAKANA_LAUNCHER__EGRESS_REFUSED: `...` is not a network (host bits set; did you mean ...?)`` or ``... is not an IP address or CIDR range`` (launcher log; it stops) | An entry of `LAKANA_EGRESS_REFUSED` in `.env` is not a CIDR range or address, or a range has host bits set. | Write the range the message suggests, or a plain address, separated by commas; see [Addresses builds and tasks never reach](../reference/network-settings.md#addresses-builds-and-tasks-never-reach). |
+| ``LAKANA_LAUNCHER__EGRESS_REFUSED: `...` is not a network (host bits set; did you mean ...?)`` or ``... is not an IP address or CIDR range`` (launcher log; it stops) | An entry of `LAKANA_LAUNCHER__EGRESS_REFUSED` in `.env` is not a CIDR range or address, or a range has host bits set. | Write the range the message suggests, or a plain address, separated by commas; see [Addresses builds and tasks never reach](../reference/network-settings.md#addresses-builds-and-tasks-never-reach). |
 | `cannot list Docker's networks to find their gateways ...` (launcher log; it stops) | Docker did not answer the network listing, so the launcher cannot tell which addresses are the Docker host's. | Check the Docker daemon (`docker network ls`) and `docker compose logs launcher`, then start the launcher again. |
-| `... is not reachable through this proxy: it resolves to a loopback, link-local, metadata or internal address ...` (in uv's error or the task's log), or `lakana-relay: refused <host>:<port>: ...` (the task's log) | The host is loopback, metadata, part of the stack, a Docker network's gateway, a name of the Docker host such as `host.docker.internal`, or in `LAKANA_EGRESS_REFUSED`. A task's message ends with `give the connection an address outside the Lakana stack (lakana connection update)`. | Give the index or the connection an address outside those ranges (`lakana connection update`), or take its range out of `LAKANA_EGRESS_REFUSED`; see [Addresses builds and tasks never reach](../reference/network-settings.md#addresses-builds-and-tasks-never-reach). |
+| `... is not reachable through this proxy: it resolves to a loopback, link-local, metadata or internal address ...` (in uv's error or the task's log), or `lakana-relay: refused <host>:<port>: ...` (the task's log) | The host is loopback, metadata, part of the stack, a Docker network's gateway, a name of the Docker host such as `host.docker.internal`, or in `LAKANA_LAUNCHER__EGRESS_REFUSED`. A task's message ends with `give the connection an address outside the Lakana stack (lakana connection update)`. | Give the index or the connection an address outside those ranges (`lakana connection update`), or take its range out of `LAKANA_LAUNCHER__EGRESS_REFUSED`; see [Addresses builds and tasks never reach](../reference/network-settings.md#addresses-builds-and-tasks-never-reach). |
 | `the egress proxy cannot read the refused ranges the launcher writes ...` (`503`, in uv's error or the task's log) | The launcher has not written `refused.json` to the `egress-key` volume yet, or it is damaged. | Look at `docker compose logs launcher`; the file is written at every launcher start, so `docker compose restart launcher` writes it again. |
-| `a task's relay refuses at most 256 address ranges ...` | The host has so many Docker networks that their gateways and your ranges do not fit in a relay's list. | Remove the Docker networks nobody uses (`docker network prune`), or list wider ranges in `LAKANA_EGRESS_REFUSED`. |
+| `a task's relay refuses at most 256 address ranges ...` | The host has so many Docker networks that their gateways and your ranges do not fit in a relay's list. | Remove the Docker networks nobody uses (`docker network prune`), or list wider ranges in `LAKANA_LAUNCHER__EGRESS_REFUSED`. |
 | `this client's network already holds 32 connections to the egress proxy ...` (in uv's error or the task's log) | The build or task has `LAKANA_EGRESS__MAX_CONNECTIONS_PER_NETWORK` connections open already: its own code, a build backend for example, opens many. | The task is retried. If it keeps happening, raise the setting under `egress` in `compose.yaml`; see [The egress proxy](#the-egress-proxy). |
 | `python: must be one of "3.11", "3.12", "3.13", "3.14" ...` | The version has no task image, or lacks quotes. | Write one of the four, in quotes. |
 | `this project names Python X in lakana.yaml, and this worker runs Python tasks on its own Python Y without containers ...` | A local-runner worker took the task. | Run it on a worker with `LAKANA_RUN__RUNNER=docker`, or remove `python:`. |
 | `the launcher refused the task: run takes exactly the fields ...` or `the launcher refused the build: build takes exactly the fields ...`, with `The worker and the launcher are different releases` | The worker and the launcher run different releases (one was upgraded without the other), so they disagree on what a request holds. | Upgrade both to the same release: `docker compose pull`, then `docker compose up -d`. Every task fails until they match. |
 | `the launcher refused the task: ...` | Worker and launcher settings disagree. | Compare `LAKANA_LAUNCHER__IMAGES` and the `LAKANA_LAUNCHER__MAX_*` ceilings with the `LAKANA_RUN__TASK_*` settings. |
 | `environment 'prod' is protected, and this worker runs Python tasks without isolation ...` | A local-runner worker took a protected environment's task. | Give the worker `LAKANA_RUN__RUNNER=docker`. |
-| `LAKANA_RUN__HTTPS_PROXY applies to builds of the local runner ...` (worker log) | A local-runner setting on a docker-runner worker. | Unset it, and set `LAKANA_EGRESS_UPSTREAM_PROXY` in `.env` for a proxy; see [Package indexes and proxies](#package-indexes-and-proxies). |
+| `LAKANA_RUN__HTTPS_PROXY applies to builds of the local runner ...` (worker log) | A local-runner setting on a docker-runner worker. | Unset it, and set `LAKANA_EGRESS__UPSTREAM_PROXY` in `.env` for a proxy; see [Package indexes and proxies](#package-indexes-and-proxies). |
 | `LAKANA_RUN__CA_BUNDLE names /x, which ...` (the worker stops at start) | The file is missing or unreadable in the worker, over 1 MiB, holds no certificate, a damaged certificate, a private key, or a `TRUSTED CERTIFICATE` block. | Do what the message's cause says; each cause and its fix: [The trust bundle of builds and tasks](../reference/network-settings.md#the-trust-bundle-of-builds-and-tasks). |
 | `a package index's certificate is not trusted; if your package index uses a private certificate authority, set LAKANA_RUN__CA_BUNDLE ...` (in a build's failure) | uv could not verify the index's certificate (`invalid peer certificate: UnknownIssuer`). | Set `LAKANA_RUN__CA_BUNDLE` to the PEM file of the authority that signed it; see [Package indexes and proxies](#package-indexes-and-proxies). |
 | ``` `exports` names ingestion root `shared`, which this worker does not have ... ``` | The connection's root is not in `LAKANA_LAUNCHER__INGESTION_ROOTS` (docker runner) or `LAKANA_RUN__INGESTION_ROOTS` (local runner) of the worker that took the task. | Add it to that setting and restart the launcher or the worker; see [Ingestion roots](#ingestion-roots). |

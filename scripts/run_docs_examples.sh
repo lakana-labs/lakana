@@ -71,6 +71,10 @@ if ! command -v lakana >/dev/null 2>&1; then
   exit 2
 fi
 
+# A checkout without a built interface: a server that should serve it does not start.
+has_ui='import sys; from lakana_server.ui import UI_DIST; sys.exit(not (UI_DIST / "index.html").is_file())'
+python3 -c "$has_ui" || export LAKANA_UI__ENABLED=false
+
 summary=$(mktemp)
 # Sourced by the bash that runs an example's run.sh (and only by that one, DOCS_RUN_SCRIPT): when a
 # command fails, print which line it was, so a silent check (`test -f ...`) names itself. It also

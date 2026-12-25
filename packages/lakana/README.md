@@ -337,7 +337,7 @@ lakana search orders --kind column --limit 10 [--offset N]  # tables, columns, d
 | 0 | Success. |
 | 1 | An unexpected error, which is a bug: `--verbose` shows a traceback. |
 | 2 | Usage: bad arguments, no environment, a question answered with no, or no terminal to ask on and no `--yes`. |
-| 3 | This machine is not set up for the command: no credentials; a profile file or a data directory of the local instance that is unsafe (a link, or open to other users); or a missing program, package or system feature. |
+| 3 | This machine is not set up for the command: no credentials; a profile file or a data directory of the local instance that is unsafe (a link, or open to other users); a setting under a name that is no longer read; or a missing program, package or system feature. |
 | 4 | Authentication failed (401), or a sign-in was cancelled or refused in the browser. |
 | 5 | Permission denied (403). |
 | 6 | Not found (404), also a profile or a kind of host key, or gone (410), also a version that was deleted. |

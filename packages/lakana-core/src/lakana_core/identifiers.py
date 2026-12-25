@@ -110,9 +110,9 @@ def validate_path_component(component: str, *, what: str, allow_dots: bool = Fal
 
     A component containing a literal ``.`` is rejected too: the dotted
     display form would otherwise render ``["a.b"]`` and ``["a", "b"]``
-    identically. Names created before that rule may still contain a dot, so
-    code that only *looks up* or lists an existing name passes
-    ``allow_dots=True``; only creating or renaming-to a name is strict.
+    identically. Only the record of a table dropped by an earlier release can still hold
+    one, so :meth:`NamespacePath.parse`, which reads stored names, passes
+    ``allow_dots=True``.
 
     :meth:`NamespacePath.from_parts` calls this for every namespace
     component. It is also called directly by
@@ -129,8 +129,7 @@ def validate_path_component(component: str, *, what: str, allow_dots: bool = Fal
         Noun describing the component, used to phrase the error message
         (for example ``"Namespace component"`` or ``"Table name"``).
     allow_dots
-        Accept a ``.`` inside the component. Only for reading names that may
-        predate the rule; never for a name being created.
+        Accept a ``.`` inside the component. Only for reading what the database holds.
 
     Raises
     ------
@@ -795,17 +794,13 @@ class NamespacePath:
     parts: tuple[str, ...]
 
     @classmethod
-    def from_parts(cls, parts: Sequence[str], *, allow_dots: bool = False) -> NamespacePath:
+    def from_parts(cls, parts: Sequence[str]) -> NamespacePath:
         """Build a path from its components.
 
         Parameters
         ----------
         parts
             Namespace components, outermost first.
-        allow_dots
-            Accept a ``.`` inside a component, so a namespace created before
-            dots were refused can still be addressed. Leave ``False`` for a name being
-            created.
 
         Returns
         -------
@@ -817,7 +812,7 @@ class NamespacePath:
         ValidationError
             If there are no components, or a component is empty,
             whitespace-only, ``.``, ``..``, contains ``/`` or the unit
-            separator, or (unless `allow_dots`) contains ``.``. Rejecting
+            separator, or contains ``.``. Rejecting
             ``/`` here also prevents a namespace such as ``["a/b"]`` from
             colliding with ``["a", "b"]``, which would otherwise resolve to
             the identical storage location once a table location is built
@@ -826,16 +821,15 @@ class NamespacePath:
         if not parts:
             raise ValidationError("A namespace must have at least one component.")
         for part in parts:
-            validate_path_component(part, what="Namespace component", allow_dots=allow_dots)
+            validate_path_component(part, what="Namespace component")
         return cls(tuple(parts))
 
     @classmethod
     def parse(cls, joined: str) -> NamespacePath:
         """Parse the separator-joined storage form.
 
-        Stored and URL-encoded names may predate the rule against dots and contain a dot, so
-        this never rejects one; the create path checks the new component
-        itself.
+        The record of a table dropped by an earlier release may hold a part with a dot, so
+        this never rejects one; the create path checks every component itself.
 
         Parameters
         ----------
@@ -852,7 +846,10 @@ class NamespacePath:
         ValidationError
             If the joined form yields no components, or an empty one.
         """
-        return cls.from_parts(joined.split(NAMESPACE_SEPARATOR), allow_dots=True)
+        parts = joined.split(NAMESPACE_SEPARATOR)
+        for part in parts:
+            validate_path_component(part, what="Namespace component", allow_dots=True)
+        return cls(tuple(parts))
 
     def joined(self) -> str:
         """Return the separator-joined storage form.
@@ -897,7 +894,7 @@ class NamespacePath:
             ``.``.
         """
         validate_path_component(name, what="Namespace component")
-        return NamespacePath.from_parts([*self.parts, name], allow_dots=True)
+        return NamespacePath((*self.parts, name))
 
     def __str__(self) -> str:
         """Return the dotted display form.

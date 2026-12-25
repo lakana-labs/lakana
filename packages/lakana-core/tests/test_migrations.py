@@ -5496,7 +5496,7 @@ def test_0069_adds_the_sign_in_tables_and_marks_only_the_operators_bootstrap_pat
     """Revision `0069`: the sign-in tables; only the bootstrap principal's PAT is the operator's.
 
     Of the PATs that exist before the upgrade, `bootstrap` becomes true only for an unrevoked
-    one named ``bootstrap`` that belongs to the bootstrap principal (`LAKANA_BOOTSTRAP_ADMIN`,
+    one named ``bootstrap`` that belongs to the bootstrap principal (`LAKANA_BOOTSTRAP__ADMIN`,
     default ``admin``); a ``bootstrap`` PAT of another principal, a revoked one, and one with
     another name stay false. The downgrade drops the tables and both columns.
 
@@ -5507,13 +5507,13 @@ def test_0069_adds_the_sign_in_tables_and_marks_only_the_operators_bootstrap_pat
     migrated_db
         Copies the file migrated to the revision the test starts from.
     monkeypatch
-        Sets `LAKANA_BOOTSTRAP_ADMIN`.
+        Sets `LAKANA_BOOTSTRAP__ADMIN`.
     operator
         The configured bootstrap principal's name; `None` leaves the default, ``admin``.
     """
     db_path = migrated_db(_REVISION_0068)
     if operator is not None:
-        monkeypatch.setenv("LAKANA_BOOTSTRAP_ADMIN", operator)
+        monkeypatch.setenv("LAKANA_BOOTSTRAP__ADMIN", operator)
     bootstrap_name = operator or "admin"
     other_name = "admin" if operator else "ops"
     config = Config(str(ALEMBIC_INI))

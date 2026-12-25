@@ -52,7 +52,7 @@ from lakana_core.models import (
     RepositoryKind,
     Secret,
 )
-from lakana_core.projects.asset_model import deploy_hints, normalized_write
+from lakana_core.projects.asset_model import normalized_write
 from lakana_core.projects.checks import check_issues, checks_listing, parse_checks
 from lakana_core.projects.credential_scan import ScanStopped, block_issues, scan_archive
 from lakana_core.projects.credential_texts import excused_texts, version_spans, version_texts
@@ -1156,8 +1156,7 @@ def _deploy(
                     principal, environment_name, manifest_tables(manifest)
                 ),
             ),
-            hints=deploy_hints(assets)
-            + coverage_hints(project, assets, translations, glossary)
+            hints=coverage_hints(project, assets, translations, glossary)
             + layer_hints(project.layers, assets),
         )
         if kind is DeployKind.DRY_RUN:

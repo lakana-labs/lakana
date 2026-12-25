@@ -81,8 +81,9 @@ be, and a version 7 manifest always carries a `checks` list, as versions 5 and 6
 Version 8 is written only when an asset uses `write: append` or `merge` in the new spelling
 (`WRITES_VERSION`), so that a worker of an earlier release refuses it instead of running a
 merge or an append as a replace; it also carries a `checks` list. Every entry carries `write`,
-`key` and `watermark` (read with `entry_write`), beside the older `materialize`, `write_mode`,
-`first_write_mode` and `incremental_key`; an entry without them reads from those.
+`key` and `watermark` (read with `entry_write`). Release 0.25 and earlier also wrote `write_mode`,
+`first_write_mode` and `incremental_key`, which nothing reads now, and called the `materialize` of
+a table that is appended to `incremental`; an entry from before `write` can no longer run.
 Version 9 is written only when an asset declares a model field (`kind`, `grain`, `key`,
 `references` or `checks`; `MODEL_VERSION`), so that a worker of an earlier release refuses it; such
 an entry carries `model` (read with `entry_model`), and the manifest a `checks` list.
@@ -220,21 +221,6 @@ tuple, not a set: a stored version may be any JSON value, a list too, and must n
 
 SHA256_HEX = bounds.SHA256_HEX
 
-WRITE_MODES: dict[str, tuple[str, str]] = {
-    "table": ("replace", "create"),
-    "view": ("view", "view"),
-    "incremental": ("append", "create"),
-    "merge": ("merge", "create"),
-    "history": ("history", "create"),
-}
-"""Materialization (or ``merge``, ``history``) → (write mode, write mode when the table does not
-exist yet).
-
-An incremental asset's first run creates its table with every row its SELECT returns;
-the runs after it append the rows past the watermark. A merge or history asset's first run
-creates its table too, with the same key checks as every later run.
-"""
-
 
 def _policy(asset: ParsedAsset, caps: RunCaps) -> dict[str, int]:
     """Serialize an asset's resolved run policy.
@@ -355,21 +341,12 @@ def _entry(
     dict
         The manifest entry.
     """
-    write, key, watermark, _ = normalized_write(asset.metadata)
-    materialize = asset.metadata.materialize or "table"
-    if write == "append":
-        materialize = "incremental"
-    write_mode, first_write_mode = WRITE_MODES[
-        write if write in ("merge", "history") else materialize
-    ]
+    write, key, watermark = normalized_write(asset.metadata)
     entry: dict[str, Any] = {
         "table": asset.table,
         "path": asset.path,
         "kind": asset.kind,
-        "materialize": materialize,
-        "write_mode": write_mode,
-        "first_write_mode": first_write_mode,
-        "incremental_key": watermark,
+        "materialize": asset.metadata.materialize or "table",
         "evolve_schema": bool(asset.metadata.evolve_schema),
         "write": write,
         "key": list(key),
@@ -425,7 +402,7 @@ def _entry(
         if scoring_sets:
             entry["scoring_sets"] = {s.parameter: _scoring_set_entry(s) for s in scoring_sets}
         if stores_artifact(asset.output):
-            entry["materialize"] = entry["write_mode"] = entry["first_write_mode"] = "artifact"
+            entry["materialize"] = "artifact"
         if asset.output == "model":
             params, metrics = tracking_names(asset.table)
             entry["tracking"] = {"params": params, "metrics": metrics}
@@ -1350,6 +1327,10 @@ def entry_decimals(entry: object) -> str:
     return "exact" if asset_kind(entry) == "python" and value == "exact" else DEFAULT_DECIMALS
 
 
+WRITE_NOT_RECORDED = "(not recorded)"
+"""What `entry_write` reads for an entry without `write`: no write mode, so nothing runs it."""
+
+
 def entry_write(entry: object) -> tuple[str, tuple[str, ...], str | None]:
     """Read how a run writes an asset's table from a stored manifest entry.
 
@@ -1364,18 +1345,12 @@ def entry_write(entry: object) -> tuple[str, tuple[str, ...], str | None]:
         ``(write, key, watermark)``. An entry with a string `write` returns it as stored, also
         one that is not ``replace``, ``append`` or ``merge``, so that a reader refuses what it
         does not know rather than replace the table; `key` is the strings of a list of strings
-        (empty otherwise) and `watermark` a string or `None`. An entry from before `write`
-        reads ``("append", (), incremental_key)`` for ``materialize: incremental`` and
-        ``("replace", (), None)`` otherwise.
+        (empty otherwise) and `watermark` a string or `None`. An entry that does not say how it
+        is written (deployed before release 0.21) reads `WRITE_NOT_RECORDED`.
     """
-    if not isinstance(entry, Mapping):
-        return "replace", (), None
-    write = entry.get("write")
-    if not isinstance(write, str):
-        if entry.get("materialize") != "incremental":
-            return "replace", (), None
-        column = entry.get("incremental_key")
-        return "append", (), column if isinstance(column, str) else None
+    write = entry.get("write") if isinstance(entry, Mapping) else None
+    if not isinstance(entry, Mapping) or not isinstance(write, str):
+        return WRITE_NOT_RECORDED, (), None
     raw_key = entry.get("key")
     key = (
         tuple(raw_key)

@@ -47,7 +47,7 @@ def asset_write(asset: ParsedAsset) -> str:
     -------
     str
         ``view`` for `materialize: view`; otherwise `normalized_write`'s mode, so
-        `materialize: incremental` is ``append`` and an asset that says nothing ``replace``.
+        an asset that says nothing is ``replace``.
     """
     if asset.metadata.materialize == "view":
         return "view"

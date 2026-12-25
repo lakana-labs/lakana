@@ -41,6 +41,7 @@ class CiAuth(StrEnum):
 
 _LAKANA_YAML = """\
 # Lakana project. Reference: https://lakana-labs.github.io/lakana/how-to/projects/
+version: 1
 repo: {repo}
 defaults:
   materialize: table
@@ -668,7 +669,7 @@ INGEST_TEMPLATES: dict[str, dict[str, str]] = {
             root="""
    `<root>` is an ingestion root: a directory the operator gives the worker by name, in
    LAKANA_RUN__INGESTION_ROOTS (or LAKANA_LAUNCHER__INGESTION_ROOTS with the Docker runner,
-   which is LAKANA_INGESTION_ROOTS in the Compose bundle's .env).
+   which is LAKANA_LAUNCHER__INGESTION_ROOTS in the Compose bundle's .env).
 """,
             how="only the files changed after the newest one it loaded",
         ),

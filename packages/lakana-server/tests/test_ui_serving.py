@@ -20,7 +20,7 @@ from starlette.types import ASGIApp, Message
 import lakana_server.ui
 from lakana_core.config import DatabaseConfig, SecretsConfig
 from lakana_server.app import create_app
-from lakana_server.settings import Settings, UiConfig
+from lakana_server.settings import ServerBootstrapConfig, Settings, UiConfig
 from lakana_server.ui import CSP_FILE, UiNotBuiltError, reserved_segments
 from tests.conftest import _TEST_MASTER_KEY, AUTH_HEADER
 
@@ -117,8 +117,7 @@ def _shared_settings(tmp_path_factory: pytest.TempPathFactory, catalog_template:
     shutil.copyfile(catalog_template, database)
     return Settings(
         database=DatabaseConfig(url=f"sqlite:///{database}"),
-        bootstrap_pat_key_id="testkey",
-        bootstrap_pat_secret="testsecret",
+        bootstrap=ServerBootstrapConfig(pat_key_id="testkey", pat_secret="testsecret"),
         secrets=SecretsConfig(master_key=_TEST_MASTER_KEY),
     )
 
@@ -207,11 +206,47 @@ def _assert_ui_headers(response: httpx.Response) -> None:
         assert response.headers.get(name) == value, name
 
 
-def test_the_interface_is_off_by_default(client: TestClient) -> None:
-    """Without `LAKANA_UI__ENABLED` the server serves no page at `/`."""
-    assert UiConfig().enabled is False
+def test_an_instance_that_never_configured_the_interface_serves_it_on_localhost_only(
+    settings: Settings, ui_dist: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On by default: pages at `localhost`, a refusal elsewhere, and the API as before."""
+    monkeypatch.setattr(lakana_server.ui, "UI_DIST", ui_dist)
+    unset = settings.model_copy(update={"ui": UiConfig()})
+
+    with TestClient(create_app(unset), base_url="http://localhost:8000") as client:
+        page = client.get("/")
+        elsewhere = client.get("/", headers={"Host": "lakana.internal:8000"})
+        api = client.get(
+            "/api/v1/environments", headers={**AUTH_HEADER, "Host": "lakana.internal:8000"}
+        )
+        health = client.get("/healthz", headers={"Host": "10.0.0.7:8000"})
+
+    assert page.status_code == 200
+    _assert_ui_headers(page)
+    assert (elsewhere.status_code, api.status_code, health.status_code) == (421, 200, 200)
+
+
+def test_the_interface_can_be_turned_off(client: TestClient) -> None:
+    """With `LAKANA_UI__ENABLED=false` the server serves no page at `/`."""
     assert client.app.state.settings.ui.enabled is False  # the settings this app runs with
     assert client.get("/").status_code == 404
+
+
+def test_a_server_beyond_this_machine_without_a_public_address_warns_at_start(
+    settings: Settings,
+    ui_dist: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The warning names the address browsers can use, and both ways to settle it."""
+    monkeypatch.setattr(lakana_server.ui, "UI_DIST", ui_dist)
+
+    create_app(settings.model_copy(update={"ui": UiConfig(), "host": "0.0.0.0"}))
+
+    [line] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "http://localhost:8000 only" in line.getMessage()
+    assert "LAKANA_UI__PUBLIC_URL" in line.getMessage()
+    assert "LAKANA_UI__ENABLED=false" in line.getMessage()
 
 
 def test_the_start_up_line_names_the_interface(

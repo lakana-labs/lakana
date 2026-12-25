@@ -42,7 +42,7 @@ from lakana_core.config import (
 )
 from lakana_core.db import create_engine
 from lakana_core.deprecation import (
-    SettingConflictError,
+    SettingNameError,
     log_renamed_settings,
     read_renamed_settings,
 )
@@ -52,7 +52,6 @@ from lakana_core.jobs.scheduler import sweep_job_fires
 from lakana_core.log_events import LogEvent, log_event
 from lakana_core.log_setup import configure_logging
 from lakana_core.models import Worker
-from lakana_core.policy.legacy_binding import bind_legacy_policies
 from lakana_core.projects.code_sweep import CODE_SWEEP_MAX_SECONDS, sweep_code_archives
 from lakana_core.projects.credential_sweep import sweep_credentials
 from lakana_core.projects.limits import DeployLimits
@@ -545,12 +544,12 @@ def main() -> None:
     Raises
     ------
     SystemExit
-        With code 1 when a setting is set under its old and its new name to different values;
-        the message names both.
+        With code 1 when a setting is set under a name that is no longer read, or under its old
+        and its new name to different values; the message names both names.
     """
     try:
         renamed = read_renamed_settings(os.environ)
-    except SettingConflictError as error:
+    except SettingNameError as error:
         print(f"lakana-worker: {error}", file=sys.stderr)
         raise SystemExit(1) from None
     settings = Settings()
@@ -607,7 +606,7 @@ def main() -> None:
     install_query_text(settings.audit.query_text)
     runtime = _python_runtime(settings, python, drain)
     _clean_up_after_restart(runtime)
-    limiter = DenialAuditLimiter(settings.denial_audit.per_principal_per_minute)
+    limiter = DenialAuditLimiter(settings.audit.denials_per_principal_per_minute)
     authorization = functools.partial(_authorization, limiter=limiter)
     run_engine = RunEngine(
         session_factory=session_factory,
@@ -882,16 +881,6 @@ def main() -> None:
                 exc_info=True,
                 extra=log_event(LogEvent.SWEEP_FAILED),
             )
-        try:
-            with session_factory() as session:
-                bind_legacy_policies(session, StorageResolver(session, key_provider))
-        except Exception as exc:
-            logger.warning(
-                "The binding of earlier row filters and column masks failed (%s).",
-                type(exc).__name__,
-                exc_info=True,
-                extra=log_event(LogEvent.SWEEP_FAILED),
-            )
 
     if settings.run.sweep_interval <= 0:
         logger.info(
@@ -905,8 +894,7 @@ def main() -> None:
             "after their kept period, drift markers that a worker left are not profiled, "
             "the columns of tables that existed before search are not "
             "stored "
-            "for it, the row filters and column masks of earlier releases are not bound to "
-            "field ids (they keep refusing reads after a rename), the sizes of tables and of the "
+            "for it, the sizes of tables and of the "
             "worker's caches are not measured, the health words of tables that have none are not "
             "computed, and uv's package cache is not trimmed. Set it to a "
             "number of seconds (3600 is the default) to turn them on."

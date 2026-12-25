@@ -26,7 +26,9 @@ from lakana_core.audit.content import install_query_text, stored_query_text
 from lakana_core.config import Settings
 from lakana_core.deprecation import RenamedSetting
 from lakana_core.projects.limits import DeployLimits
-from lakana_worker import deploy_sweep, pipeline
+from lakana_core.removed_settings import REMOVED_GROUPS, REMOVED_SETTINGS
+from lakana_worker import __main__ as worker_main
+from lakana_worker import deploy_sweep, healthcheck, pipeline
 from lakana_worker.__main__ import (
     _TAKES_LINES,
     _python_runtime,
@@ -148,7 +150,7 @@ def test_main_wires_settings_and_engine_into_poll_forever(
 
     monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{tmp_path}/lakana.db")
     monkeypatch.setenv("LAKANA_QUERY_LIMITS__MAX_RESULT_ROWS", "7")
-    monkeypatch.setenv("LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE", "2")
+    monkeypatch.setenv("LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE", "2")
     monkeypatch.setenv("LAKANA_QUERY_LIMITS__MAX_STATEMENT_CHARS", "5000")
     monkeypatch.setenv("LAKANA_REPO_ROOTS", '["/srv/repos"]')
     monkeypatch.setenv("LAKANA_RUN__MAX_RETRIES", "3")
@@ -812,6 +814,28 @@ def test_the_worker_logs_setting_deprecated_at_start(
     )
 
 
+@pytest.mark.parametrize("old", sorted([*REMOVED_SETTINGS, *REMOVED_GROUPS]))
+def test_an_old_setting_name_stops_the_start_and_names_the_new_one(
+    old: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The worker and its health check refuse each old name before they read a setting."""
+    monkeypatch.setenv(old, "a-secret-value")
+
+    with pytest.raises(SystemExit) as caught:
+        worker_main.main()
+    status = healthcheck.healthcheck()
+
+    message = capsys.readouterr().err
+    assert (caught.value.code, status) == (1, 1)
+    said = (
+        " held a group of settings: set each value on its own, as "
+        if old in REMOVED_GROUPS
+        else " is now "
+    )
+    assert message.count(f"{old}{said}{({**REMOVED_SETTINGS, **REMOVED_GROUPS})[old]}") == 2
+    assert "a-secret-value" not in message
+
+
 def test_old_and_new_setting_both_set_stop_the_worker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -950,7 +974,6 @@ def _run_main(
         mock.patch("lakana_worker.__main__.sweep_task_result_parts"),
         mock.patch("lakana_worker.__main__.sweep_table_locations"),
         mock.patch("lakana_worker.__main__.backfill_table_columns"),
-        mock.patch("lakana_worker.__main__.bind_legacy_policies"),
         mock.patch("lakana_worker.__main__.measure_table_sizes"),
         mock.patch("lakana_worker.__main__.backfill_health_keys"),
         mock.patch("lakana_worker.__main__.signal.signal"),
@@ -1005,7 +1028,6 @@ def _housekeeping(
     locations: mock.MagicMock | None = None,
     sizes: mock.MagicMock | None = None,
     health: mock.MagicMock | None = None,
-    policies: mock.MagicMock | None = None,
     health_keys: mock.MagicMock | None = None,
     texts: mock.MagicMock | None = None,
     temps: mock.MagicMock | None = None,
@@ -1039,8 +1061,6 @@ def _housekeeping(
         Stands in for `measure_table_sizes`; a mock that succeeds when `None`.
     health
         Stands in for `sweep_health`; a mock that succeeds when `None`.
-    policies
-        Stands in for `bind_legacy_policies`; a mock that succeeds when `None`.
     health_keys
         Stands in for `backfill_health_keys`; a mock that succeeds when `None`.
     texts
@@ -1077,7 +1097,6 @@ def _housekeeping(
         mock.patch("lakana_worker.__main__.measure_table_sizes", sizes or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.sweep_health", health or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.sweep_drift", drift or mock.MagicMock()),
-        mock.patch("lakana_worker.__main__.bind_legacy_policies", policies or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.backfill_health_keys", health_keys or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.signal.signal"),
     ):
@@ -1097,7 +1116,6 @@ _SWEEPS = (
     "locations",
     "sizes",
     "health",
-    "policies",
     "health_keys",
     "texts",
     "temps",
@@ -1130,7 +1148,6 @@ _SWEEP_ARGS: dict[str, tuple[tuple[str, ...], dict[str, object], bool]] = {
     "sizes": (("storage",), {}, True),
     "health_keys": ((), {}, False),
     "columns": (("storage",), {}, False),
-    "policies": (("storage",), {}, False),
 }
 
 
@@ -1176,7 +1193,6 @@ _SWEEP_FAILURES = {
     "locations": "The table location sweep failed",
     "sizes": "The table size measurement failed",
     "health": "The table health sweep failed",
-    "policies": "The binding of earlier row filters and column masks failed",
     "health_keys": "The table health backfill failed",
     "texts": "The project file sweep failed",
     "temps": "The temporary file sweep failed",
@@ -1617,9 +1633,6 @@ def test_the_sweeps_off_notice_is_printed_by_the_real_entry_point(tmp_path: Path
     assert done.returncode == 0, done.stderr
     assert "INFO lakana_worker.__main__: LAKANA_RUN__SWEEP_INTERVAL=0: the sweeps are off" in (
         done.stderr
-    )
-    assert "row filters and column masks of earlier releases are not bound to field ids" in (
-        " ".join(done.stderr.split())
     )
 
 

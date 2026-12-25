@@ -7,6 +7,28 @@ x-lakana-env: &lakana-env
   LAKANA_DATABASE__URL: postgresql+pg8000://lakana:${POSTGRES_PASSWORD}@postgres:5432/lakana
   LAKANA_SECRETS__MASTER_KEY: ${LAKANA_SECRETS__MASTER_KEY}
 
+# Names an .env from before 0.26.0 uses. Each one that is still set, even empty, stops every
+# `docker compose` command and names the new one: ignored, it would fall back to a default.
+# `lakana bundle plan` lists the lines of .env to change. Leave this block as it is.
+x-lakana-renamed-settings:
+  LAKANA_AUTH_AUDIT: "${LAKANA_AUTH_AUDIT+${LAKANA_RENAMED_SETTING:?LAKANA_AUTH_AUDIT held a group of settings: set each value on its own, as LAKANA_AUDIT__SIGN_IN_FAILURES_PER_IP_PER_MINUTE, in .env, or in your shell}}"
+  LAKANA_AUTH_AUDIT__PER_IP_PER_MINUTE: "${LAKANA_AUTH_AUDIT__PER_IP_PER_MINUTE+${LAKANA_RENAMED_SETTING:?LAKANA_AUTH_AUDIT__PER_IP_PER_MINUTE is now LAKANA_AUDIT__SIGN_IN_FAILURES_PER_IP_PER_MINUTE. Rename it in .env, or in your shell, with the same value}}"
+  LAKANA_BIND: "${LAKANA_BIND+${LAKANA_RENAMED_SETTING:?LAKANA_BIND is now LAKANA_PUBLISHED_ADDRESS. Rename it in .env, or in your shell, with the same value}}"
+  LAKANA_BOOTSTRAP_ADMIN: "${LAKANA_BOOTSTRAP_ADMIN+${LAKANA_RENAMED_SETTING:?LAKANA_BOOTSTRAP_ADMIN is now LAKANA_BOOTSTRAP__ADMIN. Rename it in .env, or in your shell, with the same value}}"
+  LAKANA_BOOTSTRAP_PAT_KEY_ID: "${LAKANA_BOOTSTRAP_PAT_KEY_ID+${LAKANA_RENAMED_SETTING:?LAKANA_BOOTSTRAP_PAT_KEY_ID is now LAKANA_BOOTSTRAP__PAT_KEY_ID. Rename it in .env, or in your shell, with the same value}}"
+  LAKANA_BOOTSTRAP_PAT_SECRET: "${LAKANA_BOOTSTRAP_PAT_SECRET+${LAKANA_RENAMED_SETTING:?LAKANA_BOOTSTRAP_PAT_SECRET is now LAKANA_BOOTSTRAP__PAT_SECRET. Rename it in .env, or in your shell, with the same value}}"
+  LAKANA_BOOTSTRAP_TOKEN_FILE: "${LAKANA_BOOTSTRAP_TOKEN_FILE+${LAKANA_RENAMED_SETTING:?LAKANA_BOOTSTRAP_TOKEN_FILE is now LAKANA_BOOTSTRAP__TOKEN_FILE. Rename it in .env, or in your shell, with the same value}}"
+  LAKANA_DENIAL_AUDIT: "${LAKANA_DENIAL_AUDIT+${LAKANA_RENAMED_SETTING:?LAKANA_DENIAL_AUDIT held a group of settings: set each value on its own, as LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE, in .env, or in your shell}}"
+  LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE: "${LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE+${LAKANA_RENAMED_SETTING:?LAKANA_DENIAL_AUDIT__PER_PRINCIPAL_PER_MINUTE is now LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE. Rename it in .env, or in your shell, with the same value}}"
+  LAKANA_EGRESS_REFUSED: "${LAKANA_EGRESS_REFUSED+${LAKANA_RENAMED_SETTING:?LAKANA_EGRESS_REFUSED is now LAKANA_LAUNCHER__EGRESS_REFUSED. Rename it in .env, or in your shell, with the same value}}"
+  LAKANA_EGRESS_UPSTREAM_PROXY: "${LAKANA_EGRESS_UPSTREAM_PROXY+${LAKANA_RENAMED_SETTING:?LAKANA_EGRESS_UPSTREAM_PROXY is now LAKANA_EGRESS__UPSTREAM_PROXY. Rename it in .env, or in your shell, with the same value}}"
+  LAKANA_INGESTION_ROOTS: "${LAKANA_INGESTION_ROOTS+${LAKANA_RENAMED_SETTING:?LAKANA_INGESTION_ROOTS is now LAKANA_LAUNCHER__INGESTION_ROOTS. Rename it in .env, or in your shell, with the same value}}"
+  LAKANA_PORT: "${LAKANA_PORT+${LAKANA_RENAMED_SETTING:?LAKANA_PORT is now LAKANA_PUBLISHED_PORT. Rename it in .env, or in your shell, with the same value}}"
+  LAKANA_RUNNER: "${LAKANA_RUNNER+${LAKANA_RENAMED_SETTING:?LAKANA_RUNNER is now LAKANA_RUN__RUNNER. Rename it in .env, or in your shell, with the same value}}"
+  LAKANA_VIEW_AUDIT: "${LAKANA_VIEW_AUDIT+${LAKANA_RENAMED_SETTING:?LAKANA_VIEW_AUDIT held a group of settings: set each value on its own, as LAKANA_AUDIT__VIEWS_ENABLED and LAKANA_AUDIT__VIEW_WINDOW_MINUTES, in .env, or in your shell}}"
+  LAKANA_VIEW_AUDIT__ENABLED: "${LAKANA_VIEW_AUDIT__ENABLED+${LAKANA_RENAMED_SETTING:?LAKANA_VIEW_AUDIT__ENABLED is now LAKANA_AUDIT__VIEWS_ENABLED. Rename it in .env, or in your shell, with the same value}}"
+  LAKANA_VIEW_AUDIT__WINDOW_MINUTES: "${LAKANA_VIEW_AUDIT__WINDOW_MINUTES+${LAKANA_RENAMED_SETTING:?LAKANA_VIEW_AUDIT__WINDOW_MINUTES is now LAKANA_AUDIT__VIEW_WINDOW_MINUTES. Rename it in .env, or in your shell, with the same value}}"
+
 services:
   postgres:
     image: postgres:16
@@ -99,15 +121,15 @@ services:
     command: ["lakana-server"]
     environment:
       <<: *lakana-env
-      LAKANA_BOOTSTRAP_PAT_KEY_ID: ${LAKANA_BOOTSTRAP_PAT_KEY_ID}
-      LAKANA_BOOTSTRAP_PAT_SECRET: ${LAKANA_BOOTSTRAP_PAT_SECRET}
+      LAKANA_BOOTSTRAP__PAT_KEY_ID: ${LAKANA_BOOTSTRAP__PAT_KEY_ID}
+      LAKANA_BOOTSTRAP__PAT_SECRET: ${LAKANA_BOOTSTRAP__PAT_SECRET}
       LAKANA_REPO_ROOTS: '["/repos"]'
       # The browser's address differs from the container's port, so the bundle names it. An
-      # .env from before these keys keeps the interface off at a placeholder address.
-      LAKANA_UI__ENABLED: ${LAKANA_UI__ENABLED:-false}
-      LAKANA_UI__PUBLIC_URL: ${LAKANA_UI__PUBLIC_URL:-http://localhost:8000}
+      # .env without these keys serves the interface to browsers on this machine only.
+      LAKANA_UI__ENABLED: ${LAKANA_UI__ENABLED:-true}
+      LAKANA_UI__PUBLIC_URL: ${LAKANA_UI__PUBLIC_URL:-http://localhost:${LAKANA_PUBLISHED_PORT}}
     volumes: ["./repos:/repos:ro"]
-    ports: ["${LAKANA_BIND}:${LAKANA_PORT}:8000"]
+    ports: ["${LAKANA_PUBLISHED_ADDRESS:?set LAKANA_PUBLISHED_ADDRESS in .env to the address to publish on, such as 127.0.0.1}:${LAKANA_PUBLISHED_PORT:?set LAKANA_PUBLISHED_PORT in .env to the port to publish on, such as 8000}:8000"]
     # Healthy once the process answers /healthz, as in the image. Not /readyz: that one also
     # needs a live worker, and the workers start only after `setup`, which waits for this.
     # Ask /readyz from outside to know whether the instance can do work.
@@ -138,10 +160,10 @@ services:
       LAKANA_LAUNCHER__STACK: ${COMPOSE_PROJECT_NAME}
       LAKANA_LAUNCHER__IMAGES: '{"3.11": "${LAKANA_TASK_IMAGE:?set LAKANA_TASK_IMAGE in .env, see the upgrade notes}-py3.11", "3.12": "${LAKANA_TASK_IMAGE}-py3.12", "3.13": "${LAKANA_TASK_IMAGE}-py3.13", "3.14": "${LAKANA_TASK_IMAGE}-py3.14"}'
       # Ranges egress and relays refuse besides Docker's gateways: this host's LAN address (.env).
-      LAKANA_LAUNCHER__EGRESS_REFUSED: ${LAKANA_EGRESS_REFUSED:-}
+      LAKANA_LAUNCHER__EGRESS_REFUSED: ${LAKANA_LAUNCHER__EGRESS_REFUSED:-}
       # Host directories a task's `directory` and `sqlite_file` connections read, mounted
       # read-only (.env). Blank, as in a .env that predates the key, means none.
-      LAKANA_LAUNCHER__INGESTION_ROOTS: ${LAKANA_INGESTION_ROOTS:-}
+      LAKANA_LAUNCHER__INGESTION_ROOTS: ${LAKANA_LAUNCHER__INGESTION_ROOTS:-}
       # Where the host's cgroup tree is mounted below: a task's peak memory and processor time.
       LAKANA_LAUNCHER__CGROUP_ROOT: /host/cgroup
     volumes:
@@ -175,7 +197,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     environment:
-      LAKANA_EGRESS__UPSTREAM_PROXY: ${LAKANA_EGRESS_UPSTREAM_PROXY:-}
+      LAKANA_EGRESS__UPSTREAM_PROXY: ${LAKANA_EGRESS__UPSTREAM_PROXY:-}
     volumes: ["egress-key:/run/lakana-egress:ro"]
     healthcheck:
       test: ["CMD", "/usr/local/bin/python", "-I", "-S", "-c", "import socket; socket.create_connection(('127.0.0.1', 3128), timeout=2).close()"]
@@ -211,7 +233,7 @@ services:
       LAKANA_RUN__SERVER_URL: http://server:8000
       # docker: each Python task in a container of its own, started by `launcher`; local: as
       # this container's own processes, without isolation (launcher and egress still start).
-      LAKANA_RUN__RUNNER: ${LAKANA_RUNNER:-docker}
+      LAKANA_RUN__RUNNER: ${LAKANA_RUN__RUNNER:-docker}
     volumes:
       - ./repos:/repos:ro
       # Venvs, kept across restarts and shared by the replicas. The image creates the directory
@@ -277,7 +299,7 @@ services:
     healthcheck: {disable: true}
     environment:
       LAKANA_SETUP_URL: http://server:8000
-      LAKANA_SETUP_TOKEN: lakana_pat_${LAKANA_BOOTSTRAP_PAT_KEY_ID}_${LAKANA_BOOTSTRAP_PAT_SECRET}
+      LAKANA_SETUP_TOKEN: lakana_pat_${LAKANA_BOOTSTRAP__PAT_KEY_ID}_${LAKANA_BOOTSTRAP__PAT_SECRET}
       LAKANA_SETUP_S3_ACCESS_KEY: ${LAKANA_S3_ACCESS_KEY}
       LAKANA_SETUP_S3_SECRET_KEY: ${LAKANA_S3_SECRET_KEY}
     depends_on:

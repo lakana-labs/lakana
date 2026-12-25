@@ -39,7 +39,7 @@ def test_settings_reads_database_url_from_environment(monkeypatch: pytest.Monkey
     monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite:///./lakana.db")
     settings = Settings()
     assert settings.database.url == "sqlite:///./lakana.db"
-    assert settings.bootstrap_admin == "admin"
+    assert settings.bootstrap.admin == "admin"
 
 
 def test_settings_requires_database_configuration(monkeypatch: pytest.MonkeyPatch) -> None:

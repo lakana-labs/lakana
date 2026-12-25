@@ -105,9 +105,10 @@ a way that changes what an instance does.
 
 **Additive:** a new setting whose default keeps the behaviour of an instance that does not set it.
 
-**Before v1.0.0** each setting gets one name, used everywhere, and the web interface is turned on by
-default (`LAKANA_UI__ENABLED` becomes `true`; an operator can still turn it off). Both come in a
-later release, with an upgrade note.
+Since 0.26.0 each setting has one name, used everywhere, and the web interface is on by default
+(`LAKANA_UI__ENABLED=false` turns it off). A name from before that release stops the start of every
+process, with a text that names the new one
+([Upgrade policy](../explanation/upgrades.md)).
 
 ### Stored formats
 

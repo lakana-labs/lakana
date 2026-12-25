@@ -15,7 +15,7 @@ Usage: `lakana server start [OPTIONS]`
 
 Start Lakana on this machine: migrate, then the server and worker.
 
-With the web interface on (LAKANA_UI__ENABLED=true) it then opens http://localhost:<port> in your browser, signed in as you. Stop it with Ctrl-C, or from another terminal with 'lakana server stop'.
+It then opens http://localhost:<port> in your browser, signed in as you. Stop it with Ctrl-C, or from another terminal with 'lakana server stop'.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -23,7 +23,7 @@ With the web interface on (LAKANA_UI__ENABLED=true) it then opens http://localho
 | `--data-dir` | path | none | Data directory (default: XDG). |
 | `--port` | whole number | `8765` | Port to bind on 127.0.0.1 (default 8765). |
 | `--log-requests` | flag | off | Print a line for every request the server answers (default: none). |
-| `--no-browser` | flag | off | Don't open the web interface signed in (it opens when LAKANA_UI__ENABLED=true). |
+| `--no-browser` | flag | off | Don't open the web interface. |
 
 ## `lakana server status`
 

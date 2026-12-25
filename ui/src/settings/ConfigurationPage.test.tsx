@@ -70,16 +70,17 @@ describe("ConfigurationPage", () => {
 
     const region = await serverSettings();
     const names = rowNames(region);
-    expect(names).toHaveLength(89);
+    expect(names).toHaveLength(92);
     expect(names[0]).toBe("LAKANA_DATABASE__URL");
-    expect(names.at(-1)).toBe("LAKANA_UI__PASSKEY_OPTIONS_PER_NETWORK_PER_MINUTE");
-    expect(names.slice(0, 11)).toEqual([
+    expect(names.slice(0, 6)).toEqual([
       "LAKANA_DATABASE__URL",
       "LAKANA_DATABASE__ECHO",
-      "LAKANA_BOOTSTRAP_ADMIN",
-      "LAKANA_BOOTSTRAP_PAT_KEY_ID",
-      "LAKANA_BOOTSTRAP_PAT_SECRET",
-      "LAKANA_BOOTSTRAP_TOKEN_FILE",
+      "LAKANA_BOOTSTRAP__ADMIN",
+      "LAKANA_BOOTSTRAP__PAT_KEY_ID",
+      "LAKANA_BOOTSTRAP__PAT_SECRET",
+      "LAKANA_BOOTSTRAP__TOKEN_FILE",
+    ]);
+    expect(names.slice(-5)).toEqual([
       "LAKANA_HOST",
       "LAKANA_PORT",
       "LAKANA_TRUSTED_PROXIES",
@@ -88,7 +89,7 @@ describe("ConfigurationPage", () => {
     ]);
     expect(groupNames(region)).toEqual([
       "LAKANA_DATABASE__*",
-      "General",
+      "LAKANA_BOOTSTRAP__*",
       "LAKANA_SECRETS__*",
       "LAKANA_TASK_TOKENS__*",
       "LAKANA_ARTIFACTS__*",
@@ -97,9 +98,6 @@ describe("ConfigurationPage", () => {
       "LAKANA_HEALTH__*",
       "LAKANA_APPEND__*",
       "LAKANA_REQUEST_BODY__*",
-      "LAKANA_AUTH_AUDIT__*",
-      "LAKANA_DENIAL_AUDIT__*",
-      "LAKANA_VIEW_AUDIT__*",
       "LAKANA_AUDIT__*",
       "LAKANA_QUERY_LIMITS__*",
       "LAKANA_RUN__*",
@@ -107,6 +105,7 @@ describe("ConfigurationPage", () => {
       "LAKANA_CI_OIDC__*",
       "LAKANA_READINESS__*",
       "LAKANA_UI__*",
+      "General",
     ]);
     const general = within(region).getByRole("rowheader", { name: "General" });
     expect(general).toHaveAttribute("colspan", "3");
@@ -115,7 +114,7 @@ describe("ConfigurationPage", () => {
         .getAllByRole("columnheader")
         .map((head) => head.textContent),
     ).toEqual(["Setting", "Value", "Source"]);
-    expect(region.querySelectorAll("tbody")).toHaveLength(20);
+    expect(region.querySelectorAll("tbody")).toHaveLength(18);
   });
 
   it("says where values change", async () => {
@@ -309,11 +308,11 @@ describe("ConfigurationPage", () => {
 
   it("marks a hidden character in a value", async () => {
     renderShell(PATH, {
-      routes: answering([aSetting("LAKANA_BOOTSTRAP_ADMIN", "adm‮in", { source: "set" })]),
+      routes: answering([aSetting("LAKANA_BOOTSTRAP__ADMIN", "adm‮in", { source: "set" })]),
     });
 
     const region = await serverSettings();
-    expect(rowOf(region, "LAKANA_BOOTSTRAP_ADMIN")).toHaveTextContent("admU+202Ein");
+    expect(rowOf(region, "LAKANA_BOOTSTRAP__ADMIN")).toHaveTextContent("admU+202Ein");
     expect(region.textContent).not.toMatch(/‮/u);
   });
 

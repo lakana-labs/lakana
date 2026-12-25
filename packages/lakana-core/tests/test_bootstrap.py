@@ -462,7 +462,7 @@ def test_bootstrap_if_needed_refuses_when_the_configured_key_id_is_taken(
     session.commit()
     token_file = tmp_path / "token"
 
-    with pytest.raises(ConflictError, match=r"testkey.*LAKANA_BOOTSTRAP_PAT_KEY_ID"):
+    with pytest.raises(ConflictError, match=r"testkey.*LAKANA_BOOTSTRAP__PAT_KEY_ID"):
         bootstrap_if_needed(
             session, "admin", key_id="testkey", secret="testsecret", token_file=token_file
         )
@@ -497,7 +497,7 @@ def test_the_token_file_is_0600_whatever_the_umask(session: Session, tmp_path: P
 
 def test_minting_without_a_token_file_fails_before_changing_anything(session: Session) -> None:
     """Neither a supplied key id nor a file: refuse, naming the setting, with no state changed."""
-    with pytest.raises(ValidationError, match="LAKANA_BOOTSTRAP_TOKEN_FILE"):
+    with pytest.raises(ValidationError, match="LAKANA_BOOTSTRAP__TOKEN_FILE"):
         bootstrap_if_needed(session, "admin")
 
     assert session.execute(select(Principal)).scalars().all() == []
@@ -555,7 +555,7 @@ def test_half_a_supplied_credential_is_refused_before_anything_changes(
 ) -> None:
     """A key id without its secret (or the reverse) would silently lose the minted token."""
     with pytest.raises(
-        ValidationError, match=r"LAKANA_BOOTSTRAP_PAT_KEY_ID.*LAKANA_BOOTSTRAP_PAT_SECRET"
+        ValidationError, match=r"LAKANA_BOOTSTRAP__PAT_KEY_ID.*LAKANA_BOOTSTRAP__PAT_SECRET"
     ):
         bootstrap_if_needed(
             session, "admin", key_id=key_id, secret=secret, token_file=tmp_path / "token"

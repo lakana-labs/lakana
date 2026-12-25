@@ -22,6 +22,7 @@ from typer.testing import Result
 
 from lakana.cli import _output, _profiles, server
 from lakana.cli._filelock import try_locked
+from lakana.cli._removed_settings import REMOVED_GROUPS, REMOVED_SETTINGS
 from lakana.cli.local._datadir import DataDir, prepare_data_dir
 from lakana.cli.local._pidfile import write_pidfile
 from lakana.cli.local._supervisor import Supervisor, SupervisorConfig, SupervisorError
@@ -173,6 +174,28 @@ def test_start_without_local_exits_2(tmp_path: Path) -> None:
     assert "--local" in result.stderr
     assert "lakana bundle init" in result.stderr
     assert "M4d" not in result.stderr
+
+
+def test_an_old_setting_name_stops_the_start_and_names_the_new_one(tmp_path: Path) -> None:
+    """Every old name at once, before the data directory is made; never a value."""
+    data_dir = tmp_path / "data"
+
+    result = invoke(
+        make_state(tmp_path, FakeApi()),
+        *("server", "start", "--local", "--data-dir", str(data_dir)),
+        env=dict.fromkeys([*REMOVED_SETTINGS, *REMOVED_GROUPS], "a-secret-value"),
+    )
+
+    assert result.exit_code == 3
+    for old, new in {**REMOVED_SETTINGS, **REMOVED_GROUPS}.items():
+        said = (
+            " held a group of settings: set each value on its own, as "
+            if old in REMOVED_GROUPS
+            else " is now "
+        )
+        assert f"{old}{said}{new}" in " ".join(result.stderr.split())
+    assert "a-secret-value" not in result.output
+    assert not data_dir.exists()
 
 
 def test_a_python_without_waitid_is_refused_before_anything_is_started(
@@ -554,8 +577,8 @@ def test_first_run_bootstraps_the_environment_and_profile(
     assert result.exit_code == 0, result.stderr
     assert fake.config is not None
     env = fake.config.env
-    assert "LAKANA_BOOTSTRAP_PAT_KEY_ID" in env
-    assert "LAKANA_BOOTSTRAP_PAT_SECRET" in env
+    assert "LAKANA_BOOTSTRAP__PAT_KEY_ID" in env
+    assert "LAKANA_BOOTSTRAP__PAT_SECRET" in env
     assert env["LAKANA_DATABASE__URL"] == f"sqlite:///{data_dir_path}/lakana.db"
     assert len(api.requests) == 1
     body = json.loads(api.requests[0].content)
@@ -570,7 +593,7 @@ def test_first_run_bootstraps_the_environment_and_profile(
     # the child env carried, not just its prefix -- a mismatch here would
     # pass every looser assertion and break every real first run.
     expected_token = (
-        f"lakana_pat_{env['LAKANA_BOOTSTRAP_PAT_KEY_ID']}_{env['LAKANA_BOOTSTRAP_PAT_SECRET']}"
+        f"lakana_pat_{env['LAKANA_BOOTSTRAP__PAT_KEY_ID']}_{env['LAKANA_BOOTSTRAP__PAT_SECRET']}"
     )
     assert local["token"] == expected_token
     assert api.requests[0].headers["authorization"] == f"Bearer {local['token']}"
@@ -795,8 +818,8 @@ def test_later_run_skips_the_bootstrap_credential_and_environment_creation(
     assert result.exit_code == 0, result.stderr
     assert fake.config is not None
     env = fake.config.env
-    assert "LAKANA_BOOTSTRAP_PAT_KEY_ID" not in env
-    assert "LAKANA_BOOTSTRAP_PAT_SECRET" not in env
+    assert "LAKANA_BOOTSTRAP__PAT_KEY_ID" not in env
+    assert "LAKANA_BOOTSTRAP__PAT_SECRET" not in env
     # The only request is the "does dev exist?" check -- since it does,
     # nothing is created.
     assert [(r.method, r.url.path) for r in api.requests] == [("GET", "/api/v1/environments/dev")]
@@ -805,7 +828,7 @@ def test_later_run_skips_the_bootstrap_credential_and_environment_creation(
 def test_later_run_drops_an_inherited_bootstrap_credential_from_the_shell(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A later run never inherits `LAKANA_BOOTSTRAP_PAT_*` from the shell.
+    """A later run never inherits `LAKANA_BOOTSTRAP__PAT_*` from the shell.
 
     A stray value left over in the caller's own shell must not let a later
     run silently re-bootstrap.
@@ -838,15 +861,15 @@ def test_later_run_drops_an_inherited_bootstrap_credential_from_the_shell(
         "--port",
         "8765",
         env={
-            "LAKANA_BOOTSTRAP_PAT_KEY_ID": "leaked-key",
-            "LAKANA_BOOTSTRAP_PAT_SECRET": "leaked-secret",
+            "LAKANA_BOOTSTRAP__PAT_KEY_ID": "leaked-key",
+            "LAKANA_BOOTSTRAP__PAT_SECRET": "leaked-secret",
         },
     )
 
     assert result.exit_code == 0, result.stderr
     assert fake.config is not None
-    assert "LAKANA_BOOTSTRAP_PAT_KEY_ID" not in fake.config.env
-    assert "LAKANA_BOOTSTRAP_PAT_SECRET" not in fake.config.env
+    assert "LAKANA_BOOTSTRAP__PAT_KEY_ID" not in fake.config.env
+    assert "LAKANA_BOOTSTRAP__PAT_SECRET" not in fake.config.env
 
 
 def test_later_run_with_a_different_port_updates_the_profile_url(
@@ -988,8 +1011,8 @@ def test_after_an_interrupted_first_run_the_next_start_is_a_later_run(
 
     assert result2.exit_code == 0, result2.stderr
     assert fake2.config is not None
-    assert "LAKANA_BOOTSTRAP_PAT_KEY_ID" not in fake2.config.env
-    assert "LAKANA_BOOTSTRAP_PAT_SECRET" not in fake2.config.env
+    assert "LAKANA_BOOTSTRAP__PAT_KEY_ID" not in fake2.config.env
+    assert "LAKANA_BOOTSTRAP__PAT_SECRET" not in fake2.config.env
     assert "No 'local' profile found" in result2.stderr
     assert api.requests == []
 
@@ -1886,12 +1909,12 @@ def test_child_env_points_the_token_file_into_the_data_directory(
         "DataDir",
         SimpleNamespace(database_url="sqlite:///x.db", bootstrap_token_path=Path("/d/token")),
     )
-    monkeypatch.delenv("LAKANA_BOOTSTRAP_TOKEN_FILE", raising=False)
+    monkeypatch.delenv("LAKANA_BOOTSTRAP__TOKEN_FILE", raising=False)
     env = server._child_env(data_dir, 8765, "k", key_id=None, secret=None)
-    assert env["LAKANA_BOOTSTRAP_TOKEN_FILE"] == "/d/token"
-    monkeypatch.setenv("LAKANA_BOOTSTRAP_TOKEN_FILE", "/elsewhere")
+    assert env["LAKANA_BOOTSTRAP__TOKEN_FILE"] == "/d/token"
+    monkeypatch.setenv("LAKANA_BOOTSTRAP__TOKEN_FILE", "/elsewhere")
     given = server._child_env(data_dir, 8765, "k", key_id=None, secret=None)
-    assert given["LAKANA_BOOTSTRAP_TOKEN_FILE"] == "/elsewhere"
+    assert given["LAKANA_BOOTSTRAP__TOKEN_FILE"] == "/elsewhere"
 
 
 def test_local_mode_sets_repo_roots_to_home_unless_given(
@@ -2183,6 +2206,16 @@ def test_first_run_opens_the_sign_in_link_itself_in_the_browser(
     assert request.headers["authorization"] == f"Bearer {token}"
 
 
+def test_the_interface_is_on_unless_a_setting_turns_it_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without `LAKANA_UI__ENABLED` the start opens the interface, as the server serves it."""
+    run = _start_with_ui(tmp_path, monkeypatch, ui=None)
+
+    assert run.result.exit_code == 0, run.result.stderr
+    assert run.opened == [_LOCAL_LINK]
+
+
 def test_later_run_signs_the_browser_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An upgraded instance (profile `local` exists) signs in with the profile's own token."""
     run = _start_with_ui(tmp_path, monkeypatch, first_run=False)
@@ -2257,7 +2290,7 @@ def test_with_the_interface_off_one_line_names_the_setting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No link and no browser while the interface is off; one line says how to turn it on."""
-    run = _start_with_ui(tmp_path, monkeypatch, ui=None)
+    run = _start_with_ui(tmp_path, monkeypatch, ui="false")
 
     assert run.result.exit_code == 0, run.result.stderr
     assert run.opened == []

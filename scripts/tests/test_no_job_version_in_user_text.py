@@ -324,12 +324,11 @@ def test_the_api_schema_and_the_sdk_fields_do_not_carry_the_old_name(tmp_path: P
     from lakana import _models
     from lakana_core.config import DatabaseConfig, SecretsConfig
     from lakana_server.app import create_app
-    from lakana_server.settings import Settings
+    from lakana_server.settings import ServerBootstrapConfig, Settings
 
     settings = Settings(
         database=DatabaseConfig(url=f"sqlite:///{tmp_path}/lakana.db"),
-        bootstrap_pat_key_id="testkey",
-        bootstrap_pat_secret="testsecret",
+        bootstrap=ServerBootstrapConfig(pat_key_id="testkey", pat_secret="testsecret"),
         secrets=SecretsConfig(master_key=base64.b64encode(b"0" * 32).decode()),
     )
     spec = create_app(settings).openapi()

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 _LAKANA_YAML = """\
 # Lakana project. Reference: https://lakana-labs.github.io/lakana/how-to/projects/
+version: 1
 repo: {repo}
 # The language of the descriptions in the asset headers; translations/de.yaml translates the
 # gold tables into German.

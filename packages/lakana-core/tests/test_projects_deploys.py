@@ -727,7 +727,7 @@ def test_cross_repository_inputs_and_ownership(
 def test_a_new_name_the_run_would_refuse_fails_the_deploy_and_a_stored_one_deploys(
     session: Session, env: None, principal: PrincipalRef
 ) -> None:
-    """`price$.sql` fails at deploy with the run's sentence; existing and dropped names pass."""
+    """`price$.sql` fails at deploy with the run's sentence; an existing table's name passes."""
     repo = _repo(session)
     catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
     for plain, stored in (("oldx", "old$"), ("gonex", "gone$")):
@@ -764,6 +764,12 @@ def test_a_new_name_the_run_would_refuse_fails_the_deploy_and_a_stored_one_deplo
             "Namespace component 'da$h' holds U+0024 at character 3, which is neither a letter "
             "nor a decimal digit. A new namespace, table or view name may hold only letters, "
             "decimal digits, '_', '-' and the plain space.",
+        ),
+        (
+            "assets/silver/gone$.sql",
+            "Table name 'gone$' holds U+0024 at character 5, which is neither a letter nor a "
+            "decimal digit. A new namespace, table or view name may hold only letters, decimal "
+            "digits, '_', '-' and the plain space.",
         ),
         (
             "assets/silver/price$.sql",

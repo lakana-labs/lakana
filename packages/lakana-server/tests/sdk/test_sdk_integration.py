@@ -25,7 +25,7 @@ import lakana
 from lakana_core.config import DatabaseConfig
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_server.app import create_app
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 from lakana_worker.pipeline import run_one
 
 pytestmark = pytest.mark.integration
@@ -50,8 +50,9 @@ def test_sdk_round_trip_against_postgres_and_seaweedfs() -> None:
 
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
-            bootstrap_pat_key_id="sdkintegration",
-            bootstrap_pat_secret="sdkintegrationsecret",
+            bootstrap=ServerBootstrapConfig(
+                pat_key_id="sdkintegration", pat_secret="sdkintegrationsecret"
+            ),
         )
 
         # The app's lifespan bootstraps the admin principal but does not run

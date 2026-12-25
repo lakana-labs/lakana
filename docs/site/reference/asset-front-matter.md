@@ -75,8 +75,9 @@ column masks that use it must be created again, as reads under them are refused 
 retypes a column says so in `lakana runs show`, where an administrator also sees which policies to
 create again. Each block is at most 64 KiB, and it ends at the first `*/`, even
 inside a string or scalar (when the leftover text then fails to parse, the error says so).
-`materialize: table` (the default) makes the asset a table, written as its `write:` says (below);
-`materialize: view` makes it a view, which takes no `write:`.
+`materialize:` says what the asset is, and `write:` how a run changes it. `materialize: table` (the
+default) makes it a table, written as its `write:` says (below); `materialize: view` makes it a
+view, which takes no `write:`.
 
 ## Write modes
 
@@ -234,26 +235,27 @@ Each of these fails the deploy with an issue at the block's line:
 | ``` `columns: is_current`: `write: history` adds this column and describes it itself; remove it from `columns:` ``` | A text for an added column. |
 | ``` `columns: changed_at`: `changed_at` is the `valid_from:` column, which `write: history` does not store (its value becomes each version's `valid_from`, which Lakana describes itself); remove it from `columns:` ``` | A text for the `valid_from:` column. |
 | ``` `references: changed_at`: `changed_at` is the `valid_from:` column, which `write: history` does not store (its value becomes each version's `valid_from`), so no check can read it; remove it from `references:` ``` | A reference on the `valid_from:` column. |
-| ``use one: `write: append` with `watermark:` replaces `materialize: incremental` `` | Both spellings in one block. |
+| ``materialize: `incremental` is no longer a value: `materialize` says what the asset is, `table` or `view`, and `write` says how a run changes a table. Write `write: append` and name the column with `watermark:` `` | The spelling of release 0.25 and earlier. |
+| `` `incremental_key` is no longer a key of the front matter; write `write: append` and name the column with `watermark:` `` | The same, in its second key. |
 
-### The older spelling
+### The removed spelling
 
-`materialize: incremental` with `incremental_key:` is the older spelling of `write: append` with
-`watermark:`; both work, and a deploy prints a hint:
+`materialize: incremental` with `incremental_key:` was the older spelling of `write: append` with
+`watermark:`. Both keys had two meanings, so release 0.26 refuses it, and a deploy changes nothing
+until the two lines are rewritten:
 
-<!-- output: write-modes#hint -->
+<!-- output: write-modes#removed -->
 ```text
-Queued dry run 3dc2c4aa-8f40-4985-9106-1d92966b24eb
-Dry run of analytics in dev at abcc6826166c7e41e9bbed945192487e8ef38035
-┏━━━━━━━━┳━━━━━━━━━━━━━━━━━━━┓
-┃ change ┃ table             ┃
-┡━━━━━━━━╇━━━━━━━━━━━━━━━━━━━┩
-│ added  │ silver.orders_log │
-└────────┴───────────────────┘
-Checks:
-  silver.customers: key_not_null (generated), key_unique (generated)
-hint: silver.orders_log: `materialize: incremental` is now written `write: append` with `watermark: order_id`; both work
+Queued dry run d67e91e7-124e-4b10-98c9-1eecad4d5104
+Error: assets/silver/orders_log.sql:1: `incremental_key` is no longer a key of the front matter; write `write: append`
+and name the column with `watermark:`
+assets/silver/orders_log.sql:1: materialize: `incremental` is no longer a value: `materialize` says what the asset is,
+`table` or `view`, and `write` says how a run changes a table. Write `write: append` and name the column with
+`watermark:`
 ```
+
+Rewriting them is not a change of the asset: the table keeps its rows, and the next run goes on
+from the highest value in it.
 
 A project version that uses `write: append` or `merge` needs workers of this release or later: a
 worker of an earlier one refuses its manifest instead of running the asset as a replace.

@@ -17,7 +17,6 @@ from lakana_core.projects.asset_model import (
     ResolvedReference,
     ScoringSetDecl,
     TrainingSetDecl,
-    deploy_hints,
     predicted_split,
 )
 from lakana_core.projects.checks import GeneratedFrom, ParsedCheck, read_manifest_checks
@@ -42,6 +41,7 @@ from lakana_core.projects.manifest import (
     NOTIFY_VERSION,
     TEXTS_VERSION,
     VERSION_WITHOUT_CHECKS,
+    WRITE_NOT_RECORDED,
     WRITES_VERSION,
     EntryConnections,
     EntryModel,
@@ -100,34 +100,24 @@ def test_manifest_records_assets_edges_inputs_and_config() -> None:
         make_asset(
             "silver.clean",
             ("bronze.raw",),
-            metadata=AssetMetadata(materialize="incremental", incremental_key="ts", owner="me"),
+            metadata=AssetMetadata(write="append", watermark="ts", owner="me"),
         ),
         make_asset("gold.daily", ("silver.clean",)),
     ]
-    config = ResolvedProjectConfig(repo="analytics", properties={"team": "x"})
+    config = ResolvedProjectConfig(repo="analytics")
     manifest = build_manifest(assets, build_graph(assets), config)
-    assert manifest["version"] == VERSION_WITHOUT_CHECKS
+    assert manifest["version"] == WRITES_VERSION
     assert [a["table"] for a in manifest["assets"]] == ["bronze.raw", "gold.daily", "silver.clean"]
     entries = manifest_assets(manifest)
-    assert (entries["bronze.raw"]["write_mode"], entries["bronze.raw"]["first_write_mode"]) == (
-        "view",
-        "view",
-    )
-    assert (entries["gold.daily"]["write_mode"], entries["gold.daily"]["first_write_mode"]) == (
-        "replace",
-        "create",
-    )
-    # An incremental asset's first run creates its table; later runs append.
-    assert (entries["silver.clean"]["write_mode"], entries["silver.clean"]["first_write_mode"]) == (
-        "append",
-        "create",
-    )
-    assert entries["silver.clean"]["incremental_key"] == "ts"
+    assert {name: (e["materialize"], e["write"]) for name, e in entries.items()} == {
+        "bronze.raw": ("view", "replace"),
+        "gold.daily": ("table", "replace"),
+        "silver.clean": ("table", "append"),
+    }
     assert entries["silver.clean"]["metadata"]["owner"] == "me"
     assert manifest["edges"] == [["bronze.raw", "silver.clean"], ["silver.clean", "gold.daily"]]
     assert manifest["external_inputs"] == ["landing.events"]
     assert manifest["config"]["repo"] == "analytics"
-    assert manifest["config"]["properties"] == {"team": "x"}
     assert manifest_tables(manifest) == {"bronze.raw", "silver.clean", "gold.daily"}
 
 
@@ -162,8 +152,8 @@ def test_manifest_pins_every_field() -> None:
         "silver.clean",
         ("bronze.raw",),
         metadata=AssetMetadata(
-            materialize="incremental",
-            incremental_key="ts",
+            write="append",
+            watermark="ts",
             evolve_schema=True,
             description="d",
             owner="me",
@@ -177,16 +167,13 @@ def test_manifest_pins_every_field() -> None:
     config = ResolvedProjectConfig(repo="analytics")
     manifest = build_manifest([asset], build_graph([asset]), config, caps=RunCaps())
     assert manifest == {
-        "version": VERSION_WITHOUT_CHECKS,
+        "version": WRITES_VERSION,
         "assets": [
             {
                 "table": "silver.clean",
                 "path": "assets/silver/clean.sql",
                 "kind": "sql",
-                "materialize": "incremental",
-                "write_mode": "append",
-                "first_write_mode": "create",
-                "incremental_key": "ts",
+                "materialize": "table",
                 "evolve_schema": True,
                 "write": "append",
                 "key": [],
@@ -207,6 +194,7 @@ def test_manifest_pins_every_field() -> None:
                 "lineage": {},
             }
         ],
+        "checks": [],
         "edges": [],
         "external_inputs": ["bronze.raw"],
         "config": config.model_dump(
@@ -249,7 +237,7 @@ def test_a_python_entry_records_kind_inputs_and_the_lock() -> None:
     (entry,) = manifest["assets"]
     assert entry["kind"] == "python"
     assert entry["inputs"] == {"obs": "silver.clean"}
-    assert (entry["write_mode"], entry["first_write_mode"]) == ("replace", "create")
+    assert (entry["materialize"], entry["write"]) == ("table", "replace")
     assert entry["sql"] == ""
     assert entry["metadata"]["columns"] == {"score": "0-1"}
     assert asset_kind(entry) == "python"
@@ -470,11 +458,7 @@ def test_manifest_version_3_records_output_retention_and_input_kinds() -> None:
     entries = manifest_assets(manifest)
     churn = entries["models.churn"]
     assert (churn["output"], churn["keep_versions"]) == ("artifact", 2)
-    assert (churn["materialize"], churn["write_mode"], churn["first_write_mode"]) == (
-        "artifact",
-        "artifact",
-        "artifact",
-    )
+    assert churn["materialize"] == "artifact"
     assert churn["input_kinds"] == {"scores": "table", "base": "artifact"}
     assert entries["gold.predictions"]["input_kinds"] == {"model": "artifact", "rows": "table"}
     scores = entries["gold.scores"]
@@ -483,7 +467,7 @@ def test_manifest_version_3_records_output_retention_and_input_kinds() -> None:
         None,
         {"obs": "table"},
     )
-    assert (scores["write_mode"], scores["first_write_mode"]) == ("replace", "create")
+    assert (scores["materialize"], scores["write"]) == ("table", "replace")
     assert manifest_artifacts(manifest) == {"models.churn"}
     assert manifest_tables(manifest) == {"gold.scores", "models.churn", "gold.predictions"}
     assert entry_output(churn) == "artifact"
@@ -830,38 +814,7 @@ def test_read_entry_connections_names_every_string_and_says_whether_it_is_readab
     assert entry_connections(entry) == (names if readable else ())
 
 
-_OLD_SPELLING = AssetMetadata(materialize="incremental", incremental_key="ts")
-
-
-def test_the_old_incremental_spelling_is_recorded_as_append_and_keeps_its_version() -> None:
-    asset = make_asset("silver.customers", ("bronze.raw",), metadata=_OLD_SPELLING)
-    manifest = build_manifest([asset], build_graph([asset]), ResolvedProjectConfig())
-    assert manifest["version"] == VERSION_WITHOUT_CHECKS
-    (entry,) = manifest["assets"]
-    assert {key: entry[key] for key in _WRITE_KEYS} == {
-        "write": "append",
-        "key": [],
-        "watermark": "ts",
-        "materialize": "incremental",
-        "write_mode": "append",
-        "first_write_mode": "create",
-        "incremental_key": "ts",
-    }
-    assert deploy_hints([asset]) == (
-        "silver.customers: `materialize: incremental` is now written `write: append` with "
-        "`watermark: ts`; both work",
-    )
-
-
-_WRITE_KEYS = (
-    "write",
-    "key",
-    "watermark",
-    "materialize",
-    "write_mode",
-    "first_write_mode",
-    "incremental_key",
-)
+_WRITE_KEYS = ("write", "key", "watermark", "materialize")
 
 
 @pytest.mark.parametrize(
@@ -874,9 +827,6 @@ _WRITE_KEYS = (
                 "key": ["id"],
                 "watermark": None,
                 "materialize": "table",
-                "write_mode": "merge",
-                "first_write_mode": "create",
-                "incremental_key": None,
             },
         ),
         (
@@ -886,9 +836,6 @@ _WRITE_KEYS = (
                 "key": ["id", "region"],
                 "watermark": "u",
                 "materialize": "table",
-                "write_mode": "merge",
-                "first_write_mode": "create",
-                "incremental_key": "u",
             },
         ),
         (
@@ -897,16 +844,13 @@ _WRITE_KEYS = (
                 "write": "append",
                 "key": [],
                 "watermark": "ts",
-                "materialize": "incremental",
-                "write_mode": "append",
-                "first_write_mode": "create",
-                "incremental_key": "ts",
+                "materialize": "table",
             },
         ),
     ],
     ids=["merge", "merge-with-watermark", "append"],
 )
-def test_the_new_write_spelling_keeps_the_keys_older_readers_know(
+def test_an_entry_says_what_the_asset_is_and_how_it_is_written(
     metadata: AssetMetadata, expected: dict[str, object]
 ) -> None:
     asset = make_asset("silver.customers", ("bronze.raw",), metadata=metadata)
@@ -915,7 +859,7 @@ def test_the_new_write_spelling_keeps_the_keys_older_readers_know(
     assert manifest["checks"] == []
     (entry,) = manifest["assets"]
     assert {key: entry[key] for key in _WRITE_KEYS} == expected
-    assert deploy_hints([asset]) == ()
+    assert {"write_mode", "first_write_mode", "incremental_key"}.isdisjoint(entry)
 
 
 def test_a_replace_asset_records_replace_and_keeps_its_version() -> None:
@@ -946,16 +890,15 @@ def test_a_project_with_connections_and_new_writes_is_version_8() -> None:
     [
         ({"write": "merge", "key": ["id"], "watermark": "u"}, ("merge", ("id",), "u")),
         ({"write": "append", "key": [], "watermark": "ts"}, ("append", (), "ts")),
-        ({"materialize": "incremental", "incremental_key": "ts"}, ("append", (), "ts")),
-        ({"materialize": "table", "write_mode": "replace"}, ("replace", (), None)),
-        ({"materialize": "view"}, ("replace", (), None)),
+        ({"materialize": "incremental", "incremental_key": "ts"}, (WRITE_NOT_RECORDED, (), None)),
+        ({"materialize": "table", "write_mode": "replace"}, (WRITE_NOT_RECORDED, (), None)),
         ({"write": "merge", "key": "id"}, ("merge", (), None)),
         ({"write": "merge", "key": [1, "id"], "watermark": 3}, ("merge", (), None)),
         ({"write": "upsert"}, ("upsert", (), None)),
-        ("not an entry", ("replace", (), None)),
+        ("not an entry", (WRITE_NOT_RECORDED, (), None)),
     ],
 )
-def test_entry_write_reads_new_and_old_entries(
+def test_entry_write_reads_what_the_entry_records_and_guesses_nothing(
     entry: object, expected: tuple[str, tuple[str, ...], str | None]
 ) -> None:
     """An unknown `write` is returned as stored, so a reader refuses it instead of replacing."""
@@ -1315,11 +1258,7 @@ def test_history_raises_the_version_to_12_and_records_how_it_writes() -> None:
     manifest = build_manifest([asset], build_graph([asset]), ResolvedProjectConfig())
     assert manifest["version"] == HISTORY_VERSION == 12
     (entry,) = manifest["assets"]
-    assert (entry["write"], entry["write_mode"], entry["first_write_mode"]) == (
-        "history",
-        "history",
-        "create",
-    )
+    assert (entry["materialize"], entry["write"]) == ("table", "history")
     assert entry["history"] == {"valid_from": "changed_at", "close_missing": True}
     assert entry_history(entry) == HistorySpec(("customer_id",), "changed_at", True)
     assert entry["metadata"]["columns"] == {
@@ -1855,11 +1794,7 @@ def test_a_table_asset_that_evolves_its_schema_records_it_for_its_replace() -> N
     config = ResolvedProjectConfig(repo="analytics")
     manifest = build_manifest([asset], build_graph([asset]), config, caps=RunCaps())
     entry = manifest["assets"][0]
-    assert (entry["write_mode"], entry["first_write_mode"], entry["evolve_schema"]) == (
-        "replace",
-        "create",
-        True,
-    )
+    assert (entry["write"], entry["evolve_schema"]) == ("replace", True)
 
 
 def _batched_asset(*, yields: bool = True, write: str | None = None) -> ParsedAsset:
@@ -1985,6 +1920,7 @@ def test_a_batched_entry_may_name_a_training_set() -> None:
         {**_ENTRY, "yields": "yes"},
         {**_ENTRY, "yields": 1},
         {**_ENTRY, "yields": None},
+        {"kind": "python", "yields": True},
         {**_ENTRY, "yields": True, "write": "merge"},
         {**_ENTRY, "yields": True, "write": "history"},
         {**_ENTRY, "yields": True, "output": "artifact"},
@@ -1998,7 +1934,6 @@ def test_a_yields_entry_reads_with_its_write() -> None:
     assert entry_yields({**_ENTRY, "yields": True}) is True
     assert entry_yields({**_ENTRY, "yields": True, "write": "append"}) is True
     assert entry_yields({**_ENTRY, "yields": False, "write": "merge"}) is False
-    assert entry_yields({"kind": "python", "yields": True}) is True
 
 
 @pytest.mark.parametrize(
@@ -2040,7 +1975,7 @@ def test_a_model_project_deploys_manifest_17() -> None:
     assert manifest["checks"] == []
     assert entry["output"] == "model"
     assert entry["keep_versions"] == 2
-    assert entry["materialize"] == entry["write_mode"] == entry["first_write_mode"] == "artifact"
+    assert entry["materialize"] == "artifact"
     assert entry_output(entry) == "model"
     assert entry["tracking"] == {
         "params": "gold.churn_model__params",

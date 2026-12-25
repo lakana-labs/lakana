@@ -528,7 +528,7 @@ queueing (M5c3) and cron (M5d) plug into the tick.
   `tables`: `kept_run_id`, `kept_task_run_id`, `kept_check` (the text K2 shows, "and N more"
   included); no foreign keys, so the note outlives its run. `lakana_core.runs.kept` owns it.
   *Where `keep` is allowed:* `check_issues` refuses it at deploy on a check of an asset of
-  `materialize: incremental` (a rebuild only adds rows, so the table could never pass again) or
+  `write: append` (a rebuild only adds rows, so the table could never pass again) or
   `view` (no data to keep); an asset of `materialize: table` and a table the project only reads
   take it.
   *Who sets it:* only the task that built the table, in the check phase, when the verdict has a

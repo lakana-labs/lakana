@@ -40,7 +40,7 @@ from lakana_core.identifiers import TableRef
 from lakana_core.models import WriteMode
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 from lakana_worker.pipeline import run_one
 from lakana_worker.poller import poll_once
 from tests.cli.conftest import make_cli_state
@@ -102,8 +102,9 @@ def stack() -> Iterator[_Stack]:
         seaweedfs.get_client().make_bucket("lakana")
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
-            bootstrap_pat_key_id="m5aintegration",
-            bootstrap_pat_secret="m5aintegrationsecret",
+            bootstrap=ServerBootstrapConfig(
+                pat_key_id="m5aintegration", pat_secret="m5aintegrationsecret"
+            ),
         )
         yield _Stack(
             settings=settings,

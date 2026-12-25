@@ -10,13 +10,11 @@ the column list is the table's schema.
 Rows keep the name a column had when they were recorded. A mask bound to field ids
 (`policy.field_binding`) is hidden by its field id, under every name that field has had in the
 table's schemas; a row's name cannot tell which field it was recorded for, so a name the field
-once had stays hidden after another column takes it. A mask of an earlier release (`pending`,
-`unbound`) or of a raw table (`names`) names its column as it is now, and is hidden under every
-name the field of that name has had. Whenever a mask applies, a row under a name the current
-schema does not have is hidden too (history whose column cannot be told). Every value of the
-table is hidden instead, as for a row filter, when a bound mask's field is no longer in the
-current schema or an earlier mask's column was renamed since it was written (both refused by the
-query path), and when the table's metadata cannot be read, or the table has none.
+once had stays hidden after another column takes it. Whenever a mask applies, a row under a name
+the current schema does not have is hidden too (history whose column cannot be told). Every value
+of the table is hidden instead, as for a row filter, when a bound mask's field is no longer in
+the current schema or a mask on an Iceberg table is bound by name (both refused by the query
+path), and when the table's metadata cannot be read, or the table has none.
 
 A row whose snapshot a check set back (`health_record.forget_set_back`) is no longer the table's
 data: the current state and its last firings leave it out (`NOT_SET_BACK`), and the history
@@ -32,7 +30,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from pyiceberg.schema import index_by_name
 from pyiceberg.table.metadata import TableMetadata
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -51,7 +48,6 @@ from lakana_core.errors import ValidationError
 from lakana_core.identifiers import TableRef, shown
 from lakana_core.models import TableHealthSignal
 from lakana_core.pagination import Page, newest_first
-from lakana_core.policy.renames import renamed_policy_column
 from lakana_core.policy.resolver import PolicyResolver
 
 logger = logging.getLogger(__name__)
@@ -187,8 +183,8 @@ def visibility_for(
     -------
     Visibility
         Everything value-revealing hidden when the policies cannot be read, when the field a
-        bound mask follows is no longer in the current schema, when a column an earlier mask
-        uses was renamed since the mask was written, or when no metadata says which names a
+        bound mask follows is no longer in the current schema, when a mask on an Iceberg table is
+        not bound to a field, or when no metadata says which names a
         masked column has had: none, or a read that failed for any reason but the database's
         (storage that did not answer, a missing or refused file, a damaged one).
 
@@ -202,10 +198,10 @@ def visibility_for(
     except ValidationError:
         return Visibility(filtered=True)
     bound = policy.masked_field_ids
-    legacy = policy.legacy_masked
+    by_name = policy.masked_names
     if policy.row_filters:
-        return Visibility(masked=legacy, filtered=True)
-    if not bound and not legacy:
+        return Visibility(masked=by_name, filtered=True)
+    if not bound and not by_name:
         return Visibility()
     try:
         current = metadata()
@@ -218,22 +214,14 @@ def visibility_for(
             shown(ref.dotted()),
             type(exc).__name__,
         )
-        return Visibility(masked=legacy, filtered=True)
+        return Visibility(masked=by_name, filtered=True)
     if current is None:
-        return Visibility(masked=legacy, filtered=True)
+        return Visibility(masked=by_name, filtered=True)
     schema = current.schema()
-    if not bound <= {each.field_id for each in schema.fields}:
-        return Visibility(masked=legacy, filtered=True)
-    if renamed_policy_column(current, policy.policies) is not None:
-        return Visibility(masked=legacy, filtered=True)
-    # Compared case-folded on both sides: pyiceberg's case-insensitive lookup lowers instead,
-    # and `"Maß".lower()` is not `"Maß".casefold()`. An earlier mask on a column the table no
-    # longer has finds no field and hides that name only.
-    legacy_ids = frozenset(
-        field_id for name, field_id in index_by_name(schema).items() if name.casefold() in legacy
-    )
+    if by_name or not bound <= {each.field_id for each in schema.fields}:
+        return Visibility(masked=by_name, filtered=True)
     return Visibility(
-        masked=_every_name(current, bound | legacy_ids) | legacy,
+        masked=_every_name(current, bound),
         columns=frozenset(name.casefold() for name in schema.column_names),
     )
 

@@ -38,7 +38,7 @@ from lakana_core.models import (
     WriteMode,
 )
 from lakana_core.policy.column_masks import ColumnMaskService
-from lakana_core.policy.field_binding import FIELD_IDS, UNBOUND
+from lakana_core.policy.field_binding import FIELD_IDS
 from lakana_core.policy.read_errors import policy_read_failure
 from lakana_core.policy.row_filters import RowFilterService
 from lakana_core.query_rewrite import RewrittenQuery, TableSource
@@ -141,6 +141,28 @@ def catalog(session: Session, principal: PrincipalRef, tmp_path: Path) -> Catalo
     return service
 
 
+def _ids(principal: PrincipalRef, catalog: CatalogService, table: str) -> dict[str, int]:
+    """Read the field ids of a table of `gold`.
+
+    Parameters
+    ----------
+    principal
+        The acting principal.
+    catalog
+        The catalog.
+    table
+        The table's name.
+
+    Returns
+    -------
+    dict of str to int
+        Each column's name and its field id.
+    """
+    ref = TableRef(environment="dev", namespace=NamespacePath.from_parts(["gold"]), name=table)
+    fields = catalog.load_table(principal, ref).metadata.schema().fields
+    return {field.name: field.field_id for field in fields}
+
+
 def _mask(
     session: Session, principal: PrincipalRef, catalog: CatalogService, column: str, sql: str
 ) -> None:
@@ -148,8 +170,8 @@ def _mask(
 
     The service refuses the expressions these tests need (a cast, a product), so the mask is
     created with ``NULL`` and the stored expression is then replaced, as an edit in the database
-    can do. It is stored as a mask of an earlier release, not bound to field ids: a bound mask
-    whose text names a column outside its binding is refused as unreadable.
+    can do. It is bound to every column of the table, as a mask whose text names a column outside
+    its binding is refused as unreadable.
 
     Parameters
     ----------
@@ -174,9 +196,7 @@ def _mask(
         expression="NULL",
     )
     session.execute(
-        update(ColumnMask).values(
-            expression=sql, binding=UNBOUND, field_ids=None, column_field_id=None
-        )
+        update(ColumnMask).values(expression=sql, field_ids=_ids(principal, catalog, "people"))
     )
     session.commit()
 
@@ -206,9 +226,8 @@ def _filter(
         The filter expression.
     stored
         Create the filter with ``id > 0`` and then replace the expression, as `_mask` does, so an
-        expression the service refuses can be stored like an old policy (not bound to field
-        ids); `False` creates the
-        filter with `sql` itself, bound to field ids.
+        expression the service refuses can be stored; `False` creates the filter with `sql`
+        itself.
     """
     RowFilterService(session, AllowAllAuthorization(), catalog).create(
         principal,
@@ -222,7 +241,7 @@ def _filter(
         session.execute(
             update(RowFilter)
             .where(RowFilter.table == table)
-            .values(expression=sql, binding=UNBOUND, field_ids=None)
+            .values(expression=sql, field_ids=_ids(principal, catalog, table))
         )
         session.commit()
 
@@ -491,17 +510,17 @@ def test_an_unknown_function_under_a_policy_shows_the_databases_hint(
 def test_a_binder_error_the_policy_causes_shows_the_fixed_message(
     session: Session, principal: PrincipalRef, catalog: CatalogService
 ) -> None:
-    """A mask that names a column the table lacks fails the read; the reader's SQL binds.
+    """A mask with an operator its column does not have fails the read; the reader's SQL binds.
 
     The bind leaves the mask out, so it succeeds, and the fixed message stands: the reader
     learns nothing of the mask's text.
     """
-    _mask(session, principal, catalog, "secret", '"hidden_column"')
+    _mask(session, principal, catalog, "secret", '"secret" * 98765')
 
     run = _query(session, principal, "SELECT secret FROM gold.people")
 
     _assert_fixed(run, "gold.people", "")
-    assert "hidden_column" not in (run.error_message or "")
+    assert "98765" not in (run.error_message or "")
 
 
 def test_the_bind_reads_no_file_and_holds_no_policy(
@@ -642,7 +661,7 @@ def test_a_parser_failure_on_the_text_of_a_row_filter_shows_the_fixed_message(
     the run shows the fixed message and the token appears nowhere.
     """
     caplog.set_level(logging.DEBUG)
-    _filter(session, principal, catalog, "people", "id IS HIDDENTOKEN")
+    _filter(session, principal, catalog, "people", "id IS 'HIDDENTOKEN'")
 
     run = _query(session, principal, "SELECT id FROM gold.people")
 

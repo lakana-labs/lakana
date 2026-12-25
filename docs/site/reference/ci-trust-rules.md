@@ -241,7 +241,7 @@ the token without showing it.
 |---|---|---|
 | `CI_TRUST_RULE_CREATED`, `CI_TRUST_RULE_UPDATED`, `CI_TRUST_RULE_DELETED`, `CI_TRUST_RULE_ENABLED`, `CI_TRUST_RULE_DISABLED` | A rule changes. | The rule's id, issuer, principal, environment, repository, kinds and conditions. |
 | `OIDC_TOKEN_EXCHANGED` | A CI token is issued, recorded as its service account. | The rule's id, the principal, environment, repository, `sha`, kinds, the SHA-256 of the ID token's issuer and `jti` (`jti_sha256`), the token's key id and expiry. Never a token. |
-| `OIDC_EXCHANGE_REFUSED` | An exchange is refused. At most `LAKANA_AUTH_AUDIT__PER_IP_PER_MINUTE` rows per client address and minute; the next row says in `suppressed` how many were left out. | `code`, the issuer when it is a configured one, and, once the ID token verified, the environment and repository asked for, `jti_sha256` and the rule ids involved. Never a token. |
+| `OIDC_EXCHANGE_REFUSED` | An exchange is refused. At most `LAKANA_AUDIT__SIGN_IN_FAILURES_PER_IP_PER_MINUTE` rows per client address and minute; the next row says in `suppressed` how many were left out. | `code`, the issuer when it is a configured one, and, once the ID token verified, the environment and repository asked for, `jti_sha256` and the rule ids involved. Never a token. |
 
 The `code` of a refusal is stable: `replayed`, `no_matching_rule`, `ambiguous_rules`,
 `principal_inactive` or `commit_missing` after the ID token verified, and otherwise the

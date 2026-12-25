@@ -202,7 +202,7 @@ Over REST the override is two query parameters of the guarded route,
 SDK, each method that changes access takes `override_reason="..."`.
 
 When no active administrator is left, the server restores its bootstrap administrator when it
-starts (`LAKANA_BOOTSTRAP_ADMIN` in [Settings](settings.md)). That grant is the one change the
+starts (`LAKANA_BOOTSTRAP__ADMIN` in [Settings](settings.md)). That grant is the one change the
 guard lets through, so recovering from a lockout never depends on the file. It is recorded like
 an override, with the reason `Lockout recovery at server start: no active instance
 administrator`, and the next plan lists it as drift.

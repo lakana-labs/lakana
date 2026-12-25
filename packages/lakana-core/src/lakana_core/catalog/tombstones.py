@@ -124,6 +124,11 @@ PERIOD_PASSED_MESSAGE = (
 )
 """The `ConflictError` of an undrop after ``purge_after`` (`{table}`, `{purge_after}`)."""
 
+RESTORE_UNDER_A_NEW_NAME = (
+    "Restore it under another name with `--as` (`new_name` in the REST API and the SDK)."
+)
+"""What to do about a dropped table whose name, from an earlier release, no new table may have."""
+
 FILES_GONE_MESSAGE = (
     "{table} cannot be restored: its files are gone (its current metadata file no longer "
     "exists in the environment's storage), so nothing was restored. Restore the table from a "
@@ -560,7 +565,7 @@ def _described(record: TableLocation, snapshot: Mapping[str, Any], now: datetime
     assert record.dropped_at is not None and record.purge_after is not None  # nosec B101
     return DroppedTable(
         name=row["name"],
-        namespace=NamespacePath.from_parts(snapshot["namespace"], allow_dots=True),
+        namespace=NamespacePath(tuple(snapshot["namespace"])),
         table_id=uuid.UUID(row["id"]),
         kind=table_kind(TableType(row["table_type"])),
         dropped_at=record.dropped_at,

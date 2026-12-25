@@ -19,6 +19,7 @@ Add the medallion default to `lakana.yaml`. Change a rule only when your team de
 <!-- source: docs/examples/layer-rules/project/lakana.yaml -->
 ```yaml
 # Lakana project. Reference: https://lakana-labs.github.io/lakana/how-to/projects/
+version: 1
 repo: plant
 layers:
   bronze:

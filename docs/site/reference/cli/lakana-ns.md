@@ -72,17 +72,16 @@ Delete namespace PATH.
 
 ## `lakana ns rename`
 
-Usage: `lakana ns rename [OPTIONS] {names}...`
+Usage: `lakana ns rename [OPTIONS] {name}`
 
 Give namespace PATH's last part a new name; everything below it moves with it.
 
-No data moves. Its tables keep their grants, row filters, column masks and history, and grants on the namespace and below it move to the new path. Needs `MANAGE_ENVIRONMENT`. A name from before dots were refused, with a dot inside one part, is named with `--parts`, one argument per part: `lakana ns rename --parts le.gacy --to le_gacy`.
+No data moves. Its tables keep their grants, row filters, column masks and history, and grants on the namespace and below it move to the new path. Needs `MANAGE_ENVIRONMENT`.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `NAMES` | text, repeatable | required | The dotted namespace path, or its parts. |
+| `NAME` | text | required | The dotted namespace path. |
 | `--to` | text | required | The new last part. |
-| `--parts` | flag | off | Each argument is one part of the name, so a part with a dot in it is named exactly. |
 | `--env` | text | none | Environment (default: the profile's). |
 | `--break-glass` | flag | off | Write to a protected environment outside a run (needs MANAGE_ENVIRONMENT; audited). |
 | `--reason` | text | none | Why, 10-500 characters on one line (with --break-glass). |

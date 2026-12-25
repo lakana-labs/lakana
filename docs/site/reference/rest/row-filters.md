@@ -60,7 +60,7 @@ Answer fields: `RowFilterOut`
 | `expression` | text | yes | The restricted-subset predicate, in the table's current column names. |
 | `created_by` | text (uuid) | yes | The principal who created this filter. |
 | `created_at` | text (date-time) | yes | When this filter was created. |
-| `bound` | true or false | yes | `true` when the policy follows its columns by field id (a raw table's, by name). `false` right after an upgrade, while the worker binds earlier policies over the next passes (see the upgrade notes); only a policy that stays `false` after that needs creating again. |
+| `bound` | true or false | yes | `true` when the policy follows its columns by field id (a raw table's, by name). `false` for one from before release 0.22 that came back with a restored table: it refuses every read, so create it again and revoke it. |
 | `principal` | `SubjectPrincipalOut` or null | no | Who the principal is by name: its id, name and type (`USER` or `SERVICE_ACCOUNT`), or `None` when the filter applies to a group, or when a server read the name just as the principal was deleted. |
 | `group` | text or null | no | The name of the group, or `None` when the filter applies to a principal. |
 

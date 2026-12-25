@@ -230,62 +230,6 @@ def test_an_artifact_has_no_preview(session: Session, principal: PrincipalRef) -
     assert _queued(session) == 0
 
 
-def _refusal_of_a_dotted_name(
-    session: Session, principal: PrincipalRef, namespace: str, name: str
-) -> str:
-    """Ask for the preview of a legacy name with a dot, and return the refusal.
-
-    Parameters
-    ----------
-    session
-        Database session.
-    principal
-        The caller.
-    namespace
-        The namespace's stored path, one part.
-    name
-        The table's name.
-
-    Returns
-    -------
-    str
-        The `ConflictError`'s message; no run was queued.
-    """
-    ensure_table(session, "dev", namespace, name)
-    ref = TableRef("dev", NamespacePath.from_parts([namespace], allow_dots=True), name)
-    with pytest.raises(ConflictError) as caught:
-        submit_preview(session, AllowAllAuthorization(), principal, ref)
-    assert _queued(session) == 0
-    return str(caught.value)
-
-
-def test_a_table_in_a_namespace_with_a_dot_is_refused_with_the_rename_command(
-    session: Session, principal: PrincipalRef
-) -> None:
-    """No query can name such a table; the next step is the command that renames the namespace."""
-    refusal = _refusal_of_a_dotted_name(session, principal, "legacy.ns", "t")
-
-    assert refusal == (
-        "legacy.ns.t is in the namespace legacy.ns, whose name holds a dot, so no query can "
-        "name it. Renaming the namespace keeps its tables' grants, row filters, column masks "
-        "and history; an administrator of the environment can run: "
-        "`lakana ns rename --parts legacy.ns --to legacy_ns --env dev`"
-    )
-
-
-def test_a_table_whose_own_name_has_a_dot_is_told_the_command_that_renames_it(
-    session: Session, principal: PrincipalRef
-) -> None:
-    """The dot is in the table's name, so the command renames the table, not the namespace."""
-    refusal = _refusal_of_a_dotted_name(session, principal, "gold", "a.b")
-
-    assert refusal == (
-        "gold.a.b has a dot in its name, so no query can name it. Renaming it keeps its "
-        "grants, row filters, column masks and history; an administrator of the environment "
-        "can run: `lakana table rename --parts gold a.b --to a_b --env dev`"
-    )
-
-
 def test_a_preview_run_is_bound_and_carries_the_server_sql(
     session: Session, principal: PrincipalRef, orders: uuid.UUID
 ) -> None:

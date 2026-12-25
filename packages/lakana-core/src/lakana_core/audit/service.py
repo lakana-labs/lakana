@@ -212,7 +212,7 @@ class AuditService:
         raised instead, at the point `query` is actually called without one.
     view_audit
         Whether and how often a read of other people's events is recorded
-        (`LAKANA_VIEW_AUDIT__*`); the defaults when `None`. Only `query` uses it.
+        (`LAKANA_AUDIT__VIEW*`); the defaults when `None`. Only `query` uses it.
     """
 
     def __init__(
@@ -325,7 +325,7 @@ class AuditService:
         A page that shows another principal's event, or a filter on another principal, is
         recorded as `ACTIVITY_VIEWED` (view `audit_log`, instance scope) before the page is
         returned, at most once per reader and targeting key within
-        `LAKANA_VIEW_AUDIT__WINDOW_MINUTES` (`lakana_core.audit.views.record_view`); a page of
+        `LAKANA_AUDIT__VIEW_WINDOW_MINUTES` (`lakana_core.audit.views.record_view`); a page of
         only the reader's own events, or a filter on the reader, records nothing. The content of
         another principal's event (`lakana_core.audit.content.CONTENT_FIELDS`, and any field not
         classified) is hidden unless `p` holds `READ_QUERY_TEXT` on the instance: query text as

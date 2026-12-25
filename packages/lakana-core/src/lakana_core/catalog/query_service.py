@@ -500,7 +500,7 @@ class QueryService:
         now); the workers enforce it. The server passes the configured value; the default is
         the setting's own.
     view_audit
-        `LAKANA_VIEW_AUDIT__*`: whether and how often a manager's listing of other people's
+        `LAKANA_AUDIT__VIEW*`: whether and how often a manager's listing of other people's
         queries is recorded as `ACTIVITY_VIEWED`. `None` (the default) is the settings'
         default: on, with a window of 60 minutes.
     """

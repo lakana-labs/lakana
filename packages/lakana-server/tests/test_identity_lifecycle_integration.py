@@ -24,7 +24,7 @@ from lakana_core.grants.roles import Role
 from lakana_core.grants.service import GrantService
 from lakana_core.models import Principal
 from lakana_server.app import create_app
-from lakana_server.settings import Settings
+from lakana_server.settings import ServerBootstrapConfig, Settings
 
 pytestmark = pytest.mark.integration
 
@@ -48,8 +48,7 @@ def test_a_second_principal_creates_a_pat_and_authenticates_with_it() -> None:
     with shared_postgres(schema="orm") as pg:
         settings = Settings(
             database=DatabaseConfig(url=pg.get_connection_url()),
-            bootstrap_pat_key_id="exitcriterion",
-            bootstrap_pat_secret="faketoken",
+            bootstrap=ServerBootstrapConfig(pat_key_id="exitcriterion", pat_secret="faketoken"),
         )
 
         app = create_app(settings)

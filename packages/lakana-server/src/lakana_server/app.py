@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import os
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 
@@ -18,11 +19,11 @@ from lakana_core.audit.authorization import flush_suppressed
 from lakana_core.audit.content import install_query_text
 from lakana_core.audit.denial_limiter import DenialAuditLimiter
 from lakana_core.bootstrap import bootstrap_if_needed
-from lakana_core.catalog.legacy_names import legacy_names_warning
 from lakana_core.catalog.reserved_names import reserved_names_warning
 from lakana_core.ci_oidc.verification import IdTokenVerifier
 from lakana_core.config import warn_about_tokens_in_url_paths
 from lakana_core.db import create_engine
+from lakana_core.deprecation import RemovedSettingError
 from lakana_core.grants.admin import ineffective_grants_warning
 from lakana_core.grants.break_glass import address_change_warning, holds, record_rp_id
 from lakana_core.grants.service import active_instance_admin_ids
@@ -31,6 +32,7 @@ from lakana_core.identity.provider_issuer import issuer_change_warning, record_o
 from lakana_core.identity.sessions import utc_now
 from lakana_core.oidc.provider import OidcProvider
 from lakana_core.readiness import probe_storage, read_database
+from lakana_core.removed_settings import removed_settings_problem
 from lakana_core.secrets.crypto import ACCEPT_FORMAT_1_WARNING
 from lakana_core.secrets.keys import EnvKeyProvider
 from lakana_server import ui
@@ -130,7 +132,7 @@ from lakana_server.concurrency import (
 from lakana_server.deprecation import DeprecationHeaders
 from lakana_server.errors import install_exception_handlers
 from lakana_server.readiness import ReadinessCheck
-from lakana_server.settings import Settings
+from lakana_server.settings import Settings, is_loopback_bind
 from lakana_server.sign_in_audit import SignInAuditLimiter
 
 logger = logging.getLogger(__name__)
@@ -282,6 +284,29 @@ def _log_startup_warning(
             logger.warning(text)
 
 
+def _say_where_the_interface_is(settings: Settings) -> None:
+    """Log the address browsers reach the interface at, with a warning when no one chose it.
+
+    A server that listens beyond this machine and names no public address answers browsers at
+    `localhost` only; the REST API answers at every address.
+
+    Parameters
+    ----------
+    settings
+        The server's settings, with the interface on.
+    """
+    address = settings.public_origin().origin
+    if settings.ui.public_url is not None or is_loopback_bind(settings.host):
+        logger.info("Browsers reach the web interface at %s.", address)
+        return
+    logger.warning(
+        "Browsers reach the web interface at %s only, because LAKANA_UI__PUBLIC_URL is not set. "
+        "Set it to the https:// address people open, or set LAKANA_UI__ENABLED=false to run "
+        "without the web interface.",
+        address,
+    )
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the Lakana control-plane application.
 
@@ -296,7 +321,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     FastAPI
         The application, with its lifespan, routers, and exception handlers
         installed.
+
+    Raises
+    ------
+    RemovedSettingError
+        When `settings` is `None` and the environment sets a setting under a name that is no
+        longer read.
     """
+    if settings is None:
+        removed = removed_settings_problem(os.environ)
+        if removed is not None:
+            raise RemovedSettingError(removed)
     resolved_settings = settings or Settings()
 
     @asynccontextmanager
@@ -317,12 +352,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             bootstrap below raises. Also names, in one WARNING, every
             single-action grant of `MANAGE_GRANT`, `MANAGE_GROUP` or
             `MANAGE_TOKEN`: such a grant has no effect, because those actions
-            work only with the `ADMIN` role; and, in another, every namespace
-            or table name with a dot inside one part, with the command that
-            renames it (`lakana_core.catalog.legacy_names`); and, in a third, every table
+            work only with the `ADMIN` role; and, in another, every table
             name that ends in two underscores and a word, which Lakana keeps for its own
             tables, with the command that renames it (`lakana_core.catalog.reserved_names`).
-            A database error while looking for any of them is logged and start-up goes on.
+            A database error while looking for either is logged and start-up goes on.
         """
         warn_about_tokens_in_url_paths(
             logger,
@@ -342,11 +375,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.clock = utc_now
         install_query_text(resolved_settings.audit.query_text)
         app.state.auth_audit_limiter = AuthAuditLimiter(
-            resolved_settings.auth_audit.per_ip_per_minute
+            resolved_settings.audit.sign_in_failures_per_ip_per_minute
         )
         # Its own bucket: a flood of refused exchanges must not hide failed sign-ins.
         app.state.oidc_exchange_audit_limiter = AuthAuditLimiter(
-            resolved_settings.auth_audit.per_ip_per_minute
+            resolved_settings.audit.sign_in_failures_per_ip_per_minute
         )
         # Its own bucket too: the open passkey sign-in options route, per client address.
         app.state.passkey_options_limiter = AuthAuditLimiter(
@@ -386,7 +419,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             resolved_settings.audit.sign_in_window_minutes * 60.0
         )
         app.state.denial_audit_limiter = DenialAuditLimiter(
-            resolved_settings.denial_audit.per_principal_per_minute
+            resolved_settings.audit.denials_per_principal_per_minute
         )
         app.state.append_concurrency_limiter = AppendConcurrencyLimiter(
             resolved_settings.append.max_concurrent
@@ -427,22 +460,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         try:
             with Session(engine) as session:
-                bootstrap_secret = resolved_settings.bootstrap_pat_secret
+                bootstrap_secret = resolved_settings.bootstrap.pat_secret
                 token = bootstrap_if_needed(
                     session,
-                    resolved_settings.bootstrap_admin,
-                    key_id=resolved_settings.bootstrap_pat_key_id,
+                    resolved_settings.bootstrap.admin,
+                    key_id=resolved_settings.bootstrap.pat_key_id,
                     secret=(
                         None if bootstrap_secret is None else bootstrap_secret.get_secret_value()
                     ),
-                    token_file=resolved_settings.bootstrap_token_file,
+                    token_file=resolved_settings.bootstrap.token_file,
                 )
                 # The issuer first: the relying party's warning counts the people linked to it.
                 _record_provider_issuer(session, resolved_settings.oidc.issuer)
                 if resolved_settings.ui.enabled or resolved_settings.ui.public_url is not None:
                     _record_relying_party(session, resolved_settings.public_origin().host)
             if token is not None:
-                configured_key_id = resolved_settings.bootstrap_pat_key_id
+                configured_key_id = resolved_settings.bootstrap.pat_key_id
                 if configured_key_id is not None and (bootstrap_secret is not None):
                     # The caller (e.g. `lakana server start --local`, the Compose bundle)
                     # supplied this credential and already knows the full token. The normal
@@ -451,7 +484,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     logger.debug(
                         "Created the first administrator %r with the access token whose key "
                         "id %r was supplied at start-up; the token is not logged.",
-                        resolved_settings.bootstrap_admin,
+                        resolved_settings.bootstrap.admin,
                         configured_key_id,
                     )
                 else:
@@ -460,9 +493,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     logger.warning(
                         "Created the first administrator %r. Its access token (key id %s) was "
                         "written to %s; read it there, sign in with it, then delete the file.",
-                        resolved_settings.bootstrap_admin,
+                        resolved_settings.bootstrap.admin,
                         token.split("_", 3)[2],
-                        resolved_settings.bootstrap_token_file,
+                        resolved_settings.bootstrap.token_file,
                     )
             _log_startup_warning(
                 engine,
@@ -470,13 +503,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "The grants that have no effect could not be listed at start-up (a database "
                 "error); start-up continues. `lakana grant list` marks them with a note once "
                 "the database answers.",
-            )
-            _log_startup_warning(
-                engine,
-                legacy_names_warning,
-                "The names with a dot inside one part could not be listed at start-up (a "
-                "database error); start-up continues. Needs your attention on Home lists them "
-                "once the database answers.",
             )
             _log_startup_warning(
                 engine,
@@ -546,6 +572,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if resolved_settings.ui.enabled:
         # `ui.UI_DIST`, read now: the tests point it at a stand-in build.
         ui.mount_ui(app, ui.UI_DIST)
+        _say_where_the_interface_is(resolved_settings)
     app.add_middleware(
         BodyLimitMiddleware,
         max_bytes=resolved_settings.request_body.max_bytes,

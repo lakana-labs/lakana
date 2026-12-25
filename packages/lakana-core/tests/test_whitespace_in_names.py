@@ -17,7 +17,6 @@ from core_test_helpers import ARTIFACT_REF, artifact_document, artifact_service
 from pyiceberg.schema import Schema
 from pyiceberg.table.update import AddSchemaUpdate
 from pyiceberg.types import LongType, NestedField
-from sqlalchemy import update
 from sqlalchemy.orm import Session
 from test_hidden_characters_in_names import _metadata_with_column
 from test_table_location_sweep import _schema
@@ -27,9 +26,9 @@ from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.json_schema import ColumnSpec
 from lakana_core.catalog.metadata import apply_updates
 from lakana_core.catalog.service import CatalogService
-from lakana_core.errors import NotFoundError, ValidationError
+from lakana_core.errors import ValidationError
 from lakana_core.identifiers import NamespacePath, TableRef, refuse_outer_whitespace
-from lakana_core.models import Namespace, Table, WriteMode
+from lakana_core.models import Table, WriteMode
 
 
 @pytest.fixture
@@ -106,29 +105,6 @@ def test_every_way_of_creating_a_name_refuses_outer_whitespace(
         with pytest.raises(ValidationError, match="with a space"):
             attempt()
     assert catalog.load_table(principal, _ref("gold.orders")).ref.name == "orders"
-
-
-def test_a_stored_name_with_outer_whitespace_stays_readable_renamable_and_droppable(
-    session: Session, catalog: CatalogService, principal: PrincipalRef
-) -> None:
-    """Names an older release accepted keep working, and a child may be created under one."""
-    catalog.create_table(principal, _ref("gold.old"), schema=_schema())
-    catalog.create_table(principal, _ref("gold.gone"), schema=_schema())
-    catalog.create_namespace(principal, "dev", NamespacePath.from_parts(["scratch"]))
-    session.execute(update(Table).where(Table.name == "old").values(name="old "))
-    session.execute(update(Table).where(Table.name == "gone").values(name=" gone"))
-    session.execute(update(Namespace).where(Namespace.path == "scratch").values(path=" scratch"))
-    session.commit()
-    stored = _ref("gold.old ")
-
-    assert catalog.load_table(principal, stored).ref == stored
-    assert catalog.rename_table(principal, stored, _ref("gold.old_fixed")).ref.name == "old_fixed"
-    catalog.drop_table(principal, _ref("gold. gone"))
-    with pytest.raises(NotFoundError):
-        catalog.load_table(principal, _ref("gold. gone"))
-    catalog.create_namespace(principal, "dev", NamespacePath.from_parts([" scratch", "daily"]))
-    catalog.drop_namespace(principal, "dev", NamespacePath.from_parts([" scratch", "daily"]))
-    catalog.drop_namespace(principal, "dev", NamespacePath.from_parts([" scratch"]))
 
 
 def test_a_new_column_with_outer_whitespace_is_refused(
