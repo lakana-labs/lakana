@@ -33,34 +33,13 @@ Returns: `Grant`. The created grant.
 
 | Error | When |
 |---|---|
-| `lakana.ValidationError` | If the given fields don't form a valid combination. |
+| `lakana.ValidationError` | If the given fields don't form a valid combination, or `environment` is empty. |
 | `lakana.NotFound` | If the named principal, group, or securable does not exist. |
 | `lakana.Conflict` | If the principal or group already holds the same role or action on the same securable (the message names that grant's id; nothing is created), or an access file manages the scope. |
 
 ### `client.grants.list`
 
-Signature: `client.grants.list(*, limit: int | None = None, cursor: str | None = None, **filters: Unpack[GrantFilters]) -> list[Grant]`
-
-List active grants, newest first; every filter is optional and they combine.
-
-The grants of one page; `list_page` also returns the cursor of the next one, and `iter` walks every page.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `limit` | `int | None` | `None` | Most grants returned (1 to 1,000); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
-| `**filters` | `Unpack[GrantFilters]` | any number | The filters of `list_page`: `principal_name`, `group_name`, `action`, `role`, `environment`, `namespace`, `table`, `kind`. |
-
-Returns: `list of Grant`. Newest first.
-
-| Error | When |
-|---|---|
-| `lakana.ValidationError` | If both `principal_name` and `group_name` are given, or both `role` and `action`, an object filter has a gap, `action`, `role` or `kind` is unknown, `kind` is not the object filter's kind, or `cursor` is not one the server issued for the grants list. |
-| `lakana.PermissionDenied` | Without the `ADMIN` role on the instance. |
-
-### `client.grants.list_page`
-
-Signature: `client.grants.list_page(*, principal_name: str | None = None, group_name: str | None = None, action: str | None = None, role: str | None = None, environment: str | None = None, namespace: str | None = None, table: str | None = None, kind: str | None = None, limit: int | None = None, cursor: str | None = None) -> GrantPage`
+Signature: `client.grants.list(*, principal_name: str | None = None, group_name: str | None = None, action: str | None = None, role: str | None = None, environment: str | None = None, namespace: str | None = None, table: str | None = None, kind: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[Grant]`
 
 List one page of grants, newest first, with the cursor of the next page.
 
@@ -77,7 +56,12 @@ List one page of grants, newest first, with the cursor of the next page.
 | `limit` | `int | None` | `None` | Most grants returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
 
-Returns: `GrantPage`. The grants, and the cursor for the next page (`None` on the last).
+Returns: `Page of Grant`. The grants, and the cursor for the next page (`None` on the last).
+
+| Error | When |
+|---|---|
+| `lakana.ValidationError` | If both `principal_name` and `group_name` are given, or both `role` and `action`, an object filter has a gap, `action`, `role` or `kind` is unknown, `kind` is not the object filter's kind, or `cursor` is not one the server issued for the grants list. |
+| `lakana.PermissionDenied` | Without the `ADMIN` role on the instance. |
 
 ### `client.grants.iter`
 
@@ -88,7 +72,7 @@ Yield every matching grant, newest first, fetching pages as needed.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `page_size` | `int` | `100` | Grants per request (1 to 1,000). |
-| `**filters` | `Unpack[GrantFilters]` | any number | The filters of `list_page`: `principal_name`, `group_name`, `action`, `role`, `environment`, `namespace`, `table`, `kind`. |
+| `**filters` | `Unpack[GrantFilters]` | any number | The filters of `list`: `principal_name`, `group_name`, `action`, `role`, `environment`, `namespace`, `table`, `kind`. |
 
 Returns: `Iterator of Grant`. Each grant, once.
 

@@ -6,11 +6,10 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, every_page, json_page, query_params
-from lakana._models import MintedTaskToken, TaskToken, TaskTokenPage
+from lakana._http import HttpTransport, every_page, page_of, query_params
+from lakana._models import MintedTaskToken, Page, TaskToken
 from lakana._routes import ROUTES
 
-_TaskTokenList = list[TaskToken]
 _Scope = list[str]
 
 
@@ -55,36 +54,7 @@ class TaskTokens:
 
     def list(
         self, *, environment: str | None = None, limit: int | None = None, cursor: str | None = None
-    ) -> _TaskTokenList:
-        """List the live task tokens, newest first. Needs the ADMIN role.
-
-        The tokens of one page; `list_page` also returns the cursor of the next one, and `iter`
-        walks every page. Revoked and expired tokens are left out.
-
-        Parameters
-        ----------
-        environment
-            Only this environment's tokens; every environment when `None`.
-        limit
-            Most tokens returned (1 to 1,000); `None` leaves it to the server (100).
-        cursor
-            A previous page's `next_cursor`. Send the same `environment` with every page.
-
-        Returns
-        -------
-        list of TaskToken
-            Newest first, each with its principal and, for a token bound to a task, its run.
-
-        Raises
-        ------
-        lakana.errors.PermissionDenied
-            If you do not hold the ADMIN role on the instance.
-        """
-        return self.list_page(environment=environment, limit=limit, cursor=cursor).items
-
-    def list_page(
-        self, *, environment: str | None = None, limit: int | None = None, cursor: str | None = None
-    ) -> TaskTokenPage:
+    ) -> Page[TaskToken]:
         """List one page of the live task tokens, with the cursor of the next page.
 
         Parameters
@@ -98,7 +68,7 @@ class TaskTokens:
 
         Returns
         -------
-        TaskTokenPage
+        Page of TaskToken
             The tokens, and the cursor for the next page (`None` on the last).
 
         Raises
@@ -110,11 +80,7 @@ class TaskTokens:
             ROUTES["task_tokens.list"],
             params=query_params(environment=environment, limit=limit, cursor=cursor),
         )
-        page = json_page(response)
-        return TaskTokenPage(
-            items=[_task_token_from_json(item) for item in page.items],
-            next_cursor=page.next_cursor,
-        )
+        return page_of(response, _task_token_from_json)
 
     def iter(self, *, environment: str | None = None, page_size: int = 100) -> Iterator[TaskToken]:
         """Yield every live task token, newest first, fetching pages as needed.
@@ -137,21 +103,21 @@ class TaskTokens:
             If you do not hold the ADMIN role on the instance.
         """
         return every_page(
-            lambda cursor: self.list_page(environment=environment, limit=page_size, cursor=cursor)
+            lambda cursor: self.list(environment=environment, limit=page_size, cursor=cursor)
         )
 
     def mint(
-        self, principal: str, environment: str, asset_scope: _Scope, ttl_seconds: int
+        self, environment: str, *, principal: str, asset_scope: _Scope, ttl_seconds: int
     ) -> MintedTaskToken:
         """Mint a task token.
 
         Parameters
         ----------
+        environment
+            The one environment this task may touch.
         principal
             The identity the token authenticates as: your own name, unless you
             hold the `ADMIN` role on the instance.
-        environment
-            The one environment this task may touch.
         asset_scope
             The declared asset name/pattern strings, e.g. `["bronze.*"]`.
         ttl_seconds

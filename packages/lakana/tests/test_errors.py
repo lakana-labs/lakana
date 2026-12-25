@@ -29,7 +29,7 @@ from lakana.errors import (
     ServerError,
     ServerTooOld,
     ValidationError,
-    raise_for_response,
+    _raise_for_response,
     reworded,
 )
 
@@ -94,7 +94,7 @@ def test_an_unknown_code_still_raises_the_class_of_its_status(
     """The status alone picks the class, also for an answer without a code."""
     body = {"detail": "oh no", **({"code": code} if code else {})}
     with pytest.raises(LakanaError) as excinfo:
-        raise_for_response(_response(status, json=body, headers=headers))
+        _raise_for_response(_response(status, json=body, headers=headers))
     exc = excinfo.value
     assert type(exc) is expected_cls
     assert (exc.status, exc.detail, str(exc), exc.code) == (status, "oh no", "oh no", code)
@@ -103,7 +103,7 @@ def test_an_unknown_code_still_raises_the_class_of_its_status(
 def test_a_busy_server_is_both_a_rate_limit_and_a_server_error() -> None:
     """Code written for either class keeps catching a 503 that says when to come back."""
     with pytest.raises(LakanaError) as excinfo:
-        raise_for_response(_response(503, json={"detail": "x"}, headers={"Retry-After": "2"}))
+        _raise_for_response(_response(503, json={"detail": "x"}, headers={"Retry-After": "2"}))
     assert isinstance(excinfo.value, RateLimited)
     assert isinstance(excinfo.value, ServerError)
     assert excinfo.value.retry_after == pytest.approx(2.0)
@@ -128,7 +128,7 @@ def test_retry_after_is_whole_seconds_or_none(header: str | None, seconds: float
     """A header that names no whole seconds never makes the error itself fail."""
     headers = {} if header is None else {"Retry-After": header}
     with pytest.raises(RateLimited) as excinfo:
-        raise_for_response(_response(429, json={"detail": "x"}, headers=headers))
+        _raise_for_response(_response(429, json={"detail": "x"}, headers=headers))
     assert excinfo.value.retry_after == seconds
 
 
@@ -143,7 +143,7 @@ def test_every_field_of_the_error_body_is_on_the_exception() -> None:
         "problems": [{"field": "body.name", "message": "too long"}],
     }
     with pytest.raises(ValidationError) as excinfo:
-        raise_for_response(_response(422, json=body))
+        _raise_for_response(_response(422, json=body))
     exc = excinfo.value
     assert (exc.field, exc.reason, exc.state) == ("name", "too_long", "deployed")
     assert exc.problems == (Problem(field="body.name", message="too long"),)
@@ -162,7 +162,7 @@ def test_every_field_of_the_error_body_is_on_the_exception() -> None:
 def test_fields_of_another_shape_are_left_out(body: object) -> None:
     """A field that is not what the contract says is dropped, never a parsing error."""
     with pytest.raises(Conflict) as excinfo:
-        raise_for_response(_response(409, json=body))
+        _raise_for_response(_response(409, json=body))
     exc = excinfo.value
     assert (exc.detail, exc.code, exc.field, exc.reason, exc.state) == ("x", *[None] * 4)
     assert exc.problems == ()
@@ -175,14 +175,14 @@ def test_an_older_servers_list_of_problems_reads_as_a_sentence() -> None:
         {"loc": ["body", "b"], "msg": "Input should be a string", "type": "string_type"},
     ]
     with pytest.raises(ValidationError) as excinfo:
-        raise_for_response(_response(422, json={"detail": detail}))
+        _raise_for_response(_response(422, json={"detail": detail}))
     assert str(excinfo.value) == "Field required; Input should be a string"
 
 
 def test_an_empty_body_says_the_statuss_phrase() -> None:
     """An answer without a body, as a proxy sends, still has readable text."""
     with pytest.raises(ServerError) as excinfo:
-        raise_for_response(_response(502, text=""))
+        _raise_for_response(_response(502, text=""))
     assert str(excinfo.value) == "Bad Gateway"
 
 
@@ -190,7 +190,7 @@ def test_unknown_4xx_status_maps_to_base_error() -> None:
     """A 4xx status with no dedicated mapping raises the base LakanaError."""
     response = _response(418, json={"detail": "teapot", "code": "im_a_teapot"})
     with pytest.raises(LakanaError) as excinfo:
-        raise_for_response(response)
+        _raise_for_response(response)
     assert type(excinfo.value) is LakanaError
     assert excinfo.value.status == 418
     assert excinfo.value.detail == "teapot"
@@ -200,7 +200,7 @@ def test_non_json_error_body_still_maps_by_status() -> None:
     """A non-JSON error body still raises the right class, with the text as detail."""
     response = _response(404, text="not json at all")
     with pytest.raises(NotFound) as excinfo:
-        raise_for_response(response)
+        _raise_for_response(response)
     assert excinfo.value.detail == "not json at all"
 
 
@@ -208,7 +208,7 @@ def test_json_body_that_is_not_a_dict_falls_back_to_text() -> None:
     """A JSON body that parses but isn't a dict falls back to the raw text."""
     response = _response(500, json=["oops"])
     with pytest.raises(ServerError) as excinfo:
-        raise_for_response(response)
+        _raise_for_response(response)
     assert excinfo.value.detail == '["oops"]'
 
 
@@ -216,7 +216,7 @@ def test_json_dict_missing_detail_falls_back_to_text() -> None:
     """A JSON dict without a `detail` key falls back to the raw response text."""
     response = _response(409, json={"code": "some_error"})
     with pytest.raises(Conflict) as excinfo:
-        raise_for_response(response)
+        _raise_for_response(response)
     assert excinfo.value.detail == '{"code":"some_error"}'
 
 
@@ -224,7 +224,7 @@ def test_null_detail_falls_back_to_reason_phrase_not_literal_none() -> None:
     """An explicit `"detail": null` never renders as the literal string "None"."""
     response = _response(404, json={"detail": None, "code": "not_found"})
     with pytest.raises(NotFound) as excinfo:
-        raise_for_response(response)
+        _raise_for_response(response)
     assert excinfo.value.detail == response.reason_phrase
     assert excinfo.value.detail != "None"
 
@@ -233,7 +233,7 @@ def test_null_detail_falls_back_to_reason_phrase_not_literal_none() -> None:
 def test_a_redirect_says_so_and_names_the_next_step(status: int) -> None:
     """A 3xx answer has no body: the error must not be an empty message."""
     with pytest.raises(LakanaError) as excinfo:
-        raise_for_response(_response(status, text=""))
+        _raise_for_response(_response(status, text=""))
     assert excinfo.value.status == status
     assert str(excinfo.value) == (
         f"The server answered with a redirect (HTTP {status}); check the profile's URL."
@@ -242,7 +242,7 @@ def test_a_redirect_says_so_and_names_the_next_step(status: int) -> None:
 
 def test_success_response_raises_nothing() -> None:
     """A 2xx response is not mapped to an exception."""
-    raise_for_response(_response(200, json={"ok": True}))
+    _raise_for_response(_response(200, json={"ok": True}))
 
 
 def test_config_error_carries_no_status() -> None:
@@ -272,7 +272,7 @@ def test_the_sdk_exposes_the_code() -> None:
     """The error body's `code` is on the exception, beside `detail`."""
     body = {"detail": "only a run stores it", "code": "model_commit"}
     with pytest.raises(PermissionDenied) as excinfo:
-        raise_for_response(_response(403, json=body))
+        _raise_for_response(_response(403, json=body))
     assert (excinfo.value.detail, excinfo.value.code) == ("only a run stores it", "model_commit")
     assert LakanaError("x").code is None
 
@@ -292,7 +292,7 @@ def test_the_sdk_exposes_the_code() -> None:
 def test_an_unknown_code_is_kept_as_text(body: object, code: str | None) -> None:
     """A code the SDK does not know is kept as the server sent it; a missing or odd one is None."""
     with pytest.raises(NotFound) as excinfo:
-        raise_for_response(_response(404, json=body))
+        _raise_for_response(_response(404, json=body))
     assert excinfo.value.code == code
 
 
@@ -303,7 +303,7 @@ def test_a_client_newer_than_the_server_raises_server_too_old() -> None:
         "code": "client_newer_than_server",
     }
     with pytest.raises(ServerTooOld) as caught:
-        raise_for_response(_response(400, json=body))
+        _raise_for_response(_response(400, json=body))
     assert str(caught.value) == body["detail"]
     assert (caught.value.status, caught.value.code) == (400, "client_newer_than_server")
     assert ServerTooOld is lakana.ServerTooOld
@@ -312,7 +312,7 @@ def test_a_client_newer_than_the_server_raises_server_too_old() -> None:
 def test_another_400_is_not_server_too_old() -> None:
     """Only the code names the refusal: a plain 400 is a `BadRequest`."""
     with pytest.raises(LakanaError) as caught:
-        raise_for_response(_response(400, json={"detail": "no", "code": "bad_request"}))
+        _raise_for_response(_response(400, json={"detail": "no", "code": "bad_request"}))
     assert type(caught.value) is BadRequest
 
 

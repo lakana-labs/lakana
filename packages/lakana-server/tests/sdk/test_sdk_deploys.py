@@ -49,8 +49,8 @@ def test_wait_times_out(lakana_client: lakana.Client, client: TestClient) -> Non
 def test_read_resources(lakana_client: lakana.Client, client: TestClient) -> None:
     """Deployments, orphans and a missing project version."""
     create_environment(client, "dev")
-    assert lakana_client.deployments.list("dev") == []
-    assert lakana_client.orphans.list("dev").orphans == []
+    assert lakana_client.deployments.list("dev").items == []
+    assert lakana_client.orphans.list("dev").items == []
     with pytest.raises(NotFound):
         lakana_client.project_versions.get("dev", str(uuid.uuid4()))
 
@@ -95,7 +95,7 @@ def test_run_as_and_undeploy(lakana_client: lakana.Client, client: TestClient) -
     _deploy(client)
     lakana_client.principals.create("etl", "SERVICE_ACCOUNT")
     assert lakana_client.deployments.set_run_as("dev", "analytics", "etl").run_as == "etl"
-    assert lakana_client.deployments.list("dev")[0].run_as == "etl"
+    assert lakana_client.deployments.list("dev").items[0].run_as == "etl"
     lakana_client.deployments.clear_run_as("dev", "analytics")
     (deployment,) = lakana_client.deployments.list("dev")
     assert deployment.run_as is None
@@ -106,7 +106,7 @@ def test_run_as_and_undeploy(lakana_client: lakana.Client, client: TestClient) -
     lakana_client.deployments.undeploy(
         "dev", "analytics", expected_project_version_id=str(deployment.project_version_id)
     )
-    assert lakana_client.deployments.list("dev") == []
+    assert lakana_client.deployments.list("dev").items == []
     with pytest.raises(NotFound):
         lakana_client.deployments.undeploy("dev", "analytics")
 

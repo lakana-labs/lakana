@@ -28,7 +28,7 @@ def test_sdk_sets_shows_and_lists_retention(lakana_client: lakana.Client, tmp_pa
     assert table.expires_soon is True and table.expires_at == shown.expires_at
     (entry,) = lakana_client.tables.expiring("dev")
     assert (entry.namespace, entry.name) == ("bronze", "sales")
-    assert lakana_client.tables.expiring("dev", within_days=1) == []
+    assert lakana_client.tables.expiring("dev", within_days=1).items == []
 
     day = datetime.now(UTC).date() + timedelta(days=40)
     assert lakana_client.tables.set_retention("dev", "bronze.sales", on=day).on == day

@@ -390,7 +390,7 @@ def list_grants(
     wanted = action.upper() if action else None
     exact_role = role.upper() if role else None
     level = kind.upper() if kind else None
-    page = client.grants.list_page(
+    page = client.grants.list(
         principal_name=principal,
         group_name=group,
         action=wanted,

@@ -46,96 +46,48 @@ Returns: `Deploy`. The run.
 
 ### `client.deploys.list`
 
-Signature: `client.deploys.list(environment: str, *, repository: str | None = None, limit: int | None = None, cursor: str | None = None, sort: str | None = None, order: str | None = None) -> list[Deploy]`
+Signature: `client.deploys.list(environment: str | None = None, *, repository: str | None = None, sort: str | None = None, order: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[Deploy]`
 
-List an environment's deploy history, newest first.
+List one page of the deploy history of an environment, or of every environment.
 
-The deploys of one page; `list_page` also returns the cursor of the next one.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `str` | required | Environment name. |
-| `repository` | `str | None` | `None` | Only this repository's deploys. |
-| `limit` | `int | None` | `None` | Most deploys returned (1 to 1,000); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `repository` with every page. |
-| `sort` | `str | None` | `None` | The sort, as `list_page` takes it. |
-| `order` | `str | None` | `None` | ``asc`` or ``desc``, as `list_page` takes it. |
-
-Returns: `list of Deploy`. Newest first.
-
-| Error | When |
-|---|---|
-| `lakana.ValidationError` | If `limit` is outside 1 to 1,000 or `cursor` is not one the server issued for the deploys list. |
-
-### `client.deploys.list_page`
-
-Signature: `client.deploys.list_page(environment: str, *, repository: str | None = None, limit: int | None = None, cursor: str | None = None, sort: str | None = None, order: str | None = None) -> DeployPage`
-
-List one page of an environment's deploy history, with the cursor of the next page.
+`iter` walks every page. Without `environment`, the list spans the environments where you hold `READ_ENVIRONMENT`; one where you do not is left out, so that list is never refused for a missing right. Each deploy names its `environment`; `jobs` is `None` (`get` has it).
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `environment` | `str` | required | Environment name. |
+| `environment` | `str | None` | `None` | The environment; `None` for every environment you may read. |
 | `repository` | `str | None` | `None` | Only this repository's deploys. |
-| `limit` | `int | None` | `None` | Most deploys returned (1 to 1,000); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `repository` with every page. |
 | `sort` | `str | None` | `None` | What the deploys are sorted by: ``created`` (the default), ``status``, ``kind``, ``repository`` or ``who`` (whoever asked for it); the deploys of one value come newest first. Send the same sort with every page. |
-| `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for ``status``. |
-
-Returns: `DeployPage`. The deploys, newest first, and the cursor for the next page (`None` on the last).
-
-| Error | When |
-|---|---|
-| `lakana.ValidationError` | If `limit` is outside 1 to 1,000 or `cursor` is not one the server issued for the deploys list. |
-
-### `client.deploys.list_all`
-
-Signature: `client.deploys.list_all(*, environment: str | None = None, repository: str | None = None, limit: int | None = None, cursor: str | None = None, sort: str | None = None, order: str | None = None) -> DeployPage`
-
-List one page of the deploys of every environment you may read.
-
-The environments are those where you hold `READ_ENVIRONMENT`; one where you do not is left out, so this is never refused for a missing right. The order is that of `list`, over all those environments, and each deploy names its `environment`; `jobs` is `None` (`get` has it). With `environment`, this is `list_page` of that environment.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `str | None` | `None` | Only this environment; then a missing right or environment is refused as by `list`. |
-| `repository` | `str | None` | `None` | Only this repository's deploys. |
+| `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others. |
 | `limit` | `int | None` | `None` | Most deploys returned (1 to 1,000); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor` of this list. Send the same `repository` with every page. |
-| `sort` | `str | None` | `None` | The sort, as `list_page` takes it. |
-| `order` | `str | None` | `None` | ``asc`` or ``desc``, as `list_page` takes it. |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `environment`, `repository` and sort with every page. |
 
-Returns: `DeployPage`. The deploys, newest first, and the cursor for the next page (`None` on the last).
+Returns: `Page of Deploy`. The deploys, newest first, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
 | `lakana.PermissionDenied` | With `environment`, if you may not read it. |
-| `lakana.NotFound` | If `environment` or `repository` does not exist; or, with a sentence saying so, if the server is older than this package and has no `GET /api/v1/deploys`. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 1,000 or `cursor` is not one the server issued for this list. |
+| `lakana.NotFound` | If `environment` or `repository` does not exist; or, without `environment` and with a sentence saying so, if the server is older than this package and has no `GET /api/v1/deploys`. |
+| `lakana.ValidationError` | If `environment` is empty, `limit` is outside 1 to 1,000 or `cursor` is not one the server issued for this list. |
 
-### `client.deploys.iter_all`
+### `client.deploys.iter`
 
-Signature: `client.deploys.iter_all(*, environment: str | None = None, repository: str | None = None, sort: str | None = None, order: str | None = None, page_size: int = 100) -> Iterator[Deploy]`
+Signature: `client.deploys.iter(environment: str | None = None, *, repository: str | None = None, sort: str | None = None, order: str | None = None, page_size: int = 100) -> Iterator[Deploy]`
 
-Yield every deploy of every environment you may read, fetching pages as needed.
+Yield every deploy of an environment, or of every environment, page by page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `environment` | `str | None` | `None` | Only this environment. |
+| `environment` | `str | None` | `None` | The environment; `None` for every environment you may read. |
 | `repository` | `str | None` | `None` | Only this repository's deploys. |
-| `sort` | `str | None` | `None` | The sort, as `list_page` takes it. |
-| `order` | `str | None` | `None` | ``asc`` or ``desc``, as `list_page` takes it. |
+| `sort` | `str | None` | `None` | The sort, as `list` takes it. |
+| `order` | `str | None` | `None` | ``asc`` or ``desc``, as `list` takes it. |
 | `page_size` | `int` | `100` | Deploys per request (1 to 1,000). |
 
-Yields: `Deploy`. Each deploy, once, in the order of `list_all`.
-
-| Error | When |
-|---|---|
-| `lakana.NotFound` | As `list_all`. |
+Returns: `Iterator of Deploy`. Each deploy, once, in the order of `list`; raises as `list` does.
 
 ### `client.deploys.wait`
 
-Signature: `client.deploys.wait(environment: str, deploy_id: str, timeout: float | None = None, poll_interval: float = 0.25, max_interval: float = 2.0, on_update: Callable[[Deploy], None] | None = None) -> Deploy`
+Signature: `client.deploys.wait(environment: str, deploy_id: str, *, timeout: float | None = None, poll_interval: float = 0.25, max_interval: float = 2.0, on_update: Callable[[Deploy], None] | None = None) -> Deploy`
 
 Poll a run until it succeeds or fails, and until the jobs it starts are started.
 
@@ -164,15 +116,32 @@ Current project versions per repository.
 
 ### `client.deployments.list`
 
-Signature: `client.deployments.list(environment: str) -> list[Deployment]`
+Signature: `client.deployments.list(environment: str, *, limit: int | None = None, cursor: str | None = None) -> Page[Deployment]`
 
-List the current project version per repository.
+List one page of the current project version per repository, by repository.
+
+`iter` walks every page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `environment` | `str` | required | Environment name. |
+| `environment` | `str` | required | The environment. |
+| `limit` | `int | None` | `None` | Most deployments returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
-Returns: `list of Deployment`. Sorted by repository.
+Returns: `Page of Deployment`. The deployments, and the cursor of the next page (`None` on the last).
+
+### `client.deployments.iter`
+
+Signature: `client.deployments.iter(environment: str, *, page_size: int = 100) -> Iterator[Deployment]`
+
+Yield every deployment of an environment, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment. |
+| `page_size` | `int` | `100` | Deployments per request (1 to 1,000). |
+
+Returns: `Iterator of Deployment`. Each deployment of an environment, once; raises as `list` does.
 
 ### `client.deployments.set_run_as`
 
@@ -238,32 +207,32 @@ Tables earlier project versions produced that current ones do not.
 
 ### `client.orphans.list`
 
-Signature: `client.orphans.list(environment: str, *, limit: int | None = None, cursor: str | None = None) -> Orphans`
+Signature: `client.orphans.list(environment: str, *, limit: int | None = None, cursor: str | None = None) -> OrphanPage`
 
-List one page of the orphans visible to the caller.
+List one page of the orphans visible to you, by repository, then table.
 
-An orphan that was dropped and can still be restored is listed with ``exists=False``. `iter` walks every page.
+`iter` walks every page. An orphan that was dropped and can still be restored is listed with ``exists=False``.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `environment` | `str` | required | Environment name. |
+| `environment` | `str` | required | The environment. |
 | `limit` | `int | None` | `None` | Most orphans returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
-Returns: `Orphans`. Readable orphans, a hidden count and the cursor of the next page.
+Returns: `Page of Orphan`. The orphans, and the cursor of the next page (`None` on the last).
 
 ### `client.orphans.iter`
 
 Signature: `client.orphans.iter(environment: str, *, page_size: int = 100) -> Iterator[Orphan]`
 
-Yield every orphan visible to the caller, fetching pages as needed.
+Yield every orphan visible to you, fetching pages as needed.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `environment` | `str` | required | Environment name. |
+| `environment` | `str` | required | The environment. |
 | `page_size` | `int` | `100` | Orphans per request (1 to 1,000). |
 
-Returns: `Iterator of Orphan`. Each orphan, once, in repository and table order.
+Returns: `Iterator of Orphan`. Each orphan visible to you, once; raises as `list` does.
 
 ## `client.stored_credentials`
 
@@ -273,20 +242,37 @@ The lines of stored project versions that look like a credential, until marked r
 
 ### `client.stored_credentials.list`
 
-Signature: `client.stored_credentials.list(environment: str) -> list[StoredCredential]`
+Signature: `client.stored_credentials.list(environment: str, *, limit: int | None = None, cursor: str | None = None) -> Page[StoredCredential]`
 
-List the stored credentials of an environment that no one has marked rotated.
+List one page of the stored credentials no one has marked rotated, newest first.
+
+`iter` walks every page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `environment` | `str` | required | Environment name. |
+| `environment` | `str` | required | The environment. |
+| `limit` | `int | None` | `None` | Most credentials returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
-Returns: `list of StoredCredential`. Newest first.
+Returns: `Page of StoredCredential`. The credentials, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
 | `lakana.PermissionDenied` | If you may not read the environment. |
 | `lakana.NotFound` | If the environment does not exist. |
+
+### `client.stored_credentials.iter`
+
+Signature: `client.stored_credentials.iter(environment: str, *, page_size: int = 100) -> Iterator[StoredCredential]`
+
+Yield every stored credential no one has marked rotated, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment. |
+| `page_size` | `int` | `100` | Credentials per request (1 to 1,000). |
+
+Returns: `Iterator of StoredCredential`. Each stored credential no one has marked rotated, once; raises as `list` does.
 
 ### `client.stored_credentials.mark_rotated`
 

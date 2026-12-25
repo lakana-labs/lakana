@@ -10,6 +10,7 @@ from typing import Annotated, Any
 
 import typer
 
+from lakana._http import WHOLE_LIST_PAGE
 from lakana._models import (
     AbTestChange,
     Deploy,
@@ -431,7 +432,11 @@ def list_stored_credentials(ctx: typer.Context, env: _ENV = None) -> None:
         Environment.
     """
     state = state_of(ctx)
-    rows = state.client().stored_credentials.list(resolve_environment(state, env))
+    rows = list(
+        state.client().stored_credentials.iter(
+            resolve_environment(state, env), page_size=WHOLE_LIST_PAGE
+        )
+    )
     _output.emit(
         state,
         rows,
@@ -668,12 +673,9 @@ def list_deploys(
         raise CliError("Choose one: --env ENV or --all-environments.")
     deploys = state.client().deploys
     environment = None if all_environments else resolve_environment(state, env)
-    if environment is None:
-        page = deploys.list_all(repository=repo, limit=limit, cursor=cursor, sort=sort, order=order)
-    else:
-        page = deploys.list_page(
-            environment, repository=repo, limit=limit, cursor=cursor, sort=sort, order=order
-        )
+    page = deploys.list(
+        environment, repository=repo, limit=limit, cursor=cursor, sort=sort, order=order
+    )
     columns = [
         "id",
         "repository",
@@ -768,7 +770,9 @@ def _list_deployments(ctx: typer.Context, env: str | None) -> None:
     """
     state = state_of(ctx)
     env = env or ctx.meta.get(_GROUP_ENV)
-    rows = state.client().deployments.list(resolve_environment(state, env))
+    rows = list(
+        state.client().deployments.iter(resolve_environment(state, env), page_size=WHOLE_LIST_PAGE)
+    )
     _output.emit(
         state,
         rows,
@@ -976,7 +980,7 @@ def _deployment(client: Client, environment: str, repository: str) -> Deployment
     Deployment or None
         The deployment, or `None` when the repository is not deployed.
     """
-    listed = client.deployments.list(environment)
+    listed = client.deployments.iter(environment, page_size=WHOLE_LIST_PAGE)
     return next((found for found in listed if found.repository == repository), None)
 
 
@@ -1298,7 +1302,9 @@ def orphans(
         resolve_environment(state, env), limit=limit, cursor=cursor
     )
     if state.output == "json":
-        _output.print_json(report)
+        _output.print_json(
+            {"orphans": report.items, "hidden": report.hidden, "next_cursor": report.next_cursor}
+        )
     else:
         _output.emit(
             state,
@@ -1309,7 +1315,7 @@ def orphans(
                     o.kind or "",
                     "exists" if o.exists else "dropped, restorable",
                 )
-                for o in report.orphans
+                for o in report.items
             ],
         )
         if report.hidden:

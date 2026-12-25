@@ -169,7 +169,7 @@ class _Stack:
             The values of `id`, sorted.
         """
         rows = self.admin.sql(
-            f"SELECT id FROM {table} ORDER BY id", environment, timeout=60
+            environment, f"SELECT id FROM {table} ORDER BY id", timeout=60
         ).to_pylist()
         return [row["id"] for row in rows]
 
@@ -315,7 +315,7 @@ def test_a_bound_tokens_write_run_into_another_table_is_refused_by_the_worker(
         stack.client(attempt.token) as task,
         pytest.raises(SdkPermissionDenied, match=r"gold\.scores"),
     ):
-        task.sql("SELECT 1::BIGINT AS id", environment, into="gold.fresh", mode="create")
+        task.sql(environment, "SELECT 1::BIGINT AS id", into="gold.fresh", mode="create")
     with Session(stack.db) as session:
         token = session.execute(
             select(TaskToken).where(TaskToken.task_run_id == attempt.task_run_id)
@@ -593,7 +593,7 @@ def test_a_reclaim_fails_a_running_query_stamped_by_a_bound_token(stack: _Stack)
         ).scalar_one()
     with stack.client(attempt.token) as task:
         assert task.sql(
-            "SELECT id FROM bronze.events ORDER BY id", environment, timeout=60
+            environment, "SELECT id FROM bronze.events ORDER BY id", timeout=60
         ).to_pylist() == [
             {"id": 1},
             {"id": 2},
@@ -619,7 +619,7 @@ def test_a_reclaim_fails_a_running_query_stamped_by_a_bound_token(stack: _Stack)
             WORKER_LOST_WRITE_MESSAGE,
         )
     with stack.client(attempt.token) as task, pytest.raises(AuthenticationError):
-        task.sql("SELECT id FROM bronze.events", environment, timeout=60)
+        task.sql(environment, "SELECT id FROM bronze.events", timeout=60)
 
 
 def test_minting_for_another_principal_needs_instance_admin_also_through_a_group(
@@ -636,13 +636,19 @@ def test_minting_for_another_principal_needs_instance_admin_also_through_a_group
     admin.groups.add_member(group, operator)
     admin.grants.grant(group=group, role="ADMIN", kind="INSTANCE")
     with stack.client(admin.tokens.issue(minter, "pat").token) as as_minter:
-        own = as_minter.task_tokens.mint(minter, environment, ["gold.x"], 60)
+        own = as_minter.task_tokens.mint(
+            environment, principal=minter, asset_scope=["gold.x"], ttl_seconds=60
+        )
         assert own.token.startswith("lakana_task_")
         for name in (subject, "nobody-" + unique_name()):
             with pytest.raises(SdkPermissionDenied, match="only for itself"):
-                as_minter.task_tokens.mint(name, environment, ["gold.x"], 60)
+                as_minter.task_tokens.mint(
+                    environment, principal=name, asset_scope=["gold.x"], ttl_seconds=60
+                )
     with stack.client(admin.tokens.issue(operator, "pat").token) as as_operator:
-        minted = as_operator.task_tokens.mint(subject, environment, ["gold.x"], 60)
+        minted = as_operator.task_tokens.mint(
+            environment, principal=subject, asset_scope=["gold.x"], ttl_seconds=60
+        )
     with stack.client(minted.token) as as_subject:
         assert as_subject.whoami().name == subject
     with Session(stack.db) as session:

@@ -49,16 +49,14 @@ client.tables.create("dev", "bronze.sales", schema=schema)
 data = pa.table({"id": [1, 2, 3], "region": ["eu", "us", "eu"]}, schema=schema)
 client.tables.append("dev", "bronze.sales", data)
 
-result = client.sql(
-    "SELECT region, count(*) AS n FROM bronze.sales GROUP BY region", environment="dev"
-)
+result = client.sql("dev", "SELECT region, count(*) AS n FROM bronze.sales GROUP BY region")
 print(result)
 ```
 
 `client.sql(...)` submits a query, waits for it to finish, and returns the result as a
 `pyarrow.Table` in one call; `client.queries.submit(...)` returns a `QueryRun` handle for
 polling or waiting explicitly when you need more control. `run.cancel()` (or
-`client.queries.cancel(query_id, environment)`) cancels a queued query and asks the worker to stop a
+`client.queries.cancel(environment, query_id)`) cancels a queued query and asks the worker to stop a
 running one; it returns the `QueryStatus` after the request. A cancelled query has the status
 `CANCELLED`, and `run.wait()` then raises `QueryFailed` with `cause == "cancelled"`. `client.sql`
 does not cancel when your code is interrupted.
@@ -76,7 +74,7 @@ frame = pl.DataFrame({"id": [1, 2, 3], "region": ["eu", "us", "eu"]})
 client.tables.create("dev", "bronze.sales_pl", schema=frame.schema)
 client.tables.append("dev", "bronze.sales_pl", frame)
 
-df = pl.from_arrow(client.sql("SELECT * FROM bronze.sales_pl", environment="dev"))
+df = pl.from_arrow(client.sql("dev", "SELECT * FROM bronze.sales_pl"))
 ```
 
 polars exports text and bytes as Arrow `string_view`/`binary_view`; the SDK sends them as
@@ -93,16 +91,16 @@ worker, under your own grants, and commits once: readers see the old table or th
 never a mix.
 
 ```python
-client.sql("SELECT * FROM bronze.sales", environment="dev", into="silver.sales", mode="create")
+client.sql("dev", "SELECT * FROM bronze.sales", into="silver.sales", mode="create")
 client.sql(
+    "dev",
     "SELECT region, count(*) AS n FROM silver.sales GROUP BY region",
-    environment="dev",
     into="gold.daily",
     mode="replace",  # a full refresh, in one snapshot
 )
 status = client.sql(
+    "dev",
     "SELECT * FROM bronze.events",
-    environment="dev",
     into="silver.events",
     mode="append",
     incremental_key="ts",  # appends only rows past the table's max(ts)
@@ -298,8 +296,8 @@ lakana search orders --kind column --limit 10 [--offset N]  # tables, columns, d
   anyone else gets a 404. `query wait` cancels someone else's query too if you hold `MANAGE_ENVIRONMENT`. See <https://lakana-labs.github.io/lakana/how-to/stop-a-query/>.
 - `lakana query list` shows your queries (everyone's with `MANAGE_ENVIRONMENT`): running first, then
   queued in the order they are taken, with the reason each waits; never the SQL or the error text.
-  SDK: `client.queries.list(environment, include_ended=False, limit=100)` returns `QueryListEntry`
-  objects.
+  SDK: `client.queries.iter(environment, include_ended=False)` yields `QueryListEntry` objects, and
+  `client.queries.list(environment)` returns one page of them.
 - A query that is `QUEUED` says why: `lakana query status ID` shows `waiting_for`; `lakana sql` and
   `lakana query wait` print `Waiting: <reason>` on stderr after 3 seconds and again when the
   reason changes (nothing with `--output json`); `lakana runs show` has a `waiting_for` column
@@ -416,7 +414,7 @@ waits. Exit codes: 0 success; 13 failed
 or cancelled; 14 timed out; 7 a run is already active. `--select` globs match dotted table names and
 `*` crosses namespace dots (see <https://lakana-labs.github.io/lakana/how-to/projects/>). SDK: `client.runs.*`, `client.scheduler.status()`. `lakana worker list` (admin) shows the registered
 workers, `alive` or `lost`, the work each takes (`takes`: `all`, `interactive` or `pipeline`) and what
-each is doing; SDK: `client.workers.list()` returns `WorkerInfo` objects, with `WorkerInfo.takes`.
+each is doing; SDK: `client.workers.iter()` yields `WorkerInfo` objects, with `WorkerInfo.takes`.
 
 ### Jobs
 

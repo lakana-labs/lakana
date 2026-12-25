@@ -9,8 +9,8 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from typing import Any
 
-from lakana._http import HttpTransport, every_page, json_page, query_params
-from lakana._models import Namespace, NamespacePage
+from lakana._http import HttpTransport, every_page, page_of, query_params
+from lakana._models import Namespace, Page
 from lakana._routes import ROUTES
 from lakana.errors import ValidationError
 
@@ -31,15 +31,6 @@ def _namespace_from_json(data: dict[str, Any]) -> Namespace:
     return Namespace(path=data["path"], properties=data["properties"])
 
 
-_NamespaceList = list[Namespace]
-"""Alias for `list[Namespace]`, resolved at module scope.
-
-`Namespaces` defines a method named `list`, which shadows the builtin
-`list` for any bare `list[...]` annotation written *inside* the class body —
-this alias is resolved before that happens, and referenced by name instead.
-"""
-
-
 class Namespaces:
     """The `namespaces` resource of the platform API.
 
@@ -56,8 +47,8 @@ class Namespaces:
         self,
         environment: str,
         namespace: str,
-        properties: dict[str, str] | None = None,
         *,
+        properties: dict[str, str] | None = None,
         break_glass_reason: str | None = None,
     ) -> Namespace:
         """Create a namespace.
@@ -128,48 +119,7 @@ class Namespaces:
         depth: int | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> _NamespaceList:
-        """List the namespaces in an environment, in path order.
-
-        The namespaces of one page; `list_page` also returns the cursor of the next one, and
-        `iter` walks every page.
-
-        Parameters
-        ----------
-        environment
-            The environment name.
-        parent
-            Dot-joined path; only the namespaces below it, at every depth.
-        depth
-            ``1`` keeps only the direct children of `parent` (the top level without one).
-        limit
-            Most namespaces returned (1 to 1,000); `None` leaves it to the server (100).
-        cursor
-            A previous page's `next_cursor`. Send the same `parent` and `depth`.
-
-        Returns
-        -------
-        list of Namespace
-            The namespaces of this page.
-
-        Raises
-        ------
-        lakana.errors.NotFound
-            If the environment does not exist.
-        """
-        return self.list_page(
-            environment, parent=parent, depth=depth, limit=limit, cursor=cursor
-        ).items
-
-    def list_page(
-        self,
-        environment: str,
-        *,
-        parent: str | None = None,
-        depth: int | None = None,
-        limit: int | None = None,
-        cursor: str | None = None,
-    ) -> NamespacePage:
+    ) -> Page[Namespace]:
         """List one page of the namespaces, with the cursor of the next page.
 
         Parameters
@@ -188,7 +138,7 @@ class Namespaces:
 
         Returns
         -------
-        NamespacePage
+        Page of Namespace
             The namespaces, and the cursor for the next page (`None` on the last).
 
         Raises
@@ -203,11 +153,7 @@ class Namespaces:
             path_params={"env": environment},
             params=query_params(parent=parent, depth=depth, limit=limit, cursor=cursor),
         )
-        page = json_page(response)
-        return NamespacePage(
-            items=[_namespace_from_json(item) for item in page.items],
-            next_cursor=page.next_cursor,
-        )
+        return page_of(response, _namespace_from_json)
 
     def iter(
         self,
@@ -236,7 +182,7 @@ class Namespaces:
             Each namespace, once.
         """
         return every_page(
-            lambda cursor: self.list_page(
+            lambda cursor: self.list(
                 environment, parent=parent, depth=depth, limit=page_size, cursor=cursor
             )
         )

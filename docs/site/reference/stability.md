@@ -41,7 +41,8 @@ the Apache Iceberg specification, not this page.
 
 **Promised:** the names the [SDK reference](sdk/index.md) documents. That is every name the
 `lakana` package exports, the client with the resource objects reached through it and their
-methods, the data classes those methods return and take, and the documented modules
+methods, the data classes those methods return and take (`lakana.types` exports every one), and
+the documented modules
 `lakana.errors`, `lakana.ml`, `lakana.assets` and `lakana.ingest` ([The ingest helpers](ingest.md)).
 What an asset reads from its parameter `ctx` is promised too, as
 [The asset's context](python-assets.md#the-assets-context) documents it; the class behind it is not.
@@ -54,7 +55,8 @@ What an asset reads from its parameter `ctx` is promised too, as
   list: each module promises the names in its `__all__`, the rest are its helpers.
 - Building a data class by position. Build one by keyword (`ModelFeature(name="amount", type="BIGINT")`,
   not `ModelFeature("amount", "BIGINT")`): a new field may come in any position.
-- Where a data class is imported from, when the reference does not name a public module for it.
+- Importing a data class from anywhere but the name the reference gives, `lakana.types.X` or
+  `lakana.X`: the module it is defined in (`lakana._models`, `lakana.resources`) may change.
 
 **Breaking:** a documented name, method, parameter or field is removed or renamed; a parameter
 becomes required, changes position or changes its default; a method returns another type, or a
@@ -170,7 +172,7 @@ instead, and the deprecated form keeps working until then.
 | Surface | Where you see it |
 |---|---|
 | REST API | `deprecated: true` in the OpenAPI document, and the `Deprecation` and `Sunset` headers on every answer of a deprecated route ([Deprecations](rest-api.md#deprecations)) |
-| Python SDK | a `DeprecationWarning` that names the method by its full path (`client.grants.list_page`) and points at the line of your code that called it; the [SDK reference](sdk/index.md) marks the name as deprecated |
+| Python SDK | a `DeprecationWarning` that names the method by its full path (such as `client.tables.get`) and points at the line of your code that called it; the [SDK reference](sdk/index.md) marks the name as deprecated |
 | Command line | one line on standard error per deprecated command or option you typed, in table and JSON mode, for example `lakana: "repo add" is deprecated since 2026-12-07 and is removed in 1.0.0; use "repo create".` Standard output is unchanged, so `--output json` still parses. The old spelling is hidden from `--help`; the [command line reference](cli.md) lists it under the command |
 | Project files | for a key of `lakana.yaml` (also when it is set under `environments.<name>`), of the `/* lakana */` header of an SQL asset or a check, or of a file under `translations/` or `glossary/`: a warning of the deploy and the dry run that names the file, the line, the key and what to write instead; the deploy succeeds. The decorators of Python assets, the access file and the templates of `lakana init` have no such warning; a deprecation there is announced in the changelog and the upgrade notes only |
 | Settings | a warning in the log of the server and the worker at start-up, with the code [`setting_deprecated`](log-events.md); the old environment variable is still read under the new name, which the [settings reference](settings.md) gives with the old one. If both names are set to different values, the process does not start and names both |

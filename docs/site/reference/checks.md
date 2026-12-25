@@ -516,7 +516,7 @@ The others are the failure of the query, after it was queued.
 | What | SDK | Route |
 |---|---|---|
 | The results of one run | `client.checks.for_run(env, run_id)` | `GET /api/v1/environments/{env}/runs/{run_id}/checks` |
-| The rows a check found in a run | `client.checks.rows(run_id, check, environment=env)`; wait with `.wait()`, fetch with `.result()` | `POST /api/v1/environments/{env}/runs/{run_id}/checks/rows` with the body `{"check": "silver.orders/unique_id"}` |
+| The rows a check found in a run | `client.checks.rows(env, run_id, check)`; wait with `.wait()`, fetch with `.result()` | `POST /api/v1/environments/{env}/runs/{run_id}/checks/rows` with the body `{"check": "silver.orders/unique_id"}` |
 | The results of an environment | `client.checks.list(env, table=..., limit=..., cursor=...)` for one page, `client.checks.iter(env, table=...)` for all | `GET /api/v1/environments/{env}/checks?table=&limit=&cursor=` |
 
 The first and the last route return `{"items": [...], "next_cursor": ...}`, with `limit` from 1

@@ -72,8 +72,12 @@ class SeaweedFsContainer(DockerContainer):
         )
         self.with_exposed_ports(self.port)
         self.with_copy_into_container(identity_config.encode(), "/etc/seaweedfs/s3.json")
+        # Without a limit of its own the server takes the free disk space, about one volume per
+        # free gigabyte. A bucket asks for seven and the server's own log for as many, so on a
+        # nearly full disk every upload answers 500. Volumes are not allocated ahead.
         self.with_command(
             f"server -s3 -s3.port={self.port} -s3.config=/etc/seaweedfs/s3.json "
+            "-volume.max=200 "
             "-dir=/data -ip.bind=0.0.0.0"
         )
 

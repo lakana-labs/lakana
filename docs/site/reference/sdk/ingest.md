@@ -192,3 +192,89 @@ Pages by number: ``?page=1``, ``?page=2``, … until a page without records.
 | `start` | `int` | The first page's number (0 or 1 for most APIs). |
 | `size_param` | `str | None` | The query parameter of the page size, such as ``per_page``; with `size`. |
 | `size` | `int | None` | The page size to ask for; with `size_param`. |
+
+## `lakana.ingest.files.DEFAULT_MAX_BYTES`
+
+Value: `268435456`
+
+The default of `max_file_bytes` and `max_total_bytes`, in bytes: the server's default cap on one write.
+
+## `lakana.ingest.files.SOURCE_MODIFIED`
+
+Value: `'_source_modified'`
+
+The column `read` adds with ``since=``: each row's file's modification time, UTC.
+
+## `lakana.ingest.CapExceeded`
+
+Subclass of `lakana.ingest.IngestError`.
+
+A read went past one of its limits; the same read would again.
+
+## `lakana.ingest.ConnectionChanged`
+
+Subclass of `lakana.ingest.IngestError`.
+
+The connection changed while the task ran; the next attempt fetches it again.
+
+## `lakana.ingest.ConnectionNotDeclared`
+
+Subclass of `lakana.ingest.IngestError`.
+
+The asset asked for a connection it does not declare; every attempt would.
+
+## `lakana.ingest.ConnectionRefused`
+
+Subclass of `lakana.ingest.IngestError`.
+
+The server refused the fetch of a connection; the message is the server's.
+
+## `lakana.ingest.ConnectionSetupError`
+
+Subclass of `lakana.ingest.UsageError`.
+
+The connection is configured in a way the helper cannot use; fixing the connection fixes it.
+
+A connection of another kind than the helper reads, a missing or malformed secret, a token endpoint or a CA certificate that does not work: every attempt would fail the same way, and the error names the connection, so its page shows the run.
+
+## `lakana.ingest.DirectoryError`
+
+Subclass of `lakana.ingest.IngestError`.
+
+A path or pattern the walker refuses, or a file it cannot read; every attempt would.
+
+## `lakana.ingest.FileShapeError`
+
+Subclass of `lakana.ingest.SourceError`.
+
+The files themselves are wrong (types, columns or content); the same files fail again.
+
+## `lakana.ingest.IngestError`
+
+Subclass of `Exception`.
+
+An error of a `lakana.ingest` helper; the message names the connection, never a secret.
+
+Every helper (`connections.get`, `files.read`, `files.list`, `rest.read`, `sql.read`) sets `connection` to the connection it was called with, for every error it raises but `ConnectionNotDeclared` and a `UsageError` that is a mistake in the asset's code (a `ConnectionSetupError`, the connection's own configuration, names it). A run that fails with such an error records the connection, and the connection's page shows the run. An error the asset raises itself names none, unless the asset sets it.
+
+## `lakana.ingest.SourceError`
+
+Subclass of `lakana.ingest.IngestError`.
+
+The source answered with an error; the message says what it said.
+
+## `lakana.ingest.SourceRefused`
+
+Subclass of `lakana.ingest.SourceError`.
+
+The source refused the connection's credential, its certificate, or the request itself.
+
+A store or server that answers "authentication failed", a certificate that is not trusted, or a redirect a helper does not follow: every attempt would end the same way, so the message names the next step instead.
+
+## `lakana.ingest.UsageError`
+
+Subclass of `lakana.ingest.IngestError`.
+
+The call's arguments, or how the connection or the worker is set up, are wrong.
+
+An empty query, a `params=` or `paginate=` that does not fit, a trust bundle the worker cannot read: every attempt would fail the same way. A mistake in the asset's code or the worker's setup names no connection; `ConnectionSetupError`, for the connection's own configuration, does.

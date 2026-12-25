@@ -75,13 +75,13 @@ def test_start_get_list_log_and_wait(lakana_client: lakana.Client, client: TestC
     assert lakana_client.scheduler.status().active_runs == 0
 
 
-def test_failed_and_list_all_against_the_real_app(
+def test_failed_and_list_without_an_environment_against_the_real_app(
     lakana_client: lakana.Client, client: TestClient
 ) -> None:
     """Both cross-environment reads reach the real routes and read their bodies."""
     _deploy(client)
     run = lakana_client.runs.start("dev", "analytics")
-    assert lakana_client.runs.failed().items == ()
+    assert lakana_client.runs.failed().items == []
     _finish(client, run.id, RunStatus.FAILED, TaskStatus.FAILED)
     now = datetime.now(UTC)
     with Session(client.app.state.engine) as session:
@@ -92,18 +92,18 @@ def test_failed_and_list_all_against_the_real_app(
             t.finished_at = now
         session.commit()
     failed = lakana_client.runs.failed()
-    assert failed.truncated is False
+    assert failed.next_cursor is None
     (entry,) = failed.items
     assert (entry.run.id, entry.run.environment, entry.run.status) == (run.id, "dev", "failed")
     assert (entry.task, entry.failure is not None) == ("silver.clean", True)
     assert entry.run.total_tasks == 1
     assert lakana_client.runs.failed(environment="dev", limit=1).items == failed.items
-    page = lakana_client.runs.list_all(status="failed")
+    page = lakana_client.runs.list(status="failed")
     assert ([r.id for r in page.items], page.next_cursor) == ([run.id], None)
-    assert [r.id for r in lakana_client.runs.iter_all(environment="dev", page_size=1)] == [run.id]
-    assert lakana_client.runs.list_all(status="queued").items == []
+    assert [r.id for r in lakana_client.runs.iter("dev", page_size=1)] == [run.id]
+    assert lakana_client.runs.list(status="queued").items == []
     with pytest.raises(ValidationError):
-        lakana_client.runs.list_all(limit=0)
+        lakana_client.runs.list(limit=0)
 
 
 def test_wait_raises_run_failed_and_times_out(
@@ -254,9 +254,9 @@ def test_the_query_list_returns_entries_without_sql(
         json={"name": "dev", "storage": {"scheme": "file", "root": "file:///tmp/sdk-list"}},
         headers=AUTH_HEADER,
     )
-    first = lakana_client.queries.submit("SELECT 'needle_77'", "dev")
-    second = lakana_client.queries.submit("SELECT 2", "dev")
-    entries = lakana_client.queries.list("dev")
+    first = lakana_client.queries.submit("dev", "SELECT 'needle_77'")
+    second = lakana_client.queries.submit("dev", "SELECT 2")
+    entries = lakana_client.queries.list("dev").items
     assert [e.id for e in entries] == [first.id, second.id]
     assert entries[0].submitter == "admin"
     assert (entries[0].kind, entries[0].target, entries[0].status) == ("read", None, "QUEUED")
@@ -309,7 +309,7 @@ def test_checks_are_typed(lakana_client: lakana.Client, client: TestClient) -> N
     """Both methods, `iter`, and the task fields come back typed; an older server's body works."""
     from datetime import datetime
 
-    from lakana.resources.runs import run_from_json
+    from lakana.resources.runs import _run_from_json
     from tests.api.platform.test_runs import _store_checks
 
     _deploy(client)
@@ -381,10 +381,10 @@ def test_checks_are_typed(lakana_client: lakana.Client, client: TestClient) -> N
             }
         ],
     }
-    (old,) = run_from_json(body).tasks
+    (old,) = _run_from_json(body).tasks
     assert (old.kind, old.checks, old.kept_check) == ("asset", (), False)
     body["tasks"][0].update(kind="source_check", kept_check=True)
-    (kept,) = run_from_json(body).tasks
+    (kept,) = _run_from_json(body).tasks
     assert (kept.kind, kept.kept_check) == ("source_check", True)
 
 
@@ -399,7 +399,7 @@ def test_the_rows_of_a_check_come_back_as_the_handle_of_a_query(
     run = lakana_client.runs.start("dev", "analytics")
     _store_failed_check(client, run.id)
 
-    handle = lakana_client.checks.rows(run.id, _CHECK, environment="dev")
+    handle = lakana_client.checks.rows("dev", run.id, _CHECK)
 
     assert isinstance(handle, QueryRun)
     assert (handle.environment, handle.status().status) == ("dev", "QUEUED")
@@ -416,10 +416,10 @@ def test_the_rows_of_a_check_raise_the_sdks_errors(
     run = lakana_client.runs.start("dev", "analytics")
 
     with pytest.raises(NotFound, match="has no result for the check"):
-        lakana_client.checks.rows(run.id, _CHECK, environment="dev")
+        lakana_client.checks.rows("dev", run.id, _CHECK)
     _store_failed_check(client, run.id, snapshot=None)
     with pytest.raises(Conflict, match="has no rows to show"):
-        lakana_client.checks.rows(run.id, _CHECK, environment="dev")
+        lakana_client.checks.rows("dev", run.id, _CHECK)
 
 
 def test_a_failed_tasks_failure_and_a_runs_failed_task_count_reach_the_sdk(

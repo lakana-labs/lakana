@@ -163,7 +163,7 @@ for item in client.saved_queries.iter():  # every environment
 
 shown = client.saved_queries.get("dev", saved.id)
 if shown.sql is not None:  # None when you may not read it
-    run = client.queries.submit(shown.sql, environment="dev")
+    run = client.queries.submit("dev", shown.sql)
     # update replaces every field, the SQL included, so it needs the SQL you read.
     client.saved_queries.update(
         "dev", saved.id, name="Orders by state", sql=shown.sql, visibility="private"

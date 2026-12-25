@@ -100,7 +100,7 @@ def list_namespaces(
         `--cursor`.
     """
     state = state_of(ctx)
-    page = state.client().namespaces.list_page(
+    page = state.client().namespaces.list(
         resolve_environment(state, env), parent=parent, depth=depth, limit=limit, cursor=cursor
     )
     _output.emit(state, page.items, droppable=["properties"])

@@ -113,28 +113,28 @@ def test_an_older_servers_token_reads_them_as_none() -> None:
     )
 
 
-def test_list_all_sends_owner_and_reads_the_next_cursor() -> None:
-    """`list_all_page` asks `GET /api/v1/tokens` with the filters and keeps the next cursor."""
+def test_tokens_of_every_owner_send_the_paging_and_read_the_next_cursor() -> None:
+    """Without a principal, `list` asks `GET /api/v1/tokens` and keeps the next cursor."""
     seen: list[httpx.Request] = []
     tokens = _tokens([([_ROW], "next-1")], seen)
 
-    page = tokens.list_all_page(owner="bob", limit=5, cursor="c0")
+    page = tokens.list(limit=5, cursor="c0")
 
     assert seen[0].url.path == "/api/v1/tokens"
-    assert dict(seen[0].url.params) == {"owner": "bob", "limit": "5", "cursor": "c0"}
+    assert dict(seen[0].url.params) == {"limit": "5", "cursor": "c0"}
     assert page.next_cursor == "next-1"
     assert [t.owner for t in page.items] == ["bob"]
-    assert [t.key_id for t in tokens.list_all()] == ["k1"]
 
 
-def test_iter_all_follows_every_page() -> None:
-    """`iter_all` fetches pages until the cursor runs out."""
+def test_tokens_of_a_principal_follow_every_page() -> None:
+    """`iter` with a principal reads that principal's own list, page after page."""
     seen: list[httpx.Request] = []
     second = {**_ROW, "key_id": "k2"}
     tokens = _tokens([([_ROW], "p2"), ([second], None)], seen)
 
-    assert [t.key_id for t in tokens.iter_all(owner="bob", page_size=1)] == ["k1", "k2"]
-    assert dict(seen[1].url.params) == {"owner": "bob", "limit": "1", "cursor": "p2"}
+    assert [t.key_id for t in tokens.iter(principal="bob", page_size=1)] == ["k1", "k2"]
+    assert {r.url.path for r in seen} == {"/api/v1/principals/bob/tokens"}
+    assert dict(seen[1].url.params) == {"limit": "1", "cursor": "p2"}
 
 
 _TASK_ROW: dict[str, Any] = {
@@ -179,11 +179,11 @@ def _task_tokens(
 
 
 def test_task_tokens_list_sends_environment_and_reads_the_next_cursor() -> None:
-    """`list_page` asks `GET /api/v1/task-tokens` with the filters and keeps the next cursor."""
+    """`list` asks `GET /api/v1/task-tokens` with the filters and keeps the next cursor."""
     seen: list[httpx.Request] = []
     tokens = _task_tokens([([_TASK_ROW, {**_TASK_ROW, "run_id": None}], "next-1")], seen)
 
-    page = tokens.list_page(environment="dev", limit=5, cursor="c0")
+    page = tokens.list(environment="dev", limit=5, cursor="c0")
 
     assert seen[0].url.path == "/api/v1/task-tokens"
     assert dict(seen[0].url.params) == {"environment": "dev", "limit": "5", "cursor": "c0"}

@@ -7,11 +7,12 @@ outside the environment it is scoped to.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, whole_list
-from lakana._models import Secret, SecretCreate
+from lakana._http import HttpTransport, every_page, page_of, query_params
+from lakana._models import Page, Secret, SecretCreate
 from lakana._routes import ROUTES
 
 
@@ -48,15 +49,6 @@ def _secret_from_json(data: dict[str, Any]) -> Secret:
     )
 
 
-_SecretList = list[Secret]
-"""Alias for `list[Secret]`, resolved at module scope.
-
-`Secrets` defines a method named `list`, which shadows the builtin `list`
-for any bare `list[...]` annotation written *inside* the class body — this
-alias is resolved before that happens, and referenced by name instead.
-"""
-
-
 class Secrets:
     """The `secrets` resource of the platform API.
 
@@ -74,6 +66,7 @@ class Secrets:
         environment: str,
         name: str,
         values: dict[str, str],
+        *,
         kind: str | None = None,
         target: str | None = None,
     ) -> Secret:
@@ -119,28 +112,55 @@ class Secrets:
         )
         return _secret_from_json(response.json())
 
-    def list(self, environment: str) -> _SecretList:
-        """List an environment's active secrets.
+    def list(
+        self, environment: str, *, limit: int | None = None, cursor: str | None = None
+    ) -> Page[Secret]:
+        """List one page of an environment's active secrets.
+
+        `iter` walks every page.
 
         Parameters
         ----------
         environment
-            The environment whose secrets to list.
+            The environment.
+        limit
+            Most secrets returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`.
 
         Returns
         -------
-        list of Secret
-            Every active secret in this environment.
+        Page of Secret
+            The secrets, and the cursor of the next page (`None` on the last).
 
         Raises
         ------
         lakana.errors.NotFound
             If the environment does not exist.
         """
-        found = whole_list(
-            self._transport, ROUTES["secrets.list"], path_params={"environment_name": environment}
+        response = self._transport.request(
+            ROUTES["secrets.list"],
+            path_params={"environment_name": environment},
+            params=query_params(limit=limit, cursor=cursor),
         )
-        return [_secret_from_json(item) for item in found.items]
+        return page_of(response, _secret_from_json)
+
+    def iter(self, environment: str, *, page_size: int = 100) -> Iterator[Secret]:
+        """Yield every active secret of an environment, fetching pages as needed.
+
+        Parameters
+        ----------
+        environment
+            The environment.
+        page_size
+            Secrets per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of Secret
+            Each active secret of an environment, once; raises as `list` does.
+        """
+        return every_page(lambda cursor: self.list(environment, limit=page_size, cursor=cursor))
 
     def rotate(self, environment: str, name: str, values: dict[str, str]) -> Secret:
         """Rotate a secret's value.
@@ -191,7 +211,7 @@ class Secrets:
             path_params={"environment_name": environment, "secret_name": name},
         )
 
-    def bind(self, environment: str, name: str, kind: str, target: str | None = None) -> Secret:
+    def bind(self, environment: str, name: str, kind: str, *, target: str | None = None) -> Secret:
         """Bind a secret to the one use it may serve.
 
         Parameters

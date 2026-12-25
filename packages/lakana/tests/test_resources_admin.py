@@ -18,12 +18,12 @@ from lakana._config import ResolvedConfig
 from lakana._http import HttpTransport
 from lakana._models import (
     AuditEvent,
-    AuditEventPage,
     ColumnMask,
     Grant,
     Group,
     IssuedToken,
     MintedTaskToken,
+    Page,
     Principal,
     ProviderLink,
     RowFilter,
@@ -115,7 +115,7 @@ def test_principals_list_parses_every_item() -> None:
     principals = Principals(_transport(handler))
     result = principals.list()
 
-    assert result == [Principal(name="admin", type="USER", is_active=True)]
+    assert result.items == [Principal(name="admin", type="USER", is_active=True)]
 
 
 def test_principals_read_whether_someone_holds_or_held_admin() -> None:
@@ -237,7 +237,7 @@ def test_groups_list_parses_every_item() -> None:
     groups = Groups(_transport(handler))
     result = groups.list()
 
-    assert result == [Group(name="engineers")]
+    assert result.items == [Group(name="engineers")]
 
 
 def test_groups_list_members_parses_each_principal() -> None:
@@ -256,7 +256,7 @@ def test_groups_list_members_parses_each_principal() -> None:
 
     result = Groups(_transport(handler)).list_members("engineers")
 
-    assert result == [Principal(name="bob", type="USER", is_active=True)]
+    assert result.items == [Principal(name="bob", type="USER", is_active=True)]
 
 
 def test_groups_delete_sends_a_delete() -> None:
@@ -343,9 +343,9 @@ def test_tokens_list_parses_every_item_including_last_used_at() -> None:
         )
 
     tokens = Tokens(_transport(handler))
-    result = tokens.list("bob")
+    result = tokens.list(principal="bob")
 
-    assert result == [
+    assert result.items == [
         Token(key_id="k1", name="laptop", last_used_at=datetime(2024, 1, 1, tzinfo=UTC)),
         Token(key_id="k2", name="ci", last_used_at=None),
     ]
@@ -377,7 +377,7 @@ def test_task_tokens_mint_sends_the_expected_body() -> None:
         return httpx.Response(201, json={"key_id": "t1", "token": "lakana_task_t1_supersecret"})
 
     task_tokens = TaskTokens(_transport(handler))
-    result = task_tokens.mint("bob", "dev", ["bronze.*"], 300)
+    result = task_tokens.mint("dev", principal="bob", asset_scope=["bronze.*"], ttl_seconds=300)
 
     assert seen["method"] == "POST"
     assert seen["path"] == "/api/v1/task-tokens"
@@ -385,6 +385,27 @@ def test_task_tokens_mint_sends_the_expected_body() -> None:
         b'{"principal":"bob","environment":"dev","asset_scope":["bronze.*"],"ttl_seconds":300}'
     )
     assert result == MintedTaskToken(key_id="t1", token="lakana_task_t1_supersecret")
+
+
+@pytest.mark.parametrize(
+    ("args", "options"),
+    [
+        (("alice", "prod", ["gold.*"], 300), {}),
+        (("alice", "prod"), {"asset_scope": ["gold.*"], "ttl_seconds": 300}),
+        (("alice",), {"environment": "prod", "asset_scope": ["gold.*"], "ttl_seconds": 300}),
+    ],
+)
+def test_a_mint_in_the_order_of_0_25_is_refused_without_a_request(
+    args: tuple[object, ...], options: dict[str, object]
+) -> None:
+    """It would name the environment as the principal: a live token of the wrong identity."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"{request.method} {request.url} was sent")
+
+    mint: Any = TaskTokens(_transport(handler)).mint
+    with pytest.raises(TypeError, match="mint"):
+        mint(*args, **options)
 
 
 def test_task_tokens_mint_for_another_principal_surfaces_permission_denied() -> None:
@@ -397,7 +418,9 @@ def test_task_tokens_mint_for_another_principal_surfaces_permission_denied() -> 
         )
 
     with pytest.raises(PermissionDenied, match="only for itself"):
-        TaskTokens(_transport(handler)).mint("bob", "dev", ["bronze.*"], 300)
+        TaskTokens(_transport(handler)).mint(
+            "dev", principal="bob", asset_scope=["bronze.*"], ttl_seconds=300
+        )
 
 
 def test_task_tokens_revoke_sends_a_delete() -> None:
@@ -561,7 +584,6 @@ def test_row_filters_list_sends_only_the_given_filters() -> None:
         "environment": "dev",
         "namespace": "gold",
         "table": "customers",
-        "limit": "100",
     }
 
 
@@ -673,7 +695,7 @@ def test_column_masks_list_sends_only_the_given_filters() -> None:
     column_masks = ColumnMasks(_transport(handler))
     column_masks.list(group_name="admins")
 
-    assert seen["params"] == {"group_name": "admins", "limit": "100"}
+    assert seen["params"] == {"group_name": "admins"}
 
 
 def test_column_masks_revoke_sends_a_delete() -> None:
@@ -733,10 +755,10 @@ _POLICY_ROW = {
 def test_a_policy_list_follows_the_cursor_to_the_last_page(
     kind: type[RowFilters] | type[ColumnMasks],
 ) -> None:
-    """`list` returns every match, reading page after page until no cursor comes."""
+    """`iter` returns every match, reading page after page until no cursor comes."""
     seen, transport = _policy_pages(_POLICY_ROW)
 
-    listed = kind(transport).list(environment="dev")
+    listed = kind(transport).iter(environment="dev")
 
     assert [policy.id for policy in listed] == ["a", "b", "c"]
     assert seen == [
@@ -749,11 +771,11 @@ def test_a_policy_list_follows_the_cursor_to_the_last_page(
 def test_a_policy_list_page_sends_the_limit_and_returns_the_cursor(
     kind: type[RowFilters] | type[ColumnMasks],
 ) -> None:
-    """`list_page` reads one page and names the next; `iter` walks every page."""
+    """`list` reads one page and names the next; `iter` walks every page."""
     seen, transport = _policy_pages(_POLICY_ROW)
     policies = kind(transport)
 
-    page = policies.list_page(limit=2, group_name="analysts")
+    page = policies.list(limit=2, group_name="analysts")
 
     assert ([policy.id for policy in page.items], page.next_cursor) == (["a", "b"], "c2")
     assert seen == [{"group_name": "analysts", "limit": "2"}]
@@ -832,7 +854,7 @@ def test_secrets_list_parses_every_item() -> None:
         )
 
     secrets = Secrets(_transport(handler))
-    result = secrets.list("dev")
+    result = secrets.list("dev").items
 
     assert result[0].name == "s3-creds"
     assert (result[0].format_version, result[0].key_id) == (1, "env")
@@ -893,7 +915,7 @@ def test_secrets_read_a_response_from_a_server_that_predates_the_format_fields(c
     elif call == "rotate":
         result = secrets.rotate("dev", "s3-creds", {"k": "v"})
     else:
-        result = secrets.list("dev")[0]
+        result = secrets.list("dev").items[0]
 
     assert (result.format_version, result.key_id) == (1, "env")
 
@@ -939,7 +961,7 @@ def _event_json(event_id: str) -> dict[str, Any]:
     }
 
 
-def test_audit_events_list_sends_the_default_limit_and_no_other_filters() -> None:
+def test_audit_events_list_without_arguments_sends_none() -> None:
     """`audit_events.list` always sends `limit`, omitting unset filters."""
     seen: dict[str, Any] = {}
 
@@ -952,7 +974,7 @@ def test_audit_events_list_sends_the_default_limit_and_no_other_filters() -> Non
     audit_events.list()
 
     assert seen["path"] == "/api/v1/audit-events"
-    assert seen["params"] == {"limit": "100"}
+    assert seen["params"] == {}
 
 
 def test_audit_events_list_sends_given_filters_and_isoformats_datetimes() -> None:
@@ -985,7 +1007,7 @@ def test_audit_events_list_sends_given_filters_and_isoformats_datetimes() -> Non
         "limit": "10",
         "cursor": "c0",
     }
-    assert result == AuditEventPage(
+    assert result == Page(
         items=[
             AuditEvent(
                 id="e1",
@@ -1155,9 +1177,13 @@ def test_sdk_reads_the_subject_and_tolerates_an_older_server() -> None:
 
         transport = _transport(handler)
         return (
-            Grants(transport).list()[0],
-            RowFilters(transport).list(environment="dev", namespace="gold", table="customers")[0],
-            ColumnMasks(transport).list(environment="dev", namespace="gold", table="customers")[0],
+            Grants(transport).list().items[0],
+            RowFilters(transport)
+            .list(environment="dev", namespace="gold", table="customers")
+            .items[0],
+            ColumnMasks(transport)
+            .list(environment="dev", namespace="gold", table="customers")
+            .items[0],
         )
 
     grant_read, filter_read, mask_read = read(named)

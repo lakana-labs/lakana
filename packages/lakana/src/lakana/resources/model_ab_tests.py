@@ -16,11 +16,10 @@ from lakana._models import (
     AbTest,
     AbTestArmSize,
     AbTestHistoryEntry,
-    AbTestHistoryPage,
-    AbTestPage,
     AbTestRun,
     AbTestRunPage,
     AbTestSizes,
+    Page,
 )
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse
@@ -97,7 +96,7 @@ def _sizes(data: Any) -> AbTestSizes:  # ruff: ignore[any-type]
     )
 
 
-def ab_test_from_json(data: object) -> AbTest:
+def _ab_test_from_json(data: object) -> AbTest:
     """Build an `AbTest` from the platform API's JSON body.
 
     Parameters
@@ -133,7 +132,7 @@ def ab_test_from_json(data: object) -> AbTest:
         raise InvalidResponse(_ODD.format(what="a model's A/B test")) from None
 
 
-def ab_test_change_from_json(data: object) -> AbTestHistoryEntry:
+def _ab_test_change_from_json(data: object) -> AbTestHistoryEntry:
     """Build an `AbTestHistoryEntry` from the platform API's JSON body.
 
     Parameters
@@ -166,7 +165,7 @@ def ab_test_change_from_json(data: object) -> AbTestHistoryEntry:
         raise InvalidResponse(_ODD.format(what="a change of an A/B test")) from None
 
 
-def ab_test_run_from_json(data: object) -> AbTestRun:
+def _ab_test_run_from_json(data: object) -> AbTestRun:
     """Build an `AbTestRun` from the platform API's JSON body.
 
     Parameters
@@ -268,7 +267,7 @@ class ModelAbTestRuns:
         if isinstance(hidden, bool) or not isinstance(hidden, int):
             raise InvalidResponse(_ODD.format(what="a page of an A/B test's group sizes"))
         return AbTestRunPage(
-            items=[ab_test_run_from_json(item) for item in items],
+            items=[_ab_test_run_from_json(item) for item in items],
             next_cursor=next_cursor,
             hidden_tables=hidden,
         )
@@ -345,7 +344,7 @@ class ModelAbTests:
         status: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> AbTestPage:
+    ) -> Page[AbTest]:
         """List one page of a model's A/B tests, the newest started first.
 
         `iter` walks every page.
@@ -365,7 +364,7 @@ class ModelAbTests:
 
         Returns
         -------
-        AbTestPage
+        Page of AbTest
             Each test with its arms, its start, and the group sizes of its newest scoring run;
             and the cursor of the next page (`None` on the last).
 
@@ -386,9 +385,7 @@ class ModelAbTests:
             params=query_params(status=status, limit=limit, cursor=cursor),
         )
         items, next_cursor = _page(response, "the list of a model's A/B tests")
-        return AbTestPage(
-            items=[ab_test_from_json(item) for item in items], next_cursor=next_cursor
-        )
+        return Page(items=[_ab_test_from_json(item) for item in items], next_cursor=next_cursor)
 
     def iter(
         self,
@@ -453,7 +450,7 @@ class ModelAbTests:
             ROUTES["models.ab_tests.get"],
             path_params=self._params(environment, qualified_name, test),
         )
-        return ab_test_from_json(_object(response, "a model's A/B test"))
+        return _ab_test_from_json(_object(response, "a model's A/B test"))
 
     # jscpd:ignore-start -- documented in the words of ModelAbTestRuns.list; the code differs
     def history(
@@ -464,7 +461,7 @@ class ModelAbTests:
         *,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> AbTestHistoryPage:
+    ) -> Page[AbTestHistoryEntry]:
         """List one page of the changes of an A/B test, newest first.
 
         `iter_history` walks every page.
@@ -484,7 +481,7 @@ class ModelAbTests:
 
         Returns
         -------
-        AbTestHistoryPage
+        Page of AbTestHistoryEntry
             Each change: what, the arms before and after, the share of entities that changed
             arm, when, the commit and who; and the cursor of the next page (`None` on the last).
 
@@ -506,8 +503,8 @@ class ModelAbTests:
             params=query_params(limit=limit, cursor=cursor),
         )
         items, next_cursor = _page(response, "the changes of an A/B test")
-        return AbTestHistoryPage(
-            items=[ab_test_change_from_json(item) for item in items], next_cursor=next_cursor
+        return Page(
+            items=[_ab_test_change_from_json(item) for item in items], next_cursor=next_cursor
         )
 
     # jscpd:ignore-end

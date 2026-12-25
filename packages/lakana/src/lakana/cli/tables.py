@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 
 import lakana
+from lakana._http import WHOLE_LIST_PAGE
 from lakana._languages import canonical_language
 from lakana._models import (
     CheckHealth,
@@ -313,7 +314,7 @@ def _list_dropped_across(
             "--search, --name, --under, --model-kind, --all-environments, --sort and --order do "
             "not apply to --dropped without NAMESPACE: leave them out, or give NAMESPACE."
         )
-    page = state.client().tables.list_dropped_page(
+    page = state.client().tables.list_dropped(
         resolve_environment(state, env), limit=limit, cursor=cursor
     )
     _output.emit(
@@ -504,7 +505,11 @@ def list_tables(
     if dropped:
         _output.emit(
             state,
-            state.client().tables.list_dropped(environment, namespace),
+            list(
+                state.client().tables.iter_dropped(
+                    environment, namespace=namespace, page_size=WHOLE_LIST_PAGE
+                )
+            ),
             columns=["name", "namespace", "dropped_at", "purge_after", "restorable", "uuid"],
             droppable=["uuid", "namespace"],
             derived={"restorable": _restorable_cell},
@@ -732,7 +737,11 @@ def _listed(
         Any other refusal, unchanged.
     """
     try:
-        return state.client().tables.list(environment, namespace, model_kind=model_kind, lang=lang)
+        return list(
+            state.client().tables.iter(
+                environment, namespace, model_kind=model_kind, lang=lang, page_size=WHOLE_LIST_PAGE
+            )
+        )
     except ValidationError as exc:
         _refuse_kind(exc, model_kind)
         raise
@@ -2638,7 +2647,7 @@ def expiring(
     state = state_of(ctx)
     environment = resolve_environment(state, env)
     days = None if within is None else _retention.parse_within(within)
-    page = state.client().tables.expiring_page(
+    page = state.client().tables.expiring(
         environment, within_days=days, namespace=namespace, limit=limit, cursor=cursor
     )
     found = page.items

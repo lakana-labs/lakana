@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from lakana._http import HttpTransport, every_page, is_missing_route, query_params
-from lakana._models import RelatedTerm, Term, TermLink, TermPage, known_fields
+from lakana._models import Page, RelatedTerm, Term, TermLink, known_fields
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse, NotFound, reworded
 from lakana.resources.artifacts import _ODD_ANSWER, _object
@@ -46,8 +46,8 @@ def _term_from_json(data: object) -> Term:
         raise InvalidResponse(_ODD_ANSWER.format(what="a term")) from None
 
 
-def _page_from_json(data: dict[str, Any]) -> TermPage:
-    """Build a `TermPage` from a `TermPage` body.
+def _page_from_json(data: dict[str, Any]) -> Page[Term]:
+    """Build a `Page` from a `TermPage` body.
 
     Parameters
     ----------
@@ -56,7 +56,7 @@ def _page_from_json(data: dict[str, Any]) -> TermPage:
 
     Returns
     -------
-    TermPage
+    Page of Term
         The page.
 
     Raises
@@ -71,7 +71,7 @@ def _page_from_json(data: dict[str, Any]) -> TermPage:
     cursor = data.get("next_cursor")
     if cursor is not None and not isinstance(cursor, str):
         raise odd
-    return TermPage(items=[_term_from_json(item) for item in items], next_cursor=cursor)
+    return Page(items=[_term_from_json(item) for item in items], next_cursor=cursor)
 
 
 def _no_routes(error: NotFound, what: str, issue: int) -> NotFound:
@@ -123,7 +123,7 @@ class Terms:
         lang: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> TermPage:
+    ) -> Page[Term]:
         """List one page of an environment's glossary terms, sorted by key.
 
         Parameters
@@ -147,7 +147,7 @@ class Terms:
 
         Returns
         -------
-        TermPage
+        Page of Term
             The terms, and the cursor of the next page (`None` on the last).
 
         Raises

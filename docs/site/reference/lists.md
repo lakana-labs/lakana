@@ -267,19 +267,32 @@ How much text a new event stores is set on the server and every worker:
 
 | What | SDK | Route |
 |---|---|---|
-| Runs, one page of runs | `client.runs.list(env, ...)`; `client.runs.list_page(env, ...)` also returns the cursor | `GET /api/v1/environments/{env}/runs?repository=&status=&trigger=&job=&since=&limit=&cursor=` |
+| One page of runs | `client.runs.list(env, ...)` | `GET /api/v1/environments/{env}/runs?repository=&status=&trigger=&job=&since=&limit=&cursor=` |
 | Every run that matches | `client.runs.iter(env, ...)` | the same route, page by page |
-| Queries | `client.queries.list(env, ...)`; `client.queries.list_page(env, ...)` | `GET /api/v1/environments/{env}/queries?include_ended=&status=&submitter=&origin=&since=&limit=&cursor=` |
-| Queries of every environment | `client.queries.list_all(...)`; `client.queries.iter_all(...)` | `GET /api/v1/queries?environment=&include_ended=&status=&submitter=&origin=&since=&limit=&cursor=`; answers `{"items": [...], "next_cursor": ...}` |
+| Queries | `client.queries.list(env, ...)`; `client.queries.iter(env, ...)` | `GET /api/v1/environments/{env}/queries?include_ended=&status=&submitter=&origin=&since=&limit=&cursor=` |
+| Queries of every environment | `client.queries.list(...)`; `client.queries.iter(...)`, without an environment | `GET /api/v1/queries?environment=&include_ended=&status=&submitter=&origin=&since=&limit=&cursor=`; answers `{"items": [...], "next_cursor": ...}` |
 | Environments where you may query | `client.queries.environments()` | `GET /api/v1/queries/environments`; answers `{"items": [{"name": ..., "protected": ...}], "next_cursor": ...}`, by name |
-| Deploys | `client.deploys.list(env, ...)`; `client.deploys.list_page(env, ...)` | `GET /api/v1/environments/{env}/deploys?repository=&limit=&cursor=` |
-| Dropped tables of an environment | `client.tables.list_dropped_page(env, ...)`; `client.tables.iter_dropped(env)` | `GET /api/v1/environments/{env}/dropped-tables?limit=&cursor=`; answers `{"items": [...], "next_cursor": ...}` |
-| Expiring tables | `client.tables.expiring(env, ...)`; `client.tables.expiring_page(env, ...)`; `client.tables.iter_expiring(env, ...)` | `GET /api/v1/environments/{env}/expiring-tables?within_days=&namespace=&limit=&cursor=` |
-| Namespaces | `client.namespaces.list(env, ...)`; `client.namespaces.list_page(env, ...)`; `client.namespaces.iter(env, ...)` | `GET /api/v1/environments/{env}/namespaces?parent=&depth=&limit=&cursor=` |
+| Deploys | `client.deploys.list(env, ...)`; `client.deploys.iter(env, ...)` | `GET /api/v1/environments/{env}/deploys?repository=&limit=&cursor=` |
+| Dropped tables of an environment | `client.tables.list_dropped(env, ...)`; `client.tables.iter_dropped(env)` | `GET /api/v1/environments/{env}/dropped-tables?limit=&cursor=`; answers `{"items": [...], "next_cursor": ...}` |
+| Expiring tables | `client.tables.expiring(env, ...)`; `client.tables.iter_expiring(env, ...)` | `GET /api/v1/environments/{env}/expiring-tables?within_days=&namespace=&limit=&cursor=` |
+| Namespaces | `client.namespaces.list(env, ...)`; `client.namespaces.iter(env, ...)` | `GET /api/v1/environments/{env}/namespaces?parent=&depth=&limit=&cursor=` |
 
-The routes answer `{"items": [...], "next_cursor": ...}` ([Paging](#paging)). `list` returns the rows of
-one page; `list_page` returns a page with `items` and `next_cursor`. The SDK takes a status or
-trigger as one word or a list of words, and `since` as a `datetime` with a time zone.
+The routes answer `{"items": [...], "next_cursor": ...}` ([Paging](#paging)). Every list of the SDK
+works in one way:
+
+- **`list(..., limit=None, cursor=None)`** returns one `Page`: `items`, and `next_cursor`, which is
+  `None` on the last page. A page can be looped over and has a length, both of its own items only.
+  Without `limit` it holds up to 100. `lakana.types.Page` is its class.
+- **`iter(..., page_size=100)`** yields every item and asks for the next page when it needs one.
+  Use it when you want all of them.
+- **Another list of the same resource** has its noun in both names: `client.groups.list_members(name)`
+  and `client.groups.iter_members(name)`.
+- **Every environment:** where the environment may be left out (connections, deploys, queries, runs
+  and saved queries), the list is of every environment you may read. An empty text is refused, so
+  a variable that is not set never lists everything by accident.
+
+The SDK takes a status or trigger as one word or a list of words, and `since` as a `datetime`
+with a time zone.
 
 ```python
 from datetime import UTC, datetime
@@ -287,13 +300,13 @@ from datetime import UTC, datetime
 import lakana
 
 client = lakana.Client()
-page = client.runs.list_page(
+page = client.runs.list(
     "dev", status=["failed", "cancelled"], since=datetime(2026, 10, 18, tzinfo=UTC), limit=50
 )
-for run in page.items:
+for run in page:
     print(run.id, run.status, run.job)
 if page.next_cursor is not None:
-    more = client.runs.list_page(
+    more = client.runs.list(
         "dev",
         status=["failed", "cancelled"],
         since=datetime(2026, 10, 18, tzinfo=UTC),

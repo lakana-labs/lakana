@@ -15,6 +15,7 @@ from typing import Annotated, Any
 
 import typer
 
+from lakana._http import WHOLE_LIST_PAGE
 from lakana.cli import _output
 from lakana.cli._override import OVERRIDE_MANAGED, OVERRIDE_REASON, override_reason
 from lakana.cli._state import CliError, confirm, parse_key_values, state_of
@@ -129,7 +130,7 @@ def list_rules(ctx: typer.Context) -> None:
     state = state_of(ctx)
     _output.emit(
         state,
-        state.client().ci_trust_rules.list(),
+        list(state.client().ci_trust_rules.iter(page_size=WHOLE_LIST_PAGE)),
         columns=_LIST_COLUMNS,
         droppable=["conditions", "principal"],
     )
@@ -385,7 +386,7 @@ def explain(
     """
     state = state_of(ctx)
     report = state.client().ci_trust_rules.explain(
-        _read_claims(claims), environment=env, repository=repo, issuer=issuer
+        env, _read_claims(claims), repository=repo, issuer=issuer
     )
     if state.output == "json":
         _output.print_json(report)

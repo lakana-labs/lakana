@@ -651,14 +651,28 @@ caller's own second manifest as for a full server.
 
 - **Signature order:** the environment first, then the ids, then `*` and every optional argument
   (keyword-only): `client.tables.get(environment, qualified_name, *, lang=None)`. An
-  instance-wide call takes `environment=None` on the same method, not a second method.
-  *(ratchet: `sdk-environment-first`, `sdk-optional-keyword-only`, on the methods reached
-  through `lakana.Client`)*
-- **Paging:** `list(...)` returns one `Page[T]` (`items`, `next_cursor`; iterable and sized over
-  its items, so `for x in client.<resource>.list(...)` works) and `iter(...)` yields every item
-  across pages. `client.audit_events.list(...)` (one `AuditEventPage`) and
-  `client.audit_events.iter(...)` are the nearest today; the generic `Page[T]` is phase 2's. No `list_page`, `list_all`, `list_all_page` or
-  `iter_all` (phase 2 deprecates the existing ones, such as `client.grants.list_page`).
+  instance-wide call takes `environment=None` on the same method, not a second method. An empty
+  environment is refused before any request (`check_environment` in `lakana/_http.py`): a variable
+  that is not set must not ask for everything. The rule reads the signature and the route, not a
+  list of names: an environment may be keyword-only where it defaults to `None` and is a filter, or
+  where every argument is keyword-only (`client.row_filters.create(*, …)`). It is a filter when the
+  method needs no id by position (`client.audit_events.list(*, environment=None)`), or when the
+  route of the method's name in `lakana/_routes.py` takes it as a query parameter
+  (`client.principals.permissions(name, *, environment=None)`). `env` and
+  `environment_name` count as an environment too. Where two texts in the wrong order would make a
+  credential for the wrong principal, the principal is keyword-only although required
+  (`client.task_tokens.mint(environment, *, principal, asset_scope, ttl_seconds)`). *(ratchet: `sdk-environment-first`,
+  `sdk-optional-keyword-only`, on every method reached through `lakana.Client` and on those of the
+  objects it returns, such as `QueryRun.wait`)*
+- **Paging:** `list(..., *, limit=None, cursor=None)` returns one `Page[T]` (`items`,
+  `next_cursor`; iterable and sized over its items) and `iter(..., *, page_size=100)` yields every
+  item across pages, with the same filters: `client.runs.list("dev", limit=20)` and
+  `client.runs.iter("dev")`. `limit=None` leaves the number to the server. A second list of a
+  resource adds its noun to both (`list_members`, `iter_members`). A page that carries more than the
+  two fields is a subclass (`CheckResultPage.hidden`); no other page class. A caller that needs
+  every item calls `iter`, never `list`. A method that is a noun and returns a plain `list`
+  (`client.principals.grants(name)`) has read every page. No `list_page`, `list_all`,
+  `list_all_page` or `iter_all`. `packages/lakana/tests/test_paging.py` walks every pair.
   *(ratchet: `sdk-paging-name`, a `list_…` or `iter_…` name with `page` or `all` in it)*
 - **Exceptions:** every 4xx and 5xx maps to a class under `LakanaError`, exported from `lakana`.
   The existing names stay as they are (`NotFound`, `Conflict`, `AuthenticationError`,
@@ -670,7 +684,12 @@ caller's own second manifest as for a full server.
   on `code` and never on `detail`, and gives an error another text with `reworded`
   (`lakana/errors.py`), which keeps all of them.
 - **Answers:** a data class is frozen and is built by keyword; a new field may come in any
-  position (the stability page says positional construction is not promised).
+  position (the stability page says positional construction is not promised). It is defined in
+  `lakana/_models.py` or beside its resource and exported by `lakana/types.py`, the one place docs,
+  examples and docstrings import it from (the generator fails on a missing one).
+- **Helpers:** a function of `lakana/resources/` that is not promised, such as the ones that build a
+  data class from JSON, starts with an underscore, also where another module of the package imports
+  it.
 
 ### CLI
 
@@ -740,14 +759,14 @@ and a default that works for a small team on one machine. Document it in the set
 
 `scripts/house_rules.py` reads the committed REST API (`docs/site/reference/openapi.json`) and
 the contract snapshots of the SDK and the CLI (`docs/contract/sdk.json`, `docs/contract/cli.json`),
-finds every place that breaks a rule marked *(ratchet)* above, and compares them with
+with the SDK's table of routes (`packages/lakana/src/lakana/_routes.py`), finds every place that breaks a rule marked *(ratchet)* above, and compares them with
 `scripts/house-rules-baseline.json`. It runs in the `conventional` check on every pull request
 and in `scripts/tests/test_house_rules.py`. Only the platform API (`/api/`) is checked, not the
 Iceberg REST routes; a deprecated route, SDK method, command or option is not checked, since it
-is the old form kept working until v1.0.0. The SDK rules cover the methods reached through
-`lakana.Client`; the functions of `lakana.ml` and `lakana.ingest` (in the snapshot since #1046)
-and the methods of the objects the client returns (`QueryRun.result`, `TableUpload.add`, …) are
-not checked yet.
+is the old form kept working until v1.0.0. The SDK rules cover every method of the snapshot:
+those reached through `lakana.Client` and those of the objects it returns (`QueryRun.wait`). The
+functions of `lakana`, `lakana.ml` and `lakana.ingest` are not checked: they have no environment
+and no list, and a decorator such as `lakana.asset(function=None, *, …)` needs its position.
 
 Every REST entry is named by route, with path parameters written `{}` as `scripts/openapi_diff.py`
 compares paths (`DELETE /api/v1/environments/{}`), and a value by the route and the properties

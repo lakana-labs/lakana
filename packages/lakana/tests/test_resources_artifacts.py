@@ -36,9 +36,9 @@ from lakana._models import (
     ArtifactFile,
     ArtifactKept,
     ArtifactUpload,
-    ArtifactUploadPage,
     ArtifactVersion,
     DeletedArtifactVersion,
+    Page,
 )
 from lakana.errors import (
     ArtifactCorrupt,
@@ -1347,7 +1347,7 @@ def test_a_version_must_be_a_positive_number_before_a_request_is_sent(tmp_path: 
     artifacts, paths = _download_api(_served([], is_directory=True))
     for bad in (0, -1, True, 1.5, "1"):
         with pytest.raises(ValidationError, match="A version is a positive number"):
-            artifacts.version("dev", "models.churn", bad)  # ty: ignore[invalid-argument-type]
+            artifacts.version("dev", "models.churn", version=bad)  # ty: ignore[invalid-argument-type]
     assert paths == []
 
 
@@ -1365,10 +1365,10 @@ def test_list_get_and_versions_parse() -> None:
 
     http = httpx.Client(transport=httpx.MockTransport(handle), base_url=_CONFIG.url)
     artifacts = Artifacts(HttpTransport(_CONFIG, http_client=http))
-    assert artifacts.list("dev") == [
+    assert artifacts.list("dev").items == [
         Artifact("churn", "models", "u", "ARTIFACT", 2, 3, 9, "2026-10-04T12:00:00Z")
     ]
-    assert artifacts.list("dev", "models")[0].name == "churn"
+    assert artifacts.list("dev", namespace="models").items[0].name == "churn"
     assert artifacts.get("dev", "models.churn").current_version == 2
     assert [v.version for v in artifacts.versions("dev", "models.churn")] == [5, 2]
     assert seen == [
@@ -1413,8 +1413,8 @@ def test_list_uploads_parses_a_page_and_sends_its_filters() -> None:
 
     http = httpx.Client(transport=httpx.MockTransport(handle), base_url=_CONFIG.url)
     artifacts = Artifacts(HttpTransport(_CONFIG, http_client=http))
-    page = artifacts.list_uploads("dev", "models.churn", limit=5, cursor="zzz")
-    assert page == ArtifactUploadPage(
+    page = artifacts.list_uploads("dev", qualified_name="models.churn", limit=5, cursor="zzz")
+    assert page == Page(
         items=[
             ArtifactUpload(
                 upload_id="3f2b9c1e-5a4d-4c8e-9b1a-0d6e7f8a9b02",
@@ -1428,7 +1428,7 @@ def test_list_uploads_parses_a_page_and_sends_its_filters() -> None:
     artifacts.list_uploads("dev")
     assert seen == [
         {"name": "models.churn", "limit": "5", "cursor": "zzz"},
-        {"limit": "100"},
+        {},
     ]
 
 
@@ -1445,7 +1445,7 @@ def test_iter_uploads_follows_the_cursor_to_the_end() -> None:
 
     http = httpx.Client(transport=httpx.MockTransport(handle), base_url=_CONFIG.url)
     artifacts = Artifacts(HttpTransport(_CONFIG, http_client=http))
-    listed = list(artifacts.iter_uploads("dev", "models.churn", page_size=2))
+    listed = list(artifacts.iter_uploads("dev", qualified_name="models.churn", page_size=2))
     assert [u.upload_id[-1] for u in listed] == ["3", "2", "1"]
     assert seen == [
         {"name": "models.churn", "limit": "2"},

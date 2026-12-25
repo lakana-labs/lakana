@@ -13,11 +13,10 @@ from lakana._models import (
     AbTest,
     AbTestArmSize,
     AbTestHistoryEntry,
-    AbTestHistoryPage,
-    AbTestPage,
     AbTestRun,
     AbTestRunPage,
     AbTestSizes,
+    Page,
 )
 from lakana.errors import InvalidResponse, NotFound
 from lakana.resources.artifacts import Artifacts
@@ -173,7 +172,7 @@ def test_sdk_list_is_a_page_and_iter_walks_it() -> None:
     api = _AbTests()
     tests = api.models().ab_tests
     page = tests.list("dev", "gold.churn_model", status="running", limit=1)
-    assert isinstance(page, AbTestPage)
+    assert isinstance(page, Page)
     assert (len(page), page.next_cursor) == (1, "c1")
     assert list(page) == [
         AbTest(
@@ -211,7 +210,7 @@ def test_sdk_history_is_a_page_and_iter_history_walks_it() -> None:
     api = _AbTests()
     tests = api.models().ab_tests
     page = tests.history("dev", "gold.churn_model", "retention_jan", limit=1)
-    assert isinstance(page, AbTestHistoryPage)
+    assert isinstance(page, Page)
     assert list(page) == [
         AbTestHistoryEntry(
             change="share_changed",

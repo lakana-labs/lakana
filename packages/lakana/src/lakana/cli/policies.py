@@ -170,8 +170,8 @@ def list_row_filters(
         Only filters in this environment.
     """
     state = state_of(ctx)
-    filters = state.client().row_filters.list(
-        principal_name=principal, group_name=group, environment=env
+    filters = list(
+        state.client().row_filters.iter(principal_name=principal, group_name=group, environment=env)
     )
     _output.emit(
         state,
@@ -284,8 +284,10 @@ def list_column_masks(
         Only masks in this environment.
     """
     state = state_of(ctx)
-    masks = state.client().column_masks.list(
-        principal_name=principal, group_name=group, environment=env
+    masks = list(
+        state.client().column_masks.iter(
+            principal_name=principal, group_name=group, environment=env
+        )
     )
     _output.emit(
         state,

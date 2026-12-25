@@ -45,15 +45,32 @@ Returns: `Environment`. The environment.
 
 ### `client.environments.list`
 
-Signature: `client.environments.list(*, deleted: bool = False) -> list[Environment]`
+Signature: `client.environments.list(*, deleted: bool = False, limit: int | None = None, cursor: str | None = None) -> Page[Environment]`
 
-List every environment the caller may read.
+List one page of the environments you may read.
+
+`iter` walks every page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `deleted` | `bool` | `False` | List the deleted environments whose files are not deleted yet instead, each with its `purge_after`. |
+| `limit` | `int | None` | `None` | Most environments returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `deleted` with every page. |
 
-Returns: `list of Environment`. Every readable environment.
+Returns: `Page of Environment`. The environments, and the cursor of the next page (`None` on the last).
+
+### `client.environments.iter`
+
+Signature: `client.environments.iter(*, deleted: bool = False, page_size: int = 100) -> Iterator[Environment]`
+
+Yield every environment you may read, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `deleted` | `bool` | `False` | List the deleted environments whose files are not deleted yet instead, each with its `purge_after`. |
+| `page_size` | `int` | `100` | Environments per request (1 to 1,000). |
+
+Returns: `Iterator of Environment`. Each environment you may read, once; raises as `list` does.
 
 ### `client.environments.delete`
 
@@ -131,7 +148,7 @@ Returns: `EnvironmentStorage`. The root, the storage secret's name and the sorte
 
 ### `client.environments.update_storage`
 
-Signature: `client.environments.update_storage(name: str, options: dict[str, str] | None = None, secret_ref: str | None = None) -> Environment`
+Signature: `client.environments.update_storage(name: str, *, options: dict[str, str] | None = None, secret_ref: str | None = None) -> Environment`
 
 Update an environment's storage options and/or secret reference.
 

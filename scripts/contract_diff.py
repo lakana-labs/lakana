@@ -24,6 +24,7 @@ may stop working or do something else:
   allowed, a JSON type removed, a new or tighter bound or pattern, a setting of another type;
 - a setting no longer read by a component, or under an old name it was read by;
 - an exit code that no longer means an error it meant;
+- a changed value of a constant (``lakana.ingest.files.SOURCE_MODIFIED``);
 - a changed kind (a method that became a property) or base class of an error, or an alias
   (``lakana.ml.log_metrics``) that names another export.
 
@@ -455,6 +456,8 @@ class _Diff:
                 self.add(True, key, f"{name} {base.get(name)} is now {head.get(name)}")
         if base.get("kind") == head.get("kind") and base.get("of") != head.get("of"):
             self.add(True, key, f"of {base.get('of')} is now {head.get('of')}")
+        if "value" in base and "value" in head and base["value"] != head["value"]:
+            self.add(True, key, f"value {base['value']!r} is now {head['value']!r}")
         marker, now = base.get("deprecated"), head.get("deprecated")
         if now is not None and marker is None:
             self.add(

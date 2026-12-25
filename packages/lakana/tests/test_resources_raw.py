@@ -53,7 +53,7 @@ def test_list_sends_the_folder_and_reads_a_page() -> None:
             "next_cursor": "c1",
         },
         sent=sent,
-    ).list("dev", "raw/feeds", limit=2, cursor="c0")
+    ).list("dev", path="raw/feeds", limit=2, cursor="c0")
     assert sent[0].url.path == "/api/v1/environments/dev/raw"
     assert dict(sent[0].url.params) == {"path": "raw/feeds", "limit": "2", "cursor": "c0"}
     assert page == RawPage(

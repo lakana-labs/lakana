@@ -276,7 +276,7 @@ def test_local_pipeline_end_to_end(stack: _Stack, sdk: tuple[TestClient, lakana.
     assert (
         diff is not None and diff["adopted"] == ["silver.old"] and diff["added"] == ["silver.kept"]
     )
-    assert admin.deployments.list(env) == []
+    assert admin.deployments.list(env).items == []
 
     done = admin.deploys.create(env, repo)
     _work(client)
@@ -293,7 +293,7 @@ def test_local_pipeline_end_to_end(stack: _Stack, sdk: tuple[TestClient, lakana.
     second = _project(path, {})
     admin.deploys.create(env, repo)
     _work(client)
-    assert [o.table for o in admin.orphans.list(env).orphans] == ["silver.old"]
+    assert [o.table for o in admin.orphans.list(env).items] == ["silver.old"]
     again = admin.deploys.create(env, repo)
     _work(client)
     rerun = admin.deploys.wait(env, again.id, timeout=10)
@@ -306,7 +306,7 @@ def test_local_pipeline_end_to_end(stack: _Stack, sdk: tuple[TestClient, lakana.
     forward = admin.deploys.create(env, repo, kind="rollback", to_sha=second)
     _work(client)
     assert admin.deploys.wait(env, forward.id, timeout=10).resolved_sha == second
-    assert admin.deployments.list(env)[0].commit_sha == second
+    assert admin.deployments.list(env).items[0].commit_sha == second
 
 
 def test_authorization_exit_criteria(stack: _Stack, sdk: tuple[TestClient, lakana.Client]) -> None:
@@ -616,7 +616,7 @@ def test_rollback_to_previous_after_an_intervening_deploy_conflicts(
     newest = admin.deploys.wait(env, intervening.id, timeout=10)
     with pytest.raises(DeployFailed, match=CONFLICT_MESSAGE):
         admin.deploys.wait(env, back.id, timeout=10)
-    assert admin.deployments.list(env)[0].commit_sha == newest.resolved_sha
+    assert admin.deployments.list(env).items[0].commit_sha == newest.resolved_sha
 
 
 def test_ssh_repository_registers_through_the_server(

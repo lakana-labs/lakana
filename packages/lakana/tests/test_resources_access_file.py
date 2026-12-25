@@ -64,7 +64,7 @@ def test_export_sends_every_scope_and_returns_the_text() -> None:
         seen.append(request)
         return httpx.Response(200, json={"text": "version: 1\n"})
 
-    assert _access(handler).export(["prod", "staging"]) == "version: 1\n"
+    assert _access(handler).export(scopes=["prod", "staging"]) == "version: 1\n"
     assert seen[0].method == "GET"
     assert seen[0].url.path == "/api/v1/access/export"
     assert seen[0].url.query == b"scope=prod&scope=staging"

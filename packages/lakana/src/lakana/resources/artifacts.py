@@ -71,7 +71,7 @@ from lakana._http import (
     BUSY_BACKOFF_SECONDS,
     HttpTransport,
     every_page,
-    json_page,
+    page_of,
     query_params,
     retry_wait,
     whole_list,
@@ -81,11 +81,10 @@ from lakana._models import (
     ArtifactDownload,
     ArtifactFile,
     ArtifactKept,
-    ArtifactPage,
     ArtifactUpload,
-    ArtifactUploadPage,
     ArtifactVersion,
     DeletedArtifactVersion,
+    Page,
 )
 from lakana._routes import ROUTES
 from lakana.errors import (
@@ -99,9 +98,9 @@ from lakana.errors import (
     reworded,
 )
 from lakana.resources.tables import (
+    _actions_from_json,
+    _defined_by_from_json,
     _split_namespace_table,
-    actions_from_json,
-    defined_by_from_json,
 )
 
 _BLOB_TIMEOUT_SECONDS = 300.0
@@ -297,7 +296,7 @@ def _object(response: Any, what: str) -> dict[str, Any]:  # ruff: ignore[any-typ
     return data
 
 
-def artifact_from_json(data: object) -> Artifact:
+def _artifact_from_json(data: object) -> Artifact:
     """Build an `Artifact` from the platform API's JSON response body.
 
     Parameters
@@ -326,9 +325,9 @@ def artifact_from_json(data: object) -> Artifact:
             versions=int(data["versions"]),
             size_bytes=int(data["size_bytes"]),
             created_at=str(data["created_at"]),
-            defined_by=defined_by_from_json(data.get("defined_by")),
+            defined_by=_defined_by_from_json(data.get("defined_by")),
             keep_versions=data.get("keep_versions"),
-            actions=actions_from_json(data.get("actions")),
+            actions=_actions_from_json(data.get("actions")),
         )
     except (AssertionError, KeyError, TypeError, ValueError):
         raise InvalidResponse(_ODD_ANSWER.format(what="an artifact")) from None
@@ -377,7 +376,7 @@ def _file_chunks(file: LocalFile) -> Iterator[bytes]:
         raise ManifestError(CHANGED.format(path=shown(file.path)))
 
 
-def version_from_json(data: dict[str, Any]) -> ArtifactVersion:
+def _version_from_json(data: dict[str, Any]) -> ArtifactVersion:
     """Build an `ArtifactVersion` from the platform API's JSON response body.
 
     Parameters
@@ -440,7 +439,7 @@ def _version(data: dict[str, Any]) -> ArtifactVersion:
         deleted_by=data.get("deleted_by"),
         files=[ArtifactFile(f["path"], f["size"], f["sha256"]) for f in data.get("files", [])],
         deleted_versions=list(data.get("deleted_versions", [])),
-        actions=actions_from_json(data.get("actions")),
+        actions=_actions_from_json(data.get("actions")),
     )
 
 
@@ -490,7 +489,7 @@ def _whole(value: object) -> int:
     return value
 
 
-def deleted_version_from_json(data: dict[str, Any]) -> DeletedArtifactVersion:
+def _deleted_version_from_json(data: dict[str, Any]) -> DeletedArtifactVersion:
     """Build a `DeletedArtifactVersion` from the answer to a delete.
 
     Parameters
@@ -536,8 +535,8 @@ def deleted_version_from_json(data: dict[str, Any]) -> DeletedArtifactVersion:
         raise InvalidResponse(_ODD_ANSWER.format(what="a version")) from None
 
 
-def uploads_page_from_json(data: object) -> ArtifactUploadPage:
-    """Build an `ArtifactUploadPage` from the platform API's JSON response body.
+def _uploads_page_from_json(data: object) -> Page[ArtifactUpload]:
+    """Build a `Page` from the platform API's JSON response body.
 
     Parameters
     ----------
@@ -546,7 +545,7 @@ def uploads_page_from_json(data: object) -> ArtifactUploadPage:
 
     Returns
     -------
-    ArtifactUploadPage
+    Page of ArtifactUpload
         The parsed page.
 
     Raises
@@ -561,7 +560,7 @@ def uploads_page_from_json(data: object) -> ArtifactUploadPage:
         assert isinstance(items, list)  # nosec B101 -- as above
         cursor = data["next_cursor"]
         assert cursor is None or isinstance(cursor, str)  # nosec B101 -- as above
-        return ArtifactUploadPage(
+        return Page(
             items=[
                 ArtifactUpload(
                     upload_id=_word(item["upload_id"]),
@@ -817,7 +816,7 @@ class Artifacts:
             dir_fd=dir_fd,
         )
         return dataclasses.replace(
-            version_from_json(body), files_sent=sent[0], files_reused=sent[1]
+            _version_from_json(body), files_sent=sent[0], files_reused=sent[1]
         )
 
     def _store_files(
@@ -1279,11 +1278,11 @@ class Artifacts:
     def list_uploads(
         self,
         environment: str,
-        qualified_name: str | None = None,
         *,
-        limit: int = 100,
+        qualified_name: str | None = None,
+        limit: int | None = None,
         cursor: str | None = None,
-    ) -> ArtifactUploadPage:
+    ) -> Page[ArtifactUpload]:
         """List your own open uploads, newest first, one page at a time.
 
         An upload that was begun and never finished, for example after a killed process, holds
@@ -1299,15 +1298,15 @@ class Artifacts:
         qualified_name
             Only this artifact, dot-joined ``"namespace.name"``; every artifact when `None`.
         limit
-            Uploads per page, 1 to 1,000; the server refuses a value outside that with a 422.
+            Most uploads returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`, to fetch the page after it. Pass the same
             `qualified_name` with every page; `iter_uploads` does this for you.
 
         Returns
         -------
-        ArtifactUploadPage
-            Up to `limit` uploads, each with `upload_id`, `artifact`, `created_at` and
+        Page of ArtifactUpload
+            The uploads, each with `upload_id`, `artifact`, `created_at` and
             `expires_at`, and the cursor of the next page.
 
         Raises
@@ -1331,10 +1330,10 @@ class Artifacts:
             body = response.json()
         except ValueError:
             body = None
-        return uploads_page_from_json(body)
+        return _uploads_page_from_json(body)
 
     def iter_uploads(
-        self, environment: str, qualified_name: str | None = None, *, page_size: int = 100
+        self, environment: str, *, qualified_name: str | None = None, page_size: int = 100
     ) -> Iterator[ArtifactUpload]:
         """Yield every one of your open uploads, newest first, fetching pages as needed.
 
@@ -1361,7 +1360,7 @@ class Artifacts:
         """
         yield from every_page(
             lambda cursor: self.list_uploads(
-                environment, qualified_name, limit=page_size, cursor=cursor
+                environment, qualified_name=qualified_name, limit=page_size, cursor=cursor
             )
         )
 
@@ -1447,7 +1446,7 @@ class Artifacts:
             if told is None:
                 raise
             raise told from exc
-        return deleted_version_from_json(_object(response, "the deletion"))
+        return _deleted_version_from_json(_object(response, "the deletion"))
 
     def drop(
         self, environment: str, qualified_name: str, *, break_glass_reason: str | None = None
@@ -1535,7 +1534,7 @@ class Artifacts:
         response = self._transport.request(
             ROUTES["artifacts.get"], path_params=self._path_params(environment, qualified_name)
         )
-        return artifact_from_json(_object(response, "an artifact"))
+        return _artifact_from_json(_object(response, "an artifact"))
 
     def versions(self, environment: str, qualified_name: str) -> builtins.list[ArtifactVersion]:
         """List an artifact's versions, newest first, deleted ones included, without files.
@@ -1571,10 +1570,10 @@ class Artifacts:
             path_params=self._path_params(environment, qualified_name),
             what="the list of versions",
         )
-        return [version_from_json(item) for item in found.items]
+        return [_version_from_json(item) for item in found.items]
 
     def version(
-        self, environment: str, qualified_name: str, version: int | None = None
+        self, environment: str, qualified_name: str, *, version: int | None = None
     ) -> ArtifactVersion:
         """Show one version with its files.
 
@@ -1612,7 +1611,7 @@ class Artifacts:
                 "version": "current" if version is None else str(version),
             },
         )
-        return version_from_json(_object(response, "a version"))
+        return _version_from_json(_object(response, "a version"))
 
     def download(
         self,
@@ -1708,7 +1707,7 @@ class Artifacts:
         """
         if dir_fd is not None:
             check_target_name(directory)
-        found = self.version(environment, qualified_name, version)
+        found = self.version(environment, qualified_name, version=version)
         if found.deleted_at is not None:
             raise NotFound(
                 _VERSION_DELETED.format(
@@ -1840,14 +1839,14 @@ class Artifacts:
     def list(
         self,
         environment: str,
-        namespace: str | None = None,
         *,
+        namespace: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> builtins.list[Artifact]:
+    ) -> Page[Artifact]:
         """List one page of the artifacts of an environment that you may read.
 
-        `list_page` also returns the cursor of the next page, and `iter` walks every page.
+        `iter` walks every page.
 
         Parameters
         ----------
@@ -1862,47 +1861,9 @@ class Artifacts:
 
         Returns
         -------
-        list of Artifact
-            Ordered by namespace and name. An artifact you may not read is not listed.
-
-        Raises
-        ------
-        lakana.errors.PermissionDenied
-            If you may not read the environment.
-        lakana.errors.NotFound
-            If the environment does not exist.
-        lakana.errors.ValidationError
-            If `cursor` is not one the server issued.
-        lakana.errors.InvalidResponse
-            If the server's answer is not what a Lakana server sends.
-        """
-        return self.list_page(environment, namespace, limit=limit, cursor=cursor).items
-
-    def list_page(
-        self,
-        environment: str,
-        namespace: str | None = None,
-        *,
-        limit: int | None = None,
-        cursor: str | None = None,
-    ) -> ArtifactPage:
-        """List one page of the artifacts, with the cursor of the next page.
-
-        Parameters
-        ----------
-        environment
-            The environment name.
-        namespace
-            Only this dot-joined namespace path; every namespace when `None`.
-        limit
-            Most artifacts returned (1 to 1,000); `None` leaves it to the server (100).
-        cursor
-            A previous page's `next_cursor`. Send the same `namespace`.
-
-        Returns
-        -------
-        ArtifactPage
-            The artifacts, and the cursor for the next page (`None` on the last).
+        Page of Artifact
+            The artifacts, by namespace and name, and the cursor of the next page (`None` on the
+            last).
 
         Raises
         ------
@@ -1920,14 +1881,10 @@ class Artifacts:
             path_params={"env": environment},
             params=query_params(namespace=namespace, limit=limit, cursor=cursor),
         )
-        page = json_page(response, "the list of artifacts")
-        return ArtifactPage(
-            items=[artifact_from_json(item) for item in page.items],
-            next_cursor=page.next_cursor,
-        )
+        return page_of(response, _artifact_from_json, "the list of artifacts")
 
     def iter(
-        self, environment: str, namespace: str | None = None, *, page_size: int = 100
+        self, environment: str, *, namespace: str | None = None, page_size: int = 100
     ) -> Iterator[Artifact]:
         """Yield every artifact you may read, in namespace and name order, fetching pages as needed.
 
@@ -1946,5 +1903,7 @@ class Artifacts:
             Each artifact, once.
         """
         return every_page(
-            lambda cursor: self.list_page(environment, namespace, limit=page_size, cursor=cursor)
+            lambda cursor: self.list(
+                environment, namespace=namespace, limit=page_size, cursor=cursor
+            )
         )

@@ -555,6 +555,14 @@ def test_a_changed_kind_or_base_is_breaking() -> None:
     ) == ["E: base lakana.A is now Exception"]
 
 
+def test_a_changed_value_of_a_constant_is_breaking() -> None:
+    """A program compares a column with ``files.SOURCE_MODIFIED``, or stores its text."""
+    base = {"C": {"kind": "value", "value": "_modified"}}
+    head = {"C": {"kind": "value", "value": "_changed"}}
+    assert _breaking(base, head) == ["C: value '_modified' is now '_changed'"]
+    assert _breaking({"C": {"kind": "value"}}, head) == []
+
+
 def test_an_alias_removed_retargeted_or_turned_into_a_function_is_breaking() -> None:
     """``lakana.ml.log_metrics`` names ``lakana.log_metrics``; a caller relies on that."""
     alias = {"kind": "alias", "of": "lakana.log_metrics"}

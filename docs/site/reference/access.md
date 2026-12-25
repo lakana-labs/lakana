@@ -253,12 +253,12 @@ token's task tokens.
 
 | What | SDK | Route |
 |---|---|---|
-| Grants | `client.grants.list(...)`; `client.grants.list_page(...)` also returns the cursor; `client.grants.iter(...)` every grant | `GET /api/v1/grants?principal_name=&group_name=&action=&environment=&namespace=&table=&limit=&cursor=` |
+| Grants | `client.grants.list(...)` one page; `client.grants.iter(...)` every grant | `GET /api/v1/grants?principal_name=&group_name=&action=&environment=&namespace=&table=&limit=&cursor=` |
 | Permissions | `client.principals.permissions(name, environment=, namespace=, table=)` | `GET /api/v1/principals/{name}/permissions?environment=&namespace=&table=` |
 | Grants a principal holds | `client.principals.grants(name)` | `GET /api/v1/principals/{name}/grants` |
-| Principals | `client.principals.list(search=)`, `list_page`, `iter` | `GET /api/v1/principals?q=&limit=&cursor=` |
-| Groups | `client.groups.list(search=)`, `list_page`, `iter` | `GET /api/v1/groups?q=&limit=&cursor=` |
-| Every owner's live tokens | `client.tokens.list_all(owner=)`, `list_all_page`, `iter_all` | `GET /api/v1/tokens?owner=&limit=&cursor=` |
+| Principals | `client.principals.list(search=)`, `iter` | `GET /api/v1/principals?q=&limit=&cursor=` |
+| Groups | `client.groups.list(search=)`, `iter` | `GET /api/v1/groups?q=&limit=&cursor=` |
+| Every owner's live tokens | `client.tokens.list()`, `iter` | `GET /api/v1/tokens?owner=&limit=&cursor=` |
 
 The lists answer `{"items": [...], "next_cursor": ...}` ([Paging](lists.md#paging)). The
 permissions route has the same two fields, with the entries in `items`, beside `principal`,

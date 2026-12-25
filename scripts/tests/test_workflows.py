@@ -4113,6 +4113,7 @@ def _run_house_rules_step(tmp_path: Path, *, base: str, head: str) -> int:
         "docs/contract/cli.json": json.dumps(
             {"surface": "cli", "items": {"lakana things": {"kind": "group", "options": []}}}
         ),
+        "packages/lakana/src/lakana/_routes.py": "ROUTES = {}\n",
     }.items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text(text)

@@ -11,12 +11,31 @@ The server's configuration, read-only.
 
 ### `client.configuration.list`
 
-Signature: `client.configuration.list() -> list[ConfiguredSetting]`
+Signature: `client.configuration.list(*, limit: int | None = None, cursor: str | None = None) -> Page[ConfiguredSetting]`
 
-List the running server's settings. Needs the ADMIN role.
+List one page of the running server's settings. Needs the ADMIN role.
 
-Returns: `list of ConfiguredSetting`. One entry per setting, in the settings reference's order. A secret has no value: ``value`` is ``None`` and ``has_value`` says whether it is set.
+`iter` walks every page. A secret has no value: ``value`` is ``None`` and ``has_value`` says whether it is set.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `limit` | `int | None` | `None` | Most settings returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `Page of ConfiguredSetting`. The settings, in the settings reference's order, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
 | `lakana.PermissionDenied` | If you do not hold the ADMIN role on the instance with a personal credential. |
+
+### `client.configuration.iter`
+
+Signature: `client.configuration.iter(*, page_size: int = 100) -> Iterator[ConfiguredSetting]`
+
+Yield every setting of the server, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `page_size` | `int` | `100` | Settings per request (1 to 1,000). |
+
+Returns: `Iterator of ConfiguredSetting`. Each setting, once, in the settings reference's order; raises as `list` does.

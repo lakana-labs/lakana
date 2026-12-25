@@ -12,7 +12,7 @@ from lakana._config import ResolvedConfig
 from lakana._http import HttpTransport
 from lakana._models import JobNotify
 from lakana.resources.jobs import Jobs
-from lakana.resources.runs import run_from_json
+from lakana.resources.runs import _run_from_json
 
 _CONFIG = ResolvedConfig(url="http://api.example", token="lakana_pat_abc_supersecret")
 _RUN: dict[str, Any] = {
@@ -93,9 +93,9 @@ def _jobs(status: int, body: Any, seen: list[httpx.Request] | None = None) -> Jo
 
 
 def test_a_run_from_an_older_server_has_the_job_fields_at_their_defaults() -> None:
-    run = run_from_json(_RUN)
+    run = _run_from_json(_RUN)
     assert (run.job, run.trigger, run.scheduled_for, run.missed) == (None, None, None, 0)
-    scheduled = run_from_json(
+    scheduled = _run_from_json(
         {
             **_RUN,
             "job": "daily",
@@ -126,7 +126,7 @@ def test_start_reads_a_queued_run_and_a_waiting_start() -> None:
 
 def test_list_pause_and_resume_read_a_job() -> None:
     seen: list[httpx.Request] = []
-    jobs = _jobs(200, [_JOB], seen).list("dev", repository="analytics")
+    jobs = _jobs(200, [_JOB], seen).list("dev", repository="analytics").items
     assert jobs[0].waiting_for is not None and jobs[0].waiting_for.code == "job_waits"
     assert jobs[0].select == ("silver.*",)
     assert seen[0].url.params["repository"] == "analytics"
@@ -137,8 +137,8 @@ def test_list_pause_and_resume_read_a_job() -> None:
 
 
 def test_a_run_from_an_older_server_has_no_notifications_and_a_newer_one_has_them() -> None:
-    assert run_from_json(_RUN).notifications == []
-    shown = run_from_json(
+    assert _run_from_json(_RUN).notifications == []
+    shown = _run_from_json(
         {
             **_RUN,
             "notifications": [
@@ -233,7 +233,7 @@ _TRIGGERS = [
 
 def test_a_job_reads_its_triggers_and_keeps_a_kind_it_does_not_know() -> None:
     body = {**_JOB, "triggers": [*_TRIGGERS, {"kind": "after_deploy", "repository": "x"}]}
-    job = _jobs(200, [body]).list("dev")[0]
+    job = _jobs(200, [body]).list("dev").items[0]
     schedule, on_demand, later = job.triggers
     assert (schedule.kind, schedule.cron, schedule.timezone, schedule.paused) == (
         "schedule",
@@ -248,13 +248,13 @@ def test_a_job_reads_its_triggers_and_keeps_a_kind_it_does_not_know() -> None:
 
 def test_a_job_reads_the_deploy_trigger() -> None:
     body = {**_JOB, "triggers": [_TRIGGERS[0], {"kind": "deploy"}, _TRIGGERS[1]]}
-    job = _jobs(200, [body]).list("dev")[0]
+    job = _jobs(200, [body]).list("dev").items[0]
     assert [trigger.kind for trigger in job.triggers] == ["schedule", "deploy", "on_demand"]
     assert (job.triggers[1].cron, job.triggers[1].paused) == (None, None)
 
 
 def test_a_job_from_an_older_server_has_no_triggers() -> None:
-    assert _jobs(200, [_JOB]).list("dev")[0].triggers == ()
+    assert _jobs(200, [_JOB]).list("dev").items[0].triggers == ()
 
 
 def test_get_reads_one_job() -> None:
@@ -268,8 +268,8 @@ def test_get_reads_one_job() -> None:
 
 
 def test_job_reads_actions_and_an_older_server_gives_none() -> None:
-    assert _jobs(200, [_JOB]).list("dev")[0].actions == ()
-    job = _jobs(200, [{**_JOB, "actions": ["run", "pause", "resume"]}]).list("dev")[0]
+    assert _jobs(200, [_JOB]).list("dev").items[0].actions == ()
+    job = _jobs(200, [{**_JOB, "actions": ["run", "pause", "resume"]}]).list("dev").items[0]
     assert job.actions == ("run", "pause", "resume")
 
 
@@ -284,19 +284,19 @@ def test_job_reads_notify_commit_and_source_link() -> None:
             "secret": "alerts-webhook",
         },
     }
-    job = _jobs(200, [body]).list("dev")[0]
+    job = _jobs(200, [body]).list("dev").items[0]
     assert job.commit_sha == "a" * 40
     assert job.source_url is not None and job.source_url.endswith("/lakana.yaml#L1")
     assert job.notify == JobNotify(
         "slack", ("failed", "recovered", "columns_changed", "health"), "alerts-webhook"
     )
     without = {**body, "notify": {"format": "json", "events": ["failed"]}}
-    shown = _jobs(200, [without]).list("dev")[0].notify
+    shown = _jobs(200, [without]).list("dev").items[0].notify
     assert shown is not None and shown.secret is None
 
 
 def test_an_older_server_gives_none_for_them() -> None:
-    job = _jobs(200, [_JOB]).list("dev")[0]
+    job = _jobs(200, [_JOB]).list("dev").items[0]
     assert (job.commit_sha, job.source_url, job.notify) == (None, None, None)
 
 

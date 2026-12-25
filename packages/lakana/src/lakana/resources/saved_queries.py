@@ -6,8 +6,8 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, every_page, query_params
-from lakana._models import SavedQuery, SavedQueryPage
+from lakana._http import HttpTransport, every_page, page_of, query_params, request_list
+from lakana._models import Page, SavedQuery
 from lakana._routes import ROUTES
 
 
@@ -57,24 +57,24 @@ class SavedQueries:
         self,
         environment: str | None = None,
         *,
-        limit: int = 50,
+        limit: int | None = None,
         cursor: str | None = None,
         sort: str | None = None,
         order: str | None = None,
-    ) -> SavedQueryPage:
+    ) -> Page[SavedQuery]:
         """List one page of the saved queries you see, by name.
 
-        You see your own, the shared ones (``everyone``) of an environment where you may submit
-        queries, and, as an instance administrator, every one. The items carry no SQL (their
-        `sql` is `None`); `get` reads it. Without `environment`, the list spans every environment
-        you may query.
+        `iter` walks every page. You see your own, the shared ones (``everyone``) of an environment
+        where you may submit queries, and, as an instance administrator, every one. The items carry
+        no SQL (their `sql` is `None`); `get` reads it. Without `environment`, the list spans every
+        environment you may query.
 
         Parameters
         ----------
         environment
             Only this environment; `None` for every environment.
         limit
-            Most items returned (1 to 1,000).
+            Most saved queries returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor` of the same list and sort.
         sort
@@ -85,7 +85,7 @@ class SavedQueries:
 
         Returns
         -------
-        SavedQueryPage
+        Page of SavedQuery
             The saved queries, and the cursor of the next page (`None` on the last).
 
         Raises
@@ -95,25 +95,18 @@ class SavedQueries:
         lakana.errors.NotFound
             With `environment`, if it does not exist.
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 1,000, `sort` or `order` is unknown, or `cursor` is not
-            one the server issued for this list in this sort.
+            If `environment` is empty, `limit` is outside 1 to 1,000, `sort` or `order` is
+            unknown, or `cursor` is not one the server issued for this list in this sort.
         """
-        if environment is None:
-            response = self._transport.request(
-                ROUTES["saved_queries.list_all"],
-                params=query_params(limit=limit, cursor=cursor, sort=sort, order=order),
-            )
-        else:
-            response = self._transport.request(
-                ROUTES["saved_queries.list"],
-                path_params={"env": environment},
-                params=query_params(limit=limit, cursor=cursor, sort=sort, order=order),
-            )
-        body = response.json()
-        return SavedQueryPage(
-            items=[_saved_query_from_json(item) for item in body["items"]],
-            next_cursor=body["next_cursor"],
+        response = request_list(
+            self._transport,
+            one=ROUTES["saved_queries.list"],
+            every=ROUTES["saved_queries.list_all"],
+            environment=environment,
+            params=query_params(limit=limit, cursor=cursor, sort=sort, order=order),
+            instead="name an environment",
         )
+        return page_of(response, _saved_query_from_json)
 
     def iter(
         self,
@@ -121,6 +114,7 @@ class SavedQueries:
         *,
         sort: str | None = None,
         order: str | None = None,
+        page_size: int = 100,
     ) -> Iterator[SavedQuery]:
         """Yield every saved query you see, fetching pages as needed.
 
@@ -132,21 +126,18 @@ class SavedQueries:
             The sort, as `list` takes it.
         order
             ``asc`` or ``desc``, as `list` takes it.
+        page_size
+            Saved queries per request (1 to 1,000).
 
-        Yields
-        ------
-        SavedQuery
-            Each saved query, once, in the order of `list`.
-
-        Raises
-        ------
-        lakana.errors.PermissionDenied
-            As `list`.
-        lakana.errors.NotFound
-            As `list`.
+        Returns
+        -------
+        Iterator of SavedQuery
+            Each saved query, once, in the order of `list`; raises as `list` does.
         """
-        yield from every_page(
-            lambda cursor: self.list(environment, cursor=cursor, sort=sort, order=order)
+        return every_page(
+            lambda cursor: self.list(
+                environment, limit=page_size, cursor=cursor, sort=sort, order=order
+            )
         )
 
     def create(

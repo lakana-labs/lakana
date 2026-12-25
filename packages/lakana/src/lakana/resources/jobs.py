@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, query_params, whole_list
-from lakana._models import Delivery, Job, JobNotify, JobStart, Trigger, WaitingStart
+from lakana._http import HttpTransport, every_page, page_of, query_params
+from lakana._models import Delivery, Job, JobNotify, JobStart, Page, Trigger, WaitingStart
 from lakana._routes import ROUTES
-from lakana.resources.queries import waiting_for_from_json
-from lakana.resources.runs import notification_from_json, run_from_json
-
-_JobList = list[Job]
+from lakana.resources.queries import _waiting_for_from_json
+from lakana.resources.runs import _notification_from_json, _run_from_json
 
 
 def _when(value: str | None) -> datetime | None:
@@ -30,7 +29,7 @@ def _when(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value is not None else None
 
 
-def trigger_from_json(data: dict[str, Any]) -> Trigger:
+def _trigger_from_json(data: dict[str, Any]) -> Trigger:
     """Build a `Trigger` from a `TriggerOut` body.
 
     Parameters
@@ -70,7 +69,7 @@ def _notify_from_json(data: dict[str, Any] | None) -> JobNotify | None:
     return JobNotify(format=data["format"], events=tuple(data["events"]), secret=data.get("secret"))
 
 
-def job_from_json(data: dict[str, Any]) -> Job:
+def _job_from_json(data: dict[str, Any]) -> Job:
     """Build a `Job` from a `JobOut` body.
 
     Parameters
@@ -92,13 +91,13 @@ def job_from_json(data: dict[str, Any]) -> Job:
         downstream=data["downstream"],
         state=data["state"],
         next_run_local=data["next_run_local"],
-        waiting_for=waiting_for_from_json(data.get("waiting_for")),
+        waiting_for=_waiting_for_from_json(data.get("waiting_for")),
         waits_for_run_id=data["waits_for_run_id"],
         last_run_id=data["last_run_id"],
         last_run_status=data["last_run_status"],
         last_run_trigger=data["last_run_trigger"],
         last_run_at=_when(data["last_run_at"]),
-        triggers=tuple(trigger_from_json(item) for item in data.get("triggers", [])),
+        triggers=tuple(_trigger_from_json(item) for item in data.get("triggers", [])),
         actions=tuple(data.get("actions", [])),
         commit_sha=data.get("commit_sha"),
         source_url=data.get("source_url"),
@@ -110,7 +109,7 @@ def job_from_json(data: dict[str, Any]) -> Job:
     )
 
 
-def waiting_start_from_json(data: dict[str, Any]) -> WaitingStart:
+def _waiting_start_from_json(data: dict[str, Any]) -> WaitingStart:
     """Build a `WaitingStart` from a `WaitingStartOut` body.
 
     Parameters
@@ -155,34 +154,85 @@ class Jobs:
         repository: str | None = None,
         sort: str | None = None,
         order: str | None = None,
-    ) -> _JobList:
-        """List the jobs of the deployed repositories (needs `READ_ENVIRONMENT`).
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Page[Job]:
+        """List one page of the jobs of the deployed repositories (needs `READ_ENVIRONMENT`).
+
+        `iter` walks every page.
 
         Parameters
         ----------
         environment
-            Environment name.
+            The environment.
         repository
             Only this repository's jobs.
         sort
             What the jobs are sorted by: ``name``, ``status`` (the last run's), ``last_run``,
-            ``next_run``, ``repository`` or ``environment``; a job without a value comes
-            last. Without it (and `order`), by repository, then name.
+            ``next_run``, ``repository`` or ``environment``; a job without a value comes last.
+            Without it (and `order`), by repository, then name.
         order
             ``asc`` or ``desc``; by default ``desc`` for ``last_run``, ``asc`` for the others.
+        limit
+            Most jobs returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`. Send the same filter and sort with every page.
 
         Returns
         -------
-        list of Job
-            By repository, then name, unless sorted otherwise.
+        Page of Job
+            The jobs, by repository, then name, unless sorted otherwise, and the cursor of the next
+            page (`None` on the last).
         """
-        found = whole_list(
-            self._transport,
+        response = self._transport.request(
             ROUTES["jobs.list"],
             path_params={"env": environment},
-            params=query_params(repository=repository, sort=sort, order=order) or None,
+            params=query_params(
+                repository=repository, sort=sort, order=order, limit=limit, cursor=cursor
+            ),
         )
-        return [job_from_json(item) for item in found.items]
+        return page_of(response, _job_from_json)
+
+    def iter(
+        self,
+        environment: str,
+        *,
+        repository: str | None = None,
+        sort: str | None = None,
+        order: str | None = None,
+        page_size: int = 100,
+    ) -> Iterator[Job]:
+        """Yield every job of the deployed repositories, fetching pages as needed.
+
+        Parameters
+        ----------
+        environment
+            The environment.
+        repository
+            Only this repository's jobs.
+        sort
+            What the jobs are sorted by; `list` names the choices.
+        order
+            ``asc`` or ``desc``, with the default of `list`.
+        page_size
+            Jobs per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of Job
+            Each job, once, by repository, then name, unless sorted otherwise; raises as `list`
+            does.
+        """
+        return every_page(
+            lambda cursor: self.list(
+                environment,
+                repository=repository,
+                sort=sort,
+                order=order,
+                limit=page_size,
+                cursor=cursor,
+            )
+        )
 
     def get(self, environment: str, job: str, *, repository: str | None = None) -> Job:
         """Show one job with its triggers (needs `READ_ENVIRONMENT`).
@@ -213,7 +263,7 @@ class Jobs:
             path_params={"env": environment, "job": job},
             params={"repository": repository} if repository is not None else None,
         )
-        return job_from_json(response.json())
+        return _job_from_json(response.json())
 
     def start(self, environment: str, repository: str, job: str) -> JobStart:
         """Start a job, or let the start wait for the active run of its project (needs `RUN`).
@@ -248,9 +298,9 @@ class Jobs:
         )
         body = response.json()
         return JobStart(
-            run=run_from_json(body["run"]) if body.get("run") is not None else None,
+            run=_run_from_json(body["run"]) if body.get("run") is not None else None,
             waiting=(
-                waiting_start_from_json(body["waiting"])
+                _waiting_start_from_json(body["waiting"])
                 if body.get("waiting") is not None
                 else None
             ),
@@ -285,7 +335,7 @@ class Jobs:
             path_params={"env": environment, "job": job},
             json={"repository": repository},
         )
-        return job_from_json(response.json())
+        return _job_from_json(response.json())
 
     def resume(self, environment: str, repository: str, job: str) -> Job:
         """Resume a job's schedule from now (needs `DEPLOY` on the environment).
@@ -311,7 +361,7 @@ class Jobs:
             path_params={"env": environment, "job": job},
             json={"repository": repository},
         )
-        return job_from_json(response.json())
+        return _job_from_json(response.json())
 
     def notify_test(self, environment: str, repository: str, job: str) -> str:
         """Queue a test message to a job's webhook (needs `DEPLOY` on the environment).
@@ -373,7 +423,7 @@ class Jobs:
         )
         data = response.json()
         return Delivery(
-            **vars(notification_from_json(data)),
+            **vars(_notification_from_json(data)),
             job=data["job"],
             repository=data["repository"],
             next_attempt_at=_when(data["next_attempt_at"]),

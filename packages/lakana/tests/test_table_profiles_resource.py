@@ -9,9 +9,9 @@ import httpx
 import pytest
 from test_resources_data import _transport
 
-from lakana._models import ColumnProfile, TableDrift, TableProfile, TableProfilePage, TopValue
+from lakana._models import ColumnProfile, Page, TableDrift, TableProfile, TopValue
 from lakana.errors import InvalidResponse, NotFound
-from lakana.resources.table_profiles import table_drift_from_json, table_profile_from_json
+from lakana.resources.table_profiles import _table_drift_from_json, _table_profile_from_json
 from lakana.resources.tables import Tables, _table_from_json
 
 _PROFILES = "/api/v1/environments/dev/namespaces/gold/tables/orders/profiles"
@@ -87,7 +87,7 @@ def test_profiles_list_is_a_page_and_iter_walks_it() -> None:
 
     tables = Tables(_transport(handler))
     page = tables.profiles.list("dev", "gold.orders", limit=1)
-    assert isinstance(page, TableProfilePage)
+    assert isinstance(page, Page)
     assert page.next_cursor == "c1" and len(page) == 1
     assert list(page) == [
         TableProfile(
@@ -140,7 +140,7 @@ def test_get_returns_columns_with_values_hidden_marked() -> None:
 
 
 def test_an_unknown_kind_is_kept() -> None:
-    profile = table_profile_from_json(
+    profile = _table_profile_from_json(
         {**SHOWN, "columns": [{**AMOUNT, "kind": "from_a_newer_server", "added_later": 1}]}
     )
     assert profile.columns is not None
@@ -173,7 +173,7 @@ def test_a_body_that_is_not_json_is_refused() -> None:
 @pytest.mark.parametrize("broken", [{}, {"profiled_at": "yesterday"}, {**LISTED, "columns": [1]}])
 def test_a_malformed_profile_is_an_invalid_response(broken: dict[str, Any]) -> None:
     with pytest.raises(InvalidResponse, match="table profile"):
-        table_profile_from_json(broken)
+        _table_profile_from_json(broken)
 
 
 def test_table_carries_its_drift_config() -> None:
@@ -201,7 +201,7 @@ def test_table_carries_its_drift_config() -> None:
 
 
 def test_a_partial_drift_keeps_what_is_missing_as_none() -> None:
-    drift = table_drift_from_json({"threshold": 0.2, "every": 3600})
+    drift = _table_drift_from_json({"threshold": 0.2, "every": 3600})
     assert drift == TableDrift(columns=None, reference=None, threshold=0.2, every=3600)
 
 
@@ -209,6 +209,6 @@ def test_a_partial_drift_keeps_what_is_missing_as_none() -> None:
 def test_a_malformed_drift_is_an_invalid_response(field: str) -> None:
     good = {"columns": "all", "reference": "previous", "threshold": 0.2, "every": 3600}
     with pytest.raises(InvalidResponse):
-        table_drift_from_json({**good, field: "high"})
+        _table_drift_from_json({**good, field: "high"})
     with pytest.raises(InvalidResponse):
-        table_drift_from_json({**good, "columns": [1, {"x": 2}]})
+        _table_drift_from_json({**good, "columns": [1, {"x": 2}]})

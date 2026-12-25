@@ -11,7 +11,7 @@ The `terms` resource of the platform API: the glossary of an environment.
 
 ### `client.terms.list`
 
-Signature: `client.terms.list(environment: str, *, owner: str | None = None, repository: str | None = None, q: str | None = None, lang: str | None = None, limit: int | None = None, cursor: str | None = None) -> TermPage`
+Signature: `client.terms.list(environment: str, *, owner: str | None = None, repository: str | None = None, q: str | None = None, lang: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[Term]`
 
 List one page of an environment's glossary terms, sorted by key.
 
@@ -25,7 +25,7 @@ List one page of an environment's glossary terms, sorted by key.
 | `limit` | `int | None` | `None` | Most terms returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
-Returns: `TermPage`. The terms, and the cursor of the next page (`None` on the last).
+Returns: `Page of Term`. The terms, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|

@@ -11,7 +11,7 @@ The `secrets` resource of the platform API.
 
 ### `client.secrets.create`
 
-Signature: `client.secrets.create(environment: str, name: str, values: dict[str, str], kind: str | None = None, target: str | None = None) -> Secret`
+Signature: `client.secrets.create(environment: str, name: str, values: dict[str, str], *, kind: str | None = None, target: str | None = None) -> Secret`
 
 Create a secret.
 
@@ -32,19 +32,36 @@ Returns: `Secret`. The created secret's metadata.
 
 ### `client.secrets.list`
 
-Signature: `client.secrets.list(environment: str) -> list[Secret]`
+Signature: `client.secrets.list(environment: str, *, limit: int | None = None, cursor: str | None = None) -> Page[Secret]`
 
-List an environment's active secrets.
+List one page of an environment's active secrets.
+
+`iter` walks every page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `environment` | `str` | required | The environment whose secrets to list. |
+| `environment` | `str` | required | The environment. |
+| `limit` | `int | None` | `None` | Most secrets returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
-Returns: `list of Secret`. Every active secret in this environment.
+Returns: `Page of Secret`. The secrets, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
 | `lakana.NotFound` | If the environment does not exist. |
+
+### `client.secrets.iter`
+
+Signature: `client.secrets.iter(environment: str, *, page_size: int = 100) -> Iterator[Secret]`
+
+Yield every active secret of an environment, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment. |
+| `page_size` | `int` | `100` | Secrets per request (1 to 1,000). |
+
+Returns: `Iterator of Secret`. Each active secret of an environment, once; raises as `list` does.
 
 ### `client.secrets.rotate`
 
@@ -81,7 +98,7 @@ Revoke a secret.
 
 ### `client.secrets.bind`
 
-Signature: `client.secrets.bind(environment: str, name: str, kind: str, target: str | None = None) -> Secret`
+Signature: `client.secrets.bind(environment: str, name: str, kind: str, *, target: str | None = None) -> Secret`
 
 Bind a secret to the one use it may serve.
 

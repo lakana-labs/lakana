@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, every_page, whole_list
+from lakana._http import HttpTransport, every_page, query_params, whole_list
 from lakana._models import (
     CatalogLanguages,
     HealthSummary,
@@ -20,10 +20,10 @@ from lakana._models import (
 )
 from lakana._routes import ROUTES
 from lakana.resources.tables import (
+    _actions_from_json,
+    _defined_by_from_json,
+    _owner_from_json,
     _when,
-    actions_from_json,
-    defined_by_from_json,
-    owner_from_json,
 )
 
 
@@ -49,7 +49,7 @@ def _item_from_json(data: dict[str, Any]) -> TableListItem:
         kind=data["kind"],
         model_kind=data["model_kind"],
         state=data["state"],
-        owner=owner_from_json(data["owner"]),
+        owner=_owner_from_json(data["owner"]),
         created_at=datetime.fromisoformat(data["created_at"]),
         row_count=data["row_count"],
         size_bytes=data["size_bytes"],
@@ -58,8 +58,8 @@ def _item_from_json(data: dict[str, Any]) -> TableListItem:
         readers_7d=data["readers_7d"],
         health_summary=HealthSummary(**known_fields(HealthSummary, data["health_summary"])),
         match=None if match is None else TableMatch(**known_fields(TableMatch, match)),
-        defined_by=defined_by_from_json(data.get("defined_by")),
-        actions=actions_from_json(data.get("actions")),
+        defined_by=_defined_by_from_json(data.get("defined_by")),
+        actions=_actions_from_json(data.get("actions")),
     )
 
 
@@ -117,7 +117,7 @@ class Catalog:
             ``asc`` or ``desc``; by default ``asc`` for name, owner and health, ``desc`` for
             the rest.
         limit
-            Tables per page, 1 to 1,000; the server's default (100) without it.
+            Most tables returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             The ``next_cursor`` of the previous page, sent with the same filters and sort.
         lang
@@ -138,19 +138,18 @@ class Catalog:
             ``cursor`` is not valid; the message names the choices or the range. Start again without
             ``cursor`` after a cursor error.
         """
-        given = {
-            "environment": environment,
-            "namespace": namespace,
-            "q": q,
-            "name": name,
-            "model_kind": model_kind,
-            "order": order,
-            "limit": limit,
-            "cursor": cursor,
-            "lang": lang,
-        }
-        params: dict[str, object] = {k: v for k, v in given.items() if v is not None}
-        params["sort"] = sort
+        params = query_params(
+            environment=environment,
+            namespace=namespace,
+            q=q,
+            name=name,
+            model_kind=model_kind,
+            sort=sort,
+            order=order,
+            limit=limit,
+            cursor=cursor,
+            lang=lang,
+        )
         body = self._transport.request(ROUTES["catalog.list"], params=params).json()
         return TableListPage(
             items=[_item_from_json(item) for item in body["items"]],
@@ -168,8 +167,8 @@ class Catalog:
         model_kind: str | None = None,
         sort: str = "name",
         order: str | None = None,
-        limit: int | None = None,
         lang: str | None = None,
+        page_size: int = 100,
     ) -> Iterator[TableListItem]:
         """Yield every table you may read, fetching pages as needed.
 
@@ -189,10 +188,10 @@ class Catalog:
             What the list is sorted by; see `list`.
         order
             ``asc`` or ``desc``.
-        limit
-            Tables per request, 1 to 1,000.
         lang
             The language to match translated texts in.
+        page_size
+            Tables per request (1 to 1,000).
 
         Yields
         ------
@@ -208,7 +207,7 @@ class Catalog:
                 model_kind=model_kind,
                 sort=sort,
                 order=order,
-                limit=limit,
+                limit=page_size,
                 cursor=cursor,
                 lang=lang,
             )
@@ -236,7 +235,7 @@ class Catalog:
         lakana.errors.NotFound
             If ``environment`` does not exist.
         """
-        params = None if environment is None else {"environment": environment}
+        params = query_params(environment=environment)
         found = whole_list(self._transport, ROUTES["catalog.languages"], params=params)
         return CatalogLanguages(found.body["main_language"], tuple(found.items))
 

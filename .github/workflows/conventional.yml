@@ -112,7 +112,8 @@ jobs:
           python3 scripts/contract_diff.py "$RUNNER_TEMP/contract-base.json" "$SNAPSHOT" \
             --require-breaking-title
       - name: New public surfaces follow the house rules
-        # scripts/house_rules.py checks openapi.json and docs/contract/{sdk,cli}.json against
+        # scripts/house_rules.py checks openapi.json and docs/contract/{sdk,cli}.json, with
+        # the SDK's table of routes, against
         # scripts/house-rules-baseline.json, which may only shrink: it is compared with the base
         # branch's (docs/agent/conventions.md, "The house-rules ratchet").
         env:

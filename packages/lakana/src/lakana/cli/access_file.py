@@ -176,7 +176,7 @@ def export(
         If the file cannot be written (exit 1).
     """
     state = state_of(ctx)
-    text = state.client().access.export(scope or ["instance"])
+    text = state.client().access.export(scopes=scope or ["instance"])
     if output is None:
         typer.echo(text, nl=False)
         return

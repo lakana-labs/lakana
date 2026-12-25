@@ -27,23 +27,23 @@ from test_table_profiles_resource import AMOUNT, SHOWN
 
 from lakana._models import SearchHit, known_fields
 from lakana.ab_compare import compare_groups
-from lakana.errors import LakanaError, raise_for_response
+from lakana.errors import LakanaError, _raise_for_response
 from lakana.resources.audit_events import _audit_event_from_json
 from lakana.resources.connections import _connection_from_json
-from lakana.resources.deploys import deploy_from_json
+from lakana.resources.deploys import _deploy_from_json
 from lakana.resources.graph import _page_from_json as _graph_page_from_json
-from lakana.resources.jobs import job_from_json
-from lakana.resources.model_ab_tests import ab_test_change_from_json, ab_test_from_json
-from lakana.resources.model_drift import drift_result_from_json, model_profile_from_json
+from lakana.resources.jobs import _job_from_json
+from lakana.resources.model_ab_tests import _ab_test_change_from_json, _ab_test_from_json
+from lakana.resources.model_drift import _drift_result_from_json, _model_profile_from_json
 from lakana.resources.models import (
-    comparison_from_json,
-    model_version_from_json,
-    pointer_move_from_json,
+    _comparison_from_json,
+    _model_version_from_json,
+    _pointer_move_from_json,
 )
 from lakana.resources.queries import _status_from_json
-from lakana.resources.runs import run_from_json
-from lakana.resources.table_profiles import table_profile_from_json
-from lakana.resources.tables import _health_from_json, _table_from_json, health_summary_from_json
+from lakana.resources.runs import _run_from_json
+from lakana.resources.table_profiles import _table_profile_from_json
+from lakana.resources.tables import _health_from_json, _health_summary_from_json, _table_from_json
 
 _UNKNOWN = "from_a_newer_server"
 """A value no list of this release holds."""
@@ -96,43 +96,43 @@ def _error_code() -> str | None:
         request=httpx.Request("GET", "http://api.example/x"),
     )
     with pytest.raises(LakanaError) as raised:
-        raise_for_response(answer)
+        _raise_for_response(answer)
     return raised.value.code
 
 
 _INPUT = {"parameter": "train", "name": "silver.customers", "snapshots": {}, "version": None}
 
 _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
-    "run status": (lambda: run_from_json({**_RUN, "status": _UNKNOWN}), lambda r: r.status),
-    "run kind": (lambda: run_from_json({**_RUN, "kind": _UNKNOWN}), lambda r: r.kind),
+    "run status": (lambda: _run_from_json({**_RUN, "status": _UNKNOWN}), lambda r: r.status),
+    "run kind": (lambda: _run_from_json({**_RUN, "kind": _UNKNOWN}), lambda r: r.kind),
     "task status": (
-        lambda: run_from_json({**_RUN, "tasks": [{**_TASK, "status": _UNKNOWN}]}),
+        lambda: _run_from_json({**_RUN, "tasks": [{**_TASK, "status": _UNKNOWN}]}),
         lambda r: r.tasks[0].status,
     ),
     "task kind": (
-        lambda: run_from_json({**_RUN, "tasks": [{**_TASK, "kind": _UNKNOWN}]}),
+        lambda: _run_from_json({**_RUN, "tasks": [{**_TASK, "kind": _UNKNOWN}]}),
         lambda r: r.tasks[0].kind,
     ),
     "task waiting_for reason": (
-        lambda: run_from_json({**_RUN, "tasks": [{**_TASK, "waiting_for": _WAITING}]}),
+        lambda: _run_from_json({**_RUN, "tasks": [{**_TASK, "waiting_for": _WAITING}]}),
         lambda r: r.tasks[0].waiting_for.code,
     ),
     "job waiting_for reason": (
-        lambda: job_from_json({**_JOB, "waiting_for": _WAITING}),
+        lambda: _job_from_json({**_JOB, "waiting_for": _WAITING}),
         lambda j: j.waiting_for.code,
     ),
     "query status": (
         lambda: _status_from_json({"query_id": "q1", "status": _UNKNOWN}),
         lambda q: q.status,
     ),
-    "job state": (lambda: job_from_json({**_JOB, "state": _UNKNOWN}), lambda j: j.state),
-    "run trigger": (lambda: run_from_json({**_RUN, "trigger": _UNKNOWN}), lambda r: r.trigger),
+    "job state": (lambda: _job_from_json({**_JOB, "state": _UNKNOWN}), lambda j: j.state),
+    "run trigger": (lambda: _run_from_json({**_RUN, "trigger": _UNKNOWN}), lambda r: r.trigger),
     "job last run trigger": (
-        lambda: job_from_json({**_JOB, "last_run_trigger": _UNKNOWN}),
+        lambda: _job_from_json({**_JOB, "last_run_trigger": _UNKNOWN}),
         lambda j: j.last_run_trigger,
     ),
     "job waiting trigger": (
-        lambda: job_from_json({**_JOB, "waiting_trigger": _UNKNOWN}),
+        lambda: _job_from_json({**_JOB, "waiting_trigger": _UNKNOWN}),
         lambda j: j.waiting_trigger,
     ),
     "graph node kind": (
@@ -152,7 +152,7 @@ _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
     "search hit kind": (lambda: SearchHit(**known_fields(SearchHit, _HIT)), lambda h: h.kind),
     "error code": (_error_code, lambda code: code),
     "job trigger kind": (
-        lambda: job_from_json({**_JOB, "triggers": [{"kind": _UNKNOWN}]}),
+        lambda: _job_from_json({**_JOB, "triggers": [{"kind": _UNKNOWN}]}),
         lambda j: j.triggers[0].kind,
     ),
     "table kind": (lambda: _table_from_json({**_TABLE, "kind": _UNKNOWN}), lambda t: t.kind),
@@ -170,11 +170,11 @@ _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
         lambda e: e.event_type,
     ),
     "notification event": (
-        lambda: run_from_json({**_RUN, "notifications": [_NOTIFICATION]}),
+        lambda: _run_from_json({**_RUN, "notifications": [_NOTIFICATION]}),
         lambda r: r.notifications[0].event,
     ),
     "notification state": (
-        lambda: run_from_json({**_RUN, "notifications": [_NOTIFICATION]}),
+        lambda: _run_from_json({**_RUN, "notifications": [_NOTIFICATION]}),
         lambda r: r.notifications[0].state,
     ),
     "connection kind": (
@@ -182,21 +182,21 @@ _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
         lambda c: c.kind,
     ),
     "model format": (
-        lambda: model_version_from_json({**_VERSION, "format": _UNKNOWN}),
+        lambda: _model_version_from_json({**_VERSION, "format": _UNKNOWN}),
         lambda v: v.format,
     ),
     "model input kind": (
-        lambda: model_version_from_json({**_VERSION, "inputs": [{**_INPUT, "kind": _UNKNOWN}]}),
+        lambda: _model_version_from_json({**_VERSION, "inputs": [{**_INPUT, "kind": _UNKNOWN}]}),
         lambda v: v.inputs[0].kind,
     ),
     "pointer move change": (
-        lambda: pointer_move_from_json(
+        lambda: _pointer_move_from_json(
             {"pointer": "champion", "from": 1, "to": 2, "change": _UNKNOWN, "at": "2026-12-07"}
         ),
         lambda m: m.change,
     ),
     "A/B test change": (
-        lambda: deploy_from_json(
+        lambda: _deploy_from_json(
             {
                 **_DEPLOY,
                 "ab_test_changes": [
@@ -214,11 +214,11 @@ _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
         lambda d: d.ab_test_changes[0].change,
     ),
     "A/B test status": (
-        lambda: ab_test_from_json({**AB_TEST, "status": _UNKNOWN}),
+        lambda: _ab_test_from_json({**AB_TEST, "status": _UNKNOWN}),
         lambda t: t.status,
     ),
     "A/B test history change": (
-        lambda: ab_test_change_from_json({**AB_TEST_CHANGES[0], "change": _UNKNOWN}),
+        lambda: _ab_test_change_from_json({**AB_TEST_CHANGES[0], "change": _UNKNOWN}),
         lambda e: e.change,
     ),
     "health signal name": (
@@ -250,25 +250,25 @@ _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
         lambda h: h.signals[0].observed["reason"],
     ),
     "model drift kind": (
-        lambda: drift_result_from_json({**FIRED, "kind": _UNKNOWN}),
+        lambda: _drift_result_from_json({**FIRED, "kind": _UNKNOWN}),
         lambda r: r.kind,
     ),
     "model drift state": (
-        lambda: drift_result_from_json({**FIRED, "state": _UNKNOWN}),
+        lambda: _drift_result_from_json({**FIRED, "state": _UNKNOWN}),
         lambda r: r.state,
     ),
     "model drift measure": (
-        lambda: drift_result_from_json({**FIRED, "measure": _UNKNOWN}),
+        lambda: _drift_result_from_json({**FIRED, "measure": _UNKNOWN}),
         lambda r: r.measure,
     ),
     "model drift reason": (
-        lambda: drift_result_from_json(
+        lambda: _drift_result_from_json(
             {**FIRED, "state": "no_metrics", "observed": {"reason": _UNKNOWN}}
         ),
         lambda r: r.observed["reason"],
     ),
     "model drift summary state": (
-        lambda: model_version_from_json(
+        lambda: _model_version_from_json(
             {
                 **_VERSION,
                 "drift": {
@@ -282,19 +282,19 @@ _CASES: dict[str, tuple[Callable[[], object], Callable[[Any], object]]] = {
         lambda v: v.drift.state,
     ),
     "model comparison kind": (
-        lambda: comparison_from_json({**COMPARISON, "kind": _UNKNOWN}),
+        lambda: _comparison_from_json({**COMPARISON, "kind": _UNKNOWN}),
         lambda c: c.kind,
     ),
     "model profile state": (
-        lambda: model_profile_from_json({**PROFILE, "state": _UNKNOWN}),
+        lambda: _model_profile_from_json({**PROFILE, "state": _UNKNOWN}),
         lambda p: p.state,
     ),
     "table profile column kind": (
-        lambda: table_profile_from_json({**SHOWN, "columns": [{**AMOUNT, "kind": _UNKNOWN}]}),
+        lambda: _table_profile_from_json({**SHOWN, "columns": [{**AMOUNT, "kind": _UNKNOWN}]}),
         lambda p: p.columns[0].kind,
     ),
     "health summary word": (
-        lambda: health_summary_from_json(
+        lambda: _health_summary_from_json(
             {"state": _UNKNOWN, "item": "", "text": "Something new", "others": 0}
         ),
         lambda s: s.state,

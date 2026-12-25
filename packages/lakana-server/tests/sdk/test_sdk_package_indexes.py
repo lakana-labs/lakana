@@ -76,7 +76,7 @@ def test_the_sdk_reads_the_credential_states(
     )
     assert index.credential_environments == expected
     assert lakana_client.package_indexes.get("team").credential_environments == expected
-    assert lakana_client.package_indexes.list()[0].credential_environments == expected
+    assert lakana_client.package_indexes.list().items[0].credential_environments == expected
     open_index = lakana_client.package_indexes.create("open", "https://o.example.org/simple")
     assert open_index.credential_environments == ()
 

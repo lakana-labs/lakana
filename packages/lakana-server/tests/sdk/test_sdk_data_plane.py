@@ -53,6 +53,18 @@ def _run_worker_once(client: TestClient, query_id: str) -> None:
         run_one(session, uuid.UUID(query_id), GrantAuthorization(session))
 
 
+def test_a_query_runs_in_an_environment_with_a_space_in_its_name(
+    lakana_client: lakana.Client, client: TestClient, tmp_path: Path
+) -> None:
+    """The server allows such a name, so the SDK must not refuse it."""
+    lakana_client.environments.create(
+        "team a", storage={"scheme": "file", "root": f"file://{tmp_path}", "options": {}}
+    )
+    run = lakana_client.queries.submit("team a", "SELECT 1 AS n")
+    _run_worker_once(client, run.id)
+    assert run.result().column("n").to_pylist() == [1]
+
+
 def test_sdk_create_append_query_round_trip(
     lakana_client: lakana.Client, client: TestClient, tmp_path: Path
 ) -> None:
@@ -69,9 +81,7 @@ def test_sdk_create_append_query_round_trip(
     appended = lakana_client.tables.append("dev", "bronze.sales", data)
     assert appended.rows == 3
 
-    run = lakana_client.queries.submit(
-        "SELECT id, region FROM bronze.sales ORDER BY id", environment="dev"
-    )
+    run = lakana_client.queries.submit("dev", "SELECT id, region FROM bronze.sales ORDER BY id")
     _run_worker_once(client, run.id)
 
     result = run.result()
@@ -93,7 +103,7 @@ def test_a_result_downloads_as_csv_and_xlsx_against_the_real_app(
     lakana_client.environments.create(
         "dev", storage={"scheme": "file", "root": f"file://{tmp_path}", "options": {}}
     )
-    run = lakana_client.queries.submit("SELECT 1 AS n, 'a,b' AS s", environment="dev")
+    run = lakana_client.queries.submit("dev", "SELECT 1 AS n, 'a,b' AS s")
     _run_worker_once(client, run.id)
 
     csv_path = tmp_path / "out" / "one.csv"
@@ -133,7 +143,7 @@ def test_sdk_polars_round_trip(
     assert appended.rows == 3
 
     run = lakana_client.queries.submit(
-        "SELECT id, region, blob FROM bronze.sales ORDER BY id", environment="dev"
+        "dev", "SELECT id, region, blob FROM bronze.sales ORDER BY id"
     )
     _run_worker_once(client, run.id)
     result = pl.DataFrame(run.result())
@@ -205,7 +215,9 @@ def test_sdk_task_token_outside_its_scope_append_is_permission_denied(
     schema = pa.schema([pa.field("id", pa.int64(), nullable=False)])
     lakana_client.tables.create("dev", "bronze.sales", schema=schema)
 
-    minted = lakana_client.task_tokens.mint("admin", "dev", ["gold.sales"], 300)
+    minted = lakana_client.task_tokens.mint(
+        "dev", principal="admin", asset_scope=["gold.sales"], ttl_seconds=300
+    )
 
     with (
         lakana.Client(
@@ -290,7 +302,7 @@ def test_sdk_failed_query_raises_query_failed(
     schema = pa.schema([pa.field("id", pa.int64(), nullable=False)])
     lakana_client.tables.create("dev", "bronze.sales", schema=schema)
 
-    run = lakana_client.queries.submit("SELECT no_such_column FROM bronze.sales", environment="dev")
+    run = lakana_client.queries.submit("dev", "SELECT no_such_column FROM bronze.sales")
     _run_worker_once(client, run.id)
 
     with pytest.raises(lakana.QueryFailed):
@@ -302,7 +314,7 @@ def test_sdk_sees_why_a_queued_query_waits(lakana_client: lakana.Client, tmp_pat
     lakana_client.environments.create(
         "dev", storage={"scheme": "file", "root": f"file://{tmp_path}", "options": {}}
     )
-    run = lakana_client.queries.submit("SELECT 1", environment="dev")
+    run = lakana_client.queries.submit("dev", "SELECT 1")
     waiting = run.status().waiting_for
     assert waiting is not None
     assert (waiting.code, waiting.workers, waiting.ahead) == ("no_worker", 0, None)
@@ -389,7 +401,7 @@ def test_sdk_two_concurrent_appends_one_conflicts_and_the_sdk_retry_succeeds(
     appended = lakana_client.tables.append("dev", "bronze.sales", data)
     assert appended.rows == 2
 
-    run = lakana_client.queries.submit("SELECT id FROM bronze.sales ORDER BY id", environment="dev")
+    run = lakana_client.queries.submit("dev", "SELECT id FROM bronze.sales ORDER BY id")
     _run_worker_once(client, run.id)
     result = run.result()
     assert result.column("id").to_pylist() == [1, 2, 999]

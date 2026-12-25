@@ -87,10 +87,10 @@ def _pages(
     return handler
 
 
-def test_grants_list_page_sends_every_filter_and_reads_the_cursor() -> None:
+def test_grants_list_sends_every_filter_and_reads_the_cursor() -> None:
     seen: list[dict[str, str]] = []
     grants = Grants(_transport(_pages("/api/v1/grants", _GRANT, seen)))
-    page = grants.list_page(
+    page = grants.list(
         principal_name="alice",
         action="READ_TABLE",
         environment="dev",
@@ -137,10 +137,10 @@ def test_principals_search_and_page() -> None:
     seen: list[dict[str, str]] = []
     item = {"name": "alice", "type": "USER", "is_active": True}
     principals = Principals(_transport(_pages("/api/v1/principals", item, seen)))
-    page = principals.list_page(search="ali", limit=1)
+    page = principals.list(search="ali", limit=1)
     assert page.items == [Principal(name="alice", type="USER", is_active=True)]
     assert page.next_cursor == "next"
-    assert principals.list(search="ali", cursor="next") == page.items
+    assert principals.list(search="ali", cursor="next").items == page.items
     assert [p.name for p in principals.iter(search="ali")] == ["alice", "alice"]
     assert seen[:2] == [{"q": "ali", "limit": "1"}, {"q": "ali", "cursor": "next"}]
     assert seen[2:] == [
@@ -152,9 +152,9 @@ def test_principals_search_and_page() -> None:
 def test_groups_search_and_page() -> None:
     seen: list[dict[str, str]] = []
     groups = Groups(_transport(_pages("/api/v1/groups", {"name": "team"}, seen)))
-    page = groups.list_page(search="te")
+    page = groups.list(search="te")
     assert page.items == [Group(name="team")]
-    assert groups.list() == [Group(name="team")]
+    assert groups.list().items == [Group(name="team")]
     assert [g.name for g in groups.iter(page_size=2)] == ["team", "team"]
     assert seen[0] == {"q": "te"}
     assert seen[1] == {}
@@ -285,7 +285,7 @@ def test_principals_grants_reads_group_and_scope() -> None:
 def test_groups_list_by_member_sends_it_on_every_page() -> None:
     seen: list[dict[str, str]] = []
     groups = Groups(_transport(_pages("/api/v1/groups", {"name": "team"}, seen)))
-    assert groups.list(member="maria") == [Group(name="team")]
+    assert groups.list(member="maria").items == [Group(name="team")]
     assert [g.name for g in groups.iter(member="maria", page_size=1)] == ["team", "team"]
     assert seen == [
         {"member": "maria"},

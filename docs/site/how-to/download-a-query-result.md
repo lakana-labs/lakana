@@ -50,7 +50,7 @@ CLI itself, from the result it fetches in Arrow. They are not made by the server
 `QueryRun.download` saves the server's file at a path:
 
 ```python
-run = client.queries.submit("SELECT 1 AS n, 'a,b' AS s", environment="dev")
+run = client.queries.submit("dev", "SELECT 1 AS n, 'a,b' AS s")
 run.wait()
 run.download("orders.xlsx", format="xlsx")  # returns the bytes written
 ```

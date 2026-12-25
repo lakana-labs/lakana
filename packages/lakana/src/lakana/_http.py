@@ -18,6 +18,7 @@ from urllib.parse import quote
 import httpx
 
 from lakana._config import ResolvedConfig
+from lakana._models import Page
 from lakana._routes import Route
 from lakana._version import resolve_version
 from lakana.errors import (
@@ -26,7 +27,7 @@ from lakana.errors import (
     LakanaError,
     NotFound,
     ValidationError,
-    raise_for_response,
+    _raise_for_response,
     reworded,
 )
 
@@ -138,6 +139,26 @@ def _format_path(template: str, path_params: Mapping[str, str] | None) -> str:
     return template.format(**quoted)
 
 
+def check_environment(environment: object) -> None:
+    """Refuse an empty environment where none at all means every environment.
+
+    Parameters
+    ----------
+    environment
+        What the caller gave; `None` for every environment.
+
+    Raises
+    ------
+    ValidationError
+        For an empty or blank text, which is a missing value and no wish for every environment.
+    """
+    if isinstance(environment, str) and not environment.strip():
+        raise ValidationError(
+            "The environment is empty. Name one, such as 'dev' (a variable that is not set often "
+            "ends up as an empty text), or leave it out to ask for every environment."
+        )
+
+
 def query_params(**params: object) -> dict[str, object]:
     """Build query parameters, omitting any left unset.
 
@@ -152,14 +173,21 @@ def query_params(**params: object) -> dict[str, object]:
         Only the entries whose value is not `None` — `httpx` would
         otherwise send a `None` value as the literal empty string rather
         than omitting the parameter.
+
+    Raises
+    ------
+    ValidationError
+        If `environment` is given and empty (`check_environment`).
     """
+    check_environment(params.get("environment"))
     return {key: value for key, value in params.items() if value is not None}
 
 
+_T = TypeVar("_T")
 _T_co = TypeVar("_T_co", covariant=True)
 
 
-class _Page(Protocol[_T_co]):
+class _PageLike(Protocol[_T_co]):
     """What a page of a paged list has: its rows and the cursor of the next page."""
 
     @property
@@ -263,7 +291,7 @@ _MOST_EMPTY_PAGES = 100
 """How many pages without an entry may follow each other before a list counts as endless."""
 
 
-def every_page(fetch: Callable[[str | None], _Page[_T_co]]) -> Iterator[_T_co]:
+def every_page(fetch: Callable[[str | None], _PageLike[_T_co]]) -> Iterator[_T_co]:
     """Yield every row of a paged list, fetching one page after the other.
 
     Parameters
@@ -346,6 +374,81 @@ def json_page(response: httpx.Response, what: str = "this request") -> JsonPage:
         f"The server's answer to {what} was not what a Lakana server sends. Check the URL, or "
         "upgrade the server and the SDK to matching releases."
     )
+
+
+def page_of(
+    response: httpx.Response, build: Callable[[Any], _T], what: str = "this request"
+) -> Page[_T]:
+    """Read one page of a list into the SDK's objects.
+
+    Parameters
+    ----------
+    response
+        The answer of a list route.
+    build
+        Builds one entry from its JSON.
+    what
+        What was asked, for the message about an odd answer.
+
+    Returns
+    -------
+    Page
+        The entries and the cursor of the next page.
+
+    Raises
+    ------
+    InvalidResponse
+        If the body is not ``{"items": [...], "next_cursor": ...}``.
+    """
+    page = json_page(response, what)
+    return Page(items=[build(item) for item in page.items], next_cursor=page.next_cursor)
+
+
+def request_list(
+    transport: HttpTransport,
+    *,
+    one: Route,
+    every: Route,
+    environment: str | None,
+    params: Mapping[str, object],
+    instead: str,
+) -> httpx.Response:
+    """Ask for a page of an environment's list, or of the list of every environment.
+
+    Parameters
+    ----------
+    transport
+        The transport to send the request through.
+    one
+        The list of one environment; its only path parameter is the environment.
+    every
+        The list over every environment the caller may read.
+    environment
+        The environment; `None` for every one.
+    params
+        The query, without the environment.
+    instead
+        What the caller can do on a server without `every`, after "Upgrade the server, or".
+
+    Returns
+    -------
+    httpx.Response
+        The answer.
+
+    Raises
+    ------
+    ValidationError
+        If `environment` is empty: a missing value must not ask for every environment.
+    lakana.errors.NotFound
+        If the environment does not exist, or, with a sentence saying so, if the server is
+        older than this package and does not have `every`.
+    """
+    check_environment(environment)
+    if environment is not None:
+        key = one.path.partition("{")[2].partition("}")[0]
+        return transport.request(one, path_params={key: environment}, params=params)
+    with route_of_a_newer_server(f"{every.method} {every.path}", instead):
+        return transport.request(every, params=params)
 
 
 def whole_list(
@@ -512,7 +615,7 @@ class HttpTransport:
             If a path parameter's value is unsafe to place in a URL path
             (see `_format_path`).
         LakanaError
-            Mapped from a non-2xx response by `raise_for_response`.
+            Mapped from a non-2xx response by `_raise_for_response`.
         LakanaConnectionError
             If the server could not be reached.
         InvalidResponse
@@ -544,7 +647,7 @@ class HttpTransport:
                 headers=request_headers,
                 timeout=timeout,
             )
-        raise_for_response(response)
+        _raise_for_response(response)
         return response
 
     @contextlib.contextmanager
@@ -603,7 +706,7 @@ class HttpTransport:
             ) as response:
                 if not response.is_success:
                     response.read()
-                    raise_for_response(response)
+                    _raise_for_response(response)
                 yield response.iter_bytes()
         except httpx.TransportError as exc:
             raise LakanaConnectionError(

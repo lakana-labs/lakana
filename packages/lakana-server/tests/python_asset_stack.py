@@ -331,7 +331,7 @@ class Stack:
         list of dict
             The rows.
         """
-        query = self.admin.queries.submit(sql, environment)
+        query = self.admin.queries.submit(environment, sql)
         self.work()
         query.wait(timeout=30)
         return query.result().to_pylist()

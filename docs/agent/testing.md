@@ -745,10 +745,10 @@ reference, `reference/sdk/`, is generated from the docstrings of the `lakana` pa
 lists every name of `lakana.__all__` and every resource the client's constructor sets,
 `client.md` is the client, `errors.md` the exported errors, one page per module of the exported
 functions (`assets.md`), one per documented module (`DOCUMENTED_MODULES` in
-`scripts/reference/sdk.py`: `ml.md`, and `ingest.md` for `lakana.ingest.connections`, `files`,
-`rest` and `sql`, with the functions and classes each lists in `__all__`; a name the package
-exports too gets an "Also" line under the export, and a listed name that is neither a function
-nor a class that is no error fails the generator) and one per module of `lakana/resources` the
+`scripts/reference/sdk.py`: `ml.md`, and `ingest.md` for `lakana.ingest` and its `connections`,
+`files`, `rest` and `sql`, with the functions, classes, constants and errors each lists in
+`__all__`; a name the package exports too gets an "Also" line under the export, and a listed
+constant without a docstring below its assignment fails the generator) and one per module of `lakana/resources` the
 client uses (`reference/sdk/ci-trust-rules.md` for `ci_trust_rules.py`). A method's text there is
 its numpydoc docstring (summary, body, `Parameters`, `Returns`/`Yields`, `Raises`), so write it for
 a user; `scripts/tests/test_generate_reference_sdk.py` fails on a private `lakana._` name, a
@@ -759,10 +759,12 @@ nor `lakana.ingest` exports (a bare `UsageError` in an ingest helper's `Raises` 
 `data-classes.md` documents every public class of the SDK that a signature, a
 client attribute (`client.ci_token`, on `client.md`) or, in turn, a field of one names and that has
 no page of its own (`QueryRun`, `Table`, ...), and every exported class but the client and the
-errors (`SavedQuery`): the name it is imported by where it has a public one (`lakana.X`,
-`lakana.resources.tables.ArrowSchemaLike`), its docstring, an enumeration's values, a field table
+errors (`SavedQuery`): the name it is imported by (`lakana.X` for an export, else
+`lakana.types.X`), its docstring, an enumeration's values, a field table
 from the dataclass fields and the `Parameters` sections of it and its bases, and its methods. The
-index shows an exported type alias's value (`ResultFileFormat`). A private class in a
+index shows an exported type alias's value (`ResultFileFormat`). `lakana.types`
+must export exactly these classes: a new one fails the generator until it is in
+`lakana/types.py`. A private class in a
 signature fails the generator, naming the method, unless it is the type of a sentinel default
 (`UNSET`); give a type a caller passes or gets a public name (`ArrowSchemaLike`). A bullet list
 in a docstring stays a list. After a

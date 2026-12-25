@@ -29,6 +29,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NoReturn, cast
 
+import httpx
 import polars as pl
 import pyarrow as pa
 import pytest
@@ -187,15 +188,15 @@ class _Queries:
         self.batch_rows: list[int | None] = []
         self.runs: list[_Run] = []
 
-    def submit(self, sql: str, environment: str, *, batch_rows: int | None = None) -> _Run:
+    def submit(self, environment: str, sql: str, *, batch_rows: int | None = None) -> _Run:
         """Record the query and hand back its scripted run.
 
         Parameters
         ----------
-        sql
-            The SQL.
         environment
             The environment.
+        sql
+            The SQL.
         batch_rows
             The rows of one part, for a read in parts.
 
@@ -799,6 +800,36 @@ def test_a_run_reads_inputs_calls_the_function_and_replaces_the_table(
     captured = capsys.readouterr()
     assert "rows in: 2" in captured.out
     assert _TOKEN not in captured.out + captured.err
+
+
+def test_an_input_is_read_from_an_environment_with_a_space_in_its_name(world: _World) -> None:
+    """The input's query goes through the SDK's own `queries.submit`, not the fake one."""
+    sink = pa.BufferOutputStream()
+    with pa.ipc.new_file(sink, _WEATHER.schema) as writer:
+        writer.write_table(_WEATHER)
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.method == "POST":
+            return httpx.Response(202, json={"query_id": "q1"})
+        if request.url.path.endswith("/result"):
+            return httpx.Response(200, content=sink.getvalue().to_pybytes())
+        return httpx.Response(
+            200,
+            json={"query_id": "q1", "status": "SUCCEEDED", "error_message": None, "lineage": None},
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler), base_url="http://server") as http:
+        world.client.queries = Client(url="http://server", token=_TOKEN, http_client=http).queries  # ty: ignore[invalid-assignment]
+        assert world.run(environment="team a") == 0
+
+    assert paths[0] == "/api/v1/environments/team a/queries"
+    (call,) = world.client.tables.calls
+    assert call["environment"] == "team a"
+    uploaded = call["data"]
+    assert isinstance(uploaded, pa.Table)
+    assert uploaded.to_pydict() == {"id": [1, 2], "score": [2, 4]}
 
 
 def test_none_is_passed_through_for_a_first_run(world: _World) -> None:
@@ -1730,7 +1761,7 @@ class R:
 
 
 class Q:
-    def submit(self, sql, environment):
+    def submit(self, environment, sql):
         return R()
 
 

@@ -152,7 +152,7 @@ def test_delete_and_drop_through_the_real_server(
     old = lakana_client.artifacts.download("dev", "models.churn", tmp_path / "old", version=1)
     assert Path(old.path).read_bytes() == b"one"
     lakana_client.artifacts.drop("dev", "models.churn")
-    assert lakana_client.artifacts.list("dev") == []
+    assert lakana_client.artifacts.list("dev").items == []
     with pytest.raises(lakana.NotFound):
         lakana_client.artifacts.drop("dev", "models.churn")
 
@@ -216,9 +216,10 @@ def test_abort_upload_through_the_real_server(
     listed = lakana_client.artifacts.list_uploads("dev")
     assert [(u.upload_id, u.artifact) for u in listed.items] == [(upload_id, "models.churn")]
     assert listed.next_cursor is None
-    assert [u.upload_id for u in lakana_client.artifacts.iter_uploads("dev", "models.churn")] == [
-        upload_id
-    ]
+    assert [
+        u.upload_id
+        for u in lakana_client.artifacts.iter_uploads("dev", qualified_name="models.churn")
+    ] == [upload_id]
     assert lakana_client.artifacts.abort_upload("dev", "models.churn", upload_id) is None
     assert _open_uploads(client) == 0
     assert lakana_client.artifacts.list_uploads("dev").items == []

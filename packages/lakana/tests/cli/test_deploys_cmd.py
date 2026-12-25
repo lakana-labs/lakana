@@ -1932,12 +1932,12 @@ def test_a_check_name_cannot_inject_terminal_controls(tmp_path: Path) -> None:
 
 
 def test_a_body_from_an_older_server_reads_checks_as_none() -> None:
-    from lakana.resources.deploys import deploy_from_json
+    from lakana.resources.deploys import _deploy_from_json
 
     body = _deploy("succeeded")
     assert "checks" not in body
-    assert deploy_from_json(body).checks is None
-    assert deploy_from_json({**body, "checks": _CHECKS}).checks == _CHECKS
+    assert _deploy_from_json(body).checks is None
+    assert _deploy_from_json({**body, "checks": _CHECKS}).checks == _CHECKS
 
 
 def test_a_dry_run_prints_job_changes_as_their_own_section(tmp_path: Path) -> None:

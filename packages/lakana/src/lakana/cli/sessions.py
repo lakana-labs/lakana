@@ -6,6 +6,7 @@ from typing import Annotated
 
 import typer
 
+from lakana._http import WHOLE_LIST_PAGE
 from lakana.cli import _output
 from lakana.cli._state import confirm, state_of
 
@@ -35,7 +36,7 @@ def list_sessions(
     who = name if name is not None else client.whoami().name
     _output.emit(
         state,
-        client.sessions.list(who),
+        list(client.sessions.iter(who, page_size=WHOLE_LIST_PAGE)),
         columns=("id", "via", "created_at", "last_seen_at", "absolute_expires_at", "browser"),
         droppable=("browser", "absolute_expires_at"),
         flexible=("browser",),

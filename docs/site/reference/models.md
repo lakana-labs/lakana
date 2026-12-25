@@ -1562,23 +1562,23 @@ model's name; every optional argument is a keyword:
 
 | Method | What it does |
 |---|---|
-| `models.list(environment, *, namespace=None, q=None, limit=None, cursor=None)` | One page of the models you may read: a `ModelPage` with `items` (`ModelInfo`) and `next_cursor`. A page is iterable, so `for model in client.models.list("prod")` walks it. |
+| `models.list(environment, *, namespace=None, q=None, limit=None, cursor=None)` | One page of the models you may read: a `Page` with `items` (`ModelInfo`) and `next_cursor`. A page is iterable, so `for model in client.models.list("prod")` walks it. |
 | `models.iter(environment, *, namespace=None, q=None, page_size=100)` | Every model you may read, page after page. |
 | `models.get(environment, qualified_name)` | One model, as `ModelInfo`. |
-| `models.versions.list(environment, qualified_name, *, limit=None, cursor=None)` | One page of the versions, newest first: a `ModelVersionPage` of `ModelVersion` without features and files. |
+| `models.versions.list(environment, qualified_name, *, limit=None, cursor=None)` | One page of the versions, newest first: a `Page` of `ModelVersion` without features and files. |
 | `models.versions.iter(environment, qualified_name, *, page_size=100)` | Every version, newest first, page after page. |
 | `models.versions.get(environment, qualified_name, *, version=None)` | One version with its files, features and record; the current one when `version` is `None`. |
 | `models.versions.profile(environment, qualified_name, *, version=None)` | The version's training profile, as `ModelProfile` (`version`, `state`, `profiled_at`, `training_sets` of `ModelTrainingProfile` with `ColumnProfile` columns); the current version's when `version` is `None`. |
-| `models.drift.list(environment, qualified_name, *, version=None, kind=None, column=None, state=None, run_id=None, days=None, limit=None, cursor=None)` | One page of the drift results, newest first: a `ModelDriftPage` of `ModelDriftResult`. A `kind`, `state` or `measure` the SDK does not know is kept as text. |
+| `models.drift.list(environment, qualified_name, *, version=None, kind=None, column=None, state=None, run_id=None, days=None, limit=None, cursor=None)` | One page of the drift results, newest first: a `Page` of `ModelDriftResult`. A `kind`, `state` or `measure` the SDK does not know is kept as text. |
 | `models.drift.iter(environment, qualified_name, *, version=None, kind=None, column=None, state=None, run_id=None, days=None, page_size=100)` | Every drift result, newest first, page after page. |
-| `models.pointers.list(environment, qualified_name, *, limit=None, cursor=None)` | One page of the pointers that stand, by name: a `ModelPointerPage` of `ModelPointer`. |
+| `models.pointers.list(environment, qualified_name, *, limit=None, cursor=None)` | One page of the pointers that stand, by name: a `Page` of `ModelPointer`. |
 | `models.pointers.iter(environment, qualified_name, *, page_size=100)` | Every pointer, page after page. |
 | `models.pointers.get(environment, qualified_name, pointer)` | One pointer, as `ModelPointer` with `version_record`, the `ModelVersion` it names (without features). |
-| `models.pointers.history(environment, qualified_name, pointer, *, limit=None, cursor=None)` | One page of the moves of a pointer, newest first: a `ModelPointerMovePage` of `ModelPointerMove` (`from_version`, `to_version`, `change`, `at`, `commit_sha`, `deployed_by`, `project_version_id`). A `change` the SDK does not know is kept as text. |
+| `models.pointers.history(environment, qualified_name, pointer, *, limit=None, cursor=None)` | One page of the moves of a pointer, newest first: a `Page` of `ModelPointerMove` (`from_version`, `to_version`, `change`, `at`, `commit_sha`, `deployed_by`, `project_version_id`). A `change` the SDK does not know is kept as text. |
 | `models.pointers.iter_history(environment, qualified_name, pointer, *, page_size=100)` | Every move, newest first, page after page. |
-| `models.ab_tests.list(environment, qualified_name, *, status=None, limit=None, cursor=None)` / `.iter(...)` | One page of the model's [A/B tests](#reading-a-models-ab-tests), the newest started first: an `AbTestPage` of `AbTest`; `iter` walks every page. |
+| `models.ab_tests.list(environment, qualified_name, *, status=None, limit=None, cursor=None)` / `.iter(...)` | One page of the model's [A/B tests](#reading-a-models-ab-tests), the newest started first: a `Page` of `AbTest`; `iter` walks every page. |
 | `models.ab_tests.get(environment, qualified_name, test)` | One test, as `AbTest`, with `sizes` (`AbTestSizes`) and `hidden_tables`. |
-| `models.ab_tests.history(environment, qualified_name, test, *, limit=None, cursor=None)` / `.iter_history(...)` | One page of the test's changes, newest first: an `AbTestHistoryPage` of `AbTestHistoryEntry`. |
+| `models.ab_tests.history(environment, qualified_name, test, *, limit=None, cursor=None)` / `.iter_history(...)` | One page of the test's changes, newest first: a `Page` of `AbTestHistoryEntry`. |
 | `models.ab_tests.runs.list(environment, qualified_name, test, *, limit=None, cursor=None)` / `.iter(...)` | One page of group sizes, newest recorded first: an `AbTestRunPage` of `AbTestRun`, with `hidden_tables`. |
 | `models.comparisons.list(environment, qualified_name, *, limit=None, cursor=None)` / `.iter(...)` | One page of the [comparison tables](#finding-the-comparison-tables) downstream of the model, by name: a `ModelComparisonPage` of `ModelComparison` (`table`, `kind`, `by`, `columns`), with `truncated`; `iter` walks every page. A `kind` the SDK does not know is kept as text. |
 | `models.store(environment, qualified_name, path, *, record, sources=None)` | Store a model file with its record. Only the task harness of a model asset calls it; anyone else is refused. When the commit answers `tracked: false`, it sends the same commit once more. |

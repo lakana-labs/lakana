@@ -35,8 +35,8 @@ def test_writes_need_break_glass_in_prod(lakana_client: lakana.Client, client: T
     )
     lakana_client.tables.delete("prod", "bronze.t2", break_glass_reason=_REASON)
     run = lakana_client.queries.submit(
-        "SELECT 2::BIGINT AS id",
         "prod",
+        "SELECT 2::BIGINT AS id",
         into="bronze.events",
         mode="append",
         break_glass_reason=_REASON,

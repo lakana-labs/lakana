@@ -6,8 +6,8 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, every_page, query_params
-from lakana._models import AuditEvent, AuditEventPage
+from lakana._http import HttpTransport, every_page, page_of, query_params
+from lakana._models import AuditEvent, Page
 from lakana._routes import ROUTES
 
 
@@ -58,12 +58,12 @@ class AuditEvents:
         principal_id: str | None = None,
         since: datetime | None = None,
         until: datetime | None = None,
-        limit: int = 100,
+        limit: int | None = None,
         cursor: str | None = None,
         kind: str | None = None,
         sort: str | None = None,
         order: str | None = None,
-    ) -> AuditEventPage:
+    ) -> Page[AuditEvent]:
         """List one page of audit events, newest first, optionally filtered.
 
         Filters are not part of the cursor: pass the same ones with every
@@ -83,9 +83,7 @@ class AuditEvents:
         until
             Only return events at or before this time, if given.
         limit
-            The maximum number of events to return. Must be between 1 and
-            500 inclusive; an out-of-range value is rejected by the server
-            with a 422.
+            Most events returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`, to fetch the page after it.
         kind
@@ -101,8 +99,8 @@ class AuditEvents:
 
         Returns
         -------
-        AuditEventPage
-            Up to `limit` matching events, and the cursor for the next page.
+        Page of AuditEvent
+            The events, and the cursor of the next page (`None` on the last).
 
         Raises
         ------
@@ -127,11 +125,7 @@ class AuditEvents:
                 order=order,
             ),
         )
-        body = response.json()
-        return AuditEventPage(
-            items=[_audit_event_from_json(item) for item in body["items"]],
-            next_cursor=body["next_cursor"],
-        )
+        return page_of(response, _audit_event_from_json)
 
     def iter(
         self,
@@ -161,7 +155,7 @@ class AuditEvents:
         until
             Only yield events at or before this time, if given.
         page_size
-            Events per request, between 1 and 1,000 inclusive.
+            Events per request, 1 to 1,000.
         kind
             Only yield events of this kind, if given: ``connection`` is every
             ``CONNECTION_*`` type.

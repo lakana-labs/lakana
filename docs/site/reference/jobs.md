@@ -64,8 +64,8 @@ do.
 
 With `--output json` both print the whole body, `triggers` included.
 
-`client.jobs.list(environment)` and `client.jobs.get(environment, job, repository=None)` return
-`Job` objects whose `triggers` is a tuple of `Trigger` (`kind`, `cron`, `timezone`, `paused`,
+`client.jobs.iter(environment)` and `client.jobs.get(environment, job, *, repository=None)` give
+`Job` objects (`client.jobs.list(environment)` one page of them) whose `triggers` is a tuple of `Trigger` (`kind`, `cron`, `timezone`, `paused`,
 `next_run_at`; the fields a kind does not have are `None`). From a server that does not send
 triggers the tuple is empty. `Job.commit_sha`, `Job.source_url` (the link to `lakana.yaml` at that
 commit on the git host, or `None`) and `Job.notify` (a `JobNotify` with `format`, `events` and

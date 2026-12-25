@@ -11,23 +11,43 @@ The `tables` resource of the platform API.
 
 ### `client.tables.list`
 
-Signature: `client.tables.list(environment: str, namespace: str, *, model_kind: str | None = None, lang: str | None = None) -> list[Table]`
+Signature: `client.tables.list(environment: str, namespace: str, *, model_kind: str | None = None, lang: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[Table]`
 
-List the tables in a namespace.
+List one page of the tables of a namespace that you may read.
+
+`iter` walks every page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `environment` | `str` | required | The environment name. |
+| `environment` | `str` | required | The environment. |
 | `namespace` | `str` | required | Dot-joined namespace path. |
 | `model_kind` | `str | None` | `None` | Only the tables whose asset header declares this kind: ``fact``, ``dimension``, ``wide``, ``staging`` or ``feature``. Every table when `None`. |
 | `lang` | `str | None` | `None` | The language of the texts, such as ``de`` or ``fr-CH``; without it, your profile's language, else the instance's main language. |
+| `limit` | `int | None` | `None` | Most tables returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `model_kind` and `lang` with every page. |
 
-Returns: `list of Table`. Every table in the namespace that you may read.
+Returns: `Page of Table`. The tables, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
 | `lakana.NotFound` | If the namespace does not exist. |
-| `lakana.ValidationError` | If `model_kind` is not one of the kinds, or `lang` is not a language tag. |
+| `lakana.ValidationError` | If `model_kind` is not one of the kinds, `lang` is not a language tag, or `cursor` is not one the server issued for this list. |
+
+### `client.tables.iter`
+
+Signature: `client.tables.iter(environment: str, namespace: str, *, model_kind: str | None = None, lang: str | None = None, page_size: int = 100) -> Iterator[Table]`
+
+Yield every table of a namespace that you may read, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment. |
+| `namespace` | `str` | required | Dot-joined namespace path. |
+| `model_kind` | `str | None` | `None` | Only the tables whose asset header declares this kind; `list` names the choices. |
+| `lang` | `str | None` | `None` | The language of the texts, such as ``de``, with the default of `list`. |
+| `page_size` | `int` | `100` | Tables per request (1 to 1,000). |
+
+Returns: `Iterator of Table`. Each table of a namespace that you may read, once; raises as `list` does.
 
 ### `client.tables.get`
 
@@ -71,7 +91,7 @@ Returns: `TableHealth`. The health. `readers` is `None` when `readers` is `False
 
 ### `client.tables.health_signals`
 
-Signature: `client.tables.health_signals(environment: str, qualified_name: str, *, days: int | None = None, signal: str | None = None, column: str | None = None, limit: int | None = None, cursor: str | None = None) -> HealthSignalPage`
+Signature: `client.tables.health_signals(environment: str, qualified_name: str, *, days: int | None = None, signal: str | None = None, column: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[HealthSignal]`
 
 List one page of the history of a table's health signals, newest first.
 
@@ -87,7 +107,7 @@ The values of a masked column, and every null rate and range under a row filter 
 | `limit` | `int | None` | `None` | Most observations returned (1 to 1,000); the server's default (100) when `None`. |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
-Returns: `HealthSignalPage`. The observations and the cursor of the next page (`None` on the last).
+Returns: `Page of HealthSignal`. The observations and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
@@ -97,7 +117,7 @@ Returns: `HealthSignalPage`. The observations and the cursor of the next page (`
 
 ### `client.tables.iter_health_signals`
 
-Signature: `client.tables.iter_health_signals(environment: str, qualified_name: str, *, days: int | None = None, signal: str | None = None, column: str | None = None) -> Iterator[HealthSignal]`
+Signature: `client.tables.iter_health_signals(environment: str, qualified_name: str, *, days: int | None = None, signal: str | None = None, column: str | None = None, page_size: int = 100) -> Iterator[HealthSignal]`
 
 Yield every observation of the history of a table's health signals, newest first.
 
@@ -108,12 +128,13 @@ Yield every observation of the history of a table's health signals, newest first
 | `days` | `int | None` | `None` | How far back; 30 when `None`. |
 | `signal` | `str | None` | `None` | Only this signal. |
 | `column` | `str | None` | `None` | Only this column. |
+| `page_size` | `int` | `100` | Observations per request (1 to 1,000). |
 
 Returns: `Iterator of HealthSignal`. Each observation, once; raises as `health_signals` does.
 
 ### `client.tables.describe`
 
-Signature: `client.tables.describe(environment: str, qualified_name: str, description: str | None = UNSET, *, label: str | None = UNSET, column: str | None = None, lang: str | None = None, label_language: str | None = None) -> Table`
+Signature: `client.tables.describe(environment: str, qualified_name: str, *, description: str | None = UNSET, label: str | None = UNSET, column: str | None = None, lang: str | None = None, label_language: str | None = None) -> Table`
 
 Set the description or label of a table or one of its columns, or reset them.
 
@@ -248,11 +269,11 @@ Returns: `TableRetention`. The retention now.
 
 ### `client.tables.expiring`
 
-Signature: `client.tables.expiring(environment: str, *, within_days: int | None = None, namespace: str | None = None, limit: int | None = None, cursor: str | None = None) -> list[TableRetention]`
+Signature: `client.tables.expiring(environment: str, *, within_days: int | None = None, namespace: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[TableRetention]`
 
-List the managed tables of an environment that expire soon, soonest first.
+List one page of the managed tables of an environment that expire soon, soonest first.
 
-The tables of one page; `expiring_page` also returns the cursor of the next one, and `iter_expiring` walks every page.
+`iter_expiring` walks every page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -262,28 +283,7 @@ The tables of one page; `expiring_page` also returns the cursor of the next one,
 | `limit` | `int | None` | `None` | Most tables returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `within_days` and `namespace`. |
 
-Returns: `list of TableRetention`. The tables you may read that expire within the window, with who set the retention.
-
-| Error | When |
-|---|---|
-| `lakana.NotFound` | If the environment does not exist. |
-| `lakana.ValidationError` | If `within_days` is out of range. |
-
-### `client.tables.expiring_page`
-
-Signature: `client.tables.expiring_page(environment: str, *, within_days: int | None = None, namespace: str | None = None, limit: int | None = None, cursor: str | None = None) -> TableRetentionPage`
-
-List one page of the expiring tables, soonest first, with the next cursor.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `str` | required | The environment name. |
-| `within_days` | `int | None` | `None` | The window, 1 to 3,650 days; the server's warning window when `None`. |
-| `namespace` | `str | None` | `None` | Only the tables of this dot-joined namespace and of the ones beneath it. |
-| `limit` | `int | None` | `None` | Most tables returned (1 to 1,000); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `within_days` and `namespace`. |
-
-Returns: `TableRetentionPage`. The tables, and the cursor for the next page (`None` on the last).
+Returns: `Page of TableRetention`. The tables, and the cursor for the next page (`None` on the last).
 
 | Error | When |
 |---|---|
@@ -307,52 +307,39 @@ Returns: `Iterator of TableRetention`. Each table, once.
 
 ### `client.tables.list_dropped`
 
-Signature: `client.tables.list_dropped(environment: str, namespace: str) -> list[DroppedTable]`
+Signature: `client.tables.list_dropped(environment: str, *, namespace: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[DroppedTable]`
 
-List the dropped tables of a namespace whose files are not deleted yet.
+List one page of the dropped tables whose files are not deleted yet.
 
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `str` | required | The environment name. |
-| `namespace` | `str` | required | Dot-joined namespace path. |
-
-Returns: `list of DroppedTable`. Newest drop first, each with the time its files are deleted.
-
-| Error | When |
-|---|---|
-| `lakana.NotFound` | If the namespace does not exist. |
-
-### `client.tables.list_dropped_page`
-
-Signature: `client.tables.list_dropped_page(environment: str, *, limit: int | None = None, cursor: str | None = None) -> DroppedTablePage`
-
-List one page of the dropped tables of every namespace of an environment.
+`iter_dropped` walks every page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
+| `namespace` | `str | None` | `None` | Only the tables dropped from this dot-joined namespace; `None` for every namespace, also when it comes from a variable that is not set. |
 | `limit` | `int | None` | `None` | Most tables returned (1 to 1,000); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `namespace` with every page. |
 
-Returns: `DroppedTablePage`. Newest drop first, each with its namespace and the time its files are deleted, and the cursor for the next page (`None` on the last).
+Returns: `Page of DroppedTable`. Newest drop first, each with its namespace and the time its files are deleted, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
-| `lakana.NotFound` | If the environment does not exist. |
-| `lakana.ValidationError` | If `cursor` is not one the server issued. |
+| `lakana.NotFound` | If the environment or the namespace does not exist. |
+| `lakana.ValidationError` | If `namespace` is empty, or `cursor` is not one the server issued for this list. |
 
 ### `client.tables.iter_dropped`
 
-Signature: `client.tables.iter_dropped(environment: str, *, page_size: int = 100) -> Iterator[DroppedTable]`
+Signature: `client.tables.iter_dropped(environment: str, *, namespace: str | None = None, page_size: int = 100) -> Iterator[DroppedTable]`
 
 Yield every dropped table of an environment, newest drop first.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
+| `namespace` | `str | None` | `None` | Only the tables dropped from this dot-joined namespace; `None` for every namespace, also when it comes from a variable that is not set. |
 | `page_size` | `int` | `100` | Tables per request (1 to 1,000). |
 
-Returns: `Iterator of DroppedTable`. Each dropped table, once.
+Returns: `Iterator of DroppedTable`. Each dropped table, once; raises as `list_dropped` does.
 
 ### `client.tables.create`
 
@@ -746,7 +733,7 @@ A table that opts in with `drift:` in its header is profiled after each write. T
 
 ### `client.tables.profiles.list`
 
-Signature: `client.tables.profiles.list(environment: str, qualified_name: str, *, limit: int | None = None, cursor: str | None = None) -> TableProfilePage`
+Signature: `client.tables.profiles.list(environment: str, qualified_name: str, *, limit: int | None = None, cursor: str | None = None) -> Page[TableProfile]`
 
 List one page of a table's profiles, newest snapshot first, without their columns.
 
@@ -759,7 +746,7 @@ List one page of a table's profiles, newest snapshot first, without their column
 | `limit` | `int | None` | `None` | Most profiles returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
-Returns: `TableProfilePage`. The profiles and the cursor of the next page (`None` on the last).
+Returns: `Page of TableProfile`. The profiles and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|

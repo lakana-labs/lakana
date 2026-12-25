@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 import typer
 
+from lakana._http import WHOLE_LIST_PAGE
 from lakana._models import (
     Environment,
     EnvironmentUsage,
@@ -134,14 +135,14 @@ def list_environments(
     if deleted:
         _output.emit(
             state,
-            state.client().environments.list(deleted=True),
+            list(state.client().environments.iter(deleted=True, page_size=WHOLE_LIST_PAGE)),
             columns=["name", "deleted_at", "purge_after", "storage_root"],
             droppable=["storage_root"],
         )
         return
     _output.emit(
         state,
-        state.client().environments.list(),
+        list(state.client().environments.iter(page_size=WHOLE_LIST_PAGE)),
         columns=["name", "storage_root", "is_protected"],
         droppable=["storage_root"],
     )
@@ -181,10 +182,10 @@ def _deleted(environments: Environments, name: str) -> Environment | None:
         any more (the deletion revoked the grants on it).
     """
     try:
-        listed = environments.list(deleted=True)
+        listed = environments.iter(deleted=True, page_size=WHOLE_LIST_PAGE)
+        return next((environment for environment in listed if environment.name == name), None)
     except LakanaError:
         return None
-    return next((environment for environment in listed if environment.name == name), None)
 
 
 @env_app.command("delete")
@@ -342,7 +343,11 @@ def purge(
         )
     client = state.client()
     root = next(
-        (env.storage_root for env in client.environments.list(deleted=True) if env.name == name),
+        (
+            env.storage_root
+            for env in client.environments.iter(deleted=True, page_size=WHOLE_LIST_PAGE)
+            if env.name == name
+        ),
         None,
     )
     storage = f" {_output.inline(root)}" if root is not None else ""
@@ -853,7 +858,7 @@ def _usage_rows(state: CliState, name: str | None) -> tuple[list[EnvironmentUsag
         return [client.environments.usage(name)], []
     found: list[EnvironmentUsage] = []
     refused: list[str] = []
-    for environment in client.environments.list():
+    for environment in client.environments.iter(page_size=WHOLE_LIST_PAGE):
         try:
             found.append(client.environments.usage(environment.name))
         except PermissionDenied:
@@ -897,7 +902,9 @@ def usage(
     state = state_of(ctx)
     usages, refused = _usage_rows(state, name)
     try:
-        workers: list[WorkerInfo] | None = state.client().workers.list()
+        workers: list[WorkerInfo] | None = list(
+            state.client().workers.iter(page_size=WHOLE_LIST_PAGE)
+        )
     except PermissionDenied:
         workers = None
     if state.output == "json":

@@ -16,17 +16,17 @@ from typing import TYPE_CHECKING, Any
 
 from lakana._http import HttpTransport, every_page, query_params
 from lakana._models import (
-    ModelDriftPage,
     ModelDriftResult,
     ModelDriftSummary,
     ModelProfile,
     ModelTrainingProfile,
+    Page,
 )
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse
 from lakana.resources._model_json import _maybe_number
 from lakana.resources.artifacts import _object
-from lakana.resources.table_profiles import column_profile_from_json
+from lakana.resources.table_profiles import _column_profile_from_json
 
 if TYPE_CHECKING:
     from lakana.resources.artifacts import Artifacts
@@ -83,7 +83,7 @@ def _mapping(value: object) -> dict[str, Any] | None:
     return dict(value)
 
 
-def drift_result_from_json(data: object) -> ModelDriftResult:
+def _drift_result_from_json(data: object) -> ModelDriftResult:
     """Build a `ModelDriftResult` from one `ModelDriftOut` object.
 
     Parameters
@@ -126,7 +126,7 @@ def drift_result_from_json(data: object) -> ModelDriftResult:
         raise InvalidResponse(_ODD.format(what="a model drift result")) from None
 
 
-def drift_summary_from_json(
+def _drift_summary_from_json(
     data: object, what: str = "a model version's drift"
 ) -> ModelDriftSummary | None:
     """Read a version's or a model's `drift` the way an older or newer server may send it.
@@ -163,7 +163,7 @@ def drift_summary_from_json(
         raise InvalidResponse(_ODD.format(what=what)) from None
 
 
-def model_profile_from_json(data: object) -> ModelProfile:
+def _model_profile_from_json(data: object) -> ModelProfile:
     """Build a `ModelProfile` from one `ModelProfileOut` object.
 
     Parameters
@@ -193,7 +193,7 @@ def model_profile_from_json(data: object) -> ModelProfile:
                     parameter=str(t["parameter"]),
                     rows=t.get("rows"),
                     sampled=t.get("sampled"),
-                    columns=tuple(column_profile_from_json(c) for c in t["columns"]),
+                    columns=tuple(_column_profile_from_json(c) for c in t["columns"]),
                 )
                 for t in data["training_sets"]
             ),
@@ -230,7 +230,7 @@ class ModelDrift:
         days: int | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> ModelDriftPage:
+    ) -> Page[ModelDriftResult]:
         """List one page of a model's drift results, newest first.
 
         `iter` walks every page.
@@ -261,7 +261,7 @@ class ModelDrift:
 
         Returns
         -------
-        ModelDriftPage
+        Page of ModelDriftResult
             The results and the cursor of the next page (`None` on the last).
 
         Raises
@@ -297,8 +297,8 @@ class ModelDrift:
             next_cursor is None or isinstance(next_cursor, str)
         ):
             raise InvalidResponse(_ODD.format(what="a page of model drift results"))
-        return ModelDriftPage(
-            items=[drift_result_from_json(item) for item in items], next_cursor=next_cursor
+        return Page(
+            items=[_drift_result_from_json(item) for item in items], next_cursor=next_cursor
         )
 
     def iter(

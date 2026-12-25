@@ -2576,9 +2576,9 @@ def _read_query(
     rows = description.batched.get(parameter)
     try:
         run = (
-            client.queries.submit(sql, description.environment)
+            client.queries.submit(description.environment, sql)
             if rows is None
-            else client.queries.submit(sql, description.environment, batch_rows=rows)
+            else client.queries.submit(description.environment, sql, batch_rows=rows)
         )
         if log is not None:
             log.runs.setdefault(parameter, []).append(str(run.id))

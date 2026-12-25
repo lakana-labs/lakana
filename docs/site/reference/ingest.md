@@ -15,7 +15,8 @@ walks through each, with a tested recipe, and shows a source no helper reads, wi
 `connections.get` and your own client.
 
 Every helper's signature, parameters and errors, and the classes they take and return, are
-also in the [Python SDK reference](sdk/ingest.md), generated from the code.
+also in the [Python SDK reference](sdk/ingest.md), generated from the code. Every error below is
+imported from `lakana.ingest` (`from lakana.ingest import SourceError`).
 
 ## files
 
@@ -123,7 +124,7 @@ rows into one table.
 | `since` | left out | See [Reading only new files](#reading-only-new-files). |
 | `modified_from` | `"mtime"` | Where a file's time comes from; only with `since`. |
 | `lookback` | 24 hours | How far before `since` a late file is still read once; `timedelta(0)` turns it off; at most 30 days. Only with `since`. See [Reading only new files](#reading-only-new-files). |
-| `max_file_bytes` | 256 MiB | The largest file read. A workbook (`xlsx`, `xlsm`, `xlsb`, `ods`) counts what it really unpacks to: its entries are inflated in chunks before it is parsed, and the read stops as soon as the cap is passed. |
+| `max_file_bytes` | 256 MiB (`files.DEFAULT_MAX_BYTES`) | The largest file read. A workbook (`xlsx`, `xlsm`, `xlsb`, `ods`) counts what it really unpacks to: its entries are inflated in chunks before it is parsed, and the read stops as soon as the cap is passed. |
 | `max_total_bytes` | 256 MiB | The most bytes read in all (file bytes; a workbook counts its unpacked size). |
 | `max_files` | `10_000` | The most files read. With `since`, it counts the new and the late files a call reads, not those already read; the files inside the lookback window, read or not, may number ten times as many (at least 100,000). |
 | `max_rows` | `10_000_000` | The most rows read in all. Each reader stops after it, so it also bounds what a compressed file is decoded to (see [Memory](#memory)). The default is about the most rows of a narrow table the server takes in one write of 256 MiB. |
@@ -169,7 +170,8 @@ file: a column it names that a file lacks fails, naming the file and the column.
 
 - **Left out:** every file is read and the table has only the files' columns.
 - **`since=None`** (the first run of an asset with `watermark="_source_modified"`): every file
-  is read and the column `_source_modified` holds each row's file time (UTC).
+  is read and the column `_source_modified` holds each row's file time (UTC). In code its name
+  is `files.SOURCE_MODIFIED`.
 - **`since=<datetime>`**, usually `ctx.watermark()`: the files modified strictly after it are
   read, and the late files inside `lookback=` (below) that were not read yet; the column is
   added. A naive datetime is UTC. Any other value is refused.

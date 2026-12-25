@@ -246,7 +246,7 @@ plan it. Planning an export that you did not edit plans nothing: that is the sta
 a file you keep in git.
 
 Route: `GET /api/v1/access/export?scope=prod&scope=staging`, answering `{"text": "..."}`. SDK:
-`client.access.export(["prod", "staging"])`.
+`client.access.export(scopes=["prod", "staging"])`.
 
 ## Plan
 

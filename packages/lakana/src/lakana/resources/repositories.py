@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, whole_list
+from lakana._http import HttpTransport, every_page, page_of, query_params
 from lakana._models import (
     DeployKey,
     DeployKeys,
     HostKey,
     HostKeyFingerprint,
+    Page,
     Repository,
     RepositoryProbe,
 )
@@ -131,10 +132,6 @@ def _deploy_key_from_json(data: dict[str, Any]) -> DeployKey:
     )
 
 
-_RepositoryList = list[Repository]
-"""`list[Repository]` resolved before `Repositories.list` shadows the builtin."""
-
-
 class Repositories:
     """The `repositories` resource of the platform API.
 
@@ -204,16 +201,42 @@ class Repositories:
         )
         return _repository_from_json(response.json())
 
-    def list(self) -> _RepositoryList:
-        """List repositories.
+    def list(self, *, limit: int | None = None, cursor: str | None = None) -> Page[Repository]:
+        """List one page of the repositories, by name.
+
+        `iter` walks every page.
+
+        Parameters
+        ----------
+        limit
+            Most repositories returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`.
 
         Returns
         -------
-        list of Repository
-            Sorted by name.
+        Page of Repository
+            The repositories, and the cursor of the next page (`None` on the last).
         """
-        found = whole_list(self._transport, ROUTES["repositories.list"])
-        return [_repository_from_json(item) for item in found.items]
+        response = self._transport.request(
+            ROUTES["repositories.list"], params=query_params(limit=limit, cursor=cursor)
+        )
+        return page_of(response, _repository_from_json)
+
+    def iter(self, *, page_size: int = 100) -> Iterator[Repository]:
+        """Yield every repository, fetching pages as needed.
+
+        Parameters
+        ----------
+        page_size
+            Repositories per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of Repository
+            Each repository, once; raises as `list` does.
+        """
+        return every_page(lambda cursor: self.list(limit=page_size, cursor=cursor))
 
     def get(self, name: str) -> Repository:
         """Show a repository.
@@ -390,8 +413,8 @@ class Repositories:
 
     def test_access(
         self,
-        name: str,
         environment: str,
+        name: str,
         *,
         wait: bool = True,
         timeout: float = 120.0,
@@ -404,10 +427,10 @@ class Repositories:
 
         Parameters
         ----------
-        name
-            The repository's name.
         environment
             The environment whose secret of the repository's credential is used.
+        name
+            The repository's name.
         wait
             Poll until the check is done; `False` returns it as queued.
         timeout

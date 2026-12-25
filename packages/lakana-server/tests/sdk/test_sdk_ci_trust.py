@@ -92,7 +92,7 @@ def test_rule_lifecycle_explain_and_exchange(admin: lakana.Client, ci_server: Te
     rule = admin.ci_trust_rules.update(rule.id, kinds=["deploy", "dry_run"])
     assert rule.kinds == ["deploy", "dry_run"]
     explained = admin.ci_trust_rules.explain(
-        _claims(), environment="prod", repository="analytics", issuer="github"
+        "prod", _claims(), repository="analytics", issuer="github"
     )
     assert explained.matching == [rule.id]
     assert explained.rules[0].matches

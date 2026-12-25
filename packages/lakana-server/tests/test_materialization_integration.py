@@ -163,25 +163,25 @@ def test_writes_views_lineage_and_maintenance_through_the_sdk(stack: _Stack) -> 
         sdk.tables.append("sdk", "bronze.events", _events([1, 2], 1))
 
         created = sdk.queries.submit(
-            "SELECT id, ts FROM bronze.events", "sdk", into="gold.events", mode="create"
+            "sdk", "SELECT id, ts FROM bronze.events", into="gold.events", mode="create"
         )
         _run(client, created)
         assert created.status().rows_written == 2
 
         daily = sdk.queries.submit(
-            "SELECT count(*) AS n FROM bronze.events", "sdk", into="gold.daily", mode="create"
+            "sdk", "SELECT count(*) AS n FROM bronze.events", into="gold.daily", mode="create"
         )
         _run(client, daily)
         refresh = sdk.queries.submit(
-            "SELECT count(*) AS n FROM bronze.events", "sdk", into="gold.daily", mode="replace"
+            "sdk", "SELECT count(*) AS n FROM bronze.events", into="gold.daily", mode="replace"
         )
         _run(client, refresh)
         assert refresh.status().status == "SUCCEEDED"
 
         sdk.tables.append("sdk", "bronze.events", _events([3], 2))
         incremental = sdk.queries.submit(
-            "SELECT id, ts FROM bronze.events",
             "sdk",
+            "SELECT id, ts FROM bronze.events",
             into="gold.events",
             mode="append",
             incremental_key="ts",
@@ -191,11 +191,11 @@ def test_writes_views_lineage_and_maintenance_through_the_sdk(stack: _Stack) -> 
         assert (status.rows_written, status.watermark) == (1, "timestamp:2026-09-01T00:00:00")
 
         view = sdk.queries.submit(
-            "SELECT id FROM gold.events WHERE id > 1", "sdk", into="gold.v", mode="view"
+            "sdk", "SELECT id FROM gold.events WHERE id > 1", into="gold.v", mode="view"
         )
         _run(client, view)
         assert sdk.tables.get("sdk", "gold.v").kind == "VIEW"
-        read = sdk.queries.submit("SELECT id FROM gold.v ORDER BY id", "sdk")
+        read = sdk.queries.submit("sdk", "SELECT id FROM gold.v ORDER BY id")
         _run(client, read)
         assert read.result().column("id").to_pylist() == [2, 3]
 

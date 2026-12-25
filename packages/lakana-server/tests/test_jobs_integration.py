@@ -935,7 +935,7 @@ def test_a_due_schedule_is_fired_by_the_leader_and_a_worker_builds_its_table(
 
     reader, result = run_in_thread(
         "reader",
-        lambda: stack.admin.sql("SELECT id FROM silver.x ORDER BY id", project.environment),
+        lambda: stack.admin.sql(project.environment, "SELECT id FROM silver.x ORDER BY id"),
     )
     until = time.monotonic() + 60
     while reader.is_alive() and time.monotonic() < until:

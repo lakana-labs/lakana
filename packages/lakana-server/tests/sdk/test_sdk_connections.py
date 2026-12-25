@@ -122,7 +122,7 @@ def test_a_secret_is_bound_to_a_connection_and_its_events_are_listed_by_kind(
     )
     lakana_client.secrets.create("dev", "crm-pw", {"password": "pw"})
 
-    bound = lakana_client.secrets.bind("dev", "crm-pw", "connection", "crm-db")
+    bound = lakana_client.secrets.bind("dev", "crm-pw", "connection", target="crm-db")
 
     assert (bound.use, bound.use_target) == ("connection", "crm-db")
     assert lakana_client.connections.get("dev", "crm-db").secret == "crm-pw"
@@ -137,7 +137,7 @@ def test_a_secret_is_bound_to_a_connection_and_its_events_are_listed_by_kind(
 def test_connections_of_two_environments_list_together_against_the_real_app(
     lakana_client: lakana.Client, storage_root: str
 ) -> None:
-    """`list_all`, `iter_all` and `environments` against the in-process server."""
+    """`list` and `iter` without an environment, and `environments`, in process."""
     for environment in ("dev", "prod"):
         lakana_client.environments.create(
             environment, storage={"scheme": "file", "root": f"{storage_root}/{environment}"}
@@ -150,15 +150,15 @@ def test_connections_of_two_environments_list_together_against_the_real_app(
         )
     connections = lakana_client.connections
 
-    first = connections.list_all(limit=1)
-    together = [(c.environment, c.name) for c in connections.iter_all(page_size=1)]
+    first = connections.list(limit=1)
+    together = [(c.environment, c.name) for c in connections.iter(page_size=1)]
 
     assert len(first.items) == 1 and first.next_cursor is not None
     assert sorted(together) == [("dev", "dev-files"), ("prod", "prod-files")]
-    assert [c.name for c in connections.list_all(environment="dev").items] == ["dev-files"]
+    assert [c.name for c in connections.list("dev").items] == ["dev-files"]
     assert connections.environments() == [
         ConnectionEnvironment(name="dev", actions=("create", "test", "name_secret")),
         ConnectionEnvironment(name="prod", actions=("create", "test", "name_secret")),
     ]
     with pytest.raises(NotFound, match="No environment named"):
-        connections.list_all(environment="nowhere")
+        connections.list("nowhere")

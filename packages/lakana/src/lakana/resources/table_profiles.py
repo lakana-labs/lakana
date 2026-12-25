@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from lakana._http import HttpTransport, every_page, query_params
-from lakana._models import ColumnProfile, TableDrift, TableProfile, TableProfilePage, TopValue
+from lakana._models import ColumnProfile, Page, TableDrift, TableProfile, TopValue
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse
 from lakana.resources._table_names import split_table_name
@@ -43,7 +43,7 @@ def _json(response: Any, what: str) -> object:  # ruff: ignore[any-type]
         raise InvalidResponse(_ODD.format(what=what)) from None
 
 
-def column_profile_from_json(data: dict[str, Any]) -> ColumnProfile:
+def _column_profile_from_json(data: dict[str, Any]) -> ColumnProfile:
     """Build a `ColumnProfile` from one `ColumnProfileOut` object.
 
     Parameters
@@ -75,7 +75,7 @@ def column_profile_from_json(data: dict[str, Any]) -> ColumnProfile:
     )
 
 
-def table_profile_from_json(data: object) -> TableProfile:
+def _table_profile_from_json(data: object) -> TableProfile:
     """Build a `TableProfile` from one `TableProfileOut` object.
 
     Parameters
@@ -104,13 +104,13 @@ def table_profile_from_json(data: object) -> TableProfile:
             reference=bool(data.get("reference")),
             columns=None
             if columns is None
-            else tuple(column_profile_from_json(c) for c in columns),
+            else tuple(_column_profile_from_json(c) for c in columns),
         )
     except (AssertionError, AttributeError, KeyError, TypeError, ValueError):
         raise InvalidResponse(_ODD.format(what="a table profile")) from None
 
 
-def table_drift_from_json(data: object) -> TableDrift | None:
+def _table_drift_from_json(data: object) -> TableDrift | None:
     """Read a table's `drift` the way an older or newer server may send it.
 
     Parameters
@@ -190,7 +190,7 @@ class TableProfiles:
         *,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> TableProfilePage:
+    ) -> Page[TableProfile]:
         """List one page of a table's profiles, newest snapshot first, without their columns.
 
         `iter` walks every page.
@@ -208,7 +208,7 @@ class TableProfiles:
 
         Returns
         -------
-        TableProfilePage
+        Page of TableProfile
             The profiles and the cursor of the next page (`None` on the last).
 
         Raises
@@ -235,8 +235,8 @@ class TableProfiles:
             next_cursor is None or isinstance(next_cursor, str)
         ):
             raise InvalidResponse(_ODD.format(what="a page of table profiles"))
-        return TableProfilePage(
-            items=[table_profile_from_json(item) for item in items], next_cursor=next_cursor
+        return Page(
+            items=[_table_profile_from_json(item) for item in items], next_cursor=next_cursor
         )
 
     def iter(
@@ -299,4 +299,4 @@ class TableProfiles:
                 "snapshot_id": str(snapshot_id),
             },
         )
-        return table_profile_from_json(_json(response, "a table profile"))
+        return _table_profile_from_json(_json(response, "a table profile"))

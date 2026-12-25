@@ -22,16 +22,13 @@ from lakana._models import (
     ModelFeature,
     ModelInfo,
     ModelInput,
-    ModelPage,
     ModelPointer,
     ModelPointerMove,
-    ModelPointerMovePage,
-    ModelPointerPage,
     ModelProfile,
     ModelTrainingSet,
     ModelTrainingTable,
     ModelVersion,
-    ModelVersionPage,
+    Page,
 )
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse
@@ -47,20 +44,20 @@ from lakana.resources.artifacts import (
     Artifacts,
     _object,
     _require_version,
-    version_from_json,
+    _version_from_json,
 )
 from lakana.resources.model_ab_tests import ModelAbTests
 from lakana.resources.model_drift import (
     ModelDrift,
-    drift_summary_from_json,
-    model_profile_from_json,
+    _drift_summary_from_json,
+    _model_profile_from_json,
 )
-from lakana.resources.tables import defined_by_from_json
+from lakana.resources.tables import _defined_by_from_json
 
 _ODD = "The server's answer is not {what} as a Lakana server sends it."
 
 
-def model_from_json(data: object) -> ModelInfo:
+def _model_from_json(data: object) -> ModelInfo:
     """Build a `ModelInfo` from the platform API's JSON body.
 
     Parameters
@@ -88,16 +85,16 @@ def model_from_json(data: object) -> ModelInfo:
             versions=int(data["versions"]),
             latest_format=data.get("latest_format"),
             runs_code_versions=int(data["runs_code_versions"]),
-            defined_by=defined_by_from_json(data.get("defined_by")),
+            defined_by=_defined_by_from_json(data.get("defined_by")),
             pointers={str(k): _number(v) for k, v in data.get("pointers", {}).items()},
             trained_at=_maybe_time(data.get("trained_at")),
-            drift=drift_summary_from_json(data.get("drift"), "a model's drift"),
+            drift=_drift_summary_from_json(data.get("drift"), "a model's drift"),
         )
     except (AssertionError, AttributeError, KeyError, TypeError, ValueError):
         raise InvalidResponse(_ODD.format(what="a model")) from None
 
 
-def pointer_from_json(data: object) -> ModelPointer:
+def _pointer_from_json(data: object) -> ModelPointer:
     """Build a `ModelPointer` from the platform API's JSON body.
 
     Parameters
@@ -125,13 +122,13 @@ def pointer_from_json(data: object) -> ModelPointer:
             commit_sha=str(data["commit_sha"]),
             deployed_by=_maybe_text(data.get("deployed_by")),
             project_version_id=_maybe_text(data.get("project_version_id")),
-            version_record=None if record is None else model_version_from_json(record),
+            version_record=None if record is None else _model_version_from_json(record),
         )
     except (AssertionError, KeyError, TypeError, ValueError):
         raise InvalidResponse(_ODD.format(what="a model pointer")) from None
 
 
-def pointer_move_from_json(data: object) -> ModelPointerMove:
+def _pointer_move_from_json(data: object) -> ModelPointerMove:
     """Build a `ModelPointerMove` from the platform API's JSON body.
 
     Parameters
@@ -194,7 +191,7 @@ def _training_set(data: dict[str, Any]) -> ModelTrainingSet:
     )
 
 
-def model_version_from_json(data: dict[str, Any]) -> ModelVersion:
+def _model_version_from_json(data: dict[str, Any]) -> ModelVersion:
     """Build a `ModelVersion` from the platform API's JSON body.
 
     Parameters
@@ -212,7 +209,7 @@ def model_version_from_json(data: dict[str, Any]) -> ModelVersion:
     InvalidResponse
         If a field a model version always has is missing or has the wrong type.
     """
-    artifact = version_from_json(data)
+    artifact = _version_from_json(data)
     tracked = data.get("tracked")
     if not isinstance(data.get("runs_code"), bool) or not (
         tracked is None or isinstance(tracked, bool)
@@ -245,7 +242,7 @@ def model_version_from_json(data: dict[str, Any]) -> ModelVersion:
             metrics={str(k): float(v) for k, v in data.get("metrics", {}).items()},
             tracked=tracked,
             pointers=tuple(_text(name) for name in data.get("pointers", [])),
-            drift=drift_summary_from_json(data.get("drift")),
+            drift=_drift_summary_from_json(data.get("drift")),
         )
     except (KeyError, TypeError, ValueError, AttributeError):
         raise InvalidResponse(_ODD.format(what="a model version")) from None
@@ -273,7 +270,7 @@ class ModelVersions:
         *,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> ModelVersionPage:
+    ) -> Page[ModelVersion]:
         """List one page of a model's versions, newest first, deleted ones included.
 
         `iter` walks every page.
@@ -291,7 +288,7 @@ class ModelVersions:
 
         Returns
         -------
-        ModelVersionPage
+        Page of ModelVersion
             The versions with their records, without files and features, and the cursor of the
             next page (`None` on the last). A task token gets no run identifiers.
 
@@ -312,8 +309,8 @@ class ModelVersions:
             params=query_params(limit=limit, cursor=cursor),
         )
         items, next_cursor = _page(response, "the list of model versions")
-        return ModelVersionPage(
-            items=[model_version_from_json(item) for item in items], next_cursor=next_cursor
+        return Page(
+            items=[_model_version_from_json(item) for item in items], next_cursor=next_cursor
         )
 
     def iter(
@@ -372,7 +369,7 @@ class ModelVersions:
         response = self._version_request(
             "models.versions.get", environment, qualified_name, version
         )
-        return model_version_from_json(_object(response, "a model version"))
+        return _model_version_from_json(_object(response, "a model version"))
 
     def _version_request(
         self, route: str, environment: str, qualified_name: str, version: int | None
@@ -426,7 +423,7 @@ class ModelVersions:
         response = self._version_request(
             "models.versions.profile", environment, qualified_name, version
         )
-        return model_profile_from_json(_object(response, "a model version's training profile"))
+        return _model_profile_from_json(_object(response, "a model version's training profile"))
 
 
 class ModelPointers:
@@ -472,7 +469,7 @@ class ModelPointers:
         *,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> ModelPointerPage:
+    ) -> Page[ModelPointer]:
         """List one page of the pointers that stand on a model, by name.
 
         `iter` walks every page.
@@ -490,7 +487,7 @@ class ModelPointers:
 
         Returns
         -------
-        ModelPointerPage
+        Page of ModelPointer
             Each pointer with the version it names and the deploy that set it, and the cursor
             of the next page (`None` on the last).
 
@@ -511,9 +508,7 @@ class ModelPointers:
             params=query_params(limit=limit, cursor=cursor),
         )
         items, next_cursor = _page(response, "the list of model pointers")
-        return ModelPointerPage(
-            items=[pointer_from_json(item) for item in items], next_cursor=next_cursor
-        )
+        return Page(items=[_pointer_from_json(item) for item in items], next_cursor=next_cursor)
 
     def iter(
         self, environment: str, qualified_name: str, *, page_size: int = 100
@@ -570,7 +565,7 @@ class ModelPointers:
             ROUTES["models.pointers.get"],
             path_params=self._params(environment, qualified_name, pointer),
         )
-        return pointer_from_json(_object(response, "a model pointer"))
+        return _pointer_from_json(_object(response, "a model pointer"))
 
     def history(
         self,
@@ -580,7 +575,7 @@ class ModelPointers:
         *,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> ModelPointerMovePage:
+    ) -> Page[ModelPointerMove]:
         """List one page of the moves of a pointer, newest first.
 
         `iter_history` walks every page.
@@ -600,7 +595,7 @@ class ModelPointers:
 
         Returns
         -------
-        ModelPointerMovePage
+        Page of ModelPointerMove
             Each move: from and to which version, when, the commit and who; and the cursor of
             the next page (`None` on the last).
 
@@ -622,8 +617,8 @@ class ModelPointers:
             params=query_params(limit=limit, cursor=cursor),
         )
         items, next_cursor = _page(response, "the moves of a model pointer")
-        return ModelPointerMovePage(
-            items=[pointer_move_from_json(item) for item in items], next_cursor=next_cursor
+        return Page(
+            items=[_pointer_move_from_json(item) for item in items], next_cursor=next_cursor
         )
 
     def iter_history(
@@ -654,7 +649,7 @@ class ModelPointers:
         )
 
 
-def comparison_from_json(data: object) -> ModelComparison:
+def _comparison_from_json(data: object) -> ModelComparison:
     """Build a `ModelComparison` from the platform API's JSON body.
 
     Parameters
@@ -759,7 +754,7 @@ class ModelComparisons:
         if not isinstance(truncated, bool):
             raise InvalidResponse(_ODD.format(what=what))
         return ModelComparisonPage(
-            items=[comparison_from_json(item) for item in items],
+            items=[_comparison_from_json(item) for item in items],
             next_cursor=next_cursor,
             truncated=truncated,
         )
@@ -823,7 +818,7 @@ class Models:
         q: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> ModelPage:
+    ) -> Page[ModelInfo]:
         """List one page of the models of an environment that you may read.
 
         `iter` walks every page.
@@ -844,7 +839,7 @@ class Models:
 
         Returns
         -------
-        ModelPage
+        Page of ModelInfo
             The models, ordered by namespace and name, each with when it was last trained and
             how it drifts, and the cursor of the next page (`None` on the last). An artifact
             that is not a model, and a model you may not read, are not listed.
@@ -867,7 +862,7 @@ class Models:
             params=query_params(namespace=namespace, q=q, limit=limit, cursor=cursor),
         )
         items, next_cursor = _page(response, "the list of models")
-        return ModelPage(items=[model_from_json(item) for item in items], next_cursor=next_cursor)
+        return Page(items=[_model_from_json(item) for item in items], next_cursor=next_cursor)
 
     def iter(
         self,
@@ -933,7 +928,7 @@ class Models:
             ROUTES["models.get"],
             path_params=self._artifacts._path_params(environment, qualified_name),
         )
-        return model_from_json(_object(response, "a model"))
+        return _model_from_json(_object(response, "a model"))
 
     def store(
         self,
@@ -1015,6 +1010,6 @@ class Models:
             dir_fd=dir_fd,
             commit_again=lambda answer: answer.get("tracked") is False,
         )
-        stored = model_version_from_json(body)
+        stored = _model_version_from_json(body)
         artifact = dataclasses.replace(stored.artifact, files_sent=sent, files_reused=reused)
         return dataclasses.replace(stored, artifact=artifact)

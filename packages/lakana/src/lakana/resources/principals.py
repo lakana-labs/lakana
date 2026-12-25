@@ -6,14 +6,14 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, every_page, json_page, query_params, whole_list
+from lakana._http import HttpTransport, every_page, page_of, query_params, whole_list
 from lakana._models import (
     HeldGrant,
+    Page,
     Permission,
     Permissions,
     PermissionVia,
     Principal,
-    PrincipalPage,
     ProviderLink,
     Scope,
 )
@@ -175,14 +175,6 @@ def _held_grant_from_json(data: dict[str, Any]) -> HeldGrant:
 _HeldGrantList = list[HeldGrant]
 """Alias for `list[HeldGrant]`, for the same reason as `_PrincipalList`."""
 
-_PrincipalList = list[Principal]
-"""Alias for `list[Principal]`, resolved at module scope.
-
-`Principals` defines a method named `list`, which shadows the builtin
-`list` for any bare `list[...]` annotation written *inside* the class body —
-this alias is resolved before that happens, and referenced by name instead.
-"""
-
 
 class Principals:
     """The `principals` resource of the platform API.
@@ -255,43 +247,7 @@ class Principals:
         cursor: str | None = None,
         sort: str | None = None,
         order: str | None = None,
-    ) -> _PrincipalList:
-        """List principals, newest first.
-
-        The principals of one page; `list_page` also returns the cursor of the next one, and
-        `iter` walks every page.
-
-        Parameters
-        ----------
-        search
-            Only principals whose name contains this text, in any letter case.
-        limit
-            Most principals returned (1 to 1,000); `None` leaves it to the server (100).
-        cursor
-            A previous page's `next_cursor`. Send the same `search` and sort with every page.
-        sort
-            The sort, as `list_page` takes it.
-        order
-            ``asc`` or ``desc``, as `list_page` takes it.
-
-        Returns
-        -------
-        list of Principal
-            Newest first.
-        """
-        return self.list_page(
-            search=search, limit=limit, cursor=cursor, sort=sort, order=order
-        ).items
-
-    def list_page(
-        self,
-        *,
-        search: str | None = None,
-        limit: int | None = None,
-        cursor: str | None = None,
-        sort: str | None = None,
-        order: str | None = None,
-    ) -> PrincipalPage:
+    ) -> Page[Principal]:
         """List one page of principals, newest first, with the cursor of the next page.
 
         Parameters
@@ -310,18 +266,14 @@ class Principals:
 
         Returns
         -------
-        PrincipalPage
+        Page of Principal
             The principals, and the cursor for the next page (`None` on the last).
         """
         response = self._transport.request(
             ROUTES["principals.list"],
             params=query_params(q=search, limit=limit, cursor=cursor, sort=sort, order=order),
         )
-        page = json_page(response)
-        return PrincipalPage(
-            items=[_principal_from_json(item) for item in page.items],
-            next_cursor=page.next_cursor,
-        )
+        return page_of(response, _principal_from_json)
 
     def iter(
         self,
@@ -338,9 +290,9 @@ class Principals:
         search
             Only principals whose name contains this text, in any letter case.
         sort
-            The sort, as `list_page` takes it.
+            The sort, as `list` takes it.
         order
-            ``asc`` or ``desc``, as `list_page` takes it.
+            ``asc`` or ``desc``, as `list` takes it.
         page_size
             Principals per request (1 to 1,000).
 
@@ -350,7 +302,7 @@ class Principals:
             Each principal, once.
         """
         return every_page(
-            lambda cursor: self.list_page(
+            lambda cursor: self.list(
                 search=search, limit=page_size, cursor=cursor, sort=sort, order=order
             )
         )

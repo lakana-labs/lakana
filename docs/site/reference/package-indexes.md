@@ -143,13 +143,13 @@ text.
 
 ## SDK
 
-`client.package_indexes` has these methods. The class of a result is
-`lakana._models.PackageIndex` (the package does not export it by name):
+`client.package_indexes` has these methods. The class of a result is `lakana.types.PackageIndex`:
 
 | Method | Does |
 |---|---|
 | `create(name, url, *, credential_secret=None)` | Registers an index and returns it. |
-| `list()` | Returns every index, sorted by name. |
+| `list(*, limit=None, cursor=None)` | Returns one page of the indexes, sorted by name ([Lists](lists.md)). |
+| `iter(*, page_size=100)` | Yields every index, page after page. |
 | `get(name)` | Returns one index; raises `NotFound` for an unknown name. |
 | `update(name, **changes)` | Changes `url` and `credential_secret`; `credential_secret=None` clears the secret. Any other keyword raises `TypeError` before a request is sent. |
 | `delete(name)` | Deletes the index. |
@@ -164,7 +164,7 @@ with lakana.Client() as client:
     client.package_indexes.create(
         "team", "https://pkgs.example.org/simple", credential_secret="team-index"
     )
-    for index in client.package_indexes.list():
+    for index in client.package_indexes.iter():
         print(index.name, index.url, index.credential_secret)
 ```
 

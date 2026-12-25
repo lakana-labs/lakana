@@ -213,7 +213,7 @@ class Access:
     def __init__(self, transport: HttpTransport) -> None:
         self._transport = transport
 
-    def export(self, scopes: Sequence[str] = ("instance",)) -> str:
+    def export(self, *, scopes: Sequence[str] = ("instance",)) -> str:
         """Write the live access of some scopes as an access file.
 
         Parameters

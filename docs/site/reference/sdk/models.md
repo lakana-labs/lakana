@@ -11,7 +11,7 @@ Trained models and their versions, stored in the artifact store.
 
 ### `client.models.list`
 
-Signature: `client.models.list(environment: str, *, namespace: str | None = None, q: str | None = None, limit: int | None = None, cursor: str | None = None) -> ModelPage`
+Signature: `client.models.list(environment: str, *, namespace: str | None = None, q: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[ModelInfo]`
 
 List one page of the models of an environment that you may read.
 
@@ -25,7 +25,7 @@ List one page of the models of an environment that you may read.
 | `limit` | `int | None` | `None` | Most models returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `namespace` and `q`. |
 
-Returns: `ModelPage`. The models, ordered by namespace and name, each with when it was last trained and how it drifts, and the cursor of the next page (`None` on the last). An artifact that is not a model, and a model you may not read, are not listed.
+Returns: `Page of ModelInfo`. The models, ordered by namespace and name, each with when it was last trained and how it drifts, and the cursor of the next page (`None` on the last). An artifact that is not a model, and a model you may not read, are not listed.
 
 | Error | When |
 |---|---|
@@ -105,7 +105,7 @@ The versions of a model, each with its training record.
 
 ### `client.models.versions.list`
 
-Signature: `client.models.versions.list(environment: str, qualified_name: str, *, limit: int | None = None, cursor: str | None = None) -> ModelVersionPage`
+Signature: `client.models.versions.list(environment: str, qualified_name: str, *, limit: int | None = None, cursor: str | None = None) -> Page[ModelVersion]`
 
 List one page of a model's versions, newest first, deleted ones included.
 
@@ -118,7 +118,7 @@ List one page of a model's versions, newest first, deleted ones included.
 | `limit` | `int | None` | `None` | Most versions returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
-Returns: `ModelVersionPage`. The versions with their records, without files and features, and the cursor of the next page (`None` on the last). A task token gets no run identifiers.
+Returns: `Page of ModelVersion`. The versions with their records, without files and features, and the cursor of the next page (`None` on the last). A task token gets no run identifiers.
 
 | Error | When |
 |---|---|
@@ -192,7 +192,7 @@ A project sets them in its ``lakana.yaml``; a deploy moves them. Here they are r
 
 ### `client.models.pointers.list`
 
-Signature: `client.models.pointers.list(environment: str, qualified_name: str, *, limit: int | None = None, cursor: str | None = None) -> ModelPointerPage`
+Signature: `client.models.pointers.list(environment: str, qualified_name: str, *, limit: int | None = None, cursor: str | None = None) -> Page[ModelPointer]`
 
 List one page of the pointers that stand on a model, by name.
 
@@ -205,7 +205,7 @@ List one page of the pointers that stand on a model, by name.
 | `limit` | `int | None` | `None` | Most pointers returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
-Returns: `ModelPointerPage`. Each pointer with the version it names and the deploy that set it, and the cursor of the next page (`None` on the last).
+Returns: `Page of ModelPointer`. Each pointer with the version it names and the deploy that set it, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
@@ -250,7 +250,7 @@ Returns: `ModelPointer`. The pointer, with `version_record`: the version it name
 
 ### `client.models.pointers.history`
 
-Signature: `client.models.pointers.history(environment: str, qualified_name: str, pointer: str, *, limit: int | None = None, cursor: str | None = None) -> ModelPointerMovePage`
+Signature: `client.models.pointers.history(environment: str, qualified_name: str, pointer: str, *, limit: int | None = None, cursor: str | None = None) -> Page[ModelPointerMove]`
 
 List one page of the moves of a pointer, newest first.
 
@@ -264,7 +264,7 @@ List one page of the moves of a pointer, newest first.
 | `limit` | `int | None` | `None` | Most moves returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
-Returns: `ModelPointerMovePage`. Each move: from and to which version, when, the commit and who; and the cursor of the next page (`None` on the last).
+Returns: `Page of ModelPointerMove`. Each move: from and to which version, when, the commit and who; and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
@@ -294,7 +294,7 @@ A model's drift results: how each scoring run compared, newest first.
 
 ### `client.models.drift.list`
 
-Signature: `client.models.drift.list(environment: str, qualified_name: str, *, version: int | None = None, kind: str | None = None, column: str | None = None, state: str | None = None, run_id: str | uuid.UUID | None = None, days: int | None = None, limit: int | None = None, cursor: str | None = None) -> ModelDriftPage`
+Signature: `client.models.drift.list(environment: str, qualified_name: str, *, version: int | None = None, kind: str | None = None, column: str | None = None, state: str | None = None, run_id: str | uuid.UUID | None = None, days: int | None = None, limit: int | None = None, cursor: str | None = None) -> Page[ModelDriftResult]`
 
 List one page of a model's drift results, newest first.
 
@@ -313,7 +313,7 @@ List one page of a model's drift results, newest first.
 | `limit` | `int | None` | `None` | Most results returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`; pass the same filters. |
 
-Returns: `ModelDriftPage`. The results and the cursor of the next page (`None` on the last).
+Returns: `Page of ModelDriftResult`. The results and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
@@ -350,7 +350,7 @@ A model's A/B tests, every change a deploy made to one, and their group sizes.
 
 ### `client.models.ab_tests.list`
 
-Signature: `client.models.ab_tests.list(environment: str, qualified_name: str, *, status: str | None = None, limit: int | None = None, cursor: str | None = None) -> AbTestPage`
+Signature: `client.models.ab_tests.list(environment: str, qualified_name: str, *, status: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[AbTest]`
 
 List one page of a model's A/B tests, the newest started first.
 
@@ -364,7 +364,7 @@ List one page of a model's A/B tests, the newest started first.
 | `limit` | `int | None` | `None` | Most tests returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`; send the same `status`. |
 
-Returns: `AbTestPage`. Each test with its arms, its start, and the group sizes of its newest scoring run; and the cursor of the next page (`None` on the last).
+Returns: `Page of AbTest`. Each test with its arms, its start, and the group sizes of its newest scoring run; and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
@@ -410,7 +410,7 @@ Returns: `AbTest`. The test.
 
 ### `client.models.ab_tests.history`
 
-Signature: `client.models.ab_tests.history(environment: str, qualified_name: str, test: str, *, limit: int | None = None, cursor: str | None = None) -> AbTestHistoryPage`
+Signature: `client.models.ab_tests.history(environment: str, qualified_name: str, test: str, *, limit: int | None = None, cursor: str | None = None) -> Page[AbTestHistoryEntry]`
 
 List one page of the changes of an A/B test, newest first.
 
@@ -424,7 +424,7 @@ List one page of the changes of an A/B test, newest first.
 | `limit` | `int | None` | `None` | Most changes returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
-Returns: `AbTestHistoryPage`. Each change: what, the arms before and after, the share of entities that changed arm, when, the commit and who; and the cursor of the next page (`None` on the last).
+Returns: `Page of AbTestHistoryEntry`. Each change: what, the arms before and after, the share of entities that changed arm, when, the commit and who; and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|

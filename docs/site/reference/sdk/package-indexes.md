@@ -30,11 +30,30 @@ Returns: `PackageIndex`. The registered index.
 
 ### `client.package_indexes.list`
 
-Signature: `client.package_indexes.list() -> list[PackageIndex]`
+Signature: `client.package_indexes.list(*, limit: int | None = None, cursor: str | None = None) -> Page[PackageIndex]`
 
-List package indexes.
+List one page of the package indexes, by name.
 
-Returns: `list of PackageIndex`. Sorted by name.
+`iter` walks every page.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `limit` | `int | None` | `None` | Most indexes returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `Page of PackageIndex`. The indexes, and the cursor of the next page (`None` on the last).
+
+### `client.package_indexes.iter`
+
+Signature: `client.package_indexes.iter(*, page_size: int = 100) -> Iterator[PackageIndex]`
+
+Yield every package index, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `page_size` | `int` | `100` | Indexes per request (1 to 1,000). |
+
+Returns: `Iterator of PackageIndex`. Each package index, once; raises as `list` does.
 
 ### `client.package_indexes.get`
 

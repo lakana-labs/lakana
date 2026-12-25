@@ -228,7 +228,7 @@ def _ids(stack: QueryStack, environment: str) -> list[int]:
         The ids, sorted.
     """
     with _worker(stack):
-        rows = stack.admin.sql("SELECT id FROM bronze.nums ORDER BY id", environment, timeout=60)
+        rows = stack.admin.sql(environment, "SELECT id FROM bronze.nums ORDER BY id", timeout=60)
     return rows.column("id").to_pylist()
 
 
@@ -258,7 +258,7 @@ def test_a_write_resumed_after_its_run_was_ended_changes_nothing(
     before = _ids(stack, environment)
     hold = _Hold(monkeypatch, after=False)
     run = stack.admin.queries.submit(
-        "SELECT id + 100 AS id FROM bronze.nums", environment, into="bronze.nums", mode="append"
+        environment, "SELECT id + 100 AS id FROM bronze.nums", into="bronze.nums", mode="append"
     )
     with _worker(stack):
         assert hold.reached.wait(_WAIT_SECONDS), "the write never reached the fence"
@@ -288,7 +288,7 @@ def test_the_run_is_locked_from_the_fence_to_the_commit(
     environment = stack.environment()
     hold = _Hold(monkeypatch, after=True)
     run = stack.admin.queries.submit(
-        "SELECT id + 100 AS id FROM bronze.nums", environment, into="bronze.nums", mode="append"
+        environment, "SELECT id + 100 AS id FROM bronze.nums", into="bronze.nums", mode="append"
     )
     run_id = uuid.UUID(run.id)
     with _worker(stack):
@@ -402,7 +402,7 @@ def test_a_write_held_before_its_commit_is_ended_and_then_changes_nothing(
     before = _ids(stack, environment)
     hold = _Hold(monkeypatch, after=False)
     run = stack.admin.queries.submit(
-        "SELECT id + 200 AS id FROM bronze.nums", environment, into="bronze.nums", mode="append"
+        environment, "SELECT id + 200 AS id FROM bronze.nums", into="bronze.nums", mode="append"
     )
     with _worker(stack):
         assert hold.reached.wait(_WAIT_SECONDS), "the write never reached the fence"
@@ -439,7 +439,7 @@ def test_a_write_that_committed_before_its_worker_died_ends_succeeded_with_its_r
 
     monkeypatch.setattr(pipeline, "_keep_a_prior_stamp", die)
     run = stack.admin.queries.submit(
-        "SELECT id + 300 AS id FROM bronze.nums", environment, into="bronze.nums", mode="append"
+        environment, "SELECT id + 300 AS id FROM bronze.nums", into="bronze.nums", mode="append"
     )
     with _worker(stack, dies_with=_Died) as thread:
         thread.join(timeout=_JOIN_SECONDS)
@@ -460,7 +460,7 @@ def test_the_sweep_does_not_wait_for_a_write_that_holds_its_run(
     environment = stack.environment()
     hold = _Hold(monkeypatch, after=True)
     run = stack.admin.queries.submit(
-        "SELECT id + 400 AS id FROM bronze.nums", environment, into="bronze.nums", mode="append"
+        environment, "SELECT id + 400 AS id FROM bronze.nums", into="bronze.nums", mode="append"
     )
     with _worker(stack):
         assert hold.reached.wait(_WAIT_SECONDS), "the write never reached the fence"
@@ -486,7 +486,7 @@ def test_a_cancel_of_a_lost_run_answers_cancelled_at_once(
     before = _ids(stack, environment)
     hold = _Hold(monkeypatch, after=False)
     run = stack.admin.queries.submit(
-        "SELECT id + 500 AS id FROM bronze.nums", environment, into="bronze.nums", mode="append"
+        environment, "SELECT id + 500 AS id FROM bronze.nums", into="bronze.nums", mode="append"
     )
     with _worker(stack):
         assert hold.reached.wait(_WAIT_SECONDS), "the write never reached the fence"
@@ -1139,8 +1139,8 @@ def test_a_sql_tasks_write_that_committed_before_its_worker_died_is_not_run_agai
         ).one()
         assert (downstream.status, downstream.attempt) == (TaskStatus.SUCCEEDED, 1)
     with _worker(stack):
-        count = stack.admin.sql("SELECT count(*) AS n FROM silver.x", environment, timeout=60)
-        built = stack.admin.sql("SELECT n FROM gold.y", environment, timeout=60)
+        count = stack.admin.sql(environment, "SELECT count(*) AS n FROM silver.x", timeout=60)
+        built = stack.admin.sql(environment, "SELECT n FROM gold.y", timeout=60)
     assert count.column("n").to_pylist() == [3]  # once, not twice
     assert built.column("n").to_pylist() == [3]
 
@@ -1726,7 +1726,7 @@ def test_a_worker_lost_after_its_rollback_leaves_a_task_that_fails_from_its_resu
     )
     assert stack.admin.tables.get(environment, "silver.x").snapshot_id == before
     with _worker(stack):
-        rows = stack.admin.sql("SELECT id FROM silver.x ORDER BY id", environment, timeout=60)
+        rows = stack.admin.sql(environment, "SELECT id FROM silver.x ORDER BY id", timeout=60)
     assert rows.column("id").to_pylist() == [7, 8]
 
 
@@ -1813,7 +1813,7 @@ def test_the_sweep_ends_a_lost_workers_count_with_its_own_text_and_the_next_clai
     assert [c.status for c in counts] == [QueryRunStatus.FAILED, QueryRunStatus.SUCCEEDED]
     assert [r.outcome for r in stack.admin.checks.for_run(environment, run_id)] == ["passed"]
     with _worker(stack):
-        rows = stack.admin.sql("SELECT count(*) AS n FROM silver.x", environment, timeout=60)
-        built = stack.admin.sql("SELECT n FROM gold.y", environment, timeout=60)
+        rows = stack.admin.sql(environment, "SELECT count(*) AS n FROM silver.x", timeout=60)
+        built = stack.admin.sql(environment, "SELECT n FROM gold.y", timeout=60)
     assert rows.column("n").to_pylist() == [3]  # once, not twice
     assert built.column("n").to_pylist() == [3]

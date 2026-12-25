@@ -301,7 +301,7 @@ _ErrorT = TypeVar("_ErrorT", bound=LakanaError)
 def reworded(exc: _ErrorT, message: str) -> _ErrorT:
     """Make the same error of the server with another text, keeping all it said besides.
 
-    Internal to this package. Only for errors that came from `raise_for_response`.
+    Internal to this package. Only for errors that came from `_raise_for_response`.
 
     Parameters
     ----------
@@ -432,7 +432,7 @@ def _retry_after(response: httpx.Response) -> float | None:
     return float(digits) if len(digits) <= _MAX_RETRY_AFTER_DIGITS else None
 
 
-def raise_for_response(response: httpx.Response) -> None:
+def _raise_for_response(response: httpx.Response) -> None:
     """Raise the SDK exception matching a non-2xx HTTP response.
 
     Never fails on the body itself: an answer without a `code`, without JSON or without any

@@ -32,9 +32,11 @@ from typer.core import TyperArgument, TyperGroup, TyperOption
 from lakana._deprecation import DEPRECATED_ATTR
 from scripts.reference.sdk import (
     DOCUMENTED_MODULES,
+    TYPES_MODULE,
     SdkApi,
     annotation_text,
     class_namespace,
+    field_type,
     fields_of,
     import_path,
     members,
@@ -338,9 +340,32 @@ def _data_class_item(cls: type) -> Item:
             entry |= {"required": False, "default": "(made per object)"}
         else:
             entry["required"] = True
-        entry["annotation"] = annotation_text(field.type, namespace, default=field.default)
+        entry["annotation"] = annotation_text(
+            field_type(cls, field), namespace, default=field.default
+        )
         fields.append(entry)
     return {"kind": "data class", "fields": fields}
+
+
+def _error_item(cls: type, base: str) -> Item:
+    """Describe an error.
+
+    Parameters
+    ----------
+    cls
+        The error.
+    base
+        The name of its nearest documented base class.
+
+    Returns
+    -------
+    dict
+        Its base and, when it has a constructor of its own, the parameters.
+    """
+    item: Item = {"kind": "error", "base": base}
+    if "__init__" in vars(cls):
+        item["parameters"] = _parameters(cls.__init__, bound=True)
+    return item
 
 
 def sdk_items(api: SdkApi, package: str, client_cls: type) -> dict[str, Item]:
@@ -372,14 +397,7 @@ def sdk_items(api: SdkApi, package: str, client_cls: type) -> dict[str, Item]:
         if obj is client_cls:
             items[key] = {"kind": "class", "parameters": _parameters(obj.__init__, bound=True)}
         elif isinstance(obj, type) and issubclass(obj, BaseException):
-            base = next(b for b in obj.__mro__[1:] if b in api.public or b.__module__ == "builtins")
-            item: Item = {
-                "kind": "error",
-                "base": f"{package}.{api.public[base]}" if base in api.public else base.__name__,
-            }
-            if "__init__" in vars(obj):
-                item["parameters"] = _parameters(obj.__init__, bound=True)
-            items[key] = item
+            items[key] = _error_item(obj, api.base_name(obj, package))
         elif inspect.isfunction(obj):
             items[key] = _deprecated(
                 _returns({"kind": "function", "parameters": _parameters(obj, bound=False)}, obj),
@@ -394,6 +412,10 @@ def sdk_items(api: SdkApi, package: str, client_cls: type) -> dict[str, Item]:
         )
     for path, cls in api.module_classes:
         items |= _class_items(path, cls)
+    for path, cls in api.module_errors:
+        items[path] = _error_item(cls, api.base_name(cls, package))
+    for path, value, _ in api.module_values:
+        items[path] = {"kind": "value", "value": value}
     for path, name in api.module_aliases:
         items[path] = {"kind": "alias", "of": name}
     for attribute in api.attributes:
@@ -406,7 +428,7 @@ def sdk_items(api: SdkApi, package: str, client_cls: type) -> dict[str, Item]:
             items |= _member_items(prefix, resource.cls)
     exported = api.public
     for cls in api.classes:
-        key = import_path(cls, exported, package) or f"data class {cls.__name__}"
+        key = import_path(cls, exported, package, api.types) or f"data class {cls.__name__}"
         items |= _class_items(key, cls)
     return items
 
@@ -882,7 +904,7 @@ def real_snapshot(surface: str) -> str:
         import lakana
         from lakana.client import Client
 
-        api = sdk_api(lakana, Client, "lakana.resources", DOCUMENTED_MODULES)
+        api = sdk_api(lakana, Client, "lakana.resources", DOCUMENTED_MODULES, TYPES_MODULE)
         return render_snapshot(surface, sdk_items(api, "lakana", Client))
     if surface == "cli":
         from lakana.cli.app import EXIT_CODES, build_app

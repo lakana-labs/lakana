@@ -104,7 +104,7 @@ def list_principals(
         ``asc`` or ``desc``.
     """
     state = state_of(ctx)
-    page = state.client().principals.list_page(
+    page = state.client().principals.list(
         search=search, limit=limit, cursor=cursor, sort=sort, order=order
     )
     # The link to the identity provider is a record of its own: `principal get` shows it.

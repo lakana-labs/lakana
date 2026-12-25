@@ -20,7 +20,7 @@ from lakana._models import (
     TreeEnvironment,
     TreeNamespace,
 )
-from lakana.resources.artifacts import artifact_from_json, version_from_json
+from lakana.resources.artifacts import _artifact_from_json, _version_from_json
 from lakana.resources.catalog import Catalog
 from lakana.resources.deploys import OrphanTables
 from lakana.resources.tables import Tables, _dropped_from_json
@@ -290,8 +290,8 @@ def test_the_other_rows_read_their_actions_and_tolerate_their_absence() -> None:
         "size_bytes": 3,
         "created_at": "2026-11-01T12:00:00+00:00",
     }
-    assert artifact_from_json({**artifact, "actions": ["drop"]}).actions == ("drop",)
-    assert artifact_from_json(artifact).actions == ()
+    assert _artifact_from_json({**artifact, "actions": ["drop"]}).actions == ("drop",)
+    assert _artifact_from_json(artifact).actions == ()
     version = {
         "version": 1,
         "manifest_sha256": "0" * 64,
@@ -300,8 +300,8 @@ def test_the_other_rows_read_their_actions_and_tolerate_their_absence() -> None:
         "is_directory": False,
         "created_at": "2026-11-01T12:00:00+00:00",
     }
-    assert version_from_json({**version, "actions": ["delete"]}).actions == ("delete",)
-    assert version_from_json(version).actions == ()
+    assert _version_from_json({**version, "actions": ["delete"]}).actions == ("delete",)
+    assert _version_from_json(version).actions == ()
     sent: list[httpx.Request] = []
     orphan = {"repository": "analytics", "table": "silver.old"}
     body = {
@@ -310,7 +310,7 @@ def test_the_other_rows_read_their_actions_and_tolerate_their_absence() -> None:
         "next_cursor": None,
     }
     report = OrphanTables(_transport([body], sent)).list("dev")
-    assert [o.actions for o in report.orphans] == [("drop",), ()]
+    assert [o.actions for o in report.items] == [("drop",), ()]
 
 
 def test_catalog_languages_reads_the_route() -> None:

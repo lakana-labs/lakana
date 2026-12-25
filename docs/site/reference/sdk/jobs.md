@@ -11,18 +11,38 @@ List the jobs of a project, start one, pause and resume its schedule.
 
 ### `client.jobs.list`
 
-Signature: `client.jobs.list(environment: str, *, repository: str | None = None, sort: str | None = None, order: str | None = None) -> list[Job]`
+Signature: `client.jobs.list(environment: str, *, repository: str | None = None, sort: str | None = None, order: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[Job]`
 
-List the jobs of the deployed repositories (needs `READ_ENVIRONMENT`).
+List one page of the jobs of the deployed repositories (needs `READ_ENVIRONMENT`).
+
+`iter` walks every page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `environment` | `str` | required | Environment name. |
+| `environment` | `str` | required | The environment. |
 | `repository` | `str | None` | `None` | Only this repository's jobs. |
 | `sort` | `str | None` | `None` | What the jobs are sorted by: ``name``, ``status`` (the last run's), ``last_run``, ``next_run``, ``repository`` or ``environment``; a job without a value comes last. Without it (and `order`), by repository, then name. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``desc`` for ``last_run``, ``asc`` for the others. |
+| `limit` | `int | None` | `None` | Most jobs returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filter and sort with every page. |
 
-Returns: `list of Job`. By repository, then name, unless sorted otherwise.
+Returns: `Page of Job`. The jobs, by repository, then name, unless sorted otherwise, and the cursor of the next page (`None` on the last).
+
+### `client.jobs.iter`
+
+Signature: `client.jobs.iter(environment: str, *, repository: str | None = None, sort: str | None = None, order: str | None = None, page_size: int = 100) -> Iterator[Job]`
+
+Yield every job of the deployed repositories, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment. |
+| `repository` | `str | None` | `None` | Only this repository's jobs. |
+| `sort` | `str | None` | `None` | What the jobs are sorted by; `list` names the choices. |
+| `order` | `str | None` | `None` | ``asc`` or ``desc``, with the default of `list`. |
+| `page_size` | `int` | `100` | Jobs per request (1 to 1,000). |
+
+Returns: `Iterator of Job`. Each job, once, by repository, then name, unless sorted otherwise; raises as `list` does.
 
 ### `client.jobs.get`
 

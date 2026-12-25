@@ -177,7 +177,7 @@ def test_invites_list_and_withdraw() -> None:
         "expires_at": _WHEN,
     }
     invites = Invites(_transport(_recording(seen, 200, [row])))
-    assert invites.list() == [
+    assert invites.list().items == [
         OpenInvite(id=_ID, name="alice", display_name=None, created_at=_AT, expires_at=_AT)
     ]
     Invites(_transport(_recording(seen, 204))).withdraw(_ID)
@@ -213,7 +213,7 @@ def test_recovery_links_create_list_and_withdraw() -> None:
     ]
     assert (issued.id, issued.name, issued.url, issued.expires_at) == (_ID, "bob", _LINK, _AT)
     assert "topsecret" not in repr(issued)
-    assert listed == [OpenRecoveryLink(id=_ID, name="bob", created_at=_AT, expires_at=_AT)]
+    assert listed.items == [OpenRecoveryLink(id=_ID, name="bob", created_at=_AT, expires_at=_AT)]
 
 
 def test_sessions_list_and_end_all() -> None:
@@ -237,7 +237,7 @@ def test_sessions_list_and_end_all() -> None:
         ("GET", "/api/v1/principals/bob/sessions"),
         ("DELETE", "/api/v1/principals/bob/sessions"),
     ]
-    assert listed == [
+    assert listed.items == [
         BrowserSession(
             id=_ID,
             via="passkey",
@@ -289,7 +289,7 @@ def test_passkeys_list_and_remove() -> None:
         ("GET", "/api/v1/principals/bob/passkeys"),
         ("DELETE", f"/api/v1/principals/bob/passkeys/{_ID}"),
     ]
-    assert listed == [
+    assert listed.items == [
         Passkey(
             id=_ID,
             name="Laptop",

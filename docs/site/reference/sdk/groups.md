@@ -28,23 +28,7 @@ Returns: `Group`. The created group.
 
 ### `client.groups.list`
 
-Signature: `client.groups.list(*, limit: int | None = None, cursor: str | None = None, **filters: Unpack[GroupFilters]) -> list[Group]`
-
-List groups, newest first.
-
-The groups of one page; `list_page` also returns the cursor of the next one, and `iter` walks every page.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `limit` | `int | None` | `None` | Most groups returned (1 to 1,000); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
-| `**filters` | `Unpack[GroupFilters]` | any number | The filters of `list_page`: `search`, `member`. |
-
-Returns: `list of Group`. Newest first.
-
-### `client.groups.list_page`
-
-Signature: `client.groups.list_page(*, search: str | None = None, member: str | None = None, limit: int | None = None, cursor: str | None = None) -> GroupPage`
+Signature: `client.groups.list(*, search: str | None = None, member: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[Group]`
 
 List one page of groups, newest first, with the cursor of the next page.
 
@@ -55,7 +39,7 @@ List one page of groups, newest first, with the cursor of the next page.
 | `limit` | `int | None` | `None` | Most groups returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `search` and `member` with every page. |
 
-Returns: `GroupPage`. The groups, and the cursor for the next page (`None` on the last).
+Returns: `Page of Group`. The groups, and the cursor for the next page (`None` on the last).
 
 ### `client.groups.iter`
 
@@ -66,7 +50,7 @@ Yield every matching group, newest first, fetching pages as needed.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `page_size` | `int` | `100` | Groups per request (1 to 1,000). |
-| `**filters` | `Unpack[GroupFilters]` | any number | The filters of `list_page`: `search`, `member`. |
+| `**filters` | `Unpack[GroupFilters]` | any number | The filters of `list`: `search`, `member`. |
 
 Returns: `Iterator of Group`. Each group, once.
 
@@ -88,19 +72,36 @@ Delete a group.
 
 ### `client.groups.list_members`
 
-Signature: `client.groups.list_members(name: str) -> list[Principal]`
+Signature: `client.groups.list_members(name: str, *, limit: int | None = None, cursor: str | None = None) -> Page[Principal]`
 
-List a group's members.
+List one page of a group's members, by name.
+
+`iter_members` walks every page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `name` | `str` | required | The group's name. |
+| `limit` | `int | None` | `None` | Most members returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
-Returns: `list of Principal`. Every member of the group, ordered by name.
+Returns: `Page of Principal`. The members, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
 | `lakana.NotFound` | If no group of this name exists. |
+
+### `client.groups.iter_members`
+
+Signature: `client.groups.iter_members(name: str, *, page_size: int = 100) -> Iterator[Principal]`
+
+Yield every member of the group, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `name` | `str` | required | The group's name. |
+| `page_size` | `int` | `100` | Members per request (1 to 1,000). |
+
+Returns: `Iterator of Principal`. Each member of the group, once; raises as `list_members` does.
 
 ### `client.groups.add_member`
 
