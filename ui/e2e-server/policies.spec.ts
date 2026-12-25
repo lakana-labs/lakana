@@ -7,6 +7,7 @@ import {
   applyAccessFile,
   createEnvironment,
   createRowFilter,
+  createServiceAccount,
   createTable,
   grantInstanceAction,
   invitedPerson,
@@ -184,9 +185,12 @@ test("an administrator filters rows and masks a column", async ({
 test("a person with MANAGE_POLICY alone", async ({ browser, browserName, request }) => {
   test.skip(browserName !== "chromium", "signs in with a virtual authenticator");
   const environment = await stationsIn(request);
-  const { page, name } = await invitedPerson(browser, request, (person) =>
+  const { page } = await invitedPerson(browser, request, (person) =>
     grantInstanceAction(request, person, "MANAGE_POLICY"),
   );
+  // Someone else: only an administrator may revoke a policy that applies to the caller.
+  const other = uniqueName("bot");
+  await createServiceAccount(request, other);
   await skipTheWelcome(page);
   const errors = consoleErrors(page);
   const asked: string[] = [];
@@ -202,7 +206,7 @@ test("a person with MANAGE_POLICY alone", async ({ browser, browserName, request
   await addPolicy(page, {
     admin: false,
     mask: false,
-    who: name,
+    who: other,
     environment,
     expression: "has_group('analysts')",
   });
@@ -211,7 +215,7 @@ test("a person with MANAGE_POLICY alone", async ({ browser, browserName, request
   ).toBeVisible();
   await deletePolicy(
     page,
-    new RegExp(`^Delete the row filter on ${environment} .* for ${name}$`),
+    new RegExp(`^Delete the row filter on ${environment} .* for ${other}$`),
     "Delete the row filter",
   );
   await expect(page.getByText("has_group('analysts')")).toHaveCount(0);
