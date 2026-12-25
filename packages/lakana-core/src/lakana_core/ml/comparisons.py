@@ -147,7 +147,7 @@ def _downstream_tables(
             p,
             environment,
             model.dotted(),
-            direction=LineageWay.DOWN,
+            direction=LineageWay.DOWNSTREAM,
             depth=COMPARISON_DEPTH,
             limit=MAX_GRAPH_PAGE,
             cursor=cursor,

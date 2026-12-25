@@ -9,7 +9,7 @@ import dataclasses
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
@@ -17,14 +17,20 @@ from lakana_core.auth import AuthorizationService, PrincipalRef
 from lakana_core.errors import ValidationError
 from lakana_core.models import DeployKind
 from lakana_core.pagination import instant_key
-from lakana_core.projects.deploys import DeploymentView, DeployRunView, DeployService
+from lakana_core.projects.deploys import (
+    DEPLOY_SORTS,
+    ORPHAN_SORTS,
+    DeploymentView,
+    DeployRunView,
+    DeployService,
+)
 from lakana_core.projects.stored_credentials import StoredCredentialService
 from lakana_core.runs.operator import deploy_actions, operator_rights_each
 from lakana_server.api.platform.listing import (
+    OneOf,
     OrderParam,
     Page,
     Paging,
-    SortParam,
     get_paging,
 )
 from lakana_server.api.platform.schemas import (
@@ -214,7 +220,7 @@ class DeployFilters:
 
 def get_deploy_filters(
     repository: str | None = Query(default=None, max_length=255),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(DEPLOY_SORTS)] | None = None,
     order: OrderParam = None,
 ) -> DeployFilters:
     """Read the filters and the sort of a list of deploys.
@@ -651,7 +657,7 @@ def get_project_version(
 def list_orphans(
     env: str,
     paging: Paging = Depends(get_paging),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(ORPHAN_SORTS)] | None = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: DeployService = Depends(get_deploy_service),

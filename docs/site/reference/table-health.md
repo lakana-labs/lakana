@@ -271,7 +271,7 @@ entry adds no row of its own. `volume` and `schema` are judged as before.
 | `signal`, `column` | text, text or `null` | Which signal, and the column for `null_rate`, `range` and `drift`. |
 | `state` | text | One of the states above. |
 | `effect` | text | The effect that applied; `warn` by default. |
-| `snapshot_id` | integer or `null` | The snapshot observed. |
+| `snapshot_id` | text or `null` | The snapshot observed. |
 | `observed_at` | time | When it was recorded (UTC). |
 | `observed`, `band` | object or `null` | As in the table above; `null` when hidden. |
 | `alert` | text or `null` | The text of the newest firing (in `health`) or of this observation (in the history); `null` when it did not fire or its values are hidden. |

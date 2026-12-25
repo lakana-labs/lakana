@@ -161,7 +161,7 @@ service accounts and grants on the instance are guarded only when `instance` is 
 |---|---|
 | Grants | `lakana grant create`, `lakana grant revoke` |
 | Groups and their members | `lakana group create`, `delete`, `add-member`, `remove-member` |
-| Service accounts | `lakana principal create --type service-account`, and `lakana principal deactivate` of a service account |
+| Service accounts | `lakana principal create --type SERVICE_ACCOUNT`, and `lakana principal deactivate` of a service account |
 | Row filters and column masks | `lakana row-filter create`, `revoke`; `lakana column-mask create`, `revoke` |
 | CI trust rules | `lakana ci-trust create`, `update`, `enable`, `disable`, `delete` |
 

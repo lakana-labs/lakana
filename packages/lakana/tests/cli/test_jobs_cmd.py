@@ -59,11 +59,7 @@ def _job(name: str = "daily", **changes: Any) -> dict[str, Any]:  # ruff: ignore
         "select": ["silver.*"],
         "upstream": False,
         "downstream": False,
-        "cron": "0 3 * * *",
-        "timezone": "Europe/Berlin",
         "state": "scheduled",
-        "paused": False,
-        "next_run_at": "2026-07-01T01:00:00+00:00",
         "next_run_local": "2026-07-01T03:00:00+02:00",
         "waiting_for": None,
         "waits_for_run_id": None,
@@ -110,11 +106,9 @@ def test_list_shows_state_schedule_next_run_in_both_zones_and_the_last_run(
                 _job(),
                 _job(
                     "manual",
-                    cron=None,
-                    timezone=None,
-                    state="no schedule",
-                    next_run_at=None,
+                    state="no_schedule",
                     next_run_local=None,
+                    triggers=[{"kind": "on_demand"}],
                     last_run_id=None,
                     last_run_status=None,
                     last_run_trigger=None,
@@ -216,12 +210,12 @@ def test_show_of_a_waiting_job_says_since_when_and_json_carries_it(tmp_path: Pat
         state="waiting",
         waiting_for=waiting,
         waiting_since="2026-10-14T12:05:00+00:00",
-        waiting_trigger="manual",
+        waiting_trigger="on_demand",
     )
     api.on("GET", f"{_JOBS}/busy", json=body)
     result = invoke(make_state(tmp_path, api), "job", "show", "busy", "--env", "dev")
     assert result.exit_code == 0, result.output
-    assert "Waiting since 2026-10-14 12:05 UTC (manual)." in _plain(result.stdout)
+    assert "Waiting since 2026-10-14 12:05 UTC (on_demand)." in _plain(result.stdout)
     shown = invoke(
         make_state(tmp_path, api), "--output", "json", "job", "show", "busy", "--env", "dev"
     )
@@ -229,7 +223,7 @@ def test_show_of_a_waiting_job_says_since_when_and_json_carries_it(tmp_path: Pat
     data = json.loads(shown.stdout)
     assert (data["waiting_since"], data["waiting_trigger"]) == (
         "2026-10-14T12:05:00+00:00",
-        "manual",
+        "on_demand",
     )
 
 
@@ -265,7 +259,7 @@ def test_show_says_who_paused_the_schedule_and_since_when(tmp_path: Path) -> Non
         "paused": True,
         "next_run_at": None,
     }
-    common = {"paused": True, "state": "paused", "triggers": [paused, {"kind": "on_demand"}]}
+    common = {"state": "paused", "triggers": [paused, {"kind": "on_demand"}]}
     api.on(
         "GET",
         f"{_JOBS}/sleepy",
@@ -353,7 +347,20 @@ def test_a_job_in_utc_shows_the_time_in_utc_only(tmp_path: Path) -> None:
         "GET",
         _JOBS,
         json={
-            "items": [_job(timezone="UTC", next_run_local="2026-07-01T01:00:00+00:00")],
+            "items": [
+                _job(
+                    next_run_local="2026-07-01T01:00:00+00:00",
+                    triggers=[
+                        {
+                            "kind": "schedule",
+                            "cron": "0 1 * * *",
+                            "timezone": "UTC",
+                            "paused": False,
+                            "next_run_at": "2026-07-01T01:00:00+00:00",
+                        }
+                    ],
+                )
+            ],
             "next_cursor": None,
         },
     )
@@ -431,7 +438,7 @@ def test_a_waiting_start_exits_0_and_says_what_it_waits_for(tmp_path: Path) -> N
     waiting = {
         "job": "daily",
         "waits_for_run_id": _ID,
-        "trigger": "manual",
+        "trigger": "on_demand",
         "requested_at": "2026-10-14T12:00:00+00:00",
         "requested_by": "admin",
         "scheduled_for": None,
@@ -488,7 +495,7 @@ def test_run_of_an_unknown_job_exits_6_with_the_names(tmp_path: Path) -> None:
 
 def test_pause_and_resume(tmp_path: Path) -> None:
     api = FakeApi()
-    api.on("POST", f"{_JOBS}/daily/pause", json=_job(paused=True, state="paused"))
+    api.on("POST", f"{_JOBS}/daily/pause", json=_job(state="paused"))
     api.on("POST", f"{_JOBS}/daily/resume", json=_job())
     paused = invoke(
         make_state(tmp_path, api), "job", "pause", "daily", "--env", "dev", "--repo", "analytics"

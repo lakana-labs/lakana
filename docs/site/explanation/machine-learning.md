@@ -125,4 +125,4 @@ names a table to a reader who may not read that table.
 - **A third-party tracking server.** Lakana does not embed or bundle one.
 
 The [scope page](scope.md) says what is in and out of scope as a whole, and the
-[roadmap](roadmap.md) what is still to come for machine learning before v1.0.0.
+[roadmap](roadmap.md) what comes next.

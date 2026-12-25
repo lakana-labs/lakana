@@ -4150,7 +4150,7 @@ def test_a_changed_cron_or_zone_recomputes_and_an_unchanged_job_keeps_its_state(
     )
     rows = _schedules(session)
     marker = datetime(2031, 1, 1, tzinfo=UTC)
-    waiting = {"trigger": "manual", "merged": 1}
+    waiting = {"trigger": "on_demand", "merged": 1}
     keep = rows["keep"]
     keep.next_fire_at, keep.paused, keep.pending_start = marker, True, waiting
     session.commit()
@@ -4190,7 +4190,7 @@ def test_a_removed_job_deletes_its_row_and_warns_when_a_start_waited(
     repo = _repo(session)
     jobs = {"gone": _job(), "idle": _job(), "kept": _job()}
     _deployed_jobs(session, principal, repo, "a" * 40, jobs)
-    _schedules(session)["gone"].pending_start = {"trigger": "manual", "merged": 1}
+    _schedules(session)["gone"].pending_start = {"trigger": "on_demand", "merged": 1}
     session.commit()
 
     run = _deployed_jobs(session, principal, repo, "b" * 40, {"kept": _job()})
@@ -4465,7 +4465,7 @@ def test_a_dry_run_says_what_the_deploy_would_drop_and_would_not_run(
     """The dry run shows both warnings in the conditional, and still writes no schedule row."""
     repo = _repo(session)
     _deployed_jobs(session, principal, repo, "a" * 40, {"gone": _job(), "daily": _job()})
-    _schedules(session)["gone"].pending_start = {"trigger": "manual", "merged": 1}
+    _schedules(session)["gone"].pending_start = {"trigger": "on_demand", "merged": 1}
     session.commit()
     service = DeployService(session, AllowAllAuthorization())
     view = service.submit(
@@ -4492,7 +4492,7 @@ def test_a_rollback_that_removes_a_job_with_a_waiting_start_warns(
     repo = _repo(session)
     _deployed_jobs(session, principal, repo, "a" * 40, {"old": _job()})
     _deployed_jobs(session, principal, repo, "b" * 40, {"new": _job()})
-    _schedules(session)["new"].pending_start = {"trigger": "manual", "merged": 1}
+    _schedules(session)["new"].pending_start = {"trigger": "on_demand", "merged": 1}
     session.commit()
     service = DeployService(session, AllowAllAuthorization())
     view = service.submit(
@@ -4596,7 +4596,7 @@ def test_an_undeploy_that_drops_a_waiting_start_audits_it(
     """Undeploy removes the start without a trace today; now it says `undeployed`."""
     repo = _repo(session)
     _deployed_jobs(session, principal, repo, "a" * 40, {"daily": _job(), "idle": _job()})
-    _schedules(session)["daily"].pending_start = {"trigger": "manual", "merged": 1}
+    _schedules(session)["daily"].pending_start = {"trigger": "on_demand", "merged": 1}
     session.commit()
     DeployService(session, AllowAllAuthorization()).undeploy(principal, "dev", "analytics")
     (event,) = _dropped_events(session)

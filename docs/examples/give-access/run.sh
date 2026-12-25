@@ -28,7 +28,7 @@ lakana table create silver.visits --column id:long --column region:string >/dev/
 
 capture_start
 # docs:start create
-lakana principal create alice --type user
+lakana principal create alice --type USER
 # docs:end create
 capture_end
 grep -Fxq 'Created user alice' "$captured"

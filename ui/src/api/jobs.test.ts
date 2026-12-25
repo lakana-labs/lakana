@@ -7,6 +7,7 @@ import {
   getJob,
   getRun,
   getTaskLog,
+  isPaused,
   listAllRuns,
   listDeployments,
   listDeploys,
@@ -177,8 +178,8 @@ describe("the job calls", () => {
     });
 
     expect(await startJob("prod", "analytics", "nightly_sales")).toEqual(started);
-    expect((await pauseJob("prod", "analytics", "nightly_sales")).paused).toBe(true);
-    expect((await resumeJob("prod", "analytics", "nightly_sales")).paused).toBe(false);
+    expect(isPaused(await pauseJob("prod", "analytics", "nightly_sales"))).toBe(true);
+    expect(isPaused(await resumeJob("prod", "analytics", "nightly_sales"))).toBe(false);
     expect(server.sent.map((request) => [request.method, request.body])).toEqual([
       ["POST", { repository: "analytics" }],
       ["POST", { repository: "analytics" }],
@@ -419,7 +420,7 @@ describe("the Jobs list's calls", () => {
       {
         environment: "prod",
         status: ["failed"],
-        trigger: ["schedule", "manual"],
+        trigger: ["schedule", "on_demand"],
         job: "nightly_sales",
         repository: "analytics",
         since: "2026-11-10T00:00:00Z",
@@ -428,7 +429,7 @@ describe("the Jobs list's calls", () => {
     );
 
     expect(server.sent[0]?.path).toBe(
-      "/api/v1/runs?environment=prod&status=failed&trigger=schedule%2Cmanual&job=nightly_sales&repository=analytics&since=2026-11-10T00%3A00%3A00Z&limit=50",
+      "/api/v1/runs?environment=prod&status=failed&trigger=schedule%2Con_demand&job=nightly_sales&repository=analytics&since=2026-11-10T00%3A00%3A00Z&limit=50",
     );
     await listAllRuns(ALL_RUNS, null);
     expect(server.sent[1]?.path).toBe("/api/v1/runs?limit=50");

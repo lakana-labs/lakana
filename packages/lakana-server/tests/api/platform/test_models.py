@@ -341,14 +341,14 @@ def test_a_model_version_is_shown_with_its_record(trained: TestClient) -> None:
             "parameter": "rows",
             "name": "silver.rows",
             "kind": "table",
-            "snapshots": {"silver.rows": 44},
+            "snapshots": {"silver.rows": "44"},
             "version": None,
         },
         {
             "parameter": "train",
             "name": "silver.customers",
             "kind": "training_set",
-            "snapshots": {"gold.base": 33, "gold.usage": 22, "silver.customers": 11},
+            "snapshots": {"gold.base": "33", "gold.usage": "22", "silver.customers": "11"},
             "version": None,
         },
     ]
@@ -423,8 +423,8 @@ def test_a_reader_sees_only_the_tables_it_may_read(trained: TestClient) -> None:
     )
     body = trained.get(f"{_MODELS}/versions/1", headers=wide).json()
     assert [(i["parameter"], i["snapshots"]) for i in body["inputs"]] == [
-        ("rows", {"silver.rows": 44}),
-        ("train", {"gold.base": 33, "silver.customers": 11}),
+        ("rows", {"silver.rows": "44"}),
+        ("train", {"gold.base": "33", "silver.customers": "11"}),
     ]
     assert [[t["table"] for t in s["tables"]] for s in body["training_sets"]] == [["gold.base"]]
     # It may read `gold.base` but may not see policies: nothing says a filter or mask applied.

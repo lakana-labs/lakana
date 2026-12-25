@@ -4,7 +4,7 @@ import i18next from "i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { JobOut } from "../api/jobs";
-import { aDelivery, aJob, DELIVERY_ID } from "../test/jobs";
+import { aDelivery, aJob, type JobChanges, DELIVERY_ID } from "../test/jobs";
 import { expectPending } from "../test/pending";
 import { renderShell } from "../test/render";
 import type { FakeAnswer, FakeRoute, FakeServer } from "../test/server";
@@ -18,11 +18,12 @@ const READ = `GET ${ENV}/notifications/${DELIVERY_ID}`;
 const DOCS = "how-to/get-told-when-a-job-fails/#what-a-delivery-can-show";
 
 /** A job that notifies through the secret `alerts-webhook`, which the reader may test. */
-const JOB = aJob({
+const JOB_FIELDS: JobChanges = {
   name: "daily_sales",
   notify: { format: "slack", events: ["failed", "recovered"], secret: "alerts-webhook" },
   actions: ["run", "pause", "resume", "notify_test"],
-});
+};
+const JOB = aJob(JOB_FIELDS);
 
 const PENDING = aDelivery({ state: "pending", attempts: 0, delivered_at: null });
 
@@ -453,7 +454,7 @@ describe("SendTest", () => {
         jobReads += 1;
         return {
           status: 200,
-          body: { ...JOB, next_run_at: `2026-11-${String(17 + jobReads)}T01:00:00Z` },
+          body: aJob({ ...JOB_FIELDS, next_run_at: `2026-11-${String(17 + jobReads)}T01:00:00Z` }),
         };
       },
       {

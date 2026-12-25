@@ -15,7 +15,7 @@ import { type ListSortChoice, setSort } from "./sorting";
 
 /** The kinds of connection the server knows. */
 export type ConnectionKind =
-  "postgresql" | "mariadb" | "sqlite-file" | "http" | "s3" | "gcs" | "azure" | "directory" | "tcp";
+  "postgresql" | "mariadb" | "sqlite_file" | "http" | "s3" | "gcs" | "azure" | "directory" | "tcp";
 
 /** Where a connection test is. */
 type ConnectionTestState = "queued" | "running" | "done";

@@ -182,11 +182,7 @@ def test_a_trigger_of_an_unknown_kind_is_shown_by_its_kind(tmp_path: Path) -> No
         "select": ["silver.*"],
         "upstream": False,
         "downstream": False,
-        "cron": None,
-        "timezone": None,
         "state": "idle",
-        "paused": False,
-        "next_run_at": None,
         "next_run_local": None,
         "waiting_for": None,
         "waits_for_run_id": None,
@@ -295,7 +291,7 @@ def test_a_connection_of_an_unknown_kind_takes_its_secret_as_values(tmp_path: Pa
     assert api.requests == []
     assert (
         "--password-stdin: kind kafka is not one this lakana knows (postgresql, mariadb, "
-        "sqlite-file, http, s3, gcs, azure, directory, tcp); check its spelling, or for a kind "
+        "sqlite_file, http, s3, gcs, azure, directory, tcp); check its spelling, or for a kind "
         "a newer server added, pass the secret as a JSON object with --values-stdin"
         in " ".join(result.stderr.split())
     )

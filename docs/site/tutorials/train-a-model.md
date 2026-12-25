@@ -412,40 +412,40 @@ lakana sql "SELECT known_at, orders_90d, revenue_90d FROM gold.customer_activity
 ```
 
 Where does each feature table come from? Ask the metadata graph for what feeds each one
-(`--direction up`):
+(`--direction upstream`):
 
 <!-- source: docs/examples/predict-churn/run.sh#features -->
 ```bash
-lakana graph lineage gold.customer_activity --direction up --env dev
-lakana graph lineage gold.customer_plan --direction up --env dev
+lakana graph lineage gold.customer_activity --direction upstream --env dev
+lakana graph lineage gold.customer_plan --direction upstream --env dev
 ```
 
 The activity comes from the fact and the plan from the dimension, and both from silver:
 
 <!-- output: predict-churn#features -->
 ```text
-┏━━━━━━━━━━┳━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━┓
-┃ distance ┃ side  ┃ kind  ┃ name                   ┃ label ┃ repository ┃
-┡━━━━━━━━━━╇━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━┩
-│ 0        │ start │ table │ gold.customer_activity │       │ churn      │
-│ 1        │ up    │ asset │ gold.customer_activity │       │ churn      │
-│ 1        │ up    │ table │ gold.fact_orders       │       │ churn      │
-│ 2        │ up    │ asset │ gold.fact_orders       │       │ churn      │
-│ 2        │ up    │ table │ silver.orders          │       │ churn      │
-│ 3        │ up    │ asset │ silver.orders          │       │ churn      │
-└──────────┴───────┴───────┴────────────────────────┴───────┴────────────┘
-side: up feeds the start, down is fed by it, both is on a loop through it, join is joined to a column start by a reference. A job or connection takes the side of the nearest asset it runs or serves, and is join when its assets lie up and down.
-┏━━━━━━━━━━┳━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━┓
-┃ distance ┃ side  ┃ kind  ┃ name               ┃ label ┃ repository ┃
-┡━━━━━━━━━━╇━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━┩
-│ 0        │ start │ table │ gold.customer_plan │       │ churn      │
-│ 1        │ up    │ asset │ gold.customer_plan │       │ churn      │
-│ 1        │ up    │ table │ gold.dim_customer  │       │ churn      │
-│ 2        │ up    │ asset │ gold.dim_customer  │       │ churn      │
-│ 2        │ up    │ table │ silver.customers   │       │ churn      │
-│ 3        │ up    │ asset │ silver.customers   │       │ churn      │
-└──────────┴───────┴───────┴────────────────────┴───────┴────────────┘
-side: up feeds the start, down is fed by it, both is on a loop through it, join is joined to a column start by a reference. A job or connection takes the side of the nearest asset it runs or serves, and is join when its assets lie up and down.
+┏━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━┓
+┃ distance ┃ side     ┃ kind  ┃ name                   ┃ label ┃ repository ┃
+┡━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━┩
+│ 0        │ start    │ table │ gold.customer_activity │       │ churn      │
+│ 1        │ upstream │ asset │ gold.customer_activity │       │ churn      │
+│ 1        │ upstream │ table │ gold.fact_orders       │       │ churn      │
+│ 2        │ upstream │ asset │ gold.fact_orders       │       │ churn      │
+│ 2        │ upstream │ table │ silver.orders          │       │ churn      │
+│ 3        │ upstream │ asset │ silver.orders          │       │ churn      │
+└──────────┴──────────┴───────┴────────────────────────┴───────┴────────────┘
+side: upstream feeds the start, downstream is fed by it, both is on a loop through it, join is joined to a column start by a reference. A job or connection takes the side of the nearest asset it runs or serves, and is join when its assets lie upstream and downstream.
+┏━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━┓
+┃ distance ┃ side     ┃ kind  ┃ name               ┃ label ┃ repository ┃
+┡━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━┩
+│ 0        │ start    │ table │ gold.customer_plan │       │ churn      │
+│ 1        │ upstream │ asset │ gold.customer_plan │       │ churn      │
+│ 1        │ upstream │ table │ gold.dim_customer  │       │ churn      │
+│ 2        │ upstream │ asset │ gold.dim_customer  │       │ churn      │
+│ 2        │ upstream │ table │ silver.customers   │       │ churn      │
+│ 3        │ upstream │ asset │ silver.customers   │       │ churn      │
+└──────────┴──────────┴───────┴────────────────────┴───────┴────────────┘
+side: upstream feeds the start, downstream is fed by it, both is on a loop through it, join is joined to a column start by a reference. A job or connection takes the side of the nearest asset it runs or serves, and is join when its assets lie upstream and downstream.
 ```
 
 ## A customer changes plan
@@ -879,14 +879,14 @@ give it the role of a data engineer in `dev`, and bind it to the deployment. The
 
 <!-- source: docs/examples/predict-churn/run.sh#schedule-bind -->
 ```bash
-lakana principal create etl-dev --type service-account
+lakana principal create etl-dev --type SERVICE_ACCOUNT
 lakana grant create --principal etl-dev --role DATA_ENGINEER --kind ENVIRONMENT --env dev
 lakana deployments set-run-as churn --env dev --principal etl-dev
 ```
 
 <!-- output: predict-churn#schedule-bind -->
 ```text
-Created service-account etl-dev
+Created service account etl-dev
 It can do nothing yet. Next:
   lakana grant create --principal etl-dev --role ANALYST --kind ENVIRONMENT --env ENV
   lakana token issue etl-dev NAME
@@ -1021,7 +1021,7 @@ her a token:
 
 <!-- source: docs/examples/predict-churn/run.sh#analyst -->
 ```bash
-lakana principal create ana --type user
+lakana principal create ana --type USER
 lakana grant create --principal ana --action SUBMIT_QUERY --kind ENVIRONMENT --env dev
 lakana grant create --principal ana --action READ_TABLE --kind TABLE --env dev --ns gold --table churn_scores
 lakana token issue ana ana-laptop

@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { useParams } from "react-router";
 
 import { recordOpened } from "../api";
-import { getJob, type JobOut, type JobStartOut, type RunOut } from "../api/jobs";
+import { getJob, isPaused, type JobOut, type JobStartOut, type RunOut } from "../api/jobs";
 import { useMe } from "../shell/me";
 import { Page } from "../shell/Page";
 import { useLivePoll } from "../shell/useLivePoll";
@@ -130,8 +130,8 @@ function JobView({ env, repository, job }: JobViewProps): JSX.Element {
               onChanged={(next) => {
                 setChanged({ job: next, over: read });
                 setNote({
-                  kind: next.paused ? "paused" : "resumed",
-                  text: t(next.paused ? "jobs.schedule.paused" : "jobs.schedule.resumed", {
+                  kind: isPaused(next) ? "paused" : "resumed",
+                  text: t(isPaused(next) ? "jobs.schedule.paused" : "jobs.schedule.resumed", {
                     job: next.name,
                   }),
                 });

@@ -1,6 +1,6 @@
 {
-  "duplicated_lines": 905,
-  "clones": 55,
+  "duplicated_lines": 881,
+  "clones": 54,
   "pairs": {
     "lakana-core/src/lakana_core/artifacts/manifest.py ↔ lakana/src/lakana/_artifact_manifest.py": {
       "clones": 1,
@@ -21,10 +21,6 @@
     "lakana-core/src/lakana_core/identity/groups.py ↔ lakana-core/src/lakana_core/identity/pats.py": {
       "clones": 1,
       "lines": 23
-    },
-    "lakana-core/src/lakana_core/jobs/service.py ↔ lakana/src/lakana/_models.py": {
-      "clones": 1,
-      "lines": 20
     },
     "lakana-core/src/lakana_core/migrations/versions/0001_initial.py ↔ lakana-core/src/lakana_core/migrations/versions/0005_groups.py": {
       "clones": 1,
@@ -78,10 +74,6 @@
       "clones": 1,
       "lines": 11
     },
-    "lakana-core/src/lakana_core/runs/checks.py ↔ lakana-server/src/lakana_server/api/platform/schemas.py": {
-      "clones": 1,
-      "lines": 22
-    },
     "lakana-core/src/lakana_core/runs/service.py ↔ lakana-core/src/lakana_core/runs/service.py": {
       "clones": 2,
       "lines": 48
@@ -99,8 +91,8 @@
       "lines": 9
     },
     "lakana-server/src/lakana_server/api/platform/schemas.py ↔ lakana/src/lakana/_models.py": {
-      "clones": 7,
-      "lines": 100
+      "clones": 8,
+      "lines": 118
     },
     "lakana-server/src/lakana_server/api/platform/schemas.py ↔ lakana/src/lakana/resources/column_masks.py": {
       "clones": 1,

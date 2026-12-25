@@ -59,7 +59,7 @@ from lakana_worker.index_credentials import resolve_index_access
 from lakana_worker.runners import PythonTask, Runner, RunOutcome, StopSignal
 from lakana_worker.venvs import acquire
 from tests.index_registration import registered_index
-from tests.integration_helpers import unique_name
+from tests.integration_helpers import snapshot_number, unique_name
 from tests.python_asset_helpers import (
     TOKEN,
     cut_idle_connections,
@@ -1076,7 +1076,7 @@ def test_a_second_attempts_failed_check_sets_the_table_back_to_before_the_first_
         existing={"silver.wide": [7, 8]},
     )
     admin, env = stack.admin, project.environment
-    before = admin.tables.get(env, "silver.wide").snapshot_id
+    before = snapshot_number(admin.tables.get(env, "silver.wide").snapshot_id)
     assert before is not None
     stack.hold.arm("wide", seconds=_WIDE_TIMEOUT + 30)
     run = admin.runs.start(env, project.repository)
@@ -1096,7 +1096,7 @@ def test_a_second_attempts_failed_check_sets_the_table_back_to_before_the_first_
                     TaskRun.run_id == uuid.UUID(run.id), TaskRun.asset == "silver.wide"
                 )
             ).one()
-            during.append((other.tables.get(env, "silver.wide").snapshot_id, tip))
+            during.append((snapshot_number(other.tables.get(env, "silver.wide").snapshot_id), tip))
 
     watcher = threading.Thread(target=look_while_the_reply_is_held, daemon=True)
     watcher.start()
@@ -1168,12 +1168,12 @@ def test_a_second_attempts_failed_check_sets_the_table_back_to_before_the_first_
     )
     # What was set back is attempt 2's snapshot (the one its check read), a third one:
     # neither the table before the run nor what attempt 1 left.
-    second_snapshot = result.checked_snapshot_id
+    second_snapshot = snapshot_number(result.checked_snapshot_id)
     assert second_snapshot not in (None, before, first_snapshot)
     assert [(d["outcome"], d["before"], d["after"]) for d in details] == [
         ("rolled_back", before, second_snapshot)
     ]
-    assert admin.tables.get(env, "silver.wide").snapshot_id == before
+    assert snapshot_number(admin.tables.get(env, "silver.wide").snapshot_id) == before
 
     assert stack.sql("SELECT id FROM silver.wide ORDER BY id", env) == [{"id": 7}, {"id": 8}]
     below = next(t for t in finished.tasks if t.asset == "gold.after_wide")

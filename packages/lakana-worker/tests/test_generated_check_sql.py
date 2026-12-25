@@ -290,3 +290,19 @@ def test_feature_checks_quote_unusual_names() -> None:
     assert sorted(row[3] for row in repeated) == [10, 11]
     nulls = con.execute(key_not_null_sql("gold.f", columns)).fetchall()
     assert sorted(row[3] for row in nulls) == [14, 15]
+
+
+def test_the_key_and_reference_checks_count_a_column_of_a_type_lakana_does_not_know() -> None:
+    """The checks only compare values for equality, so a geometry is a key like any other."""
+    con = duckdb.connect()
+    con.execute("CREATE SCHEMA gold")
+    con.execute(
+        "CREATE TABLE gold.f AS SELECT unnest(['POINT(1 2)', 'POINT(1 2)', NULL])::GEOMETRY AS g"
+    )
+    con.execute("CREATE TABLE gold.d AS SELECT 'POINT(3 4)'::GEOMETRY AS g")
+    checks = [
+        key_unique_sql("gold.f", ["g"]),
+        key_not_null_sql("gold.f", ["g"]),
+        reference_sql("gold.f", "g", "gold.d", "g"),
+    ]
+    assert [len(con.execute(sql).fetchall()) for sql in checks] == [2, 1, 2]

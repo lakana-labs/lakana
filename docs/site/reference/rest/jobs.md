@@ -19,8 +19,8 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `repository` | query | no | text or null | Only this repository's jobs. |
-| `sort` | query | no | text or null | What the list is sorted by: `name`, `status` (the last run's), `last_run` or `next_run`; by repository, then name, when absent. A job without a value comes last. |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `last_run` (the latest first), `asc` for the others. |
+| `sort` | query | no | one of `name`, `status`, `last_run`, `next_run`, `repository`, `environment` or null | What the list is sorted by: `name`, `status` (the last run's), `last_run` or `next_run`; by repository, then name, when absent. A job without a value comes last. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `last_run` (the latest first), `asc` for the others. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
@@ -78,21 +78,17 @@ Answer fields: `JobOut`
 | `select` | list of text | yes | The selection's patterns. |
 | `upstream` | true or false | yes | Whether ancestors are added. |
 | `downstream` | true or false | yes | Whether descendants are added. |
-| `cron` | text or null | yes | The cron expression, or null for a job without a schedule here. |
-| `timezone` | text or null | yes | The schedule's IANA zone, or null without a schedule. |
-| `state` | text | yes | ``scheduled``, ``paused``, ``waiting`` (a start waits for the active run), ``waiting to start`` (a start waits and the project is free), ``no schedule``, ``no run principal`` or ``run principal unusable``. |
-| `paused` | true or false | yes | Whether the schedule is paused. |
-| `next_run_at` | text (date-time) or null | yes | The next scheduled time (UTC), or null. |
-| `next_run_local` | text or null | yes | The same moment in the job's zone, ISO 8601 with the offset. |
+| `state` | text | yes | ``scheduled``, ``paused``, ``waiting`` (a start waits for the active run), ``waiting_to_start`` (a start waits and the project is free), ``no_schedule``, ``no_run_principal`` or ``run_principal_unusable``. |
+| `next_run_local` | text or null | yes | The next scheduled time in the schedule's zone, ISO 8601 with the offset; its trigger's `next_run_at` is the same moment in UTC. Null when none. |
 | `waiting_for` | mapping of text to any or null | yes | Why a start waits (`job_waits`, `job_starts_soon`) or why the schedule cannot start (`no_run_principal`, `run_principal_unusable`): a stable `code` and one sentence in `message`; null otherwise. |
 | `waits_for_run_id` | text (uuid) or null | yes | For ``waiting``, the run it waits for. |
 | `last_run_id` | text (uuid) or null | yes | The job's latest run, if any. |
 | `last_run_status` | text or null | yes | Its status. |
 | `last_run_trigger` | text or null | yes | What started it. |
 | `last_run_at` | text (date-time) or null | yes | When it was created. |
-| `waiting_since` | text (date-time) or null | no | For a start that waits (``waiting`` or ``waiting to start``), when it was first asked for; a later request merges into it and keeps this time. Null otherwise. Who asked is not shown here. |
-| `waiting_trigger` | text or null | no | For a start that waits, what first asked for it: ``schedule``, ``api``, ``manual`` or ``deploy``, the request `waiting_since` names. Null otherwise, and for an older waiting start that merged several requests. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run. |
-| `triggers` | list of `ScheduleTriggerOut` or `DeployTriggerOut` or `OnDemandTriggerOut` | yes | How the job starts, schedule first: a ``schedule`` trigger when the job has a schedule in this environment, a ``deploy`` trigger when it starts after each deploy here, and the ``on_demand`` trigger every job has, last. Kinds may be added. |
+| `waiting_since` | text (date-time) or null | no | For a start that waits (``waiting`` or ``waiting_to_start``), when it was first asked for; a later request merges into it and keeps this time. Null otherwise. Who asked is not shown here. |
+| `waiting_trigger` | text or null | no | For a start that waits, what first asked for it: ``schedule``, ``on_demand`` or ``deploy``, the request `waiting_since` names. Null otherwise, and for an older waiting start that merged several requests. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run. |
+| `triggers` | list of `ScheduleTriggerOut` or `DeployTriggerOut` or `OnDemandTriggerOut` | yes | How the job starts, schedule first: a ``schedule`` trigger when the job has a schedule in this environment (its cron expression, zone, whether it is paused and its next time), a ``deploy`` trigger when it starts after each deploy here, and the ``on_demand`` trigger every job has, last. Kinds may be added. |
 | `actions` | list of text | no | The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``, ``notify_test``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the job's state allows it (Pause for an unpaused job with a schedule, Resume for a paused one). ``notify_test`` (send a test, for a caller who may deploy, never a CI token) is listed for a job without `notify` too: offer it only for a job with `notify`. The server decides every request again. |
 | `commit_sha` | text | yes | The commit of the project version deployed in the environment. |
 | `source_url` | text or null | yes | The link to ``lakana.yaml`` at that commit on the repository's git host; null for a repository without a known host. |
@@ -180,21 +176,17 @@ Answer fields: `JobOut`
 | `select` | list of text | yes | The selection's patterns. |
 | `upstream` | true or false | yes | Whether ancestors are added. |
 | `downstream` | true or false | yes | Whether descendants are added. |
-| `cron` | text or null | yes | The cron expression, or null for a job without a schedule here. |
-| `timezone` | text or null | yes | The schedule's IANA zone, or null without a schedule. |
-| `state` | text | yes | ``scheduled``, ``paused``, ``waiting`` (a start waits for the active run), ``waiting to start`` (a start waits and the project is free), ``no schedule``, ``no run principal`` or ``run principal unusable``. |
-| `paused` | true or false | yes | Whether the schedule is paused. |
-| `next_run_at` | text (date-time) or null | yes | The next scheduled time (UTC), or null. |
-| `next_run_local` | text or null | yes | The same moment in the job's zone, ISO 8601 with the offset. |
+| `state` | text | yes | ``scheduled``, ``paused``, ``waiting`` (a start waits for the active run), ``waiting_to_start`` (a start waits and the project is free), ``no_schedule``, ``no_run_principal`` or ``run_principal_unusable``. |
+| `next_run_local` | text or null | yes | The next scheduled time in the schedule's zone, ISO 8601 with the offset; its trigger's `next_run_at` is the same moment in UTC. Null when none. |
 | `waiting_for` | mapping of text to any or null | yes | Why a start waits (`job_waits`, `job_starts_soon`) or why the schedule cannot start (`no_run_principal`, `run_principal_unusable`): a stable `code` and one sentence in `message`; null otherwise. |
 | `waits_for_run_id` | text (uuid) or null | yes | For ``waiting``, the run it waits for. |
 | `last_run_id` | text (uuid) or null | yes | The job's latest run, if any. |
 | `last_run_status` | text or null | yes | Its status. |
 | `last_run_trigger` | text or null | yes | What started it. |
 | `last_run_at` | text (date-time) or null | yes | When it was created. |
-| `waiting_since` | text (date-time) or null | no | For a start that waits (``waiting`` or ``waiting to start``), when it was first asked for; a later request merges into it and keeps this time. Null otherwise. Who asked is not shown here. |
-| `waiting_trigger` | text or null | no | For a start that waits, what first asked for it: ``schedule``, ``api``, ``manual`` or ``deploy``, the request `waiting_since` names. Null otherwise, and for an older waiting start that merged several requests. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run. |
-| `triggers` | list of `ScheduleTriggerOut` or `DeployTriggerOut` or `OnDemandTriggerOut` | yes | How the job starts, schedule first: a ``schedule`` trigger when the job has a schedule in this environment, a ``deploy`` trigger when it starts after each deploy here, and the ``on_demand`` trigger every job has, last. Kinds may be added. |
+| `waiting_since` | text (date-time) or null | no | For a start that waits (``waiting`` or ``waiting_to_start``), when it was first asked for; a later request merges into it and keeps this time. Null otherwise. Who asked is not shown here. |
+| `waiting_trigger` | text or null | no | For a start that waits, what first asked for it: ``schedule``, ``on_demand`` or ``deploy``, the request `waiting_since` names. Null otherwise, and for an older waiting start that merged several requests. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run. |
+| `triggers` | list of `ScheduleTriggerOut` or `DeployTriggerOut` or `OnDemandTriggerOut` | yes | How the job starts, schedule first: a ``schedule`` trigger when the job has a schedule in this environment (its cron expression, zone, whether it is paused and its next time), a ``deploy`` trigger when it starts after each deploy here, and the ``on_demand`` trigger every job has, last. Kinds may be added. |
 | `actions` | list of text | no | The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``, ``notify_test``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the job's state allows it (Pause for an unpaused job with a schedule, Resume for a paused one). ``notify_test`` (send a test, for a caller who may deploy, never a CI token) is listed for a job without `notify` too: offer it only for a job with `notify`. The server decides every request again. |
 | `commit_sha` | text | yes | The commit of the project version deployed in the environment. |
 | `source_url` | text or null | yes | The link to ``lakana.yaml`` at that commit on the repository's git host; null for a repository without a known host. |
@@ -242,21 +234,17 @@ Answer fields: `JobOut`
 | `select` | list of text | yes | The selection's patterns. |
 | `upstream` | true or false | yes | Whether ancestors are added. |
 | `downstream` | true or false | yes | Whether descendants are added. |
-| `cron` | text or null | yes | The cron expression, or null for a job without a schedule here. |
-| `timezone` | text or null | yes | The schedule's IANA zone, or null without a schedule. |
-| `state` | text | yes | ``scheduled``, ``paused``, ``waiting`` (a start waits for the active run), ``waiting to start`` (a start waits and the project is free), ``no schedule``, ``no run principal`` or ``run principal unusable``. |
-| `paused` | true or false | yes | Whether the schedule is paused. |
-| `next_run_at` | text (date-time) or null | yes | The next scheduled time (UTC), or null. |
-| `next_run_local` | text or null | yes | The same moment in the job's zone, ISO 8601 with the offset. |
+| `state` | text | yes | ``scheduled``, ``paused``, ``waiting`` (a start waits for the active run), ``waiting_to_start`` (a start waits and the project is free), ``no_schedule``, ``no_run_principal`` or ``run_principal_unusable``. |
+| `next_run_local` | text or null | yes | The next scheduled time in the schedule's zone, ISO 8601 with the offset; its trigger's `next_run_at` is the same moment in UTC. Null when none. |
 | `waiting_for` | mapping of text to any or null | yes | Why a start waits (`job_waits`, `job_starts_soon`) or why the schedule cannot start (`no_run_principal`, `run_principal_unusable`): a stable `code` and one sentence in `message`; null otherwise. |
 | `waits_for_run_id` | text (uuid) or null | yes | For ``waiting``, the run it waits for. |
 | `last_run_id` | text (uuid) or null | yes | The job's latest run, if any. |
 | `last_run_status` | text or null | yes | Its status. |
 | `last_run_trigger` | text or null | yes | What started it. |
 | `last_run_at` | text (date-time) or null | yes | When it was created. |
-| `waiting_since` | text (date-time) or null | no | For a start that waits (``waiting`` or ``waiting to start``), when it was first asked for; a later request merges into it and keeps this time. Null otherwise. Who asked is not shown here. |
-| `waiting_trigger` | text or null | no | For a start that waits, what first asked for it: ``schedule``, ``api``, ``manual`` or ``deploy``, the request `waiting_since` names. Null otherwise, and for an older waiting start that merged several requests. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run. |
-| `triggers` | list of `ScheduleTriggerOut` or `DeployTriggerOut` or `OnDemandTriggerOut` | yes | How the job starts, schedule first: a ``schedule`` trigger when the job has a schedule in this environment, a ``deploy`` trigger when it starts after each deploy here, and the ``on_demand`` trigger every job has, last. Kinds may be added. |
+| `waiting_since` | text (date-time) or null | no | For a start that waits (``waiting`` or ``waiting_to_start``), when it was first asked for; a later request merges into it and keeps this time. Null otherwise. Who asked is not shown here. |
+| `waiting_trigger` | text or null | no | For a start that waits, what first asked for it: ``schedule``, ``on_demand`` or ``deploy``, the request `waiting_since` names. Null otherwise, and for an older waiting start that merged several requests. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run. |
+| `triggers` | list of `ScheduleTriggerOut` or `DeployTriggerOut` or `OnDemandTriggerOut` | yes | How the job starts, schedule first: a ``schedule`` trigger when the job has a schedule in this environment (its cron expression, zone, whether it is paused and its next time), a ``deploy`` trigger when it starts after each deploy here, and the ``on_demand`` trigger every job has, last. Kinds may be added. |
 | `actions` | list of text | no | The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``, ``notify_test``. Rights only, as for a table's `actions`: offer a control only when the word is listed and the job's state allows it (Pause for an unpaused job with a schedule, Resume for a paused one). ``notify_test`` (send a test, for a caller who may deploy, never a CI token) is listed for a job without `notify` too: offer it only for a job with `notify`. The server decides every request again. |
 | `commit_sha` | text | yes | The commit of the project version deployed in the environment. |
 | `source_url` | text or null | yes | The link to ``lakana.yaml`` at that commit on the repository's git host; null for a repository without a known host. |

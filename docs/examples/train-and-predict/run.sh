@@ -338,7 +338,7 @@ before=$(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])))' "$out
 
 capture_start
 # docs:start schedule-bind
-lakana principal create etl-dev --type service-account
+lakana principal create etl-dev --type SERVICE_ACCOUNT
 lakana grant create --principal etl-dev --role DATA_ENGINEER --kind ENVIRONMENT --env dev
 lakana deployments set-run-as forecasts --env dev --principal etl-dev
 # docs:end schedule-bind

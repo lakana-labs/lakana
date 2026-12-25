@@ -365,7 +365,7 @@ def test_sql_into_create_with_expire_after_sets_the_retention(tmp_path: Path) ->
             "write_mode": "create",
             "target": "gold.orders",
             "rows_written": 2,
-            "snapshot_id": 5,
+            "snapshot_id": "5",
             "watermark": None,
             "schema_diff": None,
         },

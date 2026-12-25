@@ -8,7 +8,7 @@ import { type JSX, useId } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import type { JobOut, NotifyOut } from "../api/jobs";
+import { type JobOut, type NotifyOut, scheduleOf } from "../api/jobs";
 import { HostLink } from "../catalog/table/SourceButton";
 import { useWhen } from "../shell/useWhen";
 import { VisibleText } from "../shell/VisibleText";
@@ -66,10 +66,11 @@ function Notifies({ notify }: { readonly notify: NotifyOut }): JSX.Element {
 function Schedule({ job }: { readonly job: JobOut }): JSX.Element {
   const { t } = useTranslation();
   const when = useWhen();
-  if (job.cron === null || job.timezone === null) {
+  const trigger = scheduleOf(job);
+  if (trigger === null) {
     return <>{t("jobs.facts.noSchedule")}</>;
   }
-  const schedule = describeSchedule(job.cron, job.timezone, t);
+  const schedule = describeSchedule(trigger.cron, trigger.timezone, t);
   return (
     <>
       {schedule.verbatim ? (
@@ -79,13 +80,14 @@ function Schedule({ job }: { readonly job: JobOut }): JSX.Element {
       ) : (
         <VisibleText text={schedule.text} />
       )}
-      {job.paused ? (
+      {trigger.paused ? (
         <>
           {" · "}
           <Paused job={job} />
         </>
       ) : (
-        job.next_run_at !== null && ` · ${t("jobs.facts.nextRun", { when: when(job.next_run_at) })}`
+        trigger.next_run_at !== null &&
+        ` · ${t("jobs.facts.nextRun", { when: when(trigger.next_run_at) })}`
       )}
     </>
   );

@@ -151,8 +151,8 @@ assert rows == [("2026-01-01", 2.0, 97.0), ("2026-02-01", 2.0, 97.0), ("2026-03-
 
 capture_start
 # docs:start features
-lakana graph lineage gold.customer_activity --direction up --env dev
-lakana graph lineage gold.customer_plan --direction up --env dev
+lakana graph lineage gold.customer_activity --direction upstream --env dev
+lakana graph lineage gold.customer_plan --direction upstream --env dev
 # docs:end features
 capture_end
 # exit criterion 1: feature tables from silver and gold facts and dimensions. Both feature tables
@@ -168,11 +168,11 @@ kinds = {n["name"]: n["model_kind"] for n in graph["nodes"] if n["kind"] == "tab
 assert kinds == json.loads(sys.argv[3]), kinds
 assert not [n for n in graph["nodes"] if n["name"].startswith("bronze.")], graph
 '
-out=$(lakana --output json graph lineage gold.customer_activity --direction up --env dev)
+out=$(lakana --output json graph lineage gold.customer_activity --direction upstream --env dev)
 python3 -c "$FEATURE_SOURCES" "$out" \
   '[["gold.customer_activity", "gold.fact_orders"], ["gold.fact_orders", "silver.orders"]]' \
   '{"gold.customer_activity": "feature", "gold.fact_orders": "fact", "silver.orders": null}'
-out=$(lakana --output json graph lineage gold.customer_plan --direction up --env dev)
+out=$(lakana --output json graph lineage gold.customer_plan --direction upstream --env dev)
 python3 -c "$FEATURE_SOURCES" "$out" \
   '[["gold.customer_plan", "gold.dim_customer"], ["gold.dim_customer", "silver.customers"]]' \
   '{"gold.customer_plan": "feature", "gold.dim_customer": "dimension", "silver.customers": "dimension"}'
@@ -295,7 +295,7 @@ tables = {t["table"]: (t["key"], t["time"]) for t in train["tables"]}
 assert tables == {"gold.customer_activity": (["customer_id"], "known_at"), "gold.customer_plan": (["customer_id"], None)}, tables
 (read,) = v["inputs"]
 assert sorted(read["snapshots"]) == ["gold.churn_spine", "gold.customer_activity", "gold.customer_plan"], read
-assert all(isinstance(s, int) for s in read["snapshots"].values()), read
+assert all(s.isdecimal() for s in read["snapshots"].values()), read
 ' "$out"
 metrics=$(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])["metrics"]))' "$out")
 
@@ -343,12 +343,12 @@ test "$(grep -c "warning:" "$captured")" -eq 1
 
 capture_start
 # docs:start schedule-bind
-lakana principal create etl-dev --type service-account
+lakana principal create etl-dev --type SERVICE_ACCOUNT
 lakana grant create --principal etl-dev --role DATA_ENGINEER --kind ENVIRONMENT --env dev
 lakana deployments set-run-as churn --env dev --principal etl-dev
 # docs:end schedule-bind
 capture_end
-grep -Fxq 'Created service-account etl-dev' "$captured"
+grep -Fxq 'Created service account etl-dev' "$captured"
 grep -Eq '^Created grant [0-9a-f-]{36} \(DATA_ENGINEER on environment dev\) to etl-dev$' "$captured"
 grep -Eq '^│ run_as +│ etl-dev +│$' "$captured"
 
@@ -413,7 +413,7 @@ assert 0 < r["low"] < r["high"] < 1, r
 # Who sees what: an analyst who may query dev and read the scores, and nothing else.
 capture_start
 # docs:start analyst
-lakana principal create ana --type user
+lakana principal create ana --type USER
 lakana grant create --principal ana --action SUBMIT_QUERY --kind ENVIRONMENT --env dev
 lakana grant create --principal ana --action READ_TABLE --kind TABLE --env dev --ns gold --table churn_scores
 lakana token issue ana ana-laptop
@@ -490,7 +490,7 @@ names = {n["name"] for n in d["nodes"]}
 assert names == {"gold.churn_scores"}, names
 assert not names & set(json.loads(sys.argv[2])) and d["hidden_nodes"] > 0, d
 ' "$out" "$HIDDEN"
-out=$(lakana --profile ana --output json graph lineage gold.churn_scores --direction up)
+out=$(lakana --profile ana --output json graph lineage gold.churn_scores --direction upstream)
 python3 -c '
 import json, sys
 d = json.loads(sys.argv[1])
@@ -529,7 +529,7 @@ for e in lineage["edges"]:
 assert names[lineage["root_id"]] == ("gold.churn_scores", "TABLE"), lineage
 assert ("gold.churn_model", "ARTIFACT") in names.values(), names
 assert scored == [{"model_version": 1}], scored
-version = scored[0]["model_version"]
+version = str(scored[0]["model_version"])  # the edges name it as text
 assert edges[("gold.churn_model", "gold.churn_scores")][0] == version, edges
 snapshots = record["inputs"][0]["snapshots"]
 for table in ("gold.churn_spine", "gold.customer_activity", "gold.customer_plan"):

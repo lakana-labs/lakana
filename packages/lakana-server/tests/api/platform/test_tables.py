@@ -161,7 +161,7 @@ def test_to_out_builds_the_response_body_from_a_loaded_table() -> None:
         uuid=str(table_uuid),
         metadata_location="file:///tmp/x.json",
         columns=[],
-        snapshot_id=42,
+        snapshot_id="42",
     )
 
 

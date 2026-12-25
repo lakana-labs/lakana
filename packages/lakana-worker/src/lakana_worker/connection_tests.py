@@ -356,7 +356,7 @@ class ConnectionTestLoop:
         The worker's runner: ``local`` or ``docker``.
     ingestion_roots
         The local runner's ingestion roots (name to directory), for ``directory`` and
-        ``sqlite-file`` connections; the Docker runner's launcher mounts its own.
+        ``sqlite_file`` connections; the Docker runner's launcher mounts its own.
     docker
         The launcher, owner, work directory and trust bundle of the Docker runner; required
         with ``docker``, ignored otherwise.

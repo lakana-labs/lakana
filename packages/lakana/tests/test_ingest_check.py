@@ -454,7 +454,7 @@ def test_a_root_with_a_trailing_slash_is_not_followed_when_it_is_a_link(tmp_path
 def test_a_sqlite_file_must_be_a_regular_file(tmp_path: Path) -> None:
     sqlite3.connect(tmp_path / "data.db").close()
     (tmp_path / "dir.db").mkdir()
-    body = connection("sqlite-file", {"root": "shared", "path": "data.db"})
+    body = connection("sqlite_file", {"root": "shared", "path": "data.db"})
     ok = _check.check(
         body, {"root": "shared", "root_dir": str(tmp_path), "path": "data.db"}, timeout=FAST
     )
@@ -843,7 +843,7 @@ def test_a_directory_that_cannot_be_listed_is_failed(
 
 
 def test_an_empty_path_is_not_a_file(tmp_path: Path) -> None:
-    body = connection("sqlite-file", {"root": "shared", "path": ""})
+    body = connection("sqlite_file", {"root": "shared", "path": ""})
     routing = {"root": "shared", "root_dir": str(tmp_path), "path": ""}
     assert _check.check(body, routing, timeout=FAST)[0] == "failed"
 
@@ -1337,7 +1337,7 @@ def test_a_network_failure_of_the_credential_step_is_its_outcome(
     assert f"localhost:{server.port}" in message
 
 
-# --- the credential steps of gcs, postgresql, mariadb and sqlite-file -------------------------
+# --- the credential steps of gcs, postgresql, mariadb and sqlite_file -------------------------
 
 
 @dataclass
@@ -2062,7 +2062,7 @@ def test_a_sqlite_file_opens_read_only_or_is_named(tmp_path: Path) -> None:
     with contextlib.closing(sqlite3.connect(tmp_path / "app.db")) as db, db:
         db.execute("CREATE TABLE t(a)")
     (tmp_path / "notes.db").write_text("not a database at all " * 10)
-    body = connection("sqlite-file", {"root": "shared", "path": "app.db"})
+    body = connection("sqlite_file", {"root": "shared", "path": "app.db"})
     routing = {"root": "shared", "root_dir": str(tmp_path)}
 
     # A leak of an earlier test on this worker surfaces at the first collection: let it fail
@@ -2198,7 +2198,7 @@ def test_without_the_sqlite_driver_a_sqlite_test_fails_saying_what_to_install(
     """Strict, as for the network kinds."""
     sqlite3.connect(tmp_path / "app.db").close()
     monkeypatch.setitem(sys.modules, "adbc_driver_sqlite.dbapi", None)
-    body = connection("sqlite-file", {"root": "shared", "path": "app.db"})
+    body = connection("sqlite_file", {"root": "shared", "path": "app.db"})
     routing = {"root": "shared", "root_dir": str(tmp_path), "path": "app.db"}
 
     assert _check.check(body, routing, timeout=FAST) == (

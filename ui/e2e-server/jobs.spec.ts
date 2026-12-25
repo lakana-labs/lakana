@@ -422,7 +422,7 @@ test("the Runs tab lists a run queued through Run now", async ({ browser, reques
     await expect(region.getByRole("row")).toHaveCount(2);
     await expect(region.getByRole("row").nth(1)).toContainText("Queued");
     await expect(region.getByRole("link", { name: JOB.name })).toBeVisible();
-    await expect(region.getByRole("row").nth(1)).toContainText("By hand");
+    await expect(region.getByRole("row").nth(1)).toContainText("On demand");
   } finally {
     await cancelRuns(request, environment);
   }

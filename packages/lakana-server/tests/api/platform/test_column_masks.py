@@ -533,7 +533,7 @@ def test_a_column_mask_names_its_subject(client: TestClient) -> None:
     assert mine["principal"] == {
         "id": mine["principal_id"],
         "name": "ci-bot",
-        "principal_type": "service",
+        "principal_type": "SERVICE_ACCOUNT",
     }
     assert mine["group"] is None
     assert theirs["principal"] is None

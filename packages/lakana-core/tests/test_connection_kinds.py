@@ -646,7 +646,7 @@ def test_changing_the_auth_moves_the_secret() -> None:
 def test_takes_secret_follows_the_kind_and_the_http_auth(
     kind: ConnectionKind, settings: dict[str, Any], takes: bool
 ) -> None:
-    """Directory and sqlite-file never send one, http only with an auth, tcp always may.
+    """Directory and sqlite_file never send one, http only with an auth, tcp always may.
 
     Parameters
     ----------

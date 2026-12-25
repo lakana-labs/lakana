@@ -204,7 +204,7 @@ def _seed(
         error_message="SECRET-MARKER run",
         finished_at=FINISHED,
         job="daily",
-        trigger=RunTrigger.MANUAL,
+        trigger=RunTrigger.ON_DEMAND,
     )
     session.add(run)
     session.flush()
@@ -271,7 +271,7 @@ def test_facts_for_run_reads_names_and_no_error_text(session: Session) -> None:
     assert facts.environment == "prod"
     assert facts.repository == "analytics"
     assert facts.commit == "b" * 40
-    assert facts.trigger == "manual"
+    assert facts.trigger == "on_demand"
     assert facts.status == "failed"
     assert facts.finished_at == FINISHED
     assert facts.failed_tasks == ("silver.clean",)

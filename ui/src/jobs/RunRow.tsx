@@ -47,7 +47,7 @@ export interface RunRowProps {
 /**
  * What started a run: for a resume, "resume of" and the link to the run it continues; for a run
  * of no job started for a selection, its patterns with +upstream and +downstream; else the
- * trigger's word, and "By hand" for a run of no job.
+ * trigger's word, and "On demand" for a run of no job.
  *
  * @param props - The run.
  * @param props.run - The run.
@@ -77,7 +77,7 @@ function StartedBy({ run }: RunRowProps): JSX.Element {
       </>
     );
   }
-  return <>{triggerWord(t, run.trigger ?? "manual")}</>;
+  return <>{triggerWord(t, run.trigger ?? "on_demand")}</>;
 }
 
 /**

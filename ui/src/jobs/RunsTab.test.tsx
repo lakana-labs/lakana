@@ -171,14 +171,14 @@ describe("RunsTab", () => {
   it("sends the filters the address holds", async () => {
     const { server, user } = renderTab(
       page([older]),
-      "/jobs/runs?environment=prod&status=queued%2Crunning&trigger=manual&job=nightly_sales&period=all",
+      "/jobs/runs?environment=prod&status=queued%2Crunning&trigger=on_demand&job=nightly_sales&period=all",
     );
 
     await screen.findByRole("region", { name: "Runs listed" });
     const first = runReads(server.sent)[0];
     expect(first?.get("environment")).toBe("prod");
     expect(first?.get("status")).toBe("queued,running");
-    expect(first?.get("trigger")).toBe("manual");
+    expect(first?.get("trigger")).toBe("on_demand");
     expect(first?.get("job")).toBe("nightly_sales");
     expect(first?.has("since")).toBe(false);
 
@@ -555,7 +555,7 @@ describe("RunsTab", () => {
             waiting_for: waits("A start waits for run 1b2c3d4e-0000 to finish."),
             waits_for_run_id: "1b2c3d4e-0000",
             waiting_since: recent(8),
-            waiting_trigger: "manual",
+            waiting_trigger: "on_demand",
           }),
           aJob({ name: "nightly_sales" }),
           aJob({ name: "fresh", last_run_id: null, last_run_status: null, last_run_at: null }),
@@ -567,7 +567,7 @@ describe("RunsTab", () => {
           aJob({
             name: "orders_daily",
             environment: "dev",
-            state: "waiting to start",
+            state: "waiting_to_start",
             waiting_for: { code: "job_starts_soon", message: "It begins within a few seconds." },
             waiting_since: recent(2),
             waiting_trigger: "schedule",
@@ -599,7 +599,7 @@ describe("RunsTab", () => {
       const [soon, busy] = within(region).getAllByRole("row").slice(1);
       expect(within(busy as HTMLElement).getByText("Waiting")).toBeInTheDocument();
       expect(busy).toHaveTextContent("Environment prod");
-      expect(busy).toHaveTextContent("By hand");
+      expect(busy).toHaveTextContent("On demand");
       expect(busy).toHaveTextContent("Not started yet");
       expect(
         within(busy as HTMLElement).getByRole("link", { name: "hourly_stock" }),
@@ -741,7 +741,7 @@ describe("RunsTab", () => {
           body: [
             aJob({
               name: "unknown_time",
-              state: "waiting to start",
+              state: "waiting_to_start",
               waiting_for: waits("It begins within a few seconds."),
               waiting_since: null,
               waiting_trigger: null,
@@ -760,7 +760,7 @@ describe("RunsTab", () => {
               waiting_for: waits("A start waits."),
               waits_for_run_id: "1b2c3d4e-0000",
               waiting_since: recent(1),
-              waiting_trigger: "api",
+              waiting_trigger: "on_demand",
             }),
           ],
         },
@@ -799,7 +799,7 @@ describe("RunsTab", () => {
           body: [
             aJob({
               name: "hourly_stock",
-              state: "waiting to start",
+              state: "waiting_to_start",
               waiting_for: waits("It begins within a few seconds."),
               waiting_since: null,
               waiting_trigger: null,
@@ -811,7 +811,7 @@ describe("RunsTab", () => {
         expect(await listed()).toEqual(["hourly_stock"]);
       });
       const row = screen.getByRole("link", { name: "hourly_stock" }).closest("tr") as HTMLElement;
-      expect(row).not.toHaveTextContent("By hand");
+      expect(row).not.toHaveTextContent("On demand");
       expect(within(row).getAllByText("Unknown").length).toBeGreaterThan(0);
     });
   });

@@ -74,7 +74,7 @@ parameter ``ctx`` when it declares one (unless the project version is from befor
 attempt's client and connections until the result record is written.
 
 The result record is one JSON object. ``{"status": "succeeded",
-"snapshot_id": int | null, "rows": int}`` after a table upload, ``{"status":
+"snapshot_id": text | null, "rows": int}`` after a table upload, ``{"status":
 "succeeded", "output": "artifact", "version": int, "manifest_sha256": str}`` after an
 artifact upload, the same with ``"output": "model"`` after a model's; otherwise
 ``{"status": "failed", "error_type": str, "message": str, "retryable": bool,

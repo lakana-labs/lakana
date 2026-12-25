@@ -102,6 +102,23 @@ describe("ColumnsTab", () => {
     expect(cells(all[3] as HTMLElement)[3]).toBe("Measure");
   });
 
+  it("names a column type it does not know as the server sends it", async () => {
+    renderShell(PAGE, {
+      routes: {
+        [PERMISSIONS]: READ_ONLY,
+        [`GET ${TABLE_PATH}`]: {
+          status: 200,
+          body: withColumn("note", { type: "geometry(OGC:CRS84)" }),
+        },
+      },
+    });
+
+    const all = await rows();
+    expect(all).toHaveLength(7);
+    const cell = await screen.findByText("geometry(OGC:CRS84)");
+    expect(cell.closest("tr")).toHaveTextContent("note");
+  });
+
   it("sorts the columns by each fact but the description", async () => {
     const schema = TABLE.schema.map((column) =>
       column.name === "sale_id" ? { ...column, terms: [{ key: "t1", name: "Sale" }] } : column,

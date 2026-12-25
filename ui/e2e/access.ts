@@ -101,7 +101,7 @@ function grant(
     principal_id: person === null ? null : `${person}-id`,
     group_id: group === null ? null : `${group}-id`,
     principal:
-      person === null ? null : { id: `${person}-id`, name: person, principal_type: "user" },
+      person === null ? null : { id: `${person}-id`, name: person, principal_type: "USER" },
     group,
     ...what,
     kind: where.kind,
@@ -760,7 +760,7 @@ function policy(
         : {
             id: `${person.person}-id`,
             name: person.person,
-            principal_type: person.service === true ? "service" : "user",
+            principal_type: person.service === true ? "SERVICE_ACCOUNT" : "USER",
           },
     group: "group" in who ? who.group : null,
     ...on,

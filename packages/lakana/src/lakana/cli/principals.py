@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import shlex
+from datetime import date
 from enum import StrEnum
 from typing import Annotated
 
 import typer
 
 from lakana.cli import _output
+from lakana.cli._deprecation import renamed_values
 from lakana.cli._override import OVERRIDE_MANAGED, OVERRIDE_REASON, override_reason
 from lakana.cli._paging import CURSOR, LIMIT, ORDER, SEARCH, more_results, sort_option
 from lakana.cli._state import confirm, state_of
@@ -19,16 +21,23 @@ principal_app = typer.Typer(help="Manage principals.", no_args_is_help=True)
 class PrincipalType(StrEnum):
     """The values `--type` accepts."""
 
-    user = "user"
-    service_account = "service-account"
+    USER = "USER"
+    SERVICE_ACCOUNT = "SERVICE_ACCOUNT"
 
 
-@principal_app.command("create")
+_OLD_TYPES = {"user": "USER", "service-account": "SERVICE_ACCOUNT"}
+"""The spellings of `--type` before 0.26, deprecated until 1.0.0 (#970)."""
+
+
+@principal_app.command("create", cls=renamed_values("--type", _OLD_TYPES, since=date(2026, 12, 23)))
 def create(
     ctx: typer.Context,
     name: str,
     principal_type: Annotated[
-        PrincipalType, typer.Option("--type", help="user or service-account")
+        PrincipalType,
+        typer.Option(
+            "--type", help="USER for a person, SERVICE_ACCOUNT for a script or a pipeline."
+        ),
     ],
     override_managed: OVERRIDE_MANAGED = False,
     reason: OVERRIDE_REASON = None,
@@ -50,12 +59,11 @@ def create(
     """
     why = override_reason(override_managed, reason)
     state = state_of(ctx)
-    api_type = principal_type.value.upper().replace("-", "_")
-    principal = state.client().principals.create(name, api_type, override_reason=why)
+    principal = state.client().principals.create(name, principal_type.value, override_reason=why)
     who = shlex.quote(_output.inline(name))
     _output.done(
         state,
-        f"Created {principal_type.value} {_output.inline(name)}\n"
+        f"Created {principal_type.value.lower().replace('_', ' ')} {_output.inline(name)}\n"
         "It can do nothing yet. Next:\n"
         f"  lakana grant create --principal {who} --role ANALYST --kind ENVIRONMENT --env ENV\n"
         f"  lakana token issue {who} NAME",

@@ -7,7 +7,7 @@ cd "$WORK"
 export COLUMNS=120
 
 # docs:start auditor
-lakana principal create auditor --type service-account
+lakana principal create auditor --type SERVICE_ACCOUNT
 lakana grant create --kind INSTANCE --principal auditor --action READ_AUDIT_LOG
 lakana token issue auditor audit-export
 # docs:end auditor

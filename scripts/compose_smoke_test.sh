@@ -450,7 +450,7 @@ lakana repo add ingest --kind local --url /repos/ingest >/dev/null
 out=$(lakana --output json deploy ingest --env dev)
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["status"]=="succeeded", d' "$out"
 # The schedule starts once a run principal is bound (how-to "Run a job on a schedule").
-lakana principal create ingest-runner --type service-account >/dev/null
+lakana principal create ingest-runner --type SERVICE_ACCOUNT >/dev/null
 lakana grant create --principal ingest-runner --role DATA_ENGINEER --kind ENVIRONMENT --env dev >/dev/null
 lakana deployments set-run-as ingest --env dev --principal ingest-runner >/dev/null
 

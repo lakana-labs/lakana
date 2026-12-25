@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Iterator
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -371,14 +372,20 @@ def test_bad_parameters_are_422_with_the_next_step(client: TestClient) -> None:
         params={"node": "gold.dim_store", "cursor": foreign},
     )
     assert answer.status_code == 422 and "came from the `terms` list" in answer.json()["detail"]
-    assert (
-        client.get(
-            f"{_GRAPH}/lineage",
-            headers=AUTH_HEADER,
-            params={"node": "gold.dim_store", "direction": "sideways"},
-        ).status_code
-        == 422
+
+
+@pytest.mark.parametrize("direction", ["sideways", "up", "down"])
+def test_a_direction_the_lineage_does_not_have_is_422_and_names_the_three(
+    client: TestClient, direction: str
+) -> None:
+    """`up` and `down` were the spelling before 0.26; nothing guesses what an old caller meant."""
+    answer = client.get(
+        f"{_GRAPH}/lineage",
+        headers=AUTH_HEADER,
+        params={"node": "gold.dim_store", "direction": direction},
     )
+    assert answer.status_code == 422
+    assert "'upstream', 'downstream' or 'both'" in answer.text
 
 
 def test_a_walk_past_its_time_is_503_with_retry_after(client: TestClient) -> None:
@@ -475,7 +482,7 @@ def test_impact_has_the_documented_shape_and_follows_the_readers_grants(client: 
     assert "row_filter" not in kinds and "check" not in kinds and "reference" not in kinds
     assert not [n for n in mine["nodes"] if "dim_store" in (n["reason"] or "")]
     key = client.get(
-        f"{_GRAPH}/impact", headers=AUTH_HEADER, params={"node": "gold.dim_store", "key": "true"}
+        f"{_GRAPH}/impact", headers=AUTH_HEADER, params={"node": "gold.dim_store", "is_key": "true"}
     )
     assert key.status_code == 422 and "declares no key" in key.json()["detail"]
 
@@ -593,7 +600,7 @@ def test_a_connection_node_is_a_valid_start_through_the_route(client: TestClient
     up = client.get(
         f"{_GRAPH}/lineage",
         headers=AUTH_HEADER,
-        params={"node": "gold.dim_store", "direction": "up", "depth": 2},
+        params={"node": "gold.dim_store", "direction": "upstream", "depth": 2},
     ).json()
     assert ("connection", "pg-sales", 2, "postgresql") in {
         (n["kind"], n["name"], n["distance"], n.get("connection_kind")) for n in up["nodes"]
@@ -636,3 +643,18 @@ def test_a_task_token_cannot_tell_a_declared_connection_from_an_undeclared_one(
     assert declared.content.replace(b"pg-sales", b"NAME") == undeclared.content.replace(
         b"nobody-declared", b"NAME"
     )
+
+
+@pytest.mark.parametrize("value", ["true", "false"])
+def test_impact_refuses_the_old_name_of_is_key(client: TestClient, value: str) -> None:
+    """Ignored, `key=true` would get the impact of the whole table for the impact of its key."""
+    _star(client)
+    asked = {"node": "gold.dim_store", "key": value}
+    answer = client.get(f"{_GRAPH}/impact", headers=AUTH_HEADER, params=asked)
+    assert answer.status_code == 422
+    assert answer.json() == {
+        "detail": "The parameter `key` is now `is_key`; send that instead.",
+        "code": "invalid",
+        "field": "key",
+    }
+    assert client.get(f"{_GRAPH}/impact", params=asked).status_code == 401

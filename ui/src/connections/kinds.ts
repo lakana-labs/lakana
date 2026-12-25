@@ -281,7 +281,7 @@ export function whereText(
       return `gs://${a("bucket")}`;
     case "azure":
       return `${a("account")}/${a("container")}`;
-    case "sqlite-file":
+    case "sqlite_file":
     case "directory":
       return `${a("root")}:${a("path")}`;
   }

@@ -306,33 +306,46 @@ describe("layout", () => {
 
 describe("depthQuery", () => {
   it("keeps the depths in the address, leaving out one step", () => {
-    expect(depthQuery({ up: 1, down: 1 }).toString()).toBe("");
-    expect(depthQuery({ up: 2, down: 1 }).toString()).toBe("up=2");
-    expect(depthQuery({ up: 3, down: 10 }).toString()).toBe("up=3&down=10");
+    expect(depthQuery({ upstream: 1, downstream: 1 }).toString()).toBe("");
+    expect(depthQuery({ upstream: 2, downstream: 1 }).toString()).toBe("upstream=2");
+    expect(depthQuery({ upstream: 3, downstream: 10 }).toString()).toBe("upstream=3&downstream=10");
   });
 });
 
 describe("readDepths", () => {
   it("reads one step each way when the address names none", () => {
-    expect(readDepths(new URLSearchParams())).toEqual({ up: 1, down: 1 });
+    expect(readDepths(new URLSearchParams())).toEqual({ upstream: 1, downstream: 1 });
   });
 
   it("reads the steps the address names", () => {
-    expect(readDepths(new URLSearchParams("up=2&down=10"))).toEqual({ up: 2, down: 10 });
+    expect(readDepths(new URLSearchParams("upstream=2&downstream=10"))).toEqual({
+      upstream: 2,
+      downstream: 10,
+    });
+  });
+
+  it("reads an address from before the ways were spelled out", () => {
+    expect(readDepths(new URLSearchParams("up=2&down=10"))).toEqual({
+      upstream: 2,
+      downstream: 10,
+    });
+    expect(readDepths(new URLSearchParams("up=2&upstream=3")).upstream).toBe(3);
   });
 
   it.each(["abc", "0", "-1", "2.5", "", "1e1", " 2"])("reads %j as one step", (value) => {
-    expect(readDepths(new URLSearchParams({ up: value, down: value }))).toEqual({
-      up: 1,
-      down: 1,
+    expect(readDepths(new URLSearchParams({ upstream: value, downstream: value }))).toEqual({
+      upstream: 1,
+      downstream: 1,
     });
   });
 
   it("caps at ten steps", () => {
-    expect(readDepths(new URLSearchParams("up=11&down=999999999999999999999"))).toEqual({
-      up: 10,
-      down: 10,
-    });
+    expect(readDepths(new URLSearchParams("upstream=11&downstream=999999999999999999999"))).toEqual(
+      {
+        upstream: 10,
+        downstream: 10,
+      },
+    );
   });
 });
 

@@ -291,7 +291,7 @@ These were objects already, and a field has another name:
 
 | List | Before | Now |
 |---|---|---|
-| `GET /environments/{env}/search` | `results`, `limit`, `offset`, `has_more` | `items`, `next_cursor`; the parameter `offset` is gone, send `cursor` |
+| `GET /environments/{env}/search` | `results`, `limit`, `offset`, `has_more` | `items`, `next_cursor`; the parameter `offset` is gone and refused with 422, send `cursor` |
 | `GET /environments/{env}/search/kinds` | `kinds` | `items`, `next_cursor` |
 | `GET /environments/{env}/orphans` | `orphans` | `items` |
 | `GET /environments/{env}/jobs/{job}/tasks/{task}/attempts` | `attempts` | `items` |
@@ -332,6 +332,49 @@ pages, it is every result left out, each counted once.
 
 **The command line.** `--limit` takes up to 1,000 on every paged list. `lakana table list` and
 `lakana runs failed` show 100 rows by default, no longer 50.
+
+### One spelling for every value (breaking)
+
+Migration 0108 rewrites the trigger of the stored runs and of the starts that wait, in batches. It
+runs in one transaction, so it takes longer the more runs the instance has; run it before the
+new server starts, as at [every upgrade](#what-every-upgrade-asks). Upgrade the server, the workers, the SDK and the
+command line together. A program that compares one of these values needs the new one:
+
+| What | Before | Now |
+|---|---|---|
+| The trigger of a run and of a waiting start, the filter `?trigger=` (`--trigger`), the `trigger` in a job's notification | `api`, `manual` | `on_demand`; `triggered_by` says who asked |
+| The direction of `GET …/graph/lineage`, `lakana graph lineage --direction` and the `side` column | `up`, `down` | `upstream`, `downstream` (`both` stays) |
+| The kind of a connection, also in the graph, in a lineage and in a Python asset's `conn.kind` | `sqlite-file` | `sqlite_file` |
+| `principal_type` of a grant, a row filter and a column mask | `user`, `service` | `USER`, `SERVICE_ACCOUNT` |
+| `lakana principal create --type` | `user`, `service-account` | `USER`, `SERVICE_ACCOUNT` |
+| The `state` of a job in REST, the SDK and `--output json` | `waiting to start`, `no schedule`, `no run principal`, `run principal unusable` | `waiting_to_start`, `no_schedule`, `no_run_principal`, `run_principal_unusable`; the tables of the command line print the words as before |
+| The id of a snapshot in REST and `--output json` | a number | text, for example `"4589123456789012345"` |
+| The same in the SDK: `snapshot_id`, `checked_snapshot_id`, `source_snapshot_id`, `target_snapshot_id`, the values of the `snapshots` of a `ModelInput` and a `ModelDriftResult`, and `reference_snapshot_id` in the `band` of a health signal | `int` | `str` |
+
+- **Still accepted until 1.0.0,** with a deprecation notice: `sqlite-file` as the kind of a new
+  connection, and the old words of `--type`. The other old values are refused, and the message
+  names the allowed ones.
+- **Snapshot ids** are text because many programs round a whole number of 64 bits. Compare them as
+  text, or convert them with `int(...)`. The Iceberg REST catalog under `/v1/` keeps numbers.
+- **A job** in REST and in the SDK (`Job`) no longer has `cron`, `timezone`, `paused` and
+  `next_run_at`: read them from its trigger of kind `schedule`, in `triggers`.
+- **The impact of a key:** the query parameter `key` of `GET …/graph/impact` is `is_key`. A request
+  with the old `key` is refused with 422, whose `field` is `key`. The SDK's
+  `impact(key=True)` and `--key` stay.
+- **`sort` and `order`** of every list are enums in the OpenAPI document. An unknown one is still
+  422, now with the code `invalid_request` and the allowed values in `problems`.
+- **201 instead of 200** answer the commit of a table upload
+  (`POST …/tables/{name}/uploads/{upload_id}/commit`), `POST /api/v1/sign-in/setup-link` and
+  `POST /api/v1/sign-in/local-link`.
+- **The audit log** keeps the words that its events were written with; only new events have the new
+  ones. A search over the log for `api` or `manual` finds the older runs.
+- **Going back:** the downgrade of migration 0108 writes `api` for the runs of service accounts and
+  `manual` for those of people.
+
+A result's preview now shows a column of a type that Lakana does not know, for example one of a
+database extension, by what it is stored as, like the CSV and xlsx files do. Before, bytes were
+printed as Python text, and a list of them failed. A value that the preview cannot show, such as a
+list of unions with such a type in them, reads `(not shown: TYPE)`; before, the preview failed.
 
 ## Notes for 0.25.0
 

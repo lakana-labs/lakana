@@ -51,7 +51,7 @@ One request reads only the first page of these lists. Follow `next_cursor`, or u
 |---|---|---|---|
 | Repository | `--repo`, `repository` | a repository name; an unknown name is `404` | runs, deploys |
 | Status | `--status`, `status` | runs: `queued`, `running`, `succeeded`, `failed`, `cancelled`. Queries: the same words in any letter case (the list shows them in capitals). Repeat the option or separate the values with commas: `failed,cancelled` | runs, queries |
-| Trigger | `--trigger`, `trigger` | `schedule`, `api`, `manual`, `deploy`; repeat or separate with commas. A run started with `lakana run` has none and matches no trigger | runs |
+| Trigger | `--trigger`, `trigger` | `schedule`, `on_demand`, `deploy`; repeat or separate with commas. A run started with `lakana run` has none and matches no trigger | runs |
 | Job | `--job`, `job` | the name of a job | runs |
 | Since | `--since`, `since` | an ISO 8601 time with a time zone, for example `2026-10-18T09:30:00Z`. Runs: the run was created at or after it. Queries: the ended queries listed are those that ended at or after it, of any age | runs, queries |
 | Submitter | `--submitter`, `submitter` | a principal's name; none of that name's queries is shown to someone who may not see them | queries |

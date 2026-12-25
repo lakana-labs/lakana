@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -92,7 +95,7 @@ def test_runs_filter_by_status_trigger_job_and_since(client: TestClient) -> None
         client,
         [
             _Spec(minutes=1, trigger=RunTrigger.SCHEDULE, job="nightly"),
-            _Spec(minutes=60, status=RunStatus.FAILED, trigger=RunTrigger.API, job="x"),
+            _Spec(minutes=60, status=RunStatus.FAILED, trigger=RunTrigger.ON_DEMAND, job="x"),
             _Spec(minutes=120, status=RunStatus.CANCELLED),
         ],
     )
@@ -109,7 +112,7 @@ def test_runs_filter_by_status_trigger_job_and_since(client: TestClient) -> None
     assert ids(job="nightly") == [old]
     assert ids(since="2026-10-01T13:00:00Z") == [gone, bad]
     assert ids(since="2026-10-01T15:00:00+02:00") == [gone, bad]
-    assert ids(status="failed", trigger="api", job="x", since="2026-10-01T00:00:00Z") == [bad]
+    assert ids(status="failed", trigger="on_demand", job="x", since="2026-10-01T00:00:00Z") == [bad]
     assert ids(status="failed", job="nightly") == []
 
 
@@ -119,7 +122,7 @@ def test_runs_filter_by_the_trigger_deploy(client: TestClient) -> None:
         client,
         [
             _Spec(minutes=1, trigger=RunTrigger.DEPLOY, job="refresh"),
-            _Spec(minutes=2, trigger=RunTrigger.MANUAL, job="refresh"),
+            _Spec(minutes=2, trigger=RunTrigger.ON_DEMAND, job="refresh"),
         ],
     )
     response = client.get(_RUNS, headers=AUTH_HEADER, params={"trigger": "deploy"})
@@ -166,7 +169,7 @@ def test_invalid_run_filters_are_422_and_name_the_parameter(client: TestClient) 
     )
     trigger = client.get(_RUNS, headers=AUTH_HEADER, params={"trigger": "cron"})
     assert trigger.status_code == 422
-    assert "`trigger` must be one of schedule, api, manual" in trigger.json()["detail"]
+    assert "`trigger` must be one of schedule, on_demand, deploy" in trigger.json()["detail"]
     naive = client.get(_RUNS, headers=AUTH_HEADER, params={"since": "2026-10-01T00:00:00"})
     assert naive.status_code == 422
     assert "`since` has no time zone" in naive.json()["detail"]
@@ -321,10 +324,34 @@ def test_every_sortable_list_takes_its_fields_and_refuses_any_other(
             assert ok.status_code == 200, (url, field, ok.text)
     unknown = client.get(url, headers=AUTH_HEADER, params={"sort": "secret_text"})
     assert unknown.status_code == 422, url
-    assert unknown.json()["detail"] == (f"`sort` must be one of: {fields}; got 'secret_text'."), url
+    assert unknown.json()["code"] == "invalid_request", url
+    [problem] = unknown.json()["problems"]
+    assert problem["field"] == "sort", url
+    assert set(re.findall(r"'(\w+)'", problem["message"])) == set(fields.split(", ")), url
+    assert problem["message"] in unknown.json()["detail"], url
     direction = client.get(url, headers=AUTH_HEADER, params={"order": "sideways"})
     assert direction.status_code == 422, url
-    assert direction.json()["detail"] == "`order` must be asc or desc; got 'sideways'.", url
+    assert direction.json()["problems"] == [
+        {"field": "order", "message": "Input should be 'asc' or 'desc'"}
+    ], url
+
+
+def test_every_sort_of_the_contract_declares_the_fields_the_list_takes() -> None:
+    contract = Path(__file__).parents[5] / "docs/site/reference/openapi.json"
+    declared: dict[str, dict[str, set[str]]] = {}
+    for path, operations in json.loads(contract.read_text())["paths"].items():
+        for parameter in operations.get("get", {}).get("parameters", []):
+            if parameter["name"] in ("sort", "order"):
+                schema = parameter["schema"]
+                [values] = [
+                    branch["enum"] for branch in schema.get("anyOf", [schema]) if "enum" in branch
+                ]
+                route = re.sub(r"\{env(ironment_name)?\}", "dev", path)
+                declared.setdefault(route, {})[parameter["name"]] = set(values)
+    assert all(found["order"] == {"asc", "desc"} for found in declared.values())
+    assert {url: declared[url]["sort"] for url in _SORTABLE} == {
+        url: set(fields.split(", ")) for url, fields in _SORTABLE.items()
+    }
 
 
 def test_runs_sorted_by_a_column_page_with_their_cursor(client: TestClient) -> None:

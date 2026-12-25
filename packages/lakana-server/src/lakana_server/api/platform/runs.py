@@ -20,12 +20,19 @@ from lakana_core.runs.check_rows import submit_check_rows
 from lakana_core.runs.checks import CheckResultView
 from lakana_core.runs.operator import operator_rights_each, run_actions
 from lakana_core.runs.selection import Selection
-from lakana_core.runs.service import RunService, RunView, TaskLogView, TaskRunView, WorkerView
+from lakana_core.runs.service import (
+    RUN_SORTS,
+    RunService,
+    RunView,
+    TaskLogView,
+    TaskRunView,
+    WorkerView,
+)
 from lakana_server.api.platform.listing import (
+    OneOf,
     OrderParam,
     Page,
     Paging,
-    SortParam,
     get_paging,
     split_values,
 )
@@ -240,7 +247,7 @@ def get_run_filters(
     trigger: list[str] = Query(default=[], max_length=16),
     job: str | None = Query(default=None, max_length=255),
     since: datetime | None = None,
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(RUN_SORTS)] | None = None,
     order: OrderParam = None,
 ) -> RunFilters:
     """Read the filters and the sort of a list of runs.
@@ -253,7 +260,7 @@ def get_run_filters(
         Only runs in these statuses (`queued`, `running`, `succeeded`, `failed`,
         `cancelled`); repeat the parameter or separate the values with commas.
     trigger
-        Only runs started this way (`schedule`, `api`, `manual`, `deploy`); repeat or separate
+        Only runs started this way (`schedule`, `on_demand`, `deploy`); repeat or separate
         with commas.
     job
         Only runs of this job.

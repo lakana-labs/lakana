@@ -1539,6 +1539,13 @@ def test_the_harness_starts_in_safe_path_mode(harness: Harness) -> None:
     assert harness.output().startswith("True False False")
 
 
+def test_a_snapshot_claimed_as_text_is_read_with_every_digit(harness: Harness) -> None:
+    outcome = harness.run(
+        "write({'status': 'succeeded', 'snapshot_id': '9007199254740993', 'rows': 1})\n"
+    )
+    assert outcome == RunOutcome(succeeded=True, snapshot_id=9007199254740993, rows=1)
+
+
 def test_a_stale_record_from_an_earlier_process_is_not_trusted(harness: Harness) -> None:
     (harness.attempt / RESULT_FILE).write_text(
         '{"status": "succeeded", "snapshot_id": 9, "rows": 9}'
@@ -2321,6 +2328,10 @@ _DIGEST = "a" * 64
             False,
         ),
         ({"status": "succeeded", "rows": 2, "snapshot_id": 5}, True),
+        ({"status": "succeeded", "rows": 2, "snapshot_id": "9223372036854775807"}, True),
+        ({"status": "succeeded", "rows": 2, "snapshot_id": "9223372036854775808"}, False),
+        ({"status": "succeeded", "rows": 2, "snapshot_id": "-5"}, False),
+        ({"status": "succeeded", "rows": 2, "snapshot_id": "five"}, False),
         (
             {
                 "status": "succeeded",

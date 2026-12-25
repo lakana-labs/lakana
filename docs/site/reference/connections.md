@@ -21,7 +21,7 @@ for the new connection create a secret under the next free name (`crm-db-connect
 |---|---|---|---|
 | `postgresql` | `host`, `port` (default `5432`), `database` | `user` (required), `tls`, `ca_certificate` | `password` |
 | `mariadb` | `host`, `port` (default `3306`), `database` | `user` (required), `tls`, `ca_certificate` | `password` |
-| `sqlite-file` | `root`, `path` (a file) | none | none |
+| `sqlite_file` | `root`, `path` (a file) | none | none |
 | `http` | `base_url` | `auth`, `username`, `api_key_name`, `api_key_in`, `client_id`, `token_url`, `scope`, `ca_certificate` | by `auth`: `token` (bearer), `password` (basic), `api_key` (api_key), `client_secret` (oauth2); none for `none` |
 | `s3` | `bucket`, `region`, `endpoint` (default `https://s3.<region>.amazonaws.com`; while it is the default, a change of `region` moves it to the new region's) | `access_key_id` (required), `prefix` | `secret_access_key`, optional `session_token` |
 | `gcs` | `bucket` | `prefix` | `service_account_json` |
@@ -113,7 +113,7 @@ endpoint too, so it counts as an address change.
 `lakana connection test crm-db --env prod` asks a worker to check that the source can be reached
 with the connection's address and settings. The worker checks, in this order, the host name (DNS),
 the connection (TCP), the TLS handshake with the connection's CA certificate, and, for a
-`directory` or `sqlite-file` connection, that the ingestion root exists and the path is under it.
+`directory` or `sqlite_file` connection, that the ingestion root exists and the path is under it.
 For an `http` connection with an OAuth2 `token_url` the token host is checked the same way as the
 base URL, and the test is not `ok` unless both pass; the message names the host that failed.
 Then, for a connection with a secret, the credentials:
@@ -142,14 +142,14 @@ Then, for a connection with a secret, the credentials:
   break, another control character or a character outside ASCII is `credentials`, and nothing is
   sent.
 
-A `sqlite-file` connection has no secret: its file is opened read-only as a SQLite database, and a
+A `sqlite_file` connection has no secret: its file is opened read-only as a SQLite database, and a
 file that is none fails naming the path. A refused login or key is `credentials`, with the server's
 or the store's own words; the password, the key and any token never appear in the message. A `tcp`
 connection is checked for reachability only. Any worker runs the check.
 
 With the local runner it is a subprocess of the worker's Python, which needs `lakana` installed next
 to the worker (without it the test fails and says so), and `lakana[assets]` for `postgresql`,
-`mariadb` and `sqlite-file` connections (a `gcs` key needs nothing more: the worker brings
+`mariadb` and `sqlite_file` connections (a `gcs` key needs nothing more: the worker brings
 `cryptography`). Without the drivers the test is `failed`, and its message names the module the worker's Python cannot import and what to install
 (``... cannot import `adbc_driver_postgresql`; install lakana[assets] next to the worker ...``);
 it never passes without checking.
@@ -174,7 +174,7 @@ How the outcome is decided depends on the route class:
   the egress proxy's routing table) gives `failed`, naming `docker compose logs egress`;
 - **tcp** connections take the relay route, and the check only connects, so their `ok` means the
   relay reached the source;
-- **mount** (`directory`, `sqlite-file`): the root must be one the launcher mounts (else
+- **mount** (`directory`, `sqlite_file`): the root must be one the launcher mounts (else
   `root_unavailable`), and the path must exist under it (else `not_found`).
 
 A launcher that
@@ -741,7 +741,7 @@ Files are read with [`files.read`](ingest.md#filesread), which returns them as a
 `s3`, `gcs`, `azure`, `http` and `directory` connections. It gives `proxy_url` and the trust
 bundle to its own client, and never follows a symbolic link out of a directory connection's
 root. Databases are read with [`sql.read`](ingest.md#sqlread), from `postgresql`, `mariadb` and
-`sqlite-file` connections: it dials `relay_address` under the Docker runner, runs every query
+`sqlite_file` connections: it dials `relay_address` under the Docker runner, runs every query
 read-only, and sends MariaDB only a statement that starts with `SELECT`, `WITH`, `VALUES` or
 `TABLE` (MariaDB commits before DDL, which no read-only transaction stops). JSON REST APIs are
 read with [`rest.read`](ingest.md#restread), from `http` connections, page by page, never
@@ -761,7 +761,7 @@ local runner connects directly.
 |---|---|---|
 | `http`, `s3`, `gcs`, `azure` | `proxy_url` is the egress proxy; give it to your HTTPS client (`files.read` does). It holds the task's proxy token, so it is left out of the connection's `repr` and shown as `***` in the task's log. `relay_address` and `root_path` are `None`. | Every field is `None`: connect to `address` directly. |
 | `postgresql`, `mariadb`, `tcp` | `relay_address` is `lakana-relay:<port>` (ports from 15001, in the order the asset declares its connections); connect there instead of `address["host"]`. The helpers' TLS still checks the real host name; your own client of a `tcp` connection checks it only if it takes the host name apart from the address it dials ([the SQL Server recipe](../how-to/read-from-a-sql-server-database.md#tls) shows one). | `relay_address` is `None`: connect to `address` directly. |
-| `directory`, `sqlite-file` | `root_path` is `/ingest/<root>/<path>`, read-only. | `root_path` is `<directory>/<path>`, where `<directory>` is the root's entry in `LAKANA_RUN__INGESTION_ROOTS`. |
+| `directory`, `sqlite_file` | `root_path` is `/ingest/<root>/<path>`, read-only. | `root_path` is `<directory>/<path>`, where `<directory>` is the root's entry in `LAKANA_RUN__INGESTION_ROOTS`. |
 
 An asset declares at most 16 connections (the deploy refuses more), and a connection has at most
 two endpoints (an `http` connection's base URL and token URL), so a task reaches at most 32 hosts
@@ -772,7 +772,7 @@ limit fails without retry, naming it: split its connections across several asset
 
 **A connection changed during an attempt is retried.** The task gets the endpoints the worker
 read when the attempt started. If `lakana connection update` changes where the connection points
-(a host or port, the root or path of a `directory` or `sqlite-file` connection, or its kind, when
+(a host or port, the root or path of a `directory` or `sqlite_file` connection, or its kind, when
 it was deleted and created again) while the
 attempt runs, its first `get` of that connection fails with ``connection `crm-db`
 changed after this attempt started; the next attempt uses the new address``, keeps nothing, and
@@ -795,7 +795,7 @@ lakana table lineage bronze.orders --env dev
 <!-- output: ingest-sql#lineage -->
 ```text
 bronze.orders
-└── connection source-db (sqlite-file)
+└── connection source-db (sqlite_file)
 ```
 
 In the REST answer and the SDK the node has `kind` `CONNECTION`, the connection's name and id,

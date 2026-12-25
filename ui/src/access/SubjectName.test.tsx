@@ -11,7 +11,7 @@ initI18n();
 const MARIA: SubjectOut = {
   principal_id: "p-1",
   group_id: null,
-  principal: { id: "p-1", name: "maria", principal_type: "user" },
+  principal: { id: "p-1", name: "maria", principal_type: "USER" },
   group: null,
 };
 
@@ -47,7 +47,7 @@ describe("SubjectName", () => {
 
   it("names a group and a service account", () => {
     const service = show(
-      { ...MARIA, principal: { id: "p-2", name: "loader", principal_type: "service" } },
+      { ...MARIA, principal: { id: "p-2", name: "loader", principal_type: "SERVICE_ACCOUNT" } },
       false,
     );
     expect(service.textContent).toBe("loaderservice account");

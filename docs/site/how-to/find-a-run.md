@@ -89,7 +89,7 @@ from the command line for a selection of assets says `selection` and its pattern
 shows as **Waiting**, with when it was requested and a link to the run it waits for; it opens the
 job's page, and it shows under **All** and **Queued or running**. **Started by** and **Created** name
 the first request for it: if a schedule merges into a start by hand, the run that begins is the
-scheduled one, but the row still says "By hand" and that request's time. It is not a run yet, so it
+scheduled one, but the row still says "On demand" and that request's time. It is not a run yet, so it
 has no page of its own: once the run it waits for ends, the scheduler starts it and the run takes
 its place. The waiting starts are read together with the first page of runs, so a start that has
 begun shows once, as its run; while **Show more** holds the list they stay as they were read. The list is read again every 30 seconds until you show more; then **Read

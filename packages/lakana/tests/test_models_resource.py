@@ -73,7 +73,7 @@ _VERSION: dict[str, Any] = {
             "parameter": "train",
             "name": "silver.customers",
             "kind": "training_set",
-            "snapshots": {"silver.customers": 11},
+            "snapshots": {"silver.customers": "11"},
             "version": None,
         }
     ],
@@ -255,7 +255,7 @@ def test_version_reads_runs_code_and_features() -> None:
         ),
     )
     assert version.inputs == (
-        ModelInput("train", "silver.customers", "training_set", {"silver.customers": 11}),
+        ModelInput("train", "silver.customers", "training_set", {"silver.customers": "11"}),
     )
     assert version.params == {"C": 1.0, "warm": False}
     assert version.metrics == {"auc": 0.9}

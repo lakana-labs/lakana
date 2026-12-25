@@ -17,12 +17,14 @@ import binascii
 import json
 import uuid
 from datetime import UTC, datetime
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from lakana_core.audit.service import (
     AUDIT_DEFAULT_SORT,
+    AUDIT_SORTS,
     AuditCursor,
     AuditService,
     ShownAuditEvent,
@@ -33,13 +35,14 @@ from lakana_core.errors import CursorInvalidError
 from lakana_core.models import AuditEventFilter, AuditEventType
 from lakana_core.pagination import decode_sorted_cursor, encode_sorted_cursor, stores_nul
 from lakana_server.api.platform.listing import (
+    OneOf,
     OrderParam,
     Paging,
-    SortParam,
     get_paging,
 )
 from lakana_server.api.platform.namespace_forms import dotted_namespace
 from lakana_server.api.platform.schemas import AuditEventOut, AuditEventPage
+from lakana_server.api.platform.snapshot_ids import audit_detail
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
 from lakana_server.deps import get_audit_service, get_principal, get_session
@@ -161,7 +164,7 @@ def _to_out(event: ShownAuditEvent) -> AuditEventOut:
         securable_environment=event.securable_environment,
         securable_namespace=dotted_namespace(event.securable_namespace),
         securable_table=event.securable_table,
-        detail=event.detail,
+        detail=audit_detail(event.event_type, event.detail),
     )
 
 
@@ -183,7 +186,7 @@ def list_audit_events(
     since: datetime | None = None,
     until: datetime | None = None,
     paging: Paging = Depends(get_paging),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(AUDIT_SORTS)] | None = None,
     order: OrderParam = None,
     p: PrincipalRef = Depends(get_principal),
     audit: AuditService = Depends(get_audit_service),

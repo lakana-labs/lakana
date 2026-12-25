@@ -1,6 +1,7 @@
 """Tests for the type check of a row filter or column mask expression (#126)."""
 
 from decimal import Decimal
+from typing import Literal
 
 import pyarrow as pa
 import pytest
@@ -949,3 +950,32 @@ def test_a_moment_is_refused_in_a_policy_on_a_table_without_stored_types(kind: s
     assert "raw.events is a CSV or JSON file, whose columns have no stored types" in message
     assert "Load the file into a table (lakana load)" in message
     refuse_zoned_literal_without_types("seen >= '2026'", kind=kind, table="raw.events")  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize(
+    "declared", ["geometry(OGC:CRS84)", "geography", "fixed_size_binary[12]", "a type of tomorrow"]
+)
+@pytest.mark.parametrize(
+    ("kind", "expression"),
+    [
+        ("filter", "c = 'x'"),
+        ("filter", "c = c"),
+        ("filter", "NOT (id = 1 AND c <> 5)"),
+        ("mask", "'***'"),
+        ("mask", "md5(c)"),
+        ("mask", "substr(c, 1, 2)"),
+        ("mask", "id"),
+    ],
+)
+def test_a_policy_on_a_column_of_an_unknown_type_is_refused_not_ignored(
+    declared: str, kind: Literal["filter", "mask"], expression: str
+) -> None:
+    """Such a column is masked with NULL, or no policy is made: never one that does not apply."""
+    columns = [
+        ColumnSpec(name="id", type="long", nullable=True),
+        ColumnSpec(name="c", type=declared, nullable=True),
+    ]
+    masked = "c" if kind == "mask" else None
+    with pytest.raises(ValidationError):
+        check_expression_types(expression, kind=kind, columns=columns, masked_column=masked)
+    check_expression_types("NULL", kind="mask", columns=columns, masked_column="c")

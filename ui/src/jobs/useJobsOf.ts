@@ -6,7 +6,7 @@
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { JobOut } from "../api/jobs";
+import { type JobOut, scheduleOf } from "../api/jobs";
 import type { ListSortChoice } from "../api/sorting";
 import type { LivePoll } from "../shell/useLivePoll";
 import { problemText } from "../sign-in/messages";
@@ -80,7 +80,7 @@ const SORT_VALUES: Readonly<Record<string, (job: JobOut) => string | number | nu
   repository: (job) => job.repository.toLowerCase(),
   environment: (job) => job.environment.toLowerCase(),
   last_run: (job) => instant(job.last_run_at),
-  next_run: (job) => instant(job.next_run_at),
+  next_run: (job) => instant(scheduleOf(job)?.next_run_at ?? null),
 };
 
 /**

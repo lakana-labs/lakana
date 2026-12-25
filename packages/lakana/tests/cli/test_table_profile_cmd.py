@@ -11,7 +11,7 @@ from test_tables_cmd import _BASE, _TABLE
 
 _PROFILES = f"{_BASE}/sales/profiles"
 _LISTED: dict[str, Any] = {
-    "snapshot_id": 4711,
+    "snapshot_id": "4711",
     "profiled_at": "2026-11-03T06:00:00Z",
     "rows": 1500,
     "sampled": None,
@@ -87,7 +87,7 @@ def test_cli_profile_list_prints_the_page_as_json(tmp_path: Path) -> None:
 
     assert result.exit_code == 0, result.stderr
     shown = json.loads(result.stdout)
-    assert [item["snapshot_id"] for item in shown["items"]] == [4711]
+    assert [item["snapshot_id"] for item in shown["items"]] == ["4711"]
     assert shown["next_cursor"] == "c2"
     assert api.requests[-1].url.params["limit"] == "1"
     assert "--cursor c2" in result.stderr
@@ -175,7 +175,7 @@ def test_cli_profile_show_takes_a_snapshot_and_prints_json(tmp_path: Path) -> No
     assert result.exit_code == 0, result.stderr
     assert len(api.requests) == 1
     shown = json.loads(result.stdout)
-    assert shown["snapshot_id"] == 4711
+    assert shown["snapshot_id"] == "4711"
     assert [c["name"] for c in shown["columns"]] == ["amount", "country", "email"]
 
 

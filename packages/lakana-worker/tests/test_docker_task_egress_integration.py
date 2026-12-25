@@ -1794,7 +1794,7 @@ def test_connection_test_checks_credentials_on_the_check_environment(
 
     PostgreSQL 18 serves TLS for ``db.lakana.test`` from the module's authority, through the
     relay with ``verify-full``: the right password is ``ok`` with "credentials accepted", a wrong
-    one ``credentials``, and neither password reaches the message. A ``sqlite-file`` under a root
+    one ``credentials``, and neither password reaches the message. A ``sqlite_file`` under a root
     the launcher mounts read-only opens as a SQLite database.
     """
     client = sources.stack.client
@@ -1887,7 +1887,7 @@ def test_connection_test_checks_credentials_on_the_check_environment(
         opened = _check(
             sources,
             worker_side,
-            "sqlite-file",
+            "sqlite_file",
             {"root": "shared", "path": "app.db"},
             {},
             trust=False,

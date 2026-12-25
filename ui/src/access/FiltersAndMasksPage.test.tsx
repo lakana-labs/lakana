@@ -341,7 +341,7 @@ describe("FiltersAndMasksPage", () => {
           status: 200,
           body: [
             aRowFilter({
-              principal: { id: "x", name: "an‮al", principal_type: "user" },
+              principal: { id: "x", name: "an‮al", principal_type: "USER" },
               expression: long,
             }),
           ],

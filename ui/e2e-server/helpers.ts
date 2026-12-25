@@ -1050,7 +1050,7 @@ export function recordRun(environment: string, repository: string, run: Recorded
         `INSERT INTO runs (id, environment_id, repository_id, job_version_id, kind,
            selection_json, status, cancel_requested, created_at, started_at, finished_at, job,
            trigger, missed)
-         VALUES (?, ?, ?, ?, 'FULL', '{}', 'SUCCEEDED', 0, ?, ?, ?, ?, 'MANUAL', 0)`,
+         VALUES (?, ?, ?, ?, 'FULL', '{}', 'SUCCEEDED', 0, ?, ?, ?, ?, 'ON_DEMAND', 0)`,
       )
       .run(
         run.id,

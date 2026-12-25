@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, Query
 
 from lakana_core.auth import PrincipalRef
-from lakana_core.identity.pats import ListedPat, PatService
+from lakana_core.identity.pats import TOKEN_SORTS, ListedPat, PatService
 from lakana_core.pagination import instant_key
 from lakana_server.api.platform.listing import (
+    OneOf,
     OrderParam,
     Page,
     Paging,
-    SortParam,
     get_paging,
 )
 from lakana_server.api.platform.schemas import TokenIssueIn, TokenIssueOut, TokenOut
@@ -169,7 +171,7 @@ def list_tokens(
 def list_all_tokens(
     owner: str | None = Query(default=None, max_length=255),
     paging: Paging = Depends(get_paging),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(TOKEN_SORTS)] | None = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: PatService = Depends(get_pat_service),

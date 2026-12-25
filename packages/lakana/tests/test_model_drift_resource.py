@@ -37,7 +37,7 @@ FIRED: dict[str, Any] = {
     "alert": "gold.churn_model version 2 (champion): feature tenure_days drifted",
     "table": "gold.churn_scores",
     "scoring_set": "customers",
-    "snapshots": {"gold.customers": 21},
+    "snapshots": {"gold.customers": "21"},
     "observed_at": "2026-12-10T06:00:00Z",
 }
 """A fired feature result, as the server sends it."""
@@ -108,7 +108,7 @@ def test_sdk_drift_list_is_a_page_and_iter_walks_it() -> None:
         alert=FIRED["alert"],
         table="gold.churn_scores",
         scoring_set="customers",
-        snapshots={"gold.customers": 21},
+        snapshots={"gold.customers": "21"},
         observed_at=datetime(2026, 12, 10, 6, tzinfo=UTC),
     )
     assert seen[0].url.path == f"{_MODELS}/drift"

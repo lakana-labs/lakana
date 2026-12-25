@@ -137,7 +137,7 @@ under the table the sentence of each job that has a reason.
 
 The other states need nothing: `scheduled` (it fires at the next run shown), `paused` (see
 `lakana job resume`) and `no schedule` (it starts only by hand or through the API). A job that is
-both paused and waiting shows `waiting`; the `paused` field of `--output json` says it is paused.
+both paused and waiting shows `waiting`; `paused` of its schedule trigger in `--output json` says it is paused.
 
 ## When "no worker" passes by itself
 

@@ -175,7 +175,7 @@ describe("GrantsPage", () => {
               id: "g-3",
               group: null,
               group_id: null,
-              principal: { id: "ci", name: "ci-bot", principal_type: "service" },
+              principal: { id: "ci", name: "ci-bot", principal_type: "SERVICE_ACCOUNT" },
             }),
             aGrant({ id: "g-4", group: null, group_id: null, principal: null }),
           ],

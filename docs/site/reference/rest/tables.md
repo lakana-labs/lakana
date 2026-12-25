@@ -57,7 +57,7 @@ Answer fields: `TableOut`
 | `content_message` | text or null | no | What `content_reason` means and what to do, in one sentence; `None` when it is `None`. |
 | `hidden_credentials` | whole number | no | How many values of a view's `sql` are shown as `••••` because they look like credentials; `0` when none is. |
 | `credential_message` | text or null | no | Why they are hidden and what to do; `None` when nothing is. |
-| `snapshot_id` | whole number or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
+| `snapshot_id` | text or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
 | `state` | one of `published`, `not_published`, `kept` | no | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``published`` for everything else. |
 | `state_message` | text or null | no | Why it is not published, naming the check and the run; `None` otherwise. |
 | `description` | text or null | no | The table's description: the edit when it has one, else the project's text; `None` when there is none. |
@@ -169,7 +169,7 @@ Answer fields: `TableOut`
 | `content_message` | text or null | no | What `content_reason` means and what to do, in one sentence; `None` when it is `None`. |
 | `hidden_credentials` | whole number | no | How many values of a view's `sql` are shown as `••••` because they look like credentials; `0` when none is. |
 | `credential_message` | text or null | no | Why they are hidden and what to do; `None` when nothing is. |
-| `snapshot_id` | whole number or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
+| `snapshot_id` | text or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
 | `state` | one of `published`, `not_published`, `kept` | no | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``published`` for everything else. |
 | `state_message` | text or null | no | Why it is not published, naming the check and the run; `None` otherwise. |
 | `description` | text or null | no | The table's description: the edit when it has one, else the project's text; `None` when there is none. |
@@ -253,7 +253,7 @@ Answer fields: `TableOut`
 | `content_message` | text or null | no | What `content_reason` means and what to do, in one sentence; `None` when it is `None`. |
 | `hidden_credentials` | whole number | no | How many values of a view's `sql` are shown as `••••` because they look like credentials; `0` when none is. |
 | `credential_message` | text or null | no | Why they are hidden and what to do; `None` when nothing is. |
-| `snapshot_id` | whole number or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
+| `snapshot_id` | text or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
 | `state` | one of `published`, `not_published`, `kept` | no | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``published`` for everything else. |
 | `state_message` | text or null | no | Why it is not published, naming the check and the run; `None` otherwise. |
 | `description` | text or null | no | The table's description: the edit when it has one, else the project's text; `None` when there is none. |
@@ -440,7 +440,7 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
 | `name` | path | yes | text | Table name. |
-| `snapshot_id` | path | yes | whole number | The snapshot profiled. |
+| `snapshot_id` | path | yes | text | The snapshot profiled, as an answer's `snapshot_id` gives it. |
 
 Answers:
 
@@ -457,7 +457,7 @@ Answer fields: `TableProfileOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `snapshot_id` | whole number or null | yes | The snapshot profiled. |
+| `snapshot_id` | text or null | yes | The snapshot profiled. |
 | `profiled_at` | text (date-time) | yes | When the profile was done. |
 | `rows` | whole number or null | yes | The rows profiled; `null` when the stored profile cannot be read. |
 | `sampled` | whole number or null | yes | The rows the values come from (at most 1,000,000); `null` when every row was read. |
@@ -517,7 +517,7 @@ Answer fields: `TableOut`
 | `content_message` | text or null | no | What `content_reason` means and what to do, in one sentence; `None` when it is `None`. |
 | `hidden_credentials` | whole number | no | How many values of a view's `sql` are shown as `••••` because they look like credentials; `0` when none is. |
 | `credential_message` | text or null | no | Why they are hidden and what to do; `None` when nothing is. |
-| `snapshot_id` | whole number or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
+| `snapshot_id` | text or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
 | `state` | one of `published`, `not_published`, `kept` | no | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``published`` for everything else. |
 | `state_message` | text or null | no | Why it is not published, naming the check and the run; `None` otherwise. |
 | `description` | text or null | no | The table's description: the edit when it has one, else the project's text; `None` when there is none. |
@@ -828,7 +828,7 @@ Answer fields: `TableOut`
 | `content_message` | text or null | no | What `content_reason` means and what to do, in one sentence; `None` when it is `None`. |
 | `hidden_credentials` | whole number | no | How many values of a view's `sql` are shown as `••••` because they look like credentials; `0` when none is. |
 | `credential_message` | text or null | no | Why they are hidden and what to do; `None` when nothing is. |
-| `snapshot_id` | whole number or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
+| `snapshot_id` | text or null | no | The current snapshot of a managed table; `None` without one, and for a view or an external table. |
 | `state` | one of `published`, `not_published`, `kept` | no | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``published`` for everything else. |
 | `state_message` | text or null | no | Why it is not published, naming the check and the run; `None` otherwise. |
 | `description` | text or null | no | The table's description: the edit when it has one, else the project's text; `None` when there is none. |
@@ -1079,7 +1079,7 @@ Answer fields: `AppendOut`
 |---|---|---|---|
 | `rows` | whole number | yes | Number of rows appended. |
 | `files` | whole number | yes | Number of data files this append wrote. `0` when `rows` is `0`. |
-| `snapshot_id` | whole number or null | yes | The id of the snapshot this append committed, or `None` when `rows` is `0` — an empty append commits nothing. |
+| `snapshot_id` | text or null | yes | The id of the snapshot this append committed, or `None` when `rows` is `0` — an empty append commits nothing. |
 
 ## `PUT /api/v1/environments/{env}/namespaces/{path}/tables/{name}/data`
 
@@ -1123,7 +1123,7 @@ Answer fields: `ReplaceOut`
 |---|---|---|---|
 | `rows` | whole number | yes | Rows written. |
 | `files` | whole number | yes | Data files written. |
-| `snapshot_id` | whole number or null | yes | The snapshot committed. |
+| `snapshot_id` | text or null | yes | The snapshot committed. |
 | `schema_diff` | mapping of text to list of mapping of text to text or null | no | How the table's schema changed, or `None` when it didn't. |
 
 ## `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads`
@@ -1228,7 +1228,7 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | What was written, and how the schema changed. | `ReplaceOut` |
+| `201` | What was written, and how the schema changed. | `ReplaceOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
@@ -1242,7 +1242,7 @@ Answer fields: `ReplaceOut`
 |---|---|---|---|
 | `rows` | whole number | yes | Rows written. |
 | `files` | whole number | yes | Data files written. |
-| `snapshot_id` | whole number or null | yes | The snapshot committed. |
+| `snapshot_id` | text or null | yes | The snapshot committed. |
 | `schema_diff` | mapping of text to list of mapping of text to text or null | no | How the table's schema changed, or `None` when it didn't. |
 
 ## `DELETE /api/v1/environments/{env}/namespaces/{path}/tables/{name}/uploads/{upload_id}`
@@ -1312,7 +1312,7 @@ Answer fields: `MergeOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `snapshot_id` | whole number or null | yes | The snapshot the merge committed, or `None` when it changed nothing (no rows, or every row equal to the table's). |
+| `snapshot_id` | text or null | yes | The snapshot the merge committed, or `None` when it changed nothing (no rows, or every row equal to the table's). |
 | `rows_inserted` | whole number | yes | Rows whose key the table did not have. |
 | `rows_updated` | whole number | yes | Rows whose key matched and whose values changed. |
 
@@ -1358,7 +1358,7 @@ Answer fields: `HistoryOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `snapshot_id` | whole number or null | yes | The committed snapshot; `None` when the rows matched the open versions already. |
+| `snapshot_id` | text or null | yes | The committed snapshot; `None` when the rows matched the open versions already. |
 | `versions_opened` | whole number | yes | New versions: a key seen for the first time, or a key with changed values. |
 | `versions_closed` | whole number | yes | Ended versions: a key with changed values, or a key the rows lack (`close_missing`). |
 | `closed_missing` | whole number | yes | The part of `versions_closed` that ended because the key is gone from the rows. |
@@ -1405,7 +1405,7 @@ Answer fields: `LoadOut`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `snapshot_id` | whole number or null | yes | The snapshot the load committed; `None` for a dry run and for a load without rows. |
+| `snapshot_id` | text or null | yes | The snapshot the load committed; `None` for a dry run and for a load without rows. |
 | `rows` | whole number | yes | Rows written; `0` for a dry run. |
 | `created` | true or false | yes | Whether the load created the table (for a dry run: would create it). |
 | `dry_run` | true or false | yes | Whether this was a dry run, which checks and writes nothing. |
@@ -1422,8 +1422,8 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `path` | path | yes | text | Dot-joined namespace path. |
-| `sort` | query | no | text or null | What the list is sorted by: `dropped` (the default), `name` or `purge`. |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `dropped`, `asc` for the others. |
+| `sort` | query | no | one of `dropped`, `name`, `purge` or null | What the list is sorted by: `dropped` (the default), `name` or `purge`. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `dropped`, `asc` for the others. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
@@ -1456,8 +1456,8 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
-| `sort` | query | no | text or null | What the list is sorted by: `dropped` (the default), `name` (the table's name, then its namespace) or `purge` (when its files are deleted). |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `dropped`, `asc` for the others. |
+| `sort` | query | no | one of `dropped`, `name`, `purge` or null | What the list is sorted by: `dropped` (the default), `name` (the table's name, then its namespace) or `purge` (when its files are deleted). |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `dropped`, `asc` for the others. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
@@ -1492,8 +1492,8 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `within_days` | query | no | whole number or null | The window, 1 to 3,650 days; the server's warning window (7 days by default), or 1 when that is 0, when absent. |
 | `namespace` | query | no | text or null | Only the tables of this dot-joined namespace and of the ones beneath it. |
-| `sort` | query | no | text or null | What the list is sorted by: `expires` (the default) or `name` (the table's name, then its namespace). |
-| `order` | query | no | text or null | `asc` or `desc`; `asc` by default. |
+| `sort` | query | no | one of `expires`, `name` or null | What the list is sorted by: `expires` (the default) or `name` (the table's name, then its namespace). |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; `asc` by default. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 

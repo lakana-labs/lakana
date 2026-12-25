@@ -9,7 +9,7 @@ and on an option's callback) lets the CLI reference list the old spellings.
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date
 from typing import Any, cast
 
@@ -140,6 +140,71 @@ def deprecated_command(
         _Deprecated, DEPRECATED_ATTR, _marker(since=since, instead=instead, removed_in=removed_in)
     )
     app.command(old, hidden=True, cls=_Deprecated)(target)
+
+
+def renamed_values(
+    option: str, values: Mapping[str, str], *, since: date, removed_in: str = "1.0.0"
+) -> type[TyperCommand]:
+    """Build the class of a command whose option still takes the old spellings of its values.
+
+    The option declares the new values only, so its help and the contract show nothing else; an
+    old one is replaced before the command reads its arguments, with a notice.
+
+    Parameters
+    ----------
+    option
+        The option (``--type``).
+    values
+        Each old spelling and the one that replaced it.
+    since
+        The day the old spellings were deprecated.
+    removed_in
+        The release they are removed in.
+
+    Returns
+    -------
+    type of TyperCommand
+        For ``@app.command(..., cls=...)``.
+    """
+
+    class _RenamedValues(TyperCommand):
+        """A command that reads old spellings of an option's values as the new ones."""
+
+        def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
+            """Replace the old spellings, then read the arguments.
+
+            Parameters
+            ----------
+            ctx
+                The command's context.
+            args
+                The words after the command's name.
+
+            Returns
+            -------
+            list of str
+                What the command did not consume.
+            """
+            words = list(args)
+            for at, word in enumerate(words):
+                name, equals, value = word.partition("=")
+                given_apart = at > 0 and words[at - 1] == option
+                old = word if given_apart else value if name == option and equals else None
+                if old is None or old not in values:
+                    continue
+                new = values[old]
+                words[at] = new if given_apart else f"{option}={new}"
+                state = state_of(cast("typer.Context", ctx))
+                notice(
+                    state,
+                    f"{option} {old}",
+                    since=since,
+                    instead=f"{option} {new}",
+                    removed_in=removed_in,
+                )
+            return super().parse_args(ctx, words)
+
+    return _RenamedValues
 
 
 def deprecated_option(old: str, *, since: date, instead: str, removed_in: str = "1.0.0") -> Any:  # ruff: ignore[any-type]

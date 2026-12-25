@@ -992,7 +992,7 @@ def test_tables_append_sends_the_arrow_stream_content_type_and_body() -> None:
         seen["path"] = request.url.path
         with pyarrow.ipc.open_stream(pa.BufferReader(request.content)) as reader:
             seen["table"] = reader.read_all()
-        return httpx.Response(200, json={"rows": 2, "files": 1, "snapshot_id": 42})
+        return httpx.Response(200, json={"rows": 2, "files": 1, "snapshot_id": "42"})
 
     tables = Tables(_transport(handler))
     data = pa.table({"id": [1, 2]})
@@ -1002,7 +1002,7 @@ def test_tables_append_sends_the_arrow_stream_content_type_and_body() -> None:
     assert seen["path"] == "/api/v1/environments/dev/namespaces/bronze/tables/sales/data"
     assert seen["content_type"] == "application/vnd.apache.arrow.stream"
     assert seen["table"].equals(data)
-    assert result == AppendResult(rows=2, files=1, snapshot_id=42)
+    assert result == AppendResult(rows=2, files=1, snapshot_id="42")
 
 
 _RECORD = b'{"version":1,"watermark":null}\n'
@@ -1030,7 +1030,7 @@ def _sent(write: str, data: pa.Table, record: bytes | None = None) -> pa.Table:
     def handler(request: httpx.Request) -> httpx.Response:
         with pyarrow.ipc.open_stream(pa.BufferReader(request.content)) as reader:
             seen["table"] = reader.read_all()
-        body = {"rows": 1, "files": 1, "snapshot_id": 1, "rows_inserted": 1, "rows_updated": 0}
+        body = {"rows": 1, "files": 1, "snapshot_id": "1", "rows_inserted": 1, "rows_updated": 0}
         return httpx.Response(200, json=body)
 
     tables = Tables(_transport(handler))
@@ -1087,7 +1087,7 @@ def test_tables_append_accepts_a_record_batch() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         with pyarrow.ipc.open_stream(pa.BufferReader(request.content)) as reader:
             assert reader.read_all().equals(pa.Table.from_batches([batch]))
-        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": 1})
+        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": "1"})
 
     tables = Tables(_transport(handler))
     tables.append("dev", "bronze.sales", batch)
@@ -1099,7 +1099,7 @@ def test_tables_append_accepts_anything_pa_table_accepts() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         with pyarrow.ipc.open_stream(pa.BufferReader(request.content)) as reader:
             assert reader.read_all().column("id").to_pylist() == [1, 2]
-        return httpx.Response(200, json={"rows": 2, "files": 1, "snapshot_id": 1})
+        return httpx.Response(200, json={"rows": 2, "files": 1, "snapshot_id": "1"})
 
     tables = Tables(_transport(handler))
     tables.append("dev", "bronze.sales", {"id": [1, 2]})
@@ -1113,13 +1113,13 @@ def test_tables_append_retries_exactly_once_on_conflict() -> None:
         attempts["n"] += 1
         if attempts["n"] == 1:
             return httpx.Response(409, json={"detail": "conflict"})
-        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": 7})
+        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": "7"})
 
     tables = Tables(_transport(handler))
     result = tables.append("dev", "bronze.sales", pa.table({"id": [1]}))
 
     assert attempts["n"] == 2
-    assert result.snapshot_id == 7
+    assert result.snapshot_id == "7"
 
 
 def test_tables_append_raises_conflict_if_the_retry_also_conflicts() -> None:
@@ -1152,7 +1152,7 @@ def test_tables_append_sends_batches_of_at_most_65536_rows() -> None:
         with pyarrow.ipc.open_stream(pa.BufferReader(request.content)) as reader:
             for batch in reader:
                 seen_batch_sizes.append(batch.num_rows)
-        return httpx.Response(200, json={"rows": 200_000, "files": 1, "snapshot_id": 1})
+        return httpx.Response(200, json={"rows": 200_000, "files": 1, "snapshot_id": "1"})
 
     tables = Tables(_transport(handler))
     data = pa.table({"id": list(range(200_000))})
@@ -1172,7 +1172,7 @@ def test_tables_append_sends_a_single_chunk_worth_of_data_when_small() -> None:
         with pyarrow.ipc.open_stream(pa.BufferReader(request.content)) as reader:
             for batch in reader:
                 seen_batch_sizes.append(batch.num_rows)
-        return httpx.Response(200, json={"rows": 3, "files": 1, "snapshot_id": 1})
+        return httpx.Response(200, json={"rows": 3, "files": 1, "snapshot_id": "1"})
 
     tables = Tables(_transport(handler))
     tables.append("dev", "bronze.sales", pa.table({"id": [1, 2, 3]}))
@@ -1211,7 +1211,7 @@ def test_tables_append_uses_its_own_timeout(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(HttpTransport, "request", spying_request)
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": 1})
+        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": "1"})
 
     tables = Tables(_transport(handler))
     tables.append("dev", "bronze.sales", pa.table({"id": [1]}))
@@ -1234,7 +1234,7 @@ def test_tables_replace_puts_the_arrow_stream_with_its_options() -> None:
             json={
                 "rows": 2,
                 "files": 1,
-                "snapshot_id": 9,
+                "snapshot_id": "9",
                 "schema_diff": {"added": [{"name": "n", "type": "long"}]},
             },
         )
@@ -1253,7 +1253,7 @@ def test_tables_replace_puts_the_arrow_stream_with_its_options() -> None:
     ]
     assert seen["table"].equals(data)
     assert result == WriteResult(
-        rows=2, files=1, snapshot_id=9, schema_diff={"added": [{"name": "n", "type": "long"}]}
+        rows=2, files=1, snapshot_id="9", schema_diff={"added": [{"name": "n", "type": "long"}]}
     )
 
 
@@ -1265,12 +1265,12 @@ def test_tables_replace_retries_exactly_once_on_conflict() -> None:
         attempts["n"] += 1
         if attempts["n"] == 1:
             return httpx.Response(409, json={"detail": "conflict"})
-        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": 3})
+        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": "3"})
 
     result = Tables(_transport(handler)).replace("dev", "gold.daily", pa.table({"id": [1]}))
 
     assert attempts["n"] == 2
-    assert result.snapshot_id == 3
+    assert result.snapshot_id == "3"
     assert result.schema_diff is None
 
 
@@ -1320,7 +1320,7 @@ def _upload_server(
             return httpx.Response(200, json={"parts": 1, "rows": body.num_rows})
         if request.method == "DELETE":
             return httpx.Response(204)
-        return httpx.Response(200, json={"rows": 3, "files": 1, "snapshot_id": 5})
+        return httpx.Response(200, json={"rows": 3, "files": 1, "snapshot_id": "5"})
 
     return handler
 
@@ -1392,7 +1392,7 @@ def test_commit_is_resent_once_after_a_lost_answer(waits: list[float]) -> None:
     upload = Tables(_transport(handler)).begin_upload("dev", "gold.daily")
     upload.add(pa.table({"id": [1]}))
     result = upload.commit()
-    assert result == WriteResult(rows=3, files=1, snapshot_id=5, schema_diff=None)
+    assert result == WriteResult(rows=3, files=1, snapshot_id="5", schema_diff=None)
     assert [method for method, path, _ in seen if path.endswith("/commit")] == ["POST", "POST"]
 
 
@@ -1451,17 +1451,17 @@ def test_a_resent_commit_waits_for_the_first_to_finish(waits: list[float]) -> No
         httpx.Response(504, json={"detail": "gateway timeout"}),
         httpx.Response(409, json={"detail": _RUNNING, "code": "upload_commit_running"}),
         httpx.Response(409, json={"detail": _RUNNING, "code": "upload_commit_running"}),
-        httpx.Response(200, json={"rows": 3, "files": 1, "snapshot_id": 5}),
+        httpx.Response(200, json={"rows": 3, "files": 1, "snapshot_id": "5"}),
     ]
     upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
-    assert upload.commit().snapshot_id == 5
+    assert upload.commit().snapshot_id == "5"
     assert waits == [2.0, 5.0, 5.0]
 
 
 def test_a_resend_honours_retry_after(waits: list[float]) -> None:
     answers = [
         httpx.Response(503, json={"detail": "busy"}, headers={"Retry-After": "1"}),
-        httpx.Response(200, json={"rows": 3, "files": 1, "snapshot_id": 5}),
+        httpx.Response(200, json={"rows": 3, "files": 1, "snapshot_id": "5"}),
     ]
     upload = Tables(_transport(_commit_server(answers))).begin_upload("dev", "gold.daily")
     upload.commit()
@@ -1575,7 +1575,7 @@ def test_tables_append_sends_one_source_parameter_per_source() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request.url.params.multi_items())
-        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": 1})
+        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": "1"})
 
     tables = Tables(_transport(handler))
     tables.append("dev", "gold.daily", pa.table({"id": [1]}), sources=["bronze.a"])
@@ -1590,7 +1590,7 @@ def test_replace_and_append_send_source_versions_sorted() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": 1})
+        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": "1"})
 
     tables = Tables(_transport(handler))
     data = pa.table({"id": [1]})
@@ -1622,7 +1622,9 @@ def test_tables_merge_posts_the_stream_with_the_key_repeated() -> None:
         seen["content_type"] = request.headers["content-type"]
         with pyarrow.ipc.open_stream(pa.BufferReader(request.content)) as reader:
             seen["table"] = reader.read_all()
-        return httpx.Response(200, json={"snapshot_id": 11, "rows_inserted": 3, "rows_updated": 2})
+        return httpx.Response(
+            200, json={"snapshot_id": "11", "rows_inserted": 3, "rows_updated": 2}
+        )
 
     data = pa.table({"id": [1, 2], "region": ["eu", "us"]})
     result = Tables(_transport(handler)).merge(
@@ -1648,7 +1650,7 @@ def test_tables_merge_posts_the_stream_with_the_key_repeated() -> None:
         ("expected_snapshot_id", "10"),
     ]
     assert seen["table"].equals(data)
-    assert result == MergeResult(snapshot_id=11, rows_inserted=3, rows_updated=2)
+    assert result == MergeResult(snapshot_id="11", rows_inserted=3, rows_updated=2)
 
 
 def test_tables_merge_accepts_a_single_key_as_a_string() -> None:
@@ -1657,7 +1659,7 @@ def test_tables_merge_accepts_a_single_key_as_a_string() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request.url.params.get_list("key"))
-        return httpx.Response(200, json={"snapshot_id": 1, "rows_inserted": 1, "rows_updated": 0})
+        return httpx.Response(200, json={"snapshot_id": "1", "rows_inserted": 1, "rows_updated": 0})
 
     Tables(_transport(handler)).merge("dev", "silver.customers", pa.table({"id": [1]}), key="id")
 
@@ -1702,7 +1704,7 @@ def test_tables_merge_retries_once_on_conflict_without_an_expected_snapshot() ->
         attempts["n"] += 1
         if attempts["n"] == 1:
             return httpx.Response(409, json={"detail": "conflict"})
-        return httpx.Response(200, json={"snapshot_id": 5, "rows_inserted": 0, "rows_updated": 1})
+        return httpx.Response(200, json={"snapshot_id": "5", "rows_inserted": 0, "rows_updated": 1})
 
     result = Tables(_transport(handler)).merge(
         "dev", "silver.customers", pa.table({"id": [1]}), key=["id"]
@@ -1725,7 +1727,7 @@ def test_tables_history_posts_the_stream_with_its_parameters() -> None:
         return httpx.Response(
             200,
             json={
-                "snapshot_id": 11,
+                "snapshot_id": "11",
                 "versions_opened": 2,
                 "versions_closed": 1,
                 "closed_missing": 0,
@@ -1753,7 +1755,7 @@ def test_tables_history_posts_the_stream_with_its_parameters() -> None:
         ("source", "silver.customers"),
     ]
     assert result == HistoryResult(
-        snapshot_id=11,
+        snapshot_id="11",
         versions_opened=2,
         versions_closed=1,
         closed_missing=0,
@@ -2339,7 +2341,7 @@ def test_tables_append_normalizes_polars_view_types_to_plain_arrow_types() -> No
     def handler(request: httpx.Request) -> httpx.Response:
         with pyarrow.ipc.open_stream(pa.BufferReader(request.content)) as reader:
             seen["table"] = reader.read_all()
-        return httpx.Response(200, json={"rows": 2, "files": 1, "snapshot_id": 1})
+        return httpx.Response(200, json={"rows": 2, "files": 1, "snapshot_id": "1"})
 
     frame = pl.DataFrame({"region": ["eu", None], "blob": [b"x", None], "id": [1, 2]})
 
@@ -2488,7 +2490,7 @@ def test_client_sql_with_into_waits_and_returns_the_write_status() -> None:
         "write_mode": "replace",
         "target": "gold.daily",
         "rows_written": 3,
-        "snapshot_id": 11,
+        "snapshot_id": "11",
         "watermark": None,
         "schema_diff": None,
     }
@@ -2512,7 +2514,7 @@ def test_client_sql_with_into_waits_and_returns_the_write_status() -> None:
         write_mode="replace",
         target="gold.daily",
         rows_written=3,
-        snapshot_id=11,
+        snapshot_id="11",
     )
 
 
@@ -2664,8 +2666,8 @@ def test_tables_lineage_sends_direction_and_depth_and_parses_the_graph() -> None
                     {
                         "source_id": "t",
                         "target_id": "x",
-                        "source_snapshot_id": 1,
-                        "target_snapshot_id": 2,
+                        "source_snapshot_id": "1",
+                        "target_snapshot_id": "2",
                         "query_run_id": None,
                         "created_at": "2026-09-29T10:00:00Z",
                     }
@@ -2691,8 +2693,8 @@ def test_tables_lineage_sends_direction_and_depth_and_parses_the_graph() -> None
             LineageEdge(
                 source_id="t",
                 target_id="x",
-                source_snapshot_id=1,
-                target_snapshot_id=2,
+                source_snapshot_id="1",
+                target_snapshot_id="2",
                 query_run_id=None,
                 created_at=datetime.fromisoformat("2026-09-29T10:00:00Z"),
             )
@@ -2860,7 +2862,7 @@ def test_tables_writes_send_expected_snapshot_id_and_do_not_retry_a_conflict(
 def test_tables_writes_omit_expected_snapshot_id_by_default() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert "expected_snapshot_id" not in request.url.params
-        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": 7})
+        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": "7"})
 
     tables = Tables(_transport(handler))
     tables.append("dev", "gold.t", pa.table({"id": [1]}))
@@ -2874,8 +2876,8 @@ def test_tables_get_exposes_the_snapshot_id() -> None:
         return httpx.Response(200, json=body)
 
     assert Tables(_transport(handler)).get("dev", "gold.t").snapshot_id is None
-    body["snapshot_id"] = 42
-    assert Tables(_transport(handler)).get("dev", "gold.t").snapshot_id == 42
+    body["snapshot_id"] = "42"
+    assert Tables(_transport(handler)).get("dev", "gold.t").snapshot_id == "42"
 
 
 @pytest.mark.parametrize(("method", "route"), [("append", "POST"), ("replace", "PUT")])
@@ -2884,7 +2886,7 @@ def test_tables_writes_hit_their_own_route(method: str, route: str) -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(f"{request.method} {request.url.path}")
-        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": 7})
+        return httpx.Response(200, json={"rows": 1, "files": 1, "snapshot_id": "7"})
 
     getattr(Tables(_transport(handler)), method)("dev", "gold.t", pa.table({"id": [1]}))
     assert seen == [f"{route} /api/v1/environments/dev/namespaces/gold/tables/t/data"]
@@ -3467,7 +3469,7 @@ _SIGNAL_BODY = {
     "column": None,
     "state": "fired",
     "effect": "warn",
-    "snapshot_id": 4711,
+    "snapshot_id": "4711",
     "observed_at": "2026-11-03T06:00:00+00:00",
     "observed": {"added": 120, "total": 120},
     "band": None,
@@ -3487,7 +3489,7 @@ def test_tables_health_parses_signals_and_tolerates_their_absence() -> None:
     (signal,) = signals
     assert (signal.signal, signal.snapshot_id, signal.observed) == (
         "volume",
-        4711,
+        "4711",
         {"added": 120, "total": 120},
     )
     assert signal.observed_at == datetime.fromisoformat("2026-11-03T06:00:00+00:00")
@@ -3729,7 +3731,7 @@ def test_tables_load_posts_the_stream_with_its_options() -> None:
         with pyarrow.ipc.open_stream(pa.BufferReader(request.content)) as reader:
             seen["table"] = reader.read_all()
         return httpx.Response(
-            200, json={"snapshot_id": 7, "rows": 2, "created": False, "dry_run": False}
+            200, json={"snapshot_id": "7", "rows": 2, "created": False, "dry_run": False}
         )
 
     data = pa.table({"id": [1, 2]})
@@ -3751,7 +3753,7 @@ def test_tables_load_posts_the_stream_with_its_options() -> None:
         ("break_glass_reason", "incident 4: load the export"),
     ]
     assert seen["table"].equals(data)
-    assert result == LoadResult(snapshot_id=7, rows=2, created=False, dry_run=False)
+    assert result == LoadResult(snapshot_id="7", rows=2, created=False, dry_run=False)
 
 
 def test_tables_load_shows_the_servers_bronze_refusal_and_never_retries() -> None:
@@ -4017,7 +4019,7 @@ def check_body(check: str) -> dict[str, object]:
         "outcome": "passed",
         "failing_rows": 0,
         "error": None,
-        "checked_snapshot_id": 7,
+        "checked_snapshot_id": "7",
         "rollback_outcome": None,
         "policy_applied": False,
         "policy_note": None,

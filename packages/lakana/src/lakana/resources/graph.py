@@ -158,7 +158,7 @@ class MetadataGraph:
         node
             A node id, or a table's dotted name; a column as ``column:gold.dim_store/store_id``.
         direction
-            ``up``, ``down`` or ``both``.
+            ``upstream``, ``downstream`` or ``both``.
         depth
             Assets to cross, 1 to 10; `None` leaves it to the server (3).
         lang
@@ -269,7 +269,7 @@ class MetadataGraph:
         return self._every_page(
             "graph.impact",
             environment,
-            query_params(node=node, key="true" if key else None, lang=lang, limit=page_size),
+            query_params(node=node, is_key="true" if key else None, lang=lang, limit=page_size),
         )
 
     def join_path(

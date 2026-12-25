@@ -18,7 +18,7 @@ i18next.addResourceBundle("en", "translation", { table: { lineage: strings } }, 
 const KINDS: ReadonlySet<string> = new Set([
   "postgresql",
   "mariadb",
-  "sqlite-file",
+  "sqlite_file",
   "http",
   "s3",
   "gcs",

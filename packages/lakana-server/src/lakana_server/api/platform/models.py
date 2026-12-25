@@ -75,6 +75,7 @@ from lakana_server.api.platform.schemas import (
     ModelVersionOut,
     ModelVersionPage,
 )
+from lakana_server.api.platform.snapshot_ids import snapshot_texts
 from lakana_server.api.platform.tables import column_profile_out
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
@@ -181,7 +182,7 @@ def model_version_out(
                 parameter=i.parameter,
                 name=i.name,
                 kind=i.kind,
-                snapshots=dict(i.snapshots),
+                snapshots=snapshot_texts(i.snapshots),
                 version=i.version,
             )
             for i in view.inputs
@@ -249,7 +250,7 @@ def drift_out(view: ModelDriftView) -> ModelDriftOut:
         alert=view.alert,
         table=view.table,
         scoring_set=view.scoring_set,
-        snapshots=view.snapshots,
+        snapshots=snapshot_texts(view.snapshots),
         observed_at=view.observed_at,
     )
 

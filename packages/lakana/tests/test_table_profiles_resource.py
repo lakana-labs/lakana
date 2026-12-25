@@ -16,7 +16,7 @@ from lakana.resources.tables import Tables, _table_from_json
 
 _PROFILES = "/api/v1/environments/dev/namespaces/gold/tables/orders/profiles"
 LISTED: dict[str, Any] = {
-    "snapshot_id": 4711,
+    "snapshot_id": "4711",
     "profiled_at": "2026-11-03T06:00:00Z",
     "rows": 500,
     "sampled": None,
@@ -78,7 +78,7 @@ def test_profiles_list_is_a_page_and_iter_walks_it() -> None:
     seen: list[httpx.Request] = []
     pages = [
         {"items": [LISTED], "next_cursor": "c1"},
-        {"items": [{**LISTED, "snapshot_id": 4690, "reference": True}], "next_cursor": None},
+        {"items": [{**LISTED, "snapshot_id": "4690", "reference": True}], "next_cursor": None},
     ]
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -91,7 +91,7 @@ def test_profiles_list_is_a_page_and_iter_walks_it() -> None:
     assert page.next_cursor == "c1" and len(page) == 1
     assert list(page) == [
         TableProfile(
-            snapshot_id=4711,
+            snapshot_id="4711",
             profiled_at=datetime(2026, 11, 3, 6, 0, tzinfo=UTC),
             rows=500,
             sampled=None,
@@ -103,7 +103,7 @@ def test_profiles_list_is_a_page_and_iter_walks_it() -> None:
     assert dict(seen[0].url.params) == {"limit": "1"}
     seen.clear()
     every = list(tables.profiles.iter("dev", "gold.orders", page_size=1))
-    assert [(p.snapshot_id, p.reference) for p in every] == [(4711, False), (4690, True)]
+    assert [(p.snapshot_id, p.reference) for p in every] == [("4711", False), ("4690", True)]
     assert dict(seen[1].url.params) == {"limit": "1", "cursor": "c1"}
 
 
@@ -114,7 +114,7 @@ def test_get_returns_columns_with_values_hidden_marked() -> None:
         seen.append(request)
         return httpx.Response(200, json=SHOWN)
 
-    profile = Tables(_transport(handler)).profiles.get("dev", "gold.orders", 4711)
+    profile = Tables(_transport(handler)).profiles.get("dev", "gold.orders", "4711")
     assert seen[0].url.path == f"{_PROFILES}/4711"
     assert profile.columns is not None
     amount, country, email = profile.columns

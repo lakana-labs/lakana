@@ -117,7 +117,7 @@ describe("the kinds", () => {
     expect(takesSecret("http", { auth: "bearer" })).toBe(true);
     expect(takesSecret("azure", {})).toBe(true);
     expect(takesSecret("tcp", {})).toBe(true);
-    expect(takesSecret("sqlite-file", {})).toBe(false);
+    expect(takesSecret("sqlite_file", {})).toBe(false);
     expect(takesSecret("directory", {})).toBe(false);
   });
 });
@@ -205,7 +205,7 @@ describe("whereText", () => {
     expect(whereText("s3", { bucket: "b", region: "eu-west-1" })).toBe("s3://b (eu-west-1)");
     expect(whereText("gcs", { bucket: "g" })).toBe("gs://g");
     expect(whereText("azure", { account: "acct", container: "c" })).toBe("acct/c");
-    expect(whereText("sqlite-file", { root: "data", path: "a.db" })).toBe("data:a.db");
+    expect(whereText("sqlite_file", { root: "data", path: "a.db" })).toBe("data:a.db");
     expect(whereText("directory", { root: "data", path: "in" })).toBe("data:in");
   });
 

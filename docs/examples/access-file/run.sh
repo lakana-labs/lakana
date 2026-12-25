@@ -26,12 +26,12 @@ trap '[ -z "$capturing" ] || { exec >&3 2>&4; cat "$captured"; }; rm -f "$captur
 
 # What the page assumes: a table, a person and a group.
 lakana table create gold.customers --column id:long --column email:string >/dev/null
-lakana principal create alice --type user >/dev/null 2>&1
+lakana principal create alice --type USER >/dev/null 2>&1
 lakana group create finance >/dev/null
 
 capture_start
 # docs:start account
-lakana principal create access-admin --type service-account
+lakana principal create access-admin --type SERVICE_ACCOUNT
 lakana grant create --principal access-admin --role ADMIN --kind INSTANCE
 lakana token issue access-admin access-ci
 # docs:end account

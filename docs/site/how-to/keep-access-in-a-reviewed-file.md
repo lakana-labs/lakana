@@ -20,7 +20,7 @@ file you export next lists it; a file that leaves it out would remove it.
 
 <!-- source: docs/examples/access-file/run.sh#account -->
 ```bash
-lakana principal create access-admin --type service-account
+lakana principal create access-admin --type SERVICE_ACCOUNT
 lakana grant create --principal access-admin --role ADMIN --kind INSTANCE
 lakana token issue access-admin access-ci
 ```

@@ -276,12 +276,12 @@ class _Tables:
 
     def __init__(self, outcome: WriteResult | Exception) -> None:
         self.outcome = outcome
-        self.appended: AppendResult | Exception = AppendResult(rows=2, files=1, snapshot_id=43)
+        self.appended: AppendResult | Exception = AppendResult(rows=2, files=1, snapshot_id="43")
         self.merged: MergeResult | Exception = MergeResult(
-            snapshot_id=44, rows_inserted=1, rows_updated=1
+            snapshot_id="44", rows_inserted=1, rows_updated=1
         )
         self.kept: HistoryResult | Exception = HistoryResult(
-            snapshot_id=45, versions_opened=1, versions_closed=1, closed_missing=0, created=False
+            snapshot_id="45", versions_opened=1, versions_closed=1, closed_missing=0, created=False
         )
         self.calls: list[dict[str, object]] = []
         self.uploads: list[_Upload] = []
@@ -290,7 +290,9 @@ class _Tables:
         self.abort_error: Exception | None = None
         self.on_commit: Callable[[], None] | None = None
         self.on_abort: Callable[[], None] | None = None
-        self.commit_outcome: WriteResult | Exception = WriteResult(rows=5, files=2, snapshot_id=46)
+        self.commit_outcome: WriteResult | Exception = WriteResult(
+            rows=5, files=2, snapshot_id="46"
+        )
 
     def begin_upload(self, environment: str, qualified_name: str, **options: object) -> _Upload:
         """Begin a fake upload.
@@ -725,7 +727,7 @@ def _make_world(base: Path, monkeypatch: pytest.MonkeyPatch) -> _World:
         monkeypatch.delitem(sys.modules, name, raising=False)
     client = _Client(
         _Queries({_SELECT: _WEATHER}),
-        _Tables(WriteResult(rows=2, files=1, snapshot_id=42)),
+        _Tables(WriteResult(rows=2, files=1, snapshot_id="42")),
         _Artifacts(),
     )
     (base / "attempt").mkdir(mode=0o700)
@@ -778,7 +780,7 @@ def test_a_run_reads_inputs_calls_the_function_and_replaces_the_table(
 ) -> None:
     world.result_path.parent.mkdir(exist_ok=True)
     assert world.run() == 0
-    assert world.record() == {"status": "succeeded", "snapshot_id": 42, "rows": 2}
+    assert world.record() == {"status": "succeeded", "snapshot_id": "42", "rows": 2}
     assert world.client.built_with == (
         ("http://server:8000", _TOKEN),
         {"timeout": 120.0},
@@ -1734,7 +1736,7 @@ class Q:
 
 class T:
     def replace(self, *args, **kwargs):
-        return WriteResult(rows=2, files=1, snapshot_id=42)
+        return WriteResult(rows=2, files=1, snapshot_id="42")
 
 
 class C:
@@ -4337,7 +4339,7 @@ def test_history_calls_history_with_its_options(world: _World) -> None:
     assert call["method"] == "history"
     assert (call["key"], call["valid_from"], call["close_missing"]) == (["id"], None, True)
     assert call["expected_snapshot_id"] == 17
-    assert world.record() == {"status": "succeeded", "snapshot_id": 45, "rows": 2}
+    assert world.record() == {"status": "succeeded", "snapshot_id": "45", "rows": 2}
 
 
 def test_an_empty_result_of_a_history_asset_without_close_missing_is_not_sent(
@@ -4463,7 +4465,7 @@ def test_an_asset_that_opted_in_replaces_with_evolve_schema(world: _World) -> No
     (call,) = world.client.tables.calls
     assert call["method"] == "replace"
     assert call["evolve_schema"] is True
-    assert world.record() == {"status": "succeeded", "snapshot_id": 42, "rows": 2}
+    assert world.record() == {"status": "succeeded", "snapshot_id": "42", "rows": 2}
 
 
 def test_evolve_schema_is_off_unless_the_description_says_so(world: _World) -> None:
@@ -4498,7 +4500,7 @@ def test_append_first_run_replaces_with_expected_none(world: _World) -> None:
     assert call["method"] == "replace"
     assert call["expected_snapshot_id"] == "none"
     assert call["evolve_schema"] is False
-    assert world.record() == {"status": "succeeded", "snapshot_id": 42, "rows": 2}
+    assert world.record() == {"status": "succeeded", "snapshot_id": "42", "rows": 2}
 
 
 def test_append_later_runs_append_against_the_pin(world: _World) -> None:
@@ -4512,7 +4514,7 @@ def test_append_later_runs_append_against_the_pin(world: _World) -> None:
     assert call["source_versions"] == {}
     assert "evolve_schema" not in call
     assert _uploaded(world).to_pydict() == {"id": [1, 2]}
-    assert world.record() == {"status": "succeeded", "snapshot_id": 43, "rows": 2}
+    assert world.record() == {"status": "succeeded", "snapshot_id": "43", "rows": 2}
 
 
 @pytest.mark.parametrize("expected", [17, "none"])
@@ -4528,7 +4530,7 @@ def test_merge_calls_merge_with_the_key(world: _World, expected: int | str) -> N
     assert call["key"] == ["id"]
     assert call["expected_snapshot_id"] == expected
     assert call["sources"] == ["silver.weather"]
-    assert world.record() == {"status": "succeeded", "snapshot_id": 44, "rows": 2}
+    assert world.record() == {"status": "succeeded", "snapshot_id": "44", "rows": 2}
 
 
 def test_a_merge_that_changes_nothing_succeeds_without_a_snapshot(world: _World) -> None:
@@ -4914,10 +4916,10 @@ def test_an_empty_first_run_with_columns_creates_the_table(world: _World) -> Non
 def test_an_empty_replace_still_replaces(world: _World) -> None:
     """Only append and merge skip the upload: an empty replace empties the table."""
     _write_asset(world, "return obs.clear()")
-    world.client.tables.outcome = WriteResult(rows=0, files=0, snapshot_id=50)
+    world.client.tables.outcome = WriteResult(rows=0, files=0, snapshot_id="50")
     assert world.run() == 0
     assert world.client.tables.calls[0]["method"] == "replace"
-    assert world.record() == {"status": "succeeded", "snapshot_id": 50, "rows": 0}
+    assert world.record() == {"status": "succeeded", "snapshot_id": "50", "rows": 0}
 
 
 def test_the_watermark_column_must_have_an_incremental_type(world: _World) -> None:
@@ -5907,7 +5909,7 @@ def test_a_batched_input_reaches_the_function_part_by_part(
     body = "for frame in obs:\n    print('took', frame.height)\n    yield frame"
     _batched_world(world, body, [_part(1, 2), _part(3, 4), _part(5)])
     assert world.run(**_v6()) == 0, world.record()
-    assert world.record() == {"status": "succeeded", "snapshot_id": 46, "rows": 5}
+    assert world.record() == {"status": "succeeded", "snapshot_id": "46", "rows": 5}
     assert world.client.queries.batch_rows == [5000]
     lines = [line for line in capsys.readouterr().out.splitlines() if line]
     assert lines == [
@@ -6000,7 +6002,7 @@ def test_yielded_batches_are_uploaded_and_committed_once(
         "expected_snapshot_id": expected,
     }
     assert world.run(**fields) == 0, world.record()
-    assert world.record() == {"status": "succeeded", "snapshot_id": 46, "rows": 5}
+    assert world.record() == {"status": "succeeded", "snapshot_id": "46", "rows": 5}
     (upload,) = world.client.tables.uploads
     assert upload.options == {
         "environment": "dev",
@@ -7306,7 +7308,7 @@ def test_yielded_scoring_holds_one_pointers_inputs_at_a_time(
             self.rows += arrow.num_rows
 
         def commit(self) -> SimpleNamespace:
-            return SimpleNamespace(snapshot_id=1, rows=self.rows)
+            return SimpleNamespace(snapshot_id="1", rows=self.rows)
 
     monkeypatch.setattr(runner, "_begin_upload", lambda client, description: _Sent())
     batches = _scored_batches(

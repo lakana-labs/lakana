@@ -112,8 +112,8 @@ this share, so slow storage leaves a mask on the name it was made with, never `G
 _LINEAGE_STARTS = frozenset({NodeKind.TABLE, NodeKind.COLUMN, NodeKind.ASSET})
 
 _STEPS: dict[LineageWay, dict[NodeKind, EdgeKind]] = {
-    LineageWay.UP: {NodeKind.TABLE: EdgeKind.BUILDS, NodeKind.ASSET: EdgeKind.READS},
-    LineageWay.DOWN: {NodeKind.TABLE: EdgeKind.READS, NodeKind.ASSET: EdgeKind.BUILDS},
+    LineageWay.UPSTREAM: {NodeKind.TABLE: EdgeKind.BUILDS, NodeKind.ASSET: EdgeKind.READS},
+    LineageWay.DOWNSTREAM: {NodeKind.TABLE: EdgeKind.READS, NodeKind.ASSET: EdgeKind.BUILDS},
 }
 """Per direction and kind of node: the edge a lineage step follows.
 
@@ -840,7 +840,11 @@ class GraphService:
         starts = {root: 0}
         if node_kind(root) is NodeKind.COLUMN:
             starts = self._column_starts(ctx, root, found, edges)
-        ways = (LineageWay.UP, LineageWay.DOWN) if direction is LineageWay.BOTH else (direction,)
+        ways = (
+            (LineageWay.UPSTREAM, LineageWay.DOWNSTREAM)
+            if direction is LineageWay.BOTH
+            else (direction,)
+        )
         for way in ways:
             self._walk_lineage(ctx, starts, way, depth, found, edges)
         self._attach_leaves(ctx, found, edges)
@@ -934,7 +938,7 @@ class GraphService:
         starts
             The start nodes and their distances.
         way
-            `LineageWay.UP` or `LineageWay.DOWN`.
+            `LineageWay.UPSTREAM` or `LineageWay.DOWNSTREAM`.
         depth
             The most steps.
         found

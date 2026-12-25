@@ -8,6 +8,7 @@ and from the unit-separator storage form here — matching
 from __future__ import annotations
 
 import uuid
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -16,14 +17,14 @@ from lakana_core.auth import Action, PrincipalRef, Securable, SecurableKind
 from lakana_core.grants.admin import ineffective_note
 from lakana_core.grants.explain import PermissionReport
 from lakana_core.grants.roles import Role
-from lakana_core.grants.service import GrantService, scope_filter
+from lakana_core.grants.service import GRANT_SORTS, GrantService, scope_filter
 from lakana_core.models import Grant
 from lakana_core.pagination import parse_choices
 from lakana_server.api.platform.listing import (
+    OneOf,
     OrderParam,
     Page,
     Paging,
-    SortParam,
     get_paging,
 )
 from lakana_server.api.platform.namespace_forms import dotted_namespace, joined_namespace
@@ -158,7 +159,7 @@ def list_grants(
     table: str | None = Query(default=None, max_length=255),
     kind: str | None = Query(default=None, max_length=32),
     paging: Paging = Depends(get_paging),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(GRANT_SORTS)] | None = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: GrantService = Depends(get_grant_service),

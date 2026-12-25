@@ -72,7 +72,7 @@ export function aPersonGrant(name: string, over: Partial<GrantOut> = {}): GrantO
     principal_id: `${name}-id`,
     group_id: null,
     group: null,
-    principal: { id: `${name}-id`, name, principal_type: "user" },
+    principal: { id: `${name}-id`, name, principal_type: "USER" },
     ...over,
   });
 }
@@ -222,7 +222,7 @@ export function aRowFilter(over: Partial<RowFilterOut> = {}): RowFilterOut {
     id: "f-1",
     principal_id: "maria-id",
     group_id: null,
-    principal: { id: "maria-id", name: "maria", principal_type: "user" },
+    principal: { id: "maria-id", name: "maria", principal_type: "USER" },
     group: null,
     environment: "dev",
     namespace: "gold",

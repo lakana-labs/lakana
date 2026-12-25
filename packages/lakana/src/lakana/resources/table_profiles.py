@@ -262,7 +262,7 @@ class TableProfiles:
             lambda cursor: self.list(environment, qualified_name, limit=page_size, cursor=cursor)
         )
 
-    def get(self, environment: str, qualified_name: str, snapshot_id: int) -> TableProfile:
+    def get(self, environment: str, qualified_name: str, snapshot_id: int | str) -> TableProfile:
         """Show a table's profile of one snapshot, with its columns.
 
         Parameters
@@ -272,7 +272,7 @@ class TableProfiles:
         qualified_name
             Dot-joined ``"namespace.table"``.
         snapshot_id
-            The snapshot profiled, as `list` gives it.
+            The snapshot profiled, as `list` gives it; the number is taken as well.
 
         Returns
         -------

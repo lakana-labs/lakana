@@ -79,7 +79,7 @@ def _setup(client: TestClient) -> None:
     assert appended.status_code == 200, appended.text
 
 
-def _snapshot(client: TestClient) -> int | None:
+def _snapshot(client: TestClient) -> str | None:
     """Read `gold.t`'s current snapshot id.
 
     Parameters
@@ -89,7 +89,7 @@ def _snapshot(client: TestClient) -> int | None:
 
     Returns
     -------
-    int or None
+    str or None
         The snapshot.
     """
     response = client.get(f"{_TABLES}/t", headers=AUTH_HEADER)
@@ -115,7 +115,7 @@ def test_an_upload_round_trips_over_http(client: TestClient) -> None:
         assert part.json() == {"parts": n + 1, "rows": (n + 1) * 10}
     assert _snapshot(client) == before
     committed = client.post(f"{_TABLES}/t/uploads/{upload}/commit", headers=AUTH_HEADER)
-    assert committed.status_code == 200, committed.text
+    assert committed.status_code == 201, committed.text
     assert committed.json()["rows"] == 30
     assert _snapshot(client) == committed.json()["snapshot_id"] != before
     again = client.post(f"{_TABLES}/t/uploads/{upload}/commit", headers=AUTH_HEADER)
@@ -289,7 +289,7 @@ def test_lineage_names_two_versions_of_one_source(client: TestClient) -> None:
     )
     assert part.status_code == 200, part.text
     committed = client.post(f"{_TABLES}/t/uploads/{upload}/commit", headers=AUTH_HEADER)
-    assert committed.status_code == 200, committed.text
+    assert committed.status_code == 201, committed.text
     assert _model_edges(client) == [1, 2]
 
 

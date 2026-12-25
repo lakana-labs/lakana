@@ -11,6 +11,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pyarrow as pa
+import pyarrow.compute as pc
 import pytest
 
 from lakana_server import result_json
@@ -576,7 +577,7 @@ def test_a_dictionary_column_is_cut_once_per_value_and_reads_as_its_text(
     _, as_enum = page(named, offset=1, limit=50)
     _, as_text = page(pa.table({"c": wrap(text)}), offset=1, limit=50)
     assert as_enum["rows"] == as_text["rows"]
-    assert result_json.precut(named).nbytes < 5 * result_json.MAX_STRING_CHARS
+    assert result_json.precut(named)[0].nbytes < 5 * result_json.MAX_STRING_CHARS
 
 
 def list_of(values: pa.Array, size: int) -> pa.Array:
@@ -709,8 +710,14 @@ def test_an_enum_next_to_an_untyped_null_is_written(beside: str) -> None:
             pa.ExtensionArray.from_storage(pa.uuid(), pa.array([UUID_BYTES] * 2, pa.binary(16))),
             str(uuid.UUID(int=1)),
         ),
+        (
+            pa.ExtensionArray.from_storage(
+                pa.opaque(pa.binary(), "shape", "vendor"), pa.array([b"abc"] * 2)
+            ),
+            {"binary": 3},
+        ),
     ],
-    ids=["null", "empty-list", "uuid"],
+    ids=["null", "empty-list", "uuid", "unknown-extension"],
 )
 def test_a_union_of_untyped_nulls_is_written_beside_any_field(
     beside: pa.Array, shown: object
@@ -795,7 +802,7 @@ def test_a_page_builds_only_the_columns_whose_types_fit_their_budget(
     built: list[int] = []
     cut = result_json.precut
 
-    def counting(rows: pa.Table) -> pa.Table:
+    def counting(rows: pa.Table) -> tuple[pa.Table, list[pa.DataType]]:
         """Note how many columns are built.
 
         Parameters
@@ -805,7 +812,7 @@ def test_a_page_builds_only_the_columns_whose_types_fit_their_budget(
 
         Returns
         -------
-        pyarrow.Table
+        tuple
             What `precut` returns.
         """
         built.append(rows.num_columns)
@@ -819,3 +826,189 @@ def test_a_page_builds_only_the_columns_whose_types_fit_their_budget(
     assert (first["row_cut"], first["next_offset"]) == ([0], 1)
     monkeypatch.setattr(result_json, "TYPES_BUDGET", 0)
     assert page(table, offset=2)[1]["rows"] == [[{"cut": True}] * 10]
+
+
+GEOMETRY = pa.opaque(pa.binary(), "geometry", "PostGIS")
+"""A type no release knows: what Arrow holds for a type of another system."""
+
+
+def _mark(kind: pa.DataType) -> str:
+    """Spell the mark of a value the page cannot show.
+
+    Parameters
+    ----------
+    kind : pyarrow.DataType
+        Its type.
+
+    Returns
+    -------
+    str
+        The mark, the type's name cut to 64 characters.
+    """
+    name = str(kind)
+    return f"(not shown: {name if len(name) <= 64 else name[:63] + '…'})"
+
+
+def _of_geometry(values: list[bytes | None]) -> pa.Array:
+    """Build a column of the unknown type.
+
+    Parameters
+    ----------
+    values : list
+        Each row's stored bytes.
+
+    Returns
+    -------
+    pyarrow.Array
+        The column.
+    """
+    return pa.ExtensionArray.from_storage(GEOMETRY, pa.array(values, pa.binary()))
+
+
+@pytest.mark.parametrize(
+    ("column", "cells"),
+    [
+        (_of_geometry([b"\x01\x02", None]), [{"binary": 2}, None]),
+        (
+            pa.ListArray.from_arrays([0, 1, 2], _of_geometry([b"\x01\x02", None])),
+            [[{"binary": 2}], [None]],
+        ),
+        (
+            pa.StructArray.from_arrays([_of_geometry([b"\x01\x02", None])], ["g"]),
+            [{"g": {"binary": 2}}, {"g": None}],
+        ),
+        (
+            pa.DictionaryArray.from_arrays([0, 1], _of_geometry([b"\x01", None])),
+            [{"binary": 1}, None],
+        ),
+        (pa.array(['{"a":1}', None], pa.json_()), ['{"a":1}', None]),
+        (pa.array(["x" * 20_000], pa.json_()), [{"cut": True, "text": "x" * 10_922}]),
+    ],
+    ids=["column", "list", "struct", "dictionary", "text", "long text"],
+)
+def test_an_unknown_column_type_is_shown_and_does_not_fail(column: pa.Array, cells: list) -> None:
+    """The page shows the type's name and what the type stores, as it shows a known type."""
+    _, body = page(pa.table({"g": column, "id": pa.array(range(len(column)), pa.int32())}))
+    assert body["columns"][0] == {"name": "g", "type": str(column.type)[:MAX_TYPE_CHARS]}
+    assert body["rows"] == [[cell, at] for at, cell in enumerate(cells)]
+
+
+@pytest.mark.parametrize(
+    ("column", "cells"),
+    [
+        (
+            pa.ExtensionArray.from_storage(
+                pa.opaque(pa.string_view(), "t", "v"), pa.array(["a", None], pa.string_view())
+            ),
+            ["a", None],
+        ),
+        (
+            pa.ListViewArray.from_arrays(
+                [0, 1, 1],
+                [1, 1, 0],
+                _of_geometry([b"\x01\x02", None]),
+                mask=pa.array([False, False, True]),
+            ),
+            [_mark(pa.list_view(GEOMETRY))] * 2 + [None],
+        ),
+        (
+            pa.UnionArray.from_sparse(
+                pa.array([0, 1], pa.int8()),
+                [_of_geometry([b"\x01\x02", None]), pa.array([1, 7], pa.int32())],
+            ),
+            [{"binary": 2}, 7],
+        ),
+        (
+            pa.ListArray.from_arrays(
+                [0, 1], pa.ExtensionArray.from_storage(pa.bool8(), pa.array([1], pa.int8()))
+            ),
+            [_mark(pa.list_(pa.bool8()))],
+        ),
+        (
+            pa.StructArray.from_arrays(
+                [
+                    pa.array([1, 2], pa.int32()),
+                    pa.ListViewArray.from_arrays([0, 1], [1, 1], _of_geometry([b"x", None])),
+                ],
+                ["known", "unknown"],
+            ),
+            [{"known": n, "unknown": _mark(pa.list_view(GEOMETRY))} for n in (1, 2)],
+        ),
+        (
+            pc.call_function("run_end_encode", [pa.array([None, "x" * 50_000, "x" * 50_000])]),
+            [None] + [_mark(pa.run_end_encoded(pa.int32(), pa.string()))] * 2,
+        ),
+        (
+            pa.RunEndEncodedArray.from_arrays([1, 2], _of_geometry([b"x", None])),
+            [_mark(pa.run_end_encoded(pa.int64(), GEOMETRY)), None],
+        ),
+    ],
+    ids=[
+        "text view",
+        "list view",
+        "union",
+        "list of booleans",
+        "field of a struct",
+        "run-end encoded",
+        "run-end encoded extension",
+    ],
+)
+def test_a_column_pyarrow_cannot_cut_is_marked_and_fails_no_page(
+    column: pa.Array, cells: list
+) -> None:
+    """The rows of the other columns arrive, and a NULL (what a mask leaves) stays a NULL."""
+    _, body = page(pa.table({"g": column, "ok": ["fine"] * len(column)}))
+    assert body["rows"] == [[cell, "fine"] for cell in cells]
+
+
+@pytest.mark.parametrize("unknown", [True, False], ids=["marked", "cut"])
+def test_a_repeated_label_costs_a_page_little_memory(unknown: bool) -> None:
+    """A long ENUM value named 3,000 times in each cell is never written out that often.
+
+    With an extension in the union the page marks the lists; without one it cuts them. Written
+    out, the labels of this page would take 480 MB.
+    """
+    rows, each, label = 20, 3_000, "x" * 8_000
+    names = pa.DictionaryArray.from_arrays(
+        pa.array([0] * (rows * each), pa.uint8()), pa.array([label])
+    )
+    other = _of_geometry([]) if unknown else pa.array([], pa.int32())
+    member = pa.array([0] * (rows * each), pa.int8())
+    places = pa.array(range(rows * each), pa.int32())
+    unions = pa.UnionArray.from_dense(member, places, [names, other], ["e", "a"])
+    lists = pa.ListArray.from_arrays(range(0, rows * each + 1, each), unions)
+    pool, before = pa.proxy_memory_pool(pa.default_memory_pool()), pa.default_memory_pool()
+    pa.set_memory_pool(pool)
+    try:
+        body, parsed = page(pa.table({"c": lists}))
+    finally:
+        pa.set_memory_pool(before)
+    assert (pool.max_memory() or 0) < 8 * 1024 * 1024
+    assert len(body) < 8 * 1024
+    assert parsed["rows"] == [[_mark(lists.type) if unknown else {"cut": True}]] * rows
+
+
+def test_the_values_of_a_type_the_page_cannot_show_are_never_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The mark is decided from the type, so no kernel but the one for NULL sees the column."""
+    monkeypatch.setattr(result_json, "_cut_list", None)
+    monkeypatch.setattr(result_json, "_list_of_view", None)
+    column = pa.ListViewArray.from_arrays([0], [1], _of_geometry([b"secret"]))
+    body, _ = page(pa.table({"c": column}))
+    assert _mark(column.type) in body.decode()
+    assert b"secret" not in body
+
+
+def test_an_unknown_type_in_several_chunks_is_marked_too() -> None:
+    chunk = pa.RunEndEncodedArray.from_arrays([1, 2], _of_geometry([b"x", None]))
+    _, body = page(pa.table({"c": pa.chunked_array([chunk, chunk])}))
+    assert body["rows"] == [[_mark(chunk.type)], [None]] * 2
+
+
+def test_a_masked_column_the_page_cannot_show_stays_null() -> None:
+    """A mask leaves NULL; no mark says that a row had a value."""
+    hidden = pa.nulls(2, pa.list_view(GEOMETRY))
+    masks = [{"table": "gold.places", "column": "shape"}]
+    _, body = page(pa.table({"shape": hidden}), masked_columns=masks)
+    assert (body["rows"], body["masked_columns"]) == ([[None], [None]], masks)

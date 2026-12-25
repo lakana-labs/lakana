@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, Query
 
 from lakana_core.auth import PrincipalRef
-from lakana_core.identity.groups import GroupService
+from lakana_core.identity.groups import GROUP_SORTS, GroupService
 from lakana_core.identity.pictures import PictureService
 from lakana_core.identity.principals import PrincipalService
 from lakana_server.api.platform.listing import (
+    OneOf,
     OrderParam,
     Page,
     Paging,
-    SortParam,
     get_paging,
 )
 from lakana_server.api.platform.principals import principals_out
@@ -76,7 +78,7 @@ def list_groups(
     q: str | None = Query(default=None, max_length=255),
     member: str | None = Query(default=None, max_length=255),
     paging: Paging = Depends(get_paging),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(GROUP_SORTS)] | None = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: GroupService = Depends(get_group_service),

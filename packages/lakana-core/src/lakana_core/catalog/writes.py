@@ -278,9 +278,53 @@ def parse_expected_snapshot(value: str | None) -> ExpectedSnapshot | None:
         return None
     if value == "none":
         return "none"
-    if _SNAPSHOT_ID.match(value) is None or int(value) > _MAX_SNAPSHOT_ID:
+    snapshot_id = _snapshot_id(value)
+    if snapshot_id is None:
         raise ValidationError("expected_snapshot_id must be a snapshot id or 'none'.")
+    return snapshot_id
+
+
+def _snapshot_id(value: str) -> int | None:
+    """Read a snapshot id's canonical decimal text.
+
+    Parameters
+    ----------
+    value
+        The text.
+
+    Returns
+    -------
+    int or None
+        The id, or `None` when the text is none: a sign, a leading zero, any other character,
+        or more than a signed 64-bit integer holds.
+    """
+    if _SNAPSHOT_ID.match(value) is None or int(value) > _MAX_SNAPSHOT_ID:
+        return None
     return int(value)
+
+
+def parse_snapshot_id(value: str) -> int:
+    """Parse the `snapshot_id` of a request.
+
+    Parameters
+    ----------
+    value
+        The id as text, as every answer gives it.
+
+    Returns
+    -------
+    int
+        The snapshot id.
+
+    Raises
+    ------
+    ValidationError
+        Unless `value` is a canonical decimal id that fits a signed 64-bit integer.
+    """
+    snapshot_id = _snapshot_id(value)
+    if snapshot_id is None:
+        raise ValidationError("snapshot_id must be a snapshot id, such as 4589123456789012399.")
+    return snapshot_id
 
 
 def expected_snapshot_value(expected: ExpectedSnapshot) -> int | None:

@@ -184,6 +184,10 @@ def _warn_about_unnamed(state: CliState, grants: Sequence[Grant]) -> None:
         )
 
 
+_SUBJECT_WORDS = {"USER": "user", "SERVICE_ACCOUNT": "service"}
+"""The words of a table for a principal's type, which an access file writes before a name too."""
+
+
 def subject_of(item: _HasSubject) -> str:
     """Say who a grant or a policy is for.
 
@@ -199,7 +203,8 @@ def subject_of(item: _HasSubject) -> str:
         id-based `principal <id>` or `group <id>` when it names none.
     """
     if item.principal is not None:
-        return f"{item.principal.principal_type} {item.principal.name}"
+        kind = item.principal.principal_type
+        return f"{_SUBJECT_WORDS.get(kind, kind)} {item.principal.name}"
     if item.group is not None:
         return f"group {item.group}"
     if item.principal_id is not None:

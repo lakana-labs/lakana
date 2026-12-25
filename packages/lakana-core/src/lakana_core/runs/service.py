@@ -524,7 +524,7 @@ class RunView:
     job
         The job it runs; `None` for an ad-hoc run.
     trigger
-        ``schedule``, ``api`` or ``manual``; `None` for an ad-hoc run.
+        ``schedule``, ``on_demand`` or ``deploy``; `None` for an ad-hoc run.
     scheduled_for
         The time the schedule named, for a scheduled run or one that resumes it.
     missed
@@ -891,23 +891,6 @@ def _ci_rule_detail(p: PrincipalRef) -> dict[str, str]:
     if scope is None or not scope.starting_deploy_jobs:
         return {}
     return {"ci_rule_id": str(scope.rule_id), "allowed_by": "start_on_deploy_jobs"}
-
-
-def trigger_of(p: PrincipalRef) -> RunTrigger:
-    """Say what a start by this caller counts as.
-
-    Parameters
-    ----------
-    p
-        The caller.
-
-    Returns
-    -------
-    RunTrigger
-        ``api`` for a service account (a script or another system calling the API), ``manual``
-        for anyone else.
-    """
-    return RunTrigger.API if p.type is PrincipalType.SERVICE_ACCOUNT else RunTrigger.MANUAL
 
 
 def job_missing_message(manifest: Mapping[str, object], job: str, repo: str, env: str) -> str:
@@ -2276,8 +2259,8 @@ class RunService:
             Only runs in one of these statuses (``queued``, ``running``, ``succeeded``,
             ``failed``, ``cancelled``); none means any.
         trigger
-            Only runs started by one of these (``schedule``, ``api``, ``manual``); none means
-            any. An ad-hoc run has no trigger and matches none of them.
+            Only runs started by one of these (``schedule``, ``on_demand``, ``deploy``); none
+            means any. An ad-hoc run has no trigger and matches none of them.
         job
             Only runs of this job.
         since
@@ -2936,7 +2919,7 @@ class RunService:
             selection=Selection(patterns=tuple(sorted(seeds)), downstream=True),
             resumed_from=source.id,
             job=source.job,
-            trigger=trigger_of(p) if source.job is not None else None,
+            trigger=RunTrigger.ON_DEMAND if source.job is not None else None,
             scheduled_for=source.scheduled_for,
         )
 

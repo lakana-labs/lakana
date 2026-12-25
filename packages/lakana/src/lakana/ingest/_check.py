@@ -1306,7 +1306,7 @@ def _mariadb_credentials(body: Mapping[str, Any], routing: Mapping[str, Any], t:
 
 
 def _sqlite_opens(routing: Mapping[str, Any]) -> None:
-    """Open a ``sqlite-file`` connection's file read-only and run ``SELECT 1``.
+    """Open a ``sqlite_file`` connection's file read-only and run ``SELECT 1``.
 
     Parameters
     ----------
@@ -1829,7 +1829,7 @@ def _component_failure(directory: int, name: str, exc: OSError, root: str, path:
 def _check_mount(
     body: Mapping[str, Any], routing: Mapping[str, Any], file: bool
 ) -> tuple[str, str]:
-    """Check a ``directory`` or ``sqlite-file`` connection under a mounted root.
+    """Check a ``directory`` or ``sqlite_file`` connection under a mounted root.
 
     The root is opened with ``O_DIRECTORY | O_NOFOLLOW`` and each component of the path through
     the directory before it with ``O_NOFOLLOW``, so no symbolic link is followed.
@@ -1841,7 +1841,7 @@ def _check_mount(
     routing
         The routing entry (``root``, ``root_dir`` and ``path``).
     file
-        Whether the path must be a regular file (``sqlite-file``) rather than a listable
+        Whether the path must be a regular file (``sqlite_file``) rather than a listable
         directory.
 
     Returns
@@ -1998,8 +1998,8 @@ def check(
             outcome, message = _check_mariadb(connection, route, timeout)
         elif kind == "tcp":
             outcome, message = _check_tcp(connection, route, timeout)
-        elif kind in ("directory", "sqlite-file"):
-            outcome, message = _check_mount(connection, route, kind == "sqlite-file")
+        elif kind in ("directory", "sqlite_file"):
+            outcome, message = _check_mount(connection, route, kind == "sqlite_file")
         else:
             outcome, message = (
                 "failed",
@@ -2017,7 +2017,7 @@ def check(
             message += f", {tls}, credentials accepted"
         elif outcome == "ok" and kind == "mariadb":
             message += MARIADB_GREETING_ONLY
-        elif outcome == "ok" and kind == "sqlite-file":
+        elif outcome == "ok" and kind == "sqlite_file":
             _sqlite_opens(route)
             message += "; it opens read-only as a SQLite database"
         elif outcome == "ok" and secret and kind == "http":

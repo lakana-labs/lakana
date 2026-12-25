@@ -63,7 +63,7 @@ Answer fields: `ColumnMaskOut`
 | `created_by` | text (uuid) | yes | The principal who created this mask. |
 | `created_at` | text (date-time) | yes | When this mask was created. |
 | `bound` | true or false | yes | As `RowFilterOut.bound`. |
-| `principal` | `SubjectPrincipalOut` or null | no | Who the principal is by name: its id, name and type (`user` or `service`), or `None` when the mask applies to a group, or when a server read the name just as the principal was deleted. |
+| `principal` | `SubjectPrincipalOut` or null | no | Who the principal is by name: its id, name and type (`USER` or `SERVICE_ACCOUNT`), or `None` when the mask applies to a group, or when a server read the name just as the principal was deleted. |
 | `group` | text or null | no | The name of the group, or `None` when the mask applies to a principal. |
 
 ## `GET /api/v1/column-masks`
@@ -81,8 +81,8 @@ Parameters:
 | `environment` | query | no | text or null | Only the column masks in this environment. |
 | `namespace` | query | no | text or null | Only the column masks on tables of this dot-joined namespace. |
 | `table` | query | no | text or null | Only the column masks on this table. |
-| `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `who`, `on` or `column`. |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created`, `asc` for the others. |
+| `sort` | query | no | one of `created`, `who`, `on`, `column` or null | What the list is sorted by: `created` (the default), `who`, `on` or `column`. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `created`, `asc` for the others. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 

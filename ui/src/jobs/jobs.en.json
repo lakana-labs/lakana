@@ -90,8 +90,7 @@
   },
   "trigger": {
     "schedule": "Schedule",
-    "api": "API",
-    "manual": "By hand",
+    "on_demand": "On demand",
     "deploy": "After a deploy",
     "none": "Ad hoc"
   },

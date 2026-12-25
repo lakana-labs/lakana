@@ -18,17 +18,39 @@ _BOB = {
 }
 
 
-def test_principal_create_maps_the_type_flag(tmp_path: Path) -> None:
-    """`--type service-account` is sent as `SERVICE_ACCOUNT`."""
+@pytest.mark.parametrize(
+    ("typed", "sent"),
+    [
+        (("--type", "SERVICE_ACCOUNT"), "SERVICE_ACCOUNT"),
+        (("--type", "USER"), "USER"),
+        (("--type", "service-account"), "SERVICE_ACCOUNT"),
+        (("--type=user",), "USER"),
+    ],
+)
+def test_principal_create_sends_the_type_and_takes_the_old_spellings_with_a_notice(
+    tmp_path: Path, typed: tuple[str, ...], sent: str
+) -> None:
+    """The old spellings work until 1.0.0; a principal named like one is left alone."""
     api = FakeApi()
     api.on("POST", "/api/v1/principals", status=201, json=_BOB)
 
-    result = invoke(
-        make_state(tmp_path, api), "principal", "create", "bob", "--type", "service-account"
-    )
+    result = invoke(make_state(tmp_path, api), "principal", "create", "user", *typed)
 
     assert result.exit_code == 0, result.stderr
-    assert json.loads(api.requests[0].content) == {"name": "bob", "type": "SERVICE_ACCOUNT"}
+    assert json.loads(api.requests[0].content) == {"name": "user", "type": sent}
+    old = typed[-1].removeprefix("--type=")
+    notice = (
+        f'lakana: "--type {old}" is deprecated since 2026-12-23 and is removed in 1.0.0; '
+        f'use "--type {sent}".\n'
+    )
+    assert result.stderr == (notice if old != sent else "")
+
+
+def test_principal_create_refuses_an_unknown_type_and_names_the_two(tmp_path: Path) -> None:
+    """The refusal offers only the spellings that stay."""
+    result = invoke(make_state(tmp_path, FakeApi()), "principal", "create", "bob", "--type", "bot")
+    assert result.exit_code == 2
+    assert "'USER', 'SERVICE_ACCOUNT'" in result.stderr and "service-account" not in result.stderr
 
 
 def test_principal_list_get_and_deactivate(tmp_path: Path) -> None:

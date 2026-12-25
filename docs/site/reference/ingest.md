@@ -517,7 +517,7 @@ The classes are those of [files.read](#errors):
 |---|---|---|
 | `postgresql` | ADBC (`adbc-driver-postgresql`) | under the Docker runner through the task's relay, TLS checked for the connection's real host |
 | `mariadb` (MariaDB and MySQL) | PyMySQL | the same |
-| `sqlite-file` | ADBC (`adbc-driver-sqlite`) | the file below an ingestion root, opened read-only |
+| `sqlite_file` | ADBC (`adbc-driver-sqlite`) | the file below an ingestion root, opened read-only |
 
 ```python
 import datetime as dt
@@ -547,7 +547,7 @@ is updated, not duplicated.
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `connection` | required | A connection the asset declares, of kind `postgresql`, `mariadb` or `sqlite-file`. |
+| `connection` | required | A connection the asset declares, of kind `postgresql`, `mariadb` or `sqlite_file`. |
 | `query` | required | One SQL statement. Values go in `:name` placeholders, never into the text. |
 | `params` | none | The value of each placeholder, such as `{"since": ctx.watermark(default=...)}`. |
 | `max_rows` | `10_000_000` | The most rows read, as for `files.read`. |
@@ -742,7 +742,7 @@ The classes are those of [files.read](#errors):
 
 | Message starts or contains | Cause | Next step |
 |---|---|---|
-| `sql.read reads postgresql, mariadb and sqlite-file connections; ... is s3: use files.read` | The connection is of another kind. | Use the helper the message names. |
+| `sql.read reads postgresql, mariadb and sqlite_file connections; ... is s3: use files.read` | The connection is of another kind. | Use the helper the message names. |
 | `parameter since is None, so the comparison would match no row` | A `None` value, usually the first run's watermark. | Pass `ctx.watermark(default=...)`. |
 | `placeholder :x has no value in params` (or `params has x, which the query does not use`) | A placeholder and `params` do not match. | Give every placeholder one value. |
 | ``...: authentication failed (PostgreSQL said: ...). Check the secret with `lakana connection test ...` `` (or `MariaDB said:`) | The database refused the user or the password. | Check the secret with `lakana connection test`, and set it again with `lakana connection update`. |

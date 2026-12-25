@@ -189,7 +189,7 @@ def _wait_with(session: Session, job: str, **pending: object) -> None:
     """
     row = _row(session, job)
     row.pending_start = {
-        "trigger": "manual",
+        "trigger": "on_demand",
         "requested_at": datetime(2026, 10, 15, 3, 0, tzinfo=UTC).isoformat(),
         "requested_by": None,
         "scheduled_for": None,
@@ -257,24 +257,25 @@ def _row(session: Session, job: str) -> JobSchedule:
 def test_start_runs_the_jobs_selection_as_the_caller(
     session: Session, deployed: Repository, principal: PrincipalRef
 ) -> None:
-    """A manual start creates a run with the job's selection, job and trigger `manual`."""
+    """A start by hand creates a run with the job's selection, job and trigger `on_demand`."""
     result = _service(session).start(principal, "dev", "analytics", "manual")
     assert result.waiting is None and result.run is not None
     run = result.run
-    assert (run.job, run.trigger, run.scheduled_for, run.missed) == ("manual", "manual", None, 0)
+    assert (run.job, run.trigger, run.scheduled_for, run.missed) == ("manual", "on_demand", None, 0)
     assert run.selection["patterns"] == ["silver.*"]
     assert run.triggered_by == "admin" and run.run_as == "admin"
     assert [t.asset for t in run.tasks] == ["silver.clean"]
 
 
-def test_a_service_account_start_has_the_trigger_api(
+def test_a_service_account_start_is_on_demand_too_and_the_run_names_the_account(
     session: Session, deployed: Repository
 ) -> None:
-    """The trigger is `api` when the caller is a service account."""
+    """Who asked is what `triggered_by` says, not the trigger."""
     account = _account(session)
     caller = PrincipalRef(id=account.id, name=account.name, type=account.type)
     run = _service(session).start(caller, "dev", "analytics", "manual").run
-    assert run is not None and run.trigger == "api"
+    assert run is not None
+    assert (run.trigger, run.triggered_by) == ("on_demand", account.name)
 
 
 def test_run_started_carries_the_four_fields(
@@ -286,7 +287,7 @@ def test_run_started_carries_the_four_fields(
         select(AuditEvent).where(AuditEvent.event_type == AuditEventType.RUN_STARTED)
     ).one()
     assert event.detail["job"] == "daily"
-    assert event.detail["trigger"] == "manual"
+    assert event.detail["trigger"] == "on_demand"
     assert event.detail["scheduled_for"] is None
     assert event.detail["missed"] == 0
 
@@ -436,12 +437,12 @@ def test_pausing_a_job_without_a_schedule_is_refused(
 def test_list_shows_the_state_and_the_next_time(
     session: Session, deployed: Repository, principal: PrincipalRef
 ) -> None:
-    """The states `scheduled`, `paused`, `waiting`, `no schedule` and `no run principal`."""
+    """The states `scheduled`, `paused`, `waiting`, `no_schedule` and `no_run_principal`."""
     service = _service(session)
     account = _account(session)
     views = {v.name: v for v in service.list(principal, "dev")}
-    assert views["daily"].state == "no run principal"
-    assert views["manual"].state == "no schedule"
+    assert views["daily"].state == "no_run_principal"
+    assert views["manual"].state == "no_schedule"
     _bind(session, account.id)
     views = {v.name: v for v in service.list(principal, "dev")}
     daily = views["daily"]
@@ -462,7 +463,7 @@ def test_list_shows_the_state_and_the_next_time(
     assert listed["daily"].waiting_for.code == "job_waits"
     assert str(first.id) in listed["daily"].waiting_for.message
     assert listed["manual"].last_run_id == first.id
-    assert listed["manual"].last_run_trigger == "manual"
+    assert listed["manual"].last_run_trigger == "on_demand"
 
 
 def test_a_job_view_carries_its_notify_commit_and_source_link(
@@ -567,7 +568,7 @@ def test_start_waiting_starts_a_waiting_start_of_a_free_project(
     schedule = _row(session, "daily")
     run = JobService.start_waiting(session, schedule)
     assert run is not None and run.job == "daily"
-    assert (run.trigger, run.triggered_by) == (RunTrigger.MANUAL, principal.id)
+    assert (run.trigger, run.triggered_by) == (RunTrigger.ON_DEMAND, principal.id)
     assert _row(session, "daily").pending_start is None
     assert JobService.start_waiting(session, _row(session, "daily")) is None
 
@@ -634,7 +635,7 @@ def test_a_removed_job_is_not_brought_back_by_a_start_that_waited(
     session.execute(delete(JobSchedule).where(JobSchedule.job == "daily"))
     session.commit()
     with pytest.raises(NotFoundError, match="`daily` was removed from `analytics` in `dev`"):
-        service._park(principal, "dev", "analytics", "daily", RunTrigger.MANUAL, None, 0)
+        service._park(principal, "dev", "analytics", "daily", RunTrigger.ON_DEMAND, None, 0)
     assert session.scalars(select(JobSchedule).where(JobSchedule.job == "daily")).all() == []
     with pytest.raises(NotFoundError, match="manual"):
         service.pause(principal, "dev", "analytics", "daily")
@@ -705,9 +706,9 @@ def test_a_waiting_start_is_audited_with_what_it_replaced(
     )
     assert two.principal_id == other.id
     assert two.detail["job"] == "daily" and two.detail["repository"] == "analytics"
-    assert two.detail["trigger"] == "manual" and two.detail["merged"] == 2
+    assert two.detail["trigger"] == "on_demand" and two.detail["merged"] == 2
     assert two.detail["waits_for_run_id"] == str(first.id)
-    assert two.detail["replaced"] == {"trigger": "manual", "requested_by": str(principal.id)}
+    assert two.detail["replaced"] == {"trigger": "on_demand", "requested_by": str(principal.id)}
 
 
 def test_the_run_of_a_waiting_start_says_how_many_requests_it_stands_for(
@@ -763,11 +764,11 @@ def test_a_scheduled_start_replaces_a_waiting_manual_one(
         at,
     )
     (_, replaced) = _events(session, AuditEventType.JOB_START_WAITING)
-    assert replaced.detail["replaced"]["trigger"] == "manual"
+    assert replaced.detail["replaced"]["trigger"] == "on_demand"
 
 
 @pytest.mark.parametrize(
-    ("trigger", "caller"), [(RunTrigger.SCHEDULE, True), (RunTrigger.API, False)]
+    ("trigger", "caller"), [(RunTrigger.SCHEDULE, True), (RunTrigger.ON_DEMAND, False)]
 )
 def test_the_trigger_schedule_and_the_caller_go_together(
     session: Session,
@@ -1067,7 +1068,7 @@ def test_a_waiting_start_is_shown_also_when_no_run_is_active(
     """Between the end of the run and the next scheduler tick the start is still listed."""
     _wait_with(session, "daily", requested_by=str(principal.id))
     daily = {v.name: v for v in _service(session).list(principal, "dev")}["daily"]
-    assert daily.state == "waiting to start"
+    assert daily.state == "waiting_to_start"
     assert daily.waiting_for is not None and daily.waiting_for.code == "job_starts_soon"
     assert daily.waits_for_run_id is None
 
@@ -1084,7 +1085,7 @@ def test_the_waiting_sentence_names_the_next_step(
     assert f"lakana runs show {first.id} --env dev" in waiting.message
 
 
-def test_resume_of_a_run_keeps_its_job_and_takes_the_trigger_of_the_resumer(
+def test_resume_of_a_run_keeps_its_job_and_is_on_demand(
     session: Session, deployed: Repository, principal: PrincipalRef
 ) -> None:
     """A resumed job run still counts as a run of the job; ad hoc stays without a job."""
@@ -1100,7 +1101,7 @@ def test_resume_of_a_run_keeps_its_job_and_takes_the_trigger_of_the_resumer(
     robot = _account(session, "robot")
     resumer = PrincipalRef(id=robot.id, name="robot", type=robot.type)
     resumed = runs.resume(resumer, "dev", run.id)
-    assert (resumed.job, resumed.trigger) == ("manual", "api")
+    assert (resumed.job, resumed.trigger) == ("manual", "on_demand")
     session.execute(update(Run).values(status=RunStatus.FAILED))
     adhoc = runs.start(principal, "dev", "analytics", Selection())
     session.execute(update(Run).values(status=RunStatus.FAILED))
@@ -1239,7 +1240,7 @@ def test_the_list_says_when_the_bound_principal_cannot_run_the_job(
     else:
         _bind(session, _person(session, "human").id)
     daily = {v.name: v for v in _service(session).list(principal, "dev")}["daily"]
-    assert daily.state == "run principal unusable"
+    assert daily.state == "run_principal_unusable"
     assert daily.waiting_for is not None and daily.waiting_for.code == "run_principal_unusable"
     assert "set-run-as" in daily.waiting_for.message
 
@@ -1312,7 +1313,7 @@ def test_a_waiting_event_records_the_trigger_of_the_request_that_was_parked(
     first, second = _events(session, AuditEventType.JOB_START_WAITING)
     assert (first.detail["request_trigger"], second.detail["request_trigger"]) == (
         "schedule",
-        "manual",
+        "on_demand",
     )
     assert second.detail["trigger"] == "schedule"
 
@@ -1563,7 +1564,7 @@ def _job_view(name: str, repository: str = "analytics", **facts: object) -> JobV
         downstream=False,
         cron=None,
         timezone=None,
-        state="no schedule",
+        state="no_schedule",
         paused=False,
         next_run_at=None,
         next_run_local=None,
@@ -1728,13 +1729,13 @@ def test_a_waiting_job_says_since_when_and_how_it_was_first_asked_for(
     first = service.start(principal, "dev", "analytics", "manual").run
     assert first is not None
     asked = datetime(2026, 10, 15, 3, 0, tzinfo=UTC)
-    _wait_with(session, "daily", trigger="api", requested_at=asked.isoformat())
+    _wait_with(session, "daily", trigger="on_demand", requested_at=asked.isoformat())
     service.start(principal, "dev", "analytics", "daily")
     daily = service.get(principal, "dev", "daily")
     assert (daily.state, daily.waits_for_run_id) == ("waiting", first.id)
-    assert (daily.waiting_since, daily.waiting_trigger) == (asked, "api")
+    assert (daily.waiting_since, daily.waiting_trigger) == (asked, "on_demand")
     row = _row(session, "daily").pending_start
-    assert row is not None and row["merged"] == 2 and row["trigger"] == "manual"
+    assert row is not None and row["merged"] == 2 and row["trigger"] == "on_demand"
 
 
 def test_several_jobs_wait_for_one_run_each_with_its_own_request(
@@ -1748,7 +1749,7 @@ def test_several_jobs_wait_for_one_run_each_with_its_own_request(
     _wait_with(
         session,
         "manual",
-        trigger="api",
+        trigger="on_demand",
         requested_at=datetime(2026, 10, 15, 4, 0, tzinfo=UTC).isoformat(),
     )
     views = {v.name: v for v in service.list(principal, "dev")}
@@ -1756,11 +1757,11 @@ def test_several_jobs_wait_for_one_run_each_with_its_own_request(
         "daily": ("waiting", blocker.id),
         "manual": ("waiting", blocker.id),
     }
-    assert views["daily"].waiting_trigger == "manual"
+    assert views["daily"].waiting_trigger == "on_demand"
     assert views["daily"].waiting_since is not None
     assert (views["manual"].waiting_since, views["manual"].waiting_trigger) == (
         datetime(2026, 10, 15, 4, 0, tzinfo=UTC),
-        "api",
+        "on_demand",
     )
 
 
@@ -1783,7 +1784,7 @@ def test_a_schedule_that_merges_into_a_start_by_hand_keeps_the_first_request(
     service.start(None, "dev", "analytics", "daily", trigger=RunTrigger.SCHEDULE, scheduled_for=at)
     daily = service.get(principal, "dev", "daily")
     assert daily.waiting_since == datetime.fromisoformat(asked["requested_at"])
-    assert daily.waiting_trigger == "manual"
+    assert daily.waiting_trigger == "on_demand"
     row = _row(session, "daily").pending_start
     assert row is not None and row["trigger"] == "schedule"
 
@@ -1800,7 +1801,7 @@ def test_an_older_merged_start_without_its_first_trigger_shows_none(
     # A count that cannot be read says nothing of how many merged, so nothing of which came first.
     _wait_with(session, "daily", trigger="schedule", merged="several")
     damaged = _service(session).get(principal, "dev", "daily")
-    assert (damaged.state, damaged.waiting_trigger) == ("waiting to start", None)
+    assert (damaged.state, damaged.waiting_trigger) == ("waiting_to_start", None)
 
 
 def test_a_waiting_job_keeps_its_request_once_its_run_has_ended(
@@ -1809,7 +1810,7 @@ def test_a_waiting_job_keeps_its_request_once_its_run_has_ended(
     """After the blocking run ends the start still waits for the scheduler, with its request."""
     _wait_with(session, "daily", trigger="schedule", requested_by=None)
     daily = _service(session).get(principal, "dev", "daily")
-    assert (daily.state, daily.waits_for_run_id) == ("waiting to start", None)
+    assert (daily.state, daily.waits_for_run_id) == ("waiting_to_start", None)
     assert daily.waiting_since == datetime(2026, 10, 15, 3, 0, tzinfo=UTC)
     assert daily.waiting_trigger == "schedule"
 
@@ -1831,9 +1832,9 @@ def test_a_damaged_waiting_start_shows_no_time_rather_than_failing(
     session: Session, deployed: Repository, principal: PrincipalRef
 ) -> None:
     """A stored start whose time or trigger cannot be read still lists the job, without them."""
-    _wait_with(session, "daily", requested_at="not a time", trigger=["manual"])
+    _wait_with(session, "daily", requested_at="not a time", trigger=["on_demand"])
     daily = _service(session).get(principal, "dev", "daily")
-    assert daily.state == "waiting to start"
+    assert daily.state == "waiting_to_start"
     assert (daily.waiting_since, daily.waiting_trigger) == (None, None)
 
 
@@ -1844,7 +1845,7 @@ def test_a_reader_sees_the_waiting_start_but_not_who_asked(
     _wait_with(session, "daily", requested_by=str(principal.id))
     reader = _service(session, ActionAllowList(Action.READ_ENVIRONMENT))
     daily = reader.get(principal, "dev", "daily")
-    assert daily.waiting_trigger == "manual"
+    assert daily.waiting_trigger == "on_demand"
     fields = {f.name for f in dataclasses.fields(daily)}
     assert not {"requested_by", "waiting_requested_by"} & fields
 
@@ -1869,15 +1870,15 @@ def test_cancelling_the_queued_run_a_job_waits_for_leaves_it_about_to_start(
     session.commit()
     views = {v.name: v for v in service.list(principal, "dev")}
     daily = views["daily"]
-    assert (daily.state, daily.waits_for_run_id) == ("waiting to start", None)
-    assert daily.waiting_since == asked.waiting_since and daily.waiting_trigger == "manual"
+    assert (daily.state, daily.waits_for_run_id) == ("waiting_to_start", None)
+    assert daily.waiting_since == asked.waiting_since and daily.waiting_trigger == "on_demand"
     assert views["manual"].last_run_status == "cancelled"
     assert views["manual"].waiting_since is None
     started = JobService.start_waiting(session, _row(session, "daily"), caps=RunCaps())
     assert started is not None
     daily = service.get(principal, "dev", "daily")
     assert (daily.waiting_since, daily.waiting_trigger, daily.waits_for_run_id) == (None,) * 3
-    assert daily.state == "no run principal"
+    assert daily.state == "no_run_principal"
     assert (daily.last_run_id, daily.last_run_status) == (started.id, "queued")
 
 

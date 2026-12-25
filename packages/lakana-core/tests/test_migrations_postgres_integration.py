@@ -4810,3 +4810,80 @@ def test_0101_on_postgres() -> None:
             assert conn.execute(columns).all() == []
             assert conn.execute(constraints).all() == []
         engine.dispose()
+
+
+def test_0108_on_postgres() -> None:
+    """0108 widens `runs.trigger`, stores `ON_DEMAND` for both words, and goes back by principal."""
+    revision_0107 = "5b8e2f1a9c63"
+    revision_0108 = "7e1c4b9d2a58"
+    account, person = uuid.uuid4(), uuid.uuid4()
+    by_account, by_person, scheduled, schedule = (uuid.uuid4() for _ in range(4))
+    length = sqlalchemy.text(
+        "SELECT character_maximum_length FROM information_schema.columns"
+        " WHERE table_name = 'runs' AND column_name = 'trigger'"
+    )
+    runs = sqlalchemy.text("SELECT id, trigger FROM runs")
+    pending = sqlalchemy.text("SELECT pending_start FROM job_schedules")
+
+    with shared_postgres(schema=revision_0107) as pg:
+        url = pg.get_connection_url()
+        migrate.upgrade(url, revision_0107)
+        engine = sqlalchemy.create_engine(url)
+        with engine.begin() as conn:
+            conn.execute(sqlalchemy.text("SET LOCAL session_replication_role = replica"))
+            conn.execute(
+                sqlalchemy.text(
+                    "INSERT INTO principals (id, type, name, is_active, created_at, updated_at)"
+                    " VALUES (:id, :type, :name, true, now(), now())"
+                ),
+                [
+                    {"id": account, "type": "SERVICE_ACCOUNT", "name": "etl"},
+                    {"id": person, "type": "USER", "name": "ana"},
+                ],
+            )
+            conn.execute(
+                sqlalchemy.text(
+                    "INSERT INTO runs (id, environment_id, repository_id, job_version_id, kind,"
+                    " selection_json, status, cancel_requested, created_at, triggered_by, job,"
+                    " trigger) VALUES (:id, :id, :id, :id, 'FULL', '{}', 'SUCCEEDED', false,"
+                    " now(), :by, 'refresh', :trigger)"
+                ),
+                [
+                    {"id": by_account, "by": account, "trigger": "API"},
+                    {"id": by_person, "by": person, "trigger": "MANUAL"},
+                    {"id": scheduled, "by": account, "trigger": "SCHEDULE"},
+                ],
+            )
+            conn.execute(
+                sqlalchemy.text(
+                    "INSERT INTO job_schedules (id, environment_id, repository_id, job, paused,"
+                    " pending_start) VALUES (:id, :id, :id, 'refresh', false, :start)"
+                ),
+                {
+                    "id": schedule,
+                    "start": f'{{"trigger": "api", "requested_by": "{account}", "merged": 1}}',
+                },
+            )
+
+        migrate.upgrade(url, revision_0108)
+        assert _alembic_version(engine) == revision_0108
+        with engine.connect() as conn:
+            assert conn.execute(length).scalar_one() == 16
+            assert dict(conn.execute(runs).all()) == {
+                by_account: "ON_DEMAND",
+                by_person: "ON_DEMAND",
+                scheduled: "SCHEDULE",
+            }
+            assert conn.execute(pending).scalar_one()["trigger"] == "on_demand"
+
+        migrate.downgrade(url, revision_0107)
+        assert _alembic_version(engine) == revision_0107
+        with engine.connect() as conn:
+            assert conn.execute(length).scalar_one() == 8
+            assert dict(conn.execute(runs).all()) == {
+                by_account: "API",
+                by_person: "MANUAL",
+                scheduled: "SCHEDULE",
+            }
+            assert conn.execute(pending).scalar_one()["trigger"] == "api"
+        engine.dispose()

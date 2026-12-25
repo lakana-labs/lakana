@@ -94,7 +94,7 @@ class Facts:
     run_id
         The run's id.
     trigger
-        What started the run (`schedule`, `api` or `manual`), or an empty string.
+        What started the run (`schedule`, `on_demand` or `deploy`), or an empty string.
     finished_at
         When the run finished; `None` if unknown.
     status
@@ -490,7 +490,7 @@ def sample_facts(delivery_id: UUID | str) -> Facts:
         repository="notify-test",
         commit="0" * 40,
         run_id="00000000-0000-0000-0000-000000000000",
-        trigger="manual",
+        trigger="on_demand",
         finished_at=datetime(2000, 1, 1, tzinfo=UTC),
         status="succeeded",
         failed_tasks=(),

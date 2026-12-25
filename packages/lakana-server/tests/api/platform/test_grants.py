@@ -406,7 +406,7 @@ def test_a_grant_names_its_principal_and_group(client: TestClient) -> None:
     assert person["principal"] == {
         "id": person["principal_id"],
         "name": "kim.schulz",
-        "principal_type": "user",
+        "principal_type": "USER",
     }
     assert person["group"] is None
     assert team["principal"] is None
@@ -418,7 +418,7 @@ def test_a_grant_names_its_principal_and_group(client: TestClient) -> None:
         ).json()["items"]
     }
     assert listed[person["id"]]["principal"]["name"] == "kim.schulz"
-    assert listed[bot["id"]]["principal"]["principal_type"] == "service"
+    assert listed[bot["id"]]["principal"]["principal_type"] == "SERVICE_ACCOUNT"
     assert listed[team["id"]]["group"] == "analysts"
 
 

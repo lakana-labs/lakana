@@ -45,7 +45,7 @@ def result_body(check: str = "unique_reading", **more: object) -> dict[str, obje
         "outcome": "passed",
         "failing_rows": 0,
         "error": None,
-        "checked_snapshot_id": 7,
+        "checked_snapshot_id": "7",
         "rollback_outcome": None,
         "policy_applied": False,
         "policy_note": None,

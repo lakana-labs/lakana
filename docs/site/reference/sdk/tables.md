@@ -784,7 +784,7 @@ Returns: `Iterator of TableProfile`. Each profile, once, without its columns.
 
 ### `client.tables.profiles.get`
 
-Signature: `client.tables.profiles.get(environment: str, qualified_name: str, snapshot_id: int) -> TableProfile`
+Signature: `client.tables.profiles.get(environment: str, qualified_name: str, snapshot_id: int | str) -> TableProfile`
 
 Show a table's profile of one snapshot, with its columns.
 
@@ -792,7 +792,7 @@ Show a table's profile of one snapshot, with its columns.
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
 | `qualified_name` | `str` | required | Dot-joined ``"namespace.table"``. |
-| `snapshot_id` | `int` | required | The snapshot profiled, as `list` gives it. |
+| `snapshot_id` | `int | str` | required | The snapshot profiled, as `list` gives it; the number is taken as well. |
 
 Returns: `TableProfile`. The profile, with `columns`.
 

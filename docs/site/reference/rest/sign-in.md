@@ -130,7 +130,7 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The link, shown only here. | `IssuedLinkOut` |
+| `201` | The link, shown only here. | `IssuedLinkOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
@@ -154,7 +154,7 @@ Answers:
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | The link, shown only here. | `IssuedLinkOut` |
+| `201` | The link, shown only here. | `IssuedLinkOut` |
 | `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |

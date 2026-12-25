@@ -365,7 +365,7 @@ class Runs:
             Only runs in this status or one of these (``queued``, ``running``, ``succeeded``,
             ``failed``, ``cancelled``).
         trigger
-            Only runs started this way or one of these (``schedule``, ``api``, ``manual``,
+            Only runs started this way or one of these (``schedule``, ``on_demand``,
             ``deploy``).
         job
             Only runs of this job.
@@ -433,7 +433,7 @@ class Runs:
             Only runs in this status or one of these (``queued``, ``running``, ``succeeded``,
             ``failed``, ``cancelled``).
         trigger
-            Only runs started this way or one of these (``schedule``, ``api``, ``manual``,
+            Only runs started this way or one of these (``schedule``, ``on_demand``,
             ``deploy``).
         job
             Only runs of this job.
@@ -573,7 +573,7 @@ class Runs:
             Only runs in this status or one of these (``queued``, ``running``, ``succeeded``,
             ``failed``, ``cancelled``).
         trigger
-            Only runs started this way or one of these (``schedule``, ``api``, ``manual``,
+            Only runs started this way or one of these (``schedule``, ``on_demand``,
             ``deploy``).
         job
             Only runs of this job.

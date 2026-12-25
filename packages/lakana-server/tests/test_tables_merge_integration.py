@@ -159,11 +159,11 @@ def test_the_first_merge_creates_the_table_and_the_next_commits_one_snapshot(
     assert (created.rows_inserted, created.rows_updated) == (2, 0)
     assert (merged.rows_inserted, merged.rows_updated) == (1, 1)
     table = stack.catalog(environment).load_table("bronze.customers")
-    assert [s.snapshot_id for s in table.metadata.snapshots] == [
+    assert [str(s.snapshot_id) for s in table.metadata.snapshots] == [
         created.snapshot_id,
         merged.snapshot_id,
     ]
-    assert [entry.snapshot_id for entry in table.metadata.snapshot_log] == [
+    assert [str(entry.snapshot_id) for entry in table.metadata.snapshot_log] == [
         created.snapshot_id,
         merged.snapshot_id,
     ]

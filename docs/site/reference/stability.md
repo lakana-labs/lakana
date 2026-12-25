@@ -118,7 +118,13 @@ major version wrote.
 no longer read what an earlier one of the same major version wrote.
 
 **Additive:** a new `lakana.*` table property, a new column that Lakana adds to a table, a new
-field in a catalog row.
+field in a catalog row, a new [column type](#open-lists), and a higher Iceberg format version of a
+table that has a column of a type which needs it.
+
+A table's Iceberg format version is not part of the promise. A later release may write a table in a
+higher version than 2 when one of its columns has a type that version 2 does not have, such as a
+geometry. An engine that reads the table through the Iceberg REST catalog must then support that
+version.
 
 ### Tools for AI agents
 
@@ -274,7 +280,8 @@ These are the open lists most likely to grow, as examples:
 | Why a task failed | `failure.code` |
 | Kinds of run and of task | `kind` of a run and of its tasks |
 | Job states and trigger kinds | `state` of a job; `kind` of each of its `triggers` |
-| What started a run | `trigger` of a run and of a waiting start; `last_run_trigger` and `waiting_trigger` of a job (`schedule`, `api`, `manual`, `deploy` today) |
+| What started a run | `trigger` of a run and of a waiting start; `last_run_trigger` and `waiting_trigger` of a job (`schedule`, `on_demand`, `deploy` today) |
+| Column types | `type` of a column of a table and of a query's result; it is text, for example `long`, `decimal(10,2)` or `timestamptz` today. A later release may add types, for example for geometries |
 | Table kinds and states | `kind` and `state` of a table (`state` is `published`, `not_published` or `kept` today) |
 | Declared model kinds | `model_kind` of a table in a list, a search hit and a graph node; `kind` of a table's `model` (`fact`, `dimension`, `wide`, `staging`, `feature` today) |
 | Search result kinds | `kind` of a search hit and of a kind's group in the counts |
@@ -299,9 +306,8 @@ These are the open lists most likely to grow, as examples:
 
 **Closed sets.** These never gain a value within a major version:
 
-- the principal type: `USER` and `SERVICE_ACCOUNT` wherever a value is sent (`type` of a
-  principal, a session and `whoami`, `kind` of an owner), and `user` and `service` as a subject's
-  `principal_type`;
+- the principal type: `USER` and `SERVICE_ACCOUNT`, wherever a value is sent (`type` of a
+  principal, a session and `whoami`, `kind` of an owner, `principal_type` of a subject);
 - a join step's `direction`: `many_to_one` and `one_to_many` (a finer cardinality goes into
   `fans_out` or a new field);
 - an entry of a raw folder: `kind` `folder` or `file`.

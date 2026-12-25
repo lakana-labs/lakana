@@ -8,18 +8,20 @@ the runner's rights.
 from __future__ import annotations
 
 import uuid
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.saved_queries import (
+    SAVED_QUERY_SORTS,
     SavedQueryService,
     SavedQueryView,
 )
 from lakana_server.api.platform.listing import (
+    OneOf,
     OrderParam,
     Paging,
-    SortParam,
     get_paging,
 )
 from lakana_server.api.platform.schemas import (
@@ -87,7 +89,7 @@ def _out(view: SavedQueryView) -> SavedQueryOut:
 def list_saved_queries(
     env: str,
     paging: Paging = Depends(get_paging),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(SAVED_QUERY_SORTS)] | None = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: SavedQueryService = Depends(get_saved_query_service),
@@ -384,7 +386,7 @@ def delete_saved_query(
 def list_all_saved_queries(
     environment: str | None = Query(default=None, max_length=255),
     paging: Paging = Depends(get_paging),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(SAVED_QUERY_SORTS)] | None = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: SavedQueryService = Depends(get_saved_query_service),

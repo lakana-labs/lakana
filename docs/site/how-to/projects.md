@@ -656,8 +656,8 @@ already uses one keeps working. Create the two principals and their tokens:
 
 <!-- not tested: needs a protected `prod` environment and a CI system, which the one-instance examples do not set up -->
 ```bash
-lakana principal create ci-dev  --type service-account
-lakana principal create ci-prod --type service-account
+lakana principal create ci-dev  --type SERVICE_ACCOUNT
+lakana principal create ci-prod --type SERVICE_ACCOUNT
 lakana token issue ci-dev github-dev                # CI secret LAKANA_TOKEN_DEV
 lakana token issue ci-prod github-prod              # CI secret LAKANA_TOKEN (GitHub) or
                                                     # LAKANA_TOKEN_PROD (GitLab), prod only

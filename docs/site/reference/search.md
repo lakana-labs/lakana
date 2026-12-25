@@ -76,8 +76,11 @@ a line separator (such as NUL) is refused with `422`: no name or text holds one.
 
 ## Ranking and paging
 
-Results are ordered by: how well the name or a label matched (0 exact, 1 starts with, 2 contains,
-3 only a description, grain or measure text matched), then the kind (tables, columns, runs, principals, terms), then the name. A match in a grain ranks as a match in the description. A synonym of a term ranks like a name, and a term's key like its name (when both match equally, `name` is reported); the term's definition ranks like a description. This does not reorder different items. When the same table or column is found both by its own text and through one or more terms, it is one result, and its report is decided by the own text first, then by the smallest term key. A page has at most
+Results are ordered by how well the name or a label matched: first exact matches, then names that
+start with the text, then names that contain it, then results where only a description, grain or
+measure text matched. The order of the results inside one of these four groups is not promised and
+may change in any release; today it is the kind (tables, columns, runs, principals, terms), then
+the name. Within one release the order is fixed, so paging shows every result once. A match in a grain ranks as a match in the description. A synonym of a term ranks like a name, and a term's key like its name (when both match equally, `name` is reported); the term's definition ranks like a description. This does not reorder different items. When the same table or column is found both by its own text and through one or more terms, it is one result, and its report is decided by the own text first, then by the smallest term key. A page has at most
 `limit` results (1 to 1,000, 100 by default), and `next_cursor` continues the list
 ([Paging](lists.md#paging)). Both count only what you may read: a page is never short because of a result you
 may not see.

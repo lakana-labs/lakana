@@ -105,7 +105,7 @@ def test_the_list_pages_with_next_cursor_and_capped(client: TestClient) -> None:
 @pytest.mark.parametrize(
     ("params", "needle"),
     [
-        ({"sort": "colour"}, "name, owner, health, rows, size, last_write, last_read, created"),
+        ({"sort": "colour"}, "'size', 'last_write', 'last_read' or 'created'"),
         ({"limit": 1001}, "1000"),
         ({"q": " "}, "between 1 and 200 characters"),
         ({"cursor": "not-a-cursor"}, "The cursor is not valid"),

@@ -696,3 +696,12 @@ def test_search_kinds_unknown_environment_is_404(client: TestClient) -> None:
     assert missing.status_code == 404, missing.text
     assert "nope" in missing.text
     assert client.get(_KINDS, params={"q": "o"}).status_code == 401
+
+
+def test_a_search_with_the_removed_offset_is_refused(client: TestClient) -> None:
+    """Ignored, every `offset` would answer the first page again."""
+    _setup(client)
+    answer = client.get(_SEARCH, headers=AUTH_HEADER, params={"q": "orders", "offset": 100})
+    assert answer.status_code == 422
+    assert (answer.json()["field"], answer.json()["code"]) == ("offset", "invalid")
+    assert "`cursor`" in answer.json()["detail"]

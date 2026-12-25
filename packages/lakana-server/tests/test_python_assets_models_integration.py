@@ -51,7 +51,7 @@ from lakana_core.models import (
     Table,
 )
 from lakana_core.storage.resolver import StorageResolver
-from tests.integration_helpers import commit_files
+from tests.integration_helpers import commit_files, snapshot_number
 from tests.python_asset_helpers import (
     TOKEN,
     bound_attempt,
@@ -221,8 +221,8 @@ def test_train_then_predict(stack: Stack, wheelhouse: Path, tmp_path: Path) -> N
     }
     by_name = {node.id: node.name for node in lineage.nodes}
     edges = {(by_name[e.source_id], by_name[e.target_id]): e for e in lineage.edges}
-    assert edges["models.slope", "gold.predictions"].source_snapshot_id == 2
-    assert edges["bronze.events", "models.slope"].target_snapshot_id == 2
+    assert edges["models.slope", "gold.predictions"].source_snapshot_id == "2"
+    assert edges["bronze.events", "models.slope"].target_snapshot_id == "2"
 
     third_run = admin.runs.start(env, project.repository)
     stack.succeed(env, third_run.id)
@@ -1321,7 +1321,7 @@ def test_metrics_are_rows_queryable_in_sql(stack: Stack, models: Project) -> Non
         (by_id[edge.source_id], edge.source_snapshot_id)
         for edge in lineage.edges
         if edge.target_id == lineage.root_id
-    } == {("gold.churn_model", 2)}
+    } == {("gold.churn_model", "2")}
     # Nobody writes them by hand, not even the admin.
     with pytest.raises(SdkPermissionDenied, match="is written only by Lakana"):
         admin.tables.append(
@@ -1647,7 +1647,7 @@ def test_shadow_scoring_writes_both_versions_to_one_table(
     ]
     assert len({r["scored_at"] for r in rows}) == 1
     # The write records an edge per version; the lineage graph shows the newest edge per pair.
-    snapshot = admin.tables.get(env, "gold.shadow_scores").snapshot_id
+    snapshot = snapshot_number(admin.tables.get(env, "gold.shadow_scores").snapshot_id)
     with Session(stack.db) as session:
         versions = session.scalars(
             select(LineageEdge.source_snapshot_id)
@@ -1783,8 +1783,8 @@ def test_a_shifted_scoring_set_raises_feature_and_prediction_drift(
         ("prediction", "score", 1, "champion"): "fired",
         ("prediction", "score", 2, "challenger"): "fired",
     }
-    revenue = admin.tables.get(env, "gold.customer_revenue").snapshot_id
-    scores = admin.tables.get(env, "gold.drift_scores").snapshot_id
+    revenue = snapshot_number(admin.tables.get(env, "gold.customer_revenue").snapshot_id)
+    scores = snapshot_number(admin.tables.get(env, "gold.drift_scores").snapshot_id)
     with Session(stack.db) as session:
         snapshots = {
             (r.kind, r.version): r.snapshots

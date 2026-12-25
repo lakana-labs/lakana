@@ -18,7 +18,7 @@ Create principal NAME.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `NAME` | text | required |  |
-| `--type` | one of `user`, `service-account` | required | user or service-account |
+| `--type` | one of `USER`, `SERVICE_ACCOUNT` | required | USER for a person, SERVICE_ACCOUNT for a script or a pipeline. |
 | `--override-managed` | flag | off | Change access in a scope an access file manages anyway, in an emergency (needs ADMIN on the instance; audited; the next apply reverts it). |
 | `--reason` | text | none | Why, 10-500 characters on one line (with --override-managed). |
 

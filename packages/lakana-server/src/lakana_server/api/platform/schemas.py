@@ -42,6 +42,7 @@ from lakana_core.home.attention import AttentionKind
 from lakana_core.identifiers import RESERVED_SUFFIX_PATTERN
 from lakana_core.ml.pointers import PointerChange
 from lakana_core.models import AuditEventType
+from lakana_server.api.platform.snapshot_ids import with_snapshot_texts
 
 
 def _check_storage_options(value: object) -> object:
@@ -762,7 +763,7 @@ class QueryStatusOut(BaseModel):
     write_mode: str | None = None
     target: str | None = None
     rows_written: int | None = None
-    snapshot_id: int | None = None
+    snapshot_id: str | None = None
     watermark: str | None = None
     schema_diff: dict[str, list[dict[str, str]]] | None = None
     maintenance: dict | None = None
@@ -1144,7 +1145,7 @@ class AppendOut(BaseModel):
 
     rows: int
     files: int
-    snapshot_id: int | None
+    snapshot_id: str | None
 
 
 class LoadOut(BaseModel):
@@ -1162,7 +1163,7 @@ class LoadOut(BaseModel):
         Whether this was a dry run, which checks and writes nothing.
     """
 
-    snapshot_id: int | None
+    snapshot_id: str | None
     rows: int
     created: bool
     dry_run: bool
@@ -1182,7 +1183,7 @@ class MergeOut(BaseModel):
         Rows whose key matched and whose values changed.
     """
 
-    snapshot_id: int | None
+    snapshot_id: str | None
     rows_inserted: int
     rows_updated: int
 
@@ -1209,7 +1210,7 @@ class HistoryOut(BaseModel):
         The columns this write added to the table.
     """
 
-    snapshot_id: int | None
+    snapshot_id: str | None
     versions_opened: int
     versions_closed: int
     closed_missing: int
@@ -1235,7 +1236,7 @@ class ReplaceOut(BaseModel):
 
     rows: int
     files: int
-    snapshot_id: int | None
+    snapshot_id: str | None
     schema_diff: dict[str, list[dict[str, str]]] | None = None
 
 
@@ -1828,7 +1829,7 @@ class TableOut(BaseModel):
     content_message: str | None = None
     hidden_credentials: int = 0
     credential_message: str | None = None
-    snapshot_id: int | None = None
+    snapshot_id: str | None = None
     state: Literal["published", "not_published", "kept"] = "published"
     state_message: str | None = None
     description: str | None = None
@@ -2109,6 +2110,11 @@ SIGNAL_REASONS = (
 )
 """Why a health signal holds no values (`observed.reason`); an open list."""
 
+_SnapshotId = Annotated[
+    str, BeforeValidator(lambda value: str(value) if isinstance(value, int) else value)
+]
+"""A snapshot's id as text, also when the answer is built from a view that holds the integer."""
+
 _Observed = Annotated[
     dict[str, Any],
     Field(
@@ -2174,10 +2180,10 @@ class HealthSignalOut(BaseModel):
     column: str | None
     state: str
     effect: str
-    snapshot_id: int | None
+    snapshot_id: _SnapshotId | None
     observed_at: datetime
     observed: _Observed | None
-    band: dict[str, Any] | None
+    band: Annotated[dict[str, Any] | None, BeforeValidator(with_snapshot_texts)]
     alert: str | None
     values_hidden: bool
     last_fired_at: datetime | None = None
@@ -2270,7 +2276,7 @@ class TableProfileOut(BaseModel):
         The profiled columns; `null` in a list.
     """
 
-    snapshot_id: int | None
+    snapshot_id: str | None
     profiled_at: datetime
     rows: int | None
     sampled: int | None
@@ -2524,9 +2530,9 @@ class LineageEdgeOut(BaseModel):
     target_id
         The target table's id.
     source_snapshot_id
-        The source snapshot read, if known.
+        The source snapshot read, if known, or the version read of an artifact.
     target_snapshot_id
-        The target snapshot committed, if any.
+        The target snapshot committed, if any, or the version added to an artifact.
     query_run_id
         The run that wrote it, if any.
     created_at
@@ -2538,8 +2544,8 @@ class LineageEdgeOut(BaseModel):
 
     source_id: str
     target_id: str
-    source_snapshot_id: int | None
-    target_snapshot_id: int | None
+    source_snapshot_id: str | None
+    target_snapshot_id: str | None
     query_run_id: str | None
     created_at: datetime
     run_id: str | None = None
@@ -2978,12 +2984,12 @@ class SubjectPrincipalOut(BaseModel):
     name
         The principal's name.
     principal_type
-        `user` for a person, `service` for a service account.
+        `USER` for a person, `SERVICE_ACCOUNT` for a service account.
     """
 
     id: uuid.UUID
     name: str
-    principal_type: Literal["user", "service"]
+    principal_type: Literal["USER", "SERVICE_ACCOUNT"]
 
 
 class GrantOut(BaseModel):
@@ -3000,9 +3006,9 @@ class GrantOut(BaseModel):
         The group this grant applies to, or `None` if it applies to a
         principal.
     principal
-        Who the principal is by name: its id, name and type (`user` or `service`), or `None` when
-        the grant applies to a group, or when a server read the name just as the principal was
-        deleted.
+        Who the principal is by name: its id, name and type (`USER` or `SERVICE_ACCOUNT`), or
+        `None` when the grant applies to a group, or when a server read the name just as the
+        principal was deleted.
     group
         The name of the group, or `None` when the grant applies to a principal.
     role
@@ -3230,9 +3236,9 @@ class RowFilterOut(BaseModel):
         The group this filter applies to, or `None` if it applies to a
         principal.
     principal
-        Who the principal is by name: its id, name and type (`user` or `service`), or `None` when
-        the filter applies to a group, or when a server read the name just as the principal was
-        deleted.
+        Who the principal is by name: its id, name and type (`USER` or `SERVICE_ACCOUNT`), or
+        `None` when the filter applies to a group, or when a server read the name just as the
+        principal was deleted.
     group
         The name of the group, or `None` when the filter applies to a principal.
     environment
@@ -3317,9 +3323,9 @@ class ColumnMaskOut(BaseModel):
         The group this mask applies to, or `None` if it applies to a
         principal.
     principal
-        Who the principal is by name: its id, name and type (`user` or `service`), or `None` when
-        the mask applies to a group, or when a server read the name just as the principal was
-        deleted.
+        Who the principal is by name: its id, name and type (`USER` or `SERVICE_ACCOUNT`), or
+        `None` when the mask applies to a group, or when a server read the name just as the
+        principal was deleted.
     group
         The name of the group, or `None` when the mask applies to a principal.
     environment
@@ -4429,7 +4435,7 @@ class ConnectionCreate(BaseModel):
         Lower-case letters, digits and ``-``, starting with a letter, at most 63; unique in
         the environment. Never changes.
     kind
-        ``postgresql``, ``mariadb``, ``sqlite-file``, ``http``, ``s3``, ``gcs``, ``azure``,
+        ``postgresql``, ``mariadb``, ``sqlite_file``, ``http``, ``s3``, ``gcs``, ``azure``,
         ``directory`` or ``tcp``. Never changes.
     address
         Where the source is, by kind (``host``, ``port``, ``database``; ``base_url``; ...).
@@ -5656,7 +5662,7 @@ class CheckResultOut(BaseModel):
     outcome: str
     failing_rows: int | None
     error: str | None
-    checked_snapshot_id: int | None
+    checked_snapshot_id: _SnapshotId | None
     rollback_outcome: str | None
     policy_applied: bool
     policy_note: str | None
@@ -6039,8 +6045,8 @@ class RunOut(BaseModel):
     job
         The job the run belongs to; null for an ad-hoc run.
     trigger
-        ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a
-        deploy started the job as its deployer); null for an ad-hoc run.
+        ``schedule``, ``on_demand`` (somebody asked for it; `triggered_by` says who) or
+        ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run.
     scheduled_for
         The time the schedule named, for a scheduled run or one that resumes it.
     missed
@@ -6172,7 +6178,7 @@ class WaitingStartOut(BaseModel):
     waits_for_run_id
         The active run it waits for.
     trigger
-        ``schedule``, ``api``, ``manual`` or ``deploy``.
+        ``schedule``, ``on_demand`` or ``deploy``.
     requested_at
         When it was requested.
     requested_by
@@ -6304,26 +6310,19 @@ class JobOut(BaseModel):
         Whether ancestors are added.
     downstream
         Whether descendants are added.
-    cron
-        The cron expression, or null for a job without a schedule here.
-    timezone
-        The schedule's IANA zone, or null without a schedule.
     state
         ``scheduled``, ``paused``, ``waiting`` (a start waits for the active run),
-        ``waiting to start`` (a start waits and the project is free), ``no schedule``,
-        ``no run principal`` or ``run principal unusable``.
-    paused
-        Whether the schedule is paused.
+        ``waiting_to_start`` (a start waits and the project is free), ``no_schedule``,
+        ``no_run_principal`` or ``run_principal_unusable``.
     paused_by
         The name of the principal that paused the schedule, shown to every reader of the
         environment as a run's `triggered_by` is; null when it is not paused or that principal
         was deleted.
     paused_at
         When the schedule was paused; null when it is not paused.
-    next_run_at
-        The next scheduled time (UTC), or null.
     next_run_local
-        The same moment in the job's zone, ISO 8601 with the offset.
+        The next scheduled time in the schedule's zone, ISO 8601 with the offset; its trigger's
+        `next_run_at` is the same moment in UTC. Null when none.
     waiting_for
         Why a start waits (`job_waits`, `job_starts_soon`) or why the schedule cannot start
         (`no_run_principal`, `run_principal_unusable`): a stable `code` and one sentence in
@@ -6339,17 +6338,18 @@ class JobOut(BaseModel):
     last_run_at
         When it was created.
     waiting_since
-        For a start that waits (``waiting`` or ``waiting to start``), when it was first asked
+        For a start that waits (``waiting`` or ``waiting_to_start``), when it was first asked
         for; a later request merges into it and keeps this time. Null otherwise. Who asked is
         not shown here.
     waiting_trigger
-        For a start that waits, what first asked for it: ``schedule``, ``api``, ``manual`` or
+        For a start that waits, what first asked for it: ``schedule``, ``on_demand`` or
         ``deploy``, the request `waiting_since` names. Null otherwise, and for an older waiting
         start that merged several requests. The run that begins can run as another trigger: a
         schedule that merges into a start by hand makes it a scheduled run.
     triggers
         How the job starts, schedule first: a ``schedule`` trigger when the job has a schedule
-        in this environment, a ``deploy`` trigger when it starts after each deploy here, and the
+        in this environment (its cron expression, zone, whether it is paused and its next time),
+        a ``deploy`` trigger when it starts after each deploy here, and the
         ``on_demand`` trigger every job has, last. Kinds may be added.
     actions
         The words of what the caller's rights allow on it: ``run``, ``pause``, ``resume``,
@@ -6373,11 +6373,7 @@ class JobOut(BaseModel):
     select: list[str]
     upstream: bool
     downstream: bool
-    cron: str | None
-    timezone: str | None
     state: str
-    paused: bool
-    next_run_at: datetime | None
     next_run_local: str | None
     waiting_for: dict[str, Any] | None
     waits_for_run_id: uuid.UUID | None
@@ -7387,7 +7383,7 @@ class ModelInputOut(BaseModel):
     parameter: str
     name: str
     kind: str
-    snapshots: dict[str, int | None]
+    snapshots: dict[str, str | None]
     version: int | None
 
 
@@ -7527,7 +7523,7 @@ class ModelDriftOut(BaseModel):
     alert: str | None
     table: str | None
     scoring_set: str | None
-    snapshots: dict[str, int | None]
+    snapshots: dict[str, str | None]
     observed_at: datetime
 
 

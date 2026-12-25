@@ -17,8 +17,7 @@
   "triggers": {
     "all": "All",
     "schedule": "Schedule",
-    "manual": "By hand",
-    "api": "API",
+    "on_demand": "On demand",
     "deploy": "After a deploy"
   },
   "columns": {

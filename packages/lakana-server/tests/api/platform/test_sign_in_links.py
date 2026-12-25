@@ -161,7 +161,7 @@ def _invite(client: TestClient, name: str = "carol", display_name: str | None = 
 def test_redeem_sets_the_cookie_and_returns_no_secret(ui_client: TestClient) -> None:
     """The setup link signs the operator's account in: a cookie, a CSRF token, no secret."""
     r = ui_client.post("/api/v1/sign-in/setup-link", headers=AUTH_HEADER)
-    assert r.status_code == 200, r.text
+    assert r.status_code == 201, r.text
     url = r.json()["url"]
     public_id, secret = _parts(url)
     described = ui_client.post("/api/v1/sign-in/links/describe", json={"link_id": public_id})
@@ -421,7 +421,7 @@ def test_a_setup_link_is_refused_once_the_operators_token_is_revoked(
 ) -> None:
     """The page gets the cause and the next step; the link is closed and no session starts."""
     r = ui_client.post("/api/v1/sign-in/setup-link", headers=AUTH_HEADER)
-    assert r.status_code == 200, r.text
+    assert r.status_code == 201, r.text
     url = r.json()["url"]
     [token] = [
         t
@@ -494,7 +494,7 @@ def test_a_local_link_signs_in_without_a_passkey_and_ends_with_its_token(
     """A local session offers a passkey, and ends (`token_revoked`) when its token is revoked."""
     alice = _person(local_client, "alice")
     r = local_client.post("/api/v1/sign-in/local-link", headers=_bearer(alice))
-    assert r.status_code == 200, r.text
+    assert r.status_code == 201, r.text
     redeemed = _redeem(local_client, r.json()["url"])
     assert redeemed.status_code == 200, redeemed.text
     assert (redeemed.json()["needs_passkey"], redeemed.json()["offer_passkey"]) == (False, True)
@@ -513,7 +513,7 @@ def test_a_local_link_signs_in_without_a_passkey_and_ends_with_its_token(
 def test_the_first_run_bootstrap_token_mints_a_local_link(local_client: TestClient) -> None:
     """`lakana server start --local`'s first run asks with the bootstrap PAT it just minted."""
     r = local_client.post("/api/v1/sign-in/local-link", headers=AUTH_HEADER)
-    assert r.status_code == 200, r.text
+    assert r.status_code == 201, r.text
     redeemed = _redeem(local_client, r.json()["url"])
     assert redeemed.status_code == 200, redeemed.text
     assert redeemed.json()["name"] == "admin"

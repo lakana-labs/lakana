@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.search import CatalogSearch, SearchKind
 from lakana_server.api.platform.languages import LANG_DESCRIPTION, reader_languages
-from lakana_server.api.platform.listing import Paging, get_paging
+from lakana_server.api.platform.listing import Paging, get_paging, refuse_old_parameters
 from lakana_server.api.platform.schemas import (
     SearchHitOut,
     SearchKindOut,
@@ -26,7 +26,19 @@ router = APIRouter(
 )
 
 
-@router.get("/search", response_model=SearchOut, responses=errors(403, 404))
+_NO_OFFSET = Depends(
+    refuse_old_parameters(
+        {"offset": "is gone; continue with `cursor`, the `next_cursor` of the page before."}
+    )
+)
+
+
+@router.get(
+    "/search",
+    response_model=SearchOut,
+    responses=errors(403, 404),
+    dependencies=[_NO_OFFSET],
+)
 def search(
     request: Request,
     env: str,
@@ -59,7 +71,7 @@ def search(
     synonym (`matched: term`) needs `READ_ENVIRONMENT` and the table's `READ_TABLE`. Needs
     `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 for a `q`,
     `model_kind`, `lang` or paging value out of range, and for a `q` with a control, format or
-    surrogate character or a line separator (such as NUL).
+    surrogate character or a line separator (such as NUL). `offset` is refused with 422.
 
     Parameters
     ----------
@@ -134,7 +146,7 @@ def search_kinds(
 
     Answers every kind (tables, columns, runs, people, terms, in that order) with the number of
     hits the caller may read and the first `per_kind` of them, as `GET …/search` would rank them.
-    Counts stop at 100 (`capped`); page one kind with `GET …/search?kind=…&offset=…`. A kind the
+    Counts stop at 100 (`capped`); page one kind with `GET …/search?kind=…`. A kind the
     caller may not search (runs and terms without `READ_ENVIRONMENT`, principals without the
     right to list them) has `searched: false` and no hits; a count counts only what the caller
     may read. Needs no right of its own: each kind is searched for a caller who holds the right

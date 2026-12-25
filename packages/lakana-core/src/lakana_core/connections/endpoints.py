@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from lakana_core.connections.kinds import ConnectionKind, _kind
+from lakana_core.connections.kinds import ConnectionKind, read_kind
 
 PROXY_KINDS = frozenset(
     {
@@ -91,7 +91,7 @@ def endpoints(
     ValidationError
         For a kind Lakana does not know (through `kinds._kind`).
     """
-    kind = _kind(kind)
+    kind = read_kind(kind)
     found: list[Endpoint] = []
     if kind in RELAY_KINDS:
         found.append(Endpoint(str(address["host"]), int(address["port"]), "service"))

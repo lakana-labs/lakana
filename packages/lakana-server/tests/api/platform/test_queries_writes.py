@@ -86,7 +86,7 @@ def test_a_write_run_reports_what_it_wrote(client: TestClient) -> None:
     assert status["write_mode"] == "create"
     assert status["target"] == "gold.daily"
     assert status["rows_written"] == 2
-    assert isinstance(status["snapshot_id"], int)
+    assert str(status["snapshot_id"]) == status["snapshot_id"] and status["snapshot_id"]
     assert status["watermark"] is None
     assert status["schema_diff"] is None
 

@@ -6,7 +6,7 @@
  */
 import { api } from "./client";
 import { environmentPath, withQuery } from "./manage";
-import { type HealthSignalOut, SIGNAL_IDS, tableApiPath, type TableRef } from "./table";
+import { type HealthSignalOut, tableApiPath, type TableRef } from "./table";
 
 /** One table, view, artifact or connection of a table's run lineage. */
 interface RunLineageNodeOut {
@@ -157,7 +157,5 @@ export function listSignalHistory(
   return api.request<HealthSignalPageOut>(
     "GET",
     withQuery(tableApiPath(ref, "/health/signals"), query),
-    undefined,
-    SIGNAL_IDS,
   );
 }

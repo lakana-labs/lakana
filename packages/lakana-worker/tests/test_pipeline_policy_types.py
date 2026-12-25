@@ -13,6 +13,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+import duckdb
 import pyarrow as pa
 import pyarrow.ipc
 import pyarrow.parquet
@@ -730,3 +731,54 @@ def test_a_moment_is_refused_on_a_csv_table_whose_reads_move_with_the_time_zone(
             table="events",
             expression=f"seen >= {moment}",
         )
+
+
+def test_a_mask_hides_a_column_of_an_unknown_type_and_the_other_columns_stay_readable(
+    session: Session, principal: PrincipalRef, catalog: CatalogService, tmp_path: Path
+) -> None:
+    """A Parquet file written elsewhere holds a geometry and an interval; both read as NULL.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The acting principal.
+    catalog
+        The catalog.
+    tmp_path
+        The environment's storage root.
+    """
+    directory = tmp_path / "raw" / "sites"
+    directory.mkdir(parents=True)
+    duckdb.connect().execute(
+        "COPY (SELECT 1 AS id, 'POINT(1 2)'::GEOMETRY AS shape, INTERVAL 1 DAY AS every) "
+        f"TO '{directory / 'a.parquet'}' (FORMAT parquet)"
+    )
+    catalog.create_namespace(principal, "dev", NamespacePath.from_parts(["raw"]))
+    catalog.create_external_table(
+        principal,
+        TableRef(environment="dev", namespace=NamespacePath.from_parts(["raw"]), name="sites"),
+        location_pattern="raw/sites/*.parquet",
+        format="parquet",
+    )
+    open_read = _result(tmp_path, _query(session, principal, "SELECT * FROM raw.sites"))
+    assert open_read.column("shape").to_pylist() != [None]
+    assert open_read.column("every").to_pylist() != [None]
+
+    masks = ColumnMaskService(session, AllowAllAuthorization(), catalog)
+    for column in ("shape", "every"):
+        masks.create(
+            principal,
+            principal="admin",
+            environment="dev",
+            namespace="raw",
+            table="sites",
+            column=column,
+            expression="NULL",
+        )
+
+    masked = _result(tmp_path, _query(session, principal, "SELECT * FROM raw.sites"))
+    assert masked.to_pylist() == [{"id": 1, "shape": None, "every": None}]
+    kept = _query(session, principal, "SELECT id FROM raw.sites WHERE shape IS NOT NULL")
+    assert _result(tmp_path, kept).num_rows == 0

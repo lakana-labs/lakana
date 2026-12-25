@@ -456,6 +456,26 @@ def test_a_data_engineer_creates_lists_shows_updates_and_deletes(
     ]
 
 
+@pytest.mark.parametrize(
+    ("kind", "deprecation"), [("sqlite_file", None), ("sqlite-file", "@1797984000")]
+)
+def test_the_old_spelling_of_a_kind_is_taken_and_the_answer_says_it_is_deprecated(
+    client_as: ClientAs, kind: str, deprecation: str | None
+) -> None:
+    """The answer and the list say `sqlite_file` either way."""
+    engineer = client_as("data_engineer")
+    body = {"name": "shop", "kind": kind, "address": {"root": "landing", "path": "shop.db"}}
+    made = engineer.post(_BASE, json=body)
+    assert made.status_code == 201, made.text
+    assert (made.json()["kind"], made.headers.get("deprecation")) == ("sqlite_file", deprecation)
+    assert [c["kind"] for c in engineer.get(_BASE).json()["items"]] == ["sqlite_file"]
+    taken = engineer.post(_BASE, json=body)
+    unfit = engineer.post(_BASE, json={**body, "name": "other", "address": {}})
+    refused = client_as("viewer").post(_BASE, json=body)
+    assert [r.status_code for r in (taken, unfit, refused)] == [409, 422, 403]
+    assert {r.headers.get("deprecation") for r in (taken, unfit, refused)} == {deprecation}
+
+
 def test_list_pages_with_limit_and_cursor(client_as: ClientAs) -> None:
     """`limit` and `cursor` page the list newest first; a foreign cursor is a 422."""
     engineer = client_as("data_engineer")

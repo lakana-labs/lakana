@@ -28,7 +28,7 @@ import { useTableData } from "./TableContext";
 import "./lineageStrings";
 
 /** One way of the lineage. */
-type Way = "up" | "down";
+type Way = "upstream" | "downstream";
 
 /** An answer, with the depth it was asked for. */
 interface Answer {
@@ -83,7 +83,7 @@ interface DrawnProps {
   /** What the table feeds. */
   readonly down: Answer;
   /** The depths the address names. */
-  readonly depths: { readonly up: number; readonly down: number };
+  readonly depths: { readonly upstream: number; readonly downstream: number };
   /** When each input last fed the table; null until read, or when it could not be read. */
   readonly writes: ReadonlyMap<string, LastWrite> | null;
 }
@@ -115,7 +115,10 @@ function Drawn({ up, down, depths, writes }: DrawnProps): JSX.Element {
     [up.graph, down.graph, measure, t],
   );
   const edges = useMemo(() => mergeGraphs(up.graph, down.graph).edges, [up.graph, down.graph]);
-  const steps: Record<Way, Step> = { up: stepOf(up, depths.up), down: stepOf(down, depths.down) };
+  const steps: Record<Way, Step> = {
+    upstream: stepOf(up, depths.upstream),
+    downstream: stepOf(down, depths.downstream),
+  };
   useEffect(() => {
     const way = pressed.current;
     if (way === null || steps[way].pending) {
@@ -137,7 +140,7 @@ function Drawn({ up, down, depths, writes }: DrawnProps): JSX.Element {
   return (
     <>
       <div className="lineage-bar">
-        {(["up", "down"] as const).map(
+        {(["upstream", "downstream"] as const).map(
           (way) =>
             steps[way].shown && (
               <PendingButton
@@ -148,7 +151,7 @@ function Drawn({ up, down, depths, writes }: DrawnProps): JSX.Element {
                   press(way);
                 }}
               >
-                {t(way === "up" ? "table.lineage.stepUp" : "table.lineage.stepDown")}
+                {t(way === "upstream" ? "table.lineage.stepUp" : "table.lineage.stepDown")}
               </PendingButton>
             ),
         )}
@@ -226,7 +229,7 @@ function Drawn({ up, down, depths, writes }: DrawnProps): JSX.Element {
  *
  * @param environment - The environment.
  * @param node - The table's node id.
- * @param way - Up or down.
+ * @param way - Upstream or downstream.
  * @param depth - The depth.
  * @returns The answer.
  */
@@ -240,7 +243,7 @@ async function readWay(
 }
 
 /**
- * The Lineage tab. It reads each way to the depth the address names (`?up=2&down=1`, one step
+ * The Lineage tab. It reads each way to the depth the address names (`?upstream=2&downstream=1`, one step
  * by default, at most ten), and reads again when a step button or Back changes it. A failed
  * read says why with Try again; the focus then goes to the tab, because the button is gone.
  * Beside it, it reads the table's run lineage for when each input last fed the table; when that
@@ -259,12 +262,12 @@ export default function LineageTab(): JSX.Element {
   const node = `table:${table.uuid}`;
   const { environment } = ref;
   const loadUp = useCallback(
-    () => readWay(environment, node, "up", depths.up),
-    [environment, node, depths.up],
+    () => readWay(environment, node, "upstream", depths.upstream),
+    [environment, node, depths.upstream],
   );
   const loadDown = useCallback(
-    () => readWay(environment, node, "down", depths.down),
-    [environment, node, depths.down],
+    () => readWay(environment, node, "downstream", depths.downstream),
+    [environment, node, depths.downstream],
   );
   const { namespace, name } = ref;
   const loadWrites = useCallback(

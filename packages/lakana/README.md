@@ -438,7 +438,7 @@ on a paused job. When the project already has an active run, `job run` does not 
 `daily waits for run ID to finish; it starts then.` (and how to follow that run) and exits 0:
 that means accepted, not run, so a script that needs the result follows the run with
 `lakana runs show` (`--output json` has `waiting` instead of `run`). Only one start waits per job; another start merges into it. The trigger of the
-run is `api` when the caller is a service account and `manual` otherwise. `job pause` and `job
+run is `on_demand`, whoever asked. `job pause` and `job
 resume` need `DEPLOY` on the environment: resume computes the next run from now, so the times
 missed while paused do not fire; a pause keeps a waiting start. A paused job shows no next run in `job list`. The state
 `waiting to start` means a start waits and no run is active, so the scheduler begins it within

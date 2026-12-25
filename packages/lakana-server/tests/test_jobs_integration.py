@@ -672,7 +672,7 @@ def test_a_start_by_hand_while_busy_then_the_fire_give_one_waiting_start_and_one
     project = _project(stack)
     assert _by_hand(stack, project, "slow").run is not None  # ty: ignore[missing-attribute]
     waiting = _by_hand(stack, project, "fast").waiting  # ty: ignore[missing-attribute]
-    assert waiting is not None and waiting.trigger == "manual"
+    assert waiting is not None and waiting.trigger == "on_demand"
     _arm(stack, project)
     (fire,) = _fire(stack)
     assert fire.outcome is FireOutcome.WAITING  # ty: ignore[missing-attribute]

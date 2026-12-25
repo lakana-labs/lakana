@@ -14,11 +14,18 @@ from typing import Annotated, Literal, cast
 from fastapi import APIRouter, Depends, Path, Query, Response
 
 from lakana_core.auth import AuthorizationService, PrincipalRef
-from lakana_core.jobs.service import JobService, JobView, StartResult, WaitingStart, page_of_jobs
+from lakana_core.jobs.service import (
+    JOB_SORTS,
+    JobService,
+    JobView,
+    StartResult,
+    WaitingStart,
+    page_of_jobs,
+)
 from lakana_core.notifications.events import JOB_NOTIFY_EVENTS
 from lakana_core.notifications.views import DeliveryView
 from lakana_core.runs.operator import OperatorRights, job_actions, operator_rights_each, run_actions
-from lakana_server.api.platform.listing import OrderParam, Page, Paging, SortParam, get_paging
+from lakana_server.api.platform.listing import OneOf, OrderParam, Page, Paging, get_paging
 from lakana_server.api.platform.runs import run_out
 from lakana_server.api.platform.schemas import (
     DeliveryOut,
@@ -83,7 +90,7 @@ def _job_out(view: JobView, rights: OperatorRights) -> JobOut:
         The body.
     """
     fields = dataclasses.asdict(view)
-    for name in ("on_deploy", "notify"):
+    for name in ("on_deploy", "notify", "cron", "timezone", "paused", "next_run_at"):
         del fields[name]
     fields["select"] = list(view.select)
     fields["waiting_for"] = None if view.waiting_for is None else view.waiting_for.to_json()
@@ -151,7 +158,7 @@ def _start_out(result: StartResult, rights: OperatorRights) -> JobStartOut:
 def list_jobs(
     env: str,
     repository: str | None = Query(default=None, max_length=255),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(JOB_SORTS)] | None = None,
     order: OrderParam = None,
     paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),

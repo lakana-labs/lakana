@@ -271,7 +271,7 @@ where the delivery is:
 │ commit_sha          │ 3f4bc90194e40ad22c14ba8e9e0d147352e96bf5 │
 │ kind                │ selection                                │
 │ job                 │ daily_bronze                             │
-│ trigger             │ manual                                   │
+│ trigger             │ on_demand                                │
 │ scheduled_for       │                                          │
 │ missed              │ 0                                        │
 │ status              │ failed                                   │

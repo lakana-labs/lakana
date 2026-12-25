@@ -19,7 +19,7 @@ Create a connection (needs `MANAGE_CONNECTION` in the environment).
 |---|---|---|---|
 | `environment` | `str` | required | The environment. |
 | `name` | `str` | required | Lower-case letters, digits and ``-``, starting with a letter; never changes. |
-| `kind` | `str` | required | ``postgresql``, ``mariadb``, ``sqlite-file``, ``http``, ``s3``, ``gcs``, ``azure``, ``directory`` or ``tcp``; never changes. |
+| `kind` | `str` | required | ``postgresql``, ``mariadb``, ``sqlite_file``, ``http``, ``s3``, ``gcs``, ``azure``, ``directory`` or ``tcp``; never changes. ``sqlite-file``, the spelling before 0.26, still works with a `DeprecationWarning` until 1.0.0. |
 | `address` | `Mapping[str, Any]` | required | Where the source is, for example ``{"host": "db.example.com", "database": "crm"}``. |
 | `settings` | `Mapping[str, Any] | None` | `None` | How to reach it, for example ``{"user": "reader"}``; none by default. |
 | `secret` | `str | None` | `None` | The name of an existing secret of the environment to use. Naming one that is not bound to this connection needs `MANAGE_SECRET`. |

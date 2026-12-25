@@ -63,7 +63,7 @@ RETRY_BUDGET_SECONDS = 300
 _OTHER_HELPER = {
     "postgresql": "sql.read",
     "mariadb": "sql.read",
-    "sqlite-file": "sql.read",
+    "sqlite_file": "sql.read",
     "s3": "files.read",
     "gcs": "files.read",
     "azure": "files.read",

@@ -18,8 +18,8 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `environment` | query | no | text or null | Only the tokens of this environment; every environment when left out. |
-| `sort` | query | no | text or null | What the list is sorted by: `issued` (the default), `environment`, `purpose` (the job, else the asset; one minted by hand last), `acts_as` or `expires`. |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `issued`, `asc` for the others. |
+| `sort` | query | no | one of `issued`, `environment`, `purpose`, `acts_as`, `expires` or null | What the list is sorted by: `issued` (the default), `environment`, `purpose` (the job, else the asset; one minted by hand last), `acts_as` or `expires`. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `issued`, `asc` for the others. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 

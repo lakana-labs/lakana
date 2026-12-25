@@ -37,7 +37,7 @@ export function SubjectName({ subject, link }: SubjectNameProps): JSX.Element {
     return (
       <>
         {link ? <Link to={personPath(subject.principal.name)}>{name}</Link> : name}
-        {subject.principal.principal_type === "service" && (
+        {subject.principal.principal_type === "SERVICE_ACCOUNT" && (
           <span className="second">{t("access.subject.serviceAccount")}</span>
         )}
       </>

@@ -12,6 +12,9 @@ unexpected error does not carry them: Starlette's outermost error handler writes
 every middleware an application adds. The policy that decides
 when a route may be deprecated and removed is the user documentation's "The REST API as a
 contract" page.
+
+A value a request may still send in its old spelling has no route to mark: the route says so with
+`deprecated_input`, and every answer it gives from then on has the header.
 """
 
 from __future__ import annotations
@@ -20,10 +23,13 @@ from datetime import UTC, date, datetime, time
 from email.utils import format_datetime
 from typing import Any
 
+from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 _SINCE = "x-deprecated-since"
 _SUNSET = "x-sunset"
+_INPUT_SINCE = "lakana.deprecated_input_since"
+"""The key of the request scope where `deprecated_input` leaves the header's value."""
 
 
 def deprecated(*, since: date, sunset: date | None = None) -> dict[str, Any]:
@@ -63,6 +69,37 @@ def _midnight(day: str) -> datetime:
     return datetime.combine(date.fromisoformat(day), time(), UTC)
 
 
+def _since(day: date) -> str:
+    """Write the `Deprecation` header's value for a day.
+
+    Parameters
+    ----------
+    day
+        The day of the deprecation.
+
+    Returns
+    -------
+    str
+        `@` and the Unix time of its midnight, UTC.
+    """
+    return f"@{int(_midnight(day.isoformat()).timestamp())}"
+
+
+def deprecated_input(request: Request, *, since: date) -> None:
+    """Say on the answer that the request used a deprecated spelling of a value.
+
+    Called before the route does its work, so that a refusal carries the header too.
+
+    Parameters
+    ----------
+    request
+        The request.
+    since
+        The day the spelling was deprecated.
+    """
+    request.scope[_INPUT_SINCE] = _since(since).encode()
+
+
 def deprecation_headers(route: object) -> list[tuple[bytes, bytes]]:
     """Build the headers a route's answers carry.
 
@@ -80,7 +117,7 @@ def deprecation_headers(route: object) -> list[tuple[bytes, bytes]]:
     extra = getattr(route, "openapi_extra", None) or {}
     if not getattr(route, "deprecated", False) or _SINCE not in extra:
         return []
-    headers = [(b"deprecation", f"@{int(_midnight(extra[_SINCE]).timestamp())}".encode())]
+    headers = [(b"deprecation", _since(date.fromisoformat(extra[_SINCE])).encode())]
     if _SUNSET in extra:
         headers.append(
             (b"sunset", format_datetime(_midnight(extra[_SUNSET]), usegmt=True).encode())
@@ -126,6 +163,8 @@ class DeprecationHeaders:
             """
             if message["type"] == "http.response.start":
                 headers = deprecation_headers(scope.get("route"))
+                if _INPUT_SINCE in scope:
+                    headers.append((b"deprecation", scope[_INPUT_SINCE]))
                 if headers:
                     message = {**message, "headers": [*message.get("headers", ()), *headers]}
             await send(message)

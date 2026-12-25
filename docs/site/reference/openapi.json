@@ -2685,8 +2685,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "created",
+                    "status"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -2703,8 +2706,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -3564,8 +3570,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "created",
+                    "status"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -3582,8 +3591,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -3868,8 +3880,12 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "name",
+                    "updated",
+                    "created"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -3886,8 +3902,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -4580,8 +4599,12 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "name",
+                    "updated",
+                    "created"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -4598,8 +4621,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -6164,10 +6190,10 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "integer",
+              "type": "string",
               "title": "Snapshot Id"
             },
-            "description": "The snapshot profiled."
+            "description": "The snapshot profiled, as an answer's `snapshot_id` gives it."
           },
           {
             "name": "authorization",
@@ -8936,7 +8962,7 @@
           }
         ],
         "responses": {
-          "200": {
+          "201": {
             "description": "What was written, and how the schema changed.",
             "content": {
               "application/json": {
@@ -9986,8 +10012,12 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "dropped",
+                    "name",
+                    "purge"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -10004,8 +10034,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -10166,8 +10199,12 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "dropped",
+                    "name",
+                    "purge"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -10184,8 +10221,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -10381,8 +10421,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "expires",
+                    "name"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -10399,8 +10442,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -10541,7 +10587,7 @@
           "search"
         ],
         "summary": "Search an environment",
-        "description": "Finds tables, columns, runs, jobs, repositories, principals and glossary terms whose names, labels or descriptions, a table's declared grain, the label or description of a column's declared measure, or a term's synonyms or definition contain `q` (1 to 200 characters, case-insensitive; run ids need four characters or more), one page at a time. Texts in a table's main language always match; translated texts match in your languages (`lang`, else your profile's language, else `Accept-Language`, else the instance's main language), and each hit says which language matched. A table or column a term links is also found by the term's name and synonyms, with `matched: term` and the term's key in `term`. A table, column or term is one hit, however many of its texts match. What the caller may not read is left out of the hits, not refused: tables and columns need `READ_TABLE`, runs `READ_ENVIRONMENT`, principals the right to list them. Glossary terms need `READ_ENVIRONMENT`. A table or column found by a term's name or synonym (`matched: term`) needs `READ_ENVIRONMENT` and the table's `READ_TABLE`. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 for a `q`, `model_kind`, `lang` or paging value out of range, and for a `q` with a control, format or surrogate character or a line separator (such as NUL).",
+        "description": "Finds tables, columns, runs, jobs, repositories, principals and glossary terms whose names, labels or descriptions, a table's declared grain, the label or description of a column's declared measure, or a term's synonyms or definition contain `q` (1 to 200 characters, case-insensitive; run ids need four characters or more), one page at a time. Texts in a table's main language always match; translated texts match in your languages (`lang`, else your profile's language, else `Accept-Language`, else the instance's main language), and each hit says which language matched. A table or column a term links is also found by the term's name and synonyms, with `matched: term` and the term's key in `term`. A table, column or term is one hit, however many of its texts match. What the caller may not read is left out of the hits, not refused: tables and columns need `READ_TABLE`, runs `READ_ENVIRONMENT`, principals the right to list them. Glossary terms need `READ_ENVIRONMENT`. A table or column found by a term's name or synonym (`matched: term`) needs `READ_ENVIRONMENT` and the table's `READ_TABLE`. Needs `READ_ENVIRONMENT`. Answers 404 when the environment does not exist and 422 for a `q`, `model_kind`, `lang` or paging value out of range, and for a `q` with a control, format or surrogate character or a line separator (such as NUL). `offset` is refused with 422.",
         "operationId": "search_api_v1_environments__env__search_get",
         "parameters": [
           {
@@ -10750,7 +10796,7 @@
           "search"
         ],
         "summary": "Count the hits of each kind and show the first of each",
-        "description": "Answers every kind (tables, columns, runs, people, terms, in that order) with the number of hits the caller may read and the first `per_kind` of them, as `GET …/search` would rank them. Counts stop at 100 (`capped`); page one kind with `GET …/search?kind=…&offset=…`. A kind the caller may not search (runs and terms without `READ_ENVIRONMENT`, principals without the right to list them) has `searched: false` and no hits; a count counts only what the caller may read. Needs no right of its own: each kind is searched for a caller who holds the right it needs (`READ_TABLE` on a table for tables and columns, `READ_ENVIRONMENT` for runs and terms, the right to list principals for principals). Answers 404 when the environment does not exist and 422 for a `q` out of range or with a control, format or surrogate character or a line separator (such as NUL), a `per_kind` out of range or an invalid `lang`.",
+        "description": "Answers every kind (tables, columns, runs, people, terms, in that order) with the number of hits the caller may read and the first `per_kind` of them, as `GET …/search` would rank them. Counts stop at 100 (`capped`); page one kind with `GET …/search?kind=…`. A kind the caller may not search (runs and terms without `READ_ENVIRONMENT`, principals without the right to list them) has `searched: false` and no hits; a count counts only what the caller may read. Needs no right of its own: each kind is searched for a caller who holds the right it needs (`READ_TABLE` on a table for tables and columns, `READ_ENVIRONMENT` for runs and terms, the right to list principals for principals). Answers 404 when the environment does not exist and 422 for a `q` out of range or with a control, format or surrogate character or a line separator (such as NUL), a `per_kind` out of range or an invalid `lang`.",
         "operationId": "search_kinds_api_v1_environments__env__search_kinds_get",
         "parameters": [
           {
@@ -11033,12 +11079,22 @@
             "in": "query",
             "required": false,
             "schema": {
+              "enum": [
+                "name",
+                "owner",
+                "health",
+                "rows",
+                "size",
+                "last_write",
+                "last_read",
+                "created"
+              ],
               "type": "string",
-              "description": "What the list is sorted by: name, owner, health, rows, size, last_write, last_read, created. A table with no value sorts last, in either order.",
+              "description": "What the list is sorted by. A table with no value sorts last, in either order.",
               "default": "name",
               "title": "Sort"
             },
-            "description": "What the list is sorted by: name, owner, health, rows, size, last_write, last_read, created. A table with no value sorts last, in either order."
+            "description": "What the list is sorted by. A table with no value sorts last, in either order."
           },
           {
             "name": "order",
@@ -11047,16 +11103,20 @@
             "schema": {
               "anyOf": [
                 {
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "asc or desc; by default asc for name, owner and health, desc for the rest.",
+              "description": "Which way; by default asc for name, owner and health, desc for the rest.",
               "title": "Order"
             },
-            "description": "asc or desc; by default asc for name, owner and health, desc for the rest."
+            "description": "Which way; by default asc for name, owner and health, desc for the rest."
           },
           {
             "name": "lang",
@@ -11805,16 +11865,16 @@
             "required": false,
             "schema": {
               "enum": [
-                "up",
-                "down",
+                "upstream",
+                "downstream",
                 "both"
               ],
               "type": "string",
-              "description": "Upstream (what feeds it), downstream (what it feeds), or both.",
+              "description": "`upstream` (what feeds it), `downstream` (what it feeds), or `both`.",
               "default": "both",
               "title": "Direction"
             },
-            "description": "Upstream (what feeds it), downstream (what it feeds), or both."
+            "description": "`upstream` (what feeds it), `downstream` (what it feeds), or `both`."
           },
           {
             "name": "depth",
@@ -12171,7 +12231,7 @@
           "graph"
         ],
         "summary": "List everything the projects declare that depends on a table, a column or a table's key",
-        "description": "The start is a table or a column; `key=true` asks about a table's declared key. The answer holds the references to it and their generated checks, the measures, masks and glossary terms on its columns, its checks, row filters and terms, the asset that builds it, everything downstream of it, and the jobs that run any asset listed. Each node but the start carries `reason`, such as `references gold.dim_store.store_id` or `downstream of silver.orders`, and the same reason as `reason_code` (`references`, `downstream_of`) and `reason_names`, the one name it names (`gold.dim_store.store_id`, `silver.orders`), for a client that words it in its own language. For a column or a key, what only may use it carries `may_use: true`: the table's hand-written checks, its row filters and everything downstream, because SQL is not parsed. You see what lineage and neighbours would show you, and nothing beyond a node you may not see. Answers 404 as lineage does, 422 for a start that is not a table or column, for `key=true` with a column or on a table that declares no key, and for a limit or cursor out of bounds or a question too large to walk, and 503 with `Retry-After` when the walk ran past its time.",
+        "description": "The start is a table or a column; `is_key=true` asks about a table's declared key. The answer holds the references to it and their generated checks, the measures, masks and glossary terms on its columns, its checks, row filters and terms, the asset that builds it, everything downstream of it, and the jobs that run any asset listed. Each node but the start carries `reason`, such as `references gold.dim_store.store_id` or `downstream of silver.orders`, and the same reason as `reason_code` (`references`, `downstream_of`) and `reason_names`, the one name it names (`gold.dim_store.store_id`, `silver.orders`), for a client that words it in its own language. For a column or a key, what only may use it carries `may_use: true`: the table's hand-written checks, its row filters and everything downstream, because SQL is not parsed. You see what lineage and neighbours would show you, and nothing beyond a node you may not see. Answers 404 as lineage does, 422 for a start that is not a table or column, for `is_key=true` with a column or on a table that declares no key, for the old name `key` of `is_key`, and for a limit or cursor out of bounds or a question too large to walk, and 503 with `Retry-After` when the walk ran past its time.",
         "operationId": "graph_impact_api_v1_environments__env__graph_impact_get",
         "parameters": [
           {
@@ -12196,14 +12256,14 @@
             "description": "A node id from an answer, or a table's dotted name such as gold.dim_store; a column as column:gold.dim_store/store_id."
           },
           {
-            "name": "key",
+            "name": "is_key",
             "in": "query",
             "required": false,
             "schema": {
               "type": "boolean",
               "description": "Ask about the table's declared key instead of the whole table.",
               "default": false,
-              "title": "Key"
+              "title": "Is Key"
             },
             "description": "Ask about the table's declared key instead of the whole table."
           },
@@ -17183,8 +17243,12 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "created",
+                    "name",
+                    "status"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -17201,8 +17265,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -18229,8 +18296,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "created",
+                    "name"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -18247,8 +18317,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -19391,8 +19464,14 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "created",
+                    "owner",
+                    "name",
+                    "last_used",
+                    "expires"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -19409,8 +19488,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -19579,8 +19661,14 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "issued",
+                    "environment",
+                    "purpose",
+                    "acts_as",
+                    "expires"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -19597,8 +19685,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -20246,8 +20337,13 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "granted",
+                    "who",
+                    "what",
+                    "on"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -20264,8 +20360,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -20797,8 +20896,12 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "created",
+                    "who",
+                    "on"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -20815,8 +20918,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -21348,8 +21454,13 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "created",
+                    "who",
+                    "on",
+                    "column"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -21366,8 +21477,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -22301,7 +22415,7 @@
           "connections"
         ],
         "summary": "Create a connection",
-        "description": "From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.\n\nCreates a connection of the environment: its kind, address and settings, and its secret, either new values (stored as a new secret `<name>-connection`, or the next free `<name>-connection-N` when a secret holds that name, born bound to it, never shown again) or the name of an existing secret. Needs `MANAGE_CONNECTION` in the environment, checked before anything in the body; naming a secret that is not bound to this connection also needs `MANAGE_SECRET`. Answers 403 without the right, 404 when the environment or the named secret does not exist, 409 when the name is taken (or every secret name up to `<name>-connection-100` is), and 422 for a name, kind, address, settings or secret keys that are not valid, naming the field. Answers 500 when the instance has no secrets master key.",
+        "description": "From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.\n\nCreates a connection of the environment: its kind, address and settings, and its secret, either new values (stored as a new secret `<name>-connection`, or the next free `<name>-connection-N` when a secret holds that name, born bound to it, never shown again) or the name of an existing secret. Needs `MANAGE_CONNECTION` in the environment, checked before anything in the body; naming a secret that is not bound to this connection also needs `MANAGE_SECRET`. Answers 403 without the right, 404 when the environment or the named secret does not exist, 409 when the name is taken (or every secret name up to `<name>-connection-100` is), and 422 for a name, kind, address, settings or secret keys that are not valid, naming the field. Answers 500 when the instance has no secrets master key. The kind `sqlite-file`, the spelling of `sqlite_file` before 0.26, is still accepted until 1.0.0; the answer then says `sqlite_file` and carries a `Deprecation` header, as a refusal does.",
         "operationId": "create_connection_api_v1_environments__environment_name__connections_post",
         "parameters": [
           {
@@ -22450,8 +22564,14 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "created",
+                    "name",
+                    "status",
+                    "kind",
+                    "environment"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -22468,8 +22588,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -23282,8 +23405,14 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "created",
+                    "name",
+                    "status",
+                    "kind",
+                    "environment"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -23300,8 +23429,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -25489,8 +25621,14 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "created",
+                    "status",
+                    "kind",
+                    "repository",
+                    "who"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -25507,8 +25645,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -26500,8 +26641,12 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "repository",
+                    "name",
+                    "kind"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -26518,8 +26663,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -26972,8 +27120,14 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "created",
+                    "status",
+                    "kind",
+                    "repository",
+                    "who"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -26990,8 +27144,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -27320,7 +27477,7 @@
               "default": [],
               "title": "Trigger"
             },
-            "description": "Only runs started this way (`schedule`, `api`, `manual`, `deploy`); repeat or separate with commas."
+            "description": "Only runs started this way (`schedule`, `on_demand`, `deploy`); repeat or separate with commas."
           },
           {
             "name": "job",
@@ -27365,8 +27522,16 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "created",
+                    "name",
+                    "status",
+                    "environment",
+                    "trigger",
+                    "duration",
+                    "tasks"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -27383,8 +27548,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -28774,8 +28942,15 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "name",
+                    "status",
+                    "last_run",
+                    "next_run",
+                    "repository",
+                    "environment"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -28792,8 +28967,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -30061,7 +30239,7 @@
               "default": [],
               "title": "Trigger"
             },
-            "description": "Only runs started this way (`schedule`, `api`, `manual`, `deploy`); repeat or separate with commas."
+            "description": "Only runs started this way (`schedule`, `on_demand`, `deploy`); repeat or separate with commas."
           },
           {
             "name": "job",
@@ -30106,8 +30284,16 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "created",
+                    "name",
+                    "status",
+                    "environment",
+                    "trigger",
+                    "duration",
+                    "tasks"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -30124,8 +30310,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -30554,8 +30743,13 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 32
+                  "enum": [
+                    "occurred",
+                    "event",
+                    "who",
+                    "on"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -30572,8 +30766,11 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 8
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -33031,7 +33228,7 @@
           }
         ],
         "responses": {
-          "200": {
+          "201": {
             "description": "The link, shown only here.",
             "content": {
               "application/json": {
@@ -33132,7 +33329,7 @@
           }
         ],
         "responses": {
-          "200": {
+          "201": {
             "description": "The link, shown only here.",
             "content": {
               "application/json": {
@@ -39248,7 +39445,7 @@
           "snapshot_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -40840,7 +41037,7 @@
           "checked_snapshot_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -41904,7 +42101,7 @@
                 "type": "null"
               }
             ],
-            "description": "Who the principal is by name: its id, name and type (`user` or `service`), or `None` when the mask applies to a group, or when a server read the name just as the principal was deleted."
+            "description": "Who the principal is by name: its id, name and type (`USER` or `SERVICE_ACCOUNT`), or `None` when the mask applies to a group, or when a server read the name just as the principal was deleted."
           },
           "group": {
             "anyOf": [
@@ -42235,7 +42432,7 @@
             "enum": [
               "postgresql",
               "mariadb",
-              "sqlite-file",
+              "sqlite_file",
               "http",
               "s3",
               "gcs",
@@ -44727,7 +44924,7 @@
                 "type": "null"
               }
             ],
-            "description": "Who the principal is by name: its id, name and type (`user` or `service`), or `None` when the grant applies to a group, or when a server read the name just as the principal was deleted."
+            "description": "Who the principal is by name: its id, name and type (`USER` or `SERVICE_ACCOUNT`), or `None` when the grant applies to a group, or when a server read the name just as the principal was deleted."
           },
           "group": {
             "anyOf": [
@@ -45103,7 +45300,7 @@
           "snapshot_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -45405,7 +45602,7 @@
           "snapshot_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -45861,52 +46058,10 @@
             "title": "Downstream",
             "description": "Whether descendants are added."
           },
-          "cron": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cron",
-            "description": "The cron expression, or null for a job without a schedule here."
-          },
-          "timezone": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Timezone",
-            "description": "The schedule's IANA zone, or null without a schedule."
-          },
           "state": {
             "type": "string",
             "title": "State",
-            "description": "``scheduled``, ``paused``, ``waiting`` (a start waits for the active run), ``waiting to start`` (a start waits and the project is free), ``no schedule``, ``no run principal`` or ``run principal unusable``."
-          },
-          "paused": {
-            "type": "boolean",
-            "title": "Paused",
-            "description": "Whether the schedule is paused."
-          },
-          "next_run_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Run At",
-            "description": "The next scheduled time (UTC), or null."
+            "description": "``scheduled``, ``paused``, ``waiting`` (a start waits for the active run), ``waiting_to_start`` (a start waits and the project is free), ``no_schedule``, ``no_run_principal`` or ``run_principal_unusable``."
           },
           "next_run_local": {
             "anyOf": [
@@ -45918,7 +46073,7 @@
               }
             ],
             "title": "Next Run Local",
-            "description": "The same moment in the job's zone, ISO 8601 with the offset."
+            "description": "The next scheduled time in the schedule's zone, ISO 8601 with the offset; its trigger's `next_run_at` is the same moment in UTC. Null when none."
           },
           "waiting_for": {
             "anyOf": [
@@ -46007,7 +46162,7 @@
               }
             ],
             "title": "Waiting Since",
-            "description": "For a start that waits (``waiting`` or ``waiting to start``), when it was first asked for; a later request merges into it and keeps this time. Null otherwise. Who asked is not shown here."
+            "description": "For a start that waits (``waiting`` or ``waiting_to_start``), when it was first asked for; a later request merges into it and keeps this time. Null otherwise. Who asked is not shown here."
           },
           "waiting_trigger": {
             "anyOf": [
@@ -46019,7 +46174,7 @@
               }
             ],
             "title": "Waiting Trigger",
-            "description": "For a start that waits, what first asked for it: ``schedule``, ``api``, ``manual`` or ``deploy``, the request `waiting_since` names. Null otherwise, and for an older waiting start that merged several requests. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run."
+            "description": "For a start that waits, what first asked for it: ``schedule``, ``on_demand`` or ``deploy``, the request `waiting_since` names. Null otherwise, and for an older waiting start that merged several requests. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run."
           },
           "triggers": {
             "items": {
@@ -46045,7 +46200,7 @@
             },
             "type": "array",
             "title": "Triggers",
-            "description": "How the job starts, schedule first: a ``schedule`` trigger when the job has a schedule in this environment, a ``deploy`` trigger when it starts after each deploy here, and the ``on_demand`` trigger every job has, last. Kinds may be added."
+            "description": "How the job starts, schedule first: a ``schedule`` trigger when the job has a schedule in this environment (its cron expression, zone, whether it is paused and its next time), a ``deploy`` trigger when it starts after each deploy here, and the ``on_demand`` trigger every job has, last. Kinds may be added."
           },
           "actions": {
             "items": {
@@ -46117,11 +46272,7 @@
           "select",
           "upstream",
           "downstream",
-          "cron",
-          "timezone",
           "state",
-          "paused",
-          "next_run_at",
           "next_run_local",
           "waiting_for",
           "waits_for_run_id",
@@ -46440,26 +46591,26 @@
           "source_snapshot_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Source Snapshot Id",
-            "description": "The source snapshot read, if known."
+            "description": "The source snapshot read, if known, or the version read of an artifact."
           },
           "target_snapshot_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Target Snapshot Id",
-            "description": "The target snapshot committed, if any."
+            "description": "The target snapshot committed, if any, or the version added to an artifact."
           },
           "query_run_id": {
             "anyOf": [
@@ -46714,7 +46865,7 @@
           "snapshot_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -47017,7 +47168,7 @@
           "snapshot_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -47324,7 +47475,7 @@
             "additionalProperties": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -47503,7 +47654,7 @@
             "additionalProperties": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -51425,7 +51576,7 @@
           "snapshot_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -52052,7 +52203,7 @@
           "snapshot_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -52841,7 +52992,7 @@
                 "type": "null"
               }
             ],
-            "description": "Who the principal is by name: its id, name and type (`user` or `service`), or `None` when the filter applies to a group, or when a server read the name just as the principal was deleted."
+            "description": "Who the principal is by name: its id, name and type (`USER` or `SERVICE_ACCOUNT`), or `None` when the filter applies to a group, or when a server read the name just as the principal was deleted."
           },
           "group": {
             "anyOf": [
@@ -53090,7 +53241,7 @@
               }
             ],
             "title": "Trigger",
-            "description": "``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run."
+            "description": "``schedule``, ``on_demand`` (somebody asked for it; `triggered_by` says who) or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run."
           },
           "scheduled_for": {
             "anyOf": [
@@ -54801,11 +54952,11 @@
           "principal_type": {
             "type": "string",
             "enum": [
-              "user",
-              "service"
+              "USER",
+              "SERVICE_ACCOUNT"
             ],
             "title": "Principal Type",
-            "description": "`user` for a person, `service` for a service account."
+            "description": "`USER` for a person, `SERVICE_ACCOUNT` for a service account."
           }
         },
         "type": "object",
@@ -55782,7 +55933,7 @@
           "snapshot_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -56130,7 +56281,7 @@
           "snapshot_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -58197,7 +58348,7 @@
           "trigger": {
             "type": "string",
             "title": "Trigger",
-            "description": "``schedule``, ``api``, ``manual`` or ``deploy``."
+            "description": "``schedule``, ``on_demand`` or ``deploy``."
           },
           "requested_at": {
             "type": "string",

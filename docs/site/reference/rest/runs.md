@@ -62,7 +62,7 @@ Answer fields: `RunOut`
 | `finished_at` | text (date-time) or null | yes | Finished. |
 | `tasks` | list of `TaskRunOut` | yes | Task runs (empty in listings). |
 | `job` | text or null | no | The job the run belongs to; null for an ad-hoc run. |
-| `trigger` | text or null | no | ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
+| `trigger` | text or null | no | ``schedule``, ``on_demand`` (somebody asked for it; `triggered_by` says who) or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
 | `scheduled_for` | text (date-time) or null | no | The time the schedule named, for a scheduled run or one that resumes it. |
 | `missed` | whole number | no | How many earlier scheduled times this run stands in for. |
 | `notifications` | list of `NotificationOut` | no | The notifications the run queued, oldest first (empty in listings). |
@@ -85,11 +85,11 @@ Parameters:
 | `env` | path | yes | text | Environment name. |
 | `repository` | query | no | text or null | Only this repository's runs. |
 | `status` | query | no | list of text | Only runs in these statuses (`queued`, `running`, `succeeded`, `failed`, `cancelled`); repeat the parameter or separate the values with commas. |
-| `trigger` | query | no | list of text | Only runs started this way (`schedule`, `api`, `manual`, `deploy`); repeat or separate with commas. |
+| `trigger` | query | no | list of text | Only runs started this way (`schedule`, `on_demand`, `deploy`); repeat or separate with commas. |
 | `job` | query | no | text or null | Only runs of this job. |
 | `since` | query | no | text (date-time) or null | Only runs created at or after this ISO 8601 time, with a time zone (`2026-10-18T00:00:00Z`). |
-| `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `name` (the job's, else the repository's, in any letter case), `status`, `environment`, `trigger` (a run started with `lakana run`, which has none, last), `duration` (to now for one still going; one not started last) or `tasks` (how many); runs of one value come newest first. |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `duration` (the longest first) and `tasks` (the most first), `asc` for the others. |
+| `sort` | query | no | one of `created`, `name`, `status`, `environment`, `trigger`, `duration`, `tasks` or null | What the list is sorted by: `created` (the default), `name` (the job's, else the repository's, in any letter case), `status`, `environment`, `trigger` (a run started with `lakana run`, which has none, last), `duration` (to now for one still going; one not started last) or `tasks` (how many); runs of one value come newest first. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `duration` (the longest first) and `tasks` (the most first), `asc` for the others. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
@@ -193,7 +193,7 @@ Answer fields: `RunOut`
 | `finished_at` | text (date-time) or null | yes | Finished. |
 | `tasks` | list of `TaskRunOut` | yes | Task runs (empty in listings). |
 | `job` | text or null | no | The job the run belongs to; null for an ad-hoc run. |
-| `trigger` | text or null | no | ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
+| `trigger` | text or null | no | ``schedule``, ``on_demand`` (somebody asked for it; `triggered_by` says who) or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
 | `scheduled_for` | text (date-time) or null | no | The time the schedule named, for a scheduled run or one that resumes it. |
 | `missed` | whole number | no | How many earlier scheduled times this run stands in for. |
 | `notifications` | list of `NotificationOut` | no | The notifications the run queued, oldest first (empty in listings). |
@@ -355,7 +355,7 @@ Answer fields: `RunOut`
 | `finished_at` | text (date-time) or null | yes | Finished. |
 | `tasks` | list of `TaskRunOut` | yes | Task runs (empty in listings). |
 | `job` | text or null | no | The job the run belongs to; null for an ad-hoc run. |
-| `trigger` | text or null | no | ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
+| `trigger` | text or null | no | ``schedule``, ``on_demand`` (somebody asked for it; `triggered_by` says who) or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
 | `scheduled_for` | text (date-time) or null | no | The time the schedule named, for a scheduled run or one that resumes it. |
 | `missed` | whole number | no | How many earlier scheduled times this run stands in for. |
 | `notifications` | list of `NotificationOut` | no | The notifications the run queued, oldest first (empty in listings). |
@@ -412,7 +412,7 @@ Answer fields: `RunOut`
 | `finished_at` | text (date-time) or null | yes | Finished. |
 | `tasks` | list of `TaskRunOut` | yes | Task runs (empty in listings). |
 | `job` | text or null | no | The job the run belongs to; null for an ad-hoc run. |
-| `trigger` | text or null | no | ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
+| `trigger` | text or null | no | ``schedule``, ``on_demand`` (somebody asked for it; `triggered_by` says who) or ``deploy`` (a deploy started the job as its deployer); null for an ad-hoc run. |
 | `scheduled_for` | text (date-time) or null | no | The time the schedule named, for a scheduled run or one that resumes it. |
 | `missed` | whole number | no | How many earlier scheduled times this run stands in for. |
 | `notifications` | list of `NotificationOut` | no | The notifications the run queued, oldest first (empty in listings). |
@@ -531,11 +531,11 @@ Parameters:
 | `environment` | query | no | text or null | Only this environment. |
 | `repository` | query | no | text or null | Only this repository's runs. |
 | `status` | query | no | list of text | Only runs in these statuses (`queued`, `running`, `succeeded`, `failed`, `cancelled`); repeat the parameter or separate the values with commas. |
-| `trigger` | query | no | list of text | Only runs started this way (`schedule`, `api`, `manual`, `deploy`); repeat or separate with commas. |
+| `trigger` | query | no | list of text | Only runs started this way (`schedule`, `on_demand`, `deploy`); repeat or separate with commas. |
 | `job` | query | no | text or null | Only runs of this job. |
 | `since` | query | no | text (date-time) or null | Only runs created at or after this ISO 8601 time, with a time zone (`2026-10-18T00:00:00Z`). |
-| `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `name` (the job's, else the repository's, in any letter case), `status`, `environment`, `trigger` (a run started with `lakana run`, which has none, last), `duration` (to now for one still going; one not started last) or `tasks` (how many); runs of one value come newest first. |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `duration` (the longest first) and `tasks` (the most first), `asc` for the others. |
+| `sort` | query | no | one of `created`, `name`, `status`, `environment`, `trigger`, `duration`, `tasks` or null | What the list is sorted by: `created` (the default), `name` (the job's, else the repository's, in any letter case), `status`, `environment`, `trigger` (a run started with `lakana run`, which has none, last), `duration` (to now for one still going; one not started last) or `tasks` (how many); runs of one value come newest first. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `duration` (the longest first) and `tasks` (the most first), `asc` for the others. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 

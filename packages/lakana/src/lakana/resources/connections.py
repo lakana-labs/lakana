@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
+from lakana._deprecation import warn_deprecated_argument
 from lakana._http import (
     HttpTransport,
     every_page,
@@ -28,6 +29,11 @@ from lakana._models import (
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse
 from lakana.resources.artifacts import _ODD_ANSWER, _object
+
+DEPRECATED_KINDS = {"sqlite-file": "sqlite_file"}
+"""The old spelling of a kind, and the one that is sent for it."""
+KINDS_SINCE = date(2026, 12, 23)
+"""The day the old spellings were deprecated."""
 
 _LIST_ALL_INSTEAD = "list one environment with `lakana connection list --env ENV`"
 """What to do instead of `Connections.list_all` against a server without that route."""
@@ -431,8 +437,9 @@ class Connections:
         name
             Lower-case letters, digits and ``-``, starting with a letter; never changes.
         kind
-            ``postgresql``, ``mariadb``, ``sqlite-file``, ``http``, ``s3``, ``gcs``, ``azure``,
-            ``directory`` or ``tcp``; never changes.
+            ``postgresql``, ``mariadb``, ``sqlite_file``, ``http``, ``s3``, ``gcs``, ``azure``,
+            ``directory`` or ``tcp``; never changes. ``sqlite-file``, the spelling before 0.26,
+            still works with a `DeprecationWarning` until 1.0.0.
         address
             Where the source is, for example ``{"host": "db.example.com", "database": "crm"}``.
         settings
@@ -459,12 +466,15 @@ class Connections:
         lakana.errors.ValidationError
             For a field that is not valid; the message names it.
         """
+        current = DEPRECATED_KINDS.get(kind)
+        if current is not None:
+            warn_deprecated_argument(kind, since=KINDS_SINCE, instead=current)
         response = self._transport.request(
             ROUTES["connections.create"],
             path_params={"environment_name": environment},
             json={
                 "name": name,
-                "kind": kind,
+                "kind": current or kind,
                 "address": dict(address),
                 "settings": dict(settings or {}),
                 "secret": secret,

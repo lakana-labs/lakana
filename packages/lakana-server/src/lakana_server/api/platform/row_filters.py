@@ -7,6 +7,7 @@ module converts it to and from the form the database stores, like `grants.py`.
 from __future__ import annotations
 
 import uuid
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
@@ -14,12 +15,12 @@ from sqlalchemy.orm import Session
 from lakana_core.auth import PrincipalRef
 from lakana_core.models import RowFilter
 from lakana_core.policy.row_filters import RowFilterService
-from lakana_core.policy.shown import ShownPolicy
+from lakana_core.policy.shown import ROW_FILTER_SORTS, ShownPolicy
 from lakana_server.api.platform.listing import (
+    OneOf,
     OrderParam,
     Page,
     Paging,
-    SortParam,
     get_paging,
 )
 from lakana_server.api.platform.namespace_forms import dotted_namespace, joined_namespace
@@ -149,7 +150,7 @@ def list_row_filters(
     namespace: str | None = None,
     table: str | None = None,
     paging: Paging = Depends(get_paging),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(ROW_FILTER_SORTS)] | None = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: RowFilterService = Depends(get_row_filter_service),

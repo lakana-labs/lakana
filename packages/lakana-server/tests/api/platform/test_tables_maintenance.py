@@ -167,7 +167,7 @@ def test_the_status_names_the_tag_of_a_failed_check_that_maintenance_removed(
     report = status["maintenance"]["report"]
     assert status["status"] == "SUCCEEDED", status
     assert report["tags_removed"] == [tag]
-    assert report["snapshots_expired"] == [failed.snapshot_id]
+    assert report["snapshots_expired"] == [str(failed.snapshot_id)]
 
 
 def test_the_defaults_are_seven_days_five_snapshots_and_seventy_two_hours(

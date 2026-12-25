@@ -8,7 +8,7 @@
       "name": "MariaDB",
       "line": "A MariaDB or MySQL database, read with a user and password."
     },
-    "sqlite-file": {
+    "sqlite_file": {
       "name": "SQLite file",
       "line": "A SQLite file under an ingestion root of the worker."
     },

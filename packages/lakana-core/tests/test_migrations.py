@@ -8180,3 +8180,126 @@ def test_0107_adds_the_worker_that_judges_a_tasks_drift(migrated_db: MigratedDb)
         assert "drift_worker" not in {c["name"] for c in inspect(engine).get_columns("task_runs")}
     finally:
         engine.dispose()
+
+
+_REVISION_0108 = "7e1c4b9d2a58"
+
+
+def test_0108_names_the_runs_somebody_asked_for_on_demand_and_back_by_their_principal(
+    migrated_db: MigratedDb,
+) -> None:
+    """Revision `0108`: `API` and `MANUAL` become `ON_DEMAND`; down, the principal's type decides.
+
+    More runs than one batch holds, and the starts that wait, which the release would drop as
+    unreadable with the old word.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0107)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+    account, person = uuid.uuid4(), uuid.uuid4()
+    before = {
+        uuid.uuid4().hex: (trigger, by)
+        for trigger, by, count in (
+            ("API", account, 2500),
+            ("MANUAL", person, 2600),
+            ("SCHEDULE", account, 3),
+            ("DEPLOY", person, 3),
+            (None, person, 3),
+        )
+        for _ in range(count)
+    }
+    waiting = {
+        "asked": {"trigger": "api", "requested_by": str(account), "merged": 1},
+        "merged": {
+            "trigger": "manual",
+            "requested_trigger": "schedule",
+            "requested_by": str(person),
+            "merged": 2,
+        },
+        "due": {"trigger": "schedule", "requested_trigger": "manual", "requested_by": None},
+    }
+    active_index = "SELECT sql FROM sqlite_master WHERE name = 'ix_runs_one_active'"
+
+    def stored() -> tuple[dict[str, str | None], dict[str, Any], str | None]:
+        """Read every run's trigger, every waiting start and the index of active runs.
+
+        Returns
+        -------
+        tuple
+            The triggers by run id, the starts by job, the index's SQL.
+        """
+        with engine.connect() as connection:
+            return (
+                dict(connection.execute(sa.text("SELECT id, trigger FROM runs")).all()),
+                {
+                    job: json.loads(start)
+                    for job, start in connection.execute(
+                        sa.text("SELECT job, pending_start FROM job_schedules")
+                    )
+                },
+                connection.execute(sa.text(active_index)).scalar_one_or_none(),
+            )
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(sa.text("PRAGMA foreign_keys=OFF"))
+            connection.execute(
+                sa.text(
+                    "INSERT INTO principals (id, type, name, is_active, created_at, updated_at)"
+                    " VALUES (:id, :type, :id, 1, :t, :t)"
+                ),
+                [
+                    {"id": account.hex, "type": "SERVICE_ACCOUNT", "t": _utc_text()},
+                    {"id": person.hex, "type": "USER", "t": _utc_text()},
+                ],
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO runs (id, environment_id, repository_id, job_version_id, kind,"
+                    " selection_json, status, cancel_requested, created_at, triggered_by, job,"
+                    " trigger) VALUES (:id, :id, :id, :id, 'FULL', '{}', 'SUCCEEDED', 0,"
+                    " '2026-12-01 00:00:00', :by, 'refresh', :trigger)"
+                ),
+                [
+                    {"id": run_id, "by": by.hex, "trigger": trigger}
+                    for run_id, (trigger, by) in before.items()
+                ],
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_schedules (id, environment_id, repository_id, job, paused,"
+                    " pending_start) VALUES (:id, :id, :id, :job, 0, :start)"
+                ),
+                [
+                    {"id": uuid.uuid4().hex, "job": job, "start": json.dumps(start)}
+                    for job, start in waiting.items()
+                ],
+            )
+        _, _, index = stored()
+
+        command.upgrade(config, _REVISION_0108)
+
+        renamed = {"API": "ON_DEMAND", "MANUAL": "ON_DEMAND"}
+        triggers, starts, kept = stored()
+        assert triggers == {
+            run_id: renamed.get(trigger or "", trigger) for run_id, (trigger, _) in before.items()
+        }
+        assert starts == {
+            "asked": {**waiting["asked"], "trigger": "on_demand"},
+            "merged": {**waiting["merged"], "trigger": "on_demand"},
+            "due": {**waiting["due"], "requested_trigger": "on_demand"},
+        }
+        assert index is not None and kept == index
+
+        command.downgrade(config, _REVISION_0107)
+
+        triggers, starts, _ = stored()
+        assert triggers == {run_id: trigger for run_id, (trigger, _) in before.items()}
+        assert starts == waiting
+    finally:
+        engine.dispose()

@@ -113,7 +113,7 @@ Run one query on a connection the asset declares and return its result.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `connection` | `str` | required | A connection the asset declares, of kind ``postgresql``, ``mariadb`` or ``sqlite-file``. |
+| `connection` | `str` | required | A connection the asset declares, of kind ``postgresql``, ``mariadb`` or ``sqlite_file``. |
 | `query` | `str` | required | One SQL statement. Values go in ``:name`` placeholders, never into the text. |
 | `params` | `Mapping[str, object] | None` | `None` | The value of each placeholder, such as ``{"since": ctx.watermark(default=...)}``. A `None` value is refused: comparing with NULL matches no row. |
 | `max_rows` | `int` | `10000000` | The most rows read. |
@@ -136,14 +136,14 @@ A connection the asset declares, as the running task may use it.
 | Field | Type | Description |
 |---|---|---|
 | `name` | `str` | Its name. |
-| `kind` | `str` | ``postgresql``, ``mariadb``, ``sqlite-file``, ``http``, ``s3``, ``gcs``, ``azure``, ``directory`` or ``tcp``. |
+| `kind` | `str` | ``postgresql``, ``mariadb``, ``sqlite_file``, ``http``, ``s3``, ``gcs``, ``azure``, ``directory`` or ``tcp``. |
 | `address` | `Mapping[str, object]` | Where the source is (``host``, ``port``, ``database``; ``base_url``; ...). |
 | `settings` | `Mapping[str, object]` | How to reach it (``user``, ``tls``, ``ca_certificate``; ``auth``; ...). |
 | `endpoints` | `tuple[Endpoint, ...]` | Every host and port the connection reaches. |
 | `secret` | `MaskedMapping | None` | Its secret's values (``password``, ``token``, ...), or `None` when it has none. |
 | `proxy_url` | `str | None` | The proxy an HTTPS client of the task goes through (``http``, ``s3``, ``gcs`` and ``azure``). It holds the task's egress token: left out of `repr` and hidden in the task's log. `None` when the task does not run isolated; connect directly then. |
 | `relay_address` | `str | None` | ``lakana-relay:&lt;port&gt;``, which a database client of the task connects to instead of the host (``postgresql``, ``mariadb`` and ``tcp``). `None` when the task does not run isolated; connect directly to `address` then. |
-| `root_path` | `str | None` | The directory or file a ``directory`` or ``sqlite-file`` connection reads, under either runner; `None` for the other kinds. |
+| `root_path` | `str | None` | The directory or file a ``directory`` or ``sqlite_file`` connection reads, under either runner; `None` for the other kinds. |
 
 ## `lakana.ingest.connections.Endpoint`
 

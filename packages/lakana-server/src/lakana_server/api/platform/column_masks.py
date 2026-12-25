@@ -8,6 +8,7 @@ grant.
 from __future__ import annotations
 
 import uuid
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
@@ -15,12 +16,12 @@ from sqlalchemy.orm import Session
 from lakana_core.auth import PrincipalRef
 from lakana_core.models import ColumnMask
 from lakana_core.policy.column_masks import ColumnMaskService
-from lakana_core.policy.shown import ShownPolicy
+from lakana_core.policy.shown import COLUMN_MASK_SORTS, ShownPolicy
 from lakana_server.api.platform.listing import (
+    OneOf,
     OrderParam,
     Page,
     Paging,
-    SortParam,
     get_paging,
 )
 from lakana_server.api.platform.namespace_forms import dotted_namespace, joined_namespace
@@ -157,7 +158,7 @@ def list_column_masks(
     namespace: str | None = None,
     table: str | None = None,
     paging: Paging = Depends(get_paging),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(COLUMN_MASK_SORTS)] | None = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: ColumnMaskService = Depends(get_column_mask_service),

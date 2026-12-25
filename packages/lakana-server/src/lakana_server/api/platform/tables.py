@@ -23,7 +23,7 @@ import struct
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Literal, TypeVar
+from typing import Annotated, Literal, TypeVar
 
 import pyarrow as pa
 import pyarrow.ipc
@@ -44,13 +44,20 @@ from lakana_core.catalog.preview import submit_preview
 from lakana_core.catalog.query_service import QueryService
 from lakana_core.catalog.rebuild import TableRebuild
 from lakana_core.catalog.retention import TableRetention
-from lakana_core.catalog.service import CatalogService, LoadedTable, TableDescription
+from lakana_core.catalog.service import (
+    DROPPED_SORTS,
+    EXPIRING_SORTS,
+    CatalogService,
+    LoadedTable,
+    TableDescription,
+)
 from lakana_core.catalog.table_uploads import MAX_UPLOAD_PARTS, TableUploadService
 from lakana_core.catalog.writes import (
     ExpectedSnapshot,
     WriteResult,
     check_sources,
     parse_expected_snapshot,
+    parse_snapshot_id,
     parse_source_versions,
 )
 from lakana_core.drift.read import ColumnProfileView, TableProfileView
@@ -68,10 +75,10 @@ from lakana_core.projects.definition import (
 from lakana_server.api.platform.catalog import _no_nul
 from lakana_server.api.platform.languages import LANG_DESCRIPTION, reader_languages
 from lakana_server.api.platform.listing import (
+    OneOf,
     OrderParam,
     Page,
     Paging,
-    SortParam,
     get_paging,
 )
 from lakana_server.api.platform.schemas import (
@@ -120,6 +127,7 @@ from lakana_server.api.platform.schemas import (
     TranslationCoverageOut,
     UndropIn,
 )
+from lakana_server.api.platform.snapshot_ids import snapshot_text
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
 from lakana_server.body_limit import streams_its_own_body
@@ -638,7 +646,7 @@ def _to_out(
             ColumnOut(name=c.name, type=c.type, nullable=c.nullable)
             for c in from_iceberg_schema(loaded.metadata.schema())
         ],
-        snapshot_id=loaded.metadata.current_snapshot_id,
+        snapshot_id=snapshot_text(loaded.metadata.current_snapshot_id),
         language=language,
         main_language=loaded.text_language or main_language,
         defined_by=_defined_by_out(row[0]),
@@ -727,7 +735,7 @@ def _describe_out(namespace: str, description: TableDescription) -> TableOut:
         content_message=description.content_message,
         hidden_credentials=description.hidden_credentials,
         credential_message=description.credential_message,
-        snapshot_id=description.snapshot_id,
+        snapshot_id=snapshot_text(description.snapshot_id),
         state=description.state,
         state_message=description.state_message,
         description=description.description,
@@ -1596,7 +1604,7 @@ def get_table_profile(
     env: str,
     path: str,
     name: str,
-    snapshot_id: int,
+    snapshot_id: str,
     principal: PrincipalRef = Depends(get_principal),
     catalog: CatalogService = Depends(get_catalog),
 ) -> TableProfileOut:
@@ -1616,7 +1624,7 @@ def get_table_profile(
     name
         Table name.
     snapshot_id
-        The snapshot profiled.
+        The snapshot profiled, as an answer's `snapshot_id` gives it.
     principal
         The authenticated caller.
     catalog
@@ -1633,9 +1641,11 @@ def get_table_profile(
         Mapped to 404 for no such table or profile.
     lakana_core.errors.PermissionDenied
         Mapped to 403 without READ_TABLE, whether the profile exists or not.
+    lakana_core.errors.ValidationError
+        Mapped to 422 when `snapshot_id` is no snapshot id.
     """
     ref = TableRef(environment=env, namespace=NamespacePath.from_parts(path.split(".")), name=name)
-    return _profile_out(catalog.table_profile(principal, ref, snapshot_id))
+    return _profile_out(catalog.table_profile(principal, ref, parse_snapshot_id(snapshot_id)))
 
 
 def _profile_out(view: TableProfileView) -> TableProfileOut:
@@ -1652,7 +1662,7 @@ def _profile_out(view: TableProfileView) -> TableProfileOut:
         The answer; `columns` is `None` for a profile of a list.
     """
     return TableProfileOut(
-        snapshot_id=view.snapshot_id,
+        snapshot_id=snapshot_text(view.snapshot_id),
         profiled_at=view.profiled_at,
         rows=view.rows,
         sampled=view.sampled,
@@ -1954,8 +1964,8 @@ def get_table_lineage(
             LineageEdgeOut(
                 source_id=str(e.source_id),
                 target_id=str(e.target_id),
-                source_snapshot_id=e.source_snapshot_id,
-                target_snapshot_id=e.target_snapshot_id,
+                source_snapshot_id=snapshot_text(e.source_snapshot_id),
+                target_snapshot_id=snapshot_text(e.target_snapshot_id),
                 query_run_id=None if e.query_run_id is None else str(e.query_run_id),
                 created_at=e.created_at,
                 run_id=None if e.run_id is None else str(e.run_id),
@@ -2618,7 +2628,7 @@ def list_expiring_tables(
     within_days: int | None = Query(default=None),
     namespace: str | None = Query(default=None, max_length=255),
     paging: Paging = Depends(get_paging),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(EXPIRING_SORTS)] | None = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     catalog: CatalogService = Depends(get_catalog),
@@ -2689,7 +2699,7 @@ def list_expiring_tables(
 def list_environment_dropped_tables(
     env: str,
     paging: Paging = Depends(get_paging),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(DROPPED_SORTS)] | None = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     catalog: CatalogService = Depends(get_catalog),
@@ -2755,7 +2765,7 @@ def list_environment_dropped_tables(
 def list_dropped_tables(
     env: str,
     path: str,
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(DROPPED_SORTS)] | None = None,
     order: OrderParam = None,
     paging: Paging = Depends(get_paging),
     principal: PrincipalRef = Depends(get_principal),
@@ -3004,7 +3014,9 @@ async def append_table_data(
             ),
         ),
     )
-    return AppendOut(rows=result.rows, files=result.files, snapshot_id=result.snapshot_id)
+    return AppendOut(
+        rows=result.rows, files=result.files, snapshot_id=snapshot_text(result.snapshot_id)
+    )
 
 
 @router.put(
@@ -3152,7 +3164,7 @@ def _replace_out(result: WriteResult) -> ReplaceOut:
     return ReplaceOut(
         rows=result.rows,
         files=result.files,
-        snapshot_id=result.snapshot_id,
+        snapshot_id=snapshot_text(result.snapshot_id),
         schema_diff=None if result.schema_diff.is_empty() else result.schema_diff.to_json(),
     )
 
@@ -3330,6 +3342,7 @@ async def put_table_upload_part(
 
 @router.post(
     "/{name}/uploads/{upload_id}/commit",
+    status_code=201,
     response_model=ReplaceOut,
     responses=errors(403, 404, 409),
 )
@@ -3555,7 +3568,7 @@ async def merge_table_data(
         ),
     )
     return MergeOut(
-        snapshot_id=result.snapshot_id,
+        snapshot_id=snapshot_text(result.snapshot_id),
         rows_inserted=result.rows_inserted,
         rows_updated=result.rows_updated,
     )
@@ -3702,7 +3715,7 @@ async def write_table_history(
         history=True,
     )
     return HistoryOut(
-        snapshot_id=result.snapshot_id,
+        snapshot_id=snapshot_text(result.snapshot_id),
         versions_opened=result.versions_opened,
         versions_closed=result.versions_closed,
         closed_missing=result.closed_missing,
@@ -3820,7 +3833,10 @@ async def load_table_data(
         else:
             result = catalog.replace(principal, ref, data, expected_snapshot_id=expected)
         return LoadOut(
-            snapshot_id=result.snapshot_id, rows=result.rows, created=created[0], dry_run=False
+            snapshot_id=snapshot_text(result.snapshot_id),
+            rows=result.rows,
+            created=created[0],
+            dry_run=False,
         )
 
     return await _governed_arrow_write(

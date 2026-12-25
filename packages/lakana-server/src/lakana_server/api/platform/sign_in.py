@@ -317,7 +317,9 @@ def redeem_link(
     )
 
 
-@router.post("/setup-link", response_model=IssuedLinkOut, responses=errors(401, 403))
+@router.post(
+    "/setup-link", response_model=IssuedLinkOut, status_code=201, responses=errors(401, 403)
+)
 def issue_setup_link(
     principal: PrincipalRef = Depends(get_principal),
     links: LinkService = Depends(get_link_service),
@@ -345,7 +347,9 @@ def issue_setup_link(
     return IssuedLinkOut(url=issued.url, expires_at=issued.expires_at)
 
 
-@router.post("/local-link", response_model=IssuedLinkOut, responses=errors(401, 403, 404))
+@router.post(
+    "/local-link", response_model=IssuedLinkOut, status_code=201, responses=errors(401, 403, 404)
+)
 def issue_local_link(
     principal: PrincipalRef = Depends(get_principal),
     links: LinkService = Depends(get_link_service),

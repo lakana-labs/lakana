@@ -46,9 +46,9 @@ Answers always carry the ids.
 
 | Question | REST (`GET /api/v1/environments/{env}/graph/...`) | SDK (`client.graph.`) | CLI (`lakana graph ...`) |
 |---|---|---|---|
-| What feeds it, what it feeds | `lineage?node=&direction=up\|down\|both&depth=&lang=&limit=&cursor=` | `lineage(env, node, direction=, depth=, lang=, page_size=)` | `lineage NODE [--column] [--direction] [--depth] [--lang]` |
+| What feeds it, what it feeds | `lineage?node=&direction=upstream\|downstream\|both&depth=&lang=&limit=&cursor=` | `lineage(env, node, direction=, depth=, lang=, page_size=)` | `lineage NODE [--column] [--direction] [--depth] [--lang]` |
 | What lies next to it | `neighbours?node=&kinds=&lang=&limit=&cursor=` | `neighbours(env, node, kinds=, lang=, page_size=)` | `neighbours NODE [--column] [--kind]... [--lang]` |
-| What depends on it | `impact?node=&key=&lang=&limit=&cursor=` | `impact(env, node, key=, lang=, page_size=)` | `impact NODE [--column \| --key] [--lang]` |
+| What depends on it | `impact?node=&is_key=&lang=&limit=&cursor=` | `impact(env, node, key=, lang=, page_size=)` | `impact NODE [--column \| --key] [--lang]` |
 | How two tables join | `join-path?from=&to=&lang=` | `join_path(env, from_table, to_table, lang=)` | `join-path FROM TO [--lang]` |
 
 **Lineage** walks the tables and assets upstream (what feeds the start), downstream (what it
@@ -62,38 +62,38 @@ them: a connection that two assets use does not lead from one to the other. A co
 `connection_kind` is its kind, such as `postgresql`, or `null` when the manifest names a
 connection the environment does not have.
 
-In the CLI's table, the `side` column says where each node lies: `up` feeds the start, `down` is
-fed by it, `both` is on a loop through it, `start` is where the walk began, and `join` is joined to
-a column start by a reference. A job or a connection takes the side and distance of the nearest
-asset it runs or that reads through it, and is `join` when its assets lie both up and down; those
-of a start asset are `up`. With `-o json`, the edges say the same. Both commands show a table's
-label in the language `--lang` asks for. The CLI's table lists the nodes by distance, then kind,
-then name; JSON and the SDK keep the server's order (by distance, then node id), which the cursors
-follow.
+In the CLI's table, the `side` column says where each node lies: `upstream` feeds the start,
+`downstream` is fed by it, `both` is on a loop through it, `start` is where the walk began, and
+`join` is joined to a column start by a reference. A job or a connection takes the side and distance
+of the nearest asset it runs or that reads through it, and is `join` when its assets lie both
+upstream and downstream; those of a start asset are `upstream`. With `-o json`, the edges say the
+same. Both commands show a table's label in the language `--lang` asks for. The CLI's table lists
+the nodes by distance, then kind, then name; JSON and the SDK keep the server's order (by distance,
+then node id), which the cursors follow.
 
 For example, what feeds `gold.fact_sales`, in the two-repository project of
 [Find what a change breaks](../how-to/find-what-a-change-breaks.md):
 
 <!-- source: docs/examples/find-what-a-change-breaks/run.sh#lineage -->
 ```bash
-lakana graph lineage gold.fact_sales --direction up --env dev
+lakana graph lineage gold.fact_sales --direction upstream --env dev
 ```
 
 <!-- output: find-what-a-change-breaks#lineage -->
 ```text
-┏━━━━━━━━━━┳━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━┓
-┃ distance ┃ side  ┃ kind  ┃ name            ┃ label ┃ repository ┃
-┡━━━━━━━━━━╇━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━┩
-│ 0        │ start │ table │ gold.fact_sales │       │ sales      │
-│ 1        │ up    │ asset │ gold.fact_sales │       │ sales      │
-│ 1        │ up    │ table │ bronze.sales    │       │ sales      │
-│ 1        │ up    │ table │ gold.dim_store  │       │ stores     │
-│ 2        │ up    │ asset │ bronze.sales    │       │ sales      │
-│ 2        │ up    │ asset │ gold.dim_store  │       │ stores     │
-│ 2        │ up    │ table │ bronze.stores   │       │ stores     │
-│ 3        │ up    │ asset │ bronze.stores   │       │ stores     │
-└──────────┴───────┴───────┴─────────────────┴───────┴────────────┘
-side: up feeds the start, down is fed by it, both is on a loop through it, join is joined to a column start by a reference. A job or connection takes the side of the nearest asset it runs or serves, and is join when its assets lie up and down.
+┏━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━┓
+┃ distance ┃ side     ┃ kind  ┃ name            ┃ label ┃ repository ┃
+┡━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━┩
+│ 0        │ start    │ table │ gold.fact_sales │       │ sales      │
+│ 1        │ upstream │ asset │ gold.fact_sales │       │ sales      │
+│ 1        │ upstream │ table │ bronze.sales    │       │ sales      │
+│ 1        │ upstream │ table │ gold.dim_store  │       │ stores     │
+│ 2        │ upstream │ asset │ bronze.sales    │       │ sales      │
+│ 2        │ upstream │ asset │ gold.dim_store  │       │ stores     │
+│ 2        │ upstream │ table │ bronze.stores   │       │ stores     │
+│ 3        │ upstream │ asset │ bronze.stores   │       │ stores     │
+└──────────┴──────────┴───────┴─────────────────┴───────┴────────────┘
+side: upstream feeds the start, downstream is fed by it, both is on a loop through it, join is joined to a column start by a reference. A job or connection takes the side of the nearest asset it runs or serves, and is join when its assets lie upstream and downstream.
 ```
 
 The runs record a lineage of their own, shown per table by `lakana table lineage`; this one comes
@@ -128,7 +128,7 @@ page for you.
 ## Impact
 
 **Impact** lists everything the projects declare that depends on a table, a column or a table's
-declared key (`key=true`, `--key`; refused for a column, and for a table that declares no key).
+declared key (`is_key=true`, `--key`; refused for a column, and for a table that declares no key).
 The start is a table or a column. The answer holds:
 
 - the references to it, and their generated `ref_` checks;
