@@ -70,11 +70,11 @@ fi
 # says why and what to do. Its token is issued for this script; in CI it comes from a secret.
 capture_start
 # docs:start ci-account
-lakana principal create ci-deploy --type service-account
+lakana principal create ci-deploy --type SERVICE_ACCOUNT
 lakana grant create --principal ci-deploy --action DEPLOY --kind ENVIRONMENT --env dev
 # docs:end ci-account
 capture_end
-grep -Fq 'Created service-account ci-deploy' "$captured"
+grep -Fq 'Created service account ci-deploy' "$captured"
 ci_token=$(lakana --output json token issue ci-deploy script | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
 ci_url=$(lakana --output json profile list | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["url"])')
 git commit -q --allow-empty -m "A change"

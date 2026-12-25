@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import IO, Any, Literal
+from typing import IO, Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.orm import Session
@@ -16,6 +16,7 @@ from lakana_core.auth import PrincipalRef
 from lakana_core.batches import result_part_location
 from lakana_core.catalog.preview import PREVIEW_ROW_LIMIT, previewed_table
 from lakana_core.catalog.query_service import (
+    QUERY_SORTS,
     QueryListItem,
     QueryService,
     WriteTarget,
@@ -29,10 +30,10 @@ from lakana_core.secrets.keys import KeyProvider
 from lakana_core.storage.base import Storage
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.api.platform.listing import (
+    OneOf,
     OrderParam,
     Page,
     Paging,
-    SortParam,
     get_paging,
     split_values,
 )
@@ -45,6 +46,7 @@ from lakana_server.api.platform.schemas import (
     QuerySubmitOut,
     ResultPageOut,
 )
+from lakana_server.api.platform.snapshot_ids import snapshot_text, with_snapshot_texts
 from lakana_server.api.responses import ErrorOut, errors
 from lakana_server.api.routing import AuthenticateFirstRoute
 from lakana_server.concurrency import OPEN_RESULT_FILES_PER_PRINCIPAL, ThreadSafeConcurrencyLimiter
@@ -121,10 +123,10 @@ def _status_out(
         peak_memory_bytes=run.peak_memory_bytes,
         cpu_seconds=run.cpu_seconds,
         bytes_read=run.bytes_read,
-        snapshot_id=run.snapshot_id,
+        snapshot_id=snapshot_text(run.snapshot_id),
         watermark=run.watermark,
         schema_diff=run.schema_diff,
-        maintenance=run.maintenance,
+        maintenance=with_snapshot_texts(run.maintenance),
         error_cause=run.error_cause,
         origin=run.origin.value,
         sql=run.sql_text if include_sql and run.origin in _SQL_SHOWN else None,
@@ -162,7 +164,7 @@ def get_query_filters(
     submitter: str | None = Query(default=None, max_length=255),
     origin: list[str] = Query(default=[], max_length=16),
     since: datetime | None = None,
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(QUERY_SORTS)] | None = None,
     order: OrderParam = None,
 ) -> QueryFilters:
     """Read the filters and the sort of a list of queries.

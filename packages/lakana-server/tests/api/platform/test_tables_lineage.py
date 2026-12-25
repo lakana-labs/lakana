@@ -61,7 +61,7 @@ def test_upstream_lineage_lists_nodes_and_edges(client: TestClient) -> None:
     assert all(node["kind"] == "TABLE" and node["dropped"] is False for node in body["nodes"])
     [edge] = body["edges"]
     assert (names[edge["source_id"]], names[edge["target_id"]]) == ("gold.src", "gold.t")
-    assert edge["target_snapshot_id"] is not None
+    assert edge["target_snapshot_id"].isdecimal()
     # An Arrow write outside a job: no query run, so no job run either.
     assert edge["run_id"] is None
 

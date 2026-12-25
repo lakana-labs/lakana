@@ -318,7 +318,7 @@ the worker with a message that names the cause:
 
 ### Files on this host
 
-A task reads files on the Docker host through a `directory` or `sqlite-file` connection, which
+A task reads files on the Docker host through a `directory` or `sqlite_file` connection, which
 names an **ingestion root**: a host directory the operator gives a name in `.env`. Nothing else on
 the host is visible to a task. To let tasks read the exports in `/srv/exports`:
 
@@ -1614,7 +1614,7 @@ see [Give a second person access](give-a-second-person-access.md):
 
 <!-- not tested: revokes the bootstrap token of a Docker Compose bundle; `<LAKANA_BOOTSTRAP_PAT_KEY_ID>` is in the reader's own `.env` -->
 ```bash
-lakana principal create alice --type user
+lakana principal create alice --type USER
 lakana token issue alice alice-laptop                        # shown once — save it
 lakana grant create --kind INSTANCE --principal alice --role ADMIN
 lakana login --profile team --url http://127.0.0.1:8000       # overwrite the team profile's own token with alice's

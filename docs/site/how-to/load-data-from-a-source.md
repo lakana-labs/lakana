@@ -22,7 +22,7 @@ bronze with one command ([Loading a local file](../reference/load.md)).
 A Python asset needs `uv` on your machine, and the public package index for `uv lock` and for
 the worker's first build ([Python assets](../reference/python-assets.md#dependencies)).
 
-A `directory` or `sqlite-file` connection reads below an **ingestion root**, a directory that the
+A `directory` or `sqlite_file` connection reads below an **ingestion root**, a directory that the
 operator gives the worker by name. The other kinds need none. For a local instance, name the root
 when you start it:
 
@@ -253,7 +253,7 @@ and how to pause the job.
 | Source | Connection kinds | Helper | Template |
 |---|---|---|---|
 | Files in a directory, a bucket or on an HTTPS server | `directory`, `s3`, `gcs`, `azure`, `http` | [`files.read`](../reference/ingest.md#filesread) | `ingest-files` |
-| A table of a database | `postgresql`, `mariadb`, `sqlite-file` | [`sql.read`](../reference/ingest.md#sqlread) | `ingest-sql` |
+| A table of a database | `postgresql`, `mariadb`, `sqlite_file` | [`sql.read`](../reference/ingest.md#sqlread) | `ingest-sql` |
 | A JSON REST API | `http` | [`rest.read`](../reference/ingest.md#restread) | `ingest-rest` |
 | Anything else | any, `tcp` included | [`connections.get`](../reference/connections.md#how-a-task-gets-its-credential) and your own client | none |
 
@@ -308,7 +308,7 @@ needs no server and no password:
 
 <!-- source: docs/examples/ingest-sql/run.sh#connection -->
 ```bash
-lakana connection create source-db --env dev --kind sqlite-file --root landing --path shop.db
+lakana connection create source-db --env dev --kind sqlite_file --root landing --path shop.db
 ```
 
 <!-- output: ingest-sql#connection -->
@@ -349,7 +349,7 @@ lakana table lineage bronze.orders --env dev
 <!-- output: ingest-sql#lineage -->
 ```text
 bronze.orders
-└── connection source-db (sqlite-file)
+└── connection source-db (sqlite_file)
 ```
 
 ### A REST API

@@ -105,6 +105,18 @@ def test_create_without_settings_sends_an_empty_object() -> None:
     assert (body["settings"], body["secret"], body["secret_values"]) == ({}, None, None)
 
 
+def test_create_sends_the_new_spelling_for_an_old_kind_and_warns() -> None:
+    sent: list[httpx.Request] = []
+    with pytest.warns(
+        DeprecationWarning, match='"sqlite-file" is deprecated .* "sqlite_file"'
+    ) as w:
+        _connections(_ANSWER, sent).create(
+            "prod", "shop", kind="sqlite-file", address={"root": "r", "path": "shop.db"}
+        )
+    assert w[0].filename == __file__
+    assert json.loads(sent[0].content)["kind"] == "sqlite_file"
+
+
 def test_update_sends_only_what_changes() -> None:
     sent: list[httpx.Request] = []
     resource = _connections(_ANSWER, sent)

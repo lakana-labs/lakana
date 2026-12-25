@@ -628,7 +628,7 @@ def test_table_append_conforms_a_csv_and_streams_it(tmp_path: Path) -> None:
     """A CSV is cast to the table's types and sent as an Arrow stream."""
     api = FakeApi()
     api.on("GET", f"{_BASE}/sales", json=_TABLE)
-    api.on("POST", f"{_BASE}/sales/data", json={"rows": 2, "files": 1, "snapshot_id": 9})
+    api.on("POST", f"{_BASE}/sales/data", json={"rows": 2, "files": 1, "snapshot_id": "9"})
     csv = tmp_path / "data.csv"
     csv.write_text("region,id\neu,1\n,2\n")
 
@@ -876,7 +876,7 @@ def _append_csv(
     """
     api = FakeApi()
     api.on("GET", f"{_BASE}/sales", json={**_TABLE, "schema": columns})
-    api.on("POST", f"{_BASE}/sales/data", json={"rows": 1, "files": 1, "snapshot_id": 9})
+    api.on("POST", f"{_BASE}/sales/data", json={"rows": 1, "files": 1, "snapshot_id": "9"})
     csv = tmp_path / "data.csv"
     csv.write_text(text)
     result = invoke(
@@ -1065,7 +1065,7 @@ def test_table_replace_conforms_the_file_and_puts_it(tmp_path: Path) -> None:
     api.on(
         "PUT",
         f"{_BASE}/sales/data",
-        json={"rows": 1, "files": 1, "snapshot_id": 4, "schema_diff": None},
+        json={"rows": 1, "files": 1, "snapshot_id": "4", "schema_diff": None},
     )
     csv = tmp_path / "data.csv"
     csv.write_text("id,region\n1,eu\n")
@@ -1094,7 +1094,7 @@ def test_table_replace_conforms_the_file_and_puts_it(tmp_path: Path) -> None:
 def test_table_replace_with_evolve_schema_sends_the_file_as_it_is(tmp_path: Path) -> None:
     """With `--evolve-schema` the file isn't conformed (the table's schema is what changes)."""
     api = FakeApi()
-    api.on("PUT", f"{_BASE}/sales/data", json={"rows": 1, "files": 1, "snapshot_id": 4})
+    api.on("PUT", f"{_BASE}/sales/data", json={"rows": 1, "files": 1, "snapshot_id": "4"})
     csv = tmp_path / "data.csv"
     csv.write_text("id,extra\n1,x\n")
 
@@ -1122,7 +1122,7 @@ def test_table_merge_conforms_the_file_and_posts_it_with_the_key(tmp_path: Path)
     api.on(
         "POST",
         f"{_BASE}/sales/merge",
-        json={"snapshot_id": 12, "rows_inserted": 1, "rows_updated": 2},
+        json={"snapshot_id": "12", "rows_inserted": 1, "rows_updated": 2},
     )
     csv = tmp_path / "data.csv"
     csv.write_text("region,id\neu,1\nus,2\n,3\n")
@@ -1177,7 +1177,7 @@ def test_table_append_passes_sources_through(tmp_path: Path) -> None:
     """`--source` on `table append` becomes the route's `source` parameter."""
     api = FakeApi()
     api.on("GET", f"{_BASE}/sales", json=_TABLE)
-    api.on("POST", f"{_BASE}/sales/data", json={"rows": 1, "files": 1, "snapshot_id": 9})
+    api.on("POST", f"{_BASE}/sales/data", json={"rows": 1, "files": 1, "snapshot_id": "9"})
     csv = tmp_path / "data.csv"
     csv.write_text("id,region\n1,eu\n")
 
@@ -1335,7 +1335,7 @@ _LINEAGE = {
             "source_id": "v",
             "target_id": "t",
             "source_snapshot_id": None,
-            "target_snapshot_id": 2,
+            "target_snapshot_id": "2",
             "query_run_id": None,
             "created_at": "2026-09-29T10:00:00Z",
         },
@@ -1395,7 +1395,7 @@ def test_table_lineage_prints_the_declared_connections(tmp_path: Path) -> None:
                     "source_id": source,
                     "target_id": "t",
                     "source_snapshot_id": None,
-                    "target_snapshot_id": 2,
+                    "target_snapshot_id": "2",
                     "query_run_id": None,
                     "created_at": "2026-10-24T10:00:00Z",
                 }
@@ -1459,8 +1459,8 @@ def test_table_lineage_expands_a_self_edge_once_and_omits_the_hidden_line(
                 {
                     "source_id": "t",
                     "target_id": "t",
-                    "source_snapshot_id": 1,
-                    "target_snapshot_id": 2,
+                    "source_snapshot_id": "1",
+                    "target_snapshot_id": "2",
                     "query_run_id": None,
                     "created_at": "2026-09-29T10:00:00Z",
                 }
@@ -2093,7 +2093,7 @@ _SIGNAL = {
     "column": None,
     "state": "fired",
     "effect": "warn",
-    "snapshot_id": 4711,
+    "snapshot_id": "4711",
     "observed_at": "2026-11-03T06:00:00Z",
     "observed": {"added": 120, "total": 120},
     "band": {"low": 9800.0, "high": 10400.0, "median": 10100.0},
@@ -2292,7 +2292,7 @@ def test_table_health_signals_json_keeps_the_page(tmp_path: Path) -> None:
         "--signals",
     )
     assert result.exit_code == 0, result.stderr
-    assert json.loads(result.stdout)["items"][0]["snapshot_id"] == 4711
+    assert json.loads(result.stdout)["items"][0]["snapshot_id"] == "4711"
 
 
 def test_table_health_does_not_say_values_are_hidden_when_they_are_not(tmp_path: Path) -> None:

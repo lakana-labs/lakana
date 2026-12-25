@@ -222,7 +222,7 @@ def test_drift_in_an_instance_file_names_the_instance(session: Session) -> None:
         (
             _PROD + "grants:\n  - {to: service:ghost, role: VIEWER, on: prod}",
             "access.yaml: grants[0] (line 4): no active service account ghost; create it with "
-            "lakana principal create ghost --type service-account, or manage instance and list "
+            "lakana principal create ghost --type SERVICE_ACCOUNT, or manage instance and list "
             "it under service_accounts",
         ),
         (

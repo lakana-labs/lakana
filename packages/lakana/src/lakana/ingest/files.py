@@ -68,7 +68,7 @@ KINDS = ("http", "s3", "gcs", "azure", "directory")
 _OTHER_HELPER = {
     "postgresql": "sql.read",
     "mariadb": "sql.read",
-    "sqlite-file": "sql.read",
+    "sqlite_file": "sql.read",
     "tcp": "connections.get with the team's own driver",
 }
 

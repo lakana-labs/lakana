@@ -114,7 +114,7 @@ declares (`@asset(connections=["crm-db"])`), and nothing else:
   it only if it takes the host name apart from the address it dials; for a `tcp` connection that
   is up to its driver ([the SQL Server recipe](read-from-a-sql-server-database.md#tls) shows one
   that does).
-- **Directories** (`directory` and `sqlite-file` connections) are read-only mounts from
+- **Directories** (`directory` and `sqlite_file` connections) are read-only mounts from
   `LAKANA_LAUNCHER__INGESTION_ROOTS` (see [Ingestion roots](#ingestion-roots)); the task reads its
   connection at `/ingest/<root>/<path>`. The launcher mounts the **whole root**, so a task can
   also read the other paths under that root, those of other connections included. Give each
@@ -235,7 +235,7 @@ Every variable is also in the [settings reference](../reference/settings.md).
 | `LAKANA_RUN__TASK_MEMORY` | `2GB` | A task's and a build's memory, outside the worker's own limit. |
 | `LAKANA_RUN__TASK_CPUS` | `1` | A task's and a build's CPUs. |
 | `LAKANA_RUN__TASK_PIDS` | `256` | A task's and a build's most processes. |
-| `LAKANA_RUN__INGESTION_ROOTS` | none | Local runner only: host directories, by name, that a `directory` or `sqlite-file` connection reads. The docker runner ignores it; see [Ingestion roots](#ingestion-roots). |
+| `LAKANA_RUN__INGESTION_ROOTS` | none | Local runner only: host directories, by name, that a `directory` or `sqlite_file` connection reads. The docker runner ignores it; see [Ingestion roots](#ingestion-roots). |
 
 `LAKANA_RUN__VENV_BUILD_TIMEOUT`, `LAKANA_RUN__VENV_MAX_BYTES`, `LAKANA_RUN__KILL_GRACE` and
 `LAKANA_RUN__INDEX_URL` apply to both runners. `LAKANA_RUN__VENV_CACHE`, `LAKANA_RUN__VENV_KEEP` and
@@ -267,7 +267,7 @@ first two. Keep your additions when you replace `compose.yaml` on an upgrade.
 | `LAKANA_LAUNCHER__MAX_PIDS` | `4096` | The most processes one task or build may ask for. |
 | `LAKANA_LAUNCHER__NETWORK_RANGE` | `10.207.0.0/16` | The private IPv4 range (a `/24` or larger) that each task and build network gets 8 addresses from. |
 | `LAKANA_LAUNCHER__EGRESS_REFUSED` | none (from `LAKANA_EGRESS_REFUSED` in `.env`) | Address ranges builds, tasks and connection tests never reach, besides Docker's gateways and the ranges always refused: comma-separated CIDR ranges or addresses, at most 64, such as `192.168.1.0/24,10.0.0.7`. List the Docker host's LAN address or subnet. A malformed entry stops the launcher, naming it. |
-| `LAKANA_LAUNCHER__INGESTION_ROOTS` | none | Host directories, by name, that a task may read at `/ingest/<name>`, as JSON such as `{"shared": "/srv/landing"}`. A task gets only the roots its `directory` and `sqlite-file` connections name. |
+| `LAKANA_LAUNCHER__INGESTION_ROOTS` | none | Host directories, by name, that a task may read at `/ingest/<name>`, as JSON such as `{"shared": "/srv/landing"}`. A task gets only the roots its `directory` and `sqlite_file` connections name. |
 | `LAKANA_LAUNCHER__PROBE_MAX_ENTRIES` | `100000` | The most entries the start-up check looks at in one ingestion root. |
 | `LAKANA_LAUNCHER__CGROUP_ROOT` | `/sys/fs/cgroup` (the Compose bundle sets `/host/cgroup`) | Where the launcher sees the host's cgroup v2 tree, to read each task container's peak memory and processor time. |
 
@@ -298,7 +298,7 @@ are not given out again until a minute after its egress token expires.
 
 #### Ingestion roots
 
-A `directory` or `sqlite-file` connection names a root (`--address
+A `directory` or `sqlite_file` connection names a root (`--address
 '{"root": "shared", "path": "exports"}'`), and each worker maps that name to a host directory:
 the launcher with `LAKANA_LAUNCHER__INGESTION_ROOTS` for the docker runner, the worker itself with
 `LAKANA_RUN__INGESTION_ROOTS` for the local runner. Both take the same JSON object, such as

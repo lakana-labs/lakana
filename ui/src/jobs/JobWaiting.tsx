@@ -12,7 +12,7 @@ import { StatusLabel } from "../status/StatusLabel";
 import "./jobStrings";
 
 /** The states of a job whose start waits: for the active run, or for the scheduler. */
-const WAITING_STATES: readonly string[] = ["waiting", "waiting to start"];
+const WAITING_STATES: readonly string[] = ["waiting", "waiting_to_start"];
 
 /**
  * Whether a start of the job waits: for the run that holds its project, or, once that has

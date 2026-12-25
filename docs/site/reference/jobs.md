@@ -16,8 +16,8 @@ separate call (`lakana job pause`). Schedule comes first, on demand last.
 | `deploy` | when the job has `on_deploy: true` in this environment: it starts after each deploy that makes another project version current, as the deployer | none |
 | `on_demand` | always: every job can be started through the API, the SDK or the CLI | none |
 
-`next_run_at` is the time the scheduler will fire next, the same value as the job's `next_run_at`;
-a paused schedule fires at no time, so it is `null`.
+`next_run_at` is the time the scheduler will fire next, and the job's `next_run_local` is the same
+moment in the schedule's zone; a paused schedule fires at no time, so it is `null`.
 
 Triggers may gain kinds in a later release, so **a client must ignore a `kind` it does not
 know**. The SDK does so.
@@ -30,10 +30,10 @@ know**. The SDK does so.
 | `GET /api/v1/environments/{env}/jobs/{job}?repository=` | `READ_ENVIRONMENT` | one job, the same body as its entry in the list |
 
 Both answer the fields `name`, `environment`, `repository`, `select`, `upstream`, `downstream`,
-`cron`, `timezone`, `state`, `paused`, `next_run_at`, `next_run_local`, `waiting_for`,
+`state`, `next_run_local`, `waiting_for`,
 `waits_for_run_id`, `last_run_id`, `last_run_status`, `last_run_trigger`, `last_run_at`,
-`waiting_since`, `waiting_trigger`, `paused_by`, `paused_at` and `triggers`. `cron`, `timezone`
-and `state` are unchanged. The pause and resume routes answer the same body.
+`waiting_since`, `waiting_trigger`, `paused_by`, `paused_at` and `triggers`. The schedule itself is
+the trigger of kind `schedule`, and only there. The pause and resume routes answer the same body.
 
 `paused_by` and `paused_at` say who paused a paused schedule and when: the principal's name,
 shown to everyone who may read the environment as a run's `triggered_by` and a deploy's
@@ -42,11 +42,11 @@ deleted, while `paused_at` stays. Both are null for a schedule that is not pause
 clears them.
 
 `waiting_since` and `waiting_trigger` describe a start that waits (the state `waiting` or
-`waiting to start`): when it was first asked for, and what asked for it then (`schedule`, `api`,
-`manual` or `deploy`). A later request merges into the waiting start and keeps both. The run
+`waiting_to_start`): when it was first asked for, and what asked for it then (`schedule`,
+`on_demand` or `deploy`). A later request merges into the waiting start and keeps both. The run
 that begins can run as another trigger: a schedule that merges into a start by hand makes it a
 scheduled run (see [Why is it waiting?](../how-to/why-is-it-waiting.md#a-waiting-job)), while
-`waiting_trigger` still says `manual`. A start that waited from before this field existed and
+`waiting_trigger` still says `on_demand`. A start that waited from before this field existed and
 merged several requests has `waiting_trigger` null, since which came first is not known. Both
 are null for a job with no waiting start. Who asked is not shown; the audit event
 `JOB_START_WAITING` records it.
@@ -60,7 +60,7 @@ do.
 | Command | Shows |
 |---|---|
 | `lakana job list [--env ENV] [--repo REPO]` | one row per job with a `triggers` column that holds each trigger on its own line, for example `schedule 0 6 * * * Europe/Berlin`, `after each deploy` and `on demand`; a paused schedule reads `schedule 0 6 * * * Europe/Berlin (paused)` |
-| `lakana job show NAME [--env ENV] [--repo REPO]` | the job's state, selection and last run, each trigger on its own line with the next run of a schedule, and `notify`: the format and events, with `; via secret NAME` for a caller with the deploy right (see [Get told when a job fails](../how-to/get-told-when-a-job-fails.md#see-where-a-job-reports)); for a job whose start waits, the sentence of what it waits for and a line such as `Waiting since 2026-11-17 09:12 UTC (manual).`; for a paused schedule a line such as `Paused since 2026-11-16 14:20 UTC by ana.nowak.` (`by an account since deleted` once that principal is gone) |
+| `lakana job show NAME [--env ENV] [--repo REPO]` | the job's state, selection and last run, each trigger on its own line with the next run of a schedule, and `notify`: the format and events, with `; via secret NAME` for a caller with the deploy right (see [Get told when a job fails](../how-to/get-told-when-a-job-fails.md#see-where-a-job-reports)); for a job whose start waits, the sentence of what it waits for and a line such as `Waiting since 2026-11-17 09:12 UTC (on_demand).`; for a paused schedule a line such as `Paused since 2026-11-16 14:20 UTC by ana.nowak.` (`by an account since deleted` once that principal is gone) |
 
 With `--output json` both print the whole body, `triggers` included.
 

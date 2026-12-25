@@ -20,9 +20,11 @@ import typer
 from lakana._http import every_page
 from lakana._models import Connection, ConnectionTest, LastConnectionTest
 from lakana.cli import _output
+from lakana.cli._deprecation import notice
 from lakana.cli._paging import ORDER, sort_option
 from lakana.cli._state import CliError, CliState, confirm, resolve_environment, state_of
 from lakana.cli.secrets import read_stdin, read_values
+from lakana.resources.connections import DEPRECATED_KINDS, KINDS_SINCE
 
 connection_app = typer.Typer(
     help="Manage connections: the databases, file stores and APIs assets read from.",
@@ -63,7 +65,7 @@ _DATABASE = ("--host", "--port", "--database", "--user", "--tls", "--ca-file", *
 KIND_OPTIONS: dict[str, tuple[str, ...]] = {
     "postgresql": _DATABASE,
     "mariadb": _DATABASE,
-    "sqlite-file": ("--root", "--path"),
+    "sqlite_file": ("--root", "--path"),
     "http": (
         "--url",
         "--auth",
@@ -148,10 +150,10 @@ _ACCOUNT = Annotated[str | None, typer.Option("--account", help="azure: storage 
 _CONTAINER = Annotated[str | None, typer.Option("--container", help="azure: container.")]
 _ROOT = Annotated[
     str | None,
-    typer.Option("--root", help="sqlite-file, directory: the worker's ingestion root name."),
+    typer.Option("--root", help="sqlite_file, directory: the worker's ingestion root name."),
 ]
 _PATH = Annotated[
-    str | None, typer.Option("--path", help="sqlite-file, directory: relative path in the root.")
+    str | None, typer.Option("--path", help="sqlite_file, directory: relative path in the root.")
 ]
 _USER = Annotated[str | None, typer.Option("--user", help="postgresql, mariadb: user name.")]
 _TLS = Annotated[
@@ -651,7 +653,7 @@ def create(
         typer.Option(
             "--kind",
             help=(
-                "The kind of source: postgresql, mariadb, sqlite-file, http, s3, gcs, azure, "
+                "The kind of source: postgresql, mariadb, sqlite_file, http, s3, gcs, azure, "
                 "directory or tcp, or a kind a newer server adds."
             ),
         ),
@@ -684,6 +686,9 @@ def create(
     given = _given(options)
     _one_secret_way(given)
     state = state_of(ctx)
+    if kind in DEPRECATED_KINDS:
+        old, kind = kind, DEPRECATED_KINDS[kind]
+        notice(state, f"--kind {old}", since=KINDS_SINCE, instead=f"--kind {kind}")
     environment = resolve_environment(state, env)
     address, settings, values = _request_parts(kind, given, str(given.get("--auth", "none")))
     connection = state.client().connections.create(

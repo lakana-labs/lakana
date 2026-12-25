@@ -453,6 +453,8 @@ def test_the_measures_precheck_refuses_a_string_column_and_a_missing_not_over(
         ("count_distinct", "string", True),
         ("count_distinct", "list<long>", True),
         ("none", "boolean", True),
+        ("sum", "geometry(OGC:CRS84)", False),
+        ("count_distinct", "geometry(OGC:CRS84)", True),
     ],
 )
 def test_the_type_rule_of_each_aggregation(

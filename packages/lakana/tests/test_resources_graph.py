@@ -81,12 +81,12 @@ def test_lineage_reads_every_page_into_one_graph() -> None:
         "next_cursor": None,
     }
     graph = _graph([first, second], sent).lineage(
-        "dev", "gold.dim_store", direction="up", depth=2, lang="fr"
+        "dev", "gold.dim_store", direction="upstream", depth=2, lang="fr"
     )
     assert [r.url.path for r in sent] == ["/api/v1/environments/dev/graph/lineage"] * 2
     assert dict(sent[0].url.params) == {
         "node": "gold.dim_store",
-        "direction": "up",
+        "direction": "upstream",
         "depth": "2",
         "lang": "fr",
     }
@@ -182,7 +182,7 @@ def test_impact_sends_the_key_flag_only_when_set() -> None:
     _graph([body], sent).impact("dev", "gold.dim_store")
     assert dict(sent[0].url.params) == {
         "node": "gold.dim_store",
-        "key": "true",
+        "is_key": "true",
         "lang": "de",
         "limit": "9",
     }

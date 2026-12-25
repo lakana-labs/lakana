@@ -124,17 +124,34 @@ def test_profiles_are_listed_newest_first_and_paged(client: TestClient) -> None:
     body = first.json()
     assert set(body) == {"items", "next_cursor"}
     assert body["items"][0] == {
-        "snapshot_id": 13,
+        "snapshot_id": "13",
         "profiled_at": "2026-11-03T06:02:00Z",
         "rows": 500,
         "sampled": None,
         "reference": False,
         "columns": None,
     }
-    assert [item["snapshot_id"] for item in body["items"]] == [13, 12]
+    assert [item["snapshot_id"] for item in body["items"]] == ["13", "12"]
     rest = _get(client, "/profiles", limit=2, cursor=body["next_cursor"]).json()
-    assert [(item["snapshot_id"], item["reference"]) for item in rest["items"]] == [(11, True)]
+    assert [(item["snapshot_id"], item["reference"]) for item in rest["items"]] == [("11", True)]
     assert rest["next_cursor"] is None
+
+
+def test_a_snapshot_id_keeps_every_digit(client: TestClient) -> None:
+    _table(client)
+    _stored(client, 2**63 - 1, 0)
+    [listed] = _get(client, "/profiles").json()["items"]
+    assert listed["snapshot_id"] == "9223372036854775807"
+    shown = _get(client, f"/profiles/{listed['snapshot_id']}")
+    assert (shown.status_code, shown.json()["snapshot_id"]) == (200, listed["snapshot_id"])
+
+
+@pytest.mark.parametrize("wrong", ["eleven", "-1", "011", "1.0", "9223372036854775808"])
+def test_a_path_that_names_no_snapshot_id_is_refused(client: TestClient, wrong: str) -> None:
+    _table(client)
+    refused = _get(client, f"/profiles/{wrong}")
+    assert refused.status_code == 422, refused.text
+    assert "snapshot_id must be a snapshot id" in refused.json()["detail"]
 
 
 def test_a_limit_above_1000_is_refused(client: TestClient) -> None:
@@ -150,7 +167,7 @@ def test_a_profile_shows_its_columns(client: TestClient) -> None:
     answer = _get(client, "/profiles/11")
     assert answer.status_code == 200, answer.text
     body = answer.json()
-    assert (body["snapshot_id"], body["rows"]) == (11, 500)
+    assert (body["snapshot_id"], body["rows"]) == ("11", 500)
     ids, note = body["columns"]
     assert ids == {
         "name": "id",

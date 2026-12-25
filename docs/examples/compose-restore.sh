@@ -11,7 +11,7 @@
 before=$(lakana --output json runs list --env dev)
 # What the restore must bring back besides the rows: a grant, a secret, a table of the second
 # environment (its storage secret decrypts only with the master key of .env), the table's snapshot.
-lakana principal create drill-reader --type user >/dev/null
+lakana principal create drill-reader --type USER >/dev/null
 lakana grant create --principal drill-reader --role ANALYST --kind ENVIRONMENT --env dev >/dev/null
 printf '{"token": "drill"}' | lakana secret create drill-secret --env dev --values-stdin >/dev/null
 lakana table create bronze.drill --env prod --column id:long >/dev/null

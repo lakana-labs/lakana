@@ -348,7 +348,7 @@ def test_a_bound_task_token_uploads_only_its_own_asset(bound: Bound) -> None:
     taken = bound.client.post(f"{tables}/scores/uploads/{upload}/commit", headers=AUTH_HEADER)
     assert taken.status_code == 404
     committed = bound.client.post(f"{tables}/scores/uploads/{upload}/commit", headers=bound.headers)
-    assert committed.status_code == 200, committed.text
+    assert committed.status_code == 201, committed.text
     assert committed.json()["rows"] == 2
 
 
@@ -1117,7 +1117,7 @@ def test_a_tasks_upload_records_the_files_it_read(bound: Bound, method: str, pat
     _declare_connections(bound, ["exports"])
     response = _send(bound, method, path, _ipc_with([2], _record(_RECORD)), bound.headers)
     assert response.status_code == 200, response.text
-    assert _recorded(bound) == [("exports", "a.csv", response.json()["snapshot_id"])]
+    assert _recorded(bound) == [("exports", "a.csv", int(response.json()["snapshot_id"]))]
 
 
 def test_a_user_upload_with_a_record_is_refused_naming_the_cause(bound: Bound) -> None:

@@ -4,7 +4,6 @@ import i18next from "i18next";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 
-import type { JobOut } from "../api/jobs";
 import { aJob } from "../test/jobs";
 import { type FakeRoute, fakeServer } from "../test/server";
 import { expectServerSorts } from "../test/sorting";
@@ -96,12 +95,8 @@ function rowOf(job: string): HTMLElement {
   return row;
 }
 
-const BY_HAND: Partial<JobOut> = {
-  cron: null,
-  timezone: null,
-  next_run_at: null,
-  triggers: [{ kind: "on_demand" }],
-};
+/** A job without a schedule. */
+const BY_HAND = { cron: null };
 
 describe("AllJobs", () => {
   it("lists jobs of every environment sorted by name, repository and environment", async () => {
@@ -223,11 +218,11 @@ describe("AllJobs", () => {
             waiting_for: { code: "job_waits", message },
             waits_for_run_id: "1b2c3d4e",
             waiting_since: "2026-11-17T09:12:00Z",
-            waiting_trigger: "manual",
+            waiting_trigger: "on_demand",
           }),
           aJob({
             name: "about_to_start",
-            state: "waiting to start",
+            state: "waiting_to_start",
             waiting_for: { code: "job_starts_soon", message: "It begins within a few seconds." },
           }),
           aJob({ name: "fresh", last_run_id: null, last_run_status: null, last_run_at: null }),

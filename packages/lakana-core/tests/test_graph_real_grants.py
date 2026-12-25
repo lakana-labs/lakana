@@ -199,7 +199,7 @@ def test_the_grants_cost_the_same_statements_for_twenty_assets_or_two_hundred(
             # The whole answer on one page: every downstream table and asset is on it.
             return _service(star).impact(reader, "dev", "gold.fact_sales")
         return _service(star).lineage(
-            reader, "dev", "gold.fact_sales", direction=LineageWay.DOWN, depth=1, limit=1
+            reader, "dev", "gold.fact_sales", direction=LineageWay.DOWNSTREAM, depth=1, limit=1
         )
 
     _fan(star, 20, "a")
@@ -211,7 +211,7 @@ def test_the_grants_cost_the_same_statements_for_twenty_assets_or_two_hundred(
         downstream = [n for n in seen if (n.reason or "").startswith("downstream")]
         assert len(downstream) == (0 if scope == "fact_only" else 400)
         return
-    seen = _service(star).lineage(reader, "dev", "gold.fact_sales", direction=LineageWay.DOWN)
+    seen = _service(star).lineage(reader, "dev", "gold.fact_sales", direction=LineageWay.DOWNSTREAM)
     assert len(seen.nodes) == (1 if scope == "fact_only" else 401)
 
 

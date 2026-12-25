@@ -118,8 +118,8 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `owner` | query | no | text or null | Only this principal's tokens. |
-| `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `owner`, `name`, `last_used` or `expires`; a token never used or that never ends comes last. |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` and `last_used`, `asc` for the others. |
+| `sort` | query | no | one of `created`, `owner`, `name`, `last_used`, `expires` or null | What the list is sorted by: `created` (the default), `owner`, `name`, `last_used` or `expires`; a token never used or that never ends comes last. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `created` and `last_used`, `asc` for the others. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 

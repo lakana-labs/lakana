@@ -16,6 +16,8 @@ from pyiceberg.types import (
     DoubleType,
     FixedType,
     FloatType,
+    GeographyType,
+    GeometryType,
     IcebergType,
     IntegerType,
     ListType,
@@ -93,7 +95,17 @@ def test_read_fields_keeps_ids_names_and_order() -> None:
     )
 
 
-@pytest.mark.parametrize("field_type", [TimestampNanoType(), TimestamptzNanoType(), UnknownType()])
+@pytest.mark.parametrize(
+    "field_type",
+    [
+        TimestampNanoType(),
+        TimestamptzNanoType(),
+        UnknownType(),
+        GeometryType("EPSG:4326"),
+        GeographyType(),
+    ],
+    ids=str,
+)
 def test_a_type_duckdb_cannot_read_here_refuses_the_table(field_type: IcebergType) -> None:
     """Fail closed with the column and the type, rather than leave the column out.
 

@@ -78,7 +78,6 @@ from lakana_core.runs.service import (
     RunView,
     authorize_run_read,
     job_missing_message,
-    trigger_of,
 )
 from lakana_core.runs.waiting import (
     JOB_STARTS_SOON,
@@ -97,10 +96,10 @@ logger = logging.getLogger(__name__)
 STATE_SCHEDULED = "scheduled"
 STATE_PAUSED = "paused"
 STATE_WAITING = "waiting"
-STATE_STARTING = "waiting to start"
-STATE_NO_SCHEDULE = "no schedule"
-STATE_NO_RUN_PRINCIPAL = "no run principal"
-STATE_RUN_PRINCIPAL_UNUSABLE = "run principal unusable"
+STATE_STARTING = "waiting_to_start"
+STATE_NO_SCHEDULE = "no_schedule"
+STATE_NO_RUN_PRINCIPAL = "no_run_principal"
+STATE_RUN_PRINCIPAL_UNUSABLE = "run_principal_unusable"
 
 _ATTEMPTS = 3
 """How often a start tries again when the run it waited for ended before the wait was recorded,
@@ -130,7 +129,7 @@ class WaitingStart:
     waits_for_run_id
         The active run it waits for.
     trigger
-        ``schedule``, ``api``, ``manual`` or ``deploy``: the latest request's, unless a scheduled
+        ``schedule``, ``on_demand`` or ``deploy``: the latest request's, unless a scheduled
         start waits (a start by hand or by a deploy then adds to it).
     requested_at
         When it was first requested (a later request that merges into it does not change this).
@@ -246,8 +245,8 @@ class JobView:
     timezone
         The schedule's IANA zone, or `None` without a schedule.
     state
-        ``scheduled``, ``paused``, ``waiting``, ``waiting to start``, ``no schedule`` or
-        ``no run principal`` or ``run principal unusable``.
+        ``scheduled``, ``paused``, ``waiting``, ``waiting_to_start``, ``no_schedule`` or
+        ``no_run_principal`` or ``run_principal_unusable``.
     paused
         Whether the schedule is paused (also when ``waiting`` is shown).
     paused_by
@@ -272,10 +271,10 @@ class JobView:
     last_run_at
         When it was created.
     waiting_since
-        For a waiting start (``waiting`` or ``waiting to start``), when it was first requested;
+        For a waiting start (``waiting`` or ``waiting_to_start``), when it was first requested;
         `None` otherwise, or when the stored time cannot be read. Who asked is never shown.
     waiting_trigger
-        For a waiting start, what first asked for it (``schedule``, ``api``, ``manual``,
+        For a waiting start, what first asked for it (``schedule``, ``on_demand``,
         ``deploy``), the request `waiting_since` names; `None` otherwise, and for a start stored
         before it was recorded that stands for several requests. The run that begins can run as
         another trigger: a schedule that merges into a start by hand makes it a scheduled run.
@@ -771,8 +770,8 @@ class JobService:
             The job's name.
         trigger
             ``schedule`` for the scheduler, ``deploy`` for a start a deploy makes as its
-            deployer (checked for `RUN` like any start with a caller). Left out, it follows the
-            caller: ``api`` for a service account, ``manual`` otherwise.
+            deployer (checked for `RUN` like any start with a caller). Left out, it is
+            ``on_demand``.
         scheduled_for
             For a scheduled start, the time the schedule named.
         missed
@@ -802,7 +801,7 @@ class JobService:
         if trigger is None:
             if p is None:
                 raise TypeError("a start without a caller must have the trigger `schedule`")
-            trigger = trigger_of(p)
+            trigger = RunTrigger.ON_DEMAND
         if (p is None) != (trigger is RunTrigger.SCHEDULE):
             raise TypeError(
                 "the trigger `schedule` is for a start with no caller, and a start with a caller "

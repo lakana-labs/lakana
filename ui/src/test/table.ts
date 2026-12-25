@@ -75,7 +75,7 @@ export const TABLE: TableOut = {
   sql: null,
   references: null,
   hidden_references: 0,
-  snapshot_id: 4821,
+  snapshot_id: "4821",
   state: "published",
   state_message: null,
   description: "Every sale in every store, one row per sale.",
@@ -751,7 +751,7 @@ export function grant(overrides: Partial<GrantOut> = {}): GrantOut {
     principal: {
       id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c01",
       name: "kim.schulz",
-      principal_type: "user",
+      principal_type: "USER",
     },
     group: null,
     role: "ANALYST",
@@ -779,7 +779,7 @@ export const GRANTS: readonly GrantOut[] = [
     principal: {
       id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c02",
       name: "loader",
-      principal_type: "service",
+      principal_type: "SERVICE_ACCOUNT",
     },
     role: null,
     action: "WRITE_TABLE",
@@ -840,7 +840,7 @@ export const MASKS: readonly ColumnMaskOut[] = [
       principal: {
         id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c01",
         name: "kim.schulz",
-        principal_type: "user",
+        principal_type: "USER",
       },
       group: null,
       expression: "sha256(customer_email)",
@@ -1030,7 +1030,7 @@ export function tableRoutes(person = "admin"): Record<string, FakeRoute> {
     [`GET ${TABLE_PATH}/definition/file`]: { status: 200, body: definitionFile() },
     [`GET ${LINEAGE_PATH}`]: (request) => ({
       status: 200,
-      body: request.path.includes("direction=up") ? UP : DOWN,
+      body: request.path.includes("direction=upstream") ? UP : DOWN,
     }),
     [`GET ${TABLE_PATH}/lineage`]: { status: 200, body: RUN_LINEAGE },
     [`GET ${CHECKS_PATH}`]: { status: 200, body: CHECK_HISTORY },

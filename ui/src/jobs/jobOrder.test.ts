@@ -61,7 +61,6 @@ describe("jobOrder", () => {
       repository: "ml",
       environment: "Dev2",
       cron: "0 * * * *",
-      timezone: null,
     });
     const jobs = [shop, books, hourly];
     const by = (sort: string, order: "asc" | "desc" = "asc"): string[] =>

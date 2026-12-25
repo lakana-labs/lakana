@@ -105,7 +105,7 @@ class Connection:
     name
         Its name.
     kind
-        ``postgresql``, ``mariadb``, ``sqlite-file``, ``http``, ``s3``, ``gcs``, ``azure``,
+        ``postgresql``, ``mariadb``, ``sqlite_file``, ``http``, ``s3``, ``gcs``, ``azure``,
         ``directory`` or ``tcp``.
     address
         Where the source is (``host``, ``port``, ``database``; ``base_url``; ...).
@@ -124,7 +124,7 @@ class Connection:
         the host (``postgresql``, ``mariadb`` and ``tcp``). `None` when the task does not run
         isolated; connect directly to `address` then.
     root_path
-        The directory or file a ``directory`` or ``sqlite-file`` connection reads, under either
+        The directory or file a ``directory`` or ``sqlite_file`` connection reads, under either
         runner; `None` for the other kinds.
     """
 

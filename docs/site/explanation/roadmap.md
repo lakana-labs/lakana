@@ -129,13 +129,14 @@ with a recipe for SQL Server (#56), or from a whole star schema, `--template med
 M8d, data modelling (#249), shipped with 0.22.0 (see the
 [notes for 0.22.0](upgrades.md#notes-for-0220)), and M7, the web interface and sign-in, with 0.23.1
 (0.23.0 was tagged but never published; see the
-[notes for 0.23.0](upgrades.md#notes-for-0230)). The next elements are M8 with M12 beside it,
+[notes for 0.23.0](upgrades.md#notes-for-0230)). M8, machine learning (#13), was completed with
+0.25.0 (see the [notes for 0.25.0](upgrades.md#notes-for-0250)). The next elements are M12,
 M8b, M8c, M9, M11, M10, M13 and the release candidates that lead to v1.0.0.
 
 ## To v1.0.0
 
 The order up to v1.0.0 is: M6 ingestion (built), M8d data modelling (built), M7 web interface
-and sign-in (built), M8 (under way), M12 (its first phase beside M8, its second after it), M8b,
+and sign-in (built), M8 machine learning (built), M12 (under way), M8b,
 M8c, M9, M11, M10, M13, and then the release candidates. The plan was changed on 2026-12-06:
 M12 and M13 are new, M10 is now security only, and v1.0.0 comes later than planned before.
 There is no public beta: the 0.x releases are on PyPI for anyone to try, but Lakana has no active
@@ -201,13 +202,11 @@ interface.
    around what the first audience needs. After M7 comes the rest of the plan; the release candidates
    test the interface with real teams before v1.0.0. The web interface ships with 0.23.1 and is off
    by default (`LAKANA_UI__ENABLED`).
-7. **M8, ML (under way).** Experiment tracking, the model registry, and the offline feature store, all
+7. **M8, ML (built).** Experiment tracking, the model registry, and the offline feature store, all
     queryable and tied to commits. The registry is the artifact store of M5c2b. It adds named
     pointers such as `champion`, pinned versions that a consumer can name, and metrics on a
-    version. All its parts come before v1.0.0, with two additions: a safe model format for
-    forecasting libraries (#978) and public run metadata on `ctx` for task code (#979). Done when
-    a model can be traced to the exact code, data and parameters that produced it. Built so far:
-    feature tables and training sets, batched inputs and outputs, and model versions with their
+    version, so a model can be traced to the exact code, data and parameters that produced it.
+    Built: feature tables and training sets, batched inputs and outputs, and model versions with their
     training record, loaded by a scoring asset with exactly their features (`lakana.scoring_set`)
     and pinned by number; pointers such as `champion` and `challenger` per environment, set in
     git and moved by a deploy; a challenger scored in shadow beside the champion in the same run;
@@ -222,12 +221,11 @@ interface.
     their versions, pointers, drift and A/B tests, and compares versions on their metrics and on
     the outcome tables those two functions write; `lakana model compare`, which does the same on
     the command line; and a tutorial in two parts that walks the whole path, from features in gold
-    to an A/B test, and runs end to end as M8's exit test. Still to come before M8 is done: the
-    safe format for forecasting libraries (#978), run metadata on `ctx` (#979) and the open
-    follow-up fixes. See [Machine learning in Lakana](machine-learning.md) for why it is built
-    this way.
-8. **M12, stable contract.** The written stability promise for every public surface (#966), and
-    every surface brought to it before v1.0.0. The first phase runs beside M8: the rules, reserved
+    to an A/B test, and runs end to end as M8's exit test; a safe model format for forecasting
+    libraries (#978); and the run's own details for task code, as `ctx.run` (#979). See
+    [Machine learning in Lakana](machine-learning.md) for why it is built this way.
+8. **M12, stable contract (under way).** The written stability promise for every public
+    surface (#966), and every surface brought to it before v1.0.0. The first phase ran beside M8: the rules, reserved
     names, open value lists, the rule for a client and a server of different versions, and room
     kept for later features. The second phase comes after M8 and before M8b: one shape for lists,
     with paging, a stable error code, the SDK and the CLI made consistent, settings names,

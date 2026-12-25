@@ -15,6 +15,7 @@ import enum
 import json
 import re
 from collections.abc import Mapping
+from datetime import date
 from typing import Any, ClassVar, Literal
 from urllib.parse import urlsplit
 
@@ -32,13 +33,19 @@ class ConnectionKind(enum.StrEnum):
 
     POSTGRESQL = "postgresql"
     MARIADB = "mariadb"
-    SQLITE_FILE = "sqlite-file"
+    SQLITE_FILE = "sqlite_file"
     HTTP = "http"
     S3 = "s3"
     GCS = "gcs"
     AZURE = "azure"
     DIRECTORY = "directory"
     TCP = "tcp"
+
+
+DEPRECATED_KINDS = {"sqlite-file": ConnectionKind.SQLITE_FILE}
+"""Spellings a request may still use for a kind until 1.0.0, deprecated on `DEPRECATED_KINDS_SINCE`
+(#970). Answers never do."""
+DEPRECATED_KINDS_SINCE = date(2026, 12, 23)
 
 
 class _Refusal(ValueError):
@@ -76,8 +83,8 @@ _SETTINGS_MOVING = ("token_url", "ca_certificate", "api_key_in", "auth")
 _TLS_STRENGTH = {"verify-full": 2, "require": 1, "disable": 0}
 
 
-def _kind(kind: ConnectionKind | str) -> ConnectionKind:
-    """Read a kind given as a member or as its REST value.
+def read_kind(kind: ConnectionKind | str) -> ConnectionKind:
+    """Read a kind given as a member, as its REST value or in a deprecated spelling.
 
     Parameters
     ----------
@@ -95,7 +102,7 @@ def _kind(kind: ConnectionKind | str) -> ConnectionKind:
         For a kind Lakana does not know, naming the ones it does.
     """
     try:
-        return ConnectionKind(kind)
+        return DEPRECATED_KINDS.get(kind) or ConnectionKind(kind)
     except ValueError:
         known = ", ".join(member.value for member in ConnectionKind)
         raise ValidationError(f"That is not a connection kind; the kinds are {known}.") from None
@@ -1023,7 +1030,7 @@ def follow_region(
     """
     merged = merge_part(before, changes)
     if (
-        _kind(kind) is ConnectionKind.S3
+        read_kind(kind) is ConnectionKind.S3
         and changes
         and "region" in changes
         and "endpoint" not in changes
@@ -1059,7 +1066,7 @@ def validate_connection(
         Naming the first field that breaks its rule (``address.host``, ``settings.user``), or
         the size limit of both parts together (16 KiB, the CA bundle counted on its own).
     """
-    kind = _kind(kind)
+    kind = read_kind(kind)
     size = _json_size(address) + _json_size(settings)
     if size > MAX_JSON_BYTES:
         raise ValidationError(
@@ -1101,7 +1108,7 @@ def secret_keys(
         (`check_secret_values` enforces it); `tcp` returns two empty sets because its keys
         are the team's own.
     """
-    kind = _kind(kind)
+    kind = read_kind(kind)
     if kind in (ConnectionKind.POSTGRESQL, ConnectionKind.MARIADB):
         return frozenset({"password"}), frozenset()
     if kind is ConnectionKind.HTTP:
@@ -1137,7 +1144,7 @@ def takes_secret(kind: ConnectionKind, settings: Mapping[str, Any]) -> bool:
     bool
         Whether it takes one; `tcp` always may.
     """
-    kind = _kind(kind)
+    kind = read_kind(kind)
     required, optional = secret_keys(kind, settings)
     return kind is ConnectionKind.TCP or bool(required | optional)
 
@@ -1157,7 +1164,7 @@ def single_secret_key(kind: ConnectionKind, settings: Mapping[str, Any]) -> str 
     str or None
         The key; `None` for a kind or auth without a secret.
     """
-    kind = _kind(kind)
+    kind = read_kind(kind)
     if kind is ConnectionKind.AZURE:
         return "account_key"
     if kind is ConnectionKind.TCP:
@@ -1214,7 +1221,7 @@ def check_secret_values(
         exactly one key, a `tcp` key outside its pattern, or an empty value or one larger than
         64 KiB; messages name keys only, and a key that does not look like one is not echoed.
     """
-    kind = _kind(kind)
+    kind = read_kind(kind)
     if kind is ConnectionKind.TCP:
         if not values or len(values) > 16 or not all(_TCP_KEY.match(key) for key in values):
             raise ValidationError(

@@ -37,7 +37,7 @@ _RUN: dict[str, Any] = {
 _WAITING = {
     "job": "daily",
     "waits_for_run_id": _RUN["id"],
-    "trigger": "manual",
+    "trigger": "on_demand",
     "requested_at": "2026-10-14T12:00:01+00:00",
     "requested_by": "admin",
     "scheduled_for": None,
@@ -52,11 +52,7 @@ _JOB: dict[str, Any] = {
     "select": ["silver.*"],
     "upstream": False,
     "downstream": False,
-    "cron": "0 3 * * *",
-    "timezone": "Europe/Berlin",
     "state": "waiting",
-    "paused": False,
-    "next_run_at": "2026-10-15T01:00:00+00:00",
     "next_run_local": "2026-10-15T03:00:00+02:00",
     "waiting_for": {"code": "job_waits", "message": "A start waits."},
     "waits_for_run_id": _RUN["id"],
@@ -134,10 +130,8 @@ def test_list_pause_and_resume_read_a_job() -> None:
     assert jobs[0].waiting_for is not None and jobs[0].waiting_for.code == "job_waits"
     assert jobs[0].select == ("silver.*",)
     assert seen[0].url.params["repository"] == "analytics"
-    paused = _jobs(200, {**_JOB, "paused": True, "state": "paused"}, seen).pause(
-        "dev", "analytics", "daily"
-    )
-    assert paused.paused and seen[-1].url.path.endswith("/jobs/daily/pause")
+    paused = _jobs(200, {**_JOB, "state": "paused"}, seen).pause("dev", "analytics", "daily")
+    assert paused.state == "paused" and seen[-1].url.path.endswith("/jobs/daily/pause")
     resumed = _jobs(200, _JOB, seen).resume("dev", "analytics", "daily")
     assert resumed.name == "daily" and seen[-1].url.path.endswith("/jobs/daily/resume")
 
@@ -320,7 +314,6 @@ def test_a_paused_job_reads_who_paused_it_and_since_when_and_an_older_server_rea
     """The pause's principal and time, `None` from a server without them."""
     body = {
         **_JOB,
-        "paused": True,
         "state": "paused",
         "paused_by": "maria.keller",
         "paused_at": "2026-10-14T08:30:00+00:00",

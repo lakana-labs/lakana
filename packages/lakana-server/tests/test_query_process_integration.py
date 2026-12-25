@@ -40,7 +40,12 @@ from lakana_core.storage.resolver import StorageResolver
 from lakana_worker.executor import KILLED_FROM_OUTSIDE_MESSAGE
 from lakana_worker.poller import poll_once
 from lakana_worker.query_process import REGISTRY, QueryChild
-from tests.integration_helpers import backend_pid, unique_name, wait_for_lock_waiter
+from tests.integration_helpers import (
+    backend_pid,
+    snapshot_number,
+    unique_name,
+    wait_for_lock_waiter,
+)
 from tests.python_asset_helpers import (
     QueryStack,
     bound_attempt,
@@ -171,7 +176,7 @@ def test_a_write_commits_after_a_complete_stream(stack: QueryStack) -> None:
     assert (status.status, status.rows_written) == ("SUCCEEDED", 3)
     assert status.snapshot_id is not None
     assert rows.column("id").to_pylist() == [10, 20, 30]
-    assert stack.row(run.id).snapshot_id == status.snapshot_id
+    assert stack.row(run.id).snapshot_id == snapshot_number(status.snapshot_id)
 
 
 _REAL_STREAM_QUERY = pipeline.stream_query

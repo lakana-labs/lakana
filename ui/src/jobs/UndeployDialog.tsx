@@ -9,7 +9,7 @@ import { type JSX, useCallback, useEffect, useRef, useState } from "react";
 import { Form, Heading } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 
-import { type JobOut, listJobs, undeploy } from "../api/jobs";
+import { type JobOut, listJobs, scheduleOf, undeploy } from "../api/jobs";
 import { TypedName, typedMatches } from "../access/TypedName";
 import { ReadFailed } from "../catalog/ReadFailed";
 import { useAfter } from "../queries/useAfter";
@@ -41,10 +41,10 @@ export interface UndeployDialogProps {
 
 /**
  * The states the server gives a job whose start is pending (`waiting` for the active run,
- * `waiting to start` once that run ended): the undeploy drops that start. `waiting_since` is no
+ * `waiting_to_start` once that run ended): the undeploy drops that start. `waiting_since` is no
  * sign of it, as the server leaves it null when the start's stored time cannot be read.
  */
-const PENDING_START_STATES: readonly string[] = ["waiting", "waiting to start"];
+const PENDING_START_STATES: readonly string[] = ["waiting", "waiting_to_start"];
 
 /**
  * What goes with one job, in words: the job, its schedule when it has one here, and a start
@@ -54,7 +54,7 @@ const PENDING_START_STATES: readonly string[] = ["waiting", "waiting to start"];
  * @returns The key of its line.
  */
 function jobLine(job: JobOut): string {
-  const scheduled = job.cron !== null;
+  const scheduled = scheduleOf(job) !== null;
   const waiting = PENDING_START_STATES.includes(job.state);
   if (scheduled) {
     return waiting

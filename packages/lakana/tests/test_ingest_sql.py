@@ -634,7 +634,7 @@ def test_a_connection_of_another_kind_names_the_helper(driver: _Driver) -> None:
 
     with pytest.raises(
         ConnectionSetupError,
-        match=r"sql.read reads postgresql, mariadb and sqlite-file connections; `landing` is s3",
+        match=r"sql.read reads postgresql, mariadb and sqlite_file connections; `landing` is s3",
     ) as caught:
         sql.read("landing", "SELECT 1")
     # The connection's kind is its configuration: fixing the connection is the fix.
@@ -922,7 +922,7 @@ def test_a_nan_in_a_decimal_column_is_named() -> None:
 
 @pytest.fixture
 def lite(tmp_path: Path) -> Path:
-    """Declare `local-db`, a ``sqlite-file`` connection on ``<root>/data/app.db``.
+    """Declare `local-db`, a ``sqlite_file`` connection on ``<root>/data/app.db``.
 
     Parameters
     ----------
@@ -938,14 +938,14 @@ def lite(tmp_path: Path) -> Path:
     (root / "data").mkdir(parents=True)
     body = {
         "name": "local-db",
-        "kind": "sqlite-file",
+        "kind": "sqlite_file",
         "address": {"root": "shared", "path": "data/app.db"},
         "settings": {},
         "endpoints": [],
         "secret": None,
     }
     routing = {
-        "kind": "sqlite-file",
+        "kind": "sqlite_file",
         "root": "shared",
         "root_dir": str(root),
         "path": "data/app.db",
@@ -1060,13 +1060,13 @@ def test_sqlite_reads_of_different_files_on_threads_do_not_see_each_others_files
         _sqlite(root / f"{name}.db", ["CREATE TABLE t(a)", "INSERT INTO t VALUES (1)"])
         bodies[name] = {
             "name": name,
-            "kind": "sqlite-file",
+            "kind": "sqlite_file",
             "address": {"root": "shared", "path": f"{name}.db"},
             "settings": {},
             "endpoints": [],
             "secret": None,
         }
-        routing[name] = {"kind": "sqlite-file", "root_dir": str(root), "path": f"{name}.db"}
+        routing[name] = {"kind": "sqlite_file", "root_dir": str(root), "path": f"{name}.db"}
     _task(bodies, routing)
     for name in names:  # fetched once, before the threads
         sql.read(name, "SELECT a FROM t")
@@ -1235,7 +1235,7 @@ def test_sqlite_never_creates_a_missing_file(lite: Path) -> None:
 
 def test_sqlite_without_an_ingestion_root_in_the_task_description(lite: Path) -> None:
     """An older worker sends no root; the message says to align the versions."""
-    _task({"local-db": _lite_body()}, {"local-db": {"kind": "sqlite-file"}})
+    _task({"local-db": _lite_body()}, {"local-db": {"kind": "sqlite_file"}})
 
     with pytest.raises(UsageError, match="no ingestion root for `local-db`"):
         sql.read("local-db", "SELECT 1")
@@ -1251,7 +1251,7 @@ def _lite_body() -> dict[str, object]:
     """
     return {
         "name": "local-db",
-        "kind": "sqlite-file",
+        "kind": "sqlite_file",
         "address": {"root": "shared", "path": "data/app.db"},
         "settings": {},
         "endpoints": [],
@@ -1277,7 +1277,7 @@ def test_sqlite_on_a_root_this_worker_does_not_have_names_the_setting(
         {"local-db": _lite_body()},
         {
             "local-db": {
-                "kind": "sqlite-file",
+                "kind": "sqlite_file",
                 "root": "shared",
                 "root_dir": str(tmp_path / "gone"),
                 "path": "data/app.db",
@@ -1318,7 +1318,7 @@ def test_sqlite_needs_a_file_path(lite: Path) -> None:
         {"local-db": _lite_body()},
         {
             "local-db": {
-                "kind": "sqlite-file",
+                "kind": "sqlite_file",
                 "root": "shared",
                 "root_dir": str(lite.parent.parent),
                 "path": ".",

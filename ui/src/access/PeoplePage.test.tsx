@@ -355,7 +355,7 @@ describe("PeoplePage's New service account", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        'lakana principal create NAME --type service-account --override-managed --reason "WHY"',
+        'lakana principal create NAME --type SERVICE_ACCOUNT --override-managed --reason "WHY"',
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New service account" })).toBeNull();

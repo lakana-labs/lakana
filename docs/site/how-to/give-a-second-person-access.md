@@ -31,7 +31,7 @@ A person is a principal of the type `user`:
 
 <!-- source: docs/examples/give-access/run.sh#create -->
 ```bash
-lakana principal create alice --type user
+lakana principal create alice --type USER
 ```
 
 <!-- output: give-access#create -->
@@ -45,7 +45,7 @@ It can do nothing yet. Next:
 A principal can do nothing until it has a grant. The command prints the two steps that follow.
 
 A program that signs in with a token of its own, such as a CI job or a scheduled load, gets a
-principal of the type `service-account` instead (`--type service-account`). In the web interface,
+principal of the type `SERVICE_ACCOUNT` instead (`--type SERVICE_ACCOUNT`). In the web interface,
 an administrator creates one under **Settings → Access → People** with **New service account**:
 type its name, then touch your passkey. It can do nothing until it has a grant, as below; its
 token still comes from `lakana token issue`. While an access file manages the instance, the

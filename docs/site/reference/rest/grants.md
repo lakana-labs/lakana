@@ -65,7 +65,7 @@ Answer fields: `GrantOut`
 | `granted_by` | text (uuid) | yes | The principal who created this grant. |
 | `granted_at` | text (date-time) | yes | When this grant was created. |
 | `note` | text or null | no | ``no effect: &lt;ACTION&gt; needs the ADMIN role`` for a single-action grant of `MANAGE_GRANT`, `MANAGE_GROUP` or `MANAGE_TOKEN`, which work only with the `ADMIN` role on the instance; `None` otherwise. |
-| `principal` | `SubjectPrincipalOut` or null | no | Who the principal is by name: its id, name and type (`user` or `service`), or `None` when the grant applies to a group, or when a server read the name just as the principal was deleted. |
+| `principal` | `SubjectPrincipalOut` or null | no | Who the principal is by name: its id, name and type (`USER` or `SERVICE_ACCOUNT`), or `None` when the grant applies to a group, or when a server read the name just as the principal was deleted. |
 | `group` | text or null | no | The name of the group, or `None` when the grant applies to a principal. |
 
 ## `GET /api/v1/grants`
@@ -86,8 +86,8 @@ Parameters:
 | `namespace` | query | no | text or null | The dot-joined namespace of the object filter. |
 | `table` | query | no | text or null | The table of the object filter. |
 | `kind` | query | no | text or null | Only grants on objects of this kind: `INSTANCE`, `ENVIRONMENT`, `NAMESPACE` or `TABLE`. |
-| `sort` | query | no | text or null | What the list is sorted by: `granted` (the default), `who`, `what` or `on`. |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `granted`, `asc` for the others. |
+| `sort` | query | no | one of `granted`, `who`, `what`, `on` or null | What the list is sorted by: `granted` (the default), `who`, `what` or `on`. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `granted`, `asc` for the others. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 

@@ -15,20 +15,26 @@ is always set.
 from __future__ import annotations
 
 import dataclasses
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import SecretStr
 
 from lakana_core.auth import PrincipalRef
-from lakana_core.connections.service import TEST_ALL_MAX, ConnectionService, ConnectionView
+from lakana_core.connections.kinds import DEPRECATED_KINDS, DEPRECATED_KINDS_SINCE
+from lakana_core.connections.service import (
+    CONNECTION_SORTS,
+    TEST_ALL_MAX,
+    ConnectionService,
+    ConnectionView,
+)
 from lakana_core.models import ConnectionTest
 from lakana_server.api.platform.listing import (
     CursorParam,
+    OneOf,
     OrderParam,
     Page,
     Paging,
-    SortParam,
     get_paging,
 )
 from lakana_server.api.platform.schemas import (
@@ -46,6 +52,7 @@ from lakana_server.api.platform.schemas import (
 )
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
+from lakana_server.deprecation import deprecated_input
 from lakana_server.deps import get_connection_service, get_principal
 
 router = APIRouter(
@@ -159,6 +166,7 @@ def _plain(values: dict[str, SecretStr] | None) -> dict[str, str] | None:
 def create_connection(
     environment_name: str,
     body: ConnectionCreate,
+    request: Request,
     principal: PrincipalRef = Depends(get_principal),
     service: ConnectionService = Depends(get_connection_service),
 ) -> ConnectionOut:
@@ -176,7 +184,9 @@ def create_connection(
     named secret does not exist, 409 when the name is taken (or every secret name up to
     `<name>-connection-100` is), and 422 for
     a name, kind, address, settings or secret keys that are not valid, naming the field. Answers
-    500 when the instance has no secrets master key.
+    500 when the instance has no secrets master key. The kind `sqlite-file`, the spelling of
+    `sqlite_file` before 0.26, is still accepted until 1.0.0; the answer then says
+    `sqlite_file` and carries a `Deprecation` header, as a refusal does.
 
     Parameters
     ----------
@@ -184,6 +194,8 @@ def create_connection(
         The environment.
     body
         The connection.
+    request
+        The request, to mark one that uses a deprecated spelling.
     principal
         The authenticated caller.
     service
@@ -194,6 +206,8 @@ def create_connection(
     ConnectionOut
         The created connection.
     """
+    if body.kind in DEPRECATED_KINDS:
+        deprecated_input(request, since=DEPRECATED_KINDS_SINCE)
     view = service.create(
         principal,
         environment_name,
@@ -213,7 +227,7 @@ def create_connection(
 def list_connections(
     environment_name: str,
     paging: Paging = Depends(get_paging),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(CONNECTION_SORTS)] | None = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: ConnectionService = Depends(get_connection_service),
@@ -565,7 +579,7 @@ def get_connection_test(
 def list_all_connections(
     environment: str | None = Query(default=None, max_length=255),
     paging: Paging = Depends(get_paging),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(CONNECTION_SORTS)] | None = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: ConnectionService = Depends(get_connection_service),

@@ -7,7 +7,14 @@
 import { type JSX, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { type JobOut, type JobStartOut, pauseJob, resumeJob, startJob } from "../api/jobs";
+import {
+  type JobOut,
+  type JobStartOut,
+  pauseJob,
+  resumeJob,
+  scheduleOf,
+  startJob,
+} from "../api/jobs";
 import { AskDialog, ControlButton } from "./ControlNote";
 import "./jobStrings";
 
@@ -95,13 +102,13 @@ export function ScheduleButton({
 }: ScheduleButtonProps): JSX.Element | null {
   const { t } = useTranslation();
   const [asking, setAsking] = useState(false);
-  const scheduled = job.triggers.some((trigger) => trigger.kind === "schedule");
-  if (!scheduled || !job.actions.includes(job.paused ? "resume" : "pause")) {
+  const schedule = scheduleOf(job);
+  if (schedule === null || !job.actions.includes(schedule.paused ? "resume" : "pause")) {
     return null;
   }
   return (
     <>
-      {job.paused ? (
+      {schedule.paused ? (
         <ControlButton
           label={t(inRow ? "jobs.list.controls.resume" : "jobs.schedule.resume")}
           {...(inRow

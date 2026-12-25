@@ -1561,7 +1561,7 @@ for (const theme of ["light", "dark"] as const) {
       const facts = page.locator(".jobs-waiting");
       await expect(facts).toContainText("Waiting");
       await expect(facts).toContainText(WAITING_MESSAGE);
-      await expect(facts).toContainText("By hand");
+      await expect(facts).toContainText("On demand");
       await expect(facts.getByRole("link", { name: "Open the run it waits for" })).toBeVisible();
       expect(await violations(page), "the job's page").toEqual([]);
 

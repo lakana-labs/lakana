@@ -121,7 +121,7 @@ so what it may read and write is exactly what you granted that account. An admin
 
 <!-- source: docs/examples/run-a-job/run.sh#bind -->
 ```bash
-lakana principal create etl-dev --type service-account
+lakana principal create etl-dev --type SERVICE_ACCOUNT
 lakana grant create --principal etl-dev --role DATA_ENGINEER --kind ENVIRONMENT --env dev
 lakana deployments set-run-as readings --env dev --principal etl-dev
 ```
@@ -154,7 +154,7 @@ Not shown: repository, last_run. Use --output json to see them.
 ```
 
 `triggers` lists how each job starts: its schedule (marked `(paused)` while paused), `after each deploy` for a job with `on_deploy: true`, and `on demand`, which every job has. The next run is shown in the job's time zone and in UTC. `last_run`, hidden when the terminal is narrow (`--output json` has it), shows the status of the latest
-run and what started it (`schedule`, `api`, `manual` or `deploy`). The list shows every job of the
+run and what started it (`schedule`, `on_demand` or `deploy`). The list shows every job of the
 environment to anyone who may read it; `--repo` limits it to one repository.
 
 | State | Meaning | What to do |
@@ -166,6 +166,9 @@ environment to anyone who may read it; `--repo` limits it to one repository.
 | `no schedule` | The job has no schedule here. It starts only by hand or through the API. | Nothing, or add a schedule. |
 | `no run principal` | It has a schedule, but no principal is bound. | Ask an administrator to bind one. |
 | `run principal unusable` | The bound account is inactive or no longer a service account. | Ask an administrator to bind another. |
+
+The API and `--output json` write these words with underscores: `waiting_to_start`, `no_schedule`,
+`no_run_principal` and `run_principal_unusable`.
 
 `lakana job show NAME` lists each trigger of one job on its own line. The [Jobs reference](../reference/jobs.md) has the fields. Under the table, `lakana job list` prints the sentence of each job that waits or cannot start.
 ["Why is it waiting?"](why-is-it-waiting.md#a-waiting-job) explains each one.
@@ -251,7 +254,7 @@ the environment. The run carries the job, so it shows in `lakana runs show` and 
 lakana --output json runs list --env dev --limit 1
 ```
 
-The fields `job`, `trigger` (`manual` for a person, `api` for a service account, `schedule` for the
+The fields `job`, `trigger` (`on_demand` for a start somebody asked for, `schedule` for the
 timer, `deploy` for a start after a deploy; null for an ad-hoc `lakana run`), `scheduled_for` and `missed` are the last four of the run.
 
 From CI, give the pipeline a service account with `RUN` on the environment and its token (see
@@ -260,7 +263,7 @@ pattern with `DEPLOY`):
 
 <!-- source: docs/examples/run-a-job/run.sh#ci-account -->
 ```bash
-lakana principal create ci-jobs --type service-account
+lakana principal create ci-jobs --type SERVICE_ACCOUNT
 lakana token issue ci-jobs github-jobs
 lakana grant create --principal ci-jobs --action RUN --kind ENVIRONMENT --env dev
 ```
@@ -280,7 +283,8 @@ lakana job run daily_silver --env dev --no-wait
 d47af24f-dea0-48d6-a742-8bf6120986a1
 ```
 
-The run's `trigger` is `api` because the caller is a service account.
+The run's `trigger` is `on_demand`, as for a person's start, and its `triggered_by` is the service
+account, `ci-jobs`.
 
 The same start through the REST API is `POST /api/v1/environments/{env}/jobs/{job}/runs`, with the
 repository as for `POST /runs`. It answers:
@@ -302,7 +306,7 @@ In the web interface, **Run now** on the job's page starts the job at once; it i
 with `RUN` on the environment. The new run shows below the job's runs, and the page says "Started
 a run of" the job. When the project is busy, the page says that the start waits and links to the
 run it waits for. While it waits, the job's **Facts** begin with **Waiting**, what it waits for,
-a link to that run, and when the start was requested and how ("By hand", "Schedule"). The
+a link to that run, and when the start was requested and how ("On demand", "Schedule"). The
 **Runs** tab of the Jobs page lists the waiting start above the runs, as **Waiting**, until it
 becomes a run.
 
@@ -382,7 +386,7 @@ The rules:
 
 <!-- source: docs/examples/run-after-deploy/run.sh#ci-account -->
 ```bash
-lakana principal create ci-deploy --type service-account
+lakana principal create ci-deploy --type SERVICE_ACCOUNT
 lakana grant create --principal ci-deploy --action DEPLOY --kind ENVIRONMENT --env dev
 ```
 

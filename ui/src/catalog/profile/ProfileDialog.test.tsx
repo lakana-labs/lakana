@@ -236,7 +236,7 @@ describe("ProfileDialog", () => {
           status: 200,
           blob: new Blob(
             [
-              `{"items":[{"snapshot_id":${big},"profiled_at":"2026-11-12T06:06:00Z","rows":1200,"sampled":null,"reference":false,"columns":null},{"snapshot_id":${older},"profiled_at":"2026-11-11T06:06:00Z","rows":1100,"sampled":null,"reference":false,"columns":null}],"next_cursor":null}`,
+              `{"items":[{"snapshot_id":"${big}","profiled_at":"2026-11-12T06:06:00Z","rows":1200,"sampled":null,"reference":false,"columns":null},{"snapshot_id":"${older}","profiled_at":"2026-11-11T06:06:00Z","rows":1100,"sampled":null,"reference":false,"columns":null}],"next_cursor":null}`,
             ],
             { type: "application/json" },
           ),

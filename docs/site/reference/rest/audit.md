@@ -24,8 +24,8 @@ Parameters:
 | `principal_name` | query | no | text or null | Only events of the principal of this name; not with `principal_id`. |
 | `since` | query | no | text (date-time) or null | Only return events at or after this time, if given. |
 | `until` | query | no | text (date-time) or null | Only return events at or before this time, if given. |
-| `sort` | query | no | text or null | What the log is sorted by: `occurred` (the default), `event` (the type), `who` (the principal's name; an event of none last) or `on` (the environment, namespace and table; an event on the whole instance first); the events of one value newest first. |
-| `order` | query | no | text or null | For `occurred`, `desc` (the newest first, the default) or `asc` (the oldest first); `asc` by default for the others. |
+| `sort` | query | no | one of `occurred`, `event`, `who`, `on` or null | What the log is sorted by: `occurred` (the default), `event` (the type), `who` (the principal's name; an event of none last) or `on` (the environment, namespace and table; an event on the whole instance first); the events of one value newest first. |
+| `order` | query | no | one of `asc`, `desc` or null | For `occurred`, `desc` (the newest first, the default) or `asc` (the oldest first); `asc` by default for the others. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 

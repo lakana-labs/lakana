@@ -770,6 +770,8 @@ jobs:
             packages/lakana-core/tests/test_projects_glossary.py
             packages/lakana-core/tests/test_runs_failures.py
             packages/lakana-core/tests/test_table_drift.py
+            packages/lakana-server/tests/api/platform/test_list_filters.py
+            packages/lakana-server/tests/api/platform/test_snapshot_ids.py
             packages/lakana-server/tests/api/platform/test_tables_definition.py
             packages/lakana-server/tests/test_configuration.py
             packages/lakana-server/tests/test_errors.py

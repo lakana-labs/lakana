@@ -18,14 +18,19 @@ export interface PreviewText {
 }
 
 /**
- * The binary types, whose cells the server sends as `{"binary": <bytes>}`: Arrow's names, and
- * the SQL names, in any case.
+ * The binary types, whose cells the server sends as `{"binary": <bytes>}`: Arrow's names, the
+ * SQL names, in any case, and a type this release does not know (`extension<...>`, a geometry
+ * for example), which the server sends by what it is stored as.
  */
 const BINARY_TYPE =
-  /^(?:binary|large_binary|binary_view|fixed_size_binary|blob|bytea|varbinary)(?![\w])/i;
+  /^(?:(?:binary|large_binary|binary_view|fixed_size_binary|blob|bytea|varbinary)(?![\w])|extension<)/i;
 
-/** The string types, whose cut cells keep a prefix: `{"cut": true, "text": <prefix>}`. */
-const STRING_TYPE = /^(?:string|large_string|string_view|utf8|large_utf8|varchar|text)$/i;
+/**
+ * The string types, whose cut cells keep a prefix: `{"cut": true, "text": <prefix>}`, and a type
+ * this release does not know, which may be stored as text.
+ */
+const STRING_TYPE =
+  /^(?:(?:string|large_string|string_view|utf8|large_utf8|varchar|text)$|extension<)/i;
 
 /**
  * The number types, whose cells a data grid aligns to the right: Arrow's names (`int64`,

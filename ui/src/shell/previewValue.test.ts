@@ -6,6 +6,17 @@ import { isNumberType, previewValue } from "./previewValue";
 const t = i18next.t.bind(i18next);
 
 describe("previewValue", () => {
+  it("reads the server's markers in a column of a type it does not know", () => {
+    const type = "extension<arrow.opaque[storage_type=binary, type_name=geometry]>";
+    expect(previewValue({ binary: 21 }, type, false, t).text).toBe("binary, 21 bytes");
+    expect(previewValue({ cut: true, text: "abc" }, type, false, t)).toMatchObject({
+      text: "abc",
+      cut: true,
+    });
+    expect(previewValue("a value", type, false, t).text).toBe("a value");
+    expect(isNumberType(type)).toBe(false);
+  });
+
   it("writes binary, null, nested and cut values as text", () => {
     expect(previewValue(null, "string", false, t)).toEqual({
       text: "null",

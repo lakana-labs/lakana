@@ -418,3 +418,19 @@ class HoldPoint:
         """Announce the hold and wait, bounded, to be released."""
         self.reached.set()
         assert self.release.wait(self._timeout), "the hold was never released"
+
+
+def snapshot_number(snapshot_id: str | None) -> int | None:
+    """Read a snapshot id of an API answer, which is text, as the number the database holds.
+
+    Parameters
+    ----------
+    snapshot_id
+        The id of the answer, or `None`.
+
+    Returns
+    -------
+    int or None
+        The number, or `None`.
+    """
+    return None if snapshot_id is None else int(snapshot_id)

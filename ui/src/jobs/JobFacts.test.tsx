@@ -92,9 +92,6 @@ describe("JobFacts", () => {
   it("says when a job has no schedule here", () => {
     renderFacts(
       aJob({
-        cron: null,
-        timezone: null,
-        next_run_at: null,
         triggers: [{ kind: "deploy" }, { kind: "on_demand" }],
       }),
     );
@@ -240,7 +237,7 @@ describe("JobFacts", () => {
         waiting_for: { code: "job_waits", message: "A start waits for run r1." },
         waits_for_run_id: "r1",
         waiting_since: "2026-11-17T09:12:00Z",
-        waiting_trigger: "manual",
+        waiting_trigger: "on_demand",
       }),
     );
 
@@ -250,7 +247,7 @@ describe("JobFacts", () => {
       dateStyle: "medium",
       timeStyle: "short",
     }).format(new Date("2026-11-17T09:12:00Z"));
-    expect(waiting).toHaveTextContent(`Requested ${at} · By hand`);
+    expect(waiting).toHaveTextContent(`Requested ${at} · On demand`);
     // On the page the sentence is in plain sight: no tooltip of its own.
     expect(waiting.querySelector("[data-tip]")).toBeNull();
   });
@@ -277,7 +274,7 @@ describe("JobFacts", () => {
   it("shows the pill once the run has ended and the scheduler begins it, without a link", () => {
     renderFacts(
       aJob({
-        state: "waiting to start",
+        state: "waiting_to_start",
         waiting_for: { code: "job_starts_soon", message: "It begins within a few seconds." },
         waiting_since: null,
         waiting_trigger: null,
@@ -293,7 +290,7 @@ describe("JobFacts", () => {
   it("has no pill when the schedule cannot start, only the reason", () => {
     renderFacts(
       aJob({
-        state: "no run principal",
+        state: "no_run_principal",
         waiting_for: { code: "no_run_principal", message: "No run principal is bound." },
       }),
     );

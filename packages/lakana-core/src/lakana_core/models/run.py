@@ -44,13 +44,13 @@ class RunKind(enum.StrEnum):
 class RunTrigger(enum.StrEnum):
     """What started a run of a job; an ad-hoc `lakana run` has none.
 
-    ``deploy`` is a start that a deploy of the project made for a job with ``on_deploy: true``,
-    as the principal that deployed.
+    ``on_demand`` is a start somebody asked for, a person or a service account; which of the two
+    is what the run's principal says. ``deploy`` is a start that a deploy of the project made for
+    a job with ``on_deploy: true``, as the principal that deployed.
     """
 
     SCHEDULE = "schedule"
-    API = "api"
-    MANUAL = "manual"
+    ON_DEMAND = "on_demand"
     DEPLOY = "deploy"
 
 
@@ -158,10 +158,9 @@ class Run(Base):
     job: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     """The job the run belongs to; null for an ad-hoc `lakana run`."""
     trigger: Mapped[RunTrigger | None] = mapped_column(
-        SAEnum(RunTrigger, native_enum=False, length=8), nullable=True
+        SAEnum(RunTrigger, native_enum=False, length=16), nullable=True
     )
-    """What started it: the schedule, an API call by a service account, or a person by hand.
-    Null for an ad-hoc `lakana run`."""
+    """What started it: the schedule, a request, or a deploy. Null for an ad-hoc `lakana run`."""
     scheduled_for: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     """The time the schedule named, for a scheduled run or one that resumes it; not its start."""
     missed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")

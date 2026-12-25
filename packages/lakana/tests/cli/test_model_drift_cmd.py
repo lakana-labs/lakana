@@ -25,7 +25,7 @@ _FIRED: dict[str, Any] = {
     "alert": "gold.churn_model version 2 (champion): feature tenure drifted from its training data",
     "table": "gold.churn_scores",
     "scoring_set": "customers",
-    "snapshots": {"gold.customers": 21},
+    "snapshots": {"gold.customers": "21"},
     "observed_at": "2026-12-10T06:00:00Z",
 }
 _NULLS: dict[str, Any] = {

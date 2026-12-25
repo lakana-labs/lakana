@@ -119,6 +119,7 @@ from tests.integration_helpers import (
     backend_pid,
     commit_files,
     run_in_thread,
+    snapshot_number,
     task_row,
     thread_result,
     unique_name,
@@ -468,9 +469,11 @@ def _task(
     before = None
     if replaced:
         stack.admin.tables.create(environment, "silver.x", schema=IDS)
-        before = stack.admin.tables.append(
-            environment, "silver.x", pa.table({"id": pa.array([7, 8], pa.int64())})
-        ).snapshot_id
+        before = snapshot_number(
+            stack.admin.tables.append(
+                environment, "silver.x", pa.table({"id": pa.array([7, 8], pa.int64())})
+            ).snapshot_id
+        )
     repository = _deploy(
         stack,
         environment,
@@ -612,7 +615,7 @@ def _snapshot(stack: QueryStack, task: _Task) -> int | None:
     int or None
         The snapshot id.
     """
-    return stack.admin.tables.get(task.environment, "silver.x").snapshot_id
+    return snapshot_number(stack.admin.tables.get(task.environment, "silver.x").snapshot_id)
 
 
 def _outcomes(stack: QueryStack, task: _Task) -> list[tuple[CheckOutcome, RollbackOutcome | None]]:
@@ -1905,17 +1908,19 @@ def test_a_foreign_commit_between_a_tasks_staging_and_its_swap_is_never_under_th
     writer = run_in_thread("task", _on_a_session(stack, _replace(task, [1, 2, 3], task.before)))
     try:
         hold.held()
-        appended = stack.admin.tables.append(
-            task.environment, "silver.x", pa.table({"id": pa.array([99], pa.int64())})
+        appended = snapshot_number(
+            stack.admin.tables.append(
+                task.environment, "silver.x", pa.table({"id": pa.array([99], pa.int64())})
+            ).snapshot_id
         )
     finally:
         hold.release.set()
     lost = thread_result(*writer)
     assert isinstance(lost, ConflictError), lost
     assert _tip(stack, task) is None
-    assert _snapshot(stack, task) == appended.snapshot_id
+    assert _snapshot(stack, task) == appended
     with Session(stack.db) as session:
-        again = cast("WriteResult", _replace(task, [1, 2, 3], appended.snapshot_id)(session))
+        again = cast("WriteResult", _replace(task, [1, 2, 3], appended)(session))
     assert _snapshot(stack, task) == again.snapshot_id
     assert _tip(stack, task) is None  # not this task run's chain: staged on a foreign commit
     # The worker then asks for "changed by another", and the catalog touches nothing.
@@ -2217,7 +2222,9 @@ def _writes(ids: list[int]) -> Step:
             The success, with the snapshot and the rows the server answered.
         """
         written = _upload(ids)(task)
-        return RunOutcome(succeeded=True, snapshot_id=written.snapshot_id, rows=written.rows)
+        return RunOutcome(
+            succeeded=True, snapshot_id=snapshot_number(written.snapshot_id), rows=written.rows
+        )
 
     return step
 
@@ -2255,9 +2262,11 @@ def _python_project(stack: QueryStack, retries: int = 1) -> tuple[str, str, int]
     """
     environment = stack.environment()
     stack.admin.tables.create(environment, "silver.x", schema=IDS)
-    before = stack.admin.tables.append(
-        environment, "silver.x", pa.table({"id": pa.array([7, 8], pa.int64())})
-    ).snapshot_id
+    before = snapshot_number(
+        stack.admin.tables.append(
+            environment, "silver.x", pa.table({"id": pa.array([7, 8], pa.int64())})
+        ).snapshot_id
+    )
     assert before is not None
     repository = _deploy(
         stack,
@@ -2312,7 +2321,7 @@ def test_a_scripted_python_assets_second_attempt_is_rolled_back_to_before_the_fi
         1,
         before,
     )
-    after_first = stack.admin.tables.get(environment, "silver.x").snapshot_id
+    after_first = snapshot_number(stack.admin.tables.get(environment, "silver.x").snapshot_id)
     assert after_first not in (None, before) and first.own_snapshot_id == after_first
     assert runner.seen[0].expected_snapshot_id == before
     _tick(stack)
@@ -2320,7 +2329,7 @@ def test_a_scripted_python_assets_second_attempt_is_rolled_back_to_before_the_fi
     done = task_row(stack.db, run.id)
     assert (done.status, done.attempt, done.baseline_snapshot_id) == (TaskStatus.FAILED, 2, before)
     assert runner.seen[1].expected_snapshot_id == after_first
-    assert stack.admin.tables.get(environment, "silver.x").snapshot_id == before
+    assert snapshot_number(stack.admin.tables.get(environment, "silver.x").snapshot_id) == before
     assert _ids(stack, environment) == [7, 8]
     (result,) = stack.admin.checks.for_run(environment, run.id)
     assert (result.outcome, result.failing_rows, result.rollback_outcome) == (
@@ -2330,9 +2339,14 @@ def test_a_scripted_python_assets_second_attempt_is_rolled_back_to_before_the_fi
     )
     (wrote,) = second
     assert wrote.snapshot_id not in (None, before, after_first)
-    assert result.checked_snapshot_id == wrote.snapshot_id  # the check read attempt 2's rows
+    assert (
+        snapshot_number(result.checked_snapshot_id) == wrote.snapshot_id
+    )  # the check read attempt 2's rows
     (event,) = stack.events(environment, AuditEventType.TABLE_ROLLED_BACK)
-    assert (event.detail["before"], event.detail["after"]) == (before, wrote.snapshot_id)
+    assert (event.detail["before"], event.detail["after"]) == (
+        before,
+        wrote.snapshot_id,
+    )
     assert done.error_message is not None
     assert ROLLBACK_SENTENCES[RollbackOutcome.ROLLED_BACK] in done.error_message
     assert _refs(stack, environment) == {"main", failed_snapshot_tag(uuid.UUID(run.id))}
@@ -2359,9 +2373,11 @@ def test_a_scripted_python_asset_that_fails_for_good_after_a_foreign_commit_leav
     _tick(stack)
     _drain(stack, engine)
     own = task_row(stack.db, run.id).own_snapshot_id
-    foreign = stack.admin.tables.append(
-        environment, "silver.x", pa.table({"id": pa.array([99], pa.int64())})
-    ).snapshot_id
+    foreign = snapshot_number(
+        stack.admin.tables.append(
+            environment, "silver.x", pa.table({"id": pa.array([99], pa.int64())})
+        ).snapshot_id
+    )
     _tick(stack)
     _drain(stack, engine)
     done = task_row(stack.db, run.id)
@@ -2370,7 +2386,7 @@ def test_a_scripted_python_asset_that_fails_for_good_after_a_foreign_commit_leav
         unchecked="that was not checked"
     )
     assert done.error_message == f"the function cannot work. {changed}"
-    assert stack.admin.tables.get(environment, "silver.x").snapshot_id == foreign
+    assert snapshot_number(stack.admin.tables.get(environment, "silver.x").snapshot_id) == foreign
     assert _ids(stack, environment) == [1, 2, 3, 99]
     (event,) = stack.events(environment, AuditEventType.TABLE_ROLLED_BACK)
     assert (event.detail["outcome"], event.detail["before"], event.detail["after"]) == (
@@ -2588,7 +2604,9 @@ def test_the_next_worker_sets_a_lost_python_assets_table_back_to_before_the_run(
     environment, run_id, before = _lost_python_run(
         stack, tmp_path, _writes([1, 2, 3]), (worker_task_checks, "mark_written")
     )
-    assert stack.admin.tables.get(environment, "silver.x").snapshot_id != before  # unchecked
+    assert (
+        snapshot_number(stack.admin.tables.get(environment, "silver.x").snapshot_id) != before
+    )  # unchecked
     waiting = _task_after(stack, run_id)
     assert (waiting.status, waiting.setting_back, waiting.attempt) == (
         TaskStatus.READY,
@@ -2608,7 +2626,7 @@ def test_the_next_worker_sets_a_lost_python_assets_table_back_to_before_the_run(
     done = task_row(stack.db, run_id)
     assert (done.status, done.attempt, done.set_back_claims) == (TaskStatus.FAILED, 1, 1)
     assert done.error_message == set_back_ending(LOST_MESSAGE, SET_BACK_DONE)
-    assert stack.admin.tables.get(environment, "silver.x").snapshot_id == before
+    assert snapshot_number(stack.admin.tables.get(environment, "silver.x").snapshot_id) == before
     assert _ids(stack, environment) == [7, 8]
     _tick(stack)
     assert stack.admin.runs.get(environment, run_id).status == "failed"
@@ -2629,7 +2647,7 @@ def test_a_lost_python_task_that_never_wrote_says_so_and_leaves_the_table(
     done = task_row(stack.db, run_id)
     assert done.status is TaskStatus.FAILED
     assert done.error_message == set_back_ending(LOST_MESSAGE, SET_BACK_NOTHING)
-    assert stack.admin.tables.get(environment, "silver.x").snapshot_id == before
+    assert snapshot_number(stack.admin.tables.get(environment, "silver.x").snapshot_id) == before
     assert _ids(stack, environment) == [7, 8]
     assert stack.events(environment, AuditEventType.TABLE_ROLLED_BACK) == []
 
@@ -2702,13 +2720,15 @@ def test_a_memory_stop_after_a_write_hands_the_task_back_and_the_next_worker_set
         0,
     )
     assert handed.error_message == message
-    assert stack.admin.tables.get(environment, "silver.x").snapshot_id != before  # unchecked
+    assert (
+        snapshot_number(stack.admin.tables.get(environment, "silver.x").snapshot_id) != before
+    )  # unchecked
 
     _drain(stack, _engine(stack, "set-back-worker"))
     done = task_row(stack.db, run_id)
     assert (done.status, done.attempt, done.set_back_claims) == (TaskStatus.FAILED, 1, 1)
     assert done.error_message == set_back_ending(message, SET_BACK_DONE)
-    assert stack.admin.tables.get(environment, "silver.x").snapshot_id == before
+    assert snapshot_number(stack.admin.tables.get(environment, "silver.x").snapshot_id) == before
     assert _ids(stack, environment) == [7, 8]
     _tick(stack)
     assert stack.admin.runs.get(environment, run_id).status == "failed"

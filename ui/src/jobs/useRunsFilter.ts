@@ -18,7 +18,10 @@ export const STATE_CHOICES = ["all", "queued,running", "succeeded", "failed", "c
 type StateChoice = (typeof STATE_CHOICES)[number];
 
 /** The choices of the Trigger menu, each the address's `trigger`; `all` is no narrowing. */
-export const TRIGGER_CHOICES = ["all", "schedule", "manual", "api", "deploy"] as const;
+export const TRIGGER_CHOICES = ["all", "schedule", "on_demand", "deploy"] as const;
+
+/** The triggers an address from before 0.26 may name, which the server calls `on_demand` now. */
+const OLD_TRIGGERS: readonly (string | null)[] = ["manual", "api"];
 
 /** A choice of the Trigger menu. */
 type TriggerChoice = (typeof TRIGGER_CHOICES)[number];
@@ -82,10 +85,11 @@ function readChoice<T extends string>(choices: readonly T[], value: string | nul
 export function useRunsFilter(environments: readonly EnvironmentChoice[]): RunsFilter {
   const [params, update] = useAddressParams();
   const jobs = useJobsFilter(environments, "push");
+  const trigger = params.get("trigger");
   const choice: RunsChoice = {
     environment: jobs.environment,
     status: readChoice(STATE_CHOICES, params.get("status")),
-    trigger: readChoice(TRIGGER_CHOICES, params.get("trigger")),
+    trigger: readChoice(TRIGGER_CHOICES, OLD_TRIGGERS.includes(trigger) ? "on_demand" : trigger),
     job: params.get("job")?.trim() ?? "",
     period: readPeriod(params.get("period")),
   };

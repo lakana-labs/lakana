@@ -54,6 +54,7 @@ from lakana_core.connections.kinds import (
     follow_region,
     merge_part,
     moves_secret,
+    read_kind,
     takes_secret,
     validate_connection,
 )
@@ -1126,7 +1127,7 @@ class ConnectionService:
         if not isinstance(name, str) or not NAME.match(name):
             raise ValidationError(_NAME_RULE)
         new_address, new_settings = validate_connection(kind, address, settings)
-        kind = ConnectionKind(kind)
+        kind = read_kind(kind)
         if secret is not None and secret_values is not None:
             raise ValidationError(_BOTH)
         if secret_values is not None:

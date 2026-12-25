@@ -281,7 +281,7 @@ def test_policy_lists_name_the_subject_from_the_answer(tmp_path: Path) -> None:
         "created_at": "2026-01-01T00:00:00+00:00",
         "bound": True,
     }
-    bot = {"id": "p2", "name": "ci-bot", "principal_type": "service"}
+    bot = {"id": "p2", "name": "ci-bot", "principal_type": "SERVICE_ACCOUNT"}
     api = FakeApi()
     api.on(
         "GET",
@@ -304,7 +304,7 @@ def test_policy_lists_name_the_subject_from_the_answer(tmp_path: Path) -> None:
                     "id": "m1",
                     "column": "c",
                     "principal_id": "p1",
-                    "principal": {"id": "p1", "name": "kim.schulz", "principal_type": "user"},
+                    "principal": {"id": "p1", "name": "kim.schulz", "principal_type": "USER"},
                 }
             ],
             "next_cursor": None,

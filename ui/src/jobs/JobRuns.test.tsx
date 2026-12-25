@@ -102,7 +102,7 @@ describe("JobRuns", () => {
     const failed = aJobRun({
       id: "r2",
       status: "failed",
-      trigger: "manual",
+      trigger: "on_demand",
       failed_tasks: 2,
       total_tasks: 5,
       tasks: [],
@@ -118,7 +118,7 @@ describe("JobRuns", () => {
       "Failed",
       when(failed.created_at),
       "38 s",
-      "By hand",
+      "On demand",
       "2 of 5 tasks failed",
       "›",
     ]);
@@ -134,7 +134,7 @@ describe("JobRuns", () => {
     renderRuns({
       status: 200,
       body: [
-        aJobRun({ id: "a", trigger: "api", created_at: "2026-11-17T04:00:00Z" }),
+        aJobRun({ id: "a", trigger: "on_demand", created_at: "2026-11-17T04:00:00Z" }),
         aJobRun({ id: "b", trigger: "deploy", created_at: "2026-11-17T03:00:00Z" }),
         aJobRun({
           id: "c",
@@ -148,7 +148,7 @@ describe("JobRuns", () => {
 
     const rows = (await screen.findAllByRole("row")).slice(1);
     expect(rows.map((tr) => within(tr).getAllByRole("cell")[3]?.textContent)).toEqual([
-      "API",
+      "On demand",
       "After a deploy",
       "Ad hoc",
     ]);

@@ -94,7 +94,7 @@ _COMMANDS: dict[str, tuple[list[str], str, str, int, Any]] = {
         None,
     ),
     "principal create": (
-        ["principal", "create", "bot", "--type", "service-account"],
+        ["principal", "create", "bot", "--type", "SERVICE_ACCOUNT"],
         "POST",
         "/api/v1/principals",
         201,

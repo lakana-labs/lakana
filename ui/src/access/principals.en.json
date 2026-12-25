@@ -7,7 +7,7 @@
     "nameNeeded": "Type a name first.",
     "submit": "Create service account",
     "created": "Created the service account {{name}}. It can do nothing until it has a grant.",
-    "command": "lakana principal create NAME --type service-account --override-managed --reason \"WHY\""
+    "command": "lakana principal create NAME --type SERVICE_ACCOUNT --override-managed --reason \"WHY\""
   },
   "deactivate": {
     "title": "Deactivate",

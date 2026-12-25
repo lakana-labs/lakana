@@ -23,8 +23,8 @@ Parameters:
 | `submitter` | query | no | text or null | Only queries submitted by the principal with this name. |
 | `origin` | query | no | list of text | Only queries of these origins (`written`, `preview`, `check`, `write`, `maintenance`, `task`); repeat the parameter or separate the values with commas. |
 | `since` | query | no | text (date-time) or null | The ended queries listed are those that ended at or after this ISO 8601 time, with a time zone (`2026-10-18T00:00:00Z`), of any age, instead of those of the last 24 hours; given, they are listed with or without `include_ended`. |
-| `sort` | query | no | text or null | `created` (when submitted) or `status`, in one order for every state; without `sort` and `order`, the list's own order. |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created`, `asc` for `status`. |
+| `sort` | query | no | one of `created`, `status` or null | `created` (when submitted) or `status`, in one order for every state; without `sort` and `order`, the list's own order. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `created`, `asc` for `status`. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
@@ -120,7 +120,7 @@ Answer fields: `QueryStatusOut`
 | `write_mode` | text or null | no | A write run's mode, `None` for a read. |
 | `target` | text or null | no | A write run's target, as submitted. |
 | `rows_written` | whole number or null | no | Rows a write run wrote. |
-| `snapshot_id` | whole number or null | no | The snapshot a write run committed, if any. |
+| `snapshot_id` | text or null | no | The snapshot a write run committed, if any. |
 | `watermark` | text or null | no | The type-tagged watermark an incremental append filtered on. |
 | `schema_diff` | mapping of text to list of mapping of text to text or null | no | How a write changed its target's schema, if it did. |
 | `maintenance` | mapping of text to any or null | no | A maintenance run's `{"request", "report"}`. The report's `conflict` is `true` when the table changed during maintenance and nothing was applied (retry); its `note` says in words why part of the run was skipped. |
@@ -176,7 +176,7 @@ Answer fields: `QueryStatusOut`
 | `write_mode` | text or null | no | A write run's mode, `None` for a read. |
 | `target` | text or null | no | A write run's target, as submitted. |
 | `rows_written` | whole number or null | no | Rows a write run wrote. |
-| `snapshot_id` | whole number or null | no | The snapshot a write run committed, if any. |
+| `snapshot_id` | text or null | no | The snapshot a write run committed, if any. |
 | `watermark` | text or null | no | The type-tagged watermark an incremental append filtered on. |
 | `schema_diff` | mapping of text to list of mapping of text to text or null | no | How a write changed its target's schema, if it did. |
 | `maintenance` | mapping of text to any or null | no | A maintenance run's `{"request", "report"}`. The report's `conflict` is `true` when the table changed during maintenance and nothing was applied (retry); its `note` says in words why part of the run was skipped. |
@@ -258,8 +258,8 @@ Parameters:
 | `submitter` | query | no | text or null | Only queries submitted by the principal with this name. |
 | `origin` | query | no | list of text | Only queries of these origins (`written`, `preview`, `check`, `write`, `maintenance`, `task`); repeat the parameter or separate the values with commas. |
 | `since` | query | no | text (date-time) or null | The ended queries listed are those that ended at or after this ISO 8601 time, with a time zone (`2026-10-18T00:00:00Z`), of any age, instead of those of the last 24 hours; given, they are listed with or without `include_ended`. |
-| `sort` | query | no | text or null | `created` (when submitted) or `status`, in one order for every state; without `sort` and `order`, the list's own order. |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created`, `asc` for `status`. |
+| `sort` | query | no | one of `created`, `status` or null | `created` (when submitted) or `status`, in one order for every state; without `sort` and `order`, the list's own order. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `created`, `asc` for `status`. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 

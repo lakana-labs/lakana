@@ -148,7 +148,7 @@ lakana runs list --env dev --status failed --since "$(date -u -d '1 day ago' +%Y
 # docs:end find-failed-run
 out=$(lakana --output json runs list --env dev --status failed --since "$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)")
 python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [], sys.argv[1]' "$out"
-out=$(lakana --output json runs list --env dev --status succeeded,failed,cancelled --since 2020-01-01 --trigger manual)
+out=$(lakana --output json runs list --env dev --status succeeded,failed,cancelled --since 2020-01-01 --trigger on_demand)
 python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == [], sys.argv[1]' "$out"
 out=$(lakana --output json runs list --env dev --status succeeded --since 2020-01-01 --limit 5)
 python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert len(r) == 1 and r[0]["status"] == "succeeded", r' "$out"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # The SQL recipe of the how-to "Load data from a source": `lakana init --template ingest-sql`, read
-# from a SQLite file through a `sqlite-file` connection below an ingestion root (start.sh; the
+# from a SQLite file through a `sqlite_file` connection below an ingestion root (start.sh; the
 # template's README names PostgreSQL, which needs a server), two runs, and the table's lineage. The
 # page shows the regions; the lines between regions are the checks. Run by
 # scripts/run_docs_examples.sh, which starts the local instance (start.sh) and sets EXAMPLE_DIR and
@@ -24,10 +24,10 @@ mkdir -p ~/landing
 python3 "$EXAMPLE_DIR/orders_db.py" ~/landing/shop.db 1 2 4
 
 # docs:start connection
-lakana connection create source-db --env dev --kind sqlite-file --root landing --path shop.db
+lakana connection create source-db --env dev --kind sqlite_file --root landing --path shop.db
 # docs:end connection
 out=$(lakana --output json connection show source-db --env dev)
-python3 -c 'import json,sys; c=json.loads(sys.argv[1]); assert (c["kind"], c["address"]) == ("sqlite-file", {"root": "landing", "path": "shop.db"}), c' "$out"
+python3 -c 'import json,sys; c=json.loads(sys.argv[1]); assert (c["kind"], c["address"]) == ("sqlite_file", {"root": "landing", "path": "shop.db"}), c' "$out"
 
 mkdir wheelhouse
 cp "$LAKANA_TEST_WHEELHOUSE"/lakana-[0-9]*.whl wheelhouse/
@@ -68,5 +68,5 @@ python3 -c '
 import json, sys
 d = json.loads(sys.argv[1])
 sources = [(n["kind"], n["name"], n.get("connection_kind")) for n in d["nodes"] if n["kind"] == "CONNECTION"]
-assert sources == [("CONNECTION", "source-db", "sqlite-file")], d
+assert sources == [("CONNECTION", "source-db", "sqlite_file")], d
 ' "$out"

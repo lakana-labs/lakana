@@ -16,7 +16,8 @@ before it happens.
 
 Environments, tables, queries, deploys, runs, jobs, grants, secrets, artifacts and the rest of
 what the CLI and the SDK do. It is Lakana's own, so Lakana carries its compatibility promise
-(below).
+(below). Its routes start with `/api/v1`, and they keep that address for the whole of Lakana 1.x:
+a new version of the platform API would come with a new major release of Lakana.
 
 ### The Iceberg REST catalog
 
@@ -114,6 +115,16 @@ default) and `cursor`. Send `next_cursor` back as `cursor`, with the same filter
 `null`. An array inside one object, such as the columns of a table, is not a list and is always
 whole. [Paging](lists.md#paging) has the rules.
 
+## Snapshot ids
+
+The id of a table's snapshot is text in every answer and in every request
+(`"snapshot_id": "4589123456789012345"`), in the maps of tables to snapshots (`snapshots`), in a
+maintenance report and in an audit event's details as well. It is a 64-bit number, and a program
+that reads it as a JSON number may round it: keep it as text, and send it back as you got it. On an
+edge of a lineage graph, where the source or the target is an artifact, the same field holds the
+artifact's version, as text too. The Iceberg REST catalog keeps the numbers that its
+specification has.
+
 ## Deprecations
 
 From v1.0.0, a route, a field or a parameter that is to be removed is deprecated first:
@@ -131,7 +142,12 @@ From v1.0.0, a route, a field or a parameter that is to be removed is deprecated
 - **It is announced** in the changelog of the release that deprecates it and in its upgrade notes,
   with what to use instead.
 
-Nothing is deprecated today.
+**An old spelling of a value** that a request may still send is not in the OpenAPI document, which
+lists the values that stay. The route's text names it, and every answer to a request that used it
+carries the `Deprecation` header, a refusal (4xx) included, unless the request was refused before
+its values were read (a missing sign-in, or a body that does not fit the route). One is accepted
+today: the connection kind `sqlite-file`, now
+`sqlite_file`, until 1.0.0.
 
 ## Where to get the document
 

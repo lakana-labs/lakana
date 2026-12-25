@@ -532,7 +532,7 @@ class CiTrustRuleService:
         if row.type is not PrincipalType.SERVICE_ACCOUNT:
             raise ValidationError(
                 f"A CI trust rule acts as a service account; {name!r} is a user. Create one "
-                "with lakana principal create NAME --type service-account and grant it DEPLOY "
+                "with lakana principal create NAME --type SERVICE_ACCOUNT and grant it DEPLOY "
                 "on the environment."
             )
         if not row.is_active:

@@ -33,9 +33,9 @@ _LINEAGE_COLUMNS = ["distance", "side", "kind", "name", "label", "repository"]
 _LEAVES = frozenset({"job", "connection"})
 """The node kinds lineage attaches to an asset after its walk."""
 _SIDE_NOTE = (
-    "side: up feeds the start, down is fed by it, both is on a loop through it, join is "
-    "joined to a column start by a reference. A job or connection takes the side of the "
-    "nearest asset it runs or serves, and is join when its assets lie up and down."
+    "side: upstream feeds the start, downstream is fed by it, both is on a loop through it, join "
+    "is joined to a column start by a reference. A job or connection takes the side of the nearest "
+    "asset it runs or serves, and is join when its assets lie upstream and downstream."
 )
 
 _IMPACT_COLUMNS = ["distance", "kind", "name", "reason", "may_use", "repository"]
@@ -54,8 +54,8 @@ _MORE_PATHS = (
 class _Direction(enum.StrEnum):
     """Which way `graph lineage` walks."""
 
-    UP = "up"
-    DOWN = "down"
+    UPSTREAM = "upstream"
+    DOWNSTREAM = "downstream"
     BOTH = "both"
 
 
@@ -119,7 +119,7 @@ def _sides(graph: Graph) -> dict[str, str]:
     Returns
     -------
     dict
-        Node id → ``start``, ``up``, ``down``, ``both`` or ``join`` (reached through a
+        Node id → ``start``, ``upstream``, ``downstream``, ``both`` or ``join`` (reached through a
         reference from a column start). A job or connection gets its assets' side
         (`_leaf_side`).
     """
@@ -149,7 +149,7 @@ def _sides(graph: Graph) -> dict[str, str]:
         elif node.id in up and node.id in down:
             sides[node.id] = "both"
         elif node.id in up or node.id in down:
-            sides[node.id] = "up" if node.id in up else "down"
+            sides[node.id] = "upstream" if node.id in up else "downstream"
         else:
             sides[node.id] = "join"
     distances = {n.id: n.distance for n in graph.nodes}
@@ -175,11 +175,11 @@ def _leaf_side(assets: list[str], sides: Mapping[str, str], distances: Mapping[s
     Returns
     -------
     str
-        ``join`` when its assets lie both up and down (or it has none); otherwise the side of
-        its nearest asset.
+        ``join`` when its assets lie both upstream and downstream (or it has none); otherwise the
+        side of its nearest asset.
     """
-    shown = {a: "up" if sides[a] == "start" else sides[a] for a in assets}
-    if not shown or {"up", "down"} <= set(shown.values()):
+    shown = {a: "upstream" if sides[a] == "start" else sides[a] for a in assets}
+    if not shown or {"upstream", "downstream"} <= set(shown.values()):
         return "join"
     return shown[min(shown, key=lambda a: (distances[a], a))]
 
@@ -230,7 +230,9 @@ def lineage(
     column: _COLUMN = None,
     direction: Annotated[
         _Direction,
-        typer.Option("--direction", help="up (what feeds it), down (what it feeds), or both."),
+        typer.Option(
+            "--direction", help="upstream (what feeds it), downstream (what it feeds), or both."
+        ),
     ] = _Direction.BOTH,
     depth: Annotated[
         int | None,

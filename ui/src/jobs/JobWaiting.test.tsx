@@ -9,8 +9,8 @@ const WAITS = { code: "job_waits", message: "A start waits for run 1b2c3d4e‮ t
 describe("isWaiting", () => {
   it("is true for both waiting states and false for every other", () => {
     expect(isWaiting({ state: "waiting" })).toBe(true);
-    expect(isWaiting({ state: "waiting to start" })).toBe(true);
-    for (const state of ["scheduled", "paused", "no schedule", "no run principal"]) {
+    expect(isWaiting({ state: "waiting_to_start" })).toBe(true);
+    for (const state of ["scheduled", "paused", "no_schedule", "no_run_principal"]) {
       expect(isWaiting({ state })).toBe(false);
     }
   });
@@ -32,7 +32,7 @@ describe("WaitingLabel", () => {
   });
 
   it("has no tooltip when the server sent no sentence", () => {
-    render(<WaitingLabel tip job={aJob({ state: "waiting to start", waiting_for: null })} />);
+    render(<WaitingLabel tip job={aJob({ state: "waiting_to_start", waiting_for: null })} />);
     expect(screen.getByText("Waiting")).toBeInTheDocument();
     expect(document.querySelector("[data-tip]")).toBeNull();
   });

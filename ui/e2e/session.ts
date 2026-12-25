@@ -493,7 +493,7 @@ const HEALTH = {
       column: null,
       state: "fired",
       effect: "warn",
-      snapshot_id: 4821,
+      snapshot_id: "4821",
       observed_at: "2026-11-10T06:06:00Z",
       observed: null,
       band: null,
@@ -506,7 +506,7 @@ const HEALTH = {
       column: null,
       state: "ok",
       effect: "warn",
-      snapshot_id: 4821,
+      snapshot_id: "4821",
       observed_at: "2026-11-10T06:06:00Z",
       observed: {
         seconds: 3285,
@@ -525,7 +525,7 @@ const HEALTH = {
       column: "avg_temp_c",
       state: "ok",
       effect: "warn",
-      snapshot_id: 4821,
+      snapshot_id: "4821",
       observed_at: "2026-11-10T06:06:00Z",
       observed: { nulls: 0, values: 3, rate: 0 },
       // As learn_band makes it for a column that is never null: median 0, half-width 0.02.
@@ -539,7 +539,7 @@ const HEALTH = {
       column: "measured_at_station_local_time",
       state: "no_history",
       effect: "block",
-      snapshot_id: 4821,
+      snapshot_id: "4821",
       observed_at: "2026-11-10T06:06:00Z",
       observed: { lower: 1762732800000000, upper: 1763121600000000, kind: "timestamp" },
       band: {
@@ -557,7 +557,7 @@ const HEALTH = {
       column: "amount",
       state: "ok",
       effect: "warn",
-      snapshot_id: 4821,
+      snapshot_id: "4821",
       observed_at: "2026-11-10T06:06:00Z",
       observed: { measure: "psi", psi: 0.04, null_rate: 0, kind: "number", median: 42.5 },
       band: {
@@ -566,7 +566,7 @@ const HEALTH = {
         kind: "number",
         median: 41.75,
         reference: "previous",
-        reference_snapshot_id: 4820,
+        reference_snapshot_id: "4820",
       },
       alert: null,
       values_hidden: false,
@@ -966,7 +966,7 @@ const SIGNAL_HISTORY = {
       column: null,
       state: "ok",
       effect: "warn",
-      snapshot_id: 4820,
+      snapshot_id: "4820",
       observed_at: "2026-11-09T06:06:00Z",
       observed: {
         seconds: 3240,
@@ -984,7 +984,7 @@ const SIGNAL_HISTORY = {
       column: "customer_email",
       observed: { nulls: 2, values: 1000, rate: 0.002 },
       state: "no_history",
-      snapshot_id: 4819,
+      snapshot_id: "4819",
       observed_at: "2026-11-08T06:06:00Z",
       band: null,
     },
@@ -1013,7 +1013,7 @@ const PROFILES = [
 function profileAnswer(profile: (typeof PROFILES)[number], columns: boolean): unknown {
   const counts = { rows: profile.rows, nulls: 0, counts_only: false, values_hidden: false };
   return {
-    snapshot_id: profile.snapshot,
+    snapshot_id: String(profile.snapshot),
     profiled_at: profile.at,
     rows: profile.rows,
     sampled: null,
@@ -1054,11 +1054,11 @@ function profileAnswer(profile: (typeof PROFILES)[number], columns: boolean): un
 /**
  * What a lineage question answers.
  *
- * @param direction - `up` or `down`.
+ * @param direction - `upstream` or `downstream`.
  * @returns The answer.
  */
 function lineageAnswer(direction: string | null): unknown {
-  return direction === "up" ? LINEAGE_UP : LINEAGE_DOWN;
+  return direction === "upstream" ? LINEAGE_UP : LINEAGE_DOWN;
 }
 
 /** The subject of a grant, row filter or mask: a person, a service account or a group. */
@@ -1068,7 +1068,7 @@ const KIM = {
   principal: {
     id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c01",
     name: "kim.schulz",
-    principal_type: "user",
+    principal_type: "USER",
   },
   group: null,
 };
@@ -1165,7 +1165,7 @@ export const TABLE_DETAIL = {
   sql: null,
   references: null,
   hidden_references: 0,
-  snapshot_id: 4821,
+  snapshot_id: "4821",
   state: "published",
   state_message: null,
   description: "Every sale in every store, one row per sale.",

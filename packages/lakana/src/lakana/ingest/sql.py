@@ -16,7 +16,7 @@ Example::
             params={"since": ctx.watermark(default=dt.datetime(1970, 1, 1, tzinfo=dt.UTC))},
         )
 
-`sql.read` returns a `pyarrow.Table`. It reads ``postgresql`` and ``sqlite-file`` connections
+`sql.read` returns a `pyarrow.Table`. It reads ``postgresql`` and ``sqlite_file`` connections
 through the ADBC drivers and ``mariadb`` connections (MariaDB and MySQL) through PyMySQL. Values
 are bound to ``:name`` placeholders, never written into the asset's SQL. Every read runs in a
 read-only transaction or on a read-only file; MariaDB commits before DDL, so it gets only a
@@ -68,7 +68,7 @@ if TYPE_CHECKING:
     import pyarrow as pa
     from adbc_driver_manager.dbapi import Connection as AdbcConnection
 
-KINDS = ("postgresql", "mariadb", "sqlite-file")
+KINDS = ("postgresql", "mariadb", "sqlite_file")
 """The connection kinds `read` reads."""
 CONNECT_SECONDS = 10
 """How long a connection to the database may take."""
@@ -471,7 +471,7 @@ def _collect(
 def _read_sqlite(
     conn: FetchedConnection, query: str, params: Mapping[str, object] | None, caps: tuple[int, int]
 ) -> pa.Table:
-    """Read a ``sqlite-file`` connection through ADBC, read-only.
+    """Read a ``sqlite_file`` connection through ADBC, read-only.
 
     Parameters
     ----------
@@ -530,7 +530,7 @@ def _read_sqlite(
 
 
 def _walked(conn: FetchedConnection, root_dir: str, path: str) -> int:
-    """Open a ``sqlite-file`` connection's file through the walker.
+    """Open a ``sqlite_file`` connection's file through the walker.
 
     Parameters
     ----------
@@ -847,7 +847,7 @@ def _plain_values(params: Mapping[str, object] | None, kind: str | None = None) 
     params
         The values.
     kind
-        The connection's kind, once known: ``sqlite-file`` refuses Decimal, time and datetime
+        The connection's kind, once known: ``sqlite_file`` refuses Decimal, time and datetime
         too.
 
     Raises
@@ -874,12 +874,12 @@ def _plain_values(params: Mapping[str, object] | None, kind: str | None = None) 
                 f"parameter `{name}` is not a finite number; a database compares no NaN or "
                 "infinity the way Python does"
             )
-        if kind == "sqlite-file" and isinstance(value, (decimal.Decimal, dt.time)):
+        if kind == "sqlite_file" and isinstance(value, (decimal.Decimal, dt.time)):
             raise UsageError(
                 f"parameter `{name}` is a {type(value).__name__}, which SQLite cannot bind; "
                 "pass a str or a float"
             )
-        if kind == "sqlite-file" and type(value) is dt.datetime:
+        if kind == "sqlite_file" and type(value) is dt.datetime:
             raise UsageError(
                 f"parameter `{name}` is a datetime, which SQLite receives as text such as "
                 "2026-01-01T06:00:00.000000 and compares as text, while its own timestamps read "
@@ -1155,7 +1155,7 @@ def read(
     ----------
     connection
         A connection the asset declares, of kind ``postgresql``, ``mariadb`` or
-        ``sqlite-file``.
+        ``sqlite_file``.
     query
         One SQL statement. Values go in ``:name`` placeholders, never into the text.
     params
@@ -1200,12 +1200,12 @@ def read(
         helper = _OTHER_HELPER.get(conn.kind)
         hint = f": use {helper}" if helper else ""
         raise ConnectionSetupError(
-            f"sql.read reads postgresql, mariadb and sqlite-file connections; `{conn.name}` is "
+            f"sql.read reads postgresql, mariadb and sqlite_file connections; `{conn.name}` is "
             f"{conn.kind}{hint}"
         )
     reader = {
         "postgresql": _read_postgres,
         "mariadb": _read_mariadb,
-        "sqlite-file": _read_sqlite,
+        "sqlite_file": _read_sqlite,
     }[conn.kind]
     return reader(conn, query, params, (max_rows, max_bytes))

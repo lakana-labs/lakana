@@ -94,7 +94,7 @@ that holds data not everyone may see: [Show some people only some rows](filter-r
 
 <!-- source: docs/examples/give-access/run.sh#create -->
 ```bash
-lakana principal create alice --type user
+lakana principal create alice --type USER
 ```
 
 <!-- source: docs/examples/give-access/run.sh#grant -->

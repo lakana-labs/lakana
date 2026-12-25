@@ -170,7 +170,7 @@ describe("values the interface does not know", () => {
     expect(wordFor(t, "jobs.trigger.$t(status.failed)", "$t(status.failed)")).toBe(
       "$t(status.failed)",
     );
-    expect(wordFor(t, "jobs.trigger.api", "api")).toBe("API");
+    expect(wordFor(t, "jobs.trigger.deploy", "deploy")).toBe("After a deploy");
   });
 
   it("shows an unknown state of a list with its own words as other, by its code", () => {

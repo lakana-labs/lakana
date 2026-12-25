@@ -706,7 +706,7 @@ class Table:
     content_message: str | None = None
     hidden_credentials: int = 0
     credential_message: str | None = None
-    snapshot_id: int | None = None
+    snapshot_id: str | None = None
     state: str = "published"
     state_message: str | None = None
     description: str | None = None
@@ -929,7 +929,7 @@ class HealthSignal:
     column: str | None
     state: str
     effect: str
-    snapshot_id: int | None
+    snapshot_id: str | None
     observed_at: datetime
     observed: dict[str, Any] | None
     band: dict[str, Any] | None
@@ -1066,7 +1066,7 @@ class TableProfile:
         The profiled columns; `None` in a list (`client.tables.profiles.get` gives them).
     """
 
-    snapshot_id: int | None
+    snapshot_id: str | None
     profiled_at: datetime
     rows: int | None
     sampled: int | None
@@ -1244,7 +1244,7 @@ class AppendResult:
 
     rows: int
     files: int
-    snapshot_id: int | None
+    snapshot_id: str | None
 
 
 @dataclass(frozen=True)
@@ -1265,7 +1265,7 @@ class LoadResult:
         `True` when only the checks ran and nothing was written.
     """
 
-    snapshot_id: int | None
+    snapshot_id: str | None
     rows: int
     created: bool
     dry_run: bool
@@ -1286,7 +1286,7 @@ class MergeResult:
         Rows whose key matched and whose values changed.
     """
 
-    snapshot_id: int | None
+    snapshot_id: str | None
     rows_inserted: int
     rows_updated: int
 
@@ -1314,7 +1314,7 @@ class HistoryResult:
         The columns the write added to the table.
     """
 
-    snapshot_id: int | None
+    snapshot_id: str | None
     versions_opened: int
     versions_closed: int
     closed_missing: int
@@ -1342,7 +1342,7 @@ class WriteResult:
 
     rows: int
     files: int
-    snapshot_id: int | None
+    snapshot_id: str | None
     schema_diff: dict[str, list[dict[str, str]]] | None = None
 
 
@@ -1384,9 +1384,9 @@ class LineageEdge:
     target_id
         The target table's id.
     source_snapshot_id
-        The source snapshot read, if known.
+        The source snapshot read, if known, or the version read of an artifact; text.
     target_snapshot_id
-        The target snapshot committed, if any.
+        The target snapshot committed, if any, or the version added to an artifact; text.
     query_run_id
         The run that wrote it, if any.
     created_at
@@ -1395,8 +1395,8 @@ class LineageEdge:
 
     source_id: str
     target_id: str
-    source_snapshot_id: int | None
-    target_snapshot_id: int | None
+    source_snapshot_id: str | None
+    target_snapshot_id: str | None
     query_run_id: str | None
     created_at: datetime
 
@@ -1755,7 +1755,7 @@ class QueryStatus:
     write_mode: str | None = None
     target: str | None = None
     rows_written: int | None = None
-    snapshot_id: int | None = None
+    snapshot_id: str | None = None
     watermark: str | None = None
     schema_diff: dict[str, list[dict[str, str]]] | None = None
     maintenance: dict | None = None
@@ -2375,7 +2375,7 @@ class SubjectPrincipal:
     name
         The principal's name.
     principal_type
-        `user` for a person, `service` for a service account.
+        `USER` for a person, `SERVICE_ACCOUNT` for a service account.
     """
 
     id: str
@@ -3198,7 +3198,7 @@ class Connection:
     name
         Its name.
     kind
-        Its kind: ``postgresql``, ``mariadb``, ``sqlite-file``, ``http``, ``s3``, ``gcs``,
+        Its kind: ``postgresql``, ``mariadb``, ``sqlite_file``, ``http``, ``s3``, ``gcs``,
         ``azure``, ``directory`` or ``tcp``.
     address
         Where the source is, with defaults filled in.
@@ -4165,7 +4165,7 @@ class CheckResult:
     outcome: str
     failing_rows: int | None
     error: str | None
-    checked_snapshot_id: int | None
+    checked_snapshot_id: str | None
     rollback_outcome: str | None
     policy_applied: bool
     policy_note: str | None
@@ -4584,8 +4584,8 @@ class Run:
         The job the run belongs to; `None` for an ad-hoc run (and from a server that predates
         jobs).
     trigger
-        ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a
-        deploy started the job as its deployer); `None` for an ad-hoc run.
+        ``schedule``, ``on_demand`` (somebody asked for it; `triggered_by` says who) or
+        ``deploy`` (a deploy started the job as its deployer); `None` for an ad-hoc run.
     scheduled_for
         The time the schedule named, for a scheduled run or one that resumes it.
     missed
@@ -4745,21 +4745,14 @@ class Job:
         Whether ancestors are added.
     downstream
         Whether descendants are added.
-    cron
-        The cron expression, or `None` for a job without a schedule here.
-    timezone
-        The schedule's IANA zone, or `None` without a schedule.
     state
         ``scheduled``, ``paused``, ``waiting`` (a start waits for the active run),
-        ``waiting to start`` (a start waits and the project is free), ``no schedule``,
-        ``no run principal`` or ``run principal unusable``. A paused job with a waiting start
-        shows ``waiting``; `paused` says it is paused.
-    paused
-        Whether the schedule is paused.
-    next_run_at
-        The next scheduled time (UTC), or `None`.
+        ``waiting_to_start`` (a start waits and the project is free), ``no_schedule``,
+        ``no_run_principal`` or ``run_principal_unusable``. A paused job with a waiting start
+        shows ``waiting``; its schedule trigger says it is paused.
     next_run_local
-        The same moment in the job's zone, ISO 8601 with the offset.
+        The next scheduled time in the schedule's zone, ISO 8601 with the offset; the schedule
+        trigger's `next_run_at` is the same moment in UTC. `None` when none.
     waiting_for
         Why a start waits (`job_waits`, `job_starts_soon`) or why the schedule cannot start
         (`no_run_principal`, `run_principal_unusable`); `None` otherwise.
@@ -4774,12 +4767,14 @@ class Job:
     last_run_at
         When it was created.
     triggers
-        How the job starts, schedule first; empty from a server that does not send them.
+        How the job starts, schedule first; empty from a server that does not send them. The
+        ``schedule`` trigger holds the cron expression, the zone, whether it is paused and the
+        next time.
     waiting_since
-        For a start that waits (``waiting`` or ``waiting to start``), when it was first asked
+        For a start that waits (``waiting`` or ``waiting_to_start``), when it was first asked
         for; `None` otherwise, and from a server that predates it.
     waiting_trigger
-        For a start that waits, what first asked for it (``schedule``, ``api``, ``manual``,
+        For a start that waits, what first asked for it (``schedule``, ``on_demand``,
         ``deploy``), the request `waiting_since` names; `None` otherwise, when the server cannot
         tell, and from a server that predates it. The run that begins can run as another
         trigger: a schedule that merges into a start by hand makes it a scheduled run.
@@ -4810,11 +4805,7 @@ class Job:
     select: tuple[str, ...]
     upstream: bool
     downstream: bool
-    cron: str | None
-    timezone: str | None
     state: str
-    paused: bool
-    next_run_at: datetime | None
     next_run_local: str | None
     waiting_for: WaitingFor | None
     waits_for_run_id: str | None
@@ -4844,7 +4835,7 @@ class WaitingStart:
     waits_for_run_id
         The active run it waits for.
     trigger
-        ``schedule``, ``api``, ``manual`` or ``deploy``.
+        ``schedule``, ``on_demand`` or ``deploy``.
     requested_at
         When it was requested.
     requested_by
@@ -5551,7 +5542,7 @@ class ModelInput:
     parameter: str
     name: str
     kind: str
-    snapshots: dict[str, int | None] = field(default_factory=dict)
+    snapshots: dict[str, str | None] = field(default_factory=dict)
     version: int | None = None
 
 
@@ -5644,7 +5635,7 @@ class ModelDriftResult:
     alert: str | None
     table: str | None
     scoring_set: str | None
-    snapshots: dict[str, int | None]
+    snapshots: dict[str, str | None]
     observed_at: datetime
 
 

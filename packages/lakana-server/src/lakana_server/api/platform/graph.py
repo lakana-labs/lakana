@@ -16,6 +16,7 @@ from lakana_core.catalog.graph_model import (
 )
 from lakana_core.catalog.graph_service import MAX_GRAPH_CURSOR, GraphService
 from lakana_server.api.platform.languages import LANG_DESCRIPTION, reader_languages
+from lakana_server.api.platform.listing import refuse_old_parameters
 from lakana_server.api.platform.schemas import (
     GraphEdgeOut,
     GraphNodeOut,
@@ -86,8 +87,9 @@ def graph_lineage(
     request: Request,
     env: str,
     node: str = Query(description=NODE_DESCRIPTION),
-    direction: Literal["up", "down", "both"] = Query(
-        default="both", description="Upstream (what feeds it), downstream (what it feeds), or both."
+    direction: Literal["upstream", "downstream", "both"] = Query(
+        default="both",
+        description="`upstream` (what feeds it), `downstream` (what it feeds), or `both`.",
     ),
     depth: int = Query(
         default=DEFAULT_GRAPH_DEPTH, description="Assets to cross from the start, 1 to 10."
@@ -224,12 +226,17 @@ def graph_neighbours(
     )
 
 
-@router.get("/impact", response_model=GraphOut, responses=errors(404, 503))
+@router.get(
+    "/impact",
+    response_model=GraphOut,
+    responses=errors(404, 503),
+    dependencies=[Depends(refuse_old_parameters({"key": "is now `is_key`; send that instead."}))],
+)
 def graph_impact(
     request: Request,
     env: str,
     node: str = Query(description=NODE_DESCRIPTION),
-    key: bool = Query(
+    is_key: bool = Query(
         default=False,
         description="Ask about the table's declared key instead of the whole table.",
     ),
@@ -242,7 +249,7 @@ def graph_impact(
 ) -> GraphOut:
     """List everything the projects declare that depends on a table, a column or a table's key.
 
-    The start is a table or a column; `key=true` asks about a table's declared key. The answer
+    The start is a table or a column; `is_key=true` asks about a table's declared key. The answer
     holds the references to it and their generated checks, the measures, masks and glossary
     terms on its columns, its checks, row filters and terms, the asset that builds it,
     everything downstream of it, and the jobs that run any asset listed. Each node but the start
@@ -253,9 +260,9 @@ def graph_impact(
     carries `may_use: true`: the table's hand-written checks, its row filters and everything
     downstream, because SQL is not parsed. You see what lineage and neighbours would show you,
     and nothing beyond a node you may not see. Answers 404 as lineage does, 422 for a start that
-    is not a table or column, for `key=true` with a column or on a table that declares no key,
-    and for a limit or cursor out of bounds or a question too large to walk, and 503 with
-    `Retry-After` when the walk ran past its time.
+    is not a table or column, for `is_key=true` with a column or on a table that declares no key,
+    for the old name `key` of `is_key`, and for a limit or cursor out of bounds or a question too
+    large to walk, and 503 with `Retry-After` when the walk ran past its time.
 
     Parameters
     ----------
@@ -265,7 +272,7 @@ def graph_impact(
         Environment name.
     node
         The start.
-    key
+    is_key
         Whether to ask about the table's declared key.
     lang
         The language of labels and names.
@@ -290,7 +297,7 @@ def graph_impact(
             principal,
             env,
             node,
-            key=key,
+            key=is_key,
             languages=reader_languages(request, lang, principal, main_language),
             limit=limit,
             cursor=cursor,

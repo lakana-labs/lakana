@@ -79,7 +79,9 @@ def test_connections_in_lineage_read_the_same_on_postgres(
     star = build_star(session, tmp_path, principal)
     add_ingest(star, principal)
     service = GraphService(session, Grants(), "en")
-    page = service.lineage(principal, "dev", "bronze.sales_raw", direction=LineageWay.UP, depth=1)
+    page = service.lineage(
+        principal, "dev", "bronze.sales_raw", direction=LineageWay.UPSTREAM, depth=1
+    )
     assert {(n.kind, n.name, n.distance, n.connection_kind) for n in page.nodes} == {
         (NodeKind.TABLE, "bronze.sales_raw", 0, None),
         (NodeKind.ASSET, "bronze.sales_raw", 1, None),
@@ -90,7 +92,9 @@ def test_connections_in_lineage_read_the_same_on_postgres(
         principal,
         task_scope=TaskScope(environment="dev", asset_scope=["bronze.sales_raw"], token_id=uuid4()),
     )
-    hidden = service.lineage(task, "dev", "bronze.sales_raw", direction=LineageWay.UP, depth=1)
+    hidden = service.lineage(
+        task, "dev", "bronze.sales_raw", direction=LineageWay.UPSTREAM, depth=1
+    )
     assert NodeKind.CONNECTION not in {n.kind for n in hidden.nodes}
 
 

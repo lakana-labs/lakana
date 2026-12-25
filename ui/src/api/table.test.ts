@@ -104,41 +104,22 @@ describe("table", () => {
     expect(server.sent[1]?.path).toMatch(/\/health\?days=7$/);
   });
 
-  it("keeps a signal's snapshot and its reference whole, past what a number holds", async () => {
-    fakeServer({
-      "GET /api/v1/environments/prod/namespaces/gold.sales/tables/fact_sales/health": {
-        status: 200,
-        blob: new Blob(
-          [
-            '{"days":7,"last_maintenance":null,"checks":[],"readers":null,"hidden_checks":0,"signals":[{"id":"s1","signal":"drift","column":"amount","state":"ok","effect":"warn","snapshot_id":4589123456789012345,"observed_at":"2026-11-12T06:06:00Z","observed":null,"band":{"reference":"previous","reference_snapshot_id":4589123456789012001},"alert":null,"values_hidden":false}]}',
-          ],
-          { type: "application/json" },
-        ),
-      },
-    });
-
-    const [signal] = (await getTableHealth(REF, { readers: false })).signals;
-
-    expect(signal?.snapshot_id).toBe("4589123456789012345");
-    expect(signal?.band?.reference_snapshot_id).toBe("4589123456789012001");
-  });
-
   it("reads one step of lineage from a node, up and down, at most 500 nodes", async () => {
     const server = fakeServer({
       [`GET ${LINEAGE_PATH}`]: (request) => ({
         status: 200,
-        body: request.path.includes("direction=up") ? UP : DOWN,
+        body: request.path.includes("direction=upstream") ? UP : DOWN,
       }),
     });
 
-    expect(await getLineage("prod", "table:abc", "up", 1)).toEqual(UP);
-    expect(await getLineage("prod", "table:abc", "down", 1)).toEqual(DOWN);
+    expect(await getLineage("prod", "table:abc", "upstream", 1)).toEqual(UP);
+    expect(await getLineage("prod", "table:abc", "downstream", 1)).toEqual(DOWN);
 
     expect(server.sent[0]?.path).toBe(
-      `${LINEAGE_PATH}?node=table%3Aabc&direction=up&depth=1&limit=500`,
+      `${LINEAGE_PATH}?node=table%3Aabc&direction=upstream&depth=1&limit=500`,
     );
     expect(server.sent[1]?.path).toBe(
-      `${LINEAGE_PATH}?node=table%3Aabc&direction=down&depth=1&limit=500`,
+      `${LINEAGE_PATH}?node=table%3Aabc&direction=downstream&depth=1&limit=500`,
     );
   });
 

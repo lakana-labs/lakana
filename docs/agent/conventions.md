@@ -593,15 +593,23 @@ Every value the API sends or accepts is lower snake_case and is declared as an e
 yet declared (#970). A query parameter with a closed set of values (`sort`, `order`, `status`,
 `kind`) is declared as an enum too, and every `limit` has a `maximum`. *(ratchet:
 `rest-enum-case`; `rest-closed-query-enum` for `sort` and `order`, whose sets are always closed;
-`rest-limit-maximum`)*
+`rest-limit-maximum`)* A list's `sort` is `Annotated[str, OneOf(RUN_SORTS)] | None` and its `order` is
+`OrderParam` (`lakana_server.api.platform.listing`): the enum is built from the mapping
+`parse_sort` reads, so the document and the list cannot disagree.
+
+**A snapshot id is text** in every answer and request of `/api/v1` (`snapshot_text`,
+`snapshot_texts` and `with_snapshot_texts` in `lakana_server.api.platform.snapshot_ids`), since a
+JavaScript number rounds a 64-bit integer; the SDK's fields are `str` and the interface never
+converts one. `test_no_snapshot_id_of_the_contract_is_a_number` checks the document. The Iceberg
+REST endpoints keep integers.
 
 **The upper-case exception:** seven enums stay UPPER_SNAKE because they are stored values that
 access files and the interface already use: `Action` (`READ_TABLE`), `AuditEventType` and
 `AuditEventFilter`, `Role` (`DATA_ENGINEER`), `SecurableKind`, `OwnerOut.kind` and the table
 kind. A value added to one of them stays UPPER; no new UPPER enum is made. The principal type
 follows them: `USER`/`SERVICE_ACCOUNT` wherever a value is sent or accepted (the access file's
-`service:name` is reference syntax, not a value, and stays). `sqlite-file` becomes `sqlite_file`
-in phase 2; `cert-authority` stays, as OpenSSH's own word.
+`service:name` is reference syntax, not a value, and stays). `sqlite-file` became `sqlite_file`
+(#970, the old spelling accepted as input until 1.0.0); `cert-authority` stays, as OpenSSH's own word.
 
 Every set of values in an answer is open unless `docs/site/reference/stability.md` ("Open
 lists") names it closed (the principal type, a join step's direction, a raw entry's kind): a

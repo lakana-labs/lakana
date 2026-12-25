@@ -8,7 +8,7 @@ import { type JSX, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import type { JobOut, JobStartOut } from "../api/jobs";
+import { isPaused, type JobOut, type JobStartOut, scheduleOf } from "../api/jobs";
 import { openFromCell } from "../catalog/cells";
 import { HOW_TO_URL } from "../shell/docs";
 import { EnvironmentLabel } from "../shell/EnvironmentLabel";
@@ -76,16 +76,17 @@ interface ScheduleProps {
  */
 function Schedule({ job }: ScheduleProps): JSX.Element {
   const { t } = useTranslation();
-  if (job.cron === null || job.timezone === null) {
+  const trigger = scheduleOf(job);
+  if (trigger === null) {
     return <>{t("jobs.list.all.byHand")}</>;
   }
-  const schedule = describeSchedule(job.cron, job.timezone, t);
+  const schedule = describeSchedule(trigger.cron, trigger.timezone, t);
   return (
     <>
       <span className={schedule.verbatim ? "jobs-verbatim" : undefined}>
         <VisibleText text={schedule.text} />
       </span>
-      {job.paused && (
+      {trigger.paused && (
         <>
           {" · "}
           <PausedWord job={job} />
@@ -93,6 +94,19 @@ function Schedule({ job }: ScheduleProps): JSX.Element {
       )}
     </>
   );
+}
+
+/**
+ * When a job's schedule starts it next.
+ *
+ * @param props - The job.
+ * @param props.job - The job.
+ * @returns The time; nothing without a schedule or while it is paused.
+ */
+function NextRun({ job }: ScheduleProps): JSX.Element | null {
+  const when = useWhen();
+  const next = scheduleOf(job)?.next_run_at ?? null;
+  return next === null ? null : <time dateTime={next}>{when(next)}</time>;
 }
 
 /**
@@ -267,16 +281,7 @@ export function AllJobs({
               </span>
             )}
           </td>
-          <td>
-            {isWaiting(job) ? (
-              <WaitingLabel job={job} tip />
-            ) : (
-              !job.paused &&
-              job.next_run_at !== null && (
-                <time dateTime={job.next_run_at}>{when(job.next_run_at)}</time>
-              )
-            )}
-          </td>
+          <td>{isWaiting(job) ? <WaitingLabel job={job} tip /> : <NextRun job={job} />}</td>
           <RowEnd>
             <RunNowButton
               environment={job.environment}
@@ -293,8 +298,8 @@ export function AllJobs({
               onChanged={(next) => {
                 setChanged({ job: next, over: poll.data });
                 setNote({
-                  kind: next.paused ? "paused" : "resumed",
-                  text: t(next.paused ? "jobs.schedule.paused" : "jobs.schedule.resumed", {
+                  kind: isPaused(next) ? "paused" : "resumed",
+                  text: t(isPaused(next) ? "jobs.schedule.paused" : "jobs.schedule.resumed", {
                     job: next.name,
                   }),
                 });

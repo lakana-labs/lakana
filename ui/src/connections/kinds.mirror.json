@@ -2,7 +2,7 @@
   "order": [
     "postgresql",
     "mariadb",
-    "sqlite-file",
+    "sqlite_file",
     "http",
     "s3",
     "gcs",
@@ -47,7 +47,7 @@
       ],
       "secret": { "required": ["password"], "optional": [] }
     },
-    "sqlite-file": {
+    "sqlite_file": {
       "address": [
         { "key": "root", "required": true },
         { "key": "path", "required": true }

@@ -62,6 +62,22 @@ def _trigger(trigger: Trigger) -> str:
     return f"schedule {trigger.cron} {trigger.timezone}{paused}"
 
 
+def _state_words(job: Job) -> str:
+    """Write a job's state in words.
+
+    Parameters
+    ----------
+    job
+        The job.
+
+    Returns
+    -------
+    str
+        ``waiting to start`` for ``waiting_to_start``; one this release does not know the same way.
+    """
+    return _output.inline(job.state.replace("_", " "))
+
+
 def _triggers(job: Job) -> str:
     """Write a job's triggers for the list.
 
@@ -122,13 +138,14 @@ def _next_run(job: Job) -> str:
         ``2026-07-01 03:00 Europe/Berlin (01:00 UTC)``; the zone alone for a job in UTC; empty
         when nothing is scheduled (a paused job keeps no time that would fire).
     """
-    if job.next_run_at is None or job.next_run_local is None:
+    schedule = next((trigger for trigger in job.triggers if trigger.kind == "schedule"), None)
+    if schedule is None or schedule.next_run_at is None or job.next_run_local is None:
         return ""
     local = job.next_run_local[:16].replace("T", " ")
-    at = job.next_run_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M")
-    if job.timezone in (None, "UTC"):
+    at = schedule.next_run_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M")
+    if schedule.timezone in (None, "UTC"):
         return f"{at} UTC"
-    return f"{local} {job.timezone} ({at[11:]} UTC)"
+    return f"{local} {schedule.timezone} ({at[11:]} UTC)"
 
 
 def _notify(job: Job) -> str:
@@ -228,6 +245,7 @@ def list_jobs(
         columns=_COLUMNS,
         droppable=_DROPPABLE,
         derived={
+            "state": _state_words,
             "triggers": _triggers,
             "next_run": _next_run,
             "last_run": _last_run,
@@ -264,7 +282,12 @@ def show_job(ctx: typer.Context, name: _NAME, env: _ENV = None, repo: _REPO = No
         state,
         job,
         columns=["name", "repository", "state", "triggers", "select", "last_run", "notify"],
-        derived={"triggers": _triggers_detail, "last_run": _last_run, "notify": _notify},
+        derived={
+            "state": _state_words,
+            "triggers": _triggers_detail,
+            "last_run": _last_run,
+            "notify": _notify,
+        },
         flexible=["triggers"],
     )
     if state.output != "json" and job.waiting_for is not None:

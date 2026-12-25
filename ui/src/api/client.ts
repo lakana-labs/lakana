@@ -46,17 +46,6 @@ export interface RequestOptions {
   readonly keepalive?: boolean;
   /** Cancels the request when aborted, as a read the page no longer wants. */
   readonly signal?: AbortSignal | undefined;
-  /**
-   * The keys whose integers the answer carries as text, every digit kept: an Iceberg snapshot's
-   * id is a 64-bit integer, which a JavaScript number would round, and a rounded id names no
-   * snapshot.
-   */
-  readonly exactIntegers?: readonly string[];
-  /**
-   * The keys of maps whose integer values the answer carries as text, every digit kept: a map
-   * of tables to the snapshot each read, whose keys are names and so cannot be listed.
-   */
-  readonly exactIntegerMaps?: readonly string[];
 }
 
 /** A download whose body stream broke before it ended, such as a connection cut in the middle. */
@@ -472,84 +461,7 @@ export async function send<T>(
       : { accept: "application/json", body: JSON.stringify(body), contentType: "application/json" },
     options,
   );
-  return json<T>(response, options.exactIntegers, options.exactIntegerMaps);
-}
-
-/**
- * The JSON text with the integer values of the given keys turned into strings. A key's name
- * followed by `:` outside a string can only be a key, since a quote inside a string is escaped.
- *
- * @param text - The JSON text.
- * @param keys - The keys whose integers to keep whole: names of letters, digits and `_`.
- * @returns The text to parse.
- */
-function integersAsText(text: string, keys: readonly string[]): string {
-  if (keys.length === 0) {
-    return text;
-  }
-  return text.replace(
-    new RegExp(`("(?:${keys.join("|")})"\\s*:\\s*)(-?\\d+)(?![\\d.eE])`, "g"),
-    '$1"$2"',
-  );
-}
-
-/**
- * The JSON text with the integer values of the given keys' maps turned into strings: a key's
- * object, one level deep, where each value that is an integer is quoted. Strings are read whole,
- * escapes and all, so a key or a value that holds `{`, `:` or `"` changes nothing.
- *
- * @param text - The JSON text.
- * @param keys - The keys whose maps to keep whole.
- * @returns The text to parse.
- */
-function mapIntegersAsText(text: string, keys: readonly string[]): string {
-  if (keys.length === 0) {
-    return text;
-  }
-  const out: string[] = [];
-  // For each open object or array: whether it is one of the maps to keep whole.
-  const open: boolean[] = [];
-  let lastString: string | null = null;
-  let valueOf: string | null = null;
-  let index = 0;
-  while (index < text.length) {
-    const char = text.charAt(index);
-    if (char === '"') {
-      let end = index + 1;
-      while (end < text.length && text.charAt(end) !== '"') {
-        end += text.charAt(end) === "\\" ? 2 : 1;
-      }
-      lastString = text.slice(index + 1, end);
-      out.push(text.slice(index, end + 1));
-      index = end + 1;
-      continue;
-    }
-    if (char === ":") {
-      valueOf = lastString;
-    } else if (char === "{" || char === "[") {
-      open.push(char === "{" && valueOf !== null && keys.includes(valueOf));
-      valueOf = null;
-    } else if (char === "}" || char === "]") {
-      open.pop();
-    } else if (char === ",") {
-      valueOf = null;
-    } else if (char === "-" || (char >= "0" && char <= "9")) {
-      // A JSON number runs on in these characters; what follows it (`,`, `}`, `]`, a space) never
-      // is one of them.
-      let end = index + 1;
-      while (end < text.length && /[\d.eE+-]/u.test(text.charAt(end))) {
-        end += 1;
-      }
-      const number = text.slice(index, end);
-      const whole = !/[.eE]/u.test(number);
-      out.push(whole && valueOf !== null && open.at(-1) === true ? `"${number}"` : number);
-      index += number.length;
-      continue;
-    }
-    out.push(char);
-    index += 1;
-  }
-  return out.join("");
+  return json<T>(response);
 }
 
 /**
@@ -557,22 +469,15 @@ function mapIntegersAsText(text: string, keys: readonly string[]): string {
  *
  * @template T - The JSON the route answers.
  * @param response - The answer, with a status below 400.
- * @param exactIntegers - The keys whose integers to keep whole, as text.
- * @param exactIntegerMaps - The keys whose maps' integer values to keep whole, as text.
  * @returns The parsed answer; undefined for 204.
  * @throws {ApiError} when the answer is not JSON.
  */
-async function json<T>(
-  response: Response,
-  exactIntegers: readonly string[] = [],
-  exactIntegerMaps: readonly string[] = [],
-): Promise<T> {
+async function json<T>(response: Response): Promise<T> {
   if (response.status === 204) {
     return undefined as T;
   }
   try {
-    const text = mapIntegersAsText(await response.text(), exactIntegerMaps);
-    return JSON.parse(integersAsText(text, exactIntegers)) as T;
+    return (await response.json()) as T;
   } catch {
     throw new ApiError(
       response.status,

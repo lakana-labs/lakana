@@ -294,26 +294,30 @@ function readDepth(value: string | null): number {
 }
 
 /**
- * Reads the Lineage tab's depths from its address, `?up=2&down=1`.
+ * Reads the Lineage tab's depths from its address, `?upstream=2&downstream=1`. An address from
+ * before 0.26 says `?up=2&down=1` and opens the same view; the new name wins when both are there.
  *
  * @param params - The address's query.
- * @returns The steps up and down: 1 for a missing or bad value, at most 10.
+ * @returns The steps each way: 1 for a missing or bad value, at most 10.
  */
-export function readDepths(params: URLSearchParams): { up: number; down: number } {
-  return { up: readDepth(params.get("up")), down: readDepth(params.get("down")) };
+export function readDepths(params: URLSearchParams): { upstream: number; downstream: number } {
+  return {
+    upstream: readDepth(params.get("upstream") ?? params.get("up")),
+    downstream: readDepth(params.get("downstream") ?? params.get("down")),
+  };
 }
 
 /**
  * The query that keeps the Lineage tab's depths, with 1 left out.
  *
- * @param depths - The steps up and down.
- * @param depths.up - The steps up.
- * @param depths.down - The steps down.
+ * @param depths - The steps each way.
+ * @param depths.upstream - The steps upstream.
+ * @param depths.downstream - The steps downstream.
  * @returns The query, empty at one step each way.
  */
-export function depthQuery(depths: { up: number; down: number }): URLSearchParams {
+export function depthQuery(depths: { upstream: number; downstream: number }): URLSearchParams {
   const query = new URLSearchParams();
-  for (const way of ["up", "down"] as const) {
+  for (const way of ["upstream", "downstream"] as const) {
     if (depths[way] > 1) {
       query.set(way, String(depths[way]));
     }

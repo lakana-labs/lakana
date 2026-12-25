@@ -10,19 +10,13 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Protocol
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from lakana_core.models import Group, Principal, PrincipalType
+from lakana_core.models import Group, Principal
 from lakana_server.api.platform.schemas import SubjectPrincipalOut
-
-_TYPE_WORDS: dict[PrincipalType, Literal["user", "service"]] = {
-    PrincipalType.USER: "user",
-    PrincipalType.SERVICE_ACCOUNT: "service",
-}
-"""How the API writes a principal's type."""
 
 
 class HasSubject(Protocol):
@@ -111,7 +105,7 @@ def subject_names(session: Session, rows: Iterable[HasSubject]) -> SubjectNames:
             )
         )
         principals = {
-            row_id: SubjectPrincipalOut(id=row_id, name=name, principal_type=_TYPE_WORDS[kind])
+            row_id: SubjectPrincipalOut(id=row_id, name=name, principal_type=kind.value)
             for row_id, name, kind in found
         }
     if group_ids:

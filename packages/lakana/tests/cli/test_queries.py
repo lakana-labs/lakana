@@ -550,7 +550,7 @@ def _write_api(mode: str = "replace") -> FakeApi:
         "write_mode": mode,
         "target": "gold.daily",
         "rows_written": 3,
-        "snapshot_id": 7,
+        "snapshot_id": "7",
         "watermark": "long:42",
         "schema_diff": None,
     }

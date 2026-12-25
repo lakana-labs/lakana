@@ -22,8 +22,8 @@ Parameters:
 | `q` | query | no | text or null | Only tables whose name, label, description, grain, or a column's name, label, description or measure contains this text; 1 to 200 characters. |
 | `name` | query | no | text or null | Only tables whose own name contains this text, ignoring the case of A to Z (and of other letters on PostgreSQL, as its locale folds them); 1 to 255 characters. A namespace, a column or a description never matches it. |
 | `model_kind` | query | no | text or null | Only tables whose asset header declares this kind: fact, dimension, wide, staging or feature. |
-| `sort` | query | no | text | What the list is sorted by: name, owner, health, rows, size, last_write, last_read, created. A table with no value sorts last, in either order. |
-| `order` | query | no | text or null | asc or desc; by default asc for name, owner and health, desc for the rest. |
+| `sort` | query | no | one of `name`, `owner`, `health`, `rows`, `size`, `last_write`, `last_read`, `created` | What the list is sorted by. A table with no value sorts last, in either order. |
+| `order` | query | no | one of `asc`, `desc` or null | Which way; by default asc for name, owner and health, desc for the rest. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |

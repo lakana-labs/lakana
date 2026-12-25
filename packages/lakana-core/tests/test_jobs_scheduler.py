@@ -997,7 +997,7 @@ def _wait_in(
         select(JobSchedule).where(JobSchedule.repository_id == repo.id, JobSchedule.job == job)
     ).one()
     row.pending_start = {
-        "trigger": "manual",
+        "trigger": "on_demand",
         "requested_at": requested_at,
         "requested_by": str(requester.id),
         "scheduled_for": None,

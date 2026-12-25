@@ -59,8 +59,8 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `repository` | query | no | text or null | Only this repository's deploys. |
-| `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `status`, `kind`, `repository` or `who` (whoever asked; a deploy whose submitter was deleted last); deploys of one value come newest first. |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `asc` for `status`. |
+| `sort` | query | no | one of `created`, `status`, `kind`, `repository`, `who` or null | What the list is sorted by: `created` (the default), `status`, `kind`, `repository` or `who` (whoever asked; a deploy whose submitter was deleted last); deploys of one value come newest first. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `asc` for `status`. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
@@ -322,8 +322,8 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
-| `sort` | query | no | text or null | What the list is sorted by: `repository` (the default, then the table), `name` (the table's name) or `kind`. |
-| `order` | query | no | text or null | `asc` or `desc`; `asc` by default. |
+| `sort` | query | no | one of `repository`, `name`, `kind` or null | What the list is sorted by: `repository` (the default, then the table), `name` (the table's name) or `kind`. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; `asc` by default. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
@@ -420,8 +420,8 @@ Parameters:
 |---|---|---|---|---|
 | `environment` | query | no | text or null | Only this environment. |
 | `repository` | query | no | text or null | Only this repository's deploys. |
-| `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `status`, `kind`, `repository` or `who` (whoever asked; a deploy whose submitter was deleted last); deploys of one value come newest first. |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `asc` for `status`. |
+| `sort` | query | no | one of `created`, `status`, `kind`, `repository`, `who` or null | What the list is sorted by: `created` (the default), `status`, `kind`, `repository` or `who` (whoever asked; a deploy whose submitter was deleted last); deploys of one value come newest first. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `asc` for `status`. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 

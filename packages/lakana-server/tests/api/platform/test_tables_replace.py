@@ -191,7 +191,7 @@ def test_put_refuses_a_non_arrow_body(client: TestClient) -> None:
     assert response.status_code == 422
 
 
-def _snapshot(client: TestClient, table: str) -> int | None:
+def _snapshot(client: TestClient, table: str) -> str | None:
     """Read a table's current snapshot id through `GET …/tables/{name}`.
 
     Parameters
@@ -203,7 +203,7 @@ def _snapshot(client: TestClient, table: str) -> int | None:
 
     Returns
     -------
-    int or None
+    str or None
         The id, or `None` without a snapshot.
     """
     response = client.get(f"{_TABLES}/{table}", headers=AUTH_HEADER)
@@ -213,7 +213,7 @@ def _snapshot(client: TestClient, table: str) -> int | None:
 
 def test_get_table_reports_the_current_snapshot(client: TestClient) -> None:
     _setup(client)
-    assert isinstance(_snapshot(client, "t"), int)
+    assert (_snapshot(client, "t") or "").isdecimal()
     created = client.post(
         _TABLES,
         headers=AUTH_HEADER,

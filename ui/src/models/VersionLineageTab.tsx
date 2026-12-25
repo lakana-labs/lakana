@@ -149,7 +149,7 @@ function Feeds({ modelRef: ref }: { readonly modelRef: ModelRef }): JSX.Element 
   const { environment, namespace, name } = ref;
   const dotted = `${namespace}.${name}`;
   const load = useCallback(
-    () => getLineage(environment, dotted, "down", FEEDS_DEPTH),
+    () => getLineage(environment, dotted, "downstream", FEEDS_DEPTH),
     [environment, dotted],
   );
   const resource = useResource(load);

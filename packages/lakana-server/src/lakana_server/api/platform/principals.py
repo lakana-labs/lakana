@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Iterable
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
@@ -12,15 +13,15 @@ from lakana_core.grants.admin import ineffective_note
 from lakana_core.grants.service import GrantService, scope_filter
 from lakana_core.identity.oidc_links import OidcLinkService, ProviderLink
 from lakana_core.identity.pictures import PictureService
-from lakana_core.identity.principals import PrincipalService
+from lakana_core.identity.principals import PRINCIPAL_SORTS, PrincipalService
 from lakana_core.models import Principal, PrincipalType
 from lakana_core.pagination import instant_key
 from lakana_server.api.platform.grants import permissions_out
 from lakana_server.api.platform.listing import (
+    OneOf,
     OrderParam,
     Page,
     Paging,
-    SortParam,
     get_paging,
 )
 from lakana_server.api.platform.namespace_forms import dotted_namespace
@@ -322,7 +323,7 @@ def list_held_grants(
 def list_principals(
     q: str | None = Query(default=None, max_length=255),
     paging: Paging = Depends(get_paging),
-    sort: SortParam = None,
+    sort: Annotated[str, OneOf(PRINCIPAL_SORTS)] | None = None,
     order: OrderParam = None,
     principal: PrincipalRef = Depends(get_principal),
     service: PrincipalService = Depends(get_principal_service),

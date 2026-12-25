@@ -195,7 +195,7 @@ function startingConnections(): Stored[] {
       ...base,
       name: LEGACY,
       environment: DEV,
-      kind: "sqlite-file",
+      kind: "sqlite_file",
       address: { root: "legacy", path: "orders.sqlite" },
       settings: {},
       secret: null,

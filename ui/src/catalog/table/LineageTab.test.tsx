@@ -94,7 +94,7 @@ const ROUTE = `GET ${LINEAGE_PATH}`;
 /**
  * A lineage route that answers each way and depth with its own answer.
  *
- * @param answers - The answer by `up` or `down` and the depth, such as `up2`; the depth-1
+ * @param answers - The answer by `upstream` or `downstream` and the depth, such as `up2`; the depth-1
  *   answers {@link UP} and {@link DOWN} otherwise.
  * @returns The route.
  */
@@ -104,7 +104,7 @@ function answering(
   return (request) => {
     const query = new URLSearchParams(request.path.split("?")[1]);
     const way = query.get("direction") as string;
-    const fallback = way === "up" ? UP : DOWN;
+    const fallback = way === "upstream" ? UP : DOWN;
     return { status: 200, body: answers[`${way}${query.get("depth") as string}`] ?? fallback };
   };
 }
@@ -113,10 +113,10 @@ function answering(
  * The depths of the lineage the tab asked for, one way.
  *
  * @param server - The fake server.
- * @param way - `up` or `down`.
+ * @param way - `upstream` or `downstream`.
  * @returns The depths, in order.
  */
-function depths(server: FakeServer, way: "up" | "down"): string[] {
+function depths(server: FakeServer, way: "upstream" | "downstream"): string[] {
   return server.sent
     .filter((request) => request.path.startsWith(LINEAGE_PATH))
     .map((request) => new URLSearchParams(request.path.split("?")[1]))
@@ -154,8 +154,8 @@ describe("LineageTab", () => {
 
     const node = `node=table%3A${TABLE.uuid}`;
     const paths = server.sent.map((request) => request.path);
-    expect(paths).toContain(`${LINEAGE_PATH}?${node}&direction=up&depth=1&limit=500`);
-    expect(paths).toContain(`${LINEAGE_PATH}?${node}&direction=down&depth=1&limit=500`);
+    expect(paths).toContain(`${LINEAGE_PATH}?${node}&direction=upstream&depth=1&limit=500`);
+    expect(paths).toContain(`${LINEAGE_PATH}?${node}&direction=downstream&depth=1&limit=500`);
   });
 
   it("draws the lineage in a focusable region beside its text alternative", async () => {
@@ -184,17 +184,17 @@ describe("LineageTab", () => {
 
   it("expands one step up and keeps it in the address", async () => {
     const { user, router, server } = renderShell(TAB, {
-      routes: { [ROUTE]: answering({ up2: UP2 }) },
+      routes: { [ROUTE]: answering({ upstream2: UP2 }) },
     });
     await region();
 
     await user.click(screen.getByRole("button", { name: "Show more upstream" }));
 
-    expect(router.state.location.search).toBe("?up=2");
+    expect(router.state.location.search).toBe("?upstream=2");
     expect(await boxLink("/catalog/prod/bronze/sales_raw")).toBeTruthy();
     // Something is two steps up, so there may be more.
     expect(screen.getByRole("button", { name: "Show more upstream" })).toHaveFocus();
-    expect(depths(server, "up")).toEqual(["1", "2"]);
+    expect(depths(server, "upstream")).toEqual(["1", "2"]);
 
     await act(async () => {
       await router.navigate(-1);
@@ -202,16 +202,28 @@ describe("LineageTab", () => {
 
     expect(router.state.location.search).toBe("");
     await waitFor(() => {
-      expect(depths(server, "up")).toEqual(["1", "2", "1"]);
+      expect(depths(server, "upstream")).toEqual(["1", "2", "1"]);
     });
     await waitFor(async () => {
       expect((await region()).querySelector('a[href="/catalog/prod/bronze/sales_raw"]')).toBeNull();
     });
   });
 
+  it("opens an address with the old names at the same depths and writes the new ones", async () => {
+    const { user, router, server } = renderShell(`${TAB}?up=2`, {
+      routes: { [ROUTE]: answering({ upstream2: UP2 }) },
+    });
+    await region();
+    expect(depths(server, "upstream")).toEqual(["2"]);
+
+    await user.click(screen.getByRole("button", { name: "Show more upstream" }));
+
+    expect(router.state.location.search).toBe("?upstream=3");
+  });
+
   it("says under the drawing how far it reaches each way", async () => {
     const { user } = renderShell(TAB, {
-      routes: { [ROUTE]: answering({ up2: UP2 }) },
+      routes: { [ROUTE]: answering({ upstream2: UP2 }) },
     });
     const drawing = await region();
     const reach = await screen.findByText("Showing 1 step upstream and 1 downstream.");
@@ -223,7 +235,7 @@ describe("LineageTab", () => {
   });
 
   it("says how far the drawing reaches, not how far the address asked", async () => {
-    renderShell(`${TAB}?up=10`, { routes: { [ROUTE]: answering({}) } });
+    renderShell(`${TAB}?upstream=10`, { routes: { [ROUTE]: answering({}) } });
     await region();
 
     expect(await screen.findByText("Showing 1 step upstream and 1 downstream.")).toBeVisible();
@@ -234,7 +246,9 @@ describe("LineageTab", () => {
     const { user } = renderShell(TAB, {
       routes: {
         [ROUTE]: (request) =>
-          request.path.includes("direction=down&depth=2") ? slow.route() : answering({})(request),
+          request.path.includes("direction=downstream&depth=2")
+            ? slow.route()
+            : answering({})(request),
       },
     });
     await region();
@@ -254,7 +268,7 @@ describe("LineageTab", () => {
   });
 
   it("hides Show more upstream when no table is at that depth and moves focus to the graph", async () => {
-    const { user } = renderShell(TAB, { routes: { [ROUTE]: answering({ up2: UP }) } });
+    const { user } = renderShell(TAB, { routes: { [ROUTE]: answering({ upstream2: UP }) } });
     await region();
 
     await user.click(screen.getByRole("button", { name: "Show more upstream" }));
@@ -267,12 +281,14 @@ describe("LineageTab", () => {
   });
 
   it("hides Show more downstream the same way", async () => {
-    const { user, router } = renderShell(TAB, { routes: { [ROUTE]: answering({ down2: DOWN }) } });
+    const { user, router } = renderShell(TAB, {
+      routes: { [ROUTE]: answering({ downstream2: DOWN }) },
+    });
     await region();
 
     await user.click(screen.getByRole("button", { name: "Show more downstream" }));
 
-    expect(router.state.location.search).toBe("?down=2");
+    expect(router.state.location.search).toBe("?downstream=2");
     await waitFor(async () => {
       expect(await region()).toHaveFocus();
     });
@@ -280,7 +296,7 @@ describe("LineageTab", () => {
   });
 
   it("offers no step up when nothing is upstream", async () => {
-    renderShell(TAB, { routes: { [ROUTE]: answering({ up1: lineage([]) }) } });
+    renderShell(TAB, { routes: { [ROUTE]: answering({ upstream1: lineage([]) }) } });
     await region();
 
     expect(screen.queryByRole("button", { name: "Show more upstream" })).not.toBeInTheDocument();
@@ -289,14 +305,14 @@ describe("LineageTab", () => {
 
   it("reads bad depths in the address as one step and caps at ten", async () => {
     const far = lineage([graphNode("table", "gold.far_away", 10)]);
-    const { server } = renderShell(`${TAB}?up=abc&down=12`, {
-      routes: { [ROUTE]: answering({ down10: far }) },
+    const { server } = renderShell(`${TAB}?upstream=abc&downstream=12`, {
+      routes: { [ROUTE]: answering({ downstream10: far }) },
     });
 
     await region();
 
-    expect(depths(server, "up")).toEqual(["1"]);
-    expect(depths(server, "down")).toEqual(["10"]);
+    expect(depths(server, "upstream")).toEqual(["1"]);
+    expect(depths(server, "downstream")).toEqual(["10"]);
     // Ten steps is the most the server walks, so there is no further step.
     expect(screen.queryByRole("button", { name: "Show more downstream" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Show more upstream" })).toBeVisible();
@@ -398,9 +414,9 @@ describe("LineageTab", () => {
     const { user } = renderShell(TAB, {
       routes: {
         [ROUTE]: (request) =>
-          request.path.includes("direction=up&depth=2")
+          request.path.includes("direction=upstream&depth=2")
             ? slow.route()
-            : answering({ up1: LARGE })(request),
+            : answering({ upstream1: LARGE })(request),
       },
     });
     counted.layouts = 0;
@@ -460,7 +476,7 @@ describe("LineageTab", () => {
 
   it("says when only the first 500 nodes each way are shown", async () => {
     renderShell(TAB, {
-      routes: { [ROUTE]: answering({ up1: { ...UP, next_cursor: "next" } }) },
+      routes: { [ROUTE]: answering({ upstream1: { ...UP, next_cursor: "next" } }) },
     });
     await region();
 

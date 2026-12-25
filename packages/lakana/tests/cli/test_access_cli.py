@@ -18,12 +18,12 @@ _GROUP_GRANT = "e3b2c4d5-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
 _LONG_ID = "11111111-2222-4333-8444-555555555555"
 _LONG_OWNER = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 _PEOPLE = {
-    _ALICE_ID: {"id": _ALICE_ID, "name": "alice", "principal_type": "user"},
-    _BOT_ID: {"id": _BOT_ID, "name": "ci-bot", "principal_type": "service"},
+    _ALICE_ID: {"id": _ALICE_ID, "name": "alice", "principal_type": "USER"},
+    _BOT_ID: {"id": _BOT_ID, "name": "ci-bot", "principal_type": "SERVICE_ACCOUNT"},
     _LONG_OWNER: {
         "id": _LONG_OWNER,
         "name": "ci-pipeline-production",
-        "principal_type": "service",
+        "principal_type": "SERVICE_ACCOUNT",
     },
 }
 _TEAMS = {_GROUP_ID: "analysts"}
@@ -148,7 +148,7 @@ def test_principal_create_says_what_comes_next(tmp_path: Path) -> None:
         json={"name": "alice", "type": "USER", "is_active": True},
     )
 
-    result = invoke(make_state(tmp_path, api), "principal", "create", "alice", "--type", "user")
+    result = invoke(make_state(tmp_path, api), "principal", "create", "alice", "--type", "USER")
 
     assert result.exit_code == 0, result.stderr
     assert result.stdout.splitlines()[0] == "Created user alice"
@@ -176,7 +176,7 @@ def test_principal_create_json_has_no_next_step(tmp_path: Path) -> None:
         "create",
         "alice",
         "--type",
-        "user",
+        "SERVICE_ACCOUNT",
     )
 
     assert json.loads(result.stdout) == created

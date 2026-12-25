@@ -16,15 +16,13 @@ const THE_JOBS: FakeRoute = {
   status: 200,
   body: [
     aJob({ name: "nightly_sales" }),
-    aJob({ name: "orders_backfill", cron: null, timezone: null, triggers: [] }),
+    aJob({ name: "orders_backfill", cron: null }),
     aJob({
       name: "stock_refresh",
       cron: null,
-      timezone: null,
-      triggers: [],
       state: "waiting",
       waiting_since: "2026-11-17T09:12:00Z",
-      waiting_trigger: "manual",
+      waiting_trigger: "on_demand",
     }),
     aJob({
       name: "weekly_report",
@@ -115,7 +113,7 @@ describe("UndeployDialog", () => {
       [JOBS]: {
         status: 200,
         body: [
-          aJob({ name: "nightly_sales", state: "waiting to start", waiting_since: null }),
+          aJob({ name: "nightly_sales", state: "waiting_to_start", waiting_since: null }),
           aJob({
             name: "orders_hourly",
             state: "scheduled",

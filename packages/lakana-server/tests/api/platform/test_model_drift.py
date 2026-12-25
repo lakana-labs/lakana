@@ -160,7 +160,7 @@ def _stored(
                 "high": 15.0,
                 "reference": "training",
             },
-            snapshots={"gold.t": 21, "silver.customers": 11},
+            snapshots={"gold.t": "21", "silver.customers": "11"},
             observed_at=datetime.now(UTC) - timedelta(minutes=minutes),
         )
         session.add(row)
@@ -196,7 +196,7 @@ def test_drift_is_listed_newest_first_and_filtered(trained: TestClient) -> None:
         "gold.t",
         "rows",
     )
-    assert fired["snapshots"] == {"gold.t": 21, "silver.customers": 11}
+    assert fired["snapshots"] == {"gold.t": "21", "silver.customers": "11"}
     assert fired["alert"].startswith(
         "models.churn version 1 (champion): feature minutes drifted from its training data: "
         "median 100, at training 10"

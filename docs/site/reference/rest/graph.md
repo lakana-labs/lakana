@@ -19,7 +19,7 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `node` | query | yes | text | A node id from an answer, or a table's dotted name such as gold.dim_store; a column as column:gold.dim_store/store_id. |
-| `direction` | query | no | one of `up`, `down`, `both` | Upstream (what feeds it), downstream (what it feeds), or both. |
+| `direction` | query | no | one of `upstream`, `downstream`, `both` | `upstream` (what feeds it), `downstream` (what it feeds), or `both`. |
 | `depth` | query | no | whole number | Assets to cross from the start, 1 to 10. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
 | `limit` | query | no | whole number | Most nodes per page, 1 to 500. |
@@ -84,7 +84,7 @@ Answer fields: `GraphOut`
 
 List everything the projects declare that depends on a table, a column or a table's key
 
-The start is a table or a column; `key=true` asks about a table's declared key. The answer holds the references to it and their generated checks, the measures, masks and glossary terms on its columns, its checks, row filters and terms, the asset that builds it, everything downstream of it, and the jobs that run any asset listed. Each node but the start carries `reason`, such as `references gold.dim_store.store_id` or `downstream of silver.orders`, and the same reason as `reason_code` (`references`, `downstream_of`) and `reason_names`, the one name it names (`gold.dim_store.store_id`, `silver.orders`), for a client that words it in its own language. For a column or a key, what only may use it carries `may_use: true`: the table's hand-written checks, its row filters and everything downstream, because SQL is not parsed. You see what lineage and neighbours would show you, and nothing beyond a node you may not see. Answers 404 as lineage does, 422 for a start that is not a table or column, for `key=true` with a column or on a table that declares no key, and for a limit or cursor out of bounds or a question too large to walk, and 503 with `Retry-After` when the walk ran past its time.
+The start is a table or a column; `is_key=true` asks about a table's declared key. The answer holds the references to it and their generated checks, the measures, masks and glossary terms on its columns, its checks, row filters and terms, the asset that builds it, everything downstream of it, and the jobs that run any asset listed. Each node but the start carries `reason`, such as `references gold.dim_store.store_id` or `downstream of silver.orders`, and the same reason as `reason_code` (`references`, `downstream_of`) and `reason_names`, the one name it names (`gold.dim_store.store_id`, `silver.orders`), for a client that words it in its own language. For a column or a key, what only may use it carries `may_use: true`: the table's hand-written checks, its row filters and everything downstream, because SQL is not parsed. You see what lineage and neighbours would show you, and nothing beyond a node you may not see. Answers 404 as lineage does, 422 for a start that is not a table or column, for `is_key=true` with a column or on a table that declares no key, for the old name `key` of `is_key`, and for a limit or cursor out of bounds or a question too large to walk, and 503 with `Retry-After` when the walk ran past its time.
 
 Parameters:
 
@@ -92,7 +92,7 @@ Parameters:
 |---|---|---|---|---|
 | `env` | path | yes | text | Environment name. |
 | `node` | query | yes | text | A node id from an answer, or a table's dotted name such as gold.dim_store; a column as column:gold.dim_store/store_id. |
-| `key` | query | no | true or false | Ask about the table's declared key instead of the whole table. |
+| `is_key` | query | no | true or false | Ask about the table's declared key instead of the whole table. |
 | `lang` | query | no | text or null | The language of the texts, such as de or fr-CH; without it, your profile's language, then Accept-Language, then the instance's main language. |
 | `limit` | query | no | whole number | Most nodes per page, 1 to 500. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same question. |

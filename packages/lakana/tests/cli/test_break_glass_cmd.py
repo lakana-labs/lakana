@@ -156,8 +156,8 @@ def test_table_append_and_replace_send_the_reason_as_a_query_parameter(tmp_path:
     """Arrow-body endpoints carry the reason in the query string."""
     api = FakeApi()
     api.on("GET", f"{_BASE}/sales", json=_TABLE)
-    api.on("POST", f"{_BASE}/sales/data", json={"rows": 1, "files": 1, "snapshot_id": 9})
-    api.on("PUT", f"{_BASE}/sales/data", json={"rows": 1, "files": 1, "snapshot_id": 4})
+    api.on("POST", f"{_BASE}/sales/data", json={"rows": 1, "files": 1, "snapshot_id": "9"})
+    api.on("PUT", f"{_BASE}/sales/data", json={"rows": 1, "files": 1, "snapshot_id": "4"})
     csv = tmp_path / "data.csv"
     csv.write_text("id\n1\n")
     state = make_state(tmp_path, api)
@@ -194,7 +194,7 @@ def test_sql_into_sends_the_reason_in_the_query_body(tmp_path: Path) -> None:
             "write_mode": "append",
             "target": "bronze.sales",
             "rows_written": 1,
-            "snapshot_id": 7,
+            "snapshot_id": "7",
             "watermark": None,
             "schema_diff": None,
         },

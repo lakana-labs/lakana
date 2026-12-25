@@ -535,7 +535,7 @@ class RunConfig(BaseModel):
         Most processes in each task container and environment build container. Read with
         `LAKANA_RUN__RUNNER=docker` only.
     ingestion_roots
-        Name to absolute host directory that a `directory` or `sqlite-file` connection may read
+        Name to absolute host directory that a `directory` or `sqlite_file` connection may read
         under the local runner (JSON object; empty by default). The Docker runner ignores it: its
         launcher has `LAKANA_LAUNCHER__INGESTION_ROOTS`. The worker refuses at start the same
         directories the launcher refuses (system directories, the Docker socket's, its own

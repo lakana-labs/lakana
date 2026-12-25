@@ -62,19 +62,19 @@ describe("RunRow", () => {
 
     // Queued: no duration yet.
     const queued = renderRow(
-      aJobRun({ status: "queued", started_at: null, finished_at: null, trigger: "api" }),
+      aJobRun({ status: "queued", started_at: null, finished_at: null, trigger: "on_demand" }),
     );
-    expect(queued).toHaveTextContent("API");
+    expect(queued).toHaveTextContent("On demand");
     const duration = queued.querySelector("td.number") as HTMLElement;
     expect(within(duration).getByText("–")).toHaveAttribute("aria-hidden", "true");
     expect(within(duration).getByText("Not started yet")).toHaveClass("visually-hidden");
   });
 
-  it("names a run of no job by its repository and says by hand", () => {
+  it("names a run of no job by its repository and says on demand", () => {
     const row = renderRow(aJobRun({ job: null, trigger: null, repository: "team/analytics" }));
 
     expect(within(row).getByRole("link", { name: "team/analytics" })).toBeInTheDocument();
-    expect(row).toHaveTextContent("By hand");
+    expect(row).toHaveTextContent("On demand");
   });
 
   it("shows a selection runs patterns and a resumes origin", () => {
@@ -104,8 +104,8 @@ describe("RunRow", () => {
     resume.remove();
 
     // A job's run is a selection too, and says what started it.
-    const ofJob = renderRow(aJobRun({ kind: "selection", trigger: "manual" }));
-    expect(ofJob).toHaveTextContent("By hand");
+    const ofJob = renderRow(aJobRun({ kind: "selection", trigger: "on_demand" }));
+    expect(ofJob).toHaveTextContent("On demand");
     expect(ofJob).not.toHaveTextContent("selection");
     ofJob.remove();
 

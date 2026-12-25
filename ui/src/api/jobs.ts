@@ -45,7 +45,7 @@ export interface NotifyOut {
 }
 
 /** A job's schedule, as one of its triggers. */
-interface ScheduleTriggerOut {
+export interface ScheduleTriggerOut {
   /** A schedule. */
   readonly kind: "schedule";
   /** The cron expression. */
@@ -98,20 +98,12 @@ export interface JobOut {
   readonly upstream: boolean;
   /** Whether descendants are added. */
   readonly downstream: boolean;
-  /** The cron expression; null for a job without a schedule here. */
-  readonly cron: string | null;
-  /** The schedule's IANA zone; null without a schedule. */
-  readonly timezone: string | null;
   /** The state in words, such as `scheduled`, `paused` or `waiting`. */
   readonly state: string;
-  /** Whether the schedule is paused. */
-  readonly paused: boolean;
   /** The name of the principal that paused the schedule; null when not paused or since deleted. */
   readonly paused_by: string | null;
   /** When the schedule was paused; null when it is not paused. */
   readonly paused_at: string | null;
-  /** The next scheduled time (UTC); null when none. */
-  readonly next_run_at: string | null;
   /** Why a start waits or the schedule cannot start; null otherwise. */
   readonly waiting_for: WaitingOut | null;
   /** The run a waiting start waits for. */
@@ -122,11 +114,11 @@ export interface JobOut {
   readonly last_run_status: RunStatus | null;
   /** When the latest run was created. */
   readonly last_run_at: string | null;
-  /** For a start that waits (`waiting`, `waiting to start`), when it was first asked for. */
+  /** For a start that waits (`waiting`, `waiting_to_start`), when it was first asked for. */
   readonly waiting_since: string | null;
   /** For a start that waits, what asked for it. */
-  readonly waiting_trigger: "schedule" | "api" | "manual" | "deploy" | null;
-  /** How the job starts, schedule first. */
+  readonly waiting_trigger: "schedule" | "on_demand" | "deploy" | null;
+  /** How the job starts, schedule first; {@link scheduleOf} reads the schedule. */
   readonly triggers: readonly TriggerOut[];
   /** The commit of the project version deployed in the environment. */
   readonly commit_sha: string;
@@ -139,6 +131,26 @@ export interface JobOut {
    * whoever may deploy (never a CI token), also for a job without a `notify:` setting.
    */
   readonly actions: readonly ("run" | "pause" | "resume" | "notify_test")[];
+}
+
+/**
+ * A job's schedule: its cron expression, zone, whether it is paused and the next time.
+ *
+ * @param job - The job.
+ * @returns Its schedule trigger; null for a job without a schedule here.
+ */
+export function scheduleOf(job: Pick<JobOut, "triggers">): ScheduleTriggerOut | null {
+  return job.triggers.find((trigger) => trigger.kind === "schedule") ?? null;
+}
+
+/**
+ * Whether a job's schedule is paused.
+ *
+ * @param job - The job.
+ * @returns True when it has a schedule here and that is paused.
+ */
+export function isPaused(job: Pick<JobOut, "triggers">): boolean {
+  return scheduleOf(job)?.paused === true;
 }
 
 /** One notification of a run, or the test of a job's webhook: where its delivery is. */
@@ -244,7 +256,7 @@ export interface RunOut {
   /** The job it belongs to; null for an ad-hoc run. */
   readonly job: string | null;
   /** What started it; null for an ad-hoc run. */
-  readonly trigger: "schedule" | "api" | "manual" | "deploy" | null;
+  readonly trigger: "schedule" | "on_demand" | "deploy" | null;
   /** Its notifications and how each was delivered, oldest first; empty in a listing. */
   readonly notifications: readonly NotificationOut[];
   /** How many tasks ended `failed`; also in a listing. */
@@ -361,7 +373,7 @@ export interface JobRunFilter {
 }
 
 /** What started a run, as the list of all runs filters by it. */
-type RunTrigger = "schedule" | "api" | "manual" | "deploy";
+type RunTrigger = "schedule" | "on_demand" | "deploy";
 
 /** What narrows the runs of every environment; an empty list or null means no limit. */
 export interface AllRunsFilter {

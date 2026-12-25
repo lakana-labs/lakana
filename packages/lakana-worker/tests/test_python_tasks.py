@@ -8490,7 +8490,7 @@ def test_a_docker_task_is_routed_to_every_declared_connection(py: PyWorld) -> No
         "exports": {"kind": "directory", "root": "shared", "root_dir": "/ingest/shared",
                     "path": "in", "root_path": "/ingest/shared/in"},
         "erp": {"kind": "tcp", "grant": [["erp.example.com", 1433]], "relay_port": 15002},
-        "files": {"kind": "sqlite-file", "root": "shared", "root_dir": "/ingest/shared",
+        "files": {"kind": "sqlite_file", "root": "shared", "root_dir": "/ingest/shared",
                   "path": "a.db", "root_path": "/ingest/shared/a.db"},
         "api2": {"kind": "http", "grant": [["api.example.com", 443]]},
     }  # fmt: skip

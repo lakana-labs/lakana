@@ -13,7 +13,7 @@ Create a connection
 
 From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.
 
-Creates a connection of the environment: its kind, address and settings, and its secret, either new values (stored as a new secret `<name>-connection`, or the next free `<name>-connection-N` when a secret holds that name, born bound to it, never shown again) or the name of an existing secret. Needs `MANAGE_CONNECTION` in the environment, checked before anything in the body; naming a secret that is not bound to this connection also needs `MANAGE_SECRET`. Answers 403 without the right, 404 when the environment or the named secret does not exist, 409 when the name is taken (or every secret name up to `<name>-connection-100` is), and 422 for a name, kind, address, settings or secret keys that are not valid, naming the field. Answers 500 when the instance has no secrets master key.
+Creates a connection of the environment: its kind, address and settings, and its secret, either new values (stored as a new secret `<name>-connection`, or the next free `<name>-connection-N` when a secret holds that name, born bound to it, never shown again) or the name of an existing secret. Needs `MANAGE_CONNECTION` in the environment, checked before anything in the body; naming a secret that is not bound to this connection also needs `MANAGE_SECRET`. Answers 403 without the right, 404 when the environment or the named secret does not exist, 409 when the name is taken (or every secret name up to `<name>-connection-100` is), and 422 for a name, kind, address, settings or secret keys that are not valid, naming the field. Answers 500 when the instance has no secrets master key. The kind `sqlite-file`, the spelling of `sqlite_file` before 0.26, is still accepted until 1.0.0; the answer then says `sqlite_file` and carries a `Deprecation` header, as a refusal does.
 
 Parameters:
 
@@ -26,7 +26,7 @@ Request body (application/json, required): `ConnectionCreate`
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `name` | text | yes | Lower-case letters, digits and ``-``, starting with a letter, at most 63; unique in the environment. Never changes. |
-| `kind` | one of `postgresql`, `mariadb`, `sqlite-file`, `http`, `s3`, `gcs`, `azure`, `directory`, `tcp` | yes | The kind of source. |
+| `kind` | one of `postgresql`, `mariadb`, `sqlite_file`, `http`, `s3`, `gcs`, `azure`, `directory`, `tcp` | yes | The kind of source. |
 | `address` | mapping of text to any | yes | Where the source is, by kind (``host``, ``port``, ``database``; ``base_url``; ...). |
 | `settings` | mapping of text to any | no | How to reach it, by kind (``user``, ``tls``, ``ca_certificate``; ``auth``; ...). |
 | `secret` | text or null | no | The name of an existing secret of the environment to use. |
@@ -73,8 +73,8 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `environment_name` | path | yes | text | The environment. |
-| `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `name` (in any letter case) or `status`, the last test: failed first, then queued or running, then passed, never tested last; `kind` or `environment`; one state, kind or environment by name. |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `asc` for the others. |
+| `sort` | query | no | one of `created`, `name`, `status`, `kind`, `environment` or null | What the list is sorted by: `created` (the default), `name` (in any letter case) or `status`, the last test: failed first, then queued or running, then passed, never tested last; `kind` or `environment`; one state, kind or environment by name. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `created` (the newest first), `asc` for the others. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 
@@ -301,8 +301,8 @@ Parameters:
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `environment` | query | no | text or null | Only this environment. |
-| `sort` | query | no | text or null | What the connections are sorted by: the fields of one environment's list. |
-| `order` | query | no | text or null | `asc` or `desc`, each field's way by default, as on the list of one environment. |
+| `sort` | query | no | one of `created`, `name`, `status`, `kind`, `environment` or null | What the connections are sorted by: the fields of one environment's list. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`, each field's way by default, as on the list of one environment. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 

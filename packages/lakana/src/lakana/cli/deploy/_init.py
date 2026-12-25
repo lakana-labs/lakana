@@ -39,7 +39,7 @@ _ENV_COMMENTS = {
     "LAKANA_INGESTION_ROOTS": (
         "JSON object of root name to absolute host directory, such as "
         '{"exports": "/srv/exports"}; mounted read-only into each task with a directory or '
-        "sqlite-file connection that names the root; the launcher refuses system directories."
+        "sqlite_file connection that names the root; the launcher refuses system directories."
     ),
     "LAKANA_WORKER_MEMORY": (
         "Memory limit of each worker container; the worker stops itself at 90% of it "

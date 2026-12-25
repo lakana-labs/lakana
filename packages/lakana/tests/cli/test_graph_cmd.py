@@ -30,7 +30,7 @@ def test_lineage_prints_the_nodes_and_sends_the_column_form(tmp_path: Path) -> N
         "--column",
         "store_id",
         "--direction",
-        "down",
+        "downstream",
         "--depth",
         "2",
         "--env",
@@ -40,7 +40,7 @@ def test_lineage_prints_the_nodes_and_sends_the_column_form(tmp_path: Path) -> N
     assert "gold.fact_sales" in result.output and "asset" in result.output
     assert dict(api.requests[0].url.params) == {
         "node": "column:gold.dim_store/store_id",
-        "direction": "down",
+        "direction": "downstream",
         "depth": "2",
     }
 
@@ -179,10 +179,10 @@ def test_lineage_says_which_side_of_the_start_each_node_is_on(tmp_path: Path) ->
     assert result.exit_code == 0, result.output
     assert "side" in result.output.splitlines()[1]
     assert "start" in _row(result.output, "table", "silver.sales").split()
-    assert "up" in _row(result.output, "asset", "silver.sales").split()
-    assert "up" in _row(result.output, "bronze.sales_raw").split()
-    assert "down" in _row(result.output, "asset", "gold.fact").split()
-    assert "down" in _row(result.output, "table", "gold.fact").split()
+    assert "upstream" in _row(result.output, "asset", "silver.sales").split()
+    assert "upstream" in _row(result.output, "bronze.sales_raw").split()
+    assert "downstream" in _row(result.output, "asset", "gold.fact").split()
+    assert "downstream" in _row(result.output, "table", "gold.fact").split()
     assert "join" in _row(result.output, "reference").split()
 
 
@@ -317,9 +317,9 @@ def test_cli_lineage_gives_a_connection_its_assets_side(tmp_path: Path) -> None:
         _leaf("connection", "pg-aside", 1, "asset:r/aside"),
         _leaf("connection", "pg-lone", 1),
     )
-    assert _lead(_row(output, "connection", "pg-up")) == ["1", "up"]
-    assert _lead(_row(output, "connection", "pg-far")) == ["2", "up"]
-    assert _lead(_row(output, "connection", "pg-down")) == ["1", "down"]
+    assert _lead(_row(output, "connection", "pg-up")) == ["1", "upstream"]
+    assert _lead(_row(output, "connection", "pg-far")) == ["2", "upstream"]
+    assert _lead(_row(output, "connection", "pg-down")) == ["1", "downstream"]
     assert _lead(_row(output, "connection", "pg-aside")) == ["1", "join"]
     assert _lead(_row(output, "connection", "pg-lone")) == ["1", "join"]
 
@@ -331,8 +331,8 @@ def test_cli_lineage_gives_a_job_the_side_of_its_nearest_asset(tmp_path: Path) -
         _leaf("job", "j-down", 1, "asset:r/down"),
         _leaf("job", "j-both", 1, "asset:r/far", "asset:r/down"),
     )
-    assert _lead(_row(output, "job", "j-up")) == ["1", "up"]
-    assert _lead(_row(output, "job", "j-down")) == ["1", "down"]
+    assert _lead(_row(output, "job", "j-up")) == ["1", "upstream"]
+    assert _lead(_row(output, "job", "j-down")) == ["1", "downstream"]
     assert _lead(_row(output, "job", "j-both")) == ["1", "join"]
 
 
@@ -352,8 +352,8 @@ def test_cli_lineage_puts_the_leaves_of_a_start_asset_upstream(tmp_path: Path) -
     api.on("GET", _LINEAGE, json={"nodes": nodes, "edges": edges, "next_cursor": None})
     result = invoke(make_state(tmp_path, api), "graph", "lineage", "asset:r/s", "--env", "prod")
     assert result.exit_code == 0, result.output
-    assert _lead(_row(result.output, "job", "r/load")) == ["0", "up"]
-    assert _lead(_row(result.output, "connection", "pg-sales")) == ["0", "up"]
+    assert _lead(_row(result.output, "job", "r/load")) == ["0", "upstream"]
+    assert _lead(_row(result.output, "connection", "pg-sales")) == ["0", "upstream"]
 
 
 def test_lang_shows_the_labels_in_table_mode(tmp_path: Path) -> None:
@@ -401,7 +401,7 @@ def test_impact_prints_reasons_and_marks_may_use(tmp_path: Path) -> None:
     start = next(line for line in result.output.splitlines() if "gold.dim_store" in line)
     assert "yes" not in start.split()
     assert "may_use" in result.output and "SQL is not parsed" in result.output
-    assert dict(api.requests[0].url.params) == {"node": "gold.dim_store", "key": "true"}
+    assert dict(api.requests[0].url.params) == {"node": "gold.dim_store", "is_key": "true"}
 
 
 def test_impact_of_a_column_sends_the_column_form(tmp_path: Path) -> None:

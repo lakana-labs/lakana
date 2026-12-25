@@ -1087,7 +1087,7 @@ def test_the_launcher_gets_the_ingestion_roots_of_the_env_file(
     at = lines.index("LAKANA_INGESTION_ROOTS='{}'")
     comment = lines[at - 1]
     assert comment.startswith("# ")
-    for words in ("JSON object", "absolute", "read-only", "directory", "sqlite-file"):
+    for words in ("JSON object", "absolute", "read-only", "directory", "sqlite_file"):
         assert words in comment, words
     assert lines[at - 2] == "LAKANA_EGRESS_REFUSED=''"
 

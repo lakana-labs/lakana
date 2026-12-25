@@ -101,7 +101,7 @@ function Who({ grant }: WhoProps): JSX.Element {
         <VisibleText text={principal.name} />
       </Link>
       <span className="second">
-        {principal.principal_type === "user"
+        {principal.principal_type === "USER"
           ? t("access.people.person")
           : t("access.people.service")}
       </span>

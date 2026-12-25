@@ -191,8 +191,8 @@ export interface TableOut {
   readonly references: readonly { readonly id: string; readonly name: string }[] | null;
   /** How many tables a view reads that the caller may not. */
   readonly hidden_references: number;
-  /** The newest snapshot's id; null without one. */
-  readonly snapshot_id: number | null;
+  /** The newest snapshot's id, as text with every digit; null without one. */
+  readonly snapshot_id: string | null;
   /** Whether the table is published to readers. */
   readonly state: "published" | "not_published" | "kept";
   /** Why it is not published or kept; null otherwise. */
@@ -366,8 +366,8 @@ interface SubjectPrincipalOut {
   readonly id: string;
   /** The principal's name. */
   readonly name: string;
-  /** `user` for a person, `service` for a service account. */
-  readonly principal_type: "user" | "service";
+  /** `USER` for a person, `SERVICE_ACCOUNT` for a service account. */
+  readonly principal_type: "USER" | "SERVICE_ACCOUNT";
 }
 
 /** Who a grant, row filter or column mask is for, as the server names them. */
@@ -683,12 +683,6 @@ export interface TableHealthOut {
 }
 
 /**
- * What a read of health signals keeps whole: a signal's snapshot and its drift reference, 64-bit
- * ids a JavaScript number would round, which a column's profile is read by.
- */
-export const SIGNAL_IDS = { exactIntegers: ["snapshot_id", "reference_snapshot_id"] } as const;
-
-/**
  * Reads a table's health for the last seven days.
  *
  * @param ref - The table.
@@ -703,12 +697,7 @@ export function getTableHealth(
   options: { readonly readers: boolean },
 ): Promise<TableHealthOut> {
   const query = options.readers ? "?days=7" : "?days=7&readers=false";
-  return api.request<TableHealthOut>(
-    "GET",
-    tableApiPath(ref, `/health${query}`),
-    undefined,
-    SIGNAL_IDS,
-  );
+  return api.request<TableHealthOut>("GET", tableApiPath(ref, `/health${query}`));
 }
 
 /** A node of the metadata graph, with the attributes the caller may see. */
@@ -814,7 +803,7 @@ export interface GraphOut {
  *
  * @param environment - The environment's name.
  * @param node - The node's id, such as `table:<uuid>`.
- * @param direction - `up` for what feeds it, `down` for what it feeds.
+ * @param direction - `upstream` for what feeds it, `downstream` for what it feeds.
  * @param depth - How many assets to cross, from 1 to 10.
  * @returns The first page, at most 500 nodes.
  * @throws {ApiError} for a refusal.
@@ -822,7 +811,7 @@ export interface GraphOut {
 export function getLineage(
   environment: string,
   node: string,
-  direction: "up" | "down",
+  direction: "upstream" | "downstream",
   depth: number,
 ): Promise<GraphOut> {
   const query = new URLSearchParams({ node, direction, depth: String(depth), limit: "500" });

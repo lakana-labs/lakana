@@ -65,7 +65,7 @@ grep -Eq '^│ hourly_bronze +│ no schedule +│' "$captured"
 
 capture_start
 # docs:start bind
-lakana principal create etl-dev --type service-account
+lakana principal create etl-dev --type SERVICE_ACCOUNT
 lakana grant create --principal etl-dev --role DATA_ENGINEER --kind ENVIRONMENT --env dev
 lakana deployments set-run-as readings --env dev --principal etl-dev
 # docs:end bind
@@ -105,7 +105,7 @@ lakana --output json runs list --env dev --limit 1
 # docs:end runs
 capture_end
 grep -Fq '"job": "hourly_bronze"' "$captured"
-grep -Fq '"trigger": "manual"' "$captured"
+grep -Fq '"trigger": "on_demand"' "$captured"
 
 # The history of one task across the runs of its job, with what each attempt used.
 capture_start
@@ -121,12 +121,12 @@ grep -Eq '^│ [0-9a-f-]{36} +│ 1 +│ succeeded +│ [0-9.]+s +│ ' "$captur
 # for this script to use.
 capture_start
 # docs:start ci-account
-lakana principal create ci-jobs --type service-account
+lakana principal create ci-jobs --type SERVICE_ACCOUNT
 lakana token issue ci-jobs github-jobs
 lakana grant create --principal ci-jobs --action RUN --kind ENVIRONMENT --env dev
 # docs:end ci-account
 capture_end
-grep -Fq 'Created service-account ci-jobs' "$captured"
+grep -Fq 'Created service account ci-jobs' "$captured"
 ci_token=$(lakana --output json token issue ci-jobs script | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
 ci_url=$(lakana --output json profile list | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["url"])')
 
@@ -142,5 +142,5 @@ capture_start
 lakana --output json runs list --env dev --limit 1
 capture_end
 grep -Fq '"job": "daily_silver"' "$captured"
-grep -Fq '"trigger": "api"' "$captured"
+grep -Fq '"trigger": "on_demand"' "$captured"
 grep -Fq '"triggered_by": "ci-jobs"' "$captured"

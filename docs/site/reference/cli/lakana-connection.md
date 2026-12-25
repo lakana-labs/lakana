@@ -20,7 +20,7 @@ Give the kind's address and settings options, and its secret one of three ways: 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `NAME` | text | required |  |
-| `--kind` | text | required | The kind of source: postgresql, mariadb, sqlite-file, http, s3, gcs, azure, directory or tcp, or a kind a newer server adds. |
+| `--kind` | text | required | The kind of source: postgresql, mariadb, sqlite_file, http, s3, gcs, azure, directory or tcp, or a kind a newer server adds. |
 | `--env` | text | none | Environment (default: the profile's). |
 | `--host` | text | none | postgresql, mariadb, tcp: host name. |
 | `--port` | whole number | none | postgresql (5432), mariadb (3306), tcp (required): port. |
@@ -31,8 +31,8 @@ Give the kind's address and settings options, and its secret one of three ways: 
 | `--endpoint` | text | none | s3: https URL (default: https://s3.<region>.amazonaws.com). |
 | `--account` | text | none | azure: storage account. |
 | `--container` | text | none | azure: container. |
-| `--root` | text | none | sqlite-file, directory: the worker's ingestion root name. |
-| `--path` | text | none | sqlite-file, directory: relative path in the root. |
+| `--root` | text | none | sqlite_file, directory: the worker's ingestion root name. |
+| `--path` | text | none | sqlite_file, directory: relative path in the root. |
 | `--user` | text | none | postgresql, mariadb: user name. |
 | `--tls` | text | none | postgresql, mariadb: verify-full (default), require or disable. |
 | `--ca-file` | path | none | postgresql, mariadb, http: PEM file of your CA certificates. |
@@ -99,8 +99,8 @@ Change connection NAME; only the options given change. Its name and kind never c
 | `--endpoint` | text | none | s3: https URL (default: https://s3.<region>.amazonaws.com). |
 | `--account` | text | none | azure: storage account. |
 | `--container` | text | none | azure: container. |
-| `--root` | text | none | sqlite-file, directory: the worker's ingestion root name. |
-| `--path` | text | none | sqlite-file, directory: relative path in the root. |
+| `--root` | text | none | sqlite_file, directory: the worker's ingestion root name. |
+| `--path` | text | none | sqlite_file, directory: relative path in the root. |
 | `--user` | text | none | postgresql, mariadb: user name. |
 | `--tls` | text | none | postgresql, mariadb: verify-full (default), require or disable. |
 | `--ca-file` | path | none | postgresql, mariadb, http: PEM file of your CA certificates. |

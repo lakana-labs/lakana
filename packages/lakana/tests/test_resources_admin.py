@@ -1115,7 +1115,7 @@ def test_sdk_reads_when_a_secret_was_rotated() -> None:
 
 def test_sdk_reads_the_subject_and_tolerates_an_older_server() -> None:
     """The three models read `principal` and `group`; an older answer leaves them `None`."""
-    who = {"id": "p1", "name": "kim.schulz", "principal_type": "user"}
+    who = {"id": "p1", "name": "kim.schulz", "principal_type": "USER"}
     grant = {
         "id": "g1",
         "principal_id": "p1",
@@ -1162,7 +1162,7 @@ def test_sdk_reads_the_subject_and_tolerates_an_older_server() -> None:
 
     grant_read, filter_read, mask_read = read(named)
     assert grant_read.principal == SubjectPrincipal(
-        id="p1", name="kim.schulz", principal_type="user"
+        id="p1", name="kim.schulz", principal_type="USER"
     )
     assert grant_read.group is None
     assert (filter_read.principal, filter_read.group) == (None, "analysts")

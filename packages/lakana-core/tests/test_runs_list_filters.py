@@ -143,11 +143,11 @@ def test_trigger_job_and_since_filter(
     session: Session, version: JobVersion, principal: PrincipalRef
 ) -> None:
     old = _make_run(session, principal, minutes=1, trigger=RunTrigger.SCHEDULE, job="nightly")
-    new = _make_run(session, principal, minutes=60, trigger=RunTrigger.API, job="hourly")
+    new = _make_run(session, principal, minutes=60, trigger=RunTrigger.ON_DEMAND, job="hourly")
     adhoc = _make_run(session, principal, minutes=120)
     service = _service(session)
     assert _ids(service.list_runs_page(principal, "dev", trigger=["schedule"])) == [old.id]
-    assert _ids(service.list_runs_page(principal, "dev", trigger=["api", "schedule"])) == [
+    assert _ids(service.list_runs_page(principal, "dev", trigger=["on_demand", "schedule"])) == [
         new.id,
         old.id,
     ]
@@ -164,7 +164,12 @@ def test_filters_combine_with_and(
 ) -> None:
     _make_run(session, principal, minutes=1, status=RunStatus.FAILED, job="a")
     hit = _make_run(
-        session, principal, minutes=2, status=RunStatus.FAILED, job="a", trigger=RunTrigger.MANUAL
+        session,
+        principal,
+        minutes=2,
+        status=RunStatus.FAILED,
+        job="a",
+        trigger=RunTrigger.ON_DEMAND,
     )
     _make_run(session, principal, minutes=3, status=RunStatus.SUCCEEDED, job="a")
     page = _service(session).list_runs_page(
@@ -173,7 +178,7 @@ def test_filters_combine_with_and(
         repository="analytics",
         status=["failed"],
         job="a",
-        trigger=["manual"],
+        trigger=["on_demand"],
         since=_T0,
     )
     assert _ids(page) == [hit.id]
@@ -186,7 +191,9 @@ def test_an_unknown_status_or_trigger_is_refused_with_the_allowed_values(
     service = _service(session)
     with pytest.raises(ValidationError, match="`status` must be one of queued, running"):
         service.list_runs_page(principal, "dev", status=["done"])
-    with pytest.raises(ValidationError, match="`trigger` must be one of schedule, api, manual"):
+    with pytest.raises(
+        ValidationError, match="`trigger` must be one of schedule, on_demand, deploy"
+    ):
         service.list_runs_page(principal, "dev", trigger=["cron"])
 
 
@@ -411,7 +418,7 @@ def test_all_runs_filters_by_status_trigger_job_repository_and_since(
     session: Session, admin: PrincipalRef
 ) -> None:
     runs = _three_environments(session)
-    for run, trigger in zip(runs, (RunTrigger.SCHEDULE, RunTrigger.API) * 4, strict=False):
+    for run, trigger in zip(runs, (RunTrigger.SCHEDULE, RunTrigger.ON_DEMAND) * 4, strict=False):
         run.trigger = trigger
     session.commit()
     service = RunService(session, _grants(session))
@@ -424,7 +431,7 @@ def test_all_runs_filters_by_status_trigger_job_repository_and_since(
         runs[1].id,
         runs[0].id,
     ]
-    assert ids(service.list_all_runs_page(admin, trigger=["api"])) == [
+    assert ids(service.list_all_runs_page(admin, trigger=["on_demand"])) == [
         runs[5].id,
         runs[3].id,
         runs[1].id,
@@ -615,7 +622,7 @@ def test_runs_sort_by_duration_trigger_and_tasks_a_missing_value_last(
     session: Session, version: JobVersion, principal: PrincipalRef
 ) -> None:
     long = _make_run(session, principal, minutes=1, trigger=RunTrigger.SCHEDULE)
-    short = _make_run(session, principal, minutes=2, trigger=RunTrigger.API)
+    short = _make_run(session, principal, minutes=2, trigger=RunTrigger.ON_DEMAND)
     waiting = _make_run(session, principal, minutes=3)
     long.started_at, long.finished_at = _T0, _T0 + timedelta(minutes=10)
     short.started_at, short.finished_at = _T0, _T0 + timedelta(minutes=1)

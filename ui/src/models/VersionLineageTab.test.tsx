@@ -96,7 +96,7 @@ describe("a version's lineage", () => {
     expect(within(feeds).queryByText("(this table)", { exact: false })).toBeNull();
     const asked = server.sent.find((request) => request.path.startsWith(LINEAGE_PATH));
     expect(asked?.path).toBe(
-      `${LINEAGE_PATH}?node=gold.churn_model&direction=down&depth=2&limit=500`,
+      `${LINEAGE_PATH}?node=gold.churn_model&direction=downstream&depth=2&limit=500`,
     );
   });
 

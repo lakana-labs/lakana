@@ -17,7 +17,7 @@ from typing import Any, cast
 import pytest
 from core_test_helpers import deploy_manifest, python_task_run
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import event, func, select
+from sqlalchemy import event, func, literal_column, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
@@ -440,6 +440,31 @@ def test_a_data_engineer_creates_a_connection_and_its_secret(world: World) -> No
     }
     assert created.securable_environment == "prod"
     assert "s3cr3t-value" not in world.audit_details_text()
+
+
+@pytest.mark.parametrize("kind", ["sqlite_file", "sqlite-file"])
+def test_both_spellings_of_a_sqlite_file_are_stored_as_before_and_read_as_the_new_one(
+    world: World, kind: str
+) -> None:
+    """The column holds the member's name, so a row of 0.25 needs no migration (#970).
+
+    A pin on the stored word: a member renamed later would strand every stored connection.
+    """
+    world.connections().create(
+        world.data_engineer,
+        "prod",
+        name="shop",
+        kind=kind,
+        address={"root": "landing", "path": "shop.db"},
+        settings={},
+    )
+
+    stored = world.session.execute(
+        select(literal_column("kind")).select_from(Connection).where(Connection.name == "shop")
+    )
+    assert stored.scalar_one() == "SQLITE_FILE"
+    assert world.connections().get(world.admin, "prod", "shop").kind.value == "sqlite_file"
+    assert world.events(AuditEventType.CONNECTION_CREATED)[-1].detail["kind"] == "sqlite_file"
 
 
 def test_a_protected_environment_takes_a_connection_without_a_reason(world: World) -> None:

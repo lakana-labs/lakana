@@ -45,12 +45,12 @@ describe("useRunsFilter", () => {
     expect(all.narrowed).toBe(false);
 
     const some = renderFilter(
-      "/jobs/runs?environment=prod&status=failed&trigger=manual&job=%20nightly_sales%20&period=7d",
+      "/jobs/runs?environment=prod&status=failed&trigger=on_demand&job=%20nightly_sales%20&period=7d",
     ).result.current.filter;
     expect(some.choice).toEqual({
       environment: "prod",
       status: "failed",
-      trigger: "manual",
+      trigger: "on_demand",
       job: "nightly_sales",
       period: "7d",
     });
@@ -130,9 +130,11 @@ describe("useRunsFilter", () => {
     const { result } = renderFilter("/jobs/runs?status=failed");
 
     act(() => {
-      result.current.filter.set({ environment: "prod", trigger: "manual" });
+      result.current.filter.set({ environment: "prod", trigger: "on_demand" });
     });
-    expect(result.current.location.search).toBe("?status=failed&environment=prod&trigger=manual");
+    expect(result.current.location.search).toBe(
+      "?status=failed&environment=prod&trigger=on_demand",
+    );
     act(() => {
       void result.current.navigate(-1);
     });
@@ -150,9 +152,15 @@ describe("useRunsFilter", () => {
     expect(window.localStorage.getItem("lakana.jobs.environment")).toBe("dev");
   });
 
+  it.each(["manual", "api"])("reads the trigger %s of an older address as on demand", (old) => {
+    const { result } = renderFilter(`/jobs/runs?environment=prod&trigger=${old}`);
+
+    expect(result.current.filter.choice.trigger).toBe("on_demand");
+  });
+
   it("clear keeps the environment", () => {
     const { result } = renderFilter(
-      "/jobs/runs?environment=prod&status=failed&trigger=api&job=daily&period=all",
+      "/jobs/runs?environment=prod&status=failed&trigger=on_demand&job=daily&period=all",
     );
 
     act(() => {
@@ -172,9 +180,11 @@ describe("useRunsFilter", () => {
       result.current.filter.set({ environment: "prod" });
     });
     act(() => {
-      result.current.filter.set({ trigger: "manual" });
+      result.current.filter.set({ trigger: "on_demand" });
     });
-    expect(result.current.location.search).toBe("?status=failed&environment=prod&trigger=manual");
+    expect(result.current.location.search).toBe(
+      "?status=failed&environment=prod&trigger=on_demand",
+    );
 
     act(() => {
       void result.current.navigate(-1);

@@ -6,7 +6,7 @@ set -euo pipefail
 # scripts/run_docs_examples.sh, which starts the local instance and sets EXAMPLE_DIR and WORK.
 cd "$WORK"
 
-lakana principal create alice --type service-account
+lakana principal create alice --type SERVICE_ACCOUNT
 lakana group create sales_us
 
 # docs:start table

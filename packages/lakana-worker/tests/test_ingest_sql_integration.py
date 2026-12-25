@@ -602,7 +602,7 @@ def test_sqlite_reads_a_real_file_read_only(tmp_path: Path) -> None:
         db.execute("INSERT INTO t VALUES (1, 'x'), (2, 'y')")
     _declare(
         "local-db",
-        "sqlite-file",
+        "sqlite_file",
         {"root": "shared", "path": "data/app.db"},
         {},
         None,

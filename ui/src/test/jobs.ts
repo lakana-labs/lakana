@@ -25,14 +25,34 @@ import type { ProjectVersionOut, VersionAssetOut, VersionCheckOut } from "../api
 /** The id of the run `aJobRun` answers for. */
 export const JOB_RUN_ID = "5d6e7f80-9a1b-4c2d-8e3f-405162738495";
 
+/** What a test changes of a job: its fields, and those of its schedule. */
+export type JobChanges = Partial<JobOut> & {
+  /** The cron expression; null for a job without a schedule. */
+  readonly cron?: string | null;
+  /** The schedule's zone. */
+  readonly timezone?: string;
+  /** Whether the schedule is paused. */
+  readonly paused?: boolean;
+  /** The next scheduled time. */
+  readonly next_run_at?: string | null;
+};
+
 /**
  * The job `nightly_sales` of the repository `analytics` in `prod`, scheduled, not paused, that the
  * reader may run, pause and resume.
  *
- * @param over - The fields that differ.
+ * @param changes - The fields that differ; `cron`, `timezone`, `paused` and `next_run_at` are its
+ *   schedule's.
  * @returns The job.
  */
-export function aJob(over: Partial<JobOut> = {}): JobOut {
+export function aJob(changes: JobChanges = {}): JobOut {
+  const {
+    cron = "0 2 * * *",
+    timezone = "Europe/Berlin",
+    paused = false,
+    next_run_at = paused ? null : "2026-11-18T01:00:00Z",
+    ...over
+  } = changes;
   return {
     name: "nightly_sales",
     environment: "prod",
@@ -40,11 +60,7 @@ export function aJob(over: Partial<JobOut> = {}): JobOut {
     select: ["silver.*"],
     upstream: true,
     downstream: false,
-    cron: "0 2 * * *",
-    timezone: "Europe/Berlin",
     state: "scheduled",
-    paused: false,
-    next_run_at: "2026-11-18T01:00:00Z",
     waiting_for: null,
     waits_for_run_id: null,
     last_run_id: JOB_RUN_ID,
@@ -53,13 +69,9 @@ export function aJob(over: Partial<JobOut> = {}): JobOut {
     waiting_since: null,
     waiting_trigger: null,
     triggers: [
-      {
-        kind: "schedule",
-        cron: "0 2 * * *",
-        timezone: "Europe/Berlin",
-        paused: false,
-        next_run_at: "2026-11-18T01:00:00Z",
-      },
+      ...(cron === null
+        ? []
+        : [{ kind: "schedule" as const, cron, timezone, paused, next_run_at }]),
       { kind: "on_demand" },
     ],
     commit_sha: "4f9d2a7c81b3e5f60718293a4b5c6d7e8f901234",

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TypeVar
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -14,7 +14,7 @@ from lakana_core.catalog.table_listing import (
 )
 from lakana_core.errors import ValidationError
 from lakana_server.api.platform.languages import LANG_DESCRIPTION, reader_languages
-from lakana_server.api.platform.listing import Paging, get_paging
+from lakana_server.api.platform.listing import OneOf, OrderParam, Paging, get_paging
 from lakana_server.api.platform.schemas import (
     CatalogLanguagesOut,
     TableListItemOut,
@@ -54,40 +54,6 @@ def _no_nul(name: str, value: str | None) -> None:
         )
 
 
-_Choice = TypeVar("_Choice", TableSort, SortOrder)
-
-
-def _choice(kind: type[_Choice], name: str, value: str | None) -> _Choice | None:
-    """Parse a sort or an order, naming the choices when it is none of them.
-
-    Parameters
-    ----------
-    kind
-        The enumeration.
-    name
-        The query parameter's name.
-    value
-        Its value.
-
-    Returns
-    -------
-    TableSort or SortOrder or None
-        The choice; `None` when `value` is.
-
-    Raises
-    ------
-    lakana_core.errors.ValidationError
-        If `value` is none of the choices.
-    """
-    if value is None:
-        return None
-    try:
-        return kind(value)
-    except ValueError:
-        choices = ", ".join(c.value for c in kind)
-        raise ValidationError(f"`{name}` must be one of: {choices}; got {value!r}.") from None
-
-
 @router.get("", response_model=TableListPageOut, responses=errors(404))
 def list_tables(
     request: Request,
@@ -111,15 +77,17 @@ def list_tables(
         description="Only tables whose asset header declares this kind: fact, dimension, wide, "
         "staging or feature.",
     ),
-    sort: str = Query(
-        default=TableSort.NAME.value,
-        description="What the list is sorted by: "
-        + ", ".join(s.value for s in TableSort)
-        + ". A table with no value sorts last, in either order.",
-    ),
-    order: str | None = Query(
+    sort: Annotated[
+        str,
+        OneOf(TableSort),
+        Query(
+            description="What the list is sorted by. A table with no value sorts last, in either "
+            "order.",
+        ),
+    ] = TableSort.NAME.value,
+    order: OrderParam = Query(
         default=None,
-        description="asc or desc; by default asc for name, owner and health, desc for the rest.",
+        description="Which way; by default asc for name, owner and health, desc for the rest.",
     ),
     paging: Paging = Depends(get_paging),
     lang: str | None = Query(default=None, description=LANG_DESCRIPTION),
@@ -189,7 +157,6 @@ def list_tables(
     _no_nul("namespace", namespace)
     _no_nul("q", q)
     _no_nul("name", name)
-    chosen_sort = _choice(TableSort, "sort", sort) or TableSort.NAME
     languages = reader_languages(request, lang, principal, main_language)
     paging = paging.in_languages(languages)
     page = service.list(
@@ -199,8 +166,8 @@ def list_tables(
         q=q,
         name=name,
         model_kind=model_kind,
-        sort=chosen_sort,
-        order=_choice(SortOrder, "order", order),
+        sort=TableSort(sort),
+        order=None if order is None else SortOrder(order),
         limit=paging.limit,
         cursor=paging.cursor,
         languages=languages,

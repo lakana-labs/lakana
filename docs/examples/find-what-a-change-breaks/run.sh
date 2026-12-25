@@ -73,7 +73,7 @@ grep -Fq 'gold.fact_sales → gold.dim_store on store_id = store_id (many to one
 
 capture_start
 # docs:start lineage
-lakana graph lineage gold.fact_sales --direction up --env dev
+lakana graph lineage gold.fact_sales --direction upstream --env dev
 # docs:end lineage
 capture_end
 grep -q 'gold.dim_store' "$captured"

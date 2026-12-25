@@ -8,8 +8,8 @@ import type { TFunction } from "i18next";
 import { wordFor } from "../i18n/serverWord";
 
 /**
- * The word for what started a run (`schedule`, `api`, `manual`, `deploy`, or `none` for a run
- * of no job); a trigger a newer server sends is its code, hidden characters marked.
+ * The word for what started a run (`schedule`, `on_demand`, `deploy`, or `none` for a run of no
+ * job); a trigger a newer server sends is its code, hidden characters marked.
  *
  * @param t - The translation function.
  * @param trigger - The trigger.

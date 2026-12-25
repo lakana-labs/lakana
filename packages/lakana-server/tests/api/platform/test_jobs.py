@@ -137,15 +137,20 @@ def test_list_shows_the_jobs_and_their_state(client: TestClient) -> None:
     by_name = {j["name"]: j for j in listed.json()["items"]}
     assert set(by_name) == {"daily", "manual"}
     daily = by_name["daily"]
-    assert (daily["cron"], daily["timezone"], daily["select"]) == (
+    assert daily["select"] == ["silver.*"]
+    assert not {"cron", "timezone", "paused", "next_run_at"} & set(daily)  # its trigger has them
+    (schedule, on_demand) = daily["triggers"]
+    assert (schedule["cron"], schedule["timezone"], schedule["paused"]) == (
         "0 3 * * *",
         "Europe/Berlin",
-        ["silver.*"],
+        False,
     )
-    assert daily["state"] == "no run principal"
+    assert on_demand == {"kind": "on_demand"}
+    assert daily["state"] == "no_run_principal"
     assert daily["waiting_for"]["code"] == "no_run_principal"
-    assert by_name["manual"]["state"] == "no schedule"
-    assert by_name["manual"]["next_run_at"] is None
+    assert by_name["manual"]["state"] == "no_schedule"
+    assert by_name["manual"]["triggers"] == [{"kind": "on_demand"}]
+    assert by_name["manual"]["next_run_local"] is None
     assert client.get(f"{_ENV}/jobs", headers=_token_for(client, "nosy")).status_code == 403
     runner = _grant(client, "runner_only", "RUN")
     assert client.get(f"{_ENV}/jobs", headers=runner).status_code == 403
@@ -158,7 +163,7 @@ def test_start_is_201_then_202_while_the_project_is_busy(client: TestClient) -> 
     assert first.status_code == 201, first.text
     run = first.json()["run"]
     assert first.json()["waiting"] is None
-    assert (run["job"], run["trigger"], run["status"]) == ("manual", "manual", "queued")
+    assert (run["job"], run["trigger"], run["status"]) == ("manual", "on_demand", "queued")
     second = client.post(f"{_ENV}/jobs/daily/runs", headers=AUTH_HEADER, json=_BODY)
     assert second.status_code == 202, second.text
     waiting = second.json()["waiting"]
@@ -173,7 +178,7 @@ def test_start_is_201_then_202_while_the_project_is_busy(client: TestClient) -> 
     shown = client.get(f"{_ENV}/runs/{run['id']}", headers=AUTH_HEADER).json()
     assert (shown["job"], shown["trigger"], shown["scheduled_for"], shown["missed"]) == (
         "manual",
-        "manual",
+        "on_demand",
         None,
         0,
     )
@@ -182,13 +187,14 @@ def test_start_is_201_then_202_while_the_project_is_busy(client: TestClient) -> 
     assert adhoc.json()["code"] == "conflict"
 
 
-def test_a_service_account_start_has_the_trigger_api(client: TestClient) -> None:
-    """The trigger follows the caller's principal type."""
+def test_a_service_account_start_is_on_demand_and_names_the_account(client: TestClient) -> None:
+    """The trigger does not say who asked; `triggered_by` does."""
     _deploy_jobs(client)
     header = _grant(client, "ci", "RUN")
     started = client.post(f"{_ENV}/jobs/manual/runs", headers=header, json=_BODY)
     assert started.status_code == 201, started.text
-    assert started.json()["run"]["trigger"] == "api"
+    run = started.json()["run"]
+    assert (run["trigger"], run["triggered_by"]) == ("on_demand", "ci")
 
 
 def test_request_errors(client: TestClient) -> None:
@@ -219,14 +225,14 @@ def test_pause_and_resume_need_deploy(client: TestClient) -> None:
     deployer = _grant(client, "deployer", "DEPLOY")
     paused = client.post(f"{_ENV}/jobs/daily/pause", headers=deployer, json=_BODY)
     assert paused.status_code == 200, paused.text
-    assert (paused.json()["paused"], paused.json()["state"]) == (True, "paused")
+    assert (paused.json()["triggers"][0]["paused"], paused.json()["state"]) == (True, "paused")
     with Session(client.app.state.engine) as session:
         row = session.scalars(select(JobSchedule).where(JobSchedule.job == "daily")).one()
         assert row.paused and row.paused_by is not None
     resumed = client.post(f"{_ENV}/jobs/daily/resume", headers=deployer, json=_BODY)
     assert resumed.status_code == 200
-    assert resumed.json()["paused"] is False
-    assert resumed.json()["next_run_at"] is not None
+    [schedule, _] = resumed.json()["triggers"]
+    assert schedule["paused"] is False and schedule["next_run_at"] is not None
     events = client.get("/api/v1/audit-events", headers=AUTH_HEADER, params={"limit": 50})
     assert events.status_code == 200, events.text
     types = {e["event_type"] for e in events.json()["items"]}
@@ -641,7 +647,7 @@ def test_a_waiting_job_shows_since_when_and_how_but_never_who_asked(client: Test
             assert daily["state"] == "waiting"
             assert daily["waits_for_run_id"] == run["id"]
             assert daily["waiting_since"] == asked
-            assert daily["waiting_trigger"] == "manual"
+            assert daily["waiting_trigger"] == "on_demand"
             assert not {"requested_by", "waiting_requested_by"} & set(daily)
         assert (listed["manual"]["waiting_since"], listed["manual"]["waiting_trigger"]) == (
             None,

@@ -276,7 +276,7 @@ def _python_runtime(
         file) is built once in memory; builds and tasks of both runners trust it. The Docker
         runner writes those bytes into each attempt; only the local runner writes them to
         ``<cache>/trust-<digest>.pem``, a name no other worker's bundle shares. The local
-        runner reads `directory` and `sqlite-file` connections from
+        runner reads `directory` and `sqlite_file` connections from
         `LAKANA_RUN__INGESTION_ROOTS`.
 
     Raises

@@ -74,7 +74,7 @@ Give the export its own service account, with only the right to read the log:
 
 <!-- source: docs/examples/audit-export/run.sh#auditor -->
 ```bash
-lakana principal create auditor --type service-account
+lakana principal create auditor --type SERVICE_ACCOUNT
 lakana grant create --kind INSTANCE --principal auditor --action READ_AUDIT_LOG
 lakana token issue auditor audit-export
 ```

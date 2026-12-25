@@ -130,7 +130,7 @@ describe("LineageGraph", () => {
   it.each([
     ["postgresql", "PostgreSQL"],
     ["mariadb", "MariaDB"],
-    ["sqlite-file", "SQLite file"],
+    ["sqlite_file", "SQLite file"],
     ["http", "HTTP"],
     ["s3", "S3"],
     ["gcs", "Google Cloud Storage"],

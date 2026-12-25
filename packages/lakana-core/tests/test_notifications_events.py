@@ -278,12 +278,11 @@ def test_a_later_run_does_not_count(project: Project, session: Session) -> None:
 @pytest.mark.parametrize(
     ("trigger", "kind"),
     [
-        (RunTrigger.MANUAL, RunKind.FULL),
-        (RunTrigger.API, RunKind.FULL),
+        (RunTrigger.ON_DEMAND, RunKind.FULL),
         (RunTrigger.SCHEDULE, RunKind.RESUME),
     ],
 )
-def test_manual_api_and_resumed_runs_count(
+def test_requested_and_resumed_runs_count(
     project: Project, session: Session, trigger: RunTrigger, kind: RunKind
 ) -> None:
     project.run(RunStatus.FAILED, trigger=trigger, kind=kind)

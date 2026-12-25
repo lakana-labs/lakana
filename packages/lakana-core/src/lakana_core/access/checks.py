@@ -223,7 +223,7 @@ class _References:
             return None
         return (
             f"no active service account {name}; create it with lakana principal create {name} "
-            "--type service-account, or manage instance and list it under service_accounts"
+            "--type SERVICE_ACCOUNT, or manage instance and list it under service_accounts"
         )
 
     def member(self, name: str) -> str | None:

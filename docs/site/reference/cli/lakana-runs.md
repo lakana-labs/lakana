@@ -23,7 +23,7 @@ List runs, newest first, or sorted by --sort and --order.
 | `--all-environments` | flag | off | The runs of every environment you may read, with an environment column. |
 | `--repo` | text | none | Only this repository. |
 | `--status` | text, repeatable | none | Only runs in this status: queued, running, succeeded, failed or cancelled. Repeat the option or separate the values with commas. |
-| `--trigger` | text, repeatable | none | Only runs started this way: schedule, api, manual or deploy. Repeat the option or separate the values with commas. |
+| `--trigger` | text, repeatable | none | Only runs started this way: schedule, on_demand or deploy. Repeat the option or separate the values with commas. |
 | `--job` | text | none | Only runs of this job. |
 | `--since` | text | none | Only runs created at or after this date or time, such as 2026-10-18 or 2026-10-18T09:30:00Z. Without a time zone it is read in yours. |
 | `--limit` | whole number, 1 to 1000 | none | Most runs to list (default 100). |

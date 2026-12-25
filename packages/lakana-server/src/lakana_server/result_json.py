@@ -15,6 +15,9 @@ module keeps that one answer bounded in three layers.
    row against `PAGE_BUDGET`, inside a row as well, so the first row can never
    push the answer past the budget either.
 
+A type pyarrow has no kernel for (a list of unions that hold an extension) is never turned
+into text: each of its values is a short mark that names the type, decided from the type alone.
+
 The columns of a page are cut and written while their types' texts, field names included, take
 at most `TYPES_BUDGET` together; past it the cells are ``{"cut": true}``.
 
@@ -26,7 +29,7 @@ characters (at most 65,532 bytes).
 import json
 import math
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import TypeAlias
 
 import pyarrow as pa
@@ -39,9 +42,11 @@ MAX_STRING_CHARS = 10_922
 MAX_LIST_ITEMS = 100
 MAX_TYPE_CHARS = 256
 MAX_PREVIEW_CHARS = 1_024
+MAX_MARK_CHARS = 64
 MAX_PAGE_ROWS = 1_000
 DEFAULT_PAGE_ROWS = 100
 
+_NOT_SHOWN = "(not shown: {})"
 _CUT = '{"cut":true}'
 _Labels: TypeAlias = "pa.Array | list[_Labels] | None"
 """The dictionaries of an array: its own, those of each of its children, or none."""
@@ -116,12 +121,31 @@ def _size(text: str) -> int:
     return len(text) if text.isascii() else len(text.encode())
 
 
-def _without_uuid(kind: pa.DataType) -> pa.DataType:
-    """Replace the UUID extension by its 16-byte storage type, at any depth.
+def _is_storage_only(kind: pa.DataType) -> bool:
+    """Say whether a type is an extension this module has no rule for.
+
+    Parameters
+    ----------
+    kind : pyarrow.DataType
+        A column or field type.
+
+    Returns
+    -------
+    bool
+        `True` for a geometry, JSON or any other extension, which is shown as the storage it is
+        made of; `False` for a UUID and a one-byte boolean, which have a form of their own.
+    """
+    return isinstance(kind, pa.BaseExtensionType) and not isinstance(
+        kind, (pa.UuidType, pa.Bool8Type)
+    )
+
+
+def _stored(kind: pa.DataType) -> pa.DataType:
+    """Replace every extension by its storage type, at any depth.
 
     The list kernels cannot build an array of an extension type, so `_to_storage`
-    takes it out of lists, structs and maps before they are cut. Unions are left
-    alone: their members are cut one by one.
+    takes it out of lists, structs and maps before they are cut. Unions and
+    dictionaries are left alone: their members and values are cut one by one.
 
     Parameters
     ----------
@@ -131,21 +155,111 @@ def _without_uuid(kind: pa.DataType) -> pa.DataType:
     Returns
     -------
     pyarrow.DataType
-        The type with every UUID below list, struct and map types replaced.
+        The type with every UUID (as its 16 bytes) and every extension this module has no
+        rule for replaced, below list, struct and map types as well.
     """
     if isinstance(kind, pa.UuidType):
         return pa.binary(16)
+    if _is_storage_only(kind):
+        return _stored(kind.storage_type)
     if pa.types.is_list(kind):
-        return pa.list_(_without_uuid(kind.value_type))
+        return pa.list_(_stored(kind.value_type))
     if pa.types.is_large_list(kind):
-        return pa.large_list(_without_uuid(kind.value_type))
+        return pa.large_list(_stored(kind.value_type))
     if pa.types.is_fixed_size_list(kind):
-        return pa.list_(_without_uuid(kind.value_type), kind.list_size)
+        return pa.list_(_stored(kind.value_type), kind.list_size)
     if pa.types.is_struct(kind):
-        return pa.struct([pa.field(f.name, _without_uuid(f.type), f.nullable) for f in kind])
+        return pa.struct([pa.field(f.name, _stored(f.type), f.nullable) for f in kind])
     if pa.types.is_map(kind):
-        return pa.map_(_without_uuid(kind.key_type), _without_uuid(kind.item_type))
+        return pa.map_(_stored(kind.key_type), _stored(kind.item_type))
     return kind
+
+
+def _parts(kind: pa.DataType) -> Iterator[pa.DataType]:
+    """List a type and every type inside it: fields, elements, dictionary values, storage.
+
+    Parameters
+    ----------
+    kind : pyarrow.DataType
+        Any type.
+
+    Yields
+    ------
+    pyarrow.DataType
+        The type itself first.
+    """
+    yield kind
+    if isinstance(kind, pa.BaseExtensionType):
+        yield from _parts(kind.storage_type)
+    elif pa.types.is_dictionary(kind) or pa.types.is_run_end_encoded(kind):
+        yield from _parts(kind.value_type)
+    else:
+        for i in range(kind.num_fields):
+            yield from _parts(kind.field(i).type)
+
+
+def _cannot_show(kind: pa.DataType) -> bool:
+    """Say, from the type alone, whether values of this type are marked instead of cut.
+
+    Parameters
+    ----------
+    kind : pyarrow.DataType
+        The type of a column or a field inside one.
+
+    Returns
+    -------
+    bool
+        `True` for what pyarrow has no kernel for: a run-end encoded type; a dictionary of
+        views or of dictionaries; and a list or map that holds one of these, a dictionary of
+        nested values or of nulls, or an extension `_stored` does not reach (in a union, a
+        dictionary or a list view).
+    """
+    if pa.types.is_run_end_encoded(kind):
+        return True
+    if pa.types.is_dictionary(kind):
+        return any(
+            pa.types.is_dictionary(part)
+            or pa.types.is_run_end_encoded(part)
+            or pa.types.is_string_view(part)
+            or pa.types.is_binary_view(part)
+            or pa.types.is_list_view(part)
+            or pa.types.is_large_list_view(part)
+            for part in _parts(kind.value_type)
+        )
+    if pa.types.is_nested(kind) and not (pa.types.is_struct(kind) or pa.types.is_union(kind)):
+        return any(
+            isinstance(part, pa.BaseExtensionType)
+            or pa.types.is_run_end_encoded(part)
+            or (
+                pa.types.is_dictionary(part)
+                and (
+                    pa.types.is_nested(part.value_type)
+                    or pa.types.is_null(part.value_type)
+                    or _cannot_show(part)
+                )
+            )
+            for part in _parts(_stored(kind))
+        )
+    return False
+
+
+def _marked(arr: pa.Array) -> pa.Array:
+    """Replace every value by one short text that names its type, reading no value.
+
+    Parameters
+    ----------
+    arr : pyarrow.Array
+        An array of a type the page cannot show.
+
+    Returns
+    -------
+    pyarrow.Array
+        A string array: `_NOT_SHOWN` with the type's name, and NULL where the value is NULL.
+    """
+    name = str(arr.type)
+    name = name if len(name) <= MAX_MARK_CHARS else name[: MAX_MARK_CHARS - 1] + "…"
+    mark = pa.scalar(_NOT_SHOWN.format(name), pa.string())
+    return pc.if_else(arr.is_null(), pa.scalar(None, pa.string()), mark)  # ty: ignore[missing-attribute]
 
 
 def _cut_array(arr: pa.Array, original: pa.DataType | None = None) -> pa.Array:
@@ -168,17 +282,22 @@ def _cut_array(arr: pa.Array, original: pa.DataType | None = None) -> pa.Array:
     -------
     pyarrow.Array
         The same rows with every value cut; its type may differ (binary
-        becomes its length, temporal and decimal values become text).
+        becomes its length, temporal and decimal values become text, and a
+        value of a type `_cannot_show` names becomes a mark).
     """
-    original = arr.type if original is None else original
+    original = _plain(arr.type if original is None else original)
+    if _is_storage_only(arr.type):
+        arr = arr.storage
+    if _cannot_show(arr.type):
+        return _marked(arr)
     arr = _to_storage(arr)
-    if isinstance(original, pa.UuidType):
-        return arr
     if pa.types.is_dictionary(arr.type):
         # Only the values this page names are cut, each once; the rows keep their indices.
         named = arr.indices.dictionary_encode()
-        values = _cut_array(arr.dictionary.take(named.dictionary), original.value_type)
+        values = _cut_array(arr.dictionary.take(named.dictionary), original)
         return pa.DictionaryArray.from_arrays(named.indices, values)
+    if isinstance(original, pa.UuidType):
+        return arr
     if pa.types.is_string_view(arr.type):
         arr = arr.cast(pa.large_string())
     if pa.types.is_string(arr.type) or pa.types.is_large_string(arr.type):
@@ -371,7 +490,7 @@ def _children(arr: pa.Array) -> list[pa.Array]:
 
 
 def _to_storage(arr: pa.Array) -> pa.Array:
-    """Put the bytes of UUIDs in their place, at the depths `_without_uuid` reaches.
+    """Put the storage of extensions in their place, at the depths `_stored` reaches.
 
     The array is rebuilt over its own children and never cast: a cast of a nested
     array can shorten its `null` elements.
@@ -384,12 +503,12 @@ def _to_storage(arr: pa.Array) -> pa.Array:
     Returns
     -------
     pyarrow.Array
-        The array itself when it holds no UUID; otherwise the same rows, with maps
-        and fixed-size lists that hold one as lists.
+        The array itself when it holds no such extension; otherwise the same rows, with
+        maps and fixed-size lists that hold one as lists.
     """
-    if isinstance(arr.type, pa.UuidType):
-        return arr.storage
-    if _without_uuid(arr.type) == arr.type:
+    if isinstance(arr.type, pa.UuidType) or _is_storage_only(arr.type):
+        return _to_storage(arr.storage)
+    if _stored(arr.type) == arr.type:
         return arr
     plain = _as_list(arr)
     return _with_children(plain, [_to_storage(child) for child in _children(plain)])
@@ -469,7 +588,34 @@ def _cut_list(arr: pa.Array, original: pa.DataType) -> pa.Array:
     return type(arr).from_arrays(offsets, values, mask=arr.is_null())
 
 
-def precut(table: pa.Table) -> pa.Table:
+def _cut_column(column: pa.ChunkedArray) -> tuple[pa.Array, pa.DataType]:
+    """Cut a column, or mark its values when pyarrow has no kernel for its type.
+
+    A column of a type Lakana does not know must not fail the page of the others. `_cut_array`
+    marks the types known to have no kernel before it reads a value; the marks made here are for
+    any other. Neither ever builds a text of the values, which nothing would bound.
+
+    Parameters
+    ----------
+    column : pyarrow.ChunkedArray
+        The rows of one page of the column.
+
+    Returns
+    -------
+    tuple
+        The cut rows, and the type whose rule they follow: the column's own, or text for marks.
+    """
+    if not _cannot_show(column.type):
+        try:
+            return _cut_array(column.combine_chunks(), column.type), column.type
+        except pa.ArrowException:
+            pass
+    # Marked chunk by chunk: pyarrow cannot join the chunks of every such type.
+    marks = pa.chunked_array([_marked(chunk) for chunk in column.chunks], pa.string())
+    return marks.combine_chunks(), pa.string()
+
+
+def precut(table: pa.Table) -> tuple[pa.Table, list[pa.DataType]]:
     """Cut every value of a table in pyarrow, before any Python object exists.
 
     Parameters
@@ -479,13 +625,14 @@ def precut(table: pa.Table) -> pa.Table:
 
     Returns
     -------
-    pyarrow.Table
+    tuple
         The same rows, with strings cut to 10,923 characters, lists to 101
         elements at every level, binary replaced by its length and temporal,
-        decimal and map values turned into text or entry lists.
+        decimal and map values turned into text or entry lists; and the type
+        whose rule each column follows (`_cut_column`).
     """
-    arrays = [_cut_array(column.combine_chunks(), column.type) for column in table.columns]
-    return pa.Table.from_arrays(arrays, names=table.column_names)
+    cut = [_cut_column(column) for column in table.columns]
+    return pa.Table.from_arrays([a for a, _ in cut], names=table.column_names), [k for _, k in cut]
 
 
 def _leaf(scalar: pa.Scalar, original: pa.DataType) -> object:
@@ -506,6 +653,9 @@ def _leaf(scalar: pa.Scalar, original: pa.DataType) -> object:
         for binary and intervals. 64-bit integers (always, by type) and
         non-finite floats are strings, so no client rounds them.
     """
+    if pa.types.is_string(scalar.type):
+        # A text, a value `precut` wrote as one, or the mark of a value that cannot be shown.
+        return scalar.as_py()
     if isinstance(original, pa.UuidType):
         return str(uuid.UUID(bytes=scalar.as_py()))
     if (
@@ -528,13 +678,13 @@ def _leaf(scalar: pa.Scalar, original: pa.DataType) -> object:
     if pa.types.is_integer(original):
         value = scalar.as_py()
         return value if original.bit_width < 64 else str(value)
-    if pa.types.is_boolean(original) or pa.types.is_string(scalar.type):
+    if pa.types.is_boolean(original):
         return scalar.as_py()
     return str(scalar)
 
 
 def _plain(original: pa.DataType) -> pa.DataType:
-    """Return the type a value has once it is taken out of its dictionary.
+    """Return the type whose rule a value follows.
 
     Parameters
     ----------
@@ -544,9 +694,16 @@ def _plain(original: pa.DataType) -> pa.DataType:
     Returns
     -------
     pyarrow.DataType
-        The value type of a dictionary, otherwise the type itself.
+        The value type of a dictionary, the storage type of an extension without a rule of its
+        own (`_is_storage_only`), otherwise the type itself.
     """
-    return original.value_type if pa.types.is_dictionary(original) else original
+    while True:
+        if pa.types.is_dictionary(original):
+            original = original.value_type
+        elif _is_storage_only(original):
+            original = original.storage_type
+        else:
+            return original
 
 
 def _item_original(original: pa.DataType) -> pa.DataType:
@@ -852,7 +1009,8 @@ def _write_rows(
     built, room = 0, TYPES_BUDGET
     while built < len(originals) and (room := room - len(str(originals[built]))) >= 0:
         built += 1
-    table = precut(result.slice(offset, count).select(range(built)))
+    table, kinds = precut(result.slice(offset, count).select(range(built)))
+    originals[:built] = kinds
     rows: list[str] = []
     work = [0]
     for k in range(count):

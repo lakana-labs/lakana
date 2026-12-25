@@ -24,7 +24,7 @@ describe("profiles", () => {
   it("lists a table's profiles a page at a time, keeping each snapshot id whole", async () => {
     const server = fakeServer({
       [`GET ${TABLE_PATH}/profiles`]: raw(
-        `{"items":[{"snapshot_id":${SNAPSHOT},"profiled_at":"2026-11-12T06:06:00Z","rows":1200,"sampled":null,"reference":false,"columns":null},{"snapshot_id":null,"profiled_at":"2026-11-11T06:06:00Z","rows":null,"sampled":null,"reference":true,"columns":null}],"next_cursor":"next+page/1"}`,
+        `{"items":[{"snapshot_id":"${SNAPSHOT}","profiled_at":"2026-11-12T06:06:00Z","rows":1200,"sampled":null,"reference":false,"columns":null},{"snapshot_id":null,"profiled_at":"2026-11-11T06:06:00Z","rows":null,"sampled":null,"reference":true,"columns":null}],"next_cursor":"next+page/1"}`,
       ),
     });
 
@@ -63,7 +63,7 @@ describe("profiles", () => {
   it("reads one snapshot's profile by its whole id", async () => {
     const server = fakeServer({
       [`GET ${TABLE_PATH}/profiles/${SNAPSHOT}`]: raw(
-        `{"snapshot_id":${SNAPSHOT},"profiled_at":"2026-11-12T06:06:00Z","rows":1200,"sampled":1000,"reference":false,"columns":[{"name":"amount","kind":"number","rows":1200,"nulls":3,"counts_only":false,"quantiles":[1.5],"mean":42.1,"top":null,"other":null,"distinct":800,"values_hidden":false}]}`,
+        `{"snapshot_id":"${SNAPSHOT}","profiled_at":"2026-11-12T06:06:00Z","rows":1200,"sampled":1000,"reference":false,"columns":[{"name":"amount","kind":"number","rows":1200,"nulls":3,"counts_only":false,"quantiles":[1.5],"mean":42.1,"top":null,"other":null,"distinct":800,"values_hidden":false}]}`,
       ),
     });
 

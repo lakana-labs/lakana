@@ -380,5 +380,5 @@ Each line gives the column's kind, rows and share of nulls, and its values: the 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `NAME` | text | required | The table, as namespace.name: gold.orders. |
-| `SNAPSHOT` | whole number | none | The snapshot profiled; the newest snapshot's profile when left out. |
+| `SNAPSHOT` | text | none | The snapshot profiled; the newest snapshot's profile when left out. |
 | `--env` | text | none | Environment (default: the profile's). |

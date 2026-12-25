@@ -43,7 +43,7 @@ The runs of one page; `list_page` also returns the cursor of the next one, and `
 | `environment` | `str` | required | Environment name. |
 | `repository` | `str | None` | `None` | Only this repository's runs. |
 | `status` | `str | Sequence[str] | None` | `None` | Only runs in this status or one of these (``queued``, ``running``, ``succeeded``, ``failed``, ``cancelled``). |
-| `trigger` | `str | Sequence[str] | None` | `None` | Only runs started this way or one of these (``schedule``, ``api``, ``manual``, ``deploy``). |
+| `trigger` | `str | Sequence[str] | None` | `None` | Only runs started this way or one of these (``schedule``, ``on_demand``, ``deploy``). |
 | `job` | `str | None` | `None` | Only runs of this job. |
 | `since` | `datetime | None` | `None` | Only runs created at or after this time, which needs a time zone. |
 | `sort` | `str | None` | `None` | What the runs are sorted by: ``created`` (the default), ``name`` (the job's, else the repository's, in any letter case), ``status``, ``environment``, ``trigger``, ``duration`` (the longest first) or ``tasks`` (the most first); runs of one value come newest first. Send the same sort with every page. |
@@ -68,7 +68,7 @@ List one page of runs, newest first, with the cursor of the next page.
 | `environment` | `str` | required | Environment name. |
 | `repository` | `str | None` | `None` | Only this repository's runs. |
 | `status` | `str | Sequence[str] | None` | `None` | Only runs in this status or one of these (``queued``, ``running``, ``succeeded``, ``failed``, ``cancelled``). |
-| `trigger` | `str | Sequence[str] | None` | `None` | Only runs started this way or one of these (``schedule``, ``api``, ``manual``, ``deploy``). |
+| `trigger` | `str | Sequence[str] | None` | `None` | Only runs started this way or one of these (``schedule``, ``on_demand``, ``deploy``). |
 | `job` | `str | None` | `None` | Only runs of this job. |
 | `since` | `datetime | None` | `None` | Only runs created at or after this time, which needs a time zone. |
 | `sort` | `str | None` | `None` | What the runs are sorted by: ``created`` (the default), ``name`` (the job's, else the repository's, in any letter case), ``status``, ``environment``, ``trigger``, ``duration`` (the longest first) or ``tasks`` (the most first); runs of one value come newest first. Send the same sort with every page. |
@@ -115,7 +115,7 @@ The environments are those where you hold `READ_ENVIRONMENT`; one where you do n
 | `environment` | `str | None` | `None` | Only this environment; then a missing right or environment is refused as by `list`. |
 | `repository` | `str | None` | `None` | Only this repository's runs. |
 | `status` | `str | Sequence[str] | None` | `None` | Only runs in this status or one of these (``queued``, ``running``, ``succeeded``, ``failed``, ``cancelled``). |
-| `trigger` | `str | Sequence[str] | None` | `None` | Only runs started this way or one of these (``schedule``, ``api``, ``manual``, ``deploy``). |
+| `trigger` | `str | Sequence[str] | None` | `None` | Only runs started this way or one of these (``schedule``, ``on_demand``, ``deploy``). |
 | `job` | `str | None` | `None` | Only runs of this job. |
 | `since` | `datetime | None` | `None` | Only runs created at or after this time, which needs a time zone. |
 | `sort` | `str | None` | `None` | What the runs are sorted by: ``created`` (the default), ``name`` (the job's, else the repository's, in any letter case), ``status``, ``environment``, ``trigger``, ``duration`` (the longest first) or ``tasks`` (the most first); runs of one value come newest first. Send the same sort with every page. |

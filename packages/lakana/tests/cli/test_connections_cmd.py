@@ -583,6 +583,28 @@ def test_update_refuses_two_ways_of_giving_the_secret_before_asking_the_server(
     assert api.requests == []
 
 
+@pytest.mark.parametrize("kind", ["sqlite_file", "sqlite-file"])
+def test_create_takes_the_old_spelling_of_a_kind_with_a_notice(tmp_path: Path, kind: str) -> None:
+    api = FakeApi()
+    api.on("POST", _BASE, status=201, json={**_CONNECTION, "kind": "sqlite_file"})
+    where = ("--root", "landing", "--path", "shop.db")
+    result = invoke(
+        make_state(tmp_path, api),
+        "connection",
+        "create",
+        "shop",
+        "--env",
+        "prod",
+        "--kind",
+        kind,
+        *where,
+    )
+    assert result.exit_code == 0, result.output
+    assert _sent(api, "POST")[0]["kind"] == "sqlite_file"
+    notice = 'lakana: "--kind sqlite-file" is deprecated since 2026-12-23 and is removed in 1.0.0; '
+    assert (notice in result.stderr) is (kind == "sqlite-file")
+
+
 def test_create_with_a_named_secret_says_which_it_uses(tmp_path: Path) -> None:
     api = FakeApi()
     api.on("POST", _BASE, status=201, json={**_CONNECTION, "secret": "crm-pw"})

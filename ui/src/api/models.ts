@@ -15,9 +15,6 @@ import { environmentPath, pageQuery, withQuery, type CursorPage } from "./manage
 import type { ColumnProfileOut } from "./profiles";
 import type { DefinedByOut } from "./table";
 
-/** What the version and drift reads keep whole: the snapshot ids, 64-bit integers. */
-const EXACT = { exactIntegerMaps: ["snapshots"] } as const;
-
 /** The size of a page of a model's versions and pointers: a model has few, so one page holds most. */
 const LONG_PAGE = 1000;
 
@@ -476,12 +473,7 @@ export function getModelVersion(
   ref: ModelRef,
   version: number | "current",
 ): Promise<ModelVersionOut> {
-  return api.request<ModelVersionOut>(
-    "GET",
-    modelApiPath(ref, `/versions/${String(version)}`),
-    undefined,
-    EXACT,
-  );
+  return api.request<ModelVersionOut>("GET", modelApiPath(ref, `/versions/${String(version)}`));
 }
 
 /**
@@ -772,8 +764,6 @@ export async function listDrift(
   const page = await api.request<PageOut<ModelDriftOut>>(
     "GET",
     withQuery(modelApiPath(ref, "/drift"), query),
-    undefined,
-    EXACT,
   );
   return { items: page.items, nextCursor: page.next_cursor };
 }

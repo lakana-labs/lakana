@@ -200,7 +200,7 @@ The outcome of a governed Arrow append.
 |---|---|---|
 | `rows` | `int` | Number of rows appended. |
 | `files` | `int` | Number of data files this append wrote. `0` when `rows` is `0`. |
-| `snapshot_id` | `int | None` | The id of the snapshot this append committed, or `None` when `rows` is `0`. |
+| `snapshot_id` | `str | None` | The id of the snapshot this append committed, or `None` when `rows` is `0`. |
 
 ## `ArrowSchemaLike`
 
@@ -422,7 +422,7 @@ The result of one data quality check. It holds a count, never a row of the table
 | `outcome` | `str` | ``passed``, ``failed``, ``warned`` or ``errored``. |
 | `failing_rows` | `int | None` | The count of rows that are wrong, when the check ran. |
 | `error` | `str | None` | Why a check could not run. |
-| `checked_snapshot_id` | `int | None` | The snapshot it read. |
+| `checked_snapshot_id` | `str | None` | The snapshot it read. |
 | `rollback_outcome` | `str | None` | What the rollback after a failed blocking check did, if there was one: ``rolled_back``, ``unpublished``, ``nothing_written``, ``not_a_table``, ``changed_since`` or ``failed``. |
 | `policy_applied` | `bool` | Whether a row filter or column mask applied to the run's principal. |
 | `policy_note` | `str | None` | Text saying what that means for the result, or ``None``. |
@@ -596,7 +596,7 @@ A connection of an environment. Carries its secret's name, never a value.
 | Field | Type | Description |
 |---|---|---|
 | `name` | `str` | Its name. |
-| `kind` | `str` | Its kind: ``postgresql``, ``mariadb``, ``sqlite-file``, ``http``, ``s3``, ``gcs``, ``azure``, ``directory`` or ``tcp``. |
+| `kind` | `str` | Its kind: ``postgresql``, ``mariadb``, ``sqlite_file``, ``http``, ``s3``, ``gcs``, ``azure``, ``directory`` or ``tcp``. |
 | `address` | `dict` | Where the source is, with defaults filled in. |
 | `settings` | `dict` | How to reach it, with defaults filled in; a CA certificate as its SHA-256 fingerprints. |
 | `secret` | `str | None` | The name of the secret it uses, or `None`. |
@@ -1099,7 +1099,7 @@ One health signal of a table.
 | `column` | `str | None` | The column, for a column signal. |
 | `state` | `str` | ``ok``, ``fired``, ``no_history``, ``no_metrics`` or ``off``. |
 | `effect` | `str` | The effect that applied to the observation. |
-| `snapshot_id` | `int | None` | The snapshot observed. |
+| `snapshot_id` | `str | None` | The snapshot observed. |
 | `observed_at` | `datetime` | When it was recorded. |
 | `observed` | `dict[str, Any] | None` | What was observed, keys per signal in the table health reference; `None` when hidden. |
 | `band` | `dict[str, Any] | None` | The usual band the observation was judged against; `None` when hidden or none. |
@@ -1153,7 +1153,7 @@ The outcome of a governed Arrow history write.
 
 | Field | Type | Description |
 |---|---|---|
-| `snapshot_id` | `int | None` | The id of the snapshot the write committed, or `None` when it changed nothing. |
+| `snapshot_id` | `str | None` | The id of the snapshot the write committed, or `None` when it changed nothing. |
 | `versions_opened` | `int` | Versions opened: one per new key and per key whose values changed. |
 | `versions_closed` | `int` | Open versions closed: one per key whose values changed and per missing key closed. |
 | `closed_missing` | `int` | How many of `versions_closed` were keys the rows no longer contain. |
@@ -1266,25 +1266,21 @@ A job of a deployed project and the platform's state for it.
 | `select` | `tuple[str, ...]` | The selection's patterns. |
 | `upstream` | `bool` | Whether ancestors are added. |
 | `downstream` | `bool` | Whether descendants are added. |
-| `cron` | `str | None` | The cron expression, or `None` for a job without a schedule here. |
-| `timezone` | `str | None` | The schedule's IANA zone, or `None` without a schedule. |
-| `state` | `str` | ``scheduled``, ``paused``, ``waiting`` (a start waits for the active run), ``waiting to start`` (a start waits and the project is free), ``no schedule``, ``no run principal`` or ``run principal unusable``. A paused job with a waiting start shows ``waiting``; `paused` says it is paused. |
-| `paused` | `bool` | Whether the schedule is paused. |
-| `next_run_at` | `datetime | None` | The next scheduled time (UTC), or `None`. |
-| `next_run_local` | `str | None` | The same moment in the job's zone, ISO 8601 with the offset. |
+| `state` | `str` | ``scheduled``, ``paused``, ``waiting`` (a start waits for the active run), ``waiting_to_start`` (a start waits and the project is free), ``no_schedule``, ``no_run_principal`` or ``run_principal_unusable``. A paused job with a waiting start shows ``waiting``; its schedule trigger says it is paused. |
+| `next_run_local` | `str | None` | The next scheduled time in the schedule's zone, ISO 8601 with the offset; the schedule trigger's `next_run_at` is the same moment in UTC. `None` when none. |
 | `waiting_for` | `WaitingFor | None` | Why a start waits (`job_waits`, `job_starts_soon`) or why the schedule cannot start (`no_run_principal`, `run_principal_unusable`); `None` otherwise. |
 | `waits_for_run_id` | `str | None` | For ``waiting``, the run it waits for. |
 | `last_run_id` | `str | None` | The job's latest run, if any. |
 | `last_run_status` | `str | None` | Its status. |
 | `last_run_trigger` | `str | None` | What started it. |
 | `last_run_at` | `datetime | None` | When it was created. |
-| `triggers` | `tuple[Trigger, ...]` | How the job starts, schedule first; empty from a server that does not send them. |
+| `triggers` | `tuple[Trigger, ...]` | How the job starts, schedule first; empty from a server that does not send them. The ``schedule`` trigger holds the cron expression, the zone, whether it is paused and the next time. |
 | `actions` | `tuple[str, ...]` | The words of what your rights allow on it: ``run``, ``pause``, ``resume``. Rights only; offer a control when the word is listed and the job's state allows it. Empty from a server that predates them. |
 | `commit_sha` | `str | None` | The commit of the project version deployed in the environment; `None` from a server that predates it. |
 | `source_url` | `str | None` | The link to ``lakana.yaml`` at that commit on the repository's git host; `None` for a host Lakana does not know, and from a server that predates it. |
 | `notify` | `JobNotify | None` | Where the job reports; `None` for a job without a notification, and from a server that predates it. |
-| `waiting_since` | `datetime | None` | For a start that waits (``waiting`` or ``waiting to start``), when it was first asked for; `None` otherwise, and from a server that predates it. |
-| `waiting_trigger` | `str | None` | For a start that waits, what first asked for it (``schedule``, ``api``, ``manual``, ``deploy``), the request `waiting_since` names; `None` otherwise, when the server cannot tell, and from a server that predates it. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run. |
+| `waiting_since` | `datetime | None` | For a start that waits (``waiting`` or ``waiting_to_start``), when it was first asked for; `None` otherwise, and from a server that predates it. |
+| `waiting_trigger` | `str | None` | For a start that waits, what first asked for it (``schedule``, ``on_demand``, ``deploy``), the request `waiting_since` names; `None` otherwise, when the server cannot tell, and from a server that predates it. The run that begins can run as another trigger: a schedule that merges into a start by hand makes it a scheduled run. |
 | `paused_by` | `str | None` | The name of the principal that paused the schedule; `None` when it is not paused, when that principal was deleted, and from a server that predates it. |
 | `paused_at` | `datetime | None` | When the schedule was paused; `None` when it is not paused, and from a server that predates it. |
 
@@ -1397,8 +1393,8 @@ One edge of a lineage graph.
 |---|---|---|
 | `source_id` | `str` | The source table's id. |
 | `target_id` | `str` | The target table's id. |
-| `source_snapshot_id` | `int | None` | The source snapshot read, if known. |
-| `target_snapshot_id` | `int | None` | The target snapshot committed, if any. |
+| `source_snapshot_id` | `str | None` | The source snapshot read, if known, or the version read of an artifact; text. |
+| `target_snapshot_id` | `str | None` | The target snapshot committed, if any, or the version added to an artifact; text. |
 | `query_run_id` | `str | None` | The run that wrote it, if any. |
 | `created_at` | `datetime` | When it was written. |
 
@@ -1420,7 +1416,7 @@ The outcome of a load into the bronze layer (`Tables.load`).
 
 | Field | Type | Description |
 |---|---|---|
-| `snapshot_id` | `int | None` | The new snapshot of the table, or `None` when nothing was committed (a dry run, or no rows). |
+| `snapshot_id` | `str | None` | The new snapshot of the table, or `None` when nothing was committed (a dry run, or no rows). |
 | `rows` | `int` | How many rows the load wrote (`0` after a dry run). |
 | `created` | `bool` | `True` when the table did not exist before; after a dry run, when the load would create it. |
 | `dry_run` | `bool` | `True` when only the checks ran and nothing was written. |
@@ -1481,7 +1477,7 @@ The outcome of a governed Arrow merge.
 
 | Field | Type | Description |
 |---|---|---|
-| `snapshot_id` | `int | None` | The id of the snapshot the merge committed, or `None` when it changed nothing (no rows, or every row equal to the table's). |
+| `snapshot_id` | `str | None` | The id of the snapshot the merge committed, or `None` when it changed nothing (no rows, or every row equal to the table's). |
 | `rows_inserted` | `int` | Rows whose key the table did not have. |
 | `rows_updated` | `int` | Rows whose key matched and whose values changed. |
 
@@ -1572,7 +1568,7 @@ A ``feature`` result compares a feature of a scoring set with the version's trai
 | `alert` | `str | None` | For a fired result: the new value, the usual value, the measure, where and the next step; `None` otherwise, and for a task token. |
 | `table` | `str | None` | The table the scoring asset writes; `None` when it writes none or you may not read it. |
 | `scoring_set` | `str | None` | The scoring set's parameter of a ``feature`` result. |
-| `snapshots` | `dict[str, int | None]` | The snapshot of each table the scoring read or the prediction write used, of the tables you may read. |
+| `snapshots` | `dict[str, str | None]` | The snapshot of each table the scoring read or the prediction write used, of the tables you may read. |
 | `observed_at` | `datetime` | When it was judged. |
 
 ## `ModelDriftSummary`
@@ -1623,7 +1619,7 @@ One input of the asset that trained a version.
 | `parameter` | `str` | The function parameter. |
 | `name` | `str` | The input's dotted name: a table, an artifact, or a training set's spine. |
 | `kind` | `str` | ``table``, ``artifact`` or ``training_set``. |
-| `snapshots` | `dict[str, int | None]` | Each Iceberg table its reads saw (also behind a view), to the snapshot read; only tables you may read. |
+| `snapshots` | `dict[str, str | None]` | Each Iceberg table its reads saw (also behind a view), to the snapshot read; only tables you may read. |
 | `version` | `int | None` | The artifact version read, for an artifact input. |
 
 ## `ModelPage`
@@ -2344,7 +2340,7 @@ A query run's current status.
 | `write_mode` | `str | None` | A write run's mode, `None` for a read. |
 | `target` | `str | None` | A write run's target, as submitted. |
 | `rows_written` | `int | None` | Rows a write run wrote. |
-| `snapshot_id` | `int | None` | The snapshot a write run committed, if any. |
+| `snapshot_id` | `str | None` | The snapshot a write run committed, if any. |
 | `watermark` | `str | None` | The type-tagged watermark an incremental append filtered on. |
 | `schema_diff` | `dict[str, list[dict[str, str]]] | None` | How a write changed its target's schema, if it did. |
 | `maintenance` | `dict | None` | A maintenance run's `{"request", "report"}`. `report["conflict"]` is `True` when the table changed during maintenance and nothing was applied (retry); `report["note"]` says in words why part of the run was skipped, if it was. |
@@ -2558,7 +2554,7 @@ A run of a deployed project version.
 | `finished_at` | `datetime | None` | Finished. |
 | `tasks` | `list[RunTask]` | Task runs (empty in listings). |
 | `job` | `str | None` | The job the run belongs to; `None` for an ad-hoc run (and from a server that predates jobs). |
-| `trigger` | `str | None` | ``schedule``, ``api`` (a service account called the API), ``manual`` or ``deploy`` (a deploy started the job as its deployer); `None` for an ad-hoc run. |
+| `trigger` | `str | None` | ``schedule``, ``on_demand`` (somebody asked for it; `triggered_by` says who) or ``deploy`` (a deploy started the job as its deployer); `None` for an ad-hoc run. |
 | `scheduled_for` | `datetime | None` | The time the schedule named, for a scheduled run or one that resumes it. |
 | `missed` | `int` | How many earlier scheduled times this run stands in for. |
 | `notifications` | `list[Notification]` | The notifications the run queued, oldest first (empty in listings, and from a server that predates them). |
@@ -2841,7 +2837,7 @@ The principal a grant, row filter or column mask is for.
 |---|---|---|
 | `id` | `str` | The principal's id. |
 | `name` | `str` | The principal's name. |
-| `principal_type` | `str` | `user` for a person, `service` for a service account. |
+| `principal_type` | `str` | `USER` for a person, `SERVICE_ACCOUNT` for a service account. |
 
 ## `Table`
 
@@ -2862,7 +2858,7 @@ A managed (Iceberg) table, an external table, or a view.
 | `content_message` | `str | None` | What `content_reason` means and what to do; `None` when it is `None`. |
 | `hidden_credentials` | `int` | How many values of a view's `sql` are shown as ``••••`` because they look like credentials; ``0`` when none is. |
 | `credential_message` | `str | None` | Why they are hidden and what to do; `None` when nothing is. |
-| `snapshot_id` | `int | None` | The table's current snapshot id; `None` without one, for a view or an external table, and from an older server. |
+| `snapshot_id` | `str | None` | The table's current snapshot id; `None` without one, for a view or an external table, and from an older server. |
 | `state` | `str` | ``not_published`` for a table whose first build did not finish, or failed a blocking check, and that no later run has published; ``kept`` for a published table that keeps the data that failed a ``keep`` check; ``published`` otherwise, and from a server older than checks. |
 | `state_message` | `str | None` | Why it is not published or is kept, naming the check and the run; `None` otherwise. |
 | `description` | `str | None` | The table's description: the edit when it has one, else the asset header's text; `None` when there is none, and from a server older than descriptions. |
@@ -3036,7 +3032,7 @@ One profile of a table: the rows one snapshot added, as drift compares them.
 
 | Field | Type | Description |
 |---|---|---|
-| `snapshot_id` | `int | None` | The snapshot profiled. |
+| `snapshot_id` | `str | None` | The snapshot profiled. |
 | `profiled_at` | `datetime` | When the profile was done. |
 | `rows` | `int | None` | The rows profiled; `None` when the server cannot read the stored profile. |
 | `sampled` | `int | None` | The rows the values come from (at most 1,000,000); `None` when every row was read. |
@@ -3455,7 +3451,7 @@ A start of a job that waits for the active run of its project.
 |---|---|---|
 | `job` | `str` | The job. |
 | `waits_for_run_id` | `str` | The active run it waits for. |
-| `trigger` | `str` | ``schedule``, ``api``, ``manual`` or ``deploy``. |
+| `trigger` | `str` | ``schedule``, ``on_demand`` or ``deploy``. |
 | `requested_at` | `datetime` | When it was requested. |
 | `requested_by` | `str | None` | Who asked, if that principal still exists; `None` for a scheduled start. |
 | `scheduled_for` | `datetime | None` | For a scheduled start, the time the schedule named. |
@@ -3534,5 +3530,5 @@ The outcome of a governed Arrow replace.
 |---|---|---|
 | `rows` | `int` | Rows written. |
 | `files` | `int` | Data files written. |
-| `snapshot_id` | `int | None` | The snapshot committed. |
+| `snapshot_id` | `str | None` | The snapshot committed. |
 | `schema_diff` | `dict[str, list[dict[str, str]]] | None` | How the table's schema changed — ``{"added", "dropped", "renamed", "retyped"}`` — or `None` when it didn't. |

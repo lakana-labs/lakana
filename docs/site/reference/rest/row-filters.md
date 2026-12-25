@@ -61,7 +61,7 @@ Answer fields: `RowFilterOut`
 | `created_by` | text (uuid) | yes | The principal who created this filter. |
 | `created_at` | text (date-time) | yes | When this filter was created. |
 | `bound` | true or false | yes | `true` when the policy follows its columns by field id (a raw table's, by name). `false` right after an upgrade, while the worker binds earlier policies over the next passes (see the upgrade notes); only a policy that stays `false` after that needs creating again. |
-| `principal` | `SubjectPrincipalOut` or null | no | Who the principal is by name: its id, name and type (`user` or `service`), or `None` when the filter applies to a group, or when a server read the name just as the principal was deleted. |
+| `principal` | `SubjectPrincipalOut` or null | no | Who the principal is by name: its id, name and type (`USER` or `SERVICE_ACCOUNT`), or `None` when the filter applies to a group, or when a server read the name just as the principal was deleted. |
 | `group` | text or null | no | The name of the group, or `None` when the filter applies to a principal. |
 
 ## `GET /api/v1/row-filters`
@@ -79,8 +79,8 @@ Parameters:
 | `environment` | query | no | text or null | Only the row filters in this environment. |
 | `namespace` | query | no | text or null | Only the row filters on tables of this dot-joined namespace. |
 | `table` | query | no | text or null | Only the row filters on this table. |
-| `sort` | query | no | text or null | What the list is sorted by: `created` (the default), `who` or `on`. |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created`, `asc` for the others. |
+| `sort` | query | no | one of `created`, `who`, `on` or null | What the list is sorted by: `created` (the default), `who` or `on`. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `created`, `asc` for the others. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 

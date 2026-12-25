@@ -170,8 +170,14 @@ export function Overview(): JSX.Element {
   const { ref, table } = useTableData();
   const { environment, namespace, name } = ref;
   const node = `table:${table.uuid}`;
-  const loadUp = useCallback(() => getLineage(environment, node, "up", 1), [environment, node]);
-  const loadDown = useCallback(() => getLineage(environment, node, "down", 1), [environment, node]);
+  const loadUp = useCallback(
+    () => getLineage(environment, node, "upstream", 1),
+    [environment, node],
+  );
+  const loadDown = useCallback(
+    () => getLineage(environment, node, "downstream", 1),
+    [environment, node],
+  );
   const up = useResource(loadUp);
   const down = useResource(loadDown);
   return (

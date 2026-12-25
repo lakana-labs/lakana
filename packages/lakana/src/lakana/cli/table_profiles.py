@@ -227,7 +227,7 @@ def show_profile(
     ctx: typer.Context,
     name: _NAME,
     snapshot: Annotated[
-        int | None,
+        str | None,
         typer.Argument(help="The snapshot profiled; the newest snapshot's profile when left out."),
     ] = None,
     env: _ENV = None,

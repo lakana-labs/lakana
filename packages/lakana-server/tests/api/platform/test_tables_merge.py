@@ -121,7 +121,7 @@ def _contents(client: TestClient, table: str) -> list[tuple[int, str]]:
     return list(zip(found.column("id").to_pylist(), found.column("name").to_pylist(), strict=True))
 
 
-def _current_snapshot(client: TestClient, name: str = "customers") -> int | None:
+def _current_snapshot(client: TestClient, name: str = "customers") -> str | None:
     """Read a table's current snapshot id.
 
     Parameters
@@ -133,7 +133,7 @@ def _current_snapshot(client: TestClient, name: str = "customers") -> int | None
 
     Returns
     -------
-    int or None
+    str or None
         The snapshot id.
     """
     return client.get(f"{_TABLES}/{name}", headers=AUTH_HEADER).json()["snapshot_id"]

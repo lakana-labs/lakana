@@ -88,6 +88,8 @@ cut.
 | list | a list |
 | map | a list of `{"key": ..., "value": ...}` |
 | union | its value |
+| a type Lakana does not know, such as one another system defines | the value it is stored as: text or a number as itself, bytes as `{"binary": n}` |
+| a value the page cannot show: a list or map with a type Lakana does not know inside a union, for example, or a run-end encoded column | the text `(not shown: TYPE)`, the type's name cut to 64 characters; null stays `null`. The Arrow file of the result has the value |
 | anything else | its text |
 
 ## Size limits

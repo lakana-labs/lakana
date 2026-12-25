@@ -261,7 +261,7 @@ def test_impact_of_a_cycle_ends(star: StarWorld, principal: PrincipalRef) -> Non
         (
             "column:gold.dim_store/store_id",
             True,
-            "key=true asks for the impact of a table's key, and `column:gold.dim_store/store_id` "
+            "is_key=true asks about a table's key, and `column:gold.dim_store/store_id` "
             "is a column. Ask for the column without --key, or for its table with --key.",
         ),
         (

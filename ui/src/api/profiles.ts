@@ -3,8 +3,8 @@
  * compares them. The Health tab's full profile of a column reads them.
  *
  * @remarks
- * A snapshot's id is a 64-bit integer, which a JavaScript number would round; these reads keep
- * it as text, every digit as the server sent it, so it names the snapshot it came from.
+ * A snapshot's id is a 64-bit integer, which a JavaScript number would round, so the server
+ * sends it as text; it is never read as a number.
  * @packageDocumentation
  */
 import { api } from "./client";
@@ -78,9 +78,6 @@ export interface TableProfilePageOut {
 /** The most profiles a page holds. */
 const PROFILE_PAGE = 50;
 
-/** What these reads keep whole. */
-const EXACT = { exactIntegers: ["snapshot_id"] } as const;
-
 /**
  * Lists a table's profiles, newest snapshot first, without their columns.
  *
@@ -98,12 +95,7 @@ export function listTableProfiles(
   if (cursor !== undefined && cursor !== null) {
     query.set("cursor", cursor);
   }
-  return api.request<TableProfilePageOut>(
-    "GET",
-    withQuery(tableApiPath(ref, "/profiles"), query),
-    undefined,
-    EXACT,
-  );
+  return api.request<TableProfilePageOut>("GET", withQuery(tableApiPath(ref, "/profiles"), query));
 }
 
 /**
@@ -119,7 +111,5 @@ export function getTableProfile(ref: TableRef, snapshotId: string): Promise<Tabl
   return api.request<TableProfileOut>(
     "GET",
     tableApiPath(ref, `/profiles/${encodeURIComponent(snapshotId)}`),
-    undefined,
-    EXACT,
   );
 }

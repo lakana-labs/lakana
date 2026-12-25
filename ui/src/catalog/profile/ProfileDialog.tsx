@@ -5,8 +5,7 @@
  * with its own chunk, so the profiles stay out of the Health tab's.
  *
  * @remarks
- * A snapshot's id is a 64-bit integer, which the health is read with as text with every digit
- * (`SIGNAL_IDS`). The dialog reads the judged and the reference profile by those ids at once, so
+ * A snapshot's id is text with every digit. The dialog reads the judged and the reference profile by those ids at once, so
  * neither waits for the list, nor needs to be on a page of it the reader has loaded.
  * @packageDocumentation
  */

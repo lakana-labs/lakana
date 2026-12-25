@@ -497,7 +497,7 @@ def regular_file(root_dir: str, path: str) -> int:
     root_dir
         The ingestion root.
     path
-        The file's path below it (a ``sqlite-file`` connection's path).
+        The file's path below it (a ``sqlite_file`` connection's path).
 
     Returns
     -------

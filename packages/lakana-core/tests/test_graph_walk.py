@@ -116,7 +116,7 @@ def test_lineage_walks_both_ways_across_two_repositories(
 
 def test_up_and_down_and_depth_count_assets(star: StarWorld, principal: PrincipalRef) -> None:
     down = _service(star).lineage(
-        principal, "dev", "bronze.sales_raw", direction=LineageWay.DOWN, depth=2
+        principal, "dev", "bronze.sales_raw", direction=LineageWay.DOWNSTREAM, depth=2
     )
     assert _seen(down) == {
         (_T, "bronze.sales_raw", 0),
@@ -129,10 +129,10 @@ def test_up_and_down_and_depth_count_assets(star: StarWorld, principal: Principa
         (NodeKind.JOB, "sales/nightly", 2),
     }
     near = _service(star).lineage(
-        principal, "dev", "gold.fact_sales", direction=LineageWay.UP, depth=1
+        principal, "dev", "gold.fact_sales", direction=LineageWay.UPSTREAM, depth=1
     )
     assert {name for kind, name, _ in _seen(near) if kind is _A} == {"gold.fact_sales"}
-    up = _service(star).lineage(principal, "dev", "gold.fact_sales", direction=LineageWay.UP)
+    up = _service(star).lineage(principal, "dev", "gold.fact_sales", direction=LineageWay.UPSTREAM)
     assert {name for kind, name, _ in _seen(up) if kind is _T} == {
         "gold.fact_sales",
         "silver.sales",
@@ -146,7 +146,7 @@ def test_lineage_of_an_asset_starts_at_zero_with_its_tables(
     star: StarWorld, principal: PrincipalRef
 ) -> None:
     page = _service(star).lineage(
-        principal, "dev", "asset:sales/silver.sales", direction=LineageWay.UP, depth=1
+        principal, "dev", "asset:sales/silver.sales", direction=LineageWay.UPSTREAM, depth=1
     )
     assert _seen(page) == {(_A, "silver.sales", 0), (_T, "bronze.sales_raw", 0)}
 
@@ -155,7 +155,7 @@ def test_a_column_lineage_starts_at_its_table_and_adds_its_references(
     star: StarWorld, principal: PrincipalRef
 ) -> None:
     page = _service(star).lineage(
-        principal, "dev", "column:gold.dim_store/store_id", direction=LineageWay.UP, depth=1
+        principal, "dev", "column:gold.dim_store/store_id", direction=LineageWay.UPSTREAM, depth=1
     )
     seen = _seen(page)
     assert (NodeKind.COLUMN, "gold.dim_store.store_id", 0) in seen
@@ -170,7 +170,11 @@ def test_a_column_lineage_starts_at_its_table_and_adds_its_references(
     assert (_T, "gold.fact_sales", 1) in seen
     assert (_T, "bronze.stores_raw", 1) in seen
     source = _service(star).lineage(
-        principal, "dev", "column:gold.fact_sales/store_id", direction=LineageWay.DOWN, depth=1
+        principal,
+        "dev",
+        "column:gold.fact_sales/store_id",
+        direction=LineageWay.DOWNSTREAM,
+        depth=1,
     )
     assert {(NodeKind.COLUMN, "gold.dim_store.store_id", 1), (_T, "gold.dim_store", 1)} <= _seen(
         source
@@ -226,10 +230,14 @@ def test_a_hidden_table_cuts_the_walk_and_leaves_no_trace(
     star: StarWorld, principal: PrincipalRef
 ) -> None:
     reader = _service(star, Grants(_EVERY_BUT_SILVER))
-    cut = reader.lineage(principal, "dev", "bronze.sales_raw", direction=LineageWay.DOWN, depth=10)
+    cut = reader.lineage(
+        principal, "dev", "bronze.sales_raw", direction=LineageWay.DOWNSTREAM, depth=10
+    )
     assert cut == GraphPage(cut.nodes[:1], (), None)
     assert cut.nodes[0].name == "bronze.sales_raw"
-    up = reader.lineage(principal, "dev", "gold.fact_sales", direction=LineageWay.UP, depth=10)
+    up = reader.lineage(
+        principal, "dev", "gold.fact_sales", direction=LineageWay.UPSTREAM, depth=10
+    )
     names = {n.name for n in up.nodes}
     assert "silver.sales" not in names and "bronze.sales_raw" not in names
     assert {"gold.dim_store", "bronze.stores_raw"} <= names
@@ -242,7 +250,9 @@ def test_a_node_beyond_a_hidden_one_appears_when_another_route_reaches_it(
     # gold.dim_store.
     _add_repository(star, "extra", [asset_entry("bronze.stores_raw", ("bronze.sales_raw",), "x")])
     reader = _service(star, Grants(_EVERY_BUT_SILVER))
-    page = reader.lineage(principal, "dev", "bronze.sales_raw", direction=LineageWay.DOWN, depth=3)
+    page = reader.lineage(
+        principal, "dev", "bronze.sales_raw", direction=LineageWay.DOWNSTREAM, depth=3
+    )
     names = {n.name for n in page.nodes}
     assert "gold.fact_sales" in names and "silver.sales" not in names
     silver = table_node(star.table_id("silver.sales"))
@@ -262,7 +272,7 @@ def test_an_asset_of_a_table_not_in_the_catalog_is_seen_by_its_name(
             asset_entry("x", reads, "o", columns=()),
         ],
     )
-    down = LineageWay.DOWN
+    down = LineageWay.DOWNSTREAM
     page = _service(star).lineage(principal, "dev", "bronze.stores_raw", direction=down)
     assets = {n.id for n in page.nodes if n.kind is _A}
     assert asset_node("later", "gold.not_yet") in assets
@@ -490,7 +500,12 @@ def test_a_lineage_walk_reads_no_columns_however_far_it_goes(
 
     def walk(depth: int) -> Callable[[], object]:
         return lambda: service.lineage(
-            principal, "dev", "bronze.sales_raw", direction=LineageWay.DOWN, depth=depth, limit=1
+            principal,
+            "dev",
+            "bronze.sales_raw",
+            direction=LineageWay.DOWNSTREAM,
+            depth=depth,
+            limit=1,
         )
 
     # One page of one table either way; depth 10 visits four tables, depth 1 two.
@@ -615,7 +630,7 @@ def test_the_step_budget_refuses_and_counts_only_what_the_reader_sees(
     assert str(caught.value) == (
         "This question reaches more of the graph than one request may walk (3 edges). Ask a "
         "narrower one: a smaller --depth or one --direction for lineage, or --kind for neighbours; "
-        "instead of impact, lineage --direction down with a small --depth."
+        "instead of impact, lineage --direction downstream with a small --depth."
     )
     alone = _service(star, Grants({"gold.dim_store"}, environment=False), max_steps=0)
     assert len(alone.lineage(principal, "dev", "gold.dim_store", depth=10).nodes) == 1

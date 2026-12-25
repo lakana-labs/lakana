@@ -57,8 +57,8 @@ Parameters:
 |---|---|---|---|---|
 | `q` | query | no | text or null | Only groups whose name contains this text, in any letter case. |
 | `member` | query | no | text or null | Only the groups this principal belongs to. |
-| `sort` | query | no | text or null | What the list is sorted by: `created` (the default) or `name`. |
-| `order` | query | no | text or null | `asc` or `desc`; by default `desc` for `created`, `asc` for `name`. |
+| `sort` | query | no | one of `created`, `name` or null | What the list is sorted by: `created` (the default) or `name`. |
+| `order` | query | no | one of `asc`, `desc` or null | `asc` or `desc`; by default `desc` for `created`, `asc` for `name`. |
 | `limit` | query | no | whole number | The most entries of a page, 1 to 1,000. |
 | `cursor` | query | no | text or null | The `next_cursor` of the previous page, sent with the same parameters. |
 

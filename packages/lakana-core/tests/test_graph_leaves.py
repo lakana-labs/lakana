@@ -123,7 +123,7 @@ def test_lineage_adds_the_jobs_that_run_each_asset(
     )
     assert (EdgeKind.RUNS, _NIGHTLY, asset_node("sales", "gold.fact_sales")) in _edges(page)
     down = _service(star).lineage(
-        principal, "dev", "bronze.sales_raw", direction=LineageWay.DOWN, depth=2
+        principal, "dev", "bronze.sales_raw", direction=LineageWay.DOWNSTREAM, depth=2
     )
     assert (NodeKind.JOB, "sales/nightly", 2) in _seen(down)
 
@@ -133,7 +133,7 @@ def test_lineage_adds_the_connections_an_asset_uses(
 ) -> None:
     add_ingest(star, principal)
     page = _service(star).lineage(
-        principal, "dev", "bronze.sales_raw", direction=LineageWay.UP, depth=1
+        principal, "dev", "bronze.sales_raw", direction=LineageWay.UPSTREAM, depth=1
     )
     (connection,) = [n for n in page.nodes if n.kind is NodeKind.CONNECTION]
     assert (connection.id, connection.name, connection.distance) == (_PG, "pg-sales", 1)
@@ -185,7 +185,7 @@ def test_a_job_gets_the_distance_of_its_nearest_asset(
     point(star.session, star.env_id, repo, manifest)
     star.session.commit()
     page = _service(star).lineage(
-        principal, "dev", "bronze.sales_raw", direction=LineageWay.DOWN, depth=2
+        principal, "dev", "bronze.sales_raw", direction=LineageWay.DOWNSTREAM, depth=2
     )
     seen = _seen(page)
     assert (NodeKind.ASSET, "silver.sales", 1) in seen
@@ -283,14 +283,16 @@ def test_a_job_shows_only_its_edges_to_visible_assets(
         "gold.fact_sales",
     }
     reader = _service(star, Grants(every_but_dim_date))
-    page = reader.lineage(principal, "dev", "silver.sales", direction=LineageWay.DOWN, depth=1)
+    page = reader.lineage(
+        principal, "dev", "silver.sales", direction=LineageWay.DOWNSTREAM, depth=1
+    )
     assert (NodeKind.JOB, "sales/nightly", 1) in _seen(page)
     assert {e for e in _edges(page) if e[0] is EdgeKind.RUNS} == {
         (EdgeKind.RUNS, _NIGHTLY, asset_node("sales", "gold.fact_sales"))
     }
     assert all("dim_date" not in n.name for n in page.nodes)
     everything = _service(star).lineage(
-        principal, "dev", "silver.sales", direction=LineageWay.DOWN, depth=1
+        principal, "dev", "silver.sales", direction=LineageWay.DOWNSTREAM, depth=1
     )
     assert {e.target for e in everything.edges if e.kind is EdgeKind.RUNS} == {
         asset_node("sales", "gold.fact_sales"),

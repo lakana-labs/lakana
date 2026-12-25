@@ -834,6 +834,25 @@ def token_secrets(token: str) -> list[str]:
     return [token, parts[3]] if len(parts) == 4 else [token]
 
 
+def _claimed_snapshot(value: object) -> object:
+    """Read the snapshot id a process claims, which the SDK gives it as text.
+
+    Parameters
+    ----------
+    value
+        The record's `snapshot_id`.
+
+    Returns
+    -------
+    object
+        The number of a text of ASCII digits no longer than a bigint; any other value as it is,
+        for the caller to refuse.
+    """
+    if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 19:
+        return int(value)
+    return value
+
+
 def _is_count(value: object) -> bool:
     """Say whether a JSON value is an integer in the range of a bigint column.
 
@@ -938,13 +957,13 @@ def _validated_record(path: Path, expected_output: str) -> dict[str, object] | N
             return record
         return None
     if record.get("status") == "succeeded":
-        snapshot = record.get("snapshot_id")
+        snapshot = _claimed_snapshot(record.get("snapshot_id"))
         if (
             expected_output == "table"
             and (snapshot is None or _is_count(snapshot))
             and _is_count(record.get("rows"))
         ):
-            return record
+            return {**record, "snapshot_id": snapshot}
         return None
     if record.get("status") == "failed" and isinstance(record.get("message"), str):
         return record

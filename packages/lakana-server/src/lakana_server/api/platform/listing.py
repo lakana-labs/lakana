@@ -15,15 +15,16 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Annotated, Generic, TypeVar
 
 from fastapi import Depends, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, GetCoreSchemaHandler
+from pydantic_core import core_schema
 
 from lakana_core import pagination
 from lakana_core.auth import PrincipalRef
-from lakana_core.errors import CursorInvalidError, CursorMismatchError
+from lakana_core.errors import CursorInvalidError, CursorMismatchError, ValidationError
 from lakana_core.pagination import (
     BAD_CURSOR,
     CURSOR_MAX_LENGTH,
@@ -31,6 +32,7 @@ from lakana_core.pagination import (
     LIST_LIMIT_MAX,
     NAMESPACE_CURSOR_MAX_LENGTH,
     PLACE_CURSOR_MAX_LENGTH,
+    SORT_ORDERS,
     TABLE_CURSOR_MAX_LENGTH,
     page_in_order,
 )
@@ -274,6 +276,47 @@ def get_paging(
     return Paging(request, principal, limit, cursor)
 
 
+def refuse_old_parameters(texts: Mapping[str, str]) -> Callable[..., None]:
+    """Build the check of a route that refuses the query parameters it took before.
+
+    A parameter a route does not declare is ignored, so a request that still sends an old name
+    would get the answer to another question. The OpenAPI document does not list the old names.
+
+    Parameters
+    ----------
+    texts
+        What to do instead, by old name: the sentence after "The parameter `<name>`".
+
+    Returns
+    -------
+    callable
+        A dependency for the route's ``dependencies``.
+    """
+
+    def check(request: Request, _: PrincipalRef = Depends(get_principal)) -> None:
+        """Refuse a request that sends an old parameter, once its caller is known.
+
+        Parameters
+        ----------
+        request
+            The request.
+        _
+            Who asks, so that an unknown caller gets a 401 first.
+
+        Raises
+        ------
+        ValidationError
+            Naming the parameter, as `field` too, and what replaces it.
+        """
+        for name, text in texts.items():
+            if name in request.query_params:
+                refusal = ValidationError(f"The parameter `{name}` {text}")
+                refusal.field = name
+                raise refusal
+
+    return check
+
+
 def split_values(values: list[str]) -> list[str]:
     """Flatten a repeatable, comma-separated filter into its values.
 
@@ -293,8 +336,47 @@ def split_values(values: list[str]) -> list[str]:
     return [part.strip() for value in values for part in value.split(",") if part.strip()]
 
 
-SortParam = Annotated[str | None, Query(max_length=32)]
-"""A list's `sort`: the field it is sorted by; each route's docstring names the fields."""
+class OneOf:
+    """The closed set of values of a query parameter, taken from what the server reads it with.
 
-OrderParam = Annotated[str | None, Query(max_length=8)]
+    As a parameter's annotation (``Annotated[str, OneOf(RUN_SORTS)]``) it makes the OpenAPI
+    document declare the values as an enum and refuses any other with the 422 of a request that
+    does not fit, which names the parameter and the values. Built from the list's own sort
+    definition, the document cannot say anything else than the list does.
+
+    Parameters
+    ----------
+    values
+        The values; of a mapping, its keys.
+
+    Notes
+    -----
+    A `Query(...)` for the same parameter goes into the `Annotated` too: FastAPI drops this
+    annotation when the `Query` is the default value of a parameter without ``| None``.
+    """
+
+    def __init__(self, values: Iterable[str]) -> None:
+        self.values = tuple(str(value) for value in values)
+
+    def __get_pydantic_core_schema__(
+        self, source: object, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        """Validate one of the values, and nothing else.
+
+        Parameters
+        ----------
+        source
+            The annotated type, `str`.
+        handler
+            Pydantic's handler, not asked: the values are the whole type.
+
+        Returns
+        -------
+        pydantic_core.core_schema.CoreSchema
+            The schema of the values.
+        """
+        return core_schema.literal_schema(list(self.values))
+
+
+OrderParam = Annotated[str, OneOf(SORT_ORDERS)] | None
 """A list's `order`: ``asc`` or ``desc``; each route's docstring says which way is the default."""

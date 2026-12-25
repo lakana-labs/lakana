@@ -11,8 +11,8 @@ set -euo pipefail
 # name the same `ci-trust create` commands in their comments.
 
 # docs:start accounts
-lakana principal create ci-dev --type service-account
-lakana principal create ci-prod --type service-account
+lakana principal create ci-dev --type SERVICE_ACCOUNT
+lakana principal create ci-prod --type SERVICE_ACCOUNT
 lakana grant create --principal ci-dev --action DEPLOY --kind ENVIRONMENT --env dev
 lakana grant create --principal ci-prod --action DEPLOY --kind ENVIRONMENT --env prod
 lakana grant create --principal ci-dev --role VIEWER --kind ENVIRONMENT --env dev

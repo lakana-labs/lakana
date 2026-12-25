@@ -37,8 +37,8 @@ describe("ComesFrom", () => {
       const paths = server.sent
         .map((request) => request.path)
         .filter((path) => path.startsWith(LINEAGE_PATH));
-      expect(paths).toContain(`${LINEAGE_PATH}?${node}&direction=up&depth=1&limit=500`);
-      expect(paths).toContain(`${LINEAGE_PATH}?${node}&direction=down&depth=1&limit=500`);
+      expect(paths).toContain(`${LINEAGE_PATH}?${node}&direction=upstream&depth=1&limit=500`);
+      expect(paths).toContain(`${LINEAGE_PATH}?${node}&direction=downstream&depth=1&limit=500`);
     });
   });
 
@@ -65,7 +65,7 @@ describe("ComesFrom", () => {
       routes: {
         [`GET ${LINEAGE_PATH}`]: (request) => ({
           status: 200,
-          body: request.path.includes("direction=up")
+          body: request.path.includes("direction=upstream")
             ? lineage(tables(["a.t1", "a.t2", "a.t3", "a.t4", "a.t5", "a.t6", "a.t7"]))
             : DOWN,
         }),
@@ -84,7 +84,7 @@ describe("ComesFrom", () => {
       routes: {
         [`GET ${LINEAGE_PATH}`]: (request) => ({
           status: 200,
-          body: request.path.includes("direction=up") ? lineage(tables(["nodot"])) : DOWN,
+          body: request.path.includes("direction=upstream") ? lineage(tables(["nodot"])) : DOWN,
         }),
       },
     });
@@ -100,7 +100,7 @@ describe("ComesFrom", () => {
       routes: {
         [`GET ${LINEAGE_PATH}`]: (request) => ({
           status: 200,
-          body: request.path.includes("direction=up")
+          body: request.path.includes("direction=upstream")
             ? lineage(tables(["staging.stg_\u202Esales", "no\u2066dot"]))
             : DOWN,
         }),
@@ -149,7 +149,7 @@ describe("ComesFrom", () => {
         [`GET ${LINEAGE_PATH}`]: (request) =>
           failing
             ? { status: 503, body: { detail: "The graph is rebuilding." } }
-            : { status: 200, body: request.path.includes("direction=up") ? UP : DOWN },
+            : { status: 200, body: request.path.includes("direction=upstream") ? UP : DOWN },
       },
     });
     const box = await section();
@@ -167,7 +167,7 @@ describe("ComesFrom", () => {
     const { user, server } = renderShell(PAGE, {
       routes: {
         [`GET ${LINEAGE_PATH}`]: (request) => {
-          if (request.path.includes("direction=up")) {
+          if (request.path.includes("direction=upstream")) {
             upCalls += 1;
             return upCalls === 1
               ? { status: 503, body: { detail: "The graph is rebuilding." } }
@@ -182,7 +182,7 @@ describe("ComesFrom", () => {
     await user.click(await within(box).findByRole("button", { name: "Try again" }));
 
     await within(box).findByRole("link", { name: "staging.stg_sales" });
-    const down = server.sent.filter((request) => request.path.includes("direction=down"));
+    const down = server.sent.filter((request) => request.path.includes("direction=downstream"));
     expect(down).toHaveLength(1);
   });
 

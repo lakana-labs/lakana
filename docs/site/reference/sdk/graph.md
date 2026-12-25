@@ -19,7 +19,7 @@ Walk the tables and assets upstream and/or downstream of a table, column or asse
 |---|---|---|---|
 | `environment` | `str` | required | The environment. |
 | `node` | `str` | required | A node id, or a table's dotted name; a column as ``column:gold.dim_store/store_id``. |
-| `direction` | `str` | `'both'` | ``up``, ``down`` or ``both``. |
+| `direction` | `str` | `'both'` | ``upstream``, ``downstream`` or ``both``. |
 | `depth` | `int | None` | `None` | Assets to cross, 1 to 10; `None` leaves it to the server (3). |
 | `lang` | `str | None` | `None` | The language of labels and grains. |
 | `page_size` | `int | None` | `None` | Nodes per request (1 to 500); `None` leaves it to the server (500). |
