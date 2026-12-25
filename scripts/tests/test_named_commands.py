@@ -12,7 +12,10 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
+PACKAGES = sorted(path.parent.name for path in ROOT.glob("packages/*/src"))
 _COMMANDS = {
     name.removeprefix("lakana").strip(): item
     for name, item in json.loads((ROOT / "docs/contract/cli.json").read_text(encoding="utf-8"))[
@@ -30,25 +33,28 @@ _NAMED_IN_UI = re.compile(r"\blakana((?: [a-z][a-z-]*)+)( --help)?")
 """In the interface's texts the lower-case word is always the command."""
 
 
-def _strings() -> Iterator[tuple[str, str]]:
-    """Read every string of the packages that is not a docstring.
+def _strings(package: str) -> Iterator[tuple[str, str]]:
+    """Read every string of a package that is not a docstring.
+
+    Parameters
+    ----------
+    package
+        The package's folder.
 
     Yields
     ------
     tuple
         Where it is, and the text; a value in an f-string is ``{}``.
     """
-    for path in sorted(ROOT.glob("packages/*/src/**/*.py")):
+    for path in sorted((ROOT / "packages" / package / "src").rglob("*.py")):
         source = path.read_text(encoding="utf-8")
         if "lakana " not in source:
             continue
-        tree = ast.parse(source)
-        skip = {
-            id(node.value)
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
-        }
-        for node in ast.walk(tree):
+        skip: set[int] = set()
+        for node in ast.walk(ast.parse(source)):  # a parent comes before its children
+            if isinstance(node, ast.Expr):
+                skip.add(id(node.value))
+                continue
             if isinstance(node, ast.JoinedStr):
                 skip.update(id(part) for part in node.values)
                 text = "".join(
@@ -106,30 +112,51 @@ def _problem(words: list[str]) -> str | None:
     return "does not exist"
 
 
-def test_every_command_a_text_names_exists_and_is_a_command() -> None:
+def _wrong(named: list[tuple[str, re.Match[str]]]) -> list[str]:
+    """Say which named commands do not exist or are no command.
+
+    Parameters
+    ----------
+    named
+        Where each command is named, and the match.
+
+    Returns
+    -------
+    list of str
+        One line for each problem.
+    """
+    return [
+        f"{where}: `lakana{match[1]}` {problem}"
+        for where, match in named
+        if not match[2] and (problem := _problem(match[1].split()))
+    ]
+
+
+@pytest.mark.parametrize("package", PACKAGES)
+def test_every_command_a_message_names_exists_and_is_a_command(package: str) -> None:
+    named = [(where, match) for where, text in _strings(package) for match in _NAMED.finditer(text)]
+
+    assert named  # the search still finds them
+    assert _wrong(named) == []
+
+
+def test_every_command_the_interface_names_exists_and_is_a_command() -> None:
     named = [
-        (where, match[1].split(), match[2])
-        for where, text in _strings()
-        for match in _NAMED.finditer(text)
-    ]
-    for path in sorted(ROOT.glob("ui/src/i18n/*.json")):
-        found = _NAMED_IN_UI.finditer(path.read_text(encoding="utf-8"))
-        named += [(str(path.relative_to(ROOT)), match[1].split(), match[2]) for match in found]
-    wrong = [
-        f"{where}: `lakana {' '.join(words)}` {problem}"
-        for where, words, asks_for_help in named
-        if not asks_for_help and (problem := _problem(words))
+        (str(path.relative_to(ROOT)), match)
+        for path in sorted(ROOT.glob("ui/src/i18n/*.json"))
+        for match in _NAMED_IN_UI.finditer(path.read_text(encoding="utf-8"))
     ]
 
-    assert len(named) > 100  # the search still finds them
-    assert wrong == []
+    assert named
+    assert _wrong(named) == []
 
 
-def test_no_text_names_a_deprecated_command() -> None:
+@pytest.mark.parametrize("package", PACKAGES)
+def test_no_text_names_a_deprecated_command(package: str) -> None:
     """Also outside quotes, where a word after ``lakana`` need not be a command."""
     wrong = [
         f"{where}: `lakana{match[1]}` is now `lakana {instead}`"
-        for where, text in _strings()
+        for where, text in _strings(package)
         for match in _ANYWHERE.finditer(text)
         if (instead := _deprecated(match[1].split()))
     ]

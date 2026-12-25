@@ -737,7 +737,7 @@ def test_first_run_warns_before_replacing_a_non_loopback_local_profile(
     )
 
     assert result.exit_code == 0, result.stderr
-    assert "https://lakana.example.com" in result.stderr
+    assert "pointed at 'https://lakana.example.com'," in result.stderr
     assert "s3cret" not in result.stderr
     profiles = _profiles.load(state.profile_path())
     local = profiles["profiles"]["local"]
@@ -917,8 +917,7 @@ def test_later_run_leaves_a_non_loopback_local_profile_untouched_and_warns(
 
     assert result.exit_code == 0, result.stderr
     assert "Updated profile 'local'" not in result.stderr
-    assert "points at" in result.stderr
-    assert "https://lakana.example.com" in result.stderr
+    assert "points at 'https://lakana.example.com'," in result.stderr
     assert "s3cret" not in result.stderr
     profiles = _profiles.load(state.profile_path())
     local = profiles["profiles"]["local"]
