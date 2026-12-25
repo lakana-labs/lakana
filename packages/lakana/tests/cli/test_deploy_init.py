@@ -1308,18 +1308,15 @@ def test_an_old_env_file_stops_docker_compose_and_a_renamed_one_keeps_its_meanin
     )
     env = target / ".env"
     new = env.read_text()
-    old = new
-    for before, after in BUNDLE_RENAMED_SETTINGS.items():
-        old = old.replace(f"\n{after}=", f"\n{before}=")
-
-    env.write_text(old)
-    refused = _compose_config(target)
-    env.write_text(new)
     accepted = _compose_config(target)
 
-    assert refused.returncode != 0
-    assert "LAKANA_BIND is now LAKANA_PUBLISHED_ADDRESS" in refused.stderr
-    assert "LAKANA_PORT is now LAKANA_PUBLISHED_PORT" in refused.stderr
+    # One old name at a time: some versions of Compose stop at the first one they meet.
+    for before in ("LAKANA_BIND", "LAKANA_PORT"):
+        after = BUNDLE_RENAMED_SETTINGS[before]
+        env.write_text(new.replace(f"\n{after}=", f"\n{before}="))
+        refused = _compose_config(target)
+        assert refused.returncode != 0
+        assert f"{before} is now {after}" in refused.stderr
     assert accepted.returncode == 0, accepted.stderr
     [port] = yaml.safe_load(accepted.stdout)["services"]["server"]["ports"]
     assert (port["host_ip"], port["published"]) == ("127.0.0.1", "8123")
