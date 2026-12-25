@@ -4,9 +4,12 @@
  *
  * @packageDocumentation
  */
+import type { TFunction } from "i18next";
 import type { JSX, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
+import type { QueryRunOut } from "../api/queries";
+import { versionsText } from "../shell/versions";
 import { problemText } from "../sign-in/messages";
 import type { SqlEditorHandle } from "./editor/SqlEditor";
 import { QueryError } from "./QueryError";
@@ -14,6 +17,18 @@ import { ResultPanel } from "./ResultPanel";
 import { RunLine } from "./RunLine";
 import type { QueryRun } from "./useQueryRun";
 import "./queryStrings";
+
+/**
+ * Says which versions ran a query.
+ *
+ * @param run - The run.
+ * @param t - The translation function.
+ * @returns The sentence, also when none was recorded.
+ */
+function ranWith(run: QueryRunOut, t: TFunction): string {
+  const versions = versionsText(run, t);
+  return versions === null ? t("queries.noVersions") : t("queries.ranWith", { versions });
+}
 
 /** Properties of {@link RunResult}. */
 export interface RunResultProps {
@@ -32,8 +47,8 @@ export interface RunResultProps {
 }
 
 /**
- * Renders the cancel's refusal, the run line, the run's alert and, once the run succeeded, the
- * result.
+ * Renders the cancel's refusal, the run line, the run's alert, the versions that ran it once it
+ * has ended (a run that no worker took ran on none) and, once the run succeeded, the result.
  *
  * @param props - The run and where its actions lead.
  * @param props.query - The run.
@@ -73,6 +88,9 @@ export function RunResult({
           runButton.current?.focus();
         }}
       />
+      {query.phase === "done" && query.run !== null && query.run.started_at !== null && (
+        <p className="second queries-versions">{ranWith(query.run, t)}</p>
+      )}
       {query.phase === "done" && query.run?.status === "SUCCEEDED" && (
         <ResultPanel
           environment={environment}

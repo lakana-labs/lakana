@@ -21,12 +21,15 @@ from lakana_core.auth import RunContext
 from lakana_core.catalog import attempt_stamp
 from lakana_core.catalog.attempt_stamp import (
     CLAIM_PROPERTY,
+    ENGINE_VERSION_PROPERTY,
+    LAKANA_VERSION_PROPERTY,
     TASK_RUN_PROPERTY,
     last_attempts_snapshots,
     stamp_snapshots,
     written_by_attempt,
 )
 from lakana_core.catalog.metadata import apply_updates, build_table_metadata
+from lakana_core.versions import lakana_version
 
 _TASK_RUN = uuid.UUID("00000000-0000-0000-0000-0000000000aa")
 _OTHER_RUN = uuid.UUID("00000000-0000-0000-0000-0000000000bb")
@@ -281,3 +284,25 @@ def test_a_retried_attempt_is_judged_on_its_own_snapshots() -> None:
     assert last_attempts_snapshots(metadata, [6, 5]) == [6, 5]
     assert last_attempts_snapshots(metadata, [7]) == [7]  # not in the metadata
     assert last_attempts_snapshots(metadata, []) == []
+
+
+def test_a_write_of_lakana_names_the_versions_that_wrote_it() -> None:
+    """The engine only when one computed the rows; a client's own claims never stay."""
+    forged = AddSnapshotUpdate(
+        snapshot=_snapshot(
+            5, None, **{ENGINE_VERSION_PROPERTY: "9.9", LAKANA_VERSION_PROPERTY: "9.9"}
+        )
+    )
+    (computed,) = stamp_snapshots([forged], None, own_write=True, engine_version="2.0.1")
+    assert _summary(computed) == {
+        "operation": "append",
+        ENGINE_VERSION_PROPERTY: "2.0.1",
+        LAKANA_VERSION_PROPERTY: lakana_version(),
+    }
+    (uploaded,) = stamp_snapshots([forged], None, own_write=True)
+    assert _summary(uploaded) == {
+        "operation": "append",
+        LAKANA_VERSION_PROPERTY: lakana_version(),
+    }
+    (clients,) = stamp_snapshots([forged], None, engine_version="2.0.1")
+    assert _summary(clients) == {"operation": "append"}

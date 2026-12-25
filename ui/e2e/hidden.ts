@@ -126,7 +126,7 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["attempts","created_at","delivered_at","event","id","job","last_result","max_attempts","next_attempt_at","repository","state"]':
     "DeliveryOut",
   '["delivery_id"]': "-",
-  '["attempt","bytes_read","cpu_seconds","duration_seconds","failure_code","finished_at","peak_memory_bytes","run_id","started_at","status"]':
+  '["attempt","bytes_read","cpu_seconds","duration_seconds","engine_version","failure_code","finished_at","lakana_version","peak_memory_bytes","run_id","started_at","status"]':
     "TaskHistoryEntryOut",
   '["actions","commit_sha","created_at","created_by","deleted_at","deleted_by","deleted_versions","file_count","files","is_directory","manifest_sha256","project_version_id","run_id","size_bytes","task_run_id","version"]':
     "ArtifactVersionOut",
@@ -164,7 +164,7 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["at","column","id","table","target","target_column","target_exists"]': "ModelReferenceOut",
   '["at","count","environment","kind","ref","since","title"]': "AttentionItemOut",
   '["asset","repository"]': "ConnectionOut.declared_by",
-  '["attempt","bytes_read","cpu_seconds","error_message","failure","finished_at","outcome","peak_memory_bytes","rows_written","started_at","worker"]':
+  '["attempt","bytes_read","cpu_seconds","engine_version","error_message","failure","finished_at","lakana_version","outcome","peak_memory_bytes","rows_written","started_at","worker"]':
     "TaskAttemptOut",
   '["attempts","complete","more","next_offset","reset","text"]': "TaskLogOut",
   '["audience","complete","hidden","local","steps"]': "GetStartedOut",

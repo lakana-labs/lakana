@@ -20,6 +20,7 @@ from lakana_core.auth import (
     RunContext,
     Securable,
     TaskScope,
+    permits_each,
 )
 from lakana_core.errors import (
     AuthenticationError,
@@ -36,6 +37,8 @@ from lakana_core.models import (
     LIVE_ENVIRONMENT,
     AuditEventType,
     Environment,
+    Grant,
+    GroupMembership,
     JobVersion,
     Namespace,
     PersonalAccessToken,
@@ -668,7 +671,8 @@ class TaskTokenService:
         Raises
         ------
         NotFoundError
-            If no principal has `principal_name`.
+            If no principal has `principal_name`, or no environment `environment` exists. An
+            environment the acting principal holds nothing in gets the same answer.
         PermissionDenied
             If the acting principal may not mint task tokens, or names another
             principal without being an instance administrator (audited).
@@ -718,6 +722,8 @@ class TaskTokenService:
         ).scalar_one_or_none()
         if principal is None:
             raise NotFoundError(f"No principal named {principal_name!r}.")
+        if not self._may_know_environment(p, environment):
+            raise NotFoundError(f"No environment named {environment!r}.")
         source_pat_id = p.token_id if p.credential == "pat" else None
         detail: dict[str, object] = {
             "issuer": p.name,
@@ -737,6 +743,44 @@ class TaskTokenService:
             detail=detail,
             source_pat_id=source_pat_id,
         )
+
+    def _may_know_environment(self, p: PrincipalRef, name: str) -> bool:
+        """Say whether an environment exists and a principal may know that it does.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        name
+            The environment's name.
+
+        Returns
+        -------
+        bool
+            `True` for an environment that is not deleted, which the principal may manage, where it
+            may do any of what a task token can, or in which it holds any grant at all, for one
+            table too.
+        """
+        # Imported here: `lakana_core.grants.authorization` imports `lakana_core.catalog`, which
+        # imports this module at load time.
+        from lakana_core.grants.authorization import TASK_TOKEN_ACTIONS
+
+        environment_id = self._session.execute(
+            select(Environment.id).where(Environment.name == name, LIVE_ENVIRONMENT)
+        ).scalar_one_or_none()
+        if environment_id is None:
+            return False
+        scope = Securable.environment_scope(name)
+        actions = [Action.MANAGE_ENVIRONMENT, *sorted(TASK_TOKEN_ACTIONS)]
+        if any(permits_each(self._authz, p, [(action, scope) for action in actions])):
+            return True
+        groups = select(GroupMembership.group_id).where(GroupMembership.principal_id == p.id)
+        held = select(Grant.id).where(
+            Grant.environment_id == environment_id,
+            Grant.revoked_at.is_(None),
+            or_(Grant.principal_id == p.id, Grant.group_id.in_(groups)),
+        )
+        return self._session.execute(held.limit(1)).first() is not None
 
     def _store(
         self,

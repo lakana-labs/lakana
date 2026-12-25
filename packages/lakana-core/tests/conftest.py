@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from core_test_helpers import Clock, _prepared_catalog, half_jitter
+from core_test_helpers import Clock, _prepared_catalog, ensure_table, half_jitter
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -206,6 +206,19 @@ def principal(session: Session) -> PrincipalRef:
     session.add(Principal(id=ref.id, type=ref.type, name=ref.name, is_active=True))
     session.commit()
     return ref
+
+
+@pytest.fixture
+def named_environments(session: Session) -> None:
+    """Give the environments `dev` and `prod` a row each, for tests that only name them.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    """
+    for name in ("dev", "prod"):
+        ensure_table(session, name, "gold", "sales")
 
 
 @pytest.fixture

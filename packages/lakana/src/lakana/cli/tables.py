@@ -2552,7 +2552,8 @@ def retention(
 
     Without an option this shows the table's retention. The table's owner may set any.
     Otherwise, making it expire sooner (or at all) needs the right to drop the table; making it
-    expire later, or --never, needs the right to write it.
+    expire later, or --never, needs the right to write it. If a row filter or column mask on the
+    table applies to you, only an administrator may set or shorten its retention.
 
     Parameters
     ----------

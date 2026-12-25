@@ -132,7 +132,7 @@ class TaskTokens:
         Raises
         ------
         lakana.errors.NotFound
-            If no principal of this name exists.
+            If no principal of this name exists, or no environment that you hold anything in.
         lakana.errors.PermissionDenied
             If minting for another principal without the `ADMIN` role.
         lakana.errors.ValidationError

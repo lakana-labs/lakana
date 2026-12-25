@@ -799,6 +799,7 @@ def test_the_bootstrap_still_creates_the_first_administrator(
     assert len(PatService(session, real).list(admin, "admin")) == 1
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_recovery_revokes_the_task_tokens_of_the_pats_it_revokes(
     session: Session, tmp_path: Path
 ) -> None:
@@ -833,6 +834,7 @@ def test_recovery_revokes_the_task_tokens_of_the_pats_it_revokes(
     )
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_recovery_audits_each_pat_it_revokes_before_its_task_tokens(
     session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

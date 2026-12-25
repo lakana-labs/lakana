@@ -157,6 +157,10 @@ Bind the service account runs write as (needs `MANAGE_ENVIRONMENT`).
 
 Returns: `Deployment`. The deployment with its binding.
 
+| Error | When |
+|---|---|
+| `lakana.PermissionDenied` | Without `MANAGE_ENVIRONMENT`, or if the account is an administrator and you are not (`code` is ``admin_binding_needs_admin``). |
+
 ### `client.deployments.clear_run_as`
 
 Signature: `client.deployments.clear_run_as(environment: str, repository: str) -> None`

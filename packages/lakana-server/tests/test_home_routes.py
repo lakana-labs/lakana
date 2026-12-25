@@ -116,6 +116,7 @@ def test_an_administrator_sees_the_repositories_they_created(client: TestClient)
     assert body == {"repositories": [{"name": "shop", "environments": []}], "jobs": []}
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_a_task_token_of_an_administrator_gets_no_home(client: TestClient) -> None:
     header = _task_token_header(client)
     for path in (_ATTENTION, _WORK, "/api/v1/home/get-started"):

@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
+import pytest
 from fastapi import Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -199,6 +200,7 @@ def test_key_id_is_truncated(session: Session) -> None:
     assert events[0].detail["key_id"] == "k" * 64
 
 
+@pytest.mark.usefixtures("named_environment")
 def test_get_principal_records_authentication_succeeded_for_a_task_token(
     session: Session,
 ) -> None:

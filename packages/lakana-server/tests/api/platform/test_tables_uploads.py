@@ -151,7 +151,7 @@ def test_a_part_out_of_order_and_an_unknown_upload_are_refused_before_the_body(
 def test_a_part_carrying_a_record_of_files_read_is_refused(client: TestClient) -> None:
     _setup(client)
     upload = client.post(f"{_TABLES}/t/uploads", headers=AUTH_HEADER, json={}).json()["upload_id"]
-    rows = _ids(0, 1).replace_schema_metadata({b"lakana.files_read": b"[]"})
+    rows = _ids(0, 1).replace_schema_metadata({b"lakana.files-read": b"[]"})
     refused = client.put(
         f"{_TABLES}/t/uploads/{upload}/parts/0", headers=_ARROW, content=_ipc(rows)
     )

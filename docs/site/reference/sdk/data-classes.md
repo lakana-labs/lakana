@@ -323,6 +323,8 @@ What one attempt of a task used.
 | `peak_memory_bytes` | `int | None` | Highest resident memory of the attempt's process in bytes; `None` if it was not measured. |
 | `cpu_seconds` | `float | None` | Processor time the attempt used, in seconds; `None` if it was not measured. |
 | `bytes_read` | `int | None` | Bytes DuckDB read (a query) or the SDK readers read (a Python task); `None` if unknown. |
+| `engine_version` | `str | None` | The version of DuckDB that ran for the attempt; `None` if none did or it was not recorded. |
+| `lakana_version` | `str | None` | The version of Lakana that ran the attempt: a Python asset's own `lakana`, else the worker's; `None` if it was not recorded. |
 
 ## `AuditEvent`
 
@@ -2437,6 +2439,8 @@ A query run's current status.
 | `cpu_seconds` | `float | None` | Processor time the query used, in seconds; `None` if it was not measured. |
 | `bytes_read` | `int | None` | Bytes DuckDB read for the query (its `io.total_bytes_read` metric); `None` if unknown, such as when DuckDB answered from file metadata. |
 | `result_parts` | `int | None` | How many parts a task's read stored its result in (`batch_rows`), numbered from 0 and read with `QueryRun.result_part`; `None` for a result stored whole. |
+| `engine_version` | `str | None` | The version of DuckDB that ran for the query; `None` if none did or it was not recorded. |
+| `lakana_version` | `str | None` | The version of Lakana that ran the query; `None` if it was not recorded. |
 
 ## `QueuedConnectionTest`
 
@@ -3317,6 +3321,8 @@ One attempt of a task run.
 | `peak_memory_bytes` | `int | None` | Highest resident memory of the attempt's process in bytes; `None` if it was not measured and from a server that predates the field. |
 | `cpu_seconds` | `float | None` | Processor time the attempt used, in seconds; `None` if it was not measured. |
 | `bytes_read` | `int | None` | Bytes DuckDB read (a query) or the SDK readers read (a Python task); `None` if unknown. |
+| `engine_version` | `str | None` | The version of DuckDB that ran for the attempt; `None` if none did or it was not recorded. |
+| `lakana_version` | `str | None` | The version of Lakana that ran the attempt: a Python asset's own `lakana`, else the worker's; `None` if it was not recorded. |
 
 ## `TaskHistoryEntry`
 
@@ -3336,6 +3342,8 @@ One attempt in the history of a task across runs.
 | `cpu_seconds` | `float | None` | Processor time in seconds; ``None`` if it was not measured. |
 | `bytes_read` | `int | None` | Bytes read; ``None`` if unknown. |
 | `failure_code` | `str | None` | Why the attempt failed, when it did and the reason is known; otherwise ``None``. |
+| `engine_version` | `str | None` | The version of DuckDB that ran for the attempt; `None` if none did or it was not recorded. |
+| `lakana_version` | `str | None` | The version of Lakana that ran the attempt: a Python asset's own `lakana`, else the worker's; `None` if it was not recorded. |
 
 ## `TaskLog`
 

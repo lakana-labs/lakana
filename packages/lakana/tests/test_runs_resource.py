@@ -49,6 +49,8 @@ def test_a_task_carries_the_figures_of_each_attempt() -> None:
             "peak_memory_bytes": 432013312,
             "cpu_seconds": 3.1,
             "bytes_read": 1288490188,
+            "engine_version": "2.0.1",
+            "lakana_version": "0.26.0",
         },
     ]
     run = _run_from_json({**_RUN, "tasks": [{**_TASK, "attempts": attempts}]})
@@ -59,6 +61,8 @@ def test_a_task_carries_the_figures_of_each_attempt() -> None:
         None,
         None,
     )
+    assert (first.engine_version, first.lakana_version) == (None, None)
+    assert (second.engine_version, second.lakana_version) == ("2.0.1", "0.26.0")
     assert (second.peak_memory_bytes, second.cpu_seconds, second.bytes_read) == (
         432013312,
         3.1,
@@ -104,9 +108,16 @@ def _log(attempt: dict[str, Any]) -> Any:  # ruff: ignore[any-type]
 def test_a_logged_attempt_parses_the_figures_and_defaults_missing_keys_to_none() -> None:
     """`TaskAttempt` has the figures; an older server's attempt has `None`."""
     measured = _log(
-        {**_ATTEMPT, "peak_memory_bytes": 5, "cpu_seconds": 0.5, "bytes_read": 0}
+        {
+            **_ATTEMPT,
+            "peak_memory_bytes": 5,
+            "cpu_seconds": 0.5,
+            "bytes_read": 0,
+            "lakana_version": "0.26.0",
+        }
     ).attempts[0]
     assert (measured.peak_memory_bytes, measured.cpu_seconds, measured.bytes_read) == (5, 0.5, 0)
+    assert (measured.engine_version, measured.lakana_version) == (None, "0.26.0")
     older = _log(_ATTEMPT).attempts[0]
     assert (older.peak_memory_bytes, older.cpu_seconds, older.bytes_read) == (None, None, None)
 
@@ -117,8 +128,17 @@ def test_a_query_status_parses_the_figures() -> None:
     older = _status_from_json(base)
     assert (older.peak_memory_bytes, older.cpu_seconds, older.bytes_read) == (None, None, None)
     status = _status_from_json(
-        {**base, "peak_memory_bytes": 7, "cpu_seconds": 1.5, "bytes_read": 9}
+        {
+            **base,
+            "peak_memory_bytes": 7,
+            "cpu_seconds": 1.5,
+            "bytes_read": 9,
+            "engine_version": "2.0.1",
+            "lakana_version": "0.26.0",
+        }
     )
+    assert (older.engine_version, older.lakana_version) == (None, None)
+    assert (status.engine_version, status.lakana_version) == ("2.0.1", "0.26.0")
     assert (status.peak_memory_bytes, status.cpu_seconds, status.bytes_read) == (7, 1.5, 9)
 
 
@@ -135,6 +155,7 @@ def test_task_history_asks_for_a_page_and_parses_the_entries() -> None:
         "peak_memory_bytes": 432013312,
         "cpu_seconds": 3.1,
         "bytes_read": None,
+        "engine_version": "2.0.1",
         "failure_code": "out_of_memory",
     }
     running = {**entry, "attempt": 3, "status": "running", "finished_at": None}
@@ -154,6 +175,7 @@ def test_task_history_asks_for_a_page_and_parses_the_entries() -> None:
     newest, older = page.items
     assert (newest.status, newest.finished_at, newest.duration_seconds) == ("running", None, 12.0)
     assert (older.run_id, older.attempt, older.failure_code) == (_RUN["id"], 2, "out_of_memory")
+    assert (older.engine_version, older.lakana_version) == ("2.0.1", None)
     assert (older.peak_memory_bytes, older.cpu_seconds, older.bytes_read) == (
         432013312,
         3.1,

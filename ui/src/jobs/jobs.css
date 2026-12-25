@@ -390,7 +390,7 @@
 }
 
 .list-scroll.jobs-attempts-scroll .list {
-  min-width: 880px;
+  min-width: 960px;
 }
 
 /* A task's log: wrapped, so a narrow screen never scrolls sideways, and scrolling in its own
@@ -547,7 +547,7 @@ h2.jobs-section-heading {
 
 /* A task's history scrolls in its own region on a narrow screen, as its attempts do. */
 .list-scroll.jobs-history-scroll .list {
-  min-width: 720px;
+  min-width: 880px;
 }
 
 /* A job's page from 1600 px wide: the Runs list on the left (four ninths), the selected run on the

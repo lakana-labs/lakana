@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from typing import NoReturn
 
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
@@ -186,6 +187,108 @@ def acts_as_instance_admin(session: Session, authz: AuthorizationService, p: Pri
         `AllowAllAuthorization` (the server's bootstrap, which asks for no role).
     """
     return isinstance(authz, AllowAllAuthorization) or holds_instance_admin(session, p.id)
+
+
+def has_admin_role(session: Session, authz: AuthorizationService, p: PrincipalRef) -> bool:
+    """Say whether `require_admin_role` would let `p` go on; nothing is recorded.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    authz
+        The authorization service of the calling service.
+    p
+        The acting principal.
+
+    Returns
+    -------
+    bool
+        `acts_as_instance_admin`, and never `True` for a task or CI token.
+    """
+    narrowed = p.task_scope is not None or p.ci_scope is not None
+    return not narrowed and acts_as_instance_admin(session, authz, p)
+
+
+def require_admin_role(
+    session: Session,
+    authz: AuthorizationService,
+    p: PrincipalRef,
+    *,
+    action: Action,
+    securable: Securable,
+    code: str,
+    message: str,
+) -> None:
+    """Refuse a change that the action's holder may usually make, but only an administrator here.
+
+    For a change the caller has already authorized `action` for, and whose object makes it one
+    for an administrator: a policy that applies to the caller, an administrator's account. Call
+    it before anything is changed, because the refusal commits its audit row.
+
+    Parameters
+    ----------
+    session
+        Database session, without a change of the caller's in it.
+    authz
+        The authorization service of the calling service.
+    p
+        The acting principal. A task or CI token is never an administrator, whoever it acts for.
+    action
+        The action that was authorized; recorded in the refusal.
+    securable
+        What the change is about; recorded in the refusal.
+    code
+        The refusal's own stable code, also its ``reason`` in the audit log.
+    message
+        The refusal's text.
+
+    Raises
+    ------
+    PermissionDenied
+        With `code`, if `p` does not act as an instance administrator.
+    """
+    if not has_admin_role(session, authz, p):
+        refuse_without_admin_role(
+            authz, p, action=action, securable=securable, code=code, message=message
+        )
+
+
+def refuse_without_admin_role(
+    authz: AuthorizationService,
+    p: PrincipalRef,
+    *,
+    action: Action,
+    securable: Securable,
+    code: str,
+    message: str,
+) -> NoReturn:
+    """Record and raise the refusal of `require_admin_role`, for a caller that has asked itself.
+
+    Parameters
+    ----------
+    authz
+        The authorization service of the calling service. Its audit row is committed, so the
+        session must hold no change of the caller's.
+    p
+        The acting principal.
+    action
+        The action that was authorized; recorded in the refusal.
+    securable
+        What the change is about; recorded in the refusal.
+    code
+        The refusal's own stable code, also its ``reason`` in the audit log.
+    message
+        The refusal's text.
+
+    Raises
+    ------
+    PermissionDenied
+        Always, with `code`.
+    """
+    if isinstance(authz, AuditingAuthorization):
+        authz.record_denial(p, action, securable, reason=code)
+    raise PermissionDenied(message, code=code)
 
 
 def credential_acts_as_admin(

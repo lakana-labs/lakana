@@ -21,6 +21,8 @@
     "starting": "Starting the query…",
     "reading": "Reading the rows…"
   },
+  "ranWith": "Ran with {{versions}}.",
+  "noVersions": "The versions this query ran with were not recorded.",
   "failed": "The query failed.",
   "cancelled": "The query was cancelled.",
   "goTo": "Go to line {{line}}, column {{column}}",

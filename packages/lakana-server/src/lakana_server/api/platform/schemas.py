@@ -668,6 +668,56 @@ class InfoOut(BaseModel):
     upload_max_bytes: int
 
 
+_PEAK_MEMORY_BYTES = Field(
+    default=None,
+    description=(
+        "Highest resident memory of the attempt's process in bytes; null if not measured "
+        "(for a container task: the container's cgroup peak)."
+    ),
+)
+"""`peak_memory_bytes` of a query, an attempt and a task, in one wording."""
+
+_CPU_SECONDS = Field(
+    default=None,
+    description=(
+        "Processor time (user plus system) the attempt used, in seconds; null if not measured."
+    ),
+)
+"""`cpu_seconds` of a query, an attempt and a task, in one wording."""
+
+_BYTES_READ = Field(
+    default=None,
+    description=(
+        "Bytes DuckDB read for a query (its `io.total_bytes_read` metric, null when DuckDB "
+        "answered from file metadata); for a Python task the bytes the SDK readers "
+        "downloaded or read; null if unknown."
+    ),
+)
+"""`bytes_read` of a query, an attempt and a task, in one wording."""
+
+_ENGINE_VERSION = Field(
+    default=None,
+    description=(
+        "Version of DuckDB that ran, as the process that ran it said; null if none ran, or if it "
+        "was not recorded."
+    ),
+)
+_QUERY_LAKANA_VERSION = Field(
+    default=None,
+    description=(
+        "Version of the Lakana worker that ran the query; null if none has taken it yet, or if it "
+        "was not recorded."
+    ),
+)
+_ATTEMPT_LAKANA_VERSION = Field(
+    default=None,
+    description=(
+        "Version of Lakana that ran the attempt: the `lakana` in the project's lock for a Python "
+        "asset, else the worker's; null if it was not recorded."
+    ),
+)
+
+
 class QueryStatusOut(BaseModel):
     """Response body for a query's current status.
 
@@ -712,6 +762,11 @@ class QueryStatusOut(BaseModel):
         Processor time the query used, in seconds; `null` if not measured.
     bytes_read
         Bytes DuckDB read (a query) or the SDK readers read (a Python task); `null` if unknown.
+    engine_version
+        The version of DuckDB that ran for the query; `null` if none did or it was not
+        recorded.
+    lakana_version
+        The version of Lakana that ran the query; `null` if it was not recorded.
     origin
         Where the run came from: `written` (a query someone submitted), `preview`, `check`,
         `write`, `maintenance` or `task`. A client treats a value it does not know as opaque.
@@ -776,27 +831,11 @@ class QueryStatusOut(BaseModel):
     result_parts: int | None = None
     error_line: int | None = None
     error_column: int | None = None
-    peak_memory_bytes: int | None = Field(
-        default=None,
-        description=(
-            "Highest resident memory of the attempt's process in bytes; null if not measured "
-            "(for a container task: the container's cgroup peak)."
-        ),
-    )
-    cpu_seconds: float | None = Field(
-        default=None,
-        description=(
-            "Processor time (user plus system) the attempt used, in seconds; null if not measured."
-        ),
-    )
-    bytes_read: int | None = Field(
-        default=None,
-        description=(
-            "Bytes DuckDB read for a query (its `io.total_bytes_read` metric, null when DuckDB "
-            "answered from file metadata); for a Python task the bytes the SDK readers "
-            "downloaded or read; null if unknown."
-        ),
-    )
+    peak_memory_bytes: int | None = _PEAK_MEMORY_BYTES
+    cpu_seconds: float | None = _CPU_SECONDS
+    bytes_read: int | None = _BYTES_READ
+    engine_version: str | None = _ENGINE_VERSION
+    lakana_version: str | None = _QUERY_LAKANA_VERSION
     waiting_for: dict[str, Any] | None = Field(
         default=None,
         description=(
@@ -5780,6 +5819,8 @@ class ImpactWarningOut(BaseModel):
     message: str
 
 
+# Its fields are the last ones of `TaskAttemptOut`; each model documents its own.
+# jscpd:ignore-start
 class TaskAttemptResourcesOut(BaseModel):
     """What one attempt of a task used, in the run detail.
 
@@ -5793,32 +5834,23 @@ class TaskAttemptResourcesOut(BaseModel):
         Processor time the attempt used, in seconds; `null` if not measured.
     bytes_read
         Bytes DuckDB read (a query) or the SDK readers read (a Python task); `null` if unknown.
+    engine_version
+        The version of DuckDB that ran for the attempt; `null` if none did or it was not
+        recorded.
+    lakana_version
+        The version of Lakana that ran the attempt: a Python asset's own `lakana`, else the
+        worker's; `null` if it was not recorded.
     """
 
     attempt: int
-    peak_memory_bytes: int | None = Field(
-        default=None,
-        description=(
-            "Highest resident memory of the attempt's process in bytes; null if not measured "
-            "(for a container task: the container's cgroup peak)."
-        ),
-    )
-    cpu_seconds: float | None = Field(
-        default=None,
-        description=(
-            "Processor time (user plus system) the attempt used, in seconds; null if not measured."
-        ),
-    )
-    bytes_read: int | None = Field(
-        default=None,
-        description=(
-            "Bytes DuckDB read for a query (its `io.total_bytes_read` metric, null when DuckDB "
-            "answered from file metadata); for a Python task the bytes the SDK readers "
-            "downloaded or read; null if unknown."
-        ),
-    )
+    peak_memory_bytes: int | None = _PEAK_MEMORY_BYTES
+    cpu_seconds: float | None = _CPU_SECONDS
+    bytes_read: int | None = _BYTES_READ
+    engine_version: str | None = _ENGINE_VERSION
+    lakana_version: str | None = _ATTEMPT_LAKANA_VERSION
 
 
+# jscpd:ignore-end
 class TaskRunOut(BaseModel):
     """One task run.
 
@@ -6412,6 +6444,12 @@ class TaskAttemptOut(BaseModel):
         Processor time the attempt used, in seconds; `null` if not measured.
     bytes_read
         Bytes DuckDB read (a query) or the SDK readers read (a Python task); `null` if unknown.
+    engine_version
+        The version of DuckDB that ran for the attempt; `null` if none did or it was not
+        recorded.
+    lakana_version
+        The version of Lakana that ran the attempt: a Python asset's own `lakana`, else the
+        worker's; `null` if it was not recorded.
     """
 
     attempt: int
@@ -6422,27 +6460,11 @@ class TaskAttemptOut(BaseModel):
     rows_written: int | None
     error_message: str | None
     failure: FailureOut | None = None
-    peak_memory_bytes: int | None = Field(
-        default=None,
-        description=(
-            "Highest resident memory of the attempt's process in bytes; null if not measured "
-            "(for a container task: the container's cgroup peak)."
-        ),
-    )
-    cpu_seconds: float | None = Field(
-        default=None,
-        description=(
-            "Processor time (user plus system) the attempt used, in seconds; null if not measured."
-        ),
-    )
-    bytes_read: int | None = Field(
-        default=None,
-        description=(
-            "Bytes DuckDB read for a query (its `io.total_bytes_read` metric, null when DuckDB "
-            "answered from file metadata); for a Python task the bytes the SDK readers "
-            "downloaded or read; null if unknown."
-        ),
-    )
+    peak_memory_bytes: int | None = _PEAK_MEMORY_BYTES
+    cpu_seconds: float | None = _CPU_SECONDS
+    bytes_read: int | None = _BYTES_READ
+    engine_version: str | None = _ENGINE_VERSION
+    lakana_version: str | None = _ATTEMPT_LAKANA_VERSION
 
 
 class TaskHistoryEntryOut(BaseModel):
@@ -6469,6 +6491,12 @@ class TaskHistoryEntryOut(BaseModel):
         Processor time the attempt used, in seconds; `null` if not measured.
     bytes_read
         Bytes read; `null` if unknown.
+    engine_version
+        The version of DuckDB that ran for the attempt; `null` if none did or it was not
+        recorded.
+    lakana_version
+        The version of Lakana that ran the attempt: a Python asset's own `lakana`, else the
+        worker's; `null` if it was not recorded.
     failure_code
         Why the attempt failed, when it did and the reason is known; otherwise `null`.
     """
@@ -6492,6 +6520,8 @@ class TaskHistoryEntryOut(BaseModel):
             "task; null if unknown."
         ),
     )
+    engine_version: str | None = _ENGINE_VERSION
+    lakana_version: str | None = _ATTEMPT_LAKANA_VERSION
     failure_code: str | None = None
 
 

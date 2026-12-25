@@ -114,6 +114,9 @@ class ColumnMasks:
             `expression` fails validation.
         lakana.errors.NotFound
             If the named principal, group, or table does not exist.
+        lakana.errors.Conflict
+            If a row filter or column mask that someone the mask is for made for themselves reads
+            the column (`code` is ``mask_read_by_policy``); the message names it.
         """
         response = self._transport.request(
             ROUTES["column_masks.create"],
@@ -224,6 +227,9 @@ class ColumnMasks:
         ------
         lakana.errors.NotFound
             If no column mask of this id exists.
+        lakana.errors.PermissionDenied
+            Without `MANAGE_POLICY` on the instance, or if the column mask applies to you and you do
+            not hold the `ADMIN` role (`code` is ``policy_applies_to_you``).
         """
         self._transport.request(
             ROUTES["column_masks.revoke"],

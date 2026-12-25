@@ -110,6 +110,7 @@ def _main(
     asked: threading.Event | None = None,
     parent: int | None = None,
     usage_path: str | None = None,
+    engine_path: str | None = None,
 ) -> tuple[int, bytes, str]:
     """Run `query_child.main` in this process; return the status, the stream and stderr.
 
@@ -123,6 +124,8 @@ def _main(
         The parent process id to report; this process by default.
     usage_path
         Where `main` writes the figures the child measured; nowhere by default.
+    engine_path
+        Where `main` writes the version of DuckDB; nowhere by default.
 
     Returns
     -------
@@ -138,6 +141,7 @@ def _main(
         asked or threading.Event(),
         parent=lambda: os.getpid() if parent is None else parent,
         usage_path=usage_path,
+        engine_path=engine_path,
     )
     return code, stream.getvalue(), stderr.getvalue()
 
@@ -1357,7 +1361,10 @@ def test_run_cli_prepares_the_process_in_order_and_exits_with_mains_status(
 
     code, steps = _run_cli(monkeypatch, main)
     assert code == 3
-    assert given == {"usage_path": query_child.USAGE_FILE}
+    assert given == {
+        "usage_path": query_child.USAGE_FILE,
+        "engine_path": query_child.ENGINE_FILE,
+    }
     assert steps == ["pdeathsig", f"signal {int(signal.SIGTERM)}", "dup 1", "dup2 2 1"]
 
 
@@ -1598,7 +1605,7 @@ def test_killing_the_group_mid_stream_leaves_no_process_no_end_marker_and_no_fil
     assert len(first) >= 1024 * 1024
     assert not (first + rest).endswith(END_OF_STREAM)
     assert members == []
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["home", "tmp"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["engine-version", "home", "tmp"]
     assert list(child.tmp.iterdir()) == [] and list(child.home.iterdir()) == []
 
 
@@ -1820,7 +1827,7 @@ still running whenever the test looks; the test ends it, and `finally` kills the
 
 
 @LINUX
-def test_the_child_dies_when_its_worker_is_killed() -> None:
+def test_the_child_dies_when_its_worker_is_killed(tmp_path: Path) -> None:
     """A stand-in worker starts the real child and is then killed with SIGKILL."""
     worker = (
         "import json, os, subprocess, sys, time\n"
@@ -1836,6 +1843,7 @@ def test_the_child_dies_when_its_worker_is_killed() -> None:
         [sys.executable, "-c", worker, json.dumps(request), json.dumps(CHILD_ARGV)],
         stdout=subprocess.PIPE,
         text=True,
+        cwd=tmp_path,
     )
     assert process.stdout is not None
     child_pid = int(process.stdout.readline())
@@ -2513,6 +2521,13 @@ def test_a_failed_statement_reports_null_and_its_error_document_still_decodes(
     assert code == EXIT_FAILED
     assert decode_error(stderr.encode()) is not None
     assert usage["bytes_read"] is None
+
+
+def test_the_child_says_its_engine_before_a_statement_that_fails(tmp_path: Path) -> None:
+    path = tmp_path / query_child.ENGINE_FILE
+    code, _stream, _stderr = _main(_request("SELECT * FROM nowhere"), engine_path=str(path))
+    assert code == EXIT_FAILED
+    assert path.read_text() == duckdb.__version__
 
 
 def test_an_unwritable_usage_file_only_loses_the_figures(tmp_path: Path) -> None:

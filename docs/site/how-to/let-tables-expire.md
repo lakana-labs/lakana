@@ -91,6 +91,12 @@ after today, the dialog stays open with the server's sentence.
 - the right to write to it to make it expire **later**, or `--never`. So whoever works with a
   table can always keep it.
 
+If a row filter or column mask on the table applies to you, only an administrator may set or shorten
+its retention, even when you own the table: you get `403` with the code `policy_applies_to_you` ([the
+rule](../reference/access.md#what-only-an-administrator-may-do-whatever-else-you-hold)). You may still
+make it longer or remove it. The same holds for the retention of an environment and the tables that set
+none of their own.
+
 ## Let an environment's tables expire
 
 A retention on an environment applies to every managed table there that sets none of its own:
@@ -155,7 +161,9 @@ table:
 ## What never expires
 
 - **Tables in a protected environment**, even one whose retention was set before the protection.
-  Setting a retention there is refused; `--never` is still accepted.
+  Setting a retention there is refused; `--never` is still accepted. When the protection ends, the
+  retentions take effect again. While one would let go of a table with a row filter or column mask that
+  applies to you, only an administrator may end it.
 - **Tables a deployed project builds** (an asset of the project version that is current in the
   environment): the next run would build them again.
 - **A table that a write is running on or queued for**, or whose pipeline task has not ended: the
@@ -204,7 +212,7 @@ clean-up; a day given with `--on` that has passed is removed by the restore.
 | `The day a table expires on must be after today ...` | The day of `--on` is today or past. | Choose a later day, or drop the table. |
 | `Environment 'prod' is protected, and its tables never expire, ...` | Protected environments keep their tables. | Nothing to do; `--never` removes a retention set before the protection. |
 | `gold.v is not a managed table: only managed tables have a retention. ...` | Views, external tables and artifacts never expire. | Nothing to do. |
-| A refusal (403) | Making a table expire sooner needs the right to drop it. | Ask its owner, or someone who may drop it. |
+| A refusal (403) | Making a table expire sooner needs the right to drop it, and an administrator when a row filter or column mask on it applies to you. | Ask its owner or someone who may drop it, or an administrator. |
 | `Created table dev/bronze.scratch, but could not set its retention: ...` | The table exists; the retention was refused. | Run the `lakana table retention` command the message names. |
 
 ## What the audit log records

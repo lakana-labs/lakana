@@ -39,6 +39,7 @@ from lakana_core.errors import (
     StorageRefusedError,
     ValidationError,
 )
+from lakana_core.grants.admin import require_admin_role
 from lakana_core.secrets.uses import SecretBindingRefused
 from lakana_server.app import create_app
 from lakana_server.errors import (
@@ -561,7 +562,8 @@ def _named_codes() -> set[str]:
     Returns
     -------
     set of str
-        Each code given to a call of an error class, as text or as a constant of its module.
+        Each code given to a call of an error class or of `require_admin_role`, as text or as a
+        constant of its module.
     """
     found: set[str] = set()
     for package in (lakana_core, lakana_server):
@@ -576,7 +578,9 @@ def _named_codes() -> set[str]:
                 if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
                     continue
                 cls = getattr(module, node.func.id, None)
-                if not (isinstance(cls, type) and issubclass(cls, LakanaError)):
+                if cls is not require_admin_role and not (
+                    isinstance(cls, type) and issubclass(cls, LakanaError)
+                ):
                     continue
                 for keyword in node.keywords:
                     if keyword.arg != "code":

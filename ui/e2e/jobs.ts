@@ -528,6 +528,8 @@ const ATTEMPTS: readonly TaskAttemptOut[] = [1, 2].map((attempt) => ({
   peak_memory_bytes: attempt === 1 ? null : 805_306_368,
   cpu_seconds: attempt === 1 ? null : 1_795,
   bytes_read: attempt === 1 ? null : 52_428_800,
+  engine_version: attempt === 1 ? null : "2.0.1",
+  lakana_version: attempt === 1 ? null : "0.26.0",
 }));
 
 /**
@@ -545,6 +547,8 @@ const HISTORY: readonly TaskHistoryEntryOut[] = [
     peak_memory_bytes: 805_306_368,
     cpu_seconds: 1_795,
     bytes_read: 52_428_800,
+    engine_version: "2.0.1",
+    lakana_version: "0.26.0",
     failure_code: "timeout",
   },
   {
@@ -557,6 +561,8 @@ const HISTORY: readonly TaskHistoryEntryOut[] = [
     peak_memory_bytes: null,
     cpu_seconds: null,
     bytes_read: null,
+    engine_version: null,
+    lakana_version: null,
     failure_code: "timeout",
   },
   {
@@ -569,6 +575,8 @@ const HISTORY: readonly TaskHistoryEntryOut[] = [
     peak_memory_bytes: 402_653_184,
     cpu_seconds: 21,
     bytes_read: 26_214_400,
+    engine_version: "2.0.1",
+    lakana_version: "0.26.0",
     failure_code: null,
   },
 ];

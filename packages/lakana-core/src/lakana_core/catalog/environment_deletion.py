@@ -54,8 +54,7 @@ from sqlalchemy.orm import Session
 from lakana_core.audit.service import AuditService
 from lakana_core.auth import PrincipalRef, Securable
 from lakana_core.catalog.locations import lock_location, own_table_id
-from lakana_core.catalog.retention import lock_row
-from lakana_core.catalog.table_locks import lock_tables_in_id_order
+from lakana_core.catalog.table_locks import lock_row, lock_tables_in_id_order
 from lakana_core.catalog.tombstones import (
     drop_row,
     refresh_restored,
@@ -65,7 +64,7 @@ from lakana_core.catalog.tombstones import (
     unrevoke,
 )
 from lakana_core.errors import ConflictError
-from lakana_core.grants.revocation import revoke_attached
+from lakana_core.grants.revocation import RevokedPolicy, revoke_attached
 from lakana_core.identifiers import NamespacePath, TableRef, shown
 from lakana_core.identity.task_tokens import revoke_task_tokens_for_environment
 from lakana_core.models import (
@@ -252,7 +251,7 @@ def delete_rows(
     now: datetime,
     purge_after: datetime,
     purge: bool,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], list[RevokedPolicy]]:
     """Turn a locked environment into a deleted one, inside the caller's transaction.
 
     Parameters
@@ -272,10 +271,11 @@ def delete_rows(
 
     Returns
     -------
-    dict
+    tuple of (dict, list of RevokedPolicy)
         The `ENVIRONMENT_DELETED` event's detail: ``tables`` (tombstones made),
         ``tables_without_tombstone`` (managed tables whose location had no record of their
-        own, only uncatalogued), ``purge_after`` and ``purge``.
+        own, only uncatalogued), ``purge_after`` and ``purge``; and everything revoked, on the
+        tables too.
     """
     # Every table it drops, in id order, before anything else: the order a query's completion
     # locks the tables it read, and table rows before location records (#558).
@@ -291,13 +291,14 @@ def delete_rows(
     ).all()
     dropped: list[str] = []
     without = 0
+    lifted: list[RevokedPolicy] = []
     for table_id, path in found:
         row = lock_row(session, Table, table_id)
         if row is None:
             continue
         ref = TableRef(env.name, NamespacePath.parse(path), row.name)
         managed = row.table_type is TableType.ICEBERG
-        record = drop_row(
+        record, of_table = drop_row(
             session,
             actor,
             ref,
@@ -306,6 +307,7 @@ def delete_rows(
             purge_after=purge_after,
             reason="environment_deleted",
         )
+        lifted += of_table
         if record is not None:
             dropped.append(str(record.id))
         elif managed:
@@ -318,12 +320,13 @@ def delete_rows(
     env.dropped_location_ids = dropped
     env.revoked_policy_ids = [policy.as_json() for policy in revoked]
     session.flush()
-    return {
+    detail = {
         "tables": len(dropped),
         "tables_without_tombstone": without,
         "purge_after": purge_after.isoformat(),
         "purge": purge,
     }
+    return detail, lifted + revoked
 
 
 def purge_early(session: Session, env: Environment, *, now: datetime) -> dict[str, Any]:

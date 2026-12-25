@@ -880,7 +880,8 @@ def _prepared(data: pa.Table | pa.RecordBatch | object, route: str) -> pa.Table:
     # A key of the record's name the caller's table carried is dropped, so no one sends a
     # record by accident; only the harness's append, replace or merge carries one.
     metadata = dict(table.schema.metadata or {})
-    metadata.pop(FILES_READ_KEY.encode(), None)
+    for key in (FILES_READ_KEY, _EARLIER_FILES_READ_KEY):
+        metadata.pop(key.encode(), None)
     files_read = _FILES_READ.get() if route in _RECORDING_ROUTES else None
     if files_read is not None:
         metadata[FILES_READ_KEY.encode()] = files_read
@@ -1215,6 +1216,8 @@ _POLARS_SCHEMA_TOO_OLD = (
 )
 
 
+_EARLIER_FILES_READ_KEY = "lakana.files_read"
+"""What releases up to 0.25 called `FILES_READ_KEY`; the server still reads it."""
 _FILES_READ: contextvars.ContextVar[bytes | None] = contextvars.ContextVar(
     "lakana_files_read", default=None
 )
@@ -1737,6 +1740,9 @@ class Tables:
         lakana.errors.Conflict
             If a deployed project builds the table or view: remove its asset in git and
             deploy, then drop it. The message names the file to someone who may read it.
+        lakana.errors.PermissionDenied
+            Without `DROP_TABLE` on the table, or if a row filter or column mask on it applies to
+            you and you do not hold the `ADMIN` role (`code` is ``policy_applies_to_you``).
         """
         namespace, name = _split_namespace_table(qualified_name)
         params = {"purge": "true"} if purge else {}
@@ -1895,7 +1901,8 @@ class Tables:
         An expired table is dropped by the server's sweep and can be restored with `undrop`
         during the undo period. The table's owner may always set it. Anyone else needs
         `DROP_TABLE` to make the table expire earlier (or at all), and `WRITE_TABLE` to make it
-        expire later or never.
+        expire later or never. If a row filter or column mask on the table applies to you, owner or
+        not, setting or shortening a retention needs the `ADMIN` role.
 
         Parameters
         ----------
@@ -1921,7 +1928,8 @@ class Tables:
         lakana.errors.NotFound
             If no such table exists.
         lakana.errors.PermissionDenied
-            Without the right the change needs.
+            Without the right the change needs (`code` is ``policy_applies_to_you`` when only an
+            administrator may set or shorten it).
         lakana.errors.ValidationError
             Unless exactly one valid rule is given; for anything but a managed table; and in a
             protected environment, whose tables never expire.

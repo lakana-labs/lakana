@@ -227,6 +227,9 @@ class RowFilters:
         ------
         lakana.errors.NotFound
             If no row filter of this id exists.
+        lakana.errors.PermissionDenied
+            Without `MANAGE_POLICY` on the instance, or if the row filter applies to you and you do
+            not hold the `ADMIN` role (`code` is ``policy_applies_to_you``).
         """
         self._transport.request(
             ROUTES["row_filters.revoke"],

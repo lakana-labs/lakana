@@ -160,7 +160,7 @@ Protect or unprotect an environment
 
 From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.
 
-Sets the environment's protected flag. A protected environment refuses changes that would lose data (deleting it, a retention that expires tables) until the flag is cleared. Needs `MANAGE_ENVIRONMENT` on the instance. Answers 404 when there is no such environment.
+Sets the environment's protected flag. A protected environment refuses changes that would lose data (deleting it, a retention that expires tables) until the flag is cleared. Needs `MANAGE_ENVIRONMENT` on the instance, and to clear the flag the `ADMIN` role while a retention there would let go of a table with a row filter or column mask that applies to the caller (403 `policy_applies_to_you`). Answers 404 when there is no such environment.
 
 Parameters:
 
@@ -238,7 +238,7 @@ Answer fields: `EnvironmentOut`
 
 Delete an environment
 
-Deletes the environment. Its tables can be restored until its `purge_after` time, which `GET /api/v1/environments?deleted=true` shows. Needs `MANAGE_ENVIRONMENT`. Answers 404 when there is no such environment (or it is already deleted and `purge` is not set), 409 while a repository is still deployed in it and 422 when it is protected. With `purge`, a signed-in browser needs a passkey touch within the last 15 minutes (403 `step_up_required`, nothing deleted); a token is never asked.
+Deletes the environment. Its tables can be restored until its `purge_after` time, which `GET /api/v1/environments?deleted=true` shows. Needs `MANAGE_ENVIRONMENT`, and the `ADMIN` role while a row filter or column mask in the environment applies to the caller (403 `policy_applies_to_you`). Answers 404 when there is no such environment (or it is already deleted and `purge` is not set), 409 while a repository is still deployed in it and 422 when it is protected. With `purge`, a signed-in browser needs a passkey touch within the last 15 minutes (403 `step_up_required`, nothing deleted); a token is never asked.
 
 Parameters:
 
@@ -263,7 +263,7 @@ Answers:
 
 Set the default retention of an environment's tables
 
-Sets, or turns off, the retention of the environment's tables that set none of their own. Needs `MANAGE_ENVIRONMENT`. Answers 404 when there is no such environment and 422 when the days are out of range or the environment is protected.
+Sets, or turns off, the retention of the environment's tables that set none of their own. Needs `MANAGE_ENVIRONMENT`, and the `ADMIN` role to set or shorten it while a row filter or column mask on one of those tables applies to the caller (403 `policy_applies_to_you`). Answers 404 when there is no such environment and 422 when the days are out of range or the environment is protected.
 
 Parameters:
 

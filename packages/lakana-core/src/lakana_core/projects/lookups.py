@@ -20,6 +20,9 @@ from lakana_core.models import (
     Repository,
 )
 
+ADMIN_BINDING_CODE = "admin_binding_needs_admin"
+"""The code of a refusal because runs write, or would write, as an administrator's account."""
+
 
 def live_environment_names(session: Session) -> list[str]:
     """List the names of the environments that are not deleted.

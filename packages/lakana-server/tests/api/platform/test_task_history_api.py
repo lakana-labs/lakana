@@ -52,6 +52,8 @@ def _attempts(client: TestClient, count: int) -> str:
                     outcome=AttemptOutcome.SUCCEEDED if number % 2 else AttemptOutcome.FAILED,
                     failure_code=None if number % 2 else "out_of_memory",
                     peak_memory_bytes=number * 1000 if number > 1 else None,
+                    engine_version="2.0.1" if number > 1 else None,
+                    lakana_version="0.26.0" if number > 1 else None,
                 )
             )
         session.commit()
@@ -66,6 +68,7 @@ def test_the_history_is_a_page_of_attempts_with_a_cursor(client: TestClient) -> 
     body = page.json()
     first, second = body["items"]
     assert (first["run_id"], first["attempt"], first["status"]) == (run, 3, "succeeded")
+    assert (first["engine_version"], first["lakana_version"]) == ("2.0.1", "0.26.0")
     assert (first["duration_seconds"], first["peak_memory_bytes"]) == (12.0, 3000)
     assert (second["attempt"], second["status"], second["failure_code"]) == (
         2,
@@ -74,6 +77,7 @@ def test_the_history_is_a_page_of_attempts_with_a_cursor(client: TestClient) -> 
     )
     rest = client.get(_URL, headers=AUTH_HEADER, params={"cursor": body["next_cursor"]}).json()
     assert [a["attempt"] for a in rest["items"]] == [1]
+    assert (rest["items"][0]["engine_version"], rest["items"][0]["lakana_version"]) == (None, None)
     assert (rest["items"][0]["peak_memory_bytes"], rest["next_cursor"]) == (None, None)
 
 

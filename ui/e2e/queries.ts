@@ -206,10 +206,16 @@ function status(run: StubRun): Record<string, unknown> {
     created_at: run.created,
     started_at: null,
     finished_at: null,
+    engine_version: null,
+    lakana_version: null,
     waiting_for: null,
   };
-  const started = { started_at: "2026-11-17T09:00:01Z" };
-  const ended = { ...started, finished_at: "2026-11-17T09:00:03.400Z" };
+  const started = { started_at: "2026-11-17T09:00:01Z", lakana_version: "0.26.0" };
+  const ended = {
+    ...started,
+    finished_at: "2026-11-17T09:00:03.400Z",
+    engine_version: "2.0.1",
+  };
   if (run.cancelled) {
     return {
       ...base,

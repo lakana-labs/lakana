@@ -293,6 +293,10 @@ export interface TaskAttemptOut {
   readonly cpu_seconds: number | null;
   /** Bytes read; null when unknown. */
   readonly bytes_read: number | null;
+  /** The version of DuckDB that ran; null when none did or it was not recorded. */
+  readonly engine_version: string | null;
+  /** The version of Lakana that ran the attempt; null when it was not recorded. */
+  readonly lakana_version: string | null;
 }
 
 /** One attempt in a task's history across its job's runs (`GET …/tasks/{task}/attempts`). */
@@ -318,6 +322,10 @@ export interface TaskHistoryEntryOut {
   readonly cpu_seconds: number | null;
   /** Bytes read; null when unknown. */
   readonly bytes_read: number | null;
+  /** The version of DuckDB that ran; null when none did or it was not recorded. */
+  readonly engine_version: string | null;
+  /** The version of Lakana that ran the attempt; null when it was not recorded. */
+  readonly lakana_version: string | null;
   /** Why it failed, when it did and the reason is known; else null. */
   readonly failure_code: string | null;
 }

@@ -48,6 +48,7 @@ def _link(session: Session, principal_id: object, *, signed_in_ago: timedelta) -
     session.commit()
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_a_task_token_minted_with_a_linked_persons_token_ends_with_the_window(
     session: Session,
 ) -> None:

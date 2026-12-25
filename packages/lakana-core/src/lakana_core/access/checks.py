@@ -37,7 +37,9 @@ from lakana_core.grants.roles import Role
 from lakana_core.grants.service import GrantService
 from lakana_core.models import Group, Principal, PrincipalType
 from lakana_core.policy.column_masks import ColumnMaskService
+from lakana_core.policy.columns import PolicyTarget
 from lakana_core.policy.expressions import normalized_expression
+from lakana_core.policy.own import refuse_masking_a_read_column
 from lakana_core.policy.row_filters import RowFilterService
 
 _USER_STEP = "check the name with lakana principal list, or let the person sign in first"
@@ -77,6 +79,8 @@ class _Services:
         Checks CI trust rules.
     p
         The acting principal, already authorized.
+    session
+        Database session, to look up whom a mask is for.
     """
 
     grants: GrantService
@@ -84,6 +88,7 @@ class _Services:
     column_masks: ColumnMaskService
     ci_rules: CiTrustRuleService
     p: PrincipalRef
+    session: Session
 
     def check(self, entry: Entry) -> None:
         """Run the check of an entry's single route.
@@ -105,10 +110,11 @@ class _Services:
                 )
             case RowFilterEntry(table=table, expression=expression):
                 self.row_filters.check_target(self.p, **policy_table(table), expression=expression)
-            case ColumnMaskEntry(table=table, column=column, expression=expression):
-                self.column_masks.check_target(
+            case ColumnMaskEntry(to=to, table=table, column=column, expression=expression):
+                target = self.column_masks.check_target(
                     self.p, **policy_table(table), column=column, expression=expression
                 )
+                self._check_readers(to, column, target)
             case CiTrustEntry():
                 self.ci_rules.check_rule(
                     issuer=entry.issuer,
@@ -117,6 +123,31 @@ class _Services:
                     kinds=entry.kinds,
                     conditions=dict(entry.conditions),
                 )
+
+    def _check_readers(self, to: Subject, column: str, target: PolicyTarget) -> None:
+        """Refuse a mask on a column that a policy of someone it is for reads, as `create` does.
+
+        Parameters
+        ----------
+        to
+            Whom the mask is for. One that does not exist has no policy yet; whether the file
+            creates it is checked elsewhere.
+        column
+            The masked column.
+        target
+            The mask's checked target.
+        """
+        model = Group if to.kind == "group" else Principal
+        subject = self.session.scalar(select(model.id).where(model.name == to.name))
+        if subject is not None:
+            refuse_masking_a_read_column(
+                self.session,
+                column,
+                table_id=target.table_id,
+                binding=target.binding,
+                principal_id=None if model is Group else subject,
+                group_id=subject if model is Group else None,
+            )
 
 
 def policy_table(target: Target) -> dict[str, str]:
@@ -357,7 +388,7 @@ def check_entries(
         entry, its line, the cause and the next step.
     """
     references = _References(session, parsed, scopes)
-    services = _Services(grants, row_filters, column_masks, ci_rules, p)
+    services = _Services(grants, row_filters, column_masks, ci_rules, p, session)
     shown = {
         form: entry
         for entry, forms in live.stored.items()

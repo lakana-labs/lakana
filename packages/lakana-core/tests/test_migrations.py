@@ -8303,3 +8303,50 @@ def test_0108_names_the_runs_somebody_asked_for_on_demand_and_back_by_their_prin
         assert starts == waiting
     finally:
         engine.dispose()
+
+
+_REVISION_0109 = "c3a7e5d19b64"
+
+
+def test_0109_adds_the_versions_and_leaves_old_rows_empty(migrated_db: MigratedDb) -> None:
+    """Revision `0109`: two nullable texts on attempts and query runs; the downgrade drops them.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0108)
+    config = Config(str(ALEMBIC_INI))
+    versions = {"engine_version", "lakana_version"}
+    engine = create_engine(f"sqlite:///{db_path}")
+    with engine.begin() as connection:
+        connection.execute(sa.text("PRAGMA foreign_keys=OFF"))
+        connection.execute(
+            sa.text(
+                "INSERT INTO task_attempts (id, task_run_id, attempt, worker, started_at)"
+                " VALUES (:id, :id, 1, 'w1', '2026-12-01 00:00:00')"
+            ),
+            {"id": uuid.uuid4().hex},
+        )
+    engine.dispose()
+
+    command.upgrade(config, _REVISION_0109)
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    for table in ("task_attempts", "query_runs"):
+        columns = {c["name"]: c for c in inspect(engine).get_columns(table)}
+        assert all(columns[name]["nullable"] for name in versions)
+    with engine.connect() as connection:
+        stored = connection.execute(
+            sa.text("SELECT engine_version, lakana_version FROM task_attempts")
+        ).one()
+        assert tuple(stored) == (None, None)
+    engine.dispose()
+
+    command.downgrade(config, _REVISION_0108)
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    for table in ("task_attempts", "query_runs"):
+        assert not versions & {c["name"] for c in inspect(engine).get_columns(table)}
+    engine.dispose()

@@ -103,7 +103,7 @@ def test_an_upload_with_a_record_of_files_read_is_422_and_writes_nothing(
     """#344: only an append, a replace or a merge records the files a task read."""
     create_environment(client)
     rows = pa.table({"customer_id": ["A"], "region": ["north"]})
-    record = rows.replace_schema_metadata({b"lakana.files_read": b'{"version":1}\n'})
+    record = rows.replace_schema_metadata({b"lakana.files-read": b'{"version":1}\n'})
     response = client.post(
         f"{_TABLES}/dim_customer/history",
         headers=_HEADERS,

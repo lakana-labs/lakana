@@ -30,6 +30,10 @@ from lakana_core.policy.expression_types import (
 )
 from lakana_core.policy.expressions import columns_of
 from lakana_core.policy.field_binding import PolicyBinding
+from lakana_core.policy.own import (
+    refuse_masking_a_read_column,
+    refuse_revoking_own_policy,
+)
 from lakana_core.policy.shown import COLUMN_MASK_SORTS, PolicyShowing
 
 
@@ -274,7 +278,8 @@ class ColumnMaskService(PolicyShowing[ColumnMask]):
             types or is not of the column's own type (checked against the table's current
             schema).
         ConflictError
-            If the table's columns cannot be read.
+            If the table's columns cannot be read. With `READ_BY_POLICY_CODE`, if a policy that
+            someone the mask is for made for themselves reads the column.
         NotFoundError
             If `principal`/`group` names a principal or group that doesn't
             exist, or `environment`/`namespace`/`table` names a table that
@@ -298,7 +303,26 @@ class ColumnMaskService(PolicyShowing[ColumnMask]):
             column=column,
             expression=expression,
         )
-        on = f"{environment}.{NamespacePath.parse(namespace)}.{table}"
+        path = self._lock_and_check(
+            p,
+            target,
+            environment=environment,
+            namespace=namespace,
+            table=table,
+            principal_id=principal_id,
+            group_id=group_id,
+            kind="column mask",
+            columns=(c for c in columns_of(expression) if c.lower() != column.lower()),
+        )
+        refuse_masking_a_read_column(
+            self._session,
+            column,
+            table_id=target.table_id,
+            binding=target.binding,
+            principal_id=principal_id,
+            group_id=group_id,
+        )
+        on = f"{environment}.{path}.{table}"
         self._guard(
             p,
             environment,
@@ -361,7 +385,8 @@ class ColumnMaskService(PolicyShowing[ColumnMask]):
         NotFoundError
             If no column mask has that id.
         PermissionDenied
-            If the acting principal may not manage policies.
+            If the acting principal may not manage policies, or the column mask applies to it and
+            it is not an instance administrator (`lakana_core.policy.own`).
         StepUpRequired
             In a browser session whose last passkey touch is older than 15 minutes.
         """
@@ -371,6 +396,15 @@ class ColumnMaskService(PolicyShowing[ColumnMask]):
             raise NotFoundError(f"No column mask {column_mask_id}.")
         if row.revoked_at is not None:
             return
+        securable = Securable(
+            kind=SecurableKind.TABLE,
+            environment=row.environment,
+            namespace=NamespacePath.parse(row.namespace),
+            table=row.table,
+        )
+        refuse_revoking_own_policy(
+            self._session, self._authz, p, policy_id=row.id, kind="column mask", securable=securable
+        )
         self._guard(
             p,
             row.environment,
@@ -381,12 +415,7 @@ class ColumnMaskService(PolicyShowing[ColumnMask]):
         AuditService(self._session).record(
             p.id,
             AuditEventType.COLUMN_MASK_REVOKED,
-            securable=Securable(
-                kind=SecurableKind.TABLE,
-                environment=row.environment,
-                namespace=NamespacePath.parse(row.namespace),
-                table=row.table,
-            ),
+            securable=securable,
             detail={"id": str(row.id), "subject": self._subject_name(row)},
         )
         if commit:

@@ -5,10 +5,12 @@ from dataclasses import replace
 from typing import Any, cast
 
 import pytest
-from core_test_helpers import _RecordThenDeny
+from core_test_helpers import ActionAllowList, _RecordThenDeny
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from lakana_core.audit.authorization import AuditingAuthorization
+from lakana_core.audit.denial_limiter import DenialAuditLimiter
 from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef, Securable, SecurableKind
 from lakana_core.errors import (
     AlreadyExistsError,
@@ -302,3 +304,54 @@ def test_list_principals_sorts_by_name_by_state_and_oldest_first(session: Sessio
     assert oldest[0] == admin.name and sorted(oldest) == sorted(walk())
     with pytest.raises(ValidationError, match="`sort` must be one of: created, name, status"):
         service.list_principals(admin, sort="type")
+
+
+@pytest.mark.parametrize("through_group", [False, True], ids=["directly", "through a group"])
+def test_only_an_administrator_deactivates_an_administrator(
+    session: Session, through_group: bool
+) -> None:
+    """A holder of `MANAGE_PRINCIPAL` is refused while the account is an administrator's."""
+    root, target = _admin(session), "ada"
+    service = PrincipalService(session, AllowAllAuthorization())
+    service.create_principal(root, name=target, type=PrincipalType.USER)
+    service.create_principal(root, name="tom", type=PrincipalType.USER)
+    grants, groups = (
+        GrantService(session, AllowAllAuthorization()),
+        GroupService(session, AllowAllAuthorization()),
+    )
+    if through_group:
+        groups.create_group(root, name="admins")
+        groups.add_member(root, "admins", target)
+    grant = grants.grant(
+        root,
+        principal=None if through_group else target,
+        group="admins" if through_group else None,
+        role=Role.ADMIN,
+        kind=SecurableKind.INSTANCE,
+    )
+    manager = _admin(session)
+    limited = PrincipalService(
+        session,
+        AuditingAuthorization(
+            ActionAllowList(Action.MANAGE_PRINCIPAL), session, DenialAuditLimiter(per_minute=60)
+        ),
+    )
+
+    with pytest.raises(PermissionDenied) as refused:
+        limited.deactivate_principal(manager, target)
+    assert refused.value.code == "admin_deactivation_needs_admin"
+    session.expire_all()
+    assert service.get_principal_by_name(root, target).is_active
+    denied = session.scalars(
+        select(AuditEvent).where(AuditEvent.event_type == AuditEventType.AUTHORIZATION_DENIED)
+    ).one()
+    assert denied.detail == {
+        "action": "MANAGE_PRINCIPAL",
+        "reason": "admin_deactivation_needs_admin",
+    }
+    # Anyone who is not an administrator is theirs to deactivate, as before.
+    limited.deactivate_principal(manager, "tom")
+    grants.grant(root, principal=manager.name, role=Role.ADMIN, kind=SecurableKind.INSTANCE)
+    grants.revoke(root, grant.id)
+    limited.deactivate_principal(manager, target)
+    assert not service.get_principal_by_name(root, target).is_active

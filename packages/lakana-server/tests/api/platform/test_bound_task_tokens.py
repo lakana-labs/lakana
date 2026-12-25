@@ -1049,7 +1049,7 @@ def _record(lines: list[dict[str, object]]) -> dict[bytes, bytes]:
     dict of bytes to bytes
         The schema metadata carrying it.
     """
-    return {b"lakana.files_read": "\n".join(json.dumps(line) for line in lines).encode()}
+    return {b"lakana.files-read": "\n".join(json.dumps(line) for line in lines).encode()}
 
 
 def _send(bound: Bound, method: str, path: str, body: bytes, headers: dict[str, str]) -> Response:
@@ -1157,7 +1157,7 @@ def test_a_bad_record_is_a_422_naming_the_cause_and_writes_nothing(
         What the refusal must name.
     """
     _declare_connections(bound, ["other"])
-    metadata = _record(_RECORD) if raw is None else {b"lakana.files_read": raw}
+    metadata = _record(_RECORD) if raw is None else {b"lakana.files-read": raw}
     before = bound.client.get(
         "/api/v1/environments/dev/namespaces/gold/tables/scores", headers=AUTH_HEADER
     ).json()["snapshot_id"]

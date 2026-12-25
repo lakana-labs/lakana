@@ -136,6 +136,14 @@ query; `list` then prints `(none)`:
 Revoked column mask 49fa89ee-275a-4b86-a6fc-76b2b5b32b7e
 ```
 
+If the mask applies to you, only an administrator may revoke it: you get `403` with the code
+`policy_applies_to_you` ([the rule](../reference/access.md#what-only-an-administrator-may-do-whatever-else-you-hold)).
+
+If creating a mask answers `409` with the code `mask_read_by_policy`, someone it is for has made a row
+filter or mask for themselves that reads the column. If the policy the message names is still needed, an
+administrator first creates the same one again. Then revoke the old one, and then create the mask. Do
+not revoke it first, or those it applies to see more until the new one exists.
+
 Revoking is the only way to change a mask: to change an expression, create the new mask and revoke
 the old one. Until you revoke the old one, the two masks on the column make it read `NULL`. The same
 commands are `client.column_masks.create(...)`, `.list(...)` and `.revoke(...)` in the Python SDK

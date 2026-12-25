@@ -1,18 +1,23 @@
-"""The one order in which several table rows are locked: by id.
+"""The row locks on tables: one row's, and the one order in which several are locked, by id.
 
-A leaf module, so read recording (`lakana_core.catalog.health`) and the deletion of an
-environment (`lakana_core.catalog.environment_deletion`) take the same lock without importing
-each other's modules.
+A leaf module, so read recording (`lakana_core.catalog.health`), the deletion of an environment
+(`lakana_core.catalog.environment_deletion`) and the creation of a policy
+(`lakana_core.policy.table_lock.lock_policy_tables`) take the same locks without importing each
+other's modules.
 """
 
 from __future__ import annotations
 
 import uuid
+from typing import TypeVar
 
-from sqlalchemy import ColumnElement, select
+from sqlalchemy import ColumnElement, select, update
 from sqlalchemy.orm import Session
 
-from lakana_core.models import Table
+from lakana_core.db import rowcount
+from lakana_core.models import Environment, Table
+
+_M = TypeVar("_M", Table, Environment)
 
 
 def lock_tables_in_id_order(
@@ -51,3 +56,37 @@ def lock_tables_in_id_order(
             select(Table.id).where(*criteria).order_by(Table.id).with_for_update(key_share=no_key)
         )
     )
+
+
+def lock_row(session: Session, model: type[_M], row_id: uuid.UUID) -> _M | None:
+    """Take a table's or an environment's row lock for the transaction and read it again.
+
+    A no-op `UPDATE` that keeps `updated_at` (a row lock on Postgres, the write lock on SQLite),
+    so a commit or a change of the row's retention waits for the transaction, or comes first
+    and is seen.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    model
+        `Table` or `Environment`.
+    row_id
+        The row.
+
+    Returns
+    -------
+    Table or Environment or None
+        The row as it is now; `None` when it is gone.
+    """
+    locked = session.execute(
+        update(model)
+        .where(model.id == row_id)
+        .values(name=model.name, updated_at=model.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+    if rowcount(locked) != 1:
+        return None
+    return session.scalars(
+        select(model).where(model.id == row_id).execution_options(populate_existing=True)
+    ).one()

@@ -91,6 +91,7 @@ Returns: `Repository`. The updated repository.
 | Error | When |
 |---|---|
 | `TypeError` | For any other keyword. |
+| `lakana.PermissionDenied` | Without `MANAGE_REPOSITORY`, or if `url`, `default_ref` or `ssh_known_hosts` changes while runs of the repository write as an administrator's service account and you are not an administrator (`code` is ``admin_binding_needs_admin``). |
 
 ### `client.repositories.delete`
 

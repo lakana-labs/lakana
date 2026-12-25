@@ -439,7 +439,8 @@ def set_run_as(
     `step_up_required`); a token never does.
 
     Binds the service account whose rights the runs of this deployment use to write. Needs
-    `MANAGE_ENVIRONMENT` on the environment. Answers 404 when the environment, repository,
+    `MANAGE_ENVIRONMENT` on the environment, and the `ADMIN` role for a service account that is an
+    administrator (403 `admin_binding_needs_admin`). Answers 404 when the environment, repository,
     deployment or service account does not exist (one message for a missing or non-service
     account) and 422 when the service account is deactivated.
 

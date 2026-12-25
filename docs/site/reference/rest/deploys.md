@@ -176,7 +176,7 @@ Set the service account a deployment runs as
 
 From the web interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token never does.
 
-Binds the service account whose rights the runs of this deployment use to write. Needs `MANAGE_ENVIRONMENT` on the environment. Answers 404 when the environment, repository, deployment or service account does not exist (one message for a missing or non-service account) and 422 when the service account is deactivated.
+Binds the service account whose rights the runs of this deployment use to write. Needs `MANAGE_ENVIRONMENT` on the environment, and the `ADMIN` role for a service account that is an administrator (403 `admin_binding_needs_admin`). Answers 404 when the environment, repository, deployment or service account does not exist (one message for a missing or non-service account) and 422 when the service account is deactivated.
 
 Parameters:
 

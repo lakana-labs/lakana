@@ -887,7 +887,7 @@ def _taking_record(
 ) -> Callable[[pa.Table], _T]:
     """Take a task's record of the files it read off an upload, check it, then write (#344).
 
-    The record (the schema metadata `lakana.files_read`) is checked by `parse_files_read`
+    The record (the schema metadata `lakana.files-read`) is checked by `parse_files_read`
     before anything else reads it, so a malformed or oversized record is a 422 naming the
     cause, never a 500, and nothing is written.
 
@@ -933,7 +933,7 @@ def _taking_record(
 
 
 _RECORD_NOT_TAKEN = (
-    "This route takes no record of the files read (the schema metadata `lakana.files_read`): "
+    "This route takes no record of the files read (the schema metadata `lakana.files-read`): "
     "only an append, a replace or a merge records one. Send the rows without it."
 )
 
@@ -2340,9 +2340,10 @@ def drop_table(
     `purge`; undrop asks for no touch.
 
     Removes the table from the catalog at once, with its grants, row filters and column
-    masks. Needs `DROP_TABLE`. A managed table keeps its files for the undo period (7 days
-    unless the operator changed it), during which it can be restored, and then they are
-    deleted; an external table's files and a view are never deleted. With `purge` set, the
+    masks. Needs `DROP_TABLE`, and the `ADMIN` role while a row filter or column mask on the table
+    applies to the caller (403 `policy_applies_to_you`). A managed table keeps its files for the
+    undo period (7 days unless the operator changed it), during which it can be restored, and then
+    they are deleted; an external table's files and a view are never deleted. With `purge` set, the
     files are due at once, the next clean-up deletes them and the table cannot be restored.
     Answers 404 when the table does not exist, and 409 when a deployed project builds the
     table or view: what git defines is changed in git, so remove the asset there and deploy,
@@ -2467,10 +2468,11 @@ def rebuild_table(
     For a table that has to be built again from scratch from git. In one transaction it drops
     the table, which stays restorable with undrop for the undo period like any drop, and
     queues a run of exactly the asset that declares it; the answer names that run. Needs
-    `DROP_TABLE` on the table and `RUN` on the environment. From the web interface it needs a
-    passkey touch within the last 15 minutes (403 `step_up_required`); a token never does. In a
-    protected environment it needs `?break_glass_reason=`, and the deployment's run principal
-    writes the table. The repository's file is named only to a caller who may read the
+    `DROP_TABLE` on the table and `RUN` on the environment, and the `ADMIN` role while a row filter
+    or column mask on the table applies to the caller (403 `policy_applies_to_you`). From the web
+    interface it needs a passkey touch within the last 15 minutes (403 `step_up_required`); a token
+    never does. In a protected environment it needs `?break_glass_reason=`, and the deployment's
+    run principal writes the table. The repository's file is named only to a caller who may read the
     table (`path` is `null` otherwise). Answers 404 when the table does not exist, 409 when it
     is an artifact, when no deployed project declares it (drop it instead), when another run
     of the project is active (nothing is dropped; wait for it and rebuild again) or when a
@@ -2580,7 +2582,9 @@ def set_table_retention(
     Sets when a managed table expires: `days` after its last activity, `on` a given day, or
     `never`. The table's owner may always. Anyone else needs `DROP_TABLE` for a setting that
     makes the table expire earlier than now, or at all, and `WRITE_TABLE` to make it expire
-    later or never; a refusal is audited. Answers 404 when the table does not exist and 422
+    later or never; a refusal is audited. While a row filter or column mask on the table applies to
+    the caller, the owner included, setting or shortening a retention needs the `ADMIN` role (403
+    `policy_applies_to_you`). Answers 404 when the table does not exist and 422
     unless exactly one valid rule is given, the table is managed, and, for `days` or `on`,
     the environment is not protected.
 
@@ -2936,7 +2940,7 @@ async def append_table_data(
     """Append rows to a table.
 
     A run of a deployed asset may send its record of the files it read as the schema
-    metadata `lakana.files_read`; it is recorded with the commit, and a malformed one, or one
+    metadata `lakana.files-read`; it is recorded with the commit, and a malformed one, or one
     from any other caller, is a 422.
 
     Adds the rows of an Arrow IPC stream, sent as the request body, to a managed table. Each
@@ -3039,7 +3043,7 @@ async def replace_table_data(
     """Replace all rows of a table.
 
     A run of a deployed asset may send its record of the files it read as the schema
-    metadata `lakana.files_read`; it is recorded with the commit, and a malformed one, or one
+    metadata `lakana.files-read`; it is recorded with the commit, and a malformed one, or one
     from any other caller, is a 422.
 
     Replaces every row of a managed table with the rows of an Arrow IPC stream, sent as the
@@ -3470,7 +3474,7 @@ async def merge_table_data(
     """Merge rows into a table on a key.
 
     A run of a deployed asset may send its record of the files it read as the schema
-    metadata `lakana.files_read`; it is recorded with the commit, and a malformed one, or one
+    metadata `lakana.files-read`; it is recorded with the commit, and a malformed one, or one
     from any other caller, is a 422.
 
     Sends the rows of an Arrow IPC stream as the request body. A row whose `key` (repeatable,
@@ -3609,7 +3613,7 @@ async def write_table_history(
     the merge, and 422 for what the history write refuses (counts, never values), including more
     open versions than `LAKANA_RUN__MAX_HISTORY_OPEN_VERSIONS` allows.
 
-    An upload that carries a record of files read (the schema metadata `lakana.files_read`)
+    An upload that carries a record of files read (the schema metadata `lakana.files-read`)
     is a 422: only an append, a replace or a merge records one.
 
     Parameters
@@ -3755,7 +3759,7 @@ async def load_table_data(
     413 for a body over the server's limit, 408 when it arrives too slowly and 503 when the
     server is busy with other uploads.
 
-    An upload that carries a record of files read (the schema metadata `lakana.files_read`)
+    An upload that carries a record of files read (the schema metadata `lakana.files-read`)
     is a 422: only an append, a replace or a merge records one.
 
     Parameters

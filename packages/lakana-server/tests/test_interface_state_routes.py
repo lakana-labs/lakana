@@ -92,6 +92,7 @@ def test_another_persons_state_and_list_are_refused(client: TestClient) -> None:
     assert client.get("/api/v1/principals/kim/interface-state", headers=header).status_code == 200
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_a_task_token_may_not_read_or_change_interface_state(client: TestClient) -> None:
     header = _task_token_header(client)
     assert client.get(_STATE, headers=header).status_code == 403

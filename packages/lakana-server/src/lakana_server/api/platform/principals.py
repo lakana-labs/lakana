@@ -378,7 +378,8 @@ def deactivate_principal(
     """Deactivate a principal.
 
     Stops the principal from signing in. The record stays, with every grant, token and audit
-    entry that refers to it. Needs `MANAGE_PRINCIPAL` on the instance. Answers 404 when
+    entry that refers to it. Needs `MANAGE_PRINCIPAL` on the instance, and the `ADMIN` role to
+    deactivate an administrator (403 `admin_deactivation_needs_admin`). Answers 404 when
     there is no principal of that name and 409 when it is the last active administrator.
 
     Answers 409 when an access file manages the scope; `override_managed` with

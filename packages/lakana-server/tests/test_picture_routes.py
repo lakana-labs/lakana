@@ -89,6 +89,7 @@ def _events(client: TestClient, kind: AuditEventType) -> list[AuditEvent]:
         )
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_set_is_self_only_and_audited(client: TestClient) -> None:
     response = _put(client, _MINE, AUTH_HEADER, _jpeg(), "image/jpeg")
     assert response.status_code == 200, response.text
@@ -193,6 +194,7 @@ def test_person_without_access_sees_no_picture(client: TestClient) -> None:
     assert client.get(_MINE, headers=kim).status_code == 200
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_a_task_token_may_not_read_a_picture(client: TestClient) -> None:
     assert _put(client, _MINE, AUTH_HEADER, _jpeg(), "image/jpeg").is_success
     token = _task_token_header(client)

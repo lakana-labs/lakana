@@ -113,7 +113,7 @@ def _malformed(what: str) -> str:
         The error text.
     """
     return (
-        "The record of the files read (Arrow schema metadata `lakana.files_read`) is malformed: "
+        "The record of the files read (Arrow schema metadata `lakana.files-read`) is malformed: "
         f"{what}. Use the same release of `lakana` in the project as on the server."
     )
 
@@ -179,7 +179,7 @@ def test_only_a_bound_task_may_send_a_record(principal: PrincipalRef) -> None:
         parse_files_read(_report(_file("a.csv")), principal)
     assert str(caught.value) == (
         "Only a run of a deployed asset may send a record of the files it read (the Arrow "
-        "schema metadata `lakana.files_read`); remove it from the upload."
+        "schema metadata `lakana.files-read`); remove it from the upload."
     )
 
 
@@ -505,12 +505,24 @@ def test_an_aware_watermark_is_kept_as_utc(principal: PrincipalRef) -> None:
 
 def test_split_takes_only_the_key_off() -> None:
     """The record leaves the upload's metadata; other keys stay."""
-    table = _ids([1]).replace_schema_metadata({b"lakana.files_read": b"{}", b"other": b"x"})
+    table = _ids([1]).replace_schema_metadata({b"lakana.files-read": b"{}", b"other": b"x"})
     rows, raw = split_files_read(table)
     assert (raw, rows.schema.metadata) == (b"{}", {b"other": b"x"})
-    alone = _ids([1]).replace_schema_metadata({b"lakana.files_read": b"{}"})
+    alone = _ids([1]).replace_schema_metadata({b"lakana.files-read": b"{}"})
     assert split_files_read(alone)[0].schema.metadata is None
     assert split_files_read(_ids([1])) == (_ids([1]), None)
+
+
+def test_a_record_under_the_earlier_spelling_is_still_read() -> None:
+    """A project locked to an earlier `lakana` sends it; the current spelling wins over it."""
+    earlier = _ids([1]).replace_schema_metadata({b"lakana.files_read": b"{}"})
+    rows, raw = split_files_read(earlier)
+    assert (raw, rows.schema.metadata) == (b"{}", None)
+    both = _ids([1]).replace_schema_metadata(
+        {b"lakana.files_read": b"old", b"lakana.files-read": b"new"}
+    )
+    rows, raw = split_files_read(both)
+    assert (raw, rows.schema.metadata) == (b"new", None)
 
 
 def test_rows_are_recorded_and_pruned_by_the_runs_watermark(

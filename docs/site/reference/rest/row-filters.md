@@ -110,7 +110,7 @@ From the web interface it needs a passkey touch within the last 15 minutes (403 
 
 Answers 409 when an access file manages the scope; `override_managed` with `override_reason` overrides it (ADMIN on the instance; audited).
 
-Needs `MANAGE_POLICY` on the instance. Answers 404 when there is no such row filter.
+Needs `MANAGE_POLICY` on the instance, and the `ADMIN` role for a row filter that applies to the caller (403 `policy_applies_to_you`). Answers 404 when there is no such row filter.
 
 Parameters:
 

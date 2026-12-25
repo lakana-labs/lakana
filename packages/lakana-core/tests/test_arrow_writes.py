@@ -7,6 +7,7 @@ import datetime as dt
 import logging
 import uuid
 from collections.abc import Sequence
+from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NoReturn
@@ -905,3 +906,38 @@ def test_a_merge_creating_the_table_records_its_files(
     )
     assert result.created and result.snapshot_id is not None
     assert _recorded(session) == [("a.csv", result.snapshot_id)]
+
+
+@pytest.mark.parametrize("engine", [None, "2.0.1"])
+def test_every_kind_of_write_names_the_versions_that_wrote_it(
+    principal: PrincipalRef, catalog: CatalogService, engine: str | None
+) -> None:
+    """Create, append, replace, merge and history; nothing is ever a table property."""
+    catalog.engine_version = engine
+    ref, kept = _ref("gold.fresh"), _ref("gold.kept")
+    one = _ids([1])
+    for mode in (WriteMode.CREATE, WriteMode.APPEND):
+        catalog.write_batches(
+            principal, ref, mode=mode, schema=one.schema, batches=one.to_batches()
+        )
+    catalog.replace(principal, ref, _ids([2]))
+    catalog.merge(principal, ref, _ids([3]), key=("id",))
+    for value, expected in ((1, "none"), (2, None)):
+        catalog.history(
+            principal,
+            kept,
+            pa.table({"id": [1], "v": [value]}),
+            key=("id",),
+            expected_snapshot_id=expected,
+        )
+    wanted = {"lakana.version": version("lakana-core")}
+    if engine is not None:
+        wanted["lakana.engine-version"] = engine
+    for table, snapshots in ((ref, 4), (kept, 2)):
+        metadata = catalog.load_table(principal, table).metadata
+        assert len(metadata.snapshots) >= snapshots
+        for snapshot in metadata.snapshots:
+            assert snapshot.summary is not None
+            stored = snapshot.summary.additional_properties
+            assert {k: v for k, v in stored.items() if k.startswith("lakana.")} == wanted
+        assert not {"lakana.version", "lakana.engine-version"} & metadata.properties.keys()

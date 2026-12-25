@@ -4887,3 +4887,23 @@ def test_0108_on_postgres() -> None:
             }
             assert conn.execute(pending).scalar_one()["trigger"] == "api"
         engine.dispose()
+
+
+def test_0109_on_postgres() -> None:
+    """0109 adds the two nullable versions to attempts and query runs; downgrade drops them."""
+    revision_0108 = "7e1c4b9d2a58"
+    revision_0109 = "c3a7e5d19b64"
+    versions = {"engine_version", "lakana_version"}
+    with shared_postgres(schema=revision_0109) as pg:
+        url = pg.get_connection_url()
+        migrate.upgrade(url, revision_0109)
+        engine = sqlalchemy.create_engine(url)
+        assert _alembic_version(engine) == revision_0109
+        for table in ("task_attempts", "query_runs"):
+            columns = {c["name"]: c for c in sqlalchemy.inspect(engine).get_columns(table)}
+            assert all(columns[name]["nullable"] for name in versions)
+        migrate.downgrade(url, revision_0108)
+        for table in ("task_attempts", "query_runs"):
+            names = {c["name"] for c in sqlalchemy.inspect(engine).get_columns(table)}
+            assert not versions & names
+        engine.dispose()

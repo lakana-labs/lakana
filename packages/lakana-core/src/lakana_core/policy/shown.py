@@ -9,7 +9,7 @@ is untouched. This is display only: a read judges the policy itself
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import Generic, TypeVar
@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from lakana_core.access.managed import guard_change
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
 from lakana_core.errors import ValidationError
+from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.identity.named import group_named, principal_named, subject_place_sorts
 from lakana_core.models import ColumnMask, RowFilter
 from lakana_core.pagination import (
@@ -31,13 +32,15 @@ from lakana_core.pagination import (
     newest_or_sorted,
     parse_sort,
 )
-from lakana_core.policy.columns import ColumnSource
+from lakana_core.policy.columns import ColumnSource, PolicyTarget
 from lakana_core.policy.field_binding import (
     BOUND_STATES,
     FIELD_IDS,
     PolicySchema,
     resolve_expression,
 )
+from lakana_core.policy.own import refuse_reading_masked_columns
+from lakana_core.policy.table_lock import lock_policy_tables
 
 
 @dataclass(frozen=True)
@@ -270,6 +273,64 @@ class PolicyShowing(Generic[_Policy]):
             limit=limit,
             cursor=cursor,
         )
+
+    def _lock_and_check(
+        self,
+        p: PrincipalRef,
+        target: PolicyTarget,
+        *,
+        environment: str,
+        namespace: str,
+        table: str,
+        principal_id: uuid.UUID | None,
+        group_id: uuid.UUID | None,
+        kind: str,
+        columns: Iterable[str],
+    ) -> NamespacePath:
+        """Lock a new policy's table, then judge the policy by what is there.
+
+        Parameters
+        ----------
+        p
+            The acting principal, already authorized to manage policies.
+        target
+            What the policy's own checks found.
+        environment
+            The environment of the table.
+        namespace
+            Its namespace, in the joined storage form.
+        table
+            Its name.
+        principal_id
+            The principal the policy is for.
+        group_id
+            The group it is for.
+        kind
+            ``row filter`` or ``column mask``.
+        columns
+            The columns its text reads, without a mask's own.
+
+        Returns
+        -------
+        NamespacePath
+            The namespace.
+        """
+        path = NamespacePath.parse(namespace)
+        ref = TableRef(environment=environment, namespace=path, name=table)
+        lock_policy_tables(self._session, [(target.environment_id, target.table_id, ref)])
+        refuse_reading_masked_columns(
+            self._session,
+            self._authz,
+            p,
+            ref,
+            target.table_id,
+            principal_id=principal_id,
+            group_id=group_id,
+            kind=kind,
+            columns=columns,
+            field_ids=target.binding.field_ids,
+        )
+        return path
 
     def _guard(self, p: PrincipalRef, environment: str, change: str) -> None:
         """Guard a change of a policy in a scope an access file may manage (#46).

@@ -83,6 +83,9 @@ Create the filter again for the column it is meant for, then revoke the old one.
 lakana row-filter revoke "$ROW_FILTER_ID" --yes
 ```
 
+If the filter applies to you, only an administrator may revoke it: you get `403` with the code
+`policy_applies_to_you` ([the rule](../reference/access.md#what-only-an-administrator-may-do-whatever-else-you-hold)).
+
 Revoking is the only way to change a filter: to change a condition, create the new filter and
 revoke the old one. When several filters apply to one person, a row must pass all of them. The same
 commands are `client.row_filters.create(...)`, `.list(...)` and `.revoke(...)` in the Python SDK

@@ -57,7 +57,7 @@ A version 3, 4, 5, 6 or 7 document may carry ``files_read_path``: the absolute p
 ``{"files": [...]}`` the worker wrote, the files the asset's table recorded as read within
 30 days of its watermark (`lakana.ingest.files.read` reads late files against it). An append
 or a merge sends what its `files.read` calls read with the upload, as the schema metadata
-``lakana.files_read``.
+``lakana.files-read``.
 Every version may carry ``evolve_schema`` (``true`` when the asset says
 ``@asset(evolve_schema=True)``; the worker sends it only then): a replace then lets the table
 take the result's schema.

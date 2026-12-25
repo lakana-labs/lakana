@@ -8,6 +8,7 @@ with the same authorization and validation, and with ``commit=False`` so the cal
 from __future__ import annotations
 
 from collections.abc import Sequence
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -29,13 +30,16 @@ from lakana_core.ci_oidc.rules import CiTrustRuleService
 from lakana_core.errors import ConflictError
 from lakana_core.grants.roles import Role
 from lakana_core.grants.service import GrantService
+from lakana_core.identifiers import TableRef
 from lakana_core.identity.groups import GroupService
 from lakana_core.identity.pats import PatService
 from lakana_core.identity.principals import PrincipalService
 from lakana_core.models import Grant, Group, GroupMembership, PrincipalType
 from lakana_core.policy.column_masks import ColumnMaskService
 from lakana_core.policy.columns import ColumnSource
+from lakana_core.policy.columns import policy_table as resolve_policy_table
 from lakana_core.policy.row_filters import RowFilterService
+from lakana_core.policy.table_lock import lock_policy_tables
 
 
 def _subject(subject: Subject) -> dict[str, str]:
@@ -342,8 +346,29 @@ class AccessApplier:
                 "steps: first a file that keeps one of your ADMIN grants or group memberships, "
                 "then one without it"
             )
+        lock_policy_tables(self._session, self._policy_targets(ordered))
         for change in ordered:
             getattr(self, f"_{change.op}_{type(change.entry).__name__}")(p, change)
+
+    def _policy_targets(self, changes: Sequence[PlannedChange]) -> set[tuple[UUID, UUID, TableRef]]:
+        """Find the tables that the changes give a row filter or column mask.
+
+        Parameters
+        ----------
+        changes
+            The plan's changes.
+
+        Returns
+        -------
+        set of tuple
+            The environment's id, the table's id and its reference, of each.
+        """
+        found = set()
+        for change in changes:
+            if change.op == "create" and isinstance(change.entry, RowFilterEntry | ColumnMaskEntry):
+                target = policy_table(change.entry.table)
+                found.add(resolve_policy_table(self._session, **target))
+        return found
 
     def _create_GroupEntry(self, p: PrincipalRef, change: PlannedChange) -> None:
         """Create a group.

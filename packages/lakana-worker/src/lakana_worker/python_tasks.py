@@ -105,6 +105,7 @@ from lakana_core.projects.lockfile import (
     UV_TOML_FILE,
     UV_TOML_MESSAGE,
     lock_digest,
+    locked_lakana,
     lockfile_issues,
     pinning_issues,
     source_issues,
@@ -153,6 +154,7 @@ from lakana_core.runs.tasks import (
 from lakana_core.secrets.forms import secret_forms
 from lakana_core.secrets.keys import KeyProvider
 from lakana_core.storage.resolver import StorageResolver
+from lakana_core.versions import valid_version
 from lakana_worker.attempt_sweep import AttemptSweeper
 from lakana_worker.caches import CacheKeeper
 from lakana_worker.deploy import platform_version
@@ -2389,6 +2391,9 @@ class PythonRuntime:
             lock_sha256 = self._check_lock(
                 code_dir, prepared.lock_sha256, prepared.sources, prepared.named_python
             )
+            # The `lakana` that runs the asset is the lock's: the platform reads it there, so the
+            # asset's own process is never asked. Read here, before the attempt's files go.
+            sdk_version = valid_version(locked_lakana((code_dir / LOCK_FILE).read_bytes()))
             if claimed.asset in prepared.inputs.values() and not stores_artifact(prepared.output):
                 # Checked again after the build; here so that a first run that can never
                 # succeed does not wait for an environment build first (#48).
@@ -2500,7 +2505,10 @@ class PythonRuntime:
         )
         if classified is None:
             return None
-        return dataclasses.replace(classified, resources=outcome.resources)
+        return dataclasses.replace(
+            classified,
+            resources=dataclasses.replace(outcome.resources, lakana_version=sdk_version),
+        )
 
     @staticmethod
     def _refuse_missing_self(claimed: ClaimedTask, state: _TargetState) -> None:

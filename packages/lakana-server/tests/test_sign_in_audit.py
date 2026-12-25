@@ -288,6 +288,7 @@ def test_two_credentials_of_one_principal_are_recorded_separately(session: Sessi
     assert [row.detail["key_id"] for row in _succeeded(session)] == [laptop.key_id, ci.key_id]
 
 
+@pytest.mark.usefixtures("named_environment")
 def test_a_task_token_is_recorded_once_per_window(session: Session) -> None:
     admin = _admin(session)
     minted = _services(session)[1].mint(

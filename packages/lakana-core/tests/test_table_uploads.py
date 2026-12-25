@@ -10,6 +10,10 @@ from pathlib import Path
 import pyarrow as pa
 import pytest
 from core_test_helpers import ActionAllowList, python_task_run
+from pyiceberg.partitioning import PartitionField, PartitionSpec
+from pyiceberg.schema import Schema
+from pyiceberg.transforms import IdentityTransform
+from pyiceberg.types import LongType, NestedField
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -345,6 +349,22 @@ def test_an_append_upload_adds_one_snapshot(
     assert loaded.metadata.current_snapshot_id == result.snapshot_id
     snapshot = loaded.metadata.snapshot_by_id(result.snapshot_id or 0)
     assert snapshot is not None and snapshot.parent_snapshot_id == before
+
+
+def test_an_append_in_parts_to_a_partitioned_table_is_refused_and_one_request_is_not(
+    principal: PrincipalRef, catalog: CatalogService, service: TableUploadService
+) -> None:
+    """What the stability page says of the writes to a table with a declared partition spec."""
+    ref = _ref("gold.parted")
+    spec = PartitionSpec(PartitionField(1, 1000, IdentityTransform(), "id"))
+    schema = Schema(NestedField(1, "id", LongType(), required=False))
+    catalog.create_table(principal, ref, schema=schema, partition_spec=spec)
+    catalog.append(principal, ref, _ids(0, 2))
+    upload = _begin(service, principal, "gold.parted", write="append")
+    service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(10, 2), now=NOW)
+    with pytest.raises(ValidationError, match="into a partitioned table"):
+        service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
+    assert _rows(catalog, principal, "gold.parted") == [0, 1]
 
 
 def test_a_first_run_creates_the_table_at_commit(

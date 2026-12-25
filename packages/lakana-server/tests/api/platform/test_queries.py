@@ -1194,6 +1194,7 @@ def test_the_status_of_a_query_carries_its_resources(client: TestClient) -> None
         run = session.get(QueryRun, uuid.UUID(query_id))
         assert run is not None
         run.peak_memory_bytes, run.cpu_seconds, run.bytes_read = 432013312, 3.1, 1288490188
+        run.engine_version, run.lakana_version = "2.0.1", "0.26.0"
         session.commit()
     after = client.get(f"{url}/{query_id}", headers=AUTH_HEADER).json()
     assert (after["peak_memory_bytes"], after["cpu_seconds"], after["bytes_read"]) == (
@@ -1201,6 +1202,9 @@ def test_the_status_of_a_query_carries_its_resources(client: TestClient) -> None
         3.1,
         1288490188,
     )
+    # What the row says, never the version of the server that reads it.
+    assert (before["engine_version"], before["lakana_version"]) == (None, None)
+    assert (after["engine_version"], after["lakana_version"]) == ("2.0.1", "0.26.0")
 
 
 # --- The JSON page of a result ----------------------------------------------------------

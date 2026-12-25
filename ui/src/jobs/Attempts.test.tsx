@@ -53,6 +53,7 @@ describe("Attempts", () => {
       "Peak memory",
       "Processor time",
       "Bytes read",
+      "Versions",
     ]);
     const first = cells(0);
     expect(first.map((cell) => cell.textContent)).toEqual([
@@ -66,6 +67,7 @@ describe("Attempts", () => {
       "268.4 MB",
       "12 s",
       "52.4 MB",
+      "DuckDB 2.0.1, Lakana 0.26.0",
     ]);
     for (const index of [0, 3, 5, 7, 8, 9]) {
       expect(first[index]).toHaveClass("number");
@@ -120,6 +122,8 @@ describe("Attempts", () => {
             peak_memory_bytes: null,
             cpu_seconds: null,
             bytes_read: null,
+            engine_version: null,
+            lakana_version: null,
           }),
         ]}
       />,
@@ -128,6 +132,7 @@ describe("Attempts", () => {
 
     const row = cells(0);
     expect(row[4]).toHaveTextContent("Running");
+    expect(row[10]).toHaveTextContent(/^Not recorded$/u);
     // Failure, the seventh cell, has no figure to miss.
     expect(row[6]).toHaveTextContent(/^$/u);
     for (const [index, words] of [

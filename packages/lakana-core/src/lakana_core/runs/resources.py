@@ -1,4 +1,4 @@
-"""What an attempt used: peak memory, processor time and bytes read.
+"""What an attempt used: peak memory, processor time and bytes read, and the versions that ran.
 
 A figure is `None` when nobody measured it. Zero is a measurement, so the two never mix.
 """
@@ -29,18 +29,24 @@ class AttemptResources:
         Processor time used (user plus system), in seconds, or `None` if not measured.
     bytes_read
         Bytes read from tables, files and sources, or `None` if not counted.
+    engine_version
+        The version of DuckDB that ran, or `None` if none did or it did not say.
+    lakana_version
+        The version of Lakana that ran the work, or `None` if it is not known.
     """
 
     peak_memory_bytes: int | None = None
     cpu_seconds: float | None = None
     bytes_read: int | None = None
+    engine_version: str | None = None
+    lakana_version: str | None = None
 
     def merged(self, other: AttemptResources) -> AttemptResources:
         """Combine two measurements of the same attempt.
 
         Memory is a high-water mark, so the larger one stands; processor time and bytes read
-        add up. A figure unknown on one side is taken from the other, and stays unknown if
-        both are.
+        add up. A version is the later one. A figure unknown on one side is taken from the other,
+        and stays unknown if both are.
 
         Parameters
         ----------
@@ -56,6 +62,8 @@ class AttemptResources:
             peak_memory_bytes=_combine(self.peak_memory_bytes, other.peak_memory_bytes, max),
             cpu_seconds=_combine(self.cpu_seconds, other.cpu_seconds, operator.add),
             bytes_read=_combine(self.bytes_read, other.bytes_read, operator.add),
+            engine_version=other.engine_version or self.engine_version,
+            lakana_version=other.lakana_version or self.lakana_version,
         )
 
     @property

@@ -143,6 +143,8 @@ Usage: `lakana env unprotect [OPTIONS] {name}`
 
 Remove protection from environment NAME.
 
+Its retentions take effect again. While one would let go of a table with a row filter or column mask that applies to you, only an administrator may do this.
+
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `NAME` | text | required |  |
@@ -154,7 +156,7 @@ Usage: `lakana env retention [OPTIONS] {name}`
 
 Show environment NAME's retention, or set it with --days or turn it off with --off.
 
-The retention applies to every managed table in the environment that sets none of its own (`lakana table retention`). Such a table expires N days after its last activity, and never sooner than N days after this command, so turning it on gives every table its full period. Expired tables are dropped by the worker's clean-up and can be restored with `lakana table undrop` during the undo period. Off unless set. Needs MANAGE_ENVIRONMENT; refused for a protected environment, whose tables never expire.
+The retention applies to every managed table in the environment that sets none of its own (`lakana table retention`). Such a table expires N days after its last activity, and never sooner than N days after this command, so turning it on gives every table its full period. Expired tables are dropped by the worker's clean-up and can be restored with `lakana table undrop` during the undo period. Off unless set. Needs MANAGE_ENVIRONMENT, and an administrator to set or shorten it while a row filter or column mask on one of those tables applies to you; refused for a protected environment, whose tables never expire.
 
 | Name | Type | Default | Description |
 |---|---|---|---|

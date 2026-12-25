@@ -27,7 +27,7 @@ WATERMARK_TAGS = ("int", "long", "decimal", "date", "timestamp", "timestamptz")
 """The tags of the worker's encoding, one per column type a watermark may have."""
 MIN_SECRET_CHARS = 4
 """Shortest value `register_secret` masks: a shorter one would mask ordinary text."""
-FILES_READ_KEY = "lakana.files_read"
+FILES_READ_KEY = "lakana.files-read"
 """The upload's schema metadata key for the record; `lakana_core.catalog.files_read` reads it."""
 MAX_FILES_READ = 100_000
 """The most files one run reports, and the most the worker hands a task; the server's cap too."""

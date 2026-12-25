@@ -322,6 +322,8 @@ def task_log_path(run_id: uuid.UUID, asset: str) -> str:
     return f"_artifacts/runs/{run_id}/{asset}.log"
 
 
+# The SDK has its own copy of these two: `lakana` never imports the core.
+# jscpd:ignore-start
 @dataclass(frozen=True)
 class TaskAttemptView:
     """One attempt, as the API shows it.
@@ -352,6 +354,12 @@ class TaskAttemptView:
         Processor time the attempt used in seconds; `None` if it was not measured.
     bytes_read
         Bytes the attempt read from tables, files and sources; `None` if they were not counted.
+    engine_version
+        The version of DuckDB that ran for the attempt; `None` if none did or it was not
+        recorded.
+    lakana_version
+        The version of Lakana that ran the attempt: a Python asset's own `lakana`, else the
+        worker's; `None` if it was not recorded.
     """
 
     attempt: int
@@ -365,6 +373,8 @@ class TaskAttemptView:
     peak_memory_bytes: int | None = None
     cpu_seconds: float | None = None
     bytes_read: int | None = None
+    engine_version: str | None = None
+    lakana_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -381,14 +391,23 @@ class AttemptResourcesView:
         Processor time in seconds; `None` if it was not measured.
     bytes_read
         Bytes read from tables, files and sources; `None` if they were not counted.
+    engine_version
+        The version of DuckDB that ran for the attempt; `None` if none did or it was not
+        recorded.
+    lakana_version
+        The version of Lakana that ran the attempt: a Python asset's own `lakana`, else the
+        worker's; `None` if it was not recorded.
     """
 
     attempt: int
     peak_memory_bytes: int | None = None
     cpu_seconds: float | None = None
     bytes_read: int | None = None
+    engine_version: str | None = None
+    lakana_version: str | None = None
 
 
+# jscpd:ignore-end
 @dataclass(frozen=True)
 class TaskRunView:
     """One task run, as the API shows it.
@@ -670,6 +689,12 @@ class TaskHistoryEntry:
         Processor time in seconds, or `None` if not measured.
     bytes_read
         Bytes read, or `None` if not counted.
+    engine_version
+        The version of DuckDB that ran for the attempt; `None` if none did or it was not
+        recorded.
+    lakana_version
+        The version of Lakana that ran the attempt: a Python asset's own `lakana`, else the
+        worker's; `None` if it was not recorded.
     failure_code
         Why the attempt did not succeed, when it did not and the reason is known.
     """
@@ -683,6 +708,8 @@ class TaskHistoryEntry:
     peak_memory_bytes: int | None
     cpu_seconds: float | None
     bytes_read: int | None
+    engine_version: str | None
+    lakana_version: str | None
     failure_code: str | None
 
 
@@ -1321,6 +1348,8 @@ class RunService:
                     TaskAttempt.peak_memory_bytes,
                     TaskAttempt.cpu_seconds,
                     TaskAttempt.bytes_read,
+                    TaskAttempt.engine_version,
+                    TaskAttempt.lakana_version,
                 )
                 .join(TaskRun, TaskRun.id == TaskAttempt.task_run_id)
                 .where(TaskRun.run_id == run.id)
@@ -3104,6 +3133,8 @@ class RunService:
                 peak_memory_bytes=a.peak_memory_bytes,
                 cpu_seconds=a.cpu_seconds,
                 bytes_read=a.bytes_read,
+                engine_version=a.engine_version,
+                lakana_version=a.lakana_version,
                 failure_code=a.failure_code,
             )
             for a, run_id in page
@@ -3188,6 +3219,8 @@ class RunService:
                 peak_memory_bytes=a.peak_memory_bytes,
                 cpu_seconds=a.cpu_seconds,
                 bytes_read=a.bytes_read,
+                engine_version=a.engine_version,
+                lakana_version=a.lakana_version,
             )
             for a in self._session.scalars(
                 select(TaskAttempt)

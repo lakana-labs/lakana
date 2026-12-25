@@ -34,6 +34,7 @@ Returns: `ColumnMask`. The created column mask.
 |---|---|
 | `lakana.ValidationError` | If neither or both of `principal`/`group` is given, or `expression` fails validation. |
 | `lakana.NotFound` | If the named principal, group, or table does not exist. |
+| `lakana.Conflict` | If a row filter or column mask that someone the mask is for made for themselves reads the column (`code` is ``mask_read_by_policy``); the message names it. |
 
 ### `client.column_masks.list`
 
@@ -86,3 +87,4 @@ Revoke a column mask.
 | Error | When |
 |---|---|
 | `lakana.NotFound` | If no column mask of this id exists. |
+| `lakana.PermissionDenied` | Without `MANAGE_POLICY` on the instance, or if the column mask applies to you and you do not hold the `ADMIN` role (`code` is ``policy_applies_to_you``). |

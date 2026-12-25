@@ -227,6 +227,9 @@ class Environments:
             false.
         lakana.errors.Conflict
             If a repository is still deployed to it; undeploy first.
+        lakana.errors.PermissionDenied
+            Without `MANAGE_ENVIRONMENT`, or if a row filter or column mask in it applies to you
+            and you do not hold the `ADMIN` role (`code` is ``policy_applies_to_you``).
         lakana.errors.ValidationError
             If it is protected.
         """
@@ -355,6 +358,9 @@ class Environments:
     def set_protection(self, name: str, protected: bool) -> Environment:
         """Toggle an environment's protected flag.
 
+        Ending the protection needs the `ADMIN` role while a retention there would let go of a
+        table with a row filter or column mask that applies to you.
+
         Parameters
         ----------
         name
@@ -371,6 +377,9 @@ class Environments:
         ------
         lakana.errors.NotFound
             If no environment of this name exists.
+        lakana.errors.PermissionDenied
+            Without `MANAGE_ENVIRONMENT` on the instance, or when only an administrator may end the
+            protection (`code` is ``policy_applies_to_you``).
         """
         response = self._transport.request(
             ROUTES["environments.set_protection"],
@@ -384,7 +393,9 @@ class Environments:
 
         A table then expires `days` after its last activity (the later of its last change and
         its last recorded read), and never earlier than `days` after this call. Tables in a
-        protected environment never expire. Needs `MANAGE_ENVIRONMENT` on the environment.
+        protected environment never expire. Needs `MANAGE_ENVIRONMENT` on the environment, and the
+        `ADMIN` role to set or shorten it while a row filter or column mask on one of those tables
+        applies to you.
 
         Parameters
         ----------
@@ -402,6 +413,9 @@ class Environments:
         ------
         lakana.errors.NotFound
             If no environment of this name exists.
+        lakana.errors.PermissionDenied
+            Without `MANAGE_ENVIRONMENT`, or when only an administrator may set or shorten it
+            (`code` is ``policy_applies_to_you``).
         lakana.errors.ValidationError
             If `days` is out of range, or the environment is protected.
         """

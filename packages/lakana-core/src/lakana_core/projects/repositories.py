@@ -32,6 +32,7 @@ from lakana_core.errors import (
     NotFoundError,
     ValidationError,
 )
+from lakana_core.grants.admin import holds_instance_admin, require_admin_role
 from lakana_core.identifiers import (
     is_secret_name,
     refuse_hidden_characters,
@@ -47,7 +48,7 @@ from lakana_core.models import (
     RepositoryKind,
 )
 from lakana_core.projects.git_input import resolve_local_path, validate_ref, validate_repo_url
-from lakana_core.projects.lookups import live_environment_names
+from lakana_core.projects.lookups import ADMIN_BINDING_CODE, live_environment_names
 from lakana_core.projects.probes import known_hosts_fingerprints
 from lakana_core.secrets.uses import (
     SecretBindingRefused,
@@ -62,6 +63,17 @@ UPDATABLE_FIELDS = frozenset(
     {"url", "credential_secret", "credential_username", "ssh_known_hosts", "default_ref"}
 )
 """What `PATCH /repositories/{name}` may change. Name and kind are fixed."""
+
+CODE_FIELDS = ("url", "default_ref", "ssh_known_hosts")
+"""The fields that decide which code a deploy fetches: where from, which branch or tag when the
+deploy names none, and which SSH server counts as that address."""
+
+ADMIN_BOUND_REPOSITORY = (
+    "Runs of repository {name!r} write as an administrator's service account, so only an "
+    "administrator may change its URL, default ref or known hosts. Ask someone with the ADMIN "
+    "role on the instance."
+)
+"""The refusal of a change to one of `CODE_FIELDS` (`{name}`: the repository)."""
 
 _TOKEN = re.compile(r"\A[^\x00-\x20\x7f-\x9f:\ud800-\udfff]{1,255}\Z")
 """A user name for a git host: no space, control, ``:`` or lone surrogate (which PostgreSQL
@@ -413,7 +425,9 @@ class RepositoryService:
         Raises
         ------
         PermissionDenied
-            Without `MANAGE_REPOSITORY`.
+            Without `MANAGE_REPOSITORY`. With `ADMIN_BINDING_CODE`, if one of `CODE_FIELDS`
+            changes while the runs of a deployment of the repository write as an administrator's
+            service account and `p` is not an administrator.
         SecretBindingRefused
             A `PermissionDenied`: the URL changes while a secret is bound to the repository and
             `p` may not manage secrets in its environment, or the new `credential_secret` names
@@ -437,6 +451,10 @@ class RepositoryService:
         if "url" in changes and changes["url"] is None:
             raise ValidationError("url cannot be cleared.")
         repo = self.lock(repo)
+        if any(
+            field in changes and changes[field] != getattr(repo, field) for field in CODE_FIELDS
+        ):
+            self._require_admin_for_admin_binding(p, repo)
         previous_url, previous_secret = repo.url, repo.credential_secret
         try:
             for field, value in changes.items():
@@ -486,6 +504,40 @@ class RepositoryService:
             self._session.rollback()
             raise NotFoundError(f"No repository named {name!r}.") from None
         return repo
+
+    def _require_admin_for_admin_binding(self, p: PrincipalRef, repo: Repository) -> None:
+        """Ask for the `ADMIN` role while a deployment runs as an administrator's account.
+
+        Parameters
+        ----------
+        p
+            The acting principal, already authorized to manage repositories.
+        repo
+            The repository, locked and not changed yet.
+
+        Raises
+        ------
+        PermissionDenied
+            With `ADMIN_BINDING_CODE`.
+        """
+        bound = self._session.scalars(
+            select(EnvironmentDeployment.run_as_principal_id)
+            .where(
+                EnvironmentDeployment.repository_id == repo.id,
+                EnvironmentDeployment.run_as_principal_id.is_not(None),
+            )
+            .distinct()
+        ).all()
+        if any(account and holds_instance_admin(self._session, account) for account in bound):
+            require_admin_role(
+                self._session,
+                self._authz,
+                p,
+                action=Action.MANAGE_REPOSITORY,
+                securable=Securable.instance_scope(),
+                code=ADMIN_BINDING_CODE,
+                message=ADMIN_BOUND_REPOSITORY.format(name=repo.name),
+            )
 
     def delete(self, p: PrincipalRef, name: str) -> None:
         """Delete a repository and its deploy history.

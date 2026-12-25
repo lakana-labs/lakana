@@ -72,6 +72,8 @@ from lakana_core.models import (
     TaskRun,
     WriteMode,
 )
+from lakana_core.policy.resolver import PolicyResolver
+from lakana_core.policy.row_filters import RowFilterService
 from lakana_core.runs.selection import Selection
 from lakana_core.runs.service import NO_RUN_PRINCIPAL_MESSAGE, ActiveRunError, RunService
 
@@ -301,6 +303,36 @@ def test_rebuild_needs_drop_table_and_run(
         )
 
     _assert_intact(session, table_id)
+
+
+@pytest.mark.parametrize("seen_at_first", [True, False], ids=["there before", "lands meanwhile"])
+def test_rebuild_while_a_row_filter_on_the_table_applies_to_you_drops_nothing(
+    session: Session,
+    tmp_path: Path,
+    principal: PrincipalRef,
+    monkeypatch: pytest.MonkeyPatch,
+    seen_at_first: bool,
+) -> None:
+    """A rebuild drops the table, so it asks for the same role as a drop; no run is queued."""
+    if not seen_at_first:
+        monkeypatch.setattr(PolicyResolver, "any_applies", lambda *_, **__: False)
+    catalog = _catalog(session, tmp_path)
+    table_id = _managed(catalog, principal)
+    deploy_assets(session, "dev", "analytics", {"silver.clean": {}})
+    RowFilterService(session, AllowAllAuthorization(), catalog).create(
+        principal,
+        principal=principal.name,
+        environment="dev",
+        namespace="silver",
+        table="clean",
+        expression="false",
+    )
+    authz = ActionAllowList(Action.DROP_TABLE, Action.RUN)
+    with pytest.raises(PermissionDenied, match="rebuilding the table") as refused:
+        _rebuild(session, catalog, authz).rebuild(principal, _CLEAN, reason=_REASON)
+    assert refused.value.code == "policy_applies_to_you"
+    _assert_intact(session, table_id)
+    assert session.scalars(select(Run)).all() == []
 
 
 def test_rebuild_names_the_file_only_to_a_caller_who_may_read_the_table(

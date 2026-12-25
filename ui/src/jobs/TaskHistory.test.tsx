@@ -35,6 +35,8 @@ const THIS_FAILED = aHistoryEntry({
   peak_memory_bytes: 412_000_000,
   cpu_seconds: 23,
   bytes_read: 81_000_000,
+  engine_version: "2.0.1",
+  lakana_version: "0.26.0",
   failure_code: "build_failed",
 });
 
@@ -49,6 +51,8 @@ const THIS_TIMED_OUT = aHistoryEntry({
   peak_memory_bytes: 398_000_000,
   cpu_seconds: 19,
   bytes_read: 64_000_000,
+  engine_version: "2.0.1",
+  lakana_version: "0.26.0",
   failure_code: "timeout",
 });
 
@@ -66,6 +70,8 @@ const OLDEST = aHistoryEntry({
   peak_memory_bytes: 287_000_000,
   cpu_seconds: 15,
   bytes_read: 69_000_000,
+  engine_version: "2.0.1",
+  lakana_version: "0.26.0",
 });
 
 /**
@@ -159,6 +165,7 @@ describe("TaskHistory", () => {
       "Peak memory",
       "Processor time",
       "Bytes read",
+      "Versions",
       "Open",
     ]);
     const [first, second, third] = rows(list) as [HTMLElement, HTMLElement, HTMLElement];
@@ -218,6 +225,8 @@ describe("TaskHistory", () => {
       peak_memory_bytes: null,
       cpu_seconds: null,
       bytes_read: null,
+      engine_version: null,
+      lakana_version: null,
     });
     open(page([...entries, unmeasured]));
 
@@ -238,6 +247,7 @@ describe("TaskHistory", () => {
       "–Not measured",
       "–Not measured",
       "–Not measured",
+      "Not recorded",
       "›",
     ]);
     // A status this interface has no word for is the other state, named as the server sent it,

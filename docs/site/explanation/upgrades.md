@@ -786,6 +786,83 @@ Help, the reference and every message show the new names only.
 `--all` now means "every item" wherever it stays: `lakana audit list`,
 `lakana artifact open-upload list` and `lakana connection test`.
 
+### Some changes now need an administrator (breaking)
+
+These answer `403` for someone who holds the action but not the `ADMIN` role on the instance:
+
+| Change | Code |
+|---|---|
+| Revoke a row filter or column mask that applies to you, directly or through a group | `policy_applies_to_you` |
+| Drop or rebuild a table, or delete an environment, with a row filter or column mask that applies to you | `policy_applies_to_you` |
+| Set or shorten the retention of a table with a row filter or column mask that applies to you, or of an environment that holds one without a retention of its own | `policy_applies_to_you` |
+| End the protection of an environment while a retention there would let go of a table with a row filter or column mask that applies to you | `policy_applies_to_you` |
+| Create a row filter or column mask for yourself, or a group of yours, that reads a column masked for you | `policy_reads_masked_column` |
+| Deactivate an administrator | `admin_deactivation_needs_admin` |
+| Let runs write as a service account that is an administrator (`lakana deployment set-run-as`) | `admin_binding_needs_admin` |
+| Change the URL, default ref or known hosts of a repository whose runs write as such an account (`lakana repo update`) | `admin_binding_needs_admin` |
+
+**Check before you upgrade.** `lakana row-filter list` and `lakana column-mask list` show who each
+policy is for; both take `--principal` or `--group`.
+
+- **A clean-up job that drops tables or environments, or sets retentions.** It fails where a row filter or column mask
+  applies to its service account, also through a group of everyone. Make the policy for a group
+  without that account, or take the account out of the group.
+- **Owners who drop or rebuild their own tables.** Someone a policy on the table names asks an
+  administrator to do it, or to revoke the policy first.
+- **Retentions.** The same people ask an administrator to set or shorten one. They still make it longer
+  or remove it themselves, and a retention set before the upgrade stays. Before they end an
+  environment's protection they turn off the retentions that apply to such a table, or ask an
+  administrator.
+- **Policy managers.** One who is masked cannot correct their own mask; an administrator creates the new
+  one and revokes the old one.
+- **Automation with an administrator's task or CI token.** Such a token never counts as an
+  administrator; use a personal token.
+
+[What only an administrator may
+do](../reference/access.md#what-only-an-administrator-may-do-whatever-else-you-hold) lists every case.
+A binding made before the upgrade stays.
+To find such bindings, compare the accounts that `lakana deployment --env ENV` shows (before the
+upgrade: `lakana deployments --env ENV`) with the holders of `ADMIN`: `lakana grant list --role ADMIN
+--kind INSTANCE`, and `lakana group members GROUP` for each group in that list.
+
+**A column mask waits for a policy that reads its column.** Creating a mask, on its own or in an
+access file, answers `409` (`mask_read_by_policy`) while a row filter or column mask that someone it is
+for made for themselves reads the column. The message names that policy. If it is still needed, an
+administrator creates the same one again, revokes the old one, and then creates the mask. Where an
+access file manages the environment, make that replacement with `--override-managed --reason`, then apply
+the file with the mask. If the policy is not needed any more, revoke it and create the mask; with an
+access file that takes two applies, first a file without the policy, then one with the mask ([the
+rule](../reference/access.md#what-only-an-administrator-may-do-whatever-else-you-hold)).
+
+**A task token needs an environment that exists.** `lakana task-token mint` (`POST
+/api/v1/task-tokens`) answers `404` for a name no environment has, and for an environment in which the
+caller holds nothing.
+
+**One administrator always remains** on SQLite too when two changes are made at the same moment.
+
+### Each query, attempt and snapshot names the versions that ran it
+
+Migration `0109` adds two columns that may be empty to the query runs and to the task attempts. It
+changes no row, so it is quick on a large instance too. From this release on, a query and an attempt
+keep the version of DuckDB and of Lakana that ran them, and a snapshot that Lakana writes has
+`lakana.version` and, when a query computed its rows, `lakana.engine-version` in its summary ([See
+which versions ran it](../how-to/find-a-run.md#see-which-versions-ran-it)). What ran before shows
+**Not recorded**. Upgrade the workers with the server: an older worker records no version.
+
+### One list of the names Lakana stores
+
+[Stored names](../reference/stored-names.md) lists every `lakana.*` name in a table's properties and
+snapshots.
+
+- **The record of the files an asset read** is sent under `lakana.files-read`. The server still
+  reads `lakana.files_read`, so a project locked to an earlier `lakana` needs no change. Upgrade the
+  server before you lock a project to this release: an older server does not know the new name.
+- **An Iceberg client's snapshot summary** may carry no `lakana.*` entry at all. Lakana removes
+  every one; the commit itself still goes through.
+- [The stability promise](../reference/stability.md#stored-formats) now says that the layout of data
+  files and the folders of the artifact store may change in any release. Read a table through the
+  catalog and an artifact through the API.
+
 ## Notes for 0.25.0
 
 ### Table names that end in two underscores and a word are Lakana's (breaking)

@@ -13,6 +13,7 @@ import json
 import uuid
 from datetime import UTC, datetime
 
+import pytest
 from core_test_helpers import FakeColumnCatalog, ensure_table
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -208,6 +209,7 @@ def test_revoke_pat_twice_is_idempotent(session: Session, principal: PrincipalRe
     assert len(_events_of(session, AuditEventType.PAT_REVOKED)) == 1
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_mint_records_task_token_minted_without_secret(
     session: Session, principal: PrincipalRef
 ) -> None:
@@ -233,6 +235,7 @@ def test_mint_records_task_token_minted_without_secret(
     assert minted.token not in json.dumps(events[0].detail)
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_revoke_records_task_token_revoked_without_secret(
     session: Session, principal: PrincipalRef
 ) -> None:
@@ -259,6 +262,7 @@ def test_revoke_records_task_token_revoked_without_secret(
     assert minted.token not in json.dumps(events[0].detail)
 
 
+@pytest.mark.usefixtures("named_environments")
 def test_revoke_task_token_twice_is_idempotent(session: Session, principal: PrincipalRef) -> None:
     """Revoking an already-revoked task token is a no-op: no second event, timestamp unchanged."""
     _make_instance_admin(session, principal.id)

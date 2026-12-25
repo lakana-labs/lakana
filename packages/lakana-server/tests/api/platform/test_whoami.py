@@ -1,5 +1,6 @@
 """Tests for `GET /api/v1/whoami` and `PATCH /api/v1/whoami`."""
 
+import pytest
 from fastapi.testclient import TestClient
 
 from lakana_core.auth import Action
@@ -33,6 +34,7 @@ def test_whoami_describes_a_pat_caller(client: TestClient) -> None:
     }
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_whoami_describes_a_task_token_callers_scope(client: TestClient) -> None:
     """A task-token caller also gets the token's environment and asset scope."""
     minted = client.post(
@@ -63,7 +65,7 @@ def test_whoami_describes_a_task_token_callers_scope(client: TestClient) -> None
         "may_deploy": False,
         "secret_environments": [],
         "manage_policy": False,
-        "reads_environments": False,
+        "reads_environments": True,
         "instance_actions": [],
         "managed_environments": [],
         "picture": None,
@@ -113,6 +115,7 @@ def test_a_person_sets_their_language_and_whoami_shows_it(client: TestClient) ->
     assert reset.json()["language"] is None
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_a_task_token_may_not_set_a_language(client: TestClient) -> None:
     """A task token is refused with the token to use instead."""
     response = client.patch(

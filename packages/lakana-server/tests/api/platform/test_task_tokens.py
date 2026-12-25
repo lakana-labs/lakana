@@ -20,7 +20,7 @@ from lakana_core.models import AuditEvent, AuditEventType, Base, Grant, Principa
 from lakana_server.app import create_app
 from lakana_server.settings import ServerBootstrapConfig, Settings, TaskTokensConfig
 from tests.conftest import AUTH_HEADER
-from tests.server_test_helpers import session_headers, signed_in
+from tests.server_test_helpers import create_environment, session_headers, signed_in
 
 
 @contextmanager
@@ -87,6 +87,7 @@ def test_task_tokens_config_rejects_a_non_positive_max_ttl() -> None:
         TaskTokensConfig(max_ttl_seconds=0)
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_mint_a_task_token_that_authenticates(client: TestClient) -> None:
     """A minted task token authenticates but cannot pass an instance-scoped check."""
     minted = client.post(
@@ -151,6 +152,7 @@ def _mint(client: TestClient) -> dict[str, str]:
     return minted.json()
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_delete_revokes_a_task_token_over_http(client: TestClient) -> None:
     """`DELETE /api/v1/task-tokens/{key_id}` revokes it; the token stops authenticating."""
     minted = _mint(client)
@@ -164,6 +166,7 @@ def test_delete_revokes_a_task_token_over_http(client: TestClient) -> None:
     assert denied.status_code == 401
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_delete_is_idempotent_and_audited_once(client: TestClient) -> None:
     """A second revoke is a 204 no-op and records no second `TASK_TOKEN_REVOKED` event."""
     key_id = _mint(client)["key_id"]
@@ -186,6 +189,7 @@ def test_delete_404s_for_an_unknown_key_id(client: TestClient) -> None:
     assert response.status_code == 404, response.text
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_a_task_token_cannot_revoke_task_tokens(client: TestClient) -> None:
     """Revoking needs `MINT_TASK_TOKEN`, an instance-scoped action a task token never passes."""
     victim = _mint(client)["key_id"]
@@ -197,6 +201,7 @@ def test_a_task_token_cannot_revoke_task_tokens(client: TestClient) -> None:
     assert response.status_code == 403, response.text
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_an_expired_task_token_is_rejected_via_the_api(
     client: TestClient, settings: Settings
 ) -> None:
@@ -261,6 +266,7 @@ def test_mint_accepts_a_ttl_above_86400_when_the_configured_max_allows_it(
     `TaskTokenService.mint` is now the only enforcer of the upper bound.
     """
     with _client_with_max_ttl(tmp_path, 100_000) as client:
+        create_environment(client, "dev")
         response = client.post(
             "/api/v1/task-tokens",
             headers=AUTH_HEADER,
@@ -332,6 +338,7 @@ def test_task_token_cannot_read_a_run_the_admin_pat_submitted(client: TestClient
     assert response.status_code == 404
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_a_rest_request_cannot_produce_a_bound_token(client: TestClient) -> None:
     """No request schema accepts `task_run_id` or `claim`."""
     response = client.post(
@@ -354,6 +361,7 @@ def test_a_rest_request_cannot_produce_a_bound_token(client: TestClient) -> None
         assert (row.task_run_id, row.claim) == (None, None)
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_mint_for_another_principal_needs_the_admin_role(client: TestClient) -> None:
     """Over REST: `MINT_TASK_TOKEN` alone mints only for the caller."""
     for name in ("minter", "worker-1"):
@@ -361,12 +369,14 @@ def test_mint_for_another_principal_needs_the_admin_role(client: TestClient) -> 
             "/api/v1/principals", headers=AUTH_HEADER, json={"name": name, "type": "USER"}
         )
         assert created.status_code == 201, created.text
-    granted = client.post(
-        "/api/v1/grants",
-        headers=AUTH_HEADER,
-        json={"principal": "minter", "action": "MINT_TASK_TOKEN", "kind": "INSTANCE"},
-    )
-    assert granted.status_code < 300, granted.text
+    for grant in (
+        {"action": "MINT_TASK_TOKEN", "kind": "INSTANCE"},
+        {"action": "READ_ENVIRONMENT", "kind": "ENVIRONMENT", "environment": "dev"},
+    ):
+        granted = client.post(
+            "/api/v1/grants", headers=AUTH_HEADER, json={"principal": "minter", **grant}
+        )
+        assert granted.status_code < 300, granted.text
     issued = client.post(
         "/api/v1/principals/minter/tokens", headers=AUTH_HEADER, json={"name": "minter"}
     )
@@ -388,7 +398,7 @@ def test_mint_for_another_principal_needs_the_admin_role(client: TestClient) -> 
 
 
 def _minter_headers(client: TestClient) -> dict[str, str]:
-    """Create a principal holding only `MINT_TASK_TOKEN` and return its PAT header.
+    """Create a principal holding `MINT_TASK_TOKEN` and reading `dev`, and return its PAT header.
 
     Parameters
     ----------
@@ -404,18 +414,21 @@ def _minter_headers(client: TestClient) -> dict[str, str]:
         "/api/v1/principals", headers=AUTH_HEADER, json={"name": "minter", "type": "USER"}
     )
     assert created.status_code == 201, created.text
-    granted = client.post(
-        "/api/v1/grants",
-        headers=AUTH_HEADER,
-        json={"principal": "minter", "action": "MINT_TASK_TOKEN", "kind": "INSTANCE"},
-    )
-    assert granted.status_code < 300, granted.text
+    for grant in (
+        {"action": "MINT_TASK_TOKEN", "kind": "INSTANCE"},
+        {"action": "READ_ENVIRONMENT", "kind": "ENVIRONMENT", "environment": "dev"},
+    ):
+        granted = client.post(
+            "/api/v1/grants", headers=AUTH_HEADER, json={"principal": "minter", **grant}
+        )
+        assert granted.status_code < 300, granted.text
     issued = client.post(
         "/api/v1/principals/minter/tokens", headers=AUTH_HEADER, json={"name": "minter"}
     )
     return {"Authorization": f"Bearer {issued.json()['token']}"}
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_the_mint_refusal_is_audited_and_does_not_reveal_whether_the_target_exists(
     client: TestClient,
 ) -> None:
@@ -449,6 +462,7 @@ def test_the_mint_refusal_is_audited_and_does_not_reveal_whether_the_target_exis
     assert {d["action"] for d in details} == {"MINT_TASK_TOKEN"}
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_revoke_of_another_principals_token_needs_the_admin_role(client: TestClient) -> None:
     """`MINT_TASK_TOKEN` alone revokes only a token minted for the caller."""
     minter = _minter_headers(client)
@@ -481,6 +495,7 @@ def test_revoke_of_another_principals_token_needs_the_admin_role(client: TestCli
     assert {d["operation"] for d in details} == {"revoke"}
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_a_task_token_cannot_mint_at_all(client: TestClient) -> None:
     """A task token is refused `MINT_TASK_TOKEN` even for itself, whoever its principal is."""
     minter = _minter_headers(client)
@@ -499,6 +514,7 @@ def test_a_task_token_cannot_mint_at_all(client: TestClient) -> None:
             assert "Task tokens may not MINT_TASK_TOKEN." in refused.text
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_an_overlong_principal_name_is_rejected_at_the_schema(client: TestClient) -> None:
     """The refusal's audit row stores the caller-supplied subject, so its length is bounded."""
     minter = _minter_headers(client)
@@ -513,6 +529,7 @@ def test_an_overlong_principal_name_is_rejected_at_the_schema(client: TestClient
     assert at_limit.status_code == 403
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_get_task_tokens_never_holds_a_secret(client: TestClient) -> None:
     """The list names key ids and scopes; no token value and no `secret_hash` anywhere."""
     minted = _mint(client)
@@ -530,6 +547,7 @@ def test_get_task_tokens_never_holds_a_secret(client: TestClient) -> None:
     assert response.json()["next_cursor"] is None
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_get_task_tokens_pages_and_filters_by_environment(client: TestClient) -> None:
     """`limit` and `next_cursor` page; an environment no token names answers no row."""
     for environment in ("dev", "dev", "prod"):
@@ -563,6 +581,7 @@ def test_get_task_tokens_pages_and_filters_by_environment(client: TestClient) ->
     )
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_get_task_tokens_from_a_browser_session(browser_client: TestClient) -> None:
     """An administrator's session lists the task tokens."""
     _mint(browser_client)
@@ -574,6 +593,7 @@ def test_get_task_tokens_from_a_browser_session(browser_client: TestClient) -> N
     assert len(response.json()["items"]) == 1
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_an_administrator_revokes_a_task_token_from_a_browser_session(
     browser_client: TestClient,
 ) -> None:
@@ -607,6 +627,7 @@ def test_minting_from_a_browser_is_still_refused(browser_client: TestClient) -> 
     assert response.json()["code"] == "token_only_route"
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_a_non_administrators_session_cannot_revoke_anothers_task_token(
     browser_client: TestClient,
 ) -> None:
@@ -642,6 +663,7 @@ def test_a_non_administrators_session_cannot_revoke_anothers_task_token(
     assert len(browser_client.get("/api/v1/task-tokens", headers=AUTH_HEADER).json()["items"]) == 1
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_revoking_the_personal_token_that_minted_a_task_token_ends_it(
     client: TestClient,
 ) -> None:
@@ -674,6 +696,7 @@ def test_revoking_the_personal_token_that_minted_a_task_token_ends_it(
     ] == [(child.json()["key_id"], "pat_revoked", pat_key_id)]
 
 
+@pytest.mark.usefixtures("served_environments")
 def test_a_service_accounts_task_token_ends_with_its_personal_token_over_rest(
     client: TestClient,
 ) -> None:
@@ -682,12 +705,14 @@ def test_a_service_accounts_task_token_ends_with_its_personal_token_over_rest(
         "/api/v1/principals", headers=AUTH_HEADER, json={"name": "etl", "type": "SERVICE_ACCOUNT"}
     )
     assert created.status_code == 201, created.text
-    granted = client.post(
-        "/api/v1/grants",
-        headers=AUTH_HEADER,
-        json={"principal": "etl", "action": "MINT_TASK_TOKEN", "kind": "INSTANCE"},
-    )
-    assert granted.status_code < 300, granted.text
+    for grant in (
+        {"action": "MINT_TASK_TOKEN", "kind": "INSTANCE"},
+        {"action": "READ_ENVIRONMENT", "kind": "ENVIRONMENT", "environment": "dev"},
+    ):
+        granted = client.post(
+            "/api/v1/grants", headers=AUTH_HEADER, json={"principal": "etl", **grant}
+        )
+        assert granted.status_code < 300, granted.text
     issued = client.post("/api/v1/principals/etl/tokens", headers=AUTH_HEADER, json={"name": "etl"})
     assert issued.status_code == 201, issued.text
     child = client.post(

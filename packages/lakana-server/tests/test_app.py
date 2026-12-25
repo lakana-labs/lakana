@@ -214,6 +214,7 @@ def test_get_principal_rejects_a_pat_shaped_header_with_the_wrong_secret(
         )
 
 
+@pytest.mark.usefixtures("named_environment")
 def test_get_principal_accepts_a_real_task_token(session: Session) -> None:
     """A task token actually minted via TaskTokenService authenticates as its principal."""
     admin = ensure_bootstrap_principal(session, "admin")

@@ -187,6 +187,7 @@
     "region": "Attempts of {{asset}}",
     "none": "No attempt yet.",
     "notMeasured": "Not measured",
+    "noVersions": "Not recorded",
     "columns": {
       "attempt": "Attempt",
       "worker": "Worker",
@@ -197,7 +198,8 @@
       "failure": "Failure",
       "memory": "Peak memory",
       "cpu": "Processor time",
-      "read": "Bytes read"
+      "read": "Bytes read",
+      "versions": "Versions"
     },
     "outcomes": {
       "running": "Running",

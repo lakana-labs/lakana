@@ -1715,6 +1715,11 @@ class QueryStatus:
     bytes_read
         Bytes DuckDB read for the query (its `io.total_bytes_read` metric); `None` if unknown,
         such as when DuckDB answered from file metadata.
+    engine_version
+        The version of DuckDB that ran for the query; `None` if none did or it was not
+        recorded.
+    lakana_version
+        The version of Lakana that ran the query; `None` if it was not recorded.
     result_parts
         How many parts a task's read stored its result in (`batch_rows`), numbered from 0 and
         read with `QueryRun.result_part`; `None` for a result stored whole.
@@ -1746,6 +1751,8 @@ class QueryStatus:
     cpu_seconds: float | None = None
     bytes_read: int | None = None
     result_parts: int | None = None
+    engine_version: str | None = None
+    lakana_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -3954,6 +3961,12 @@ class TaskHistoryEntry:
         Processor time in seconds; ``None`` if it was not measured.
     bytes_read
         Bytes read; ``None`` if unknown.
+    engine_version
+        The version of DuckDB that ran for the attempt; `None` if none did or it was not
+        recorded.
+    lakana_version
+        The version of Lakana that ran the attempt: a Python asset's own `lakana`, else the
+        worker's; `None` if it was not recorded.
     failure_code
         Why the attempt failed, when it did and the reason is known; otherwise ``None``.
     """
@@ -3968,6 +3981,8 @@ class TaskHistoryEntry:
     cpu_seconds: float | None
     bytes_read: int | None
     failure_code: str | None
+    engine_version: str | None = None
+    lakana_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -4041,6 +4056,8 @@ class ImpactWarning:
     message: str
 
 
+# The fields repeat those of `TaskAttempt`, whose help shows each one with its meaning.
+# jscpd:ignore-start
 @dataclass(frozen=True)
 class AttemptResources:
     """What one attempt of a task used.
@@ -4055,14 +4072,23 @@ class AttemptResources:
         Processor time the attempt used, in seconds; `None` if it was not measured.
     bytes_read
         Bytes DuckDB read (a query) or the SDK readers read (a Python task); `None` if unknown.
+    engine_version
+        The version of DuckDB that ran for the attempt; `None` if none did or it was not
+        recorded.
+    lakana_version
+        The version of Lakana that ran the attempt: a Python asset's own `lakana`, else the
+        worker's; `None` if it was not recorded.
     """
 
     attempt: int
     peak_memory_bytes: int | None = None
     cpu_seconds: float | None = None
     bytes_read: int | None = None
+    engine_version: str | None = None
+    lakana_version: str | None = None
 
 
+# jscpd:ignore-end
 @dataclass(frozen=True)
 class RunTask:
     """One task run of a run.
@@ -4560,6 +4586,12 @@ class TaskAttempt:
         Processor time the attempt used, in seconds; `None` if it was not measured.
     bytes_read
         Bytes DuckDB read (a query) or the SDK readers read (a Python task); `None` if unknown.
+    engine_version
+        The version of DuckDB that ran for the attempt; `None` if none did or it was not
+        recorded.
+    lakana_version
+        The version of Lakana that ran the attempt: a Python asset's own `lakana`, else the
+        worker's; `None` if it was not recorded.
     """
 
     attempt: int
@@ -4573,6 +4605,8 @@ class TaskAttempt:
     peak_memory_bytes: int | None = None
     cpu_seconds: float | None = None
     bytes_read: int | None = None
+    engine_version: str | None = None
+    lakana_version: str | None = None
 
 
 @dataclass(frozen=True)

@@ -40,6 +40,10 @@ opens at the **Dropped** view of the table's namespace and says "Dropped gold.sa
 protected environment the dialog also asks why you break the protection of the environment, the
 same reason `--break-glass` takes.
 
+If a row filter or column mask on the table applies to you, only an administrator may drop it,
+rebuild it or delete its environment, because each takes the policy away
+([the rule](../reference/access.md#what-only-an-administrator-may-do-whatever-else-you-hold)).
+
 If the drop is refused, or the passkey touch fails, the dialog stays open with the server's
 sentence and nothing is dropped; **Cancel** closes it.
 

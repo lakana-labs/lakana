@@ -400,6 +400,9 @@ class Principals:
         ------
         lakana.errors.NotFound
             If no principal of this name exists.
+        lakana.errors.PermissionDenied
+            Without `MANAGE_PRINCIPAL` on the instance, or if the principal is an administrator and
+            you are not (`code` is ``admin_deactivation_needs_admin``).
         """
         self._transport.request(
             ROUTES["principals.deactivate"],

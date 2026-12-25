@@ -116,6 +116,69 @@ What the answer takes into account:
   something exists. A principal that does not exist is `404` for an administrator and `403` for
   everyone else, the same answer as for one that exists.
 
+### What only an administrator may do, whatever else you hold
+
+Some changes need the `ADMIN` role on the instance because of what they concern, also for someone
+who holds the action. The role may come directly or through a group; a task or CI token never has it.
+
+| Change | Action that otherwise allows it | When it needs `ADMIN` | Code of the `403` |
+|---|---|---|---|
+| Revoke a row filter or column mask | `MANAGE_POLICY` | it applies to you, directly or through a group | `policy_applies_to_you` |
+| Drop or rebuild a table | `DROP_TABLE` | a row filter or column mask on it applies to you: the drop would take it away | `policy_applies_to_you` |
+| Delete an environment | `MANAGE_ENVIRONMENT` | a row filter or column mask in it applies to you | `policy_applies_to_you` |
+| Set or shorten the retention of a table | `DROP_TABLE`, or being its owner | a row filter or column mask on it applies to you: the retention would let the table go with it | `policy_applies_to_you` |
+| Set or shorten the retention of an environment | `MANAGE_ENVIRONMENT` | a row filter or column mask on a table without a retention of its own applies to you | `policy_applies_to_you` |
+| End the protection of an environment | `MANAGE_ENVIRONMENT` on the instance | a retention there would let go of a table with a row filter or column mask that applies to you | `policy_applies_to_you` |
+| Create a row filter or column mask | `MANAGE_POLICY` | it applies to you and its expression reads a column that is masked for you (a second mask on that same column needs nothing more) | `policy_reads_masked_column` |
+| Deactivate a principal | `MANAGE_PRINCIPAL` | it is an administrator | `admin_deactivation_needs_admin` |
+| Bind the service account that runs write as | `MANAGE_ENVIRONMENT` | the account is an administrator | `admin_binding_needs_admin` |
+| Change a repository's URL, default ref or known hosts | `MANAGE_REPOSITORY` | runs of one of its deployments write as an administrator's service account | `admin_binding_needs_admin` |
+
+Each refusal is in the audit log as `AUTHORIZATION_DENIED` with the code as its `reason`. Any other
+row filter or column mask for yourself needs `MANAGE_POLICY` alone, and clearing a binding
+`MANAGE_ENVIRONMENT` alone. A drop or a retention is judged by the policies there are at that
+moment: one that is being created at the same time counts, or finds the table gone (`404`).
+
+A retention is shorter when it has fewer days than the one that applies now, when its fixed day is
+earlier, or when a fixed day replaces a number of days (use no longer moves it). Setting one where
+none applies counts too. A longer one, `--never`, turning an environment's off and the value that is
+already there need nothing more. A retention that was set before the policy existed stays in force: an
+administrator who adds a policy to such a table can keep the table with `lakana table retention
+NAMESPACE.TABLE --never`.
+
+The permissions of a principal (`lakana access explain`) do not show these cases: they answer for the
+action, and whether an administrator is needed depends on what the change concerns.
+
+A column mask waits for the policy that reads its column. If someone the mask is for has made a row
+filter or column mask for themselves that reads the column, creating the mask answers `409` with the
+code `mask_read_by_policy` and names that policy, for an administrator and for an access file too.
+If the policy is still needed, an administrator first creates the same one again, then revokes the old
+one, and then creates the mask, so that nobody sees more in between. Where an access file manages the
+environment, make that replacement with `--override-managed --reason`, then apply the file with the mask.
+
+If the policy is not needed any more, revoke it and create the mask. An access file cannot do both in
+one apply, because it adds before it removes: apply a file without the policy first, then one with the
+mask.
+
+A policy that someone else made for them, or that an administrator made, does not stand in the way: a
+filter may use a column its readers never see.
+
+**What a person or service account that a policy names cannot do itself**, and what to do
+instead:
+
+| What stops | What to do instead |
+|---|---|
+| Dropping or rebuilding that table, also as its owner | Ask an administrator to do it, or to revoke the policy first. |
+| Setting or shortening that table's retention, also as its owner, or its environment's | Ask an administrator to do it. A longer retention, or none, you set yourself. |
+| Ending the protection of the environment the table is in, while a retention applies to the table | Turn that retention off first (`lakana table retention --never`, `lakana env retention --off`), or ask an administrator. |
+| Deleting the environment the table is in | Ask an administrator to do it, or to revoke the policy first. |
+| A clean-up job whose account the policy reaches, for example through a group of everyone | Make the policy for a group without the clean-up account, or take the account out of the group. |
+| Correcting a mask or filter on yourself, as a policy manager | An administrator creates the new one and revokes the old one. |
+| Any of these with an administrator's task or CI token | Use a personal token of the administrator, or their session. |
+
+One administrator always remains: of two changes at the same moment that would together remove the
+last two, the second gets `409`.
+
 ## Principals and groups
 
 `--search` (`q`) lists the principals or groups whose name contains the text, in any letter case;
@@ -216,6 +279,9 @@ token names gives an empty list, not an error. A listed task token says its `key
 task, the `run_id`, `job` and `asset` (all empty for a token minted over REST). It never says the
 token's value. `--limit` and `--cursor` page it, as with `token list --every-owner`. Anyone who is not an
 administrator, and a task or CI token, gets `403`.
+
+A task token is minted only for an environment that exists. For one that does not, `lakana
+task-token mint` gets `404`, and the same for one in which you hold nothing.
 
 An administrator may revoke any task token from the web interface, under Access, Tokens. A person
 may revoke only a task token minted for themselves over REST, as before. Minting stays with

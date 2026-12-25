@@ -52,9 +52,11 @@ from types import TracebackType
 import pyarrow as pa
 
 from lakana_core.runs.resources import AttemptResources, valid_count
+from lakana_core.versions import MAX_VERSION_LENGTH, valid_version
 from lakana_worker.processes import remove_private_tree, signal_group
 from lakana_worker.query_protocol import (
     END_OF_STREAM,
+    ENGINE_FILE,
     EXIT_FAILED,
     INTERNAL,
     MAX_ERROR_LINE_BYTES,
@@ -282,6 +284,7 @@ class QueryChild:
         self._cancel_poll_failed = False
         self._resources = AttemptResources()
         self._watched: int | None = None
+        self._engine_version: str | None = None
         self.reason: StopReason | None = None
         self.killed = False
         self.detail: str | None = None
@@ -311,6 +314,14 @@ class QueryChild:
         lived to say.
         """
         return self._resources
+
+    @property
+    def engine_version(self) -> str | None:
+        """The version of DuckDB the child said it runs, once its result has begun or it ended."""
+        if self._engine_version is None and self._directory is not None:
+            raw = self._read_own(ENGINE_FILE, MAX_VERSION_LENGTH)
+            self._engine_version = valid_version(raw.decode("utf-8", "replace") if raw else None)
+        return self._engine_version
 
     def note_resident(self, size: int) -> None:
         """Record the size the memory watchdog measured, for a child it is about to kill.
@@ -875,17 +886,50 @@ class QueryChild:
         Returns
         -------
         AttemptResources
-            Processor time, peak memory and bytes read; any may be unknown.
+            Processor time, peak memory, bytes read and the engine; any may be unknown.
         """
         if usage is None:
-            return AttemptResources()
+            return AttemptResources(engine_version=self.engine_version)
         measured = from_rusage(usage, _PLATFORM)
         told = self._told()
         peak = peak_memory(
             reported=valid_count(told.get("peak_memory_bytes")),
             watched=self._watched,
         )
-        return AttemptResources(peak, measured.cpu_seconds, valid_count(told.get("bytes_read")))
+        return AttemptResources(
+            peak,
+            measured.cpu_seconds,
+            valid_count(told.get("bytes_read")),
+            engine_version=self.engine_version,
+        )
+
+    def _read_own(self, name: str, limit: int) -> bytes | None:
+        """Read a file the child wrote in its directory, bounded and never through a link.
+
+        Parameters
+        ----------
+        name
+            The file's name.
+        limit
+            The most bytes to accept.
+
+        Returns
+        -------
+        bytes or None
+            Its contents; `None` if it is missing, a link or longer than `limit`.
+        """
+        assert self._directory is not None  # nosec B101 -- a started child has a directory
+        try:
+            descriptor = os.open(
+                Path(self._directory, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            )
+            try:
+                raw = os.read(descriptor, limit + 1)
+            finally:
+                os.close(descriptor)
+        except OSError:
+            return None
+        return raw if len(raw) <= limit else None
 
     def _told(self) -> dict[str, object]:
         """Read what the child wrote about itself, with the file bounded and never followed.
@@ -895,17 +939,10 @@ class QueryChild:
         dict
             The document; empty if the file is missing, too long, a link or not a JSON object.
         """
-        assert self._directory is not None  # nosec B101 -- a reaped child was started in it
+        raw = self._read_own(USAGE_FILE, MAX_USAGE_BYTES)
         try:
-            descriptor = os.open(
-                Path(self._directory, USAGE_FILE), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-            )
-            try:
-                raw = os.read(descriptor, MAX_USAGE_BYTES + 1)
-            finally:
-                os.close(descriptor)
-            document = json.loads(raw) if len(raw) <= MAX_USAGE_BYTES else None
-        except (OSError, ValueError):
+            document = None if raw is None else json.loads(raw)
+        except ValueError:
             return {}
         return document if isinstance(document, dict) else {}
 
@@ -1102,7 +1139,8 @@ def run(
     Notes
     -----
     Whatever way the block ends, the reaped child's figures (`QueryChild.resources`) are added to
-    the current `lakana_worker.resources.usage_collector`, if there is one.
+    the current `lakana_worker.resources.usage_collector`, if there is one. The version of DuckDB
+    is in it before the block starts, so that a write in the block can name it.
     """
     child = QueryChild(
         make_request,
@@ -1112,14 +1150,16 @@ def run(
         argv=argv,
         directory_prefix=directory_prefix,
     )
+    collector = current_collector()
     try:
         with child:
             try:
                 reader = pa.ipc.open_stream(child)
             except (OSError, pa.ArrowException, MemoryError) as exc:
                 raise child.failed() from exc
+            if collector is not None:
+                collector.add(AttemptResources(engine_version=child.engine_version))
             yield reader.schema, BatchStream(child, reader)
     finally:
-        collector = current_collector()
         if collector is not None:
             collector.add(child.resources)

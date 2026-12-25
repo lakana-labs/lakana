@@ -135,6 +135,7 @@ from lakana_worker.own_peak import own_peak_bytes
 from lakana_worker.query_protocol import (
     BIND,
     CHECK,
+    ENGINE_FILE,
     EXIT_FAILED,
     EXIT_OK,
     EXIT_REFUSED,
@@ -1238,6 +1239,24 @@ def serve(
             session.close()
 
 
+def _write_new(path: str, text: str) -> None:
+    """Write a file for the worker; a failure only loses what it says.
+
+    Parameters
+    ----------
+    path
+        The file; it must not exist, and a symbolic link is not followed.
+    text
+        Its contents.
+    """
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, "w") as handle:
+            handle.write(text)
+    except OSError:
+        return
+
+
 def write_usage(path: str, bytes_read: int | None, peak_memory_bytes: int | None) -> None:
     """Write the figures the child measured about itself; a failure only loses them.
 
@@ -1250,13 +1269,7 @@ def write_usage(path: str, bytes_read: int | None, peak_memory_bytes: int | None
     peak_memory_bytes
         The child's own peak resident memory, or `None` where it cannot be read.
     """
-    document = json.dumps({"bytes_read": bytes_read, "peak_memory_bytes": peak_memory_bytes})
-    try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, "w") as handle:
-            handle.write(document)
-    except OSError:
-        return
+    _write_new(path, json.dumps({"bytes_read": bytes_read, "peak_memory_bytes": peak_memory_bytes}))
 
 
 def main(
@@ -1266,6 +1279,7 @@ def main(
     asked: threading.Event,
     parent: Callable[[], int] = os.getppid,
     usage_path: str | None = None,
+    engine_path: str | None = None,
 ) -> int:
     """Read the request, run it in a second thread, and report how it ended.
 
@@ -1285,6 +1299,8 @@ def main(
     usage_path
         Where to write the figures the child measured (`write_usage`) once the statement's
         thread has ended; `None` writes nothing.
+    engine_path
+        Where to write the version of DuckDB, before the statement runs; `None` writes nothing.
 
     Returns
     -------
@@ -1299,6 +1315,8 @@ def main(
     if parent() != request.parent_pid:
         stderr.write("the worker that started this query is gone\n")
         return EXIT_REFUSED
+    if engine_path is not None:
+        _write_new(engine_path, duckdb.__version__)
     session = Session()
     outcome: list[ErrorDocument | None] = []
     thread = threading.Thread(
@@ -1357,7 +1375,14 @@ def run_cli() -> NoReturn:
         # Not closed: closing flushes, and a reader that went away makes that raise again behind
         # the error document. `_stream` flushes a complete result; `os._exit` below ends the rest.
         stream = os.fdopen(stream_fd, "wb")
-        code = main(sys.stdin.buffer, stream, sys.stderr, asked, usage_path=USAGE_FILE)
+        code = main(
+            sys.stdin.buffer,
+            stream,
+            sys.stderr,
+            asked,
+            usage_path=USAGE_FILE,
+            engine_path=ENGINE_FILE,
+        )
     except Exception:
         traceback.print_exc(file=sys.stderr)
     finally:

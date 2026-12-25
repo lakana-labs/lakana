@@ -495,6 +495,12 @@ class Deployments:
         -------
         Deployment
             The deployment with its binding.
+
+        Raises
+        ------
+        lakana.errors.PermissionDenied
+            Without `MANAGE_ENVIRONMENT`, or if the account is an administrator and you are not
+            (`code` is ``admin_binding_needs_admin``).
         """
         response = self._transport.request(
             ROUTES["deployments.set_run_as"],

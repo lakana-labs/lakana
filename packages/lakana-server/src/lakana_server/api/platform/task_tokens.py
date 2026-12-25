@@ -107,7 +107,7 @@ def mint_task_token(
     assets named in the request. The answer holds the token's value, shown this once. Needs
     `MINT_TASK_TOKEN` on the instance; minting a token for a principal other than yourself
     also needs the `ADMIN` role (403 otherwise). Answers 404 when the principal or
-    environment does not exist.
+    environment does not exist, and the same for an environment the caller holds nothing in.
 
     Parameters
     ----------

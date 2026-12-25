@@ -27,6 +27,7 @@ from scripts.reference.sdk import (
     sdk_stem,
 )
 from scripts.reference.settings import SETTINGS_PAGE, render_settings
+from scripts.reference.stored_names import STORED_NAMES_PAGE, render_stored_names
 from scripts.reference.text import REGENERATE, ROOT, SITE_PREFIX
 
 OWNED_DIRS: tuple[str, ...] = (
@@ -120,6 +121,7 @@ def real_pages(root: Path = ROOT) -> dict[str, str]:
     from lakana.client import Client
     from lakana_core.config import Settings as CoreSettings
     from lakana_core.deprecation import RENAMED_SETTINGS
+    from lakana_core.stored_names import STORED_NAMES
     from lakana_server.api.iceberg.router import router as iceberg_router
     from lakana_server.app import ROUTERS
     from lakana_server.settings import Settings as ServerSettings
@@ -146,6 +148,7 @@ def real_pages(root: Path = ROOT) -> dict[str, str]:
         SITE_PREFIX + SETTINGS_PAGE: render_settings(
             [("server", ServerSettings), ("worker", CoreSettings)], RENAMED_SETTINGS
         ),
+        SITE_PREFIX + STORED_NAMES_PAGE: render_stored_names(STORED_NAMES),
         SITE_PREFIX + OPENAPI_PAGE: openapi,
         rest_index_page: splice_region(
             (root / rest_index_page).read_text(encoding="utf-8"),
