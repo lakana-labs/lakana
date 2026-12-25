@@ -105,7 +105,7 @@ def _check_name(what: str, name: object) -> str:
     return name
 
 
-def check_param(name: object, value: object) -> str | int | float | bool:
+def _check_param(name: object, value: object) -> str | int | float | bool:
     """Check one param.
 
     Parameters
@@ -138,7 +138,7 @@ def check_param(name: object, value: object) -> str | int | float | bool:
     raise ValueError(PARAM_VALUE.format(name=checked))
 
 
-def check_metric(name: object, value: object) -> float:
+def _check_metric(name: object, value: object) -> float:
     """Check one metric.
 
     Parameters
@@ -356,7 +356,7 @@ class Model:
         _bounded(len(given), MAX_PARAMS, "params")
         self.model = model
         self.params: dict[str, str | int | float | bool] = {
-            name: check_param(name, value) for name, value in given.items()
+            name: _check_param(name, value) for name, value in given.items()
         }
         self.format = format
         self._features_given = _features(features)
@@ -483,7 +483,7 @@ def log_metrics(metrics: Mapping[str, float] | None = None, /, **named: float) -
     """
     log = _log()
     given = _merged(metrics, named, "metric")
-    checked = {name: check_metric(name, value) for name, value in given.items()}
+    checked = {name: _check_metric(name, value) for name, value in given.items()}
     for name in checked:
         if name in log.metrics:
             raise ValueError(LOGGED_TWICE.format(what="metric", name=name))
@@ -518,7 +518,7 @@ def log_params(
     """
     log = _log()
     given = _merged(params, named, "param")
-    checked = {name: check_param(name, value) for name, value in given.items()}
+    checked = {name: _check_param(name, value) for name, value in given.items()}
     for name in checked:
         if name in log.params:
             raise ValueError(LOGGED_TWICE.format(what="param", name=name))

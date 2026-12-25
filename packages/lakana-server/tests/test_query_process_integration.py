@@ -139,7 +139,7 @@ def _cancel_leftovers(stack: QueryStack, environment: str, *runs: SdkRun) -> Non
         The runs.
     """
     for run in runs:
-        stack.admin.queries.cancel(run.id, environment)
+        stack.admin.queries.cancel(environment, run.id)
 
 
 def test_a_read_runs_in_a_child_and_returns_its_rows(
@@ -156,7 +156,7 @@ def test_a_read_runs_in_a_child_and_returns_its_rows(
         real_add(child)
 
     monkeypatch.setattr(REGISTRY, "add", counting_add)
-    run = stack.admin.queries.submit("SELECT id FROM bronze.nums ORDER BY id", environment)
+    run = stack.admin.queries.submit(environment, "SELECT id FROM bronze.nums ORDER BY id")
     with _worker(stack):
         run.wait(timeout=60)
     assert run.result().column("id").to_pylist() == [1, 2, 3]
@@ -168,11 +168,11 @@ def test_a_write_commits_after_a_complete_stream(stack: QueryStack) -> None:
     """`--mode create` from a `SELECT`: the table exists with the `SELECT`'s rows, in a snapshot."""
     environment = stack.environment()
     run = stack.admin.queries.submit(
-        "SELECT id * 10 AS id FROM bronze.nums", environment, into="gold.tens", mode="create"
+        environment, "SELECT id * 10 AS id FROM bronze.nums", into="gold.tens", mode="create"
     )
     with _worker(stack):
         status = run.wait(timeout=60)
-        rows = stack.admin.sql("SELECT id FROM gold.tens ORDER BY id", environment, timeout=60)
+        rows = stack.admin.sql(environment, "SELECT id FROM gold.tens ORDER BY id", timeout=60)
     assert (status.status, status.rows_written) == ("SUCCEEDED", 3)
     assert status.snapshot_id is not None
     assert rows.column("id").to_pylist() == [10, 20, 30]
@@ -244,7 +244,7 @@ def test_a_write_whose_child_is_killed_mid_stream_commits_nothing(
     before = stack.storage_listing(environment)
     # Eight batches: the child still waits on its pipe when the first is consumed.
     run = stack.admin.queries.submit(
-        "SELECT i AS id FROM range(500000) AS t(i)", environment, into="gold.cut", mode="create"
+        environment, "SELECT i AS id FROM range(500000) AS t(i)", into="gold.cut", mode="create"
     )
     with _worker(stack):
         until(lambda: run.status().status, {"FAILED"}, _FINAL_SECONDS)
@@ -264,7 +264,7 @@ def test_a_write_whose_child_is_killed_mid_stream_commits_nothing(
 def test_a_running_query_is_cancelled_through_the_api(stack: QueryStack) -> None:
     """Cancel while it runs: `CANCELLED` within the bound, no result, two audit events."""
     environment = stack.environment()
-    run = stack.admin.queries.submit(long_sql(), environment)
+    run = stack.admin.queries.submit(environment, long_sql())
     with _worker(stack) as thread:
         until(lambda: run.status().status, {"RUNNING"}, _RUNNING_SECONDS)
         asked = time.monotonic()
@@ -291,7 +291,7 @@ def test_a_cancelled_write_leaves_the_table_as_it_was(stack: QueryStack) -> None
     """A `replace` cancelled while its query runs: same snapshot, no new object, run `CANCELLED`."""
     environment = stack.environment()
     first = stack.admin.queries.submit(
-        "SELECT id FROM bronze.nums", environment, into="gold.keep", mode="create"
+        environment, "SELECT id FROM bronze.nums", into="gold.keep", mode="create"
     )
     with _worker(stack):
         first.wait(timeout=60)
@@ -299,8 +299,8 @@ def test_a_cancelled_write_leaves_the_table_as_it_was(stack: QueryStack) -> None
     assert snapshot is not None
     before = stack.storage_listing(environment)
     replace = stack.admin.queries.submit(
-        "SELECT sum(hash(a.range + b.range))::BIGINT AS id FROM range(40000) a, range(40000) b",
         environment,
+        "SELECT sum(hash(a.range + b.range))::BIGINT AS id FROM range(40000) a, range(40000) b",
         into="gold.keep",
         mode="replace",
     )
@@ -312,14 +312,14 @@ def test_a_cancelled_write_leaves_the_table_as_it_was(stack: QueryStack) -> None
     assert stack.storage_listing(environment) == before
     assert stack.admin.tables.get(environment, "gold.keep").snapshot_id == snapshot
     with _worker(stack):
-        rows = stack.admin.sql("SELECT id FROM gold.keep ORDER BY id", environment, timeout=60)
+        rows = stack.admin.sql(environment, "SELECT id FROM gold.keep ORDER BY id", timeout=60)
     assert rows.column("id").to_pylist() == [1, 2, 3]
 
 
 def test_a_queued_query_is_cancelled_at_once_and_a_worker_passes_it_by(stack: QueryStack) -> None:
     """Cancel before any worker runs: `CANCELLED` now, and one poll finds nothing to claim."""
     environment = stack.environment()
-    run = stack.admin.queries.submit("SELECT id FROM bronze.nums", environment)
+    run = stack.admin.queries.submit(environment, "SELECT id FROM bronze.nums")
     answer = run.cancel()
     assert (answer.status, answer.error_cause) == ("CANCELLED", "cancelled")
     with Session(stack.db) as session:
@@ -335,11 +335,11 @@ def test_a_queued_query_is_cancelled_at_once_and_a_worker_passes_it_by(stack: Qu
 def test_a_worker_that_polls_skips_a_query_cancelled_while_it_was_queued(stack: QueryStack) -> None:
     """Behind a running query: a queued one is cancelled, never started; the next one runs."""
     environment = stack.environment()
-    running = stack.admin.queries.submit(long_sql("a"), environment)
+    running = stack.admin.queries.submit(environment, long_sql("a"))
     with _worker(stack):
         until(lambda: running.status().status, {"RUNNING"}, _RUNNING_SECONDS)
-        skipped = stack.admin.queries.submit(long_sql("b"), environment)
-        after = stack.admin.queries.submit("SELECT id FROM bronze.nums ORDER BY id", environment)
+        skipped = stack.admin.queries.submit(environment, long_sql("b"))
+        after = stack.admin.queries.submit(environment, "SELECT id FROM bronze.nums ORDER BY id")
         assert skipped.cancel().status == "CANCELLED"
         running.cancel()
         until(lambda: running.status().status, {"CANCELLED", "SUCCEEDED"}, _FINAL_SECONDS)
@@ -359,7 +359,7 @@ def test_a_cancel_that_meets_the_dequeue_lock_ends_the_run_as_cancelled(
 ) -> None:
     """The worker holds the row it claimed; a cancel waits for it, then asks the running query."""
     environment = stack.environment()
-    run = stack.admin.queries.submit(long_sql(), environment)
+    run = stack.admin.queries.submit(environment, long_sql())
     real = lakana_worker.poller.run_one
     answers: list[QueryStatus] = []
     failures: list[BaseException] = []
@@ -452,17 +452,17 @@ def test_another_user_cannot_cancel_but_an_environment_manager_can(stack: QueryS
     stack.admin.groups.add_member(group, member)
     stack.admin.grants.grant(group=group, **manage)
     boss, boss_token = _principal(stack, admin={"role": "ADMIN", "kind": "INSTANCE"})
-    runs = [stack.admin.queries.submit("SELECT id FROM bronze.nums", environment) for _ in range(5)]
+    runs = [stack.admin.queries.submit(environment, "SELECT id FROM bronze.nums") for _ in range(5)]
     refused, by_manager, by_group, by_instance_admin, kept = runs
     try:
         with stack.client(plain_token) as client:
             with pytest.raises(NotFound) as read:
-                client.queries.get(refused.id, environment).status()
+                client.queries.get(environment, refused.id).status()
             with pytest.raises(NotFound) as cancel:
-                client.queries.cancel(refused.id, environment)
+                client.queries.cancel(environment, refused.id)
             assert str(cancel.value) == str(read.value)
         with stack.client(elsewhere_token) as client, pytest.raises(NotFound):
-            client.queries.cancel(refused.id, environment)
+            client.queries.cancel(environment, refused.id)
         assert refused.status().status == "QUEUED"
         for run, token in (
             (by_manager, manager_token),
@@ -470,7 +470,7 @@ def test_another_user_cannot_cancel_but_an_environment_manager_can(stack: QueryS
             (by_instance_admin, boss_token),
         ):
             with stack.client(token) as client:
-                assert client.queries.cancel(run.id, environment).status == "CANCELLED"
+                assert client.queries.cancel(environment, run.id).status == "CANCELLED"
             assert run.status().status == "CANCELLED"
         assert kept.status().status == "QUEUED"
         denied = [
@@ -499,12 +499,12 @@ def test_a_task_token_cancels_only_its_own_query(stack: QueryStack) -> None:
     attempt = bound_attempt(
         stack.db, stack.admin, environment, asset="gold.scores", inputs={"obs": "bronze.nums"}
     )
-    foreign = stack.admin.queries.submit("SELECT id FROM bronze.nums", environment)
+    foreign = stack.admin.queries.submit(environment, "SELECT id FROM bronze.nums")
     try:
         with stack.client(attempt.token) as task:
-            own = task.queries.submit("SELECT id FROM bronze.nums", environment)
+            own = task.queries.submit(environment, "SELECT id FROM bronze.nums")
             with pytest.raises(NotFound):
-                task.queries.cancel(foreign.id, environment)
+                task.queries.cancel(environment, foreign.id)
             assert own.cancel().status == "CANCELLED"
         assert foreign.status().status == "QUEUED"
     finally:
@@ -522,7 +522,7 @@ def test_a_task_read_in_parts_round_trips_and_is_swept(stack: QueryStack) -> Non
     )
     with stack.client(attempt.token) as task:
         run = task.queries.submit(
-            "SELECT id FROM bronze.big ORDER BY id", environment, batch_rows=1_000
+            environment, "SELECT id FROM bronze.big ORDER BY id", batch_rows=1_000
         )
         with _worker(stack):
             status = run.wait(timeout=60)
@@ -533,7 +533,7 @@ def test_a_task_read_in_parts_round_trips_and_is_swept(stack: QueryStack) -> Non
         with pytest.raises(Conflict):
             run.result()
     with pytest.raises(NotFound):
-        stack.admin.queries.get(run.id, environment).result_part(0)
+        stack.admin.queries.get(environment, run.id).result_part(0)
     directory = f"_artifacts/queries/{run.id}"
     assert len({p for p in stack.storage_listing(environment) if p.startswith(directory)}) == 4
 
@@ -550,5 +550,5 @@ def test_a_task_read_in_parts_round_trips_and_is_swept(stack: QueryStack) -> Non
     # The attempt is over, so its token no longer signs in: no one reaches the 410 that stands
     # behind it.
     with stack.client(attempt.token) as ended, pytest.raises(AuthenticationError) as refused:
-        ended.queries.get(run.id, environment).result_part(0)
+        ended.queries.get(environment, run.id).result_part(0)
     assert refused.value.status == 401

@@ -69,10 +69,27 @@ Every set of values in an answer is open, unless the stability promise names it 
 | `lakana.ingest.rest.Cursor` | class | [Ingest](ingest.md) |
 | `lakana.ingest.rest.NextLink` | class | [Ingest](ingest.md) |
 | `lakana.ingest.rest.PageNumber` | class | [Ingest](ingest.md) |
+| `lakana.ingest.files.DEFAULT_MAX_BYTES` | value | [Ingest](ingest.md) |
+| `lakana.ingest.files.SOURCE_MODIFIED` | value | [Ingest](ingest.md) |
+| `lakana.ingest.CapExceeded` | error | [Ingest](ingest.md) |
+| `lakana.ingest.ConnectionChanged` | error | [Ingest](ingest.md) |
+| `lakana.ingest.ConnectionNotDeclared` | error | [Ingest](ingest.md) |
+| `lakana.ingest.ConnectionRefused` | error | [Ingest](ingest.md) |
+| `lakana.ingest.ConnectionSetupError` | error | [Ingest](ingest.md) |
+| `lakana.ingest.DirectoryError` | error | [Ingest](ingest.md) |
+| `lakana.ingest.FileShapeError` | error | [Ingest](ingest.md) |
+| `lakana.ingest.IngestError` | error | [Ingest](ingest.md) |
+| `lakana.ingest.SourceError` | error | [Ingest](ingest.md) |
+| `lakana.ingest.SourceRefused` | error | [Ingest](ingest.md) |
+| `lakana.ingest.UsageError` | error | [Ingest](ingest.md) |
 | `lakana.ml.Feature` | class, also `lakana.Feature` | [Data classes](data-classes.md) |
 | `lakana.ml.Model` | class, also `lakana.Model` | [Data classes](data-classes.md) |
 | `lakana.ml.log_metrics` | function, also `lakana.log_metrics` | [ML](ml.md) |
 | `lakana.ml.log_params` | function, also `lakana.log_params` | [ML](ml.md) |
+| `lakana.types.Feature` | class, also `lakana.Feature` | [Data classes](data-classes.md) |
+| `lakana.types.Model` | class, also `lakana.Model` | [Data classes](data-classes.md) |
+| `lakana.types.Problem` | class, also `lakana.Problem` | [Data classes](data-classes.md) |
+| `lakana.types.SavedQuery` | class, also `lakana.SavedQuery` | [Data classes](data-classes.md) |
 
 ## Resources of the client
 
@@ -131,4 +148,4 @@ Every set of values in an answer is open, unless the stability promise names it 
 
 ## Data classes
 
-[Data classes](data-classes.md): the 248 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 218 classes the methods return or take besides plain values, with their fields.

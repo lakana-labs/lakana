@@ -385,7 +385,7 @@ reached: the clean-up deletes that one's files and then the environment, and
   be reached from the catalog (204, no body); from the web interface it asks for a passkey touch
   within the last 15 minutes, a token never does.
 - **SDK.** `client.tables.delete(env, "silver.orders", purge=False)`,
-  `client.tables.list_dropped(env, "silver")` and
+  `client.tables.list_dropped(env, namespace="silver")` and
   `client.tables.undrop(env, "silver.orders", new_name=None)`; for an environment
   `client.environments.delete(name, purge=False)`, `client.environments.list(deleted=True)` and
   `client.environments.restore(name)` and `client.environments.purge_rows(name)`.

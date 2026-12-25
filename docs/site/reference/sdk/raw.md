@@ -13,7 +13,7 @@ The `raw` resource of the platform API.
 
 ### `client.raw.list`
 
-Signature: `client.raw.list(environment: str, path: str = 'raw', *, limit: int | None = None, cursor: str | None = None) -> RawPage`
+Signature: `client.raw.list(environment: str, *, path: str = 'raw', limit: int | None = None, cursor: str | None = None) -> RawPage`
 
 List one page of a folder of `raw/`: its folders and files, in key order.
 
@@ -36,7 +36,7 @@ Returns: `RawPage`. The entries, and the cursor of the next page (`None` on the 
 
 ### `client.raw.iter`
 
-Signature: `client.raw.iter(environment: str, path: str = 'raw', *, page_size: int = 100) -> Iterator[RawEntry]`
+Signature: `client.raw.iter(environment: str, *, path: str = 'raw', page_size: int = 100) -> Iterator[RawEntry]`
 
 Yield every entry of a folder of `raw/`, fetching pages as needed.
 

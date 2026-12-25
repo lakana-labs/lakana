@@ -28,7 +28,7 @@ from lakana._arrow import (
     normalize_view_columns,
     schema_to_columns,
 )
-from lakana._http import HttpTransport, every_page, json_page, query_params, whole_list
+from lakana._http import HttpTransport, every_page, page_of, query_params
 from lakana._languages import canonical_language
 from lakana._models import (
     AppendResult,
@@ -36,10 +36,8 @@ from lakana._models import (
     Column,
     DefinedBy,
     DroppedTable,
-    DroppedTablePage,
     ExternalTable,
     HealthSignal,
-    HealthSignalPage,
     HealthSummary,
     HistoryResult,
     LastMaintenance,
@@ -50,6 +48,7 @@ from lakana._models import (
     Measure,
     MergeResult,
     ModelReference,
+    Page,
     Reader,
     Table,
     TableDefinition,
@@ -61,7 +60,6 @@ from lakana._models import (
     TableReference,
     TableReferences,
     TableRetention,
-    TableRetentionPage,
     TermRef,
     TranslationCoverage,
     WriteResult,
@@ -79,7 +77,7 @@ from lakana.errors import (
 )
 from lakana.resources._table_names import split_table_name as _split_namespace_table
 from lakana.resources.queries import QueryRun
-from lakana.resources.table_profiles import TableProfiles, table_drift_from_json
+from lakana.resources.table_profiles import TableProfiles, _table_drift_from_json
 
 _APPEND_CONTENT_TYPE = "application/vnd.apache.arrow.stream"
 _APPEND_TIMEOUT_SECONDS = 300.0
@@ -515,18 +513,18 @@ def _table_from_json(data: dict[str, Any]) -> Table:
         if isinstance(missing, list)
         else (),
         health_never_judged=_effects_from_json(data.get("health_never_judged")),
-        owner=owner_from_json(data.get("owner")),
+        owner=_owner_from_json(data.get("owner")),
         created_at=_when(data.get("created_at")),
         last_read_at=_when(data.get("last_read_at")),
         readers_7d=data.get("readers_7d", 0),
-        health_summary=health_summary_from_json(data.get("health_summary")),
-        defined_by=defined_by_from_json(data.get("defined_by")),
-        actions=actions_from_json(data.get("actions")),
-        drift=table_drift_from_json(data.get("drift")),
+        health_summary=_health_summary_from_json(data.get("health_summary")),
+        defined_by=_defined_by_from_json(data.get("defined_by")),
+        actions=_actions_from_json(data.get("actions")),
+        drift=_table_drift_from_json(data.get("drift")),
     )
 
 
-def defined_by_from_json(data: object) -> DefinedBy | None:
+def _defined_by_from_json(data: object) -> DefinedBy | None:
     """Read the file that owns a row from the response body.
 
     Parameters
@@ -544,7 +542,7 @@ def defined_by_from_json(data: object) -> DefinedBy | None:
     return DefinedBy(repository=str(data["repository"]), path=str(data["path"]))
 
 
-def actions_from_json(data: object) -> tuple[str, ...]:
+def _actions_from_json(data: object) -> tuple[str, ...]:
     """Read what a row says its reader may do from the response body.
 
     Parameters
@@ -562,7 +560,7 @@ def actions_from_json(data: object) -> tuple[str, ...]:
     return tuple(str(word) for word in data)
 
 
-def owner_from_json(data: dict[str, Any] | None) -> TableOwner | None:
+def _owner_from_json(data: dict[str, Any] | None) -> TableOwner | None:
     """Read a table's owner from the response body.
 
     Parameters
@@ -578,7 +576,7 @@ def owner_from_json(data: dict[str, Any] | None) -> TableOwner | None:
     return None if data is None else TableOwner(name=data["name"], kind=data["kind"])
 
 
-def health_summary_from_json(data: dict[str, Any] | None) -> HealthSummary | None:
+def _health_summary_from_json(data: dict[str, Any] | None) -> HealthSummary | None:
     """Read a table's health word from the response body.
 
     Parameters
@@ -743,24 +741,9 @@ def _dropped_from_json(item: dict[str, Any]) -> DroppedTable:
         dropped_at=datetime.fromisoformat(item["dropped_at"]),
         purge_after=datetime.fromisoformat(item["purge_after"]),
         restorable=item["restorable"],
-        actions=actions_from_json(item.get("actions")),
+        actions=_actions_from_json(item.get("actions")),
     )
 
-
-_DroppedList = list[DroppedTable]
-"""Alias for `list[DroppedTable]`, resolved at module scope for the reason of `_TableList`."""
-
-_RetentionList = list[TableRetention]
-"""Alias for `list[TableRetention]`, resolved at module scope for the reason of `_TableList`."""
-
-_TableList = list[Table]
-"""Alias for `list[Table]`, resolved at module scope.
-
-`Tables` defines a method named `list`, which shadows the builtin `list`
-for any bare `list[...]` annotation written *inside* the class body — this
-alias (and `_ColumnSchema` below) are resolved before that happens, and
-referenced by name instead.
-"""
 
 _ColumnSchema = list[dict[str, Any]]
 """Alias for a JSON-shaped column list, for the same reason as `_TableList`."""
@@ -1285,13 +1268,17 @@ class Tables:
         *,
         model_kind: str | None = None,
         lang: str | None = None,
-    ) -> _TableList:
-        """List the tables in a namespace.
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Page[Table]:
+        """List one page of the tables of a namespace that you may read.
+
+        `iter` walks every page.
 
         Parameters
         ----------
         environment
-            The environment name.
+            The environment.
         namespace
             Dot-joined namespace path.
         model_kind
@@ -1300,31 +1287,70 @@ class Tables:
         lang
             The language of the texts, such as ``de`` or ``fr-CH``; without it, your profile's
             language, else the instance's main language.
+        limit
+            Most tables returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`. Send the same `model_kind` and `lang` with every page.
 
         Returns
         -------
-        list of Table
-            Every table in the namespace that you may read.
+        Page of Table
+            The tables, and the cursor of the next page (`None` on the last).
 
         Raises
         ------
         lakana.errors.NotFound
             If the namespace does not exist.
         lakana.errors.ValidationError
-            If `model_kind` is not one of the kinds, or `lang` is not a language tag.
+            If `model_kind` is not one of the kinds, `lang` is not a language tag, or `cursor` is
+            not one the server issued for this list.
         """
-        params = {
-            key: value
-            for key, value in (("model_kind", model_kind), ("lang", lang))
-            if value is not None
-        }
-        found = whole_list(
-            self._transport,
+        response = self._transport.request(
             ROUTES["tables.list"],
             path_params={"env": environment, "path": namespace},
-            params=params or None,
+            params=query_params(model_kind=model_kind, lang=lang, limit=limit, cursor=cursor),
         )
-        return [_table_from_json(item) for item in found.items]
+        return page_of(response, _table_from_json)
+
+    def iter(
+        self,
+        environment: str,
+        namespace: str,
+        *,
+        model_kind: str | None = None,
+        lang: str | None = None,
+        page_size: int = 100,
+    ) -> Iterator[Table]:
+        """Yield every table of a namespace that you may read, fetching pages as needed.
+
+        Parameters
+        ----------
+        environment
+            The environment.
+        namespace
+            Dot-joined namespace path.
+        model_kind
+            Only the tables whose asset header declares this kind; `list` names the choices.
+        lang
+            The language of the texts, such as ``de``, with the default of `list`.
+        page_size
+            Tables per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of Table
+            Each table of a namespace that you may read, once; raises as `list` does.
+        """
+        return every_page(
+            lambda cursor: self.list(
+                environment,
+                namespace,
+                model_kind=model_kind,
+                lang=lang,
+                limit=page_size,
+                cursor=cursor,
+            )
+        )
 
     def get(self, environment: str, qualified_name: str, *, lang: str | None = None) -> Table:
         """Fetch a table by its `"namespace.table"` name.
@@ -1420,7 +1446,7 @@ class Tables:
         column: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> HealthSignalPage:
+    ) -> Page[HealthSignal]:
         """List one page of the history of a table's health signals, newest first.
 
         The values of a masked column, and every null rate and range under a row filter that
@@ -1447,7 +1473,7 @@ class Tables:
 
         Returns
         -------
-        HealthSignalPage
+        Page of HealthSignal
             The observations and the cursor of the next page (`None` on the last).
 
         Raises
@@ -1468,11 +1494,7 @@ class Tables:
                 days=days, signal=signal, column=column, limit=limit, cursor=cursor
             ),
         )
-        body = response.json()
-        return HealthSignalPage(
-            items=[_signal_from_json(item) for item in body["items"]],
-            next_cursor=body["next_cursor"],
-        )
+        return page_of(response, _signal_from_json)
 
     def iter_health_signals(
         self,
@@ -1482,6 +1504,7 @@ class Tables:
         days: int | None = None,
         signal: str | None = None,
         column: str | None = None,
+        page_size: int = 100,
     ) -> Iterator[HealthSignal]:
         """Yield every observation of the history of a table's health signals, newest first.
 
@@ -1497,6 +1520,8 @@ class Tables:
             Only this signal.
         column
             Only this column.
+        page_size
+            Observations per request (1 to 1,000).
 
         Returns
         -------
@@ -1505,7 +1530,13 @@ class Tables:
         """
         return every_page(
             lambda cursor: self.health_signals(
-                environment, qualified_name, days=days, signal=signal, column=column, cursor=cursor
+                environment,
+                qualified_name,
+                days=days,
+                signal=signal,
+                column=column,
+                limit=page_size,
+                cursor=cursor,
             )
         )
 
@@ -1513,8 +1544,8 @@ class Tables:
         self,
         environment: str,
         qualified_name: str,
-        description: str | _Unset | None = _UNSET,
         *,
+        description: str | _Unset | None = _UNSET,
         label: str | _Unset | None = _UNSET,
         column: str | None = None,
         lang: str | None = None,
@@ -1911,10 +1942,9 @@ class Tables:
         namespace: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> _RetentionList:
-        """List the managed tables of an environment that expire soon, soonest first.
+    ) -> Page[TableRetention]:
+        """List one page of the managed tables of an environment that expire soon, soonest first.
 
-        The tables of one page; `expiring_page` also returns the cursor of the next one, and
         `iter_expiring` walks every page.
 
         Parameters
@@ -1933,47 +1963,7 @@ class Tables:
 
         Returns
         -------
-        list of TableRetention
-            The tables you may read that expire within the window, with who set the retention.
-
-        Raises
-        ------
-        lakana.errors.NotFound
-            If the environment does not exist.
-        lakana.errors.ValidationError
-            If `within_days` is out of range.
-        """
-        return self.expiring_page(
-            environment, within_days=within_days, namespace=namespace, limit=limit, cursor=cursor
-        ).items
-
-    def expiring_page(
-        self,
-        environment: str,
-        *,
-        within_days: int | None = None,
-        namespace: str | None = None,
-        limit: int | None = None,
-        cursor: str | None = None,
-    ) -> TableRetentionPage:
-        """List one page of the expiring tables, soonest first, with the next cursor.
-
-        Parameters
-        ----------
-        environment
-            The environment name.
-        within_days
-            The window, 1 to 3,650 days; the server's warning window when `None`.
-        namespace
-            Only the tables of this dot-joined namespace and of the ones beneath it.
-        limit
-            Most tables returned (1 to 1,000); `None` leaves it to the server (100).
-        cursor
-            A previous page's `next_cursor`. Send the same `within_days` and `namespace`.
-
-        Returns
-        -------
-        TableRetentionPage
+        Page of TableRetention
             The tables, and the cursor for the next page (`None` on the last).
 
         Raises
@@ -1990,11 +1980,7 @@ class Tables:
                 within_days=within_days, namespace=namespace, limit=limit, cursor=cursor
             ),
         )
-        page = json_page(response)
-        return TableRetentionPage(
-            items=[_retention_from_json(item) for item in page.items],
-            next_cursor=page.next_cursor,
-        )
+        return page_of(response, _retention_from_json)
 
     def iter_expiring(
         self,
@@ -2023,7 +2009,7 @@ class Tables:
             Each table, once.
         """
         return every_page(
-            lambda cursor: self.expiring_page(
+            lambda cursor: self.expiring(
                 environment,
                 within_days=within_days,
                 namespace=namespace,
@@ -2032,88 +2018,82 @@ class Tables:
             )
         )
 
-    def list_dropped(self, environment: str, namespace: str) -> _DroppedList:
-        """List the dropped tables of a namespace whose files are not deleted yet.
+    def list_dropped(
+        self,
+        environment: str,
+        *,
+        namespace: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Page[DroppedTable]:
+        """List one page of the dropped tables whose files are not deleted yet.
+
+        `iter_dropped` walks every page.
 
         Parameters
         ----------
         environment
             The environment name.
         namespace
-            Dot-joined namespace path.
-
-        Returns
-        -------
-        list of DroppedTable
-            Newest drop first, each with the time its files are deleted.
-
-        Raises
-        ------
-        lakana.errors.NotFound
-            If the namespace does not exist.
-        """
-        found = whole_list(
-            self._transport,
-            ROUTES["tables.list_dropped"],
-            path_params={"env": environment, "path": namespace},
-        )
-        return [_dropped_from_json(item) for item in found.items]
-
-    def list_dropped_page(
-        self, environment: str, *, limit: int | None = None, cursor: str | None = None
-    ) -> DroppedTablePage:
-        """List one page of the dropped tables of every namespace of an environment.
-
-        Parameters
-        ----------
-        environment
-            The environment name.
+            Only the tables dropped from this dot-joined namespace; `None` for every namespace,
+            also when it comes from a variable that is not set.
         limit
             Most tables returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
-            A previous page's `next_cursor`.
+            A previous page's `next_cursor`. Send the same `namespace` with every page.
 
         Returns
         -------
-        DroppedTablePage
+        Page of DroppedTable
             Newest drop first, each with its namespace and the time its files are deleted, and
-            the cursor for the next page (`None` on the last).
+            the cursor of the next page (`None` on the last).
 
         Raises
         ------
         lakana.errors.NotFound
-            If the environment does not exist.
+            If the environment or the namespace does not exist.
         lakana.errors.ValidationError
-            If `cursor` is not one the server issued.
+            If `namespace` is empty, or `cursor` is not one the server issued for this list.
         """
-        response = self._transport.request(
-            ROUTES["tables.list_dropped_in_environment"],
-            path_params={"env": environment},
-            params=query_params(limit=limit, cursor=cursor),
-        )
-        body = response.json()
-        return DroppedTablePage(
-            items=[_dropped_from_json(item) for item in body["items"]],
-            next_cursor=body.get("next_cursor"),
-        )
+        params = query_params(limit=limit, cursor=cursor)
+        if namespace is None:
+            response = self._transport.request(
+                ROUTES["tables.list_dropped_in_environment"],
+                path_params={"env": environment},
+                params=params,
+            )
+        else:
+            response = self._transport.request(
+                ROUTES["tables.list_dropped"],
+                path_params={"env": environment, "path": namespace},
+                params=params,
+            )
+        return page_of(response, _dropped_from_json)
 
-    def iter_dropped(self, environment: str, *, page_size: int = 100) -> Iterator[DroppedTable]:
+    def iter_dropped(
+        self, environment: str, *, namespace: str | None = None, page_size: int = 100
+    ) -> Iterator[DroppedTable]:
         """Yield every dropped table of an environment, newest drop first.
 
         Parameters
         ----------
         environment
             The environment name.
+        namespace
+            Only the tables dropped from this dot-joined namespace; `None` for every namespace,
+            also when it comes from a variable that is not set.
         page_size
             Tables per request (1 to 1,000).
 
         Returns
         -------
         Iterator of DroppedTable
-            Each dropped table, once.
+            Each dropped table, once; raises as `list_dropped` does.
         """
         return every_page(
-            lambda cursor: self.list_dropped_page(environment, limit=page_size, cursor=cursor)
+            lambda cursor: self.list_dropped(
+                environment, namespace=namespace, limit=page_size, cursor=cursor
+            )
         )
 
     def create(

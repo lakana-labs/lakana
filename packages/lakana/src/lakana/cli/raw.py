@@ -83,7 +83,7 @@ def ls(
     """
     state = state_of(ctx)
     environment = resolve_environment(state, env)
-    page = state.client().raw.list(environment, path, limit=limit, cursor=cursor)
+    page = state.client().raw.list(environment, path=path, limit=limit, cursor=cursor)
     if not page.items and state.output != "json":
         _output.emit(state, f"Nothing in {_output.inline(page.path)}.")
     else:

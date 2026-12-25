@@ -9,6 +9,7 @@ optional dependency when it is imported; each helper imports its own library.
 from __future__ import annotations
 
 from lakana.ingest import connections, files, rest, sql
+from lakana.ingest._directory import DirectoryError
 from lakana.ingest._errors import (
     CapExceeded,
     ConnectionChanged,
@@ -28,6 +29,7 @@ __all__ = [
     "ConnectionNotDeclared",
     "ConnectionRefused",
     "ConnectionSetupError",
+    "DirectoryError",
     "FileShapeError",
     "IngestError",
     "SourceError",

@@ -113,7 +113,7 @@ Invites of new people: `Client.invites`. Needs the ADMIN role.
 
 ### `client.invites.create`
 
-Signature: `client.invites.create(name: str, display_name: str | None = None) -> Invite`
+Signature: `client.invites.create(name: str, *, display_name: str | None = None) -> Invite`
 
 Invite a new person by a link that creates their account when used.
 
@@ -130,11 +130,30 @@ Returns: `Invite`. The invite and its link, shown only here: it works once, for 
 
 ### `client.invites.list`
 
-Signature: `client.invites.list() -> list[OpenInvite]`
+Signature: `client.invites.list(*, limit: int | None = None, cursor: str | None = None) -> Page[OpenInvite]`
 
-List the open invites, oldest first, without their links.
+List one page of the open invites, oldest first, without their links.
 
-Returns: `list of OpenInvite`. Invites neither used, withdrawn nor expired.
+`iter` walks every page. An open invite is neither used, withdrawn nor expired.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `limit` | `int | None` | `None` | Most invites returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `Page of OpenInvite`. The invites, and the cursor of the next page (`None` on the last).
+
+### `client.invites.iter`
+
+Signature: `client.invites.iter(*, page_size: int = 100) -> Iterator[OpenInvite]`
+
+Yield every open invite, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `page_size` | `int` | `100` | Invites per request (1 to 1,000). |
+
+Returns: `Iterator of OpenInvite`. Each open invite, once; raises as `list` does.
 
 ### `client.invites.withdraw`
 
@@ -176,11 +195,30 @@ Returns: `RecoveryLink`. The link, shown only here: it works once, for 1 hour.
 
 ### `client.recovery_links.list`
 
-Signature: `client.recovery_links.list() -> list[OpenRecoveryLink]`
+Signature: `client.recovery_links.list(*, limit: int | None = None, cursor: str | None = None) -> Page[OpenRecoveryLink]`
 
-List the open recovery links, oldest first, without the links themselves.
+List one page of the open recovery links, oldest first, without the links themselves.
 
-Returns: `list of OpenRecoveryLink`. Links neither used, withdrawn nor expired.
+`iter` walks every page. An open link is neither used, withdrawn nor expired.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `limit` | `int | None` | `None` | Most links returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `Page of OpenRecoveryLink`. The links, and the cursor of the next page (`None` on the last).
+
+### `client.recovery_links.iter`
+
+Signature: `client.recovery_links.iter(*, page_size: int = 100) -> Iterator[OpenRecoveryLink]`
+
+Yield every open recovery link, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `page_size` | `int` | `100` | Links per request (1 to 1,000). |
+
+Returns: `Iterator of OpenRecoveryLink`. Each open recovery link, once; raises as `list` does.
 
 ### `client.recovery_links.withdraw`
 
@@ -203,21 +241,36 @@ A person's browser sessions: `Client.sessions`.
 
 ### `client.sessions.list`
 
-Signature: `client.sessions.list(principal: str) -> list[BrowserSession]`
+Signature: `client.sessions.list(principal: str, *, limit: int | None = None, cursor: str | None = None) -> Page[BrowserSession]`
 
-List a person's open browser sessions, oldest first.
+List one page of a person's open browser sessions, oldest first.
 
-Your own, or anyone's with the ADMIN role.
+`iter` walks every page. Your own, or anyone's with the ADMIN role.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `principal` | `str` | required | The person's principal name. |
+| `limit` | `int | None` | `None` | Most sessions returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
-Returns: `list of BrowserSession`. The open sessions.
+Returns: `Page of BrowserSession`. The sessions, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
 | `lakana.PermissionDenied` | For another person's sessions without the ADMIN role. |
+
+### `client.sessions.iter`
+
+Signature: `client.sessions.iter(principal: str, *, page_size: int = 100) -> Iterator[BrowserSession]`
+
+Yield every open browser session of a person, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `principal` | `str` | required | The person's principal name. |
+| `page_size` | `int` | `100` | Sessions per request (1 to 1,000). |
+
+Returns: `Iterator of BrowserSession`. Each open browser session of a person, once; raises as `list` does.
 
 ### `client.sessions.end_all`
 
@@ -241,21 +294,36 @@ A person's passkeys: `Client.passkeys`. Adding one happens in the web interface.
 
 ### `client.passkeys.list`
 
-Signature: `client.passkeys.list(principal: str) -> list[Passkey]`
+Signature: `client.passkeys.list(principal: str, *, limit: int | None = None, cursor: str | None = None) -> Page[Passkey]`
 
-List a person's passkeys, oldest first.
+List one page of a person's passkeys, oldest first, disabled ones included.
 
-Your own, or anyone's with the ADMIN role.
+Yours, or anyone's with the ADMIN role. `iter` walks every page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `principal` | `str` | required | The person's principal name. |
+| `principal` | `str` | required | The name of the principal whose passkeys they are. |
+| `limit` | `int | None` | `None` | Most passkeys returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
-Returns: `list of Passkey`. The passkeys, disabled ones included.
+Returns: `Page of Passkey`. The passkeys, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
 | `lakana.PermissionDenied` | For another person's passkeys without the ADMIN role. |
+
+### `client.passkeys.iter`
+
+Signature: `client.passkeys.iter(principal: str, *, page_size: int = 100) -> Iterator[Passkey]`
+
+Yield every passkey of a person, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `principal` | `str` | required | The person's principal name. |
+| `page_size` | `int` | `100` | Passkeys per request (1 to 1,000). |
+
+Returns: `Iterator of Passkey`. Each passkey of a person, once; raises as `list` does.
 
 ### `client.passkeys.remove`
 
@@ -288,7 +356,7 @@ Returns: `SignInSettings`. The lengths in force for new sessions.
 
 ### `client.sign_in_settings.update`
 
-Signature: `client.sign_in_settings.update(idle_timeout_minutes: int | None = None, absolute_lifetime_minutes: int | None = None, token_provider_window_days: int | None = None, *, person_token_max_days: int | None = None, service_account_token_max_days: int | None = None, allow_no_expiry: bool | None = None) -> SignInSettings`
+Signature: `client.sign_in_settings.update(*, idle_timeout_minutes: int | None = None, absolute_lifetime_minutes: int | None = None, token_provider_window_days: int | None = None, person_token_max_days: int | None = None, service_account_token_max_days: int | None = None, allow_no_expiry: bool | None = None) -> SignInSettings`
 
 Change how long new browser sessions last, the token window or the token policy.
 

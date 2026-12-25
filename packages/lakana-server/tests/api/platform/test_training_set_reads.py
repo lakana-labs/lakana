@@ -141,15 +141,15 @@ class _RunningQueries:
         self._engine = engine
         self.submitted: list[str] = []
 
-    def submit(self, sql: str, environment: str) -> QueryRun:
+    def submit(self, environment: str, sql: str) -> QueryRun:
         """Submit through the real API, then run the query with the real authorization.
 
         Parameters
         ----------
-        sql
-            The SQL.
         environment
             The environment.
+        sql
+            The SQL.
 
         Returns
         -------
@@ -157,7 +157,7 @@ class _RunningQueries:
             The SDK's handle, its run already finished.
         """
         self.submitted.append(sql)
-        run = self._sdk.queries.submit(sql, environment)
+        run = self._sdk.queries.submit(environment, sql)
         with Session(self._engine) as session:
             run_one(session, uuid.UUID(run.id), GrantAuthorization(session))
         return run
@@ -427,7 +427,7 @@ def test_the_token_cannot_read_a_table_the_training_set_does_not_name(task: _Tas
     with lakana.Client(
         url="http://testserver", token=issued.json()["token"], http_client=task.client
     ) as etl:
-        run = _RunningQueries(etl, task.client.app.state.engine).submit(tampered, "dev")
+        run = _RunningQueries(etl, task.client.app.state.engine).submit("dev", tampered)
         run.wait(timeout=60)
         assert run.result().column("segment").to_pylist() == [1, None]
     status, record, submitted = task.run(tampered)

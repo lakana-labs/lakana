@@ -137,13 +137,13 @@ def test_explain_sends_the_issuer_only_when_given_and_reads_the_report() -> None
         "rules": [{"rule_id": _RULE["id"], "matches": False, "reasons": ["the rule is disabled"]}],
     }
     seen: list[httpx.Request] = []
-    explained = _rules(report, seen).explain({"iss": "x"}, environment="prod", repository="a")
+    explained = _rules(report, seen).explain("prod", {"iss": "x"}, repository="a")
     assert explained.rules[0].reasons == ["the rule is disabled"]
     assert "issuer" not in json.loads(seen[0].content)
-    _rules(report, seen).explain({}, environment="prod", repository="a", issuer="github")
+    _rules(report, seen).explain("prod", {}, repository="a", issuer="github")
     assert json.loads(seen[1].content)["issuer"] == "github"
     with pytest.raises(InvalidResponse, match="the explanation"):
-        _rules({**report, "rules": [{}]}).explain({}, environment="p", repository="r")
+        _rules({**report, "rules": [{}]}).explain("p", {}, repository="r")
 
 
 def test_the_exchange_sends_no_credential_and_hides_the_token() -> None:

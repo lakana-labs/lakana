@@ -424,8 +424,8 @@ def test_a_three_asset_project_runs_with_lineage(
     run = admin.runs.start(env, repo)
     finished = _until_finished(client, admin, env, run.id)
     assert finished.status == "succeeded", finished
-    assert admin.sql("SELECT n FROM gold.daily", env).to_pylist() == [{"n": 2}]
-    assert admin.sql("SELECT top FROM gold.weekly", env).to_pylist() == [{"top": 2}]
+    assert admin.sql(env, "SELECT n FROM gold.daily").to_pylist() == [{"n": 2}]
+    assert admin.sql(env, "SELECT top FROM gold.weekly").to_pylist() == [{"top": 2}]
     assert "silver.clean" in repr(admin.tables.lineage(env, "gold.daily"))
 
 
@@ -511,7 +511,7 @@ def test_the_sql_tasks_of_a_run_execute_in_query_children(
     run = admin.runs.start(env, repo)
     finished = _until_finished(client, admin, env, run.id)
     assert finished.status == "succeeded", finished
-    assert admin.sql("SELECT n FROM gold.daily", env).to_pylist() == [{"n": 2}]
+    assert admin.sql(env, "SELECT n FROM gold.daily").to_pylist() == [{"n": 2}]
     assert len(started) >= 3
     assert REGISTRY.pids() == []
 
@@ -638,7 +638,7 @@ def test_a_killed_workers_task_is_reclaimed_and_nothing_is_half_written(
             .order_by(TaskAttempt.started_at)
         ).all()
     assert outcomes == [AttemptOutcome.LOST, AttemptOutcome.SUCCEEDED]
-    assert admin.sql("SELECT count(*) AS n FROM silver.clean", env).to_pylist() == [{"n": 2}]
+    assert admin.sql(env, "SELECT count(*) AS n FROM silver.clean").to_pylist() == [{"n": 2}]
 
 
 def test_the_lockdown_end_to_end(stack: _Stack, sdk: tuple[TestClient, lakana.Client]) -> None:
@@ -655,7 +655,7 @@ def test_the_lockdown_end_to_end(stack: _Stack, sdk: tuple[TestClient, lakana.Cl
     admin.deployments.set_run_as(env, repo, "etl-" + env)
     admin.environments.set_protection(env, True)
     with pytest.raises(SdkPermissionDenied, match="is protected"):
-        admin.sql("SELECT 5::BIGINT AS id", env, into="bronze.events", mode="append")
+        admin.sql(env, "SELECT 5::BIGINT AS id", into="bronze.events", mode="append")
     run = admin.runs.start(env, repo)
     assert run.run_as == "etl-" + env
     assert _until_finished(client, admin, env, run.id).status == "succeeded"
@@ -1451,7 +1451,7 @@ def test_a_reclaim_between_the_guard_check_and_the_commit_lands_no_write(
     client, admin = sdk
     db: Engine = client.app.state.engine
     env, claimed, _, principal = _claimed_write(stack, admin, client, protected=protected)
-    before = admin.sql("SELECT count(*) AS n FROM bronze.events", env).to_pylist()
+    before = admin.sql(env, "SELECT count(*) AS n FROM bronze.events").to_pylist()
     reclaimed: list[int] = []
     original = catalog_service.commit_metadata_pointer
 
@@ -1485,7 +1485,7 @@ def test_a_reclaim_between_the_guard_check_and_the_commit_lands_no_write(
     expected = PROTECTED_MESSAGE.format(environment=env) if protected else SUPERSEDED_MESSAGE
     assert str(info.value) == expected
     assert reclaimed
-    assert admin.sql("SELECT count(*) AS n FROM bronze.events", env).to_pylist() == before
+    assert admin.sql(env, "SELECT count(*) AS n FROM bronze.events").to_pylist() == before
     with Session(db) as session:
         row = session.get(TaskRun, claimed.task_run_id)
         assert row is not None
@@ -1520,7 +1520,7 @@ def test_a_write_committed_just_before_its_reclaim_ends_the_task_succeeded_witho
             select(TaskAttempt).where(TaskAttempt.task_run_id == claimed.task_run_id)
         )
         assert attempt.outcome is AttemptOutcome.SUCCEEDED
-    ids = admin.sql("SELECT id FROM bronze.events ORDER BY id", env).to_pylist()
+    ids = admin.sql(env, "SELECT id FROM bronze.events ORDER BY id").to_pylist()
     assert ids.count({"id": 42}) == 1  # the write committed once, and nothing will build it again
 
 
@@ -1531,7 +1531,7 @@ def test_a_reclaim_waits_for_a_write_that_already_holds_its_task_and_then_applie
     client, admin = sdk
     db: Engine = client.app.state.engine
     env, claimed, _, principal = _claimed_write(stack, admin, client, protected=True)
-    before = admin.sql("SELECT count(*) AS n FROM bronze.events", env).to_pylist()[0]["n"]
+    before = admin.sql(env, "SELECT count(*) AS n FROM bronze.events").to_pylist()[0]["n"]
     with Session(db) as other:
         other.execute(
             update(TaskRun)
@@ -1573,7 +1573,7 @@ def test_a_reclaim_waits_for_a_write_that_already_holds_its_task_and_then_applie
         thread.join(timeout=30)
         assert not thread.is_alive()
     assert all(isinstance(count, int) and count >= 1 for count in applied), applied
-    after = admin.sql("SELECT count(*) AS n FROM bronze.events", env).to_pylist()[0]["n"]
+    after = admin.sql(env, "SELECT count(*) AS n FROM bronze.events").to_pylist()[0]["n"]
     assert after == before + 1
     with Session(db) as session:
         row = session.get(TaskRun, claimed.task_run_id)
@@ -1791,7 +1791,7 @@ def _ids(admin: lakana.Client, env: str, table: str = "silver.orders") -> list[i
     list of int
         The ids, sorted.
     """
-    return admin.sql(f"SELECT id FROM {table} ORDER BY id", env).column("id").to_pylist()
+    return admin.sql(env, f"SELECT id FROM {table} ORDER BY id").column("id").to_pylist()
 
 
 def _refs(db: Engine, env: str, table: str) -> set[str]:
@@ -1872,7 +1872,7 @@ def test_a_failing_check_sets_a_replaced_table_back_and_the_next_run_builds_it_a
     )
     assert _task(second, "gold.report").status == "upstream_failed"
     assert _ids(admin, env) == [1, 2]  # what the table was before the run
-    assert admin.sql("SELECT n FROM gold.report", env).to_pylist() == [{"n": 2}]
+    assert admin.sql(env, "SELECT n FROM gold.report").to_pylist() == [{"n": 2}]
     (result,) = admin.checks.for_run(env, second.id)
     assert (result.name, result.outcome, result.failing_rows, result.rollback_outcome) == (
         "silver.orders/unique_id",
@@ -1906,7 +1906,7 @@ def test_a_failing_check_sets_a_replaced_table_back_and_the_next_run_builds_it_a
     assert [
         (r.name, r.outcome, r.rollback_outcome) for r in admin.checks.for_run(env, third.id)
     ] == [("silver.orders/unique_id", "passed", None)]
-    assert admin.sql("SELECT n FROM gold.report", env).to_pylist() == [{"n": 2}]
+    assert admin.sql(env, "SELECT n FROM gold.report").to_pylist() == [{"n": 2}]
 
 
 def test_an_increment_is_taken_again_after_a_rollback(
@@ -1943,7 +1943,7 @@ def test_an_increment_is_taken_again_after_a_rollback(
             ``n`` and ``d``.
         """
         return admin.sql(
-            "SELECT count(*) AS n, count(DISTINCT ts) AS d FROM silver.readings", env
+            env, "SELECT count(*) AS n, count(DISTINCT ts) AS d FROM silver.readings"
         ).to_pylist()[0]
 
     first = _until_finished(client, admin, env, admin.runs.start(env, repo).id)
@@ -2031,7 +2031,7 @@ def test_a_first_build_that_fails_is_not_published_and_a_read_says_why(
         "unpublished",
     )
     with pytest.raises(QueryFailed) as refused:
-        admin.sql("SELECT * FROM silver.orders", env)
+        admin.sql(env, "SELECT * FROM silver.orders")
     assert (str(refused.value), refused.value.cause) == (why, "not_found")
     # An engine that speaks the Iceberg REST protocol: its own "no such table", with the text.
     with serving(create_app(stack.settings)) as url:
@@ -2101,7 +2101,7 @@ def test_a_first_build_without_rows_that_fails_is_not_published_and_has_no_snaps
     assert (table.state, table.snapshot_id) == ("not_published", None)
     assert _refs(db, env, "silver.orders") == set()
     with pytest.raises(QueryFailed) as refused:
-        admin.sql("SELECT * FROM silver.orders", env)
+        admin.sql(env, "SELECT * FROM silver.orders")
     assert (str(refused.value), refused.value.cause) == (table.state_message, "not_found")
 
     admin.tables.append(env, "bronze.events", pa.table({"id": pa.array([100], pa.int64())}))
@@ -2134,7 +2134,7 @@ def test_a_table_that_is_not_published_takes_grants_policies_and_a_delete(
     admin.tables.delete(env, "silver.orders")
     with pytest.raises(NotFound):
         admin.tables.get(env, "silver.orders")
-    assert admin.tables.list(env, "silver") == []
+    assert admin.tables.list(env, "silver").items == []
 
 
 def test_a_replace_without_rows_publishes_a_table_that_was_not_published(
@@ -2476,7 +2476,7 @@ def test_a_row_filter_on_another_table_a_check_reads_decides_the_count_too(
     )
     assert (result.policy_applied, result.policy_note) == (True, policy_note(account))
     assert _ids(admin, env) == [7]
-    assert admin.sql(unknown.replace("silver.orders", "bronze.events"), env).num_rows == 0
+    assert admin.sql(env, unknown.replace("silver.orders", "bronze.events")).num_rows == 0
     assert _events(db, env, AuditEventType.PROTECTED_WRITE_DENIED) == []
 
 
@@ -2694,14 +2694,14 @@ def test_a_cancel_stops_a_running_count_and_a_resume_appends_nothing_twice(
     assert len(_events(db, env, AuditEventType.TABLE_ROLLED_BACK)) == 1
     assert admin.checks.for_run(env, run.id) == []
     rows = "SELECT count(*) AS n, count(DISTINCT ts) AS d FROM silver.readings"
-    assert admin.sql(rows, env).to_pylist() == [{"n": 0, "d": 0}]  # what the run wrote is gone
+    assert admin.sql(env, rows).to_pylist() == [{"n": 0, "d": 0}]  # what the run wrote is gone
 
     resumed = admin.runs.resume(env, run.id)
     again = _until_finished(client, admin, env, resumed.id)
     assert again.status == "succeeded", again
     assert _task(again, "silver.readings").rows_written == 3
     assert [r.outcome for r in admin.checks.for_run(env, resumed.id)] == ["passed"]
-    assert admin.sql(rows, env).to_pylist() == [{"n": 3, "d": 3}]
+    assert admin.sql(env, rows).to_pylist() == [{"n": 3, "d": 3}]
 
 
 _NEW_INCREMENT = (
@@ -2932,7 +2932,7 @@ def _rows_of_check(reader: lakana.Client, env: str, run_id: str, check: str) -> 
     list of dict
         The rows, in the order the check's SQL returns them.
     """
-    handle = reader.checks.rows(run_id, check, environment=env)
+    handle = reader.checks.rows(env, run_id, check)
     handle.wait(timeout=60)
     return handle.result().to_pylist()
 
@@ -2985,7 +2985,7 @@ def test_the_rows_of_a_rolled_back_check_are_shown_as_they_were(
     env, _, run = _rolled_back_by_a_duplicate(stack, admin, client)
 
     assert _rows_of_check(admin, env, run.id, "silver.orders/unique_id") == [{"id": 1}]
-    assert admin.sql(_UNIQUE, env).to_pylist() == []
+    assert admin.sql(env, _UNIQUE).to_pylist() == []
 
 
 def test_the_rows_of_a_first_build_that_is_not_published_are_shown(
@@ -3001,7 +3001,7 @@ def test_the_rows_of_a_first_build_that_is_not_published_are_shown(
 
     assert _rows_of_check(admin, env, run.id, "silver.orders/no_twos") == [{"id": 2}]
     with pytest.raises(QueryFailed):
-        admin.sql("SELECT * FROM silver.orders", env)
+        admin.sql(env, "SELECT * FROM silver.orders")
 
 
 def test_the_rows_of_a_kept_check_are_shown_as_they_were_after_the_table_is_repaired(
@@ -3024,7 +3024,7 @@ def test_the_rows_of_a_kept_check_are_shown_as_they_were_after_the_table_is_repa
     repaired = _until_finished(client, admin, env, admin.runs.start(env, repo).id)
     assert repaired.status == "succeeded", repaired
 
-    assert admin.sql(_HAS_A_HUNDRED, env).to_pylist() == []
+    assert admin.sql(env, _HAS_A_HUNDRED).to_pylist() == []
     assert _rows_of_check(admin, env, failed.id, check) == [{"id": 1}]
     assert _rows_of_check(admin, env, repaired.id, check) == []
 
@@ -3057,7 +3057,7 @@ def test_the_rows_are_gone_after_maintenance_removed_the_snapshot(
     assert report.tags_removed == (tag,)
     assert _refs(db, env, "silver.orders") == {"main"}
 
-    handle = admin.checks.rows(run.id, "silver.orders/unique_id", environment=env)
+    handle = admin.checks.rows(env, run.id, "silver.orders/unique_id")
     with pytest.raises(QueryFailed) as gone:
         handle.wait(timeout=60)
     assert str(gone.value) == checked_snapshot_gone_message("silver.orders", uuid.UUID(run.id), env)

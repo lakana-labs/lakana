@@ -6,6 +6,7 @@ import json
 
 import typer
 
+from lakana._http import WHOLE_LIST_PAGE
 from lakana.cli import _output
 from lakana.cli._state import state_of
 
@@ -24,7 +25,7 @@ def show_configuration(ctx: typer.Context) -> None:
         The Typer context.
     """
     state = state_of(ctx)
-    settings = state.client().configuration.list()
+    settings = list(state.client().configuration.iter(page_size=WHOLE_LIST_PAGE))
     if state.output == "json":
         _output.print_json(settings)
     else:

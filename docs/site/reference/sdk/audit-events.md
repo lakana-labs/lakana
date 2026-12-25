@@ -11,7 +11,7 @@ The `audit-events` resource of the platform API.
 
 ### `client.audit_events.list`
 
-Signature: `client.audit_events.list(*, event_type: str | None = None, environment: str | None = None, principal_id: str | None = None, since: datetime | None = None, until: datetime | None = None, limit: int = 100, cursor: str | None = None, kind: str | None = None, sort: str | None = None, order: str | None = None) -> AuditEventPage`
+Signature: `client.audit_events.list(*, event_type: str | None = None, environment: str | None = None, principal_id: str | None = None, since: datetime | None = None, until: datetime | None = None, limit: int | None = None, cursor: str | None = None, kind: str | None = None, sort: str | None = None, order: str | None = None) -> Page[AuditEvent]`
 
 List one page of audit events, newest first, optionally filtered.
 
@@ -24,13 +24,13 @@ Filters are not part of the cursor: pass the same ones with every page. `iter` d
 | `principal_id` | `str | None` | `None` | Only return events attributed to this principal, if given. |
 | `since` | `datetime | None` | `None` | Only return events at or after this time, if given. |
 | `until` | `datetime | None` | `None` | Only return events at or before this time, if given. |
-| `limit` | `int` | `100` | The maximum number of events to return. Must be between 1 and 500 inclusive; an out-of-range value is rejected by the server with a 422. |
+| `limit` | `int | None` | `None` | Most events returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`, to fetch the page after it. |
 | `kind` | `str | None` | `None` | Only return events of this kind, if given: ``connection`` is every ``CONNECTION_*`` type. With `event_type`, the type must be of the kind. |
 | `sort` | `str | None` | `None` | What the log is sorted by: ``occurred`` (the default), ``event``, ``who`` or ``on`` (the environment, namespace and table); the events of one value come newest first. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``: for ``occurred`` ``desc`` (the newest first) by default, for the others ``asc``. Every order lists the same events. |
 
-Returns: `AuditEventPage`. Up to `limit` matching events, and the cursor for the next page.
+Returns: `Page of AuditEvent`. The events, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
@@ -50,7 +50,7 @@ Yield every matching audit event, newest first, fetching pages as needed.
 | `principal_id` | `str | None` | `None` | Only yield events attributed to this principal, if given. |
 | `since` | `datetime | None` | `None` | Only yield events at or after this time, if given. |
 | `until` | `datetime | None` | `None` | Only yield events at or before this time, if given. |
-| `page_size` | `int` | `100` | Events per request, between 1 and 1,000 inclusive. |
+| `page_size` | `int` | `100` | Events per request, 1 to 1,000. |
 | `kind` | `str | None` | `None` | Only yield events of this kind, if given: ``connection`` is every ``CONNECTION_*`` type. |
 | `sort` | `str | None` | `None` | The field, as `list` takes it. |
 | `order` | `str | None` | `None` | The direction, as `list` takes it. Every order lists the same events. |

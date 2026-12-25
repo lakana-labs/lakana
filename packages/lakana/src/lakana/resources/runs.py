@@ -11,27 +11,25 @@ from lakana._http import (
     HttpTransport,
     csv_param,
     every_page,
-    json_page,
+    page_of,
     query_params,
+    request_list,
     route_of_a_newer_server,
-    whole_list,
 )
 from lakana._models import (
     AttemptResources,
     FailedRun,
-    FailedRuns,
     Failure,
     ImpactUse,
     ImpactWarning,
     Notification,
+    Page,
     PolicyWarning,
     Run,
-    RunPage,
     RunTask,
     SchedulerStatus,
     TaskAttempt,
     TaskHistoryEntry,
-    TaskHistoryPage,
     TaskLog,
     WorkerCaches,
     WorkerInfo,
@@ -39,20 +37,17 @@ from lakana._models import (
 )
 from lakana._routes import ROUTES
 from lakana.errors import RunFailed
-from lakana.resources.checks import check_result_from_json
-from lakana.resources.queries import waiting_for_from_json
+from lakana.resources.checks import _check_result_from_json
+from lakana.resources.queries import _waiting_for_from_json
 
 _FINISHED = frozenset({"succeeded", "failed", "cancelled"})
 _LIST_ALL_INSTEAD = "list one environment with `lakana runs list --env ENV`"
-"""What to do instead of `Runs.list_all` against a server without `GET /api/v1/runs`."""
+"""What to do instead of `Runs.list()` of every environment against a server without it."""
 
 _FAILED_INSTEAD = (
     "read the runs of one environment with `lakana runs list --env ENV --status failed`"
 )
 """What to do instead of `Runs.failed` against a server without `GET /api/v1/runs/failed`."""
-
-_RunList = list[Run]
-_WorkerList = list[WorkerInfo]
 
 
 def _when(value: str | None) -> datetime | None:
@@ -71,7 +66,7 @@ def _when(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value is not None else None
 
 
-def notification_from_json(data: dict[str, Any]) -> Notification:
+def _notification_from_json(data: dict[str, Any]) -> Notification:
     """Build a `Notification` from a `NotificationOut` body.
 
     Parameters
@@ -96,7 +91,7 @@ def notification_from_json(data: dict[str, Any]) -> Notification:
     )
 
 
-def failure_from_json(data: object) -> Failure | None:
+def _failure_from_json(data: object) -> Failure | None:
     """Build a `Failure` from the `failure` value of a task or an attempt.
 
     A failure is only a help for the reader, so a value that cannot be read never fails a
@@ -129,7 +124,7 @@ def failure_from_json(data: object) -> Failure | None:
     )
 
 
-def policy_warnings_from_json(data: object) -> tuple[PolicyWarning, ...]:
+def _policy_warnings_from_json(data: object) -> tuple[PolicyWarning, ...]:
     """Build the `policy_warnings` of a task.
 
     A warning is a help for the reader, so an entry that cannot be read never fails a command: it
@@ -156,7 +151,7 @@ def policy_warnings_from_json(data: object) -> tuple[PolicyWarning, ...]:
     return tuple(found)
 
 
-def impact_warnings_from_json(data: object) -> tuple[ImpactWarning, ...]:
+def _impact_warnings_from_json(data: object) -> tuple[ImpactWarning, ...]:
     """Build the `impact_warnings` of a task.
 
     A warning is a help for the reader, so an entry that cannot be read never fails a command: it
@@ -194,7 +189,7 @@ def impact_warnings_from_json(data: object) -> tuple[ImpactWarning, ...]:
     return tuple(found)
 
 
-def run_from_json(data: dict[str, Any]) -> Run:
+def _run_from_json(data: dict[str, Any]) -> Run:
     """Build a `Run` from a `RunOut` body.
 
     Parameters
@@ -237,16 +232,16 @@ def run_from_json(data: dict[str, Any]) -> Run:
                 error_message=t["error_message"],
                 query_run_id=t["query_run_id"],
                 rows_written=t["rows_written"],
-                waiting_for=waiting_for_from_json(t.get("waiting_for")),
+                waiting_for=_waiting_for_from_json(t.get("waiting_for")),
                 kind=t.get("kind", "asset"),
-                checks=tuple(check_result_from_json(c) for c in t.get("checks", ())),
+                checks=tuple(_check_result_from_json(c) for c in t.get("checks", ())),
                 hidden_checks=t.get("hidden_checks", 0),
                 kept_check=t.get("kept_check", False),
                 setting_back=t.get("setting_back", False),
-                failure=failure_from_json(t.get("failure")),
+                failure=_failure_from_json(t.get("failure")),
                 schema_note=note if isinstance(note := t.get("schema_note"), str) else None,
-                policy_warnings=policy_warnings_from_json(t.get("policy_warnings")),
-                impact_warnings=impact_warnings_from_json(t.get("impact_warnings")),
+                policy_warnings=_policy_warnings_from_json(t.get("policy_warnings")),
+                impact_warnings=_impact_warnings_from_json(t.get("impact_warnings")),
                 attempts=tuple(
                     AttemptResources(
                         attempt=a["attempt"],
@@ -263,12 +258,59 @@ def run_from_json(data: dict[str, Any]) -> Run:
         trigger=data.get("trigger"),
         scheduled_for=_when(data.get("scheduled_for")),
         missed=data.get("missed", 0),
-        notifications=[notification_from_json(n) for n in data.get("notifications", ())],
+        notifications=[_notification_from_json(n) for n in data.get("notifications", ())],
         failed_tasks=data.get("failed_tasks", 0),
         actions=tuple(data.get("actions", [])),
         total_tasks=data.get("total_tasks", 0),
         ended_tasks=data.get("ended_tasks", 0),
         drift_due=data.get("drift_due", 0),
+    )
+
+
+def _task_history_entry_from_json(data: dict[str, Any]) -> TaskHistoryEntry:
+    """Build a `TaskHistoryEntry` from one entry of a task's history.
+
+    Parameters
+    ----------
+    data
+        The entry.
+
+    Returns
+    -------
+    TaskHistoryEntry
+        The attempt.
+    """
+    return TaskHistoryEntry(
+        run_id=data["run_id"],
+        attempt=data["attempt"],
+        status=data["status"],
+        started_at=datetime.fromisoformat(data["started_at"]),
+        finished_at=_when(data["finished_at"]),
+        duration_seconds=data["duration_seconds"],
+        peak_memory_bytes=data.get("peak_memory_bytes"),
+        cpu_seconds=data.get("cpu_seconds"),
+        bytes_read=data.get("bytes_read"),
+        failure_code=data.get("failure_code"),
+    )
+
+
+def _failed_run_from_json(data: dict[str, Any]) -> FailedRun:
+    """Build a `FailedRun` from one entry of the list of failed runs.
+
+    Parameters
+    ----------
+    data
+        The entry.
+
+    Returns
+    -------
+    FailedRun
+        The run, its first failed task and why it failed.
+    """
+    return FailedRun(
+        run=_run_from_json(data["run"]),
+        task=data["task"],
+        failure=_failure_from_json(data["failure"]),
     )
 
 
@@ -331,14 +373,14 @@ class Runs:
                 "downstream": downstream,
             },
         )
-        return run_from_json(response.json())
+        return _run_from_json(response.json())
 
-    # `list`, `list_page`, `iter`, `list_all` and `iter_all` take the same filters and each
-    # documents them: a public method states its own parameters.
+    # `list` and `iter` take the same filters and each documents them: a public method states its
+    # own parameters.
     # jscpd:ignore-start
     def list(
         self,
-        environment: str,
+        environment: str | None = None,
         *,
         repository: str | None = None,
         status: str | Sequence[str] | None = None,
@@ -349,16 +391,17 @@ class Runs:
         order: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> _RunList:
-        """List runs, newest first, without tasks.
+    ) -> Page[Run]:
+        """List one page of the runs of an environment, or of every environment, without tasks.
 
-        The runs of one page; `list_page` also returns the cursor of the next one, and `iter`
-        walks every page.
+        `iter` walks every page. Without `environment`, the list spans the environments where
+        you hold `READ_ENVIRONMENT`; one where you do not is left out, so that list is never
+        refused for a missing right. Each run names its `environment`.
 
         Parameters
         ----------
         environment
-            Environment name.
+            The environment; `None` for every environment you may read.
         repository
             Only this repository's runs.
         status
@@ -385,86 +428,26 @@ class Runs:
 
         Returns
         -------
-        list of Run
-            Newest first.
+        Page of Run
+            The runs, newest first, and the cursor of the next page (`None` on the last).
 
         Raises
         ------
+        lakana.errors.PermissionDenied
+            With `environment`, if you may not read it.
+        lakana.errors.NotFound
+            If `environment` or `repository` does not exist; or, without `environment` and with
+            a sentence saying so, if the server is older than this package and has no
+            `GET /api/v1/runs`.
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 1,000, a filter value is unknown, `since` has no time zone,
-            or `cursor` is not one the server issued for the runs list.
+            If `environment` is empty, `limit` is outside 1 to 1,000, a filter value is unknown,
+            `since` has no time zone, or `cursor` is not one the server issued for this list.
         """
-        return self.list_page(
-            environment,
-            repository=repository,
-            status=status,
-            trigger=trigger,
-            job=job,
-            since=since,
-            sort=sort,
-            order=order,
-            limit=limit,
-            cursor=cursor,
-        ).items
-
-    def list_page(
-        self,
-        environment: str,
-        *,
-        repository: str | None = None,
-        status: str | Sequence[str] | None = None,
-        trigger: str | Sequence[str] | None = None,
-        job: str | None = None,
-        since: datetime | None = None,
-        sort: str | None = None,
-        order: str | None = None,
-        limit: int | None = None,
-        cursor: str | None = None,
-    ) -> RunPage:
-        """List one page of runs, newest first, with the cursor of the next page.
-
-        Parameters
-        ----------
-        environment
-            Environment name.
-        repository
-            Only this repository's runs.
-        status
-            Only runs in this status or one of these (``queued``, ``running``, ``succeeded``,
-            ``failed``, ``cancelled``).
-        trigger
-            Only runs started this way or one of these (``schedule``, ``on_demand``,
-            ``deploy``).
-        job
-            Only runs of this job.
-        since
-            Only runs created at or after this time, which needs a time zone.
-        sort
-            What the runs are sorted by: ``created`` (the default), ``name`` (the job's, else
-            the repository's, in any letter case), ``status``, ``environment``, ``trigger``,
-            ``duration`` (the longest first) or ``tasks`` (the most first); runs of one value
-            come newest first. Send the same sort with every page.
-        order
-            ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others.
-        limit
-            Most runs returned (1 to 1,000); `None` leaves it to the server (100).
-        cursor
-            A previous page's `next_cursor`. Send the same filters with every page.
-
-        Returns
-        -------
-        RunPage
-            The runs, and the cursor for the next page (`None` on the last).
-
-        Raises
-        ------
-        lakana.errors.ValidationError
-            If `limit` is outside 1 to 1,000, a filter value is unknown, `since` has no time zone,
-            or `cursor` is not one the server issued for the runs list.
-        """
-        response = self._transport.request(
-            ROUTES["runs.list"],
-            path_params={"env": environment},
+        response = request_list(
+            self._transport,
+            one=ROUTES["runs.list"],
+            every=ROUTES["runs.list_all"],
+            environment=environment,
             params=query_params(
                 repository=repository,
                 status=csv_param(status),
@@ -476,16 +459,13 @@ class Runs:
                 limit=limit,
                 cursor=cursor,
             ),
+            instead=_LIST_ALL_INSTEAD,
         )
-        page = json_page(response)
-        return RunPage(
-            items=[run_from_json(item) for item in page.items],
-            next_cursor=page.next_cursor,
-        )
+        return page_of(response, _run_from_json)
 
     def iter(
         self,
-        environment: str,
+        environment: str | None = None,
         *,
         repository: str | None = None,
         status: str | Sequence[str] | None = None,
@@ -496,12 +476,12 @@ class Runs:
         order: str | None = None,
         page_size: int = 100,
     ) -> Iterator[Run]:
-        """Yield every matching run, newest first, fetching pages as needed.
+        """Yield every matching run of an environment, or of every environment, page by page.
 
         Parameters
         ----------
         environment
-            Environment name.
+            The environment; `None` for every environment you may read.
         repository
             Only this repository's runs.
         status
@@ -521,166 +501,15 @@ class Runs:
             ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others.
         page_size
             Runs per request (1 to 1,000).
-
-        Yields
-        ------
-        Run
-            Each run, once.
-        """
-        yield from every_page(
-            lambda cursor: self.list_page(
-                environment,
-                repository=repository,
-                status=status,
-                trigger=trigger,
-                job=job,
-                since=since,
-                sort=sort,
-                order=order,
-                limit=page_size,
-                cursor=cursor,
-            )
-        )
-
-    def list_all(
-        self,
-        *,
-        environment: str | None = None,
-        repository: str | None = None,
-        status: str | Sequence[str] | None = None,
-        trigger: str | Sequence[str] | None = None,
-        job: str | None = None,
-        since: datetime | None = None,
-        sort: str | None = None,
-        order: str | None = None,
-        limit: int | None = None,
-        cursor: str | None = None,
-    ) -> RunPage:
-        """List one page of the runs of every environment you may read, newest first.
-
-        The environments are those where you hold `READ_ENVIRONMENT`; one where you do not is
-        left out, so this is never refused for a missing right. The order is that of `list`,
-        over all those environments, and each run names its `environment`. With `environment`,
-        this is `list_page` of that environment.
-
-        Parameters
-        ----------
-        environment
-            Only this environment; then a missing right or environment is refused as by `list`.
-        repository
-            Only this repository's runs.
-        status
-            Only runs in this status or one of these (``queued``, ``running``, ``succeeded``,
-            ``failed``, ``cancelled``).
-        trigger
-            Only runs started this way or one of these (``schedule``, ``on_demand``,
-            ``deploy``).
-        job
-            Only runs of this job.
-        since
-            Only runs created at or after this time, which needs a time zone.
-        sort
-            What the runs are sorted by: ``created`` (the default), ``name`` (the job's, else
-            the repository's, in any letter case), ``status``, ``environment``, ``trigger``,
-            ``duration`` (the longest first) or ``tasks`` (the most first); runs of one value
-            come newest first. Send the same sort with every page.
-        order
-            ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others.
-        limit
-            Most runs returned (1 to 1,000); `None` leaves it to the server (100).
-        cursor
-            A previous page's `next_cursor` of this list. Send the same filters with every page.
 
         Returns
         -------
-        RunPage
-            The runs, and the cursor for the next page (`None` on the last).
-
-        Raises
-        ------
-        lakana.errors.PermissionDenied
-            With `environment`, if you may not read it.
-        lakana.errors.NotFound
-            If `environment` or `repository` does not exist; or, with a sentence saying so, if
-            the server is older than this package and has no `GET /api/v1/runs`.
-        lakana.errors.ValidationError
-            If `limit` is outside 1 to 1,000, a filter value is unknown, `since` has no time zone,
-            or `cursor` is not one the server issued for this list.
+        Iterator of Run
+            Each run, once, in the order of `list`; raises as `list` does.
         """
-        with route_of_a_newer_server("GET /api/v1/runs", _LIST_ALL_INSTEAD):
-            response = self._transport.request(
-                ROUTES["runs.list_all"],
-                params=query_params(
-                    environment=environment,
-                    repository=repository,
-                    status=csv_param(status),
-                    trigger=csv_param(trigger),
-                    job=job,
-                    since=None if since is None else since.isoformat(),
-                    sort=sort,
-                    order=order,
-                    limit=limit,
-                    cursor=cursor,
-                ),
-            )
-        body = response.json()
-        return RunPage(
-            items=[run_from_json(item) for item in body["items"]],
-            next_cursor=body["next_cursor"],
-        )
-
-    def iter_all(
-        self,
-        *,
-        environment: str | None = None,
-        repository: str | None = None,
-        status: str | Sequence[str] | None = None,
-        trigger: str | Sequence[str] | None = None,
-        job: str | None = None,
-        since: datetime | None = None,
-        sort: str | None = None,
-        order: str | None = None,
-        page_size: int = 100,
-    ) -> Iterator[Run]:
-        """Yield every matching run of every environment you may read, fetching pages as needed.
-
-        Parameters
-        ----------
-        environment
-            Only this environment.
-        repository
-            Only this repository's runs.
-        status
-            Only runs in this status or one of these.
-        trigger
-            Only runs started this way or one of these.
-        job
-            Only runs of this job.
-        since
-            Only runs created at or after this time, which needs a time zone.
-        sort
-            What the runs are sorted by: ``created`` (the default), ``name`` (the job's, else
-            the repository's, in any letter case), ``status``, ``environment``, ``trigger``,
-            ``duration`` (the longest first) or ``tasks`` (the most first); runs of one value
-            come newest first. Send the same sort with every page.
-        order
-            ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others.
-        page_size
-            Runs per request (1 to 1,000).
-
-        Yields
-        ------
-        Run
-            Each run, once, in the order of `list_all`.
-
-        Raises
-        ------
-        lakana.errors.NotFound
-            As `list_all`.
-        """
-        yield from every_page(
-            lambda cursor: self.list_all(
-                environment=environment,
+        return every_page(
+            lambda cursor: self.list(
+                environment,
                 repository=repository,
                 status=status,
                 trigger=trigger,
@@ -695,10 +524,15 @@ class Runs:
 
     # jscpd:ignore-end
 
-    def failed(self, *, environment: str | None = None, limit: int | None = None) -> FailedRuns:
-        """List the jobs whose newest finished run failed, in every environment you may read.
+    def failed(
+        self, *, environment: str | None = None, limit: int | None = None, cursor: str | None = None
+    ) -> Page[FailedRun]:
+        """List one page of the jobs whose newest finished run failed, newest end first.
 
-        The rule is Home's "Needs your attention": per job (or per repository, for runs of no
+        `iter_failed` walks every page.
+
+        It spans every environment you may read, unless `environment` names one. The rule is
+        Home's "Needs your attention": per job (or per repository, for runs of no
         job) the newest finished run of the last seven days, kept when it failed; a later
         cancelled run hides an earlier failure. Each entry names the first failed task and its
         failure; a run that failed without a failed task has neither, and its `error_message`
@@ -710,11 +544,13 @@ class Runs:
             Only this environment; then a missing right or environment is refused as by `list`.
         limit
             Most entries returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`. Send the same `environment` with every page.
 
         Returns
         -------
-        FailedRuns
-            The entries, newest end first, and whether more were left out.
+        Page of FailedRun
+            The entries, newest end first, and the cursor of the next page (`None` on the last).
 
         Raises
         ------
@@ -724,23 +560,35 @@ class Runs:
             If `environment` does not exist; or, with a sentence saying so, if the server is
             older than this package and has no `GET /api/v1/runs/failed`.
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 1,000.
+            If `environment` is empty, `limit` is outside 1 to 1,000 or `cursor` is not one the
+            server issued for this list.
         """
         with route_of_a_newer_server("GET /api/v1/runs/failed", _FAILED_INSTEAD):
             response = self._transport.request(
-                ROUTES["runs.failed"], params=query_params(environment=environment, limit=limit)
+                ROUTES["runs.failed"],
+                params=query_params(environment=environment, limit=limit, cursor=cursor),
             )
-        body = response.json()
-        return FailedRuns(
-            items=tuple(
-                FailedRun(
-                    run=run_from_json(item["run"]),
-                    task=item["task"],
-                    failure=failure_from_json(item["failure"]),
-                )
-                for item in body["items"]
-            ),
-            truncated=body["next_cursor"] is not None,
+        return page_of(response, _failed_run_from_json)
+
+    def iter_failed(
+        self, *, environment: str | None = None, page_size: int = 100
+    ) -> Iterator[FailedRun]:
+        """Yield every job whose newest finished run failed, fetching pages as needed.
+
+        Parameters
+        ----------
+        environment
+            Only this environment.
+        page_size
+            Entries per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of FailedRun
+            Each entry, once, the newest end first; raises as `failed` does.
+        """
+        return every_page(
+            lambda cursor: self.failed(environment=environment, limit=page_size, cursor=cursor)
         )
 
     def get(self, environment: str, run_id: str) -> Run:
@@ -761,7 +609,7 @@ class Runs:
         response = self._transport.request(
             ROUTES["runs.get"], path_params={"env": environment, "run_id": run_id}
         )
-        return run_from_json(response.json())
+        return _run_from_json(response.json())
 
     def cancel(self, environment: str, run_id: str) -> Run:
         """Request cancellation.
@@ -781,7 +629,7 @@ class Runs:
         response = self._transport.request(
             ROUTES["runs.cancel"], path_params={"env": environment, "run_id": run_id}
         )
-        return run_from_json(response.json())
+        return _run_from_json(response.json())
 
     def resume(self, environment: str, run_id: str) -> Run:
         """Start a new run over a finished run's failed, upstream_failed and cancelled tasks.
@@ -801,7 +649,7 @@ class Runs:
         response = self._transport.request(
             ROUTES["runs.resume"], path_params={"env": environment, "run_id": run_id}
         )
-        return run_from_json(response.json())
+        return _run_from_json(response.json())
 
     def task_history(
         self,
@@ -812,8 +660,10 @@ class Runs:
         repository: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> TaskHistoryPage:
-        """List the attempts of one task of one job across runs, newest first.
+    ) -> Page[TaskHistoryEntry]:
+        """List one page of the attempts of a task of a job across runs, newest first.
+
+        `iter_task_history` walks every page.
 
         Each entry carries what the attempt used, so a task whose memory climbs from run to
         run shows up. A figure that was not measured is `None`.
@@ -835,7 +685,7 @@ class Runs:
 
         Returns
         -------
-        TaskHistoryPage
+        Page of TaskHistoryEntry
             The attempts, and the cursor for the next page (`None` on the last).
 
         Raises
@@ -853,27 +703,46 @@ class Runs:
             path_params={"env": environment, "job": job, "task": task},
             params=query_params(repository=repository, limit=limit, cursor=cursor),
         )
-        data = response.json()
-        return TaskHistoryPage(
-            items=[
-                TaskHistoryEntry(
-                    run_id=a["run_id"],
-                    attempt=a["attempt"],
-                    status=a["status"],
-                    started_at=datetime.fromisoformat(a["started_at"]),
-                    finished_at=_when(a["finished_at"]),
-                    duration_seconds=a["duration_seconds"],
-                    peak_memory_bytes=a.get("peak_memory_bytes"),
-                    cpu_seconds=a.get("cpu_seconds"),
-                    bytes_read=a.get("bytes_read"),
-                    failure_code=a.get("failure_code"),
-                )
-                for a in data["items"]
-            ],
-            next_cursor=data["next_cursor"],
+        return page_of(response, _task_history_entry_from_json)
+
+    def iter_task_history(
+        self,
+        environment: str,
+        job: str,
+        task: str,
+        *,
+        repository: str | None = None,
+        page_size: int = 100,
+    ) -> Iterator[TaskHistoryEntry]:
+        """Yield every attempt of a task of a job across runs, fetching pages as needed.
+
+        Parameters
+        ----------
+        environment
+            Environment name.
+        job
+            The job's name.
+        task
+            The task's dotted table name.
+        repository
+            The repository; needed only when several repositories ran a job of this name.
+        page_size
+            Attempts per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of TaskHistoryEntry
+            Each attempt, once, newest first; raises as `task_history` does.
+        """
+        return every_page(
+            lambda cursor: self.task_history(
+                environment, job, task, repository=repository, limit=page_size, cursor=cursor
+            )
         )
 
-    def log(self, environment: str, run_id: str, asset: str, offset: int | None = None) -> TaskLog:
+    def log(
+        self, environment: str, run_id: str, asset: str, *, offset: int | None = None
+    ) -> TaskLog:
         """Return a task's free-text log and attempts, all of it or from a byte offset.
 
         To follow a log, pass the previous answer's `next_offset` as `offset`: each byte then
@@ -919,7 +788,7 @@ class Runs:
                     outcome=a["outcome"],
                     rows_written=a["rows_written"],
                     error_message=a["error_message"],
-                    failure=failure_from_json(a.get("failure")),
+                    failure=_failure_from_json(a.get("failure")),
                     peak_memory_bytes=a.get("peak_memory_bytes"),
                     cpu_seconds=a.get("cpu_seconds"),
                     bytes_read=a.get("bytes_read"),
@@ -932,6 +801,7 @@ class Runs:
         self,
         environment: str,
         run_id: str,
+        *,
         timeout: float | None = None,
         poll_interval: float = 1.0,
         max_interval: float = 5.0,
@@ -1075,7 +945,7 @@ def _memory(data: object) -> WorkerMemory | None:
     )
 
 
-def worker_info(item: dict[str, Any]) -> WorkerInfo:
+def _worker_info(item: dict[str, Any]) -> WorkerInfo:
     """Read one worker as the server lists it (`WorkerOut`).
 
     Parameters
@@ -1117,26 +987,49 @@ class Workers:
     def __init__(self, transport: HttpTransport) -> None:
         self._transport = transport
 
-    def list(self) -> _WorkerList:
-        """List the registered workers, by id.
+    def list(self, *, limit: int | None = None, cursor: str | None = None) -> Page[WorkerInfo]:
+        """List one page of the registered workers, by id.
 
-        A worker is `alive` while its heartbeat is younger than the server's lease and `lost`
-        after that; a lost worker's row is kept for an hour. Each entry shows the run ids of
-        what the worker is doing (a query, a deploy, a pipeline task), never SQL, and `takes`
-        says which work it takes: `all`, `interactive` or `pipeline` (`all` when the server is
-        of an earlier release and sends none). `caches` has the sizes of the worker's caches,
-        `memory` the memory it last reported.
+        `iter` walks every page. A worker is `alive` while its heartbeat is younger than the
+        server's lease and `lost` after that; a lost worker's row is kept for an hour. Each entry
+        shows the run ids of what the worker is doing (a query, a deploy, a pipeline task), never
+        SQL, and `takes` says which work it takes: `all`, `interactive` or `pipeline` (`all` when
+        the server is of an earlier release and sends none). `caches` has the sizes of the worker's
+        caches, `memory` the memory it last reported.
+
+        Parameters
+        ----------
+        limit
+            Most workers returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`.
 
         Returns
         -------
-        list of WorkerInfo
-            The workers; empty when none is registered.
+        Page of WorkerInfo
+            The workers, and the cursor of the next page (`None` on the last).
 
         Raises
         ------
         lakana.errors.PermissionDenied
             Without `MANAGE_ENVIRONMENT` on the instance (as `scheduler.status`).
         """
-        return [
-            worker_info(item) for item in whole_list(self._transport, ROUTES["workers.list"]).items
-        ]
+        response = self._transport.request(
+            ROUTES["workers.list"], params=query_params(limit=limit, cursor=cursor)
+        )
+        return page_of(response, _worker_info)
+
+    def iter(self, *, page_size: int = 100) -> Iterator[WorkerInfo]:
+        """Yield every registered worker, fetching pages as needed.
+
+        Parameters
+        ----------
+        page_size
+            Workers per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of WorkerInfo
+            Each registered worker, once; raises as `list` does.
+        """
+        return every_page(lambda cursor: self.list(limit=page_size, cursor=cursor))

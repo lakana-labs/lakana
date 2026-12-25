@@ -29,7 +29,7 @@ Returns: `list of CheckResult`. By task, then by check name.
 
 ### `client.checks.rows`
 
-Signature: `client.checks.rows(run_id: str, check: str, *, environment: str) -> QueryRun`
+Signature: `client.checks.rows(environment: str, run_id: str, check: str) -> QueryRun`
 
 Queue the query that shows the rows a check found in a run.
 
@@ -39,9 +39,9 @@ Needs the right to read the run (`RUN` or `READ_ENVIRONMENT`) and `SUBMIT_QUERY`
 
 | Name | Type | Default | Description |
 |---|---|---|---|
+| `environment` | `str` | required | Environment name. |
 | `run_id` | `str` | required | The run. |
 | `check` | `str` | required | The check as `lakana check list` shows it: ``&lt;namespace&gt;.&lt;table&gt;/&lt;check&gt;``. |
-| `environment` | `str` | required | Environment name. |
 
 Returns: `QueryRun`. The handle of the queued query, as `client.queries.submit` returns it. A query that cannot be answered (the snapshot is gone, the table is not shown to you) ends `FAILED`; `.wait()` raises `lakana.errors.QueryFailed` with the reason.
 
@@ -53,7 +53,7 @@ Returns: `QueryRun`. The handle of the queued query, as `client.queries.submit` 
 
 ### `client.checks.list`
 
-Signature: `client.checks.list(environment: str, *, table: str | None = None, limit: int = 50, cursor: str | None = None) -> CheckResultPage`
+Signature: `client.checks.list(environment: str, *, table: str | None = None, limit: int | None = None, cursor: str | None = None) -> CheckResultPage`
 
 List one page of an environment's check results, newest first (needs `READ_ENVIRONMENT`).
 
@@ -63,10 +63,10 @@ The filter is not part of the cursor: pass the same `table` with every page. `it
 |---|---|---|---|
 | `environment` | `str` | required | Environment name. |
 | `table` | `str | None` | `None` | Only this table's results (dotted name). |
-| `limit` | `int` | `50` | Results per page, between 1 and 1,000 inclusive. |
+| `limit` | `int | None` | `None` | Most results returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`, to fetch the page after it. |
 
-Returns: `CheckResultPage`. Up to `limit` results, and the cursor for the next page.
+Returns: `CheckResultPage`. The results, how many are hidden from you, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
@@ -75,7 +75,7 @@ Returns: `CheckResultPage`. Up to `limit` results, and the cursor for the next p
 
 ### `client.checks.iter`
 
-Signature: `client.checks.iter(environment: str, *, table: str | None = None, page_size: int = 50) -> Iterator[CheckResult]`
+Signature: `client.checks.iter(environment: str, *, table: str | None = None, page_size: int = 100) -> Iterator[CheckResult]`
 
 Yield every check result of an environment, newest first, fetching pages as needed.
 
@@ -83,7 +83,7 @@ Yield every check result of an environment, newest first, fetching pages as need
 |---|---|---|---|
 | `environment` | `str` | required | Environment name. |
 | `table` | `str | None` | `None` | Only this table's results (dotted name). |
-| `page_size` | `int` | `50` | Results per request, between 1 and 1,000 inclusive. |
+| `page_size` | `int` | `100` | Results per request (1 to 1,000). |
 
 Yields: `CheckResult`. Each result, once.
 

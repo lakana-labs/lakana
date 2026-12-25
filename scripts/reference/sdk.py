@@ -7,13 +7,14 @@ import dataclasses
 import enum
 import importlib
 import inspect
+import itertools
 import re
 import sys
 import textwrap
 import types
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, get_args, get_origin
+from typing import Any, TypeVar, get_args, get_origin
 
 from lakana._deprecation import DEPRECATED_ATTR
 from scripts.reference.text import (
@@ -33,12 +34,15 @@ DATA_CLASSES = "data-classes"
 """The page of the data classes, in `SDK_DIR`."""
 DOCUMENTED_MODULES = (
     "lakana.ml",
+    "lakana.ingest",
     "lakana.ingest.connections",
     "lakana.ingest.files",
     "lakana.ingest.rest",
     "lakana.ingest.sql",
 )
-"""The modules whose functions the reference documents besides the exports, each by `__all__`."""
+"""The modules whose names the reference documents besides the exports, each by `__all__`."""
+TYPES_MODULE = "lakana.types"
+"""The module that exports every data class of the reference."""
 _ANY_NUMBER = "any number"
 _STATIC = "static"
 _CLASS = "class"
@@ -174,6 +178,34 @@ def client_attributes(client_cls: type) -> list[ClientAttribute]:
     return found
 
 
+def value_note(module: types.ModuleType, name: str) -> str:
+    """Read the docstring written below a module's constant.
+
+    Parameters
+    ----------
+    module
+        A module.
+    name
+        A name it assigns at its top level.
+
+    Returns
+    -------
+    str
+        The docstring, or empty when it has none or the module no source.
+    """
+    try:
+        body = ast.parse(inspect.getsource(module)).body
+    except (OSError, TypeError):  # a module without a source file
+        return ""
+    for node, after in itertools.pairwise(body):
+        targets = getattr(node, "targets", None) or [getattr(node, "target", None)]
+        if any(isinstance(target, ast.Name) and target.id == name for target in targets):
+            text = after.value if isinstance(after, ast.Expr) else None
+            if isinstance(text, ast.Constant) and isinstance(text.value, str):
+                return inspect.cleandoc(text.value)
+    return ""
+
+
 class _Shown:
     """Text that ``inspect`` writes as it is, in a signature.
 
@@ -220,8 +252,9 @@ def annotation_text(
     str
         A string annotation (``from __future__ import annotations``) as it is, any other
         through ``inspect.formatannotation``; empty for none. In a string annotation a private
-        alias is spelt out (``_TableList`` gives ``list[Table]``), and the private class of a
-        sentinel default is left out of its union.
+        alias is spelt out (``_TableList`` gives ``list[Table]``), a type variable loses its
+        ``_`` (``Page[T]``), and the private class of a sentinel default is left out of its
+        union.
 
     Raises
     ------
@@ -248,6 +281,8 @@ def annotation_text(
             The alias's value, or the name.
         """
         value = namespace.get(match.group(0))
+        if isinstance(value, TypeVar):
+            return match.group(0).lstrip("_")
         return match.group(0) if value is None or isinstance(value, type) else _alias_text(value)
 
     parts = _union_parts(_PRIVATE_NAME.sub(spell, annotation))
@@ -614,6 +649,28 @@ def _constructor(call: str, cls: type, doc: NumpyDoc) -> list[str]:
     return [f"Signature: `{signature}`", "", *_sdk_param_table(cls.__init__, doc, bound=True)]
 
 
+def _render_error(name: str, cls: type, base: str) -> list[str]:
+    """Render one error: its base class, its text and how it is built.
+
+    Parameters
+    ----------
+    name
+        Its full name, for example ``lakana.NotFound``.
+    cls
+        The error.
+    base
+        The name of its nearest documented base class.
+
+    Returns
+    -------
+    list of str
+        Markdown lines.
+    """
+    doc = parse_numpydoc(cls.__doc__)
+    lines = [f"## `{name}`", "", f"Subclass of `{base}`.", "", *_doc_text(doc)]
+    return lines + _constructor(name, cls, doc) if "__init__" in vars(cls) else lines
+
+
 def sdk_stem(module: str) -> str:
     """Name the page of a module.
 
@@ -789,6 +846,35 @@ def fields_of(cls: type) -> list[dataclasses.Field[Any]]:
     return list(dataclasses.fields(cls)) if dataclasses.is_dataclass(cls) else []
 
 
+def field_type(cls: type, field: dataclasses.Field[Any]) -> object:
+    """Give the annotation of a field, as the class has it.
+
+    Parameters
+    ----------
+    cls
+        A data class.
+    field
+        One of its fields, maybe inherited.
+
+    Returns
+    -------
+    object
+        The annotation; in a subclass of a generic class with the type it chose for the type
+        variable: ``items`` of ``class OrphanPage(Page[Orphan])`` is a ``list[Orphan]``.
+    """
+    if not isinstance(field.type, str):
+        return field.type
+    chosen = {
+        variable.__name__: arg.__name__
+        for base in getattr(cls, "__orig_bases__", ())
+        for variable, arg in zip(
+            getattr(get_origin(base), "__parameters__", ()), get_args(base), strict=False
+        )
+        if isinstance(arg, type)
+    }
+    return _PRIVATE_NAME.sub(lambda m: chosen.get(m.group(0), m.group(0)), field.type)
+
+
 def class_namespace(cls: type) -> Mapping[str, Any]:
     """Give the globals of a class's module, where its string annotations are looked up.
 
@@ -820,7 +906,7 @@ def _classes_of_class(cls: type) -> list[type]:
         of its members' signatures.
     """
     namespace = class_namespace(cls)
-    found = [c for f in fields_of(cls) for c in _classes_in(f.type, namespace)]
+    found = [c for f in fields_of(cls) for c in _classes_in(field_type(cls, f), namespace)]
     if not dataclasses.is_dataclass(cls) and "__init__" in vars(cls):
         found += _named_classes(cls.__init__)
     return found + [c for _, _, func in members(cls) for c in _named_classes(func)]
@@ -864,7 +950,7 @@ def data_classes(start: Sequence[type], *, home: str, documented: Collection[typ
             continue
         found[cls] = None
         namespace = class_namespace(cls)
-        queue += [c for f in fields_of(cls) for c in _classes_in(f.type, namespace)]
+        queue += [c for f in fields_of(cls) for c in _classes_in(field_type(cls, f), namespace)]
         queue += [c for _, _, func in members(cls) for c in _named_classes(func)]
     names: dict[str, type] = {}
     for cls in found:
@@ -877,7 +963,12 @@ def data_classes(start: Sequence[type], *, home: str, documented: Collection[typ
     return sorted(found, key=lambda cls: cls.__name__)
 
 
-def import_path(cls: type, exported: Mapping[type, str], package: str) -> str | None:
+def import_path(
+    cls: type,
+    exported: Mapping[type, str],
+    package: str,
+    types_module: Mapping[type, str] | None = None,
+) -> str | None:
     """Name the public path a class is imported by.
 
     Parameters
@@ -888,16 +979,21 @@ def import_path(cls: type, exported: Mapping[type, str], package: str) -> str | 
         The package's exported classes, by their exported name.
     package
         The package's name, for example ``lakana``.
+    types_module
+        The full names of the classes the types module exports (``lakana.types.Run``).
 
     Returns
     -------
     str or None
-        ``lakana.X`` for an export, ``module.X`` for a class of a module with a public name
+        ``lakana.X`` for an export, ``lakana.types.X`` for a class of the types module,
+        ``module.X`` for a class of a module with a public name
         (``lakana.resources.tables.ArrowSchemaLike``), and ``None`` for a class only a private
         module holds, which a program reads from what a method returns.
     """
     if cls in exported:
         return f"{package}.{exported[cls]}"
+    if types_module and cls in types_module:
+        return types_module[cls]
     if any(part.startswith("_") for part in cls.__module__.split(".")):
         return None
     return f"{cls.__module__}.{cls.__name__}"
@@ -908,6 +1004,7 @@ def _render_data_class(
     package: types.ModuleType,
     exported: Mapping[type, str] | None = None,
     *,
+    types_module: Mapping[type, str] | None = None,
     name: str = "",
     also: Sequence[str] = (),
 ) -> list[str]:
@@ -921,6 +1018,8 @@ def _render_data_class(
         The SDK package, to name the errors its members raise.
     exported
         The package's exported classes, by their exported name.
+    types_module
+        The full names of the classes the types module exports.
     name
         The full name of a class of a documented module (``lakana.ingest.rest.PageNumber``),
         its heading, which also says where it is imported from; empty for a data class, headed
@@ -937,7 +1036,7 @@ def _render_data_class(
     doc = parse_numpydoc(cls.__doc__)
     heading = name or cls.__name__
     lines = [f"## `{heading}`", ""]
-    path = None if name else import_path(cls, exported or {}, package.__name__)
+    path = None if name else import_path(cls, exported or {}, package.__name__, types_module)
     if path is not None:
         lines += [f"Import: `{path}`", ""]
     if also:
@@ -958,7 +1057,7 @@ def _render_data_class(
         lines += ["| Field | Type | Description |", "|---|---|---|"]
         for f in fields:
             kind = annotation_text(
-                f.type, namespace, default=f.default, where=f"{cls.__name__}.{f.name}"
+                field_type(cls, f), namespace, default=f.default, where=f"{cls.__name__}.{f.name}"
             )
             text = described.get(f.name) or NOT_DOCUMENTED
             lines.append(f"| `{f.name}` | {cell(f'`{kind}`')} | {cell(escape_text(text))} |")
@@ -1002,6 +1101,15 @@ class SdkApi:
     module_aliases
         Each name of a documented module that the package exports too, and the exported name
         (``lakana.ml.log_metrics``, ``lakana.log_metrics``); it is documented there.
+    module_errors
+        The errors of the documented modules, each by its full name
+        (``lakana.ingest.UsageError``).
+    module_values
+        The constants of the documented modules, each by its full name
+        (``lakana.ingest.files.SOURCE_MODIFIED``), its value and its docstring.
+    types
+        The data classes the types module exports, each with its full name there
+        (``lakana.types.Run``).
     """
 
     exported: list[tuple[str, Any]]
@@ -1014,6 +1122,29 @@ class SdkApi:
     module_functions: list[tuple[str, Callable[..., Any]]] = dataclasses.field(default_factory=list)
     module_classes: list[tuple[str, type]] = dataclasses.field(default_factory=list)
     module_aliases: list[tuple[str, str]] = dataclasses.field(default_factory=list)
+    module_errors: list[tuple[str, type]] = dataclasses.field(default_factory=list)
+    module_values: list[tuple[str, object, str]] = dataclasses.field(default_factory=list)
+    types: dict[type, str] = dataclasses.field(default_factory=dict)
+
+    def base_name(self, error: type, package: str) -> str:
+        """Name the nearest documented base class of an error.
+
+        Parameters
+        ----------
+        error
+            An error the reference documents.
+        package
+            The package's name, for example ``lakana``.
+
+        Returns
+        -------
+        str
+            ``lakana.LakanaError``, ``lakana.ingest.IngestError``, or a builtin's bare name.
+        """
+        names = {cls: f"{package}.{name}" for cls, name in self.public.items()}
+        names |= {cls: path for path, cls in self.module_errors}
+        base = next(b for b in error.__mro__[1:] if b in names or b.__module__ == "builtins")
+        return names.get(base, base.__name__)
 
 
 def module_page(path: str) -> str:
@@ -1044,7 +1175,8 @@ def _module_names(modules: Sequence[str]) -> list[tuple[str, Any]]:
     Returns
     -------
     list of tuple
-        Each name a module lists in ``__all__``, by its full name, and what it names.
+        Each name a module lists in ``__all__``, by its full name, and what it names; a module
+        it lists (``lakana.ingest.files``) is left out, being documented itself or not at all.
 
     Raises
     ------
@@ -1061,7 +1193,11 @@ def _module_names(modules: Sequence[str]) -> list[tuple[str, Any]]:
                 f"{name} has no __all__; list the names it promises there, so the reference "
                 "documents those and not its helpers"
             )
-        found += [(f"{name}.{attr}", getattr(module, attr)) for attr in names]
+        found += [
+            (f"{name}.{attr}", getattr(module, attr))
+            for attr in names
+            if not isinstance(getattr(module, attr), types.ModuleType)
+        ]
     return found
 
 
@@ -1070,6 +1206,7 @@ def sdk_api(
     client_cls: type,
     resources_package: str,
     modules: Sequence[str] = (),
+    types_module: str = "",
 ) -> SdkApi:
     """Find what the SDK reference documents, which is what the SDK promises (D1).
 
@@ -1084,18 +1221,21 @@ def sdk_api(
     modules
         The documented modules whose functions the reference documents too, such as
         `DOCUMENTED_MODULES`; each lists its public names in ``__all__``.
+    types_module
+        The dotted name of the module that exports the data classes (`TYPES_MODULE`), or empty.
 
     Returns
     -------
     SdkApi
-        The exports, the client's resources and attributes, the documented modules' functions
-        and the data classes.
+        The exports, the client's resources and attributes, the documented modules' names and
+        the data classes.
 
     Raises
     ------
     ValueError
-        When a documented module has no ``__all__``, or lists a name that is neither a function
-        nor a class that is no error: the reference could not document what it promises.
+        When a documented module has no ``__all__`` or lists a constant without a docstring, so
+        that the reference could not document what it promises; or when the types module does
+        not export exactly the data classes.
     """
     exported = [(name, getattr(package, name)) for name in package.__all__]
     public = {obj: name for name, obj in exported if isinstance(obj, type)}
@@ -1132,15 +1272,23 @@ def sdk_api(
         for path, obj in own
         if isinstance(obj, type) and not issubclass(obj, BaseException)
     ]
-    documented_names = {path for path, _ in [*module_functions, *module_classes]}
+    module_errors: list[tuple[str, type]] = [
+        (path, obj) for path, obj in own if isinstance(obj, type) and issubclass(obj, BaseException)
+    ]
+    documented_names = {path for path, _ in [*module_functions, *module_classes, *module_errors]}
+    module_values: list[tuple[str, object, str]] = []
     for path, obj in own:
-        if path not in documented_names:
+        if path in documented_names:
+            continue
+        module, _, name = path.rpartition(".")
+        note = value_note(sys.modules[module], name)
+        if not note:
             raise ValueError(
-                f"{path} is listed in __all__, but the reference documents only functions and "
-                f"classes that are no errors of a documented module, not {type(obj).__name__}: "
-                "a listed name is promised, so the snapshot must hold it. Leave it out of "
-                "__all__, or teach scripts/reference/sdk.py to document it (#1068)."
+                f"{path} is listed in __all__, but has no docstring below its assignment: a "
+                "listed name is promised, so the reference must say what it is. Write one, or "
+                "leave the name out of __all__."
             )
+        module_values.append((path, obj, note))
     attributes = client_attributes(client_cls)
     client_namespace = vars(sys.modules[client_cls.__module__])
     named = [
@@ -1168,6 +1316,10 @@ def sdk_api(
     }
     home = client_cls.__module__.partition(".")[0]
     classes = data_classes(named, home=home, documented=documented)
+    typed = _types_exports(types_module, classes) if types_module else {}
+    aliases += [
+        (path, f"{package.__name__}.{public[cls]}") for cls, path in typed.items() if cls in public
+    ]
     return SdkApi(
         exported,
         public,
@@ -1179,7 +1331,41 @@ def sdk_api(
         module_functions,
         module_classes,
         aliases,
+        module_errors,
+        module_values,
+        typed,
     )
+
+
+def _types_exports(module: str, classes: Sequence[type]) -> dict[type, str]:
+    """Read the types module, which must export exactly the data classes.
+
+    Parameters
+    ----------
+    module
+        Its dotted name.
+    classes
+        The data classes of the reference.
+
+    Returns
+    -------
+    dict of type to str
+        Each class's full name there.
+
+    Raises
+    ------
+    ValueError
+        Naming the classes it lacks or has too many.
+    """
+    exports = {obj: path for path, obj in _module_names([module])}
+    missing = sorted(cls.__name__ for cls in classes if cls not in exports)
+    surplus = sorted(path for obj, path in exports.items() if obj not in classes)
+    if missing or surplus:
+        raise ValueError(
+            f"{module} exports every data class of the reference and nothing else. Add: "
+            f"{', '.join(missing) or 'nothing'}. Remove: {', '.join(surplus) or 'nothing'}."
+        )
+    return exports
 
 
 def render_sdk_pages(
@@ -1187,6 +1373,7 @@ def render_sdk_pages(
     client_cls: type,
     resources_package: str,
     modules: Sequence[str] = (),
+    types_module: str = "",
 ) -> dict[str, str]:
     """Render the Python SDK reference from the docstrings of the package.
 
@@ -1199,7 +1386,9 @@ def render_sdk_pages(
     resources_package
         The dotted name of the package of the resource classes.
     modules
-        The documented modules whose functions are documented too (`DOCUMENTED_MODULES`).
+        The documented modules whose names are documented too (`DOCUMENTED_MODULES`).
+    types_module
+        The dotted name of the module that exports the data classes (`TYPES_MODULE`), or empty.
 
     Returns
     -------
@@ -1216,13 +1405,15 @@ def render_sdk_pages(
     """
     pkg = package.__name__
     source = f"the docstrings of the {pkg} package"
-    api = sdk_api(package, client_cls, resources_package, modules)
+    api = sdk_api(package, client_cls, resources_package, modules, types_module)
     exported, functions, resource_pages = api.exported, api.functions, api.modules
     also: dict[str, list[str]] = {}
     for path, name in api.module_aliases:
         also.setdefault(name, []).append(path)
     module_pages: dict[str, list[tuple[str, Any]]] = {}
-    for path, obj in [*api.module_functions, *api.module_classes]:
+    values = [(path, value) for path, value, _ in api.module_values]
+    module_names = [*api.module_functions, *api.module_classes, *values, *api.module_errors]
+    for path, obj in module_names:
         module_pages.setdefault(module_page(path), []).append((path, obj))
     public, errors, attributes, classes = api.public, api.errors, api.attributes, api.classes
     client_name = next(name for name, obj in exported if obj is client_cls)
@@ -1251,9 +1442,9 @@ def render_sdk_pages(
             "| Name | Kind | Page |",
             "|---|---|---|",
         ]
-        for path, obj in [*api.module_functions, *api.module_classes]:
+        for path, obj in module_names:
             stem = module_page(path)
-            kind = "function" if inspect.isfunction(obj) else _CLASS
+            kind = _index_row(path, obj, package, client_cls)[0]
             index.append(f"| `{path}` | {kind} | [{title_from_slug(stem)}]({stem}.md) |")
         for path, name in api.module_aliases:
             obj = getattr(package, name.rpartition(".")[2])
@@ -1309,12 +1500,7 @@ def render_sdk_pages(
         "",
     ]
     for name, cls in errors:
-        base = next(b for b in cls.__mro__[1:] if b in public or b.__module__ == "builtins")
-        base_name = f"{pkg}.{public[base]}" if base in public else base.__name__
-        doc = parse_numpydoc(cls.__doc__)
-        error_page += [f"## `{pkg}.{name}`", "", f"Subclass of `{base_name}`.", "", *_doc_text(doc)]
-        if "__init__" in vars(cls):
-            error_page += _constructor(f"{pkg}.{name}", cls, doc)
+        error_page += _render_error(f"{pkg}.{name}", cls, api.base_name(cls, pkg))
 
     part_of = "Part of the [Python SDK reference](index.md)."
     if classes:
@@ -1328,16 +1514,18 @@ def render_sdk_pages(
             "# Python SDK: Data classes",
             "",
             "What the methods of the client return, and take besides plain values: each class"
-            " with its fields, by name. Part of the [Python SDK reference](index.md). A class"
-            " with an import line can be imported by that name, for an annotation or a"
-            " comparison; one without is read from what a method returns, and its module is not"
-            " public.",
+            " with its fields, by name. Part of the [Python SDK reference](index.md). The import"
+            f" line is the name to import a class by, for an annotation or a comparison:"
+            f" `{types_module or pkg}` has every one of them.",
             "",
         ]
         for cls in classes:
             exported_as = f"{pkg}.{public[cls]}" if cls in public else ""
-            data_page += _render_data_class(cls, package, public, also=also.get(exported_as, []))
+            data_page += _render_data_class(
+                cls, package, public, types_module=api.types, also=also.get(exported_as, [])
+            )
         _add_page(pages, f"{SDK_DIR}/{DATA_CLASSES}.md", render_page(data_page, source))
+    notes = {path: note for path, _, note in api.module_values}
     for stem in dict.fromkeys([*functions, *module_pages]):
         lines = [
             f"# Python SDK: {title_from_slug(stem)}",
@@ -1349,7 +1537,12 @@ def render_sdk_pages(
             call = f"{pkg}.{name}"
             lines += _render_member(call, _STATIC, func, package, 2, also=also.get(call, []))
         for path, obj in module_pages.get(stem, []):
-            if isinstance(obj, type):
+            if path in notes:
+                lines += [f"## `{path}`", "", f"Value: `{obj!r}`", ""]
+                lines += [escape_text(paragraphs(notes[path])), ""]
+            elif isinstance(obj, type) and issubclass(obj, BaseException):
+                lines += _render_error(path, obj, api.base_name(obj, pkg))
+            elif isinstance(obj, type):
                 lines += _render_data_class(obj, package, name=path)
             else:
                 module = path.rpartition(".")[0]

@@ -11,7 +11,7 @@ The `namespaces` resource of the platform API.
 
 ### `client.namespaces.create`
 
-Signature: `client.namespaces.create(environment: str, namespace: str, properties: dict[str, str] | None = None, *, break_glass_reason: str | None = None) -> Namespace`
+Signature: `client.namespaces.create(environment: str, namespace: str, *, properties: dict[str, str] | None = None, break_glass_reason: str | None = None) -> Namespace`
 
 Create a namespace.
 
@@ -48,29 +48,7 @@ Returns: `Namespace`. The namespace.
 
 ### `client.namespaces.list`
 
-Signature: `client.namespaces.list(environment: str, *, parent: str | None = None, depth: int | None = None, limit: int | None = None, cursor: str | None = None) -> list[Namespace]`
-
-List the namespaces in an environment, in path order.
-
-The namespaces of one page; `list_page` also returns the cursor of the next one, and `iter` walks every page.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `str` | required | The environment name. |
-| `parent` | `str | None` | `None` | Dot-joined path; only the namespaces below it, at every depth. |
-| `depth` | `int | None` | `None` | ``1`` keeps only the direct children of `parent` (the top level without one). |
-| `limit` | `int | None` | `None` | Most namespaces returned (1 to 1,000); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `parent` and `depth`. |
-
-Returns: `list of Namespace`. The namespaces of this page.
-
-| Error | When |
-|---|---|
-| `lakana.NotFound` | If the environment does not exist. |
-
-### `client.namespaces.list_page`
-
-Signature: `client.namespaces.list_page(environment: str, *, parent: str | None = None, depth: int | None = None, limit: int | None = None, cursor: str | None = None) -> NamespacePage`
+Signature: `client.namespaces.list(environment: str, *, parent: str | None = None, depth: int | None = None, limit: int | None = None, cursor: str | None = None) -> Page[Namespace]`
 
 List one page of the namespaces, with the cursor of the next page.
 
@@ -82,7 +60,7 @@ List one page of the namespaces, with the cursor of the next page.
 | `limit` | `int | None` | `None` | Page size, 1 to 1,000; `None` takes the server's default of 100. |
 | `cursor` | `str | None` | `None` | The `next_cursor` of the page before this one, with the same `parent` and `depth`. |
 
-Returns: `NamespacePage`. The namespaces, and the cursor for the next page (`None` on the last).
+Returns: `Page of Namespace`. The namespaces, and the cursor for the next page (`None` on the last).
 
 | Error | When |
 |---|---|

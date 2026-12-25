@@ -19,13 +19,13 @@ def test_sdk_drop_list_dropped_and_undrop(lakana_client: lakana.Client, tmp_path
     )
     lakana_client.tables.delete("dev", "bronze.sales")
 
-    (dropped,) = lakana_client.tables.list_dropped("dev", "bronze")
+    (dropped,) = lakana_client.tables.list_dropped("dev", namespace="bronze")
     assert (dropped.name, dropped.uuid, dropped.restorable) == ("sales", created.uuid, True)
     assert dropped.purge_after > dropped.dropped_at
 
     restored = lakana_client.tables.undrop("dev", "bronze.sales")
     assert restored.uuid == created.uuid
-    assert lakana_client.tables.list_dropped("dev", "bronze") == []
+    assert lakana_client.tables.list_dropped("dev", namespace="bronze").items == []
 
     lakana_client.tables.delete("dev", "bronze.sales", purge=True)
     with pytest.raises(lakana.Conflict, match="undo period ended"):

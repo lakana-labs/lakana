@@ -91,7 +91,7 @@ def test_sdk_round_trip_against_postgres_and_seaweedfs() -> None:
             assert appended.rows == 3
 
             run = sdk_client.queries.submit(
-                "SELECT id, region FROM bronze.sales ORDER BY id", environment="dev"
+                "dev", "SELECT id, region FROM bronze.sales ORDER BY id"
             )
 
             engine = client.app.state.engine

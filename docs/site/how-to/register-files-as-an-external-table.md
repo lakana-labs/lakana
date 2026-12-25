@@ -168,8 +168,8 @@ next page.
   `{"table": "bronze.orders"}` (`{"table": null}` for a table you may not read). It reads one
   level of one folder and one page of it (1 to 1,000 entries, 100 by default); a path outside
   `raw/` (a leading `/`, a `..`) is refused with 422, and a caller without `CREATE_TABLE` on any
-  namespace of the environment gets 403. In the SDK: `client.raw.list(env, "raw/orders")`, or
-  `client.raw.iter(env, "raw/orders")` for every entry.
+  namespace of the environment gets 403. In the SDK: `client.raw.list(env, path="raw/orders")`, or
+  `client.raw.iter(env, path="raw/orders")` for every entry.
 
 ## Afterwards
 

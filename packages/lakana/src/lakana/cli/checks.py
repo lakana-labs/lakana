@@ -252,7 +252,7 @@ def rows(
     show_result(
         state,
         environment,
-        lambda: checks.rows(run, check, environment=environment),
+        lambda: checks.rows(environment, run, check),
         out=out,
         fmt=fmt,
         max_rows=max_rows,

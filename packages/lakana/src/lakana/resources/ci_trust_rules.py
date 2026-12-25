@@ -8,15 +8,15 @@ to which environment, as which service account. Only an instance administrator m
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
 import httpx
 
 from lakana._config import ResolvedConfig
-from lakana._http import HttpTransport, whole_list
-from lakana._models import CiToken, CiTrustExplanation, CiTrustRule, CiTrustRuleExplanation
+from lakana._http import HttpTransport, every_page, page_of, query_params
+from lakana._models import CiToken, CiTrustExplanation, CiTrustRule, CiTrustRuleExplanation, Page
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse
 from lakana.resources._override import override_params
@@ -192,10 +192,6 @@ def exchange_id_token(
     return _token_from_json(_object(response, "the CI token exchange"))
 
 
-_RuleList = list[CiTrustRule]
-"""`list[CiTrustRule]` resolved before `CiTrustRules.list` shadows the builtin."""
-
-
 class CiTrustRules:
     """The CI trust rules resource of the platform API; instance administrators only.
 
@@ -269,18 +265,42 @@ class CiTrustRules:
         )
         return _rule_from_json(_object(response, "a CI trust rule"))
 
-    def list(self) -> _RuleList:
-        """List every CI trust rule, oldest first.
+    def list(self, *, limit: int | None = None, cursor: str | None = None) -> Page[CiTrustRule]:
+        """List one page of the CI trust rules, oldest first.
+
+        `iter` walks every page.
+
+        Parameters
+        ----------
+        limit
+            Most rules returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`.
 
         Returns
         -------
-        list of CiTrustRule
-            The rules.
+        Page of CiTrustRule
+            The rules, and the cursor of the next page (`None` on the last).
         """
-        found = whole_list(
-            self._transport, ROUTES["ci_trust_rules.list"], what="the CI trust rules"
+        response = self._transport.request(
+            ROUTES["ci_trust_rules.list"], params=query_params(limit=limit, cursor=cursor)
         )
-        return [_rule_from_json(item) for item in found.items]
+        return page_of(response, _rule_from_json, "the CI trust rules")
+
+    def iter(self, *, page_size: int = 100) -> Iterator[CiTrustRule]:
+        """Yield every CI trust rule, fetching pages as needed.
+
+        Parameters
+        ----------
+        page_size
+            Rules per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of CiTrustRule
+            Each CI trust rule, once; raises as `list` does.
+        """
+        return every_page(lambda cursor: self.list(limit=page_size, cursor=cursor))
 
     def get(self, rule_id: str) -> CiTrustRule:
         """Show one CI trust rule.
@@ -432,9 +452,9 @@ class CiTrustRules:
 
     def explain(
         self,
+        environment: str,
         claims: Mapping[str, Any],
         *,
-        environment: str,
         repository: str,
         issuer: str | None = None,
     ) -> CiTrustExplanation:
@@ -444,10 +464,10 @@ class CiTrustRules:
 
         Parameters
         ----------
-        claims
-            The ID token's claims, decoded.
         environment
             The environment the exchange would ask for.
+        claims
+            The ID token's claims, decoded.
         repository
             The repository it would ask for.
         issuer

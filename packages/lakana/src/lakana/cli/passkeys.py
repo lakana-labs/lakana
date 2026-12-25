@@ -6,6 +6,7 @@ from typing import Annotated
 
 import typer
 
+from lakana._http import WHOLE_LIST_PAGE
 from lakana.cli import _output
 from lakana.cli._state import confirm, state_of
 
@@ -36,7 +37,11 @@ def list_passkeys(
     state = state_of(ctx)
     client = state.client()
     who = name if name is not None else client.whoami().name
-    _output.emit(state, client.passkeys.list(who), droppable=("backup_eligible",))
+    _output.emit(
+        state,
+        list(client.passkeys.iter(who, page_size=WHOLE_LIST_PAGE)),
+        droppable=("backup_eligible",),
+    )
 
 
 @passkey_app.command("remove")

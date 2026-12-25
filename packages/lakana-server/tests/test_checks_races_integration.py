@@ -290,7 +290,7 @@ def _ids(stack: QueryStack, environment: str, table: str = "silver.x") -> list[i
     list of int
         The ids, sorted.
     """
-    run = stack.admin.queries.submit(f"SELECT id FROM {table} ORDER BY id", environment)
+    run = stack.admin.queries.submit(environment, f"SELECT id FROM {table} ORDER BY id")
     _drain(stack)
     run.wait(timeout=30)
     return run.result().column("id").to_pylist()

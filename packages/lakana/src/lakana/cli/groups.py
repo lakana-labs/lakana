@@ -6,6 +6,7 @@ from typing import Annotated
 
 import typer
 
+from lakana._http import WHOLE_LIST_PAGE
 from lakana.cli import _output
 from lakana.cli._override import OVERRIDE_MANAGED, OVERRIDE_REASON, override_reason
 from lakana.cli._paging import CURSOR, LIMIT, SEARCH, more_results
@@ -76,7 +77,7 @@ def list_groups(
         The cursor of the page to show.
     """
     state = state_of(ctx)
-    page = state.client().groups.list_page(search=search, member=member, limit=limit, cursor=cursor)
+    page = state.client().groups.list(search=search, member=member, limit=limit, cursor=cursor)
     _output.emit(state, page.items)
     more_results(
         state,
@@ -128,7 +129,7 @@ def members(ctx: typer.Context, name: str) -> None:
         The group name.
     """
     state = state_of(ctx)
-    _output.emit(state, state.client().groups.list_members(name))
+    _output.emit(state, list(state.client().groups.iter_members(name, page_size=WHOLE_LIST_PAGE)))
 
 
 @group_app.command("add-member")

@@ -369,7 +369,7 @@ def test_a_query_of_a_killed_worker_ends_failed_as_worker_lost(
 ) -> None:
     environment = stack.environment()
     with _worker_process(stack, tmp_path / "w") as worker:
-        run = stack.admin.queries.submit(long_sql("killed"), environment)
+        run = stack.admin.queries.submit(environment, long_sql("killed"))
         _until_running_under(stack, run.id, worker.id)
         worker.kill()  # also: no process of its group (its query child) is left
     assert stack.row(run.id).status.value == "RUNNING"  # nobody has swept yet
@@ -391,7 +391,7 @@ def test_a_cancel_of_a_killed_workers_query_answers_cancelled_at_once(
 ) -> None:
     environment = stack.environment()
     with _worker_process(stack, tmp_path / "w") as worker:
-        run = stack.admin.queries.submit(long_sql("cancelled"), environment)
+        run = stack.admin.queries.submit(environment, long_sql("cancelled"))
         _until_running_under(stack, run.id, worker.id)
         worker.kill()
     until(lambda: _workers_status(stack, worker.id), {"lost"}, LEASE + MARGIN)
@@ -416,7 +416,7 @@ def test_the_surviving_worker_takes_the_role_and_ends_the_dead_ones_query(
         # the leader claims, so there is nothing to retry.
         os.killpg(other.process.pid, signal.SIGSTOP)
         try:
-            run = stack.admin.queries.submit(long_sql("failover"), environment)
+            run = stack.admin.queries.submit(environment, long_sql("failover"))
             _until_running_under(stack, run.id, leader.id)
         finally:
             os.killpg(other.process.pid, signal.SIGCONT)
@@ -439,7 +439,7 @@ def test_a_cleanly_stopped_worker_removes_its_row(stack: QueryStack, tmp_path: P
 
 def test_a_queued_query_says_no_worker_and_then_starts(stack: QueryStack, tmp_path: Path) -> None:
     environment = stack.environment()
-    run = stack.admin.queries.submit("SELECT 41 + 1 AS answer", environment)
+    run = stack.admin.queries.submit(environment, "SELECT 41 + 1 AS answer")
 
     def code() -> str:
         """Read the code of the query's wait reason.
@@ -496,7 +496,7 @@ def _ghost_run(stack: QueryStack, environment: str, tag: str) -> QueryRun:
     lakana.QueryRun
         The handle; no worker will take it, because it is no longer queued.
     """
-    run = stack.admin.queries.submit(f"SELECT 1 AS {tag}", environment)
+    run = stack.admin.queries.submit(environment, f"SELECT 1 AS {tag}")
     with Session(stack.db) as session:
         session.execute(
             text(
@@ -652,7 +652,7 @@ def test_a_query_waits_for_a_worker_of_its_kind_and_then_starts(
     with _worker_process(stack, tmp_path / "pipeline", takes="pipeline") as pipeline_worker:
         listed = {w.id: w for w in stack.admin.workers.list()}
         assert listed[pipeline_worker.id].takes == "pipeline"
-        run = stack.admin.queries.submit("SELECT 41 + 1 AS answer", environment)
+        run = stack.admin.queries.submit(environment, "SELECT 41 + 1 AS answer")
         beat = listed[pipeline_worker.id].heartbeat_at
 
         def beats() -> str:
@@ -693,7 +693,7 @@ def test_a_third_query_of_one_user_waits_while_a_worker_is_free_and_starts_when_
     with contextlib.ExitStack() as workers:
         for name in ("a", "b", "c"):
             workers.enter_context(_worker_process(stack, tmp_path / name, takes="interactive"))
-        runs = [stack.admin.queries.submit(long_sql(f"q{i}"), environment) for i in range(3)]
+        runs = [stack.admin.queries.submit(environment, long_sql(f"q{i}")) for i in range(3)]
         try:
 
             def running() -> str:
@@ -867,7 +867,7 @@ def test_a_worker_killed_between_write_and_checks_is_checked_by_the_next_claim(
             {"failed", "succeeded", "cancelled"},
             ENDED_WITHIN,
         )
-        rows = stack.admin.sql("SELECT id FROM silver.x ORDER BY id", environment, timeout=60)
+        rows = stack.admin.sql(environment, "SELECT id FROM silver.x ORDER BY id", timeout=60)
         with Session(stack.db) as session:
             attempts = session.execute(
                 select(TaskAttempt.outcome, TaskAttempt.worker)
@@ -1033,7 +1033,7 @@ def test_a_cancelled_run_whose_worker_was_killed_after_its_write_is_set_back_by_
 
     with _worker_process(stack, tmp_path / "second") as second:
         done = until_task(lambda task: task.status is TaskStatus.CANCELLED, ENDED_WITHIN)
-        rows = stack.admin.sql("SELECT id FROM silver.x ORDER BY id", environment, timeout=60)
+        rows = stack.admin.sql(environment, "SELECT id FROM silver.x ORDER BY id", timeout=60)
         finished = until(
             lambda: (tick(), stack.admin.runs.get(environment, run.id).status)[1],
             {"failed", "succeeded", "cancelled"},

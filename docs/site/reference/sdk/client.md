@@ -60,14 +60,14 @@ The platform base URL this client talks to.
 
 ## `client.sql`
 
-Signature: `client.sql(sql: str, environment: str, timeout: float | None = None, *, into: str | None = None, mode: str | None = None, incremental_key: str | None = None, evolve_schema: bool = False, break_glass_reason: str | None = None) -> pa.Table | QueryStatus`
+Signature: `client.sql(environment: str, sql: str, *, timeout: float | None = None, into: str | None = None, mode: str | None = None, incremental_key: str | None = None, evolve_schema: bool = False, break_glass_reason: str | None = None) -> pa.Table | QueryStatus`
 
 Submit a query, wait for it to finish, and return its result or its write status.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `sql` | `str` | required | The SQL text to run. |
 | `environment` | `str` | required | The environment to run the query against. |
+| `sql` | `str` | required | The SQL text to run. |
 | `timeout` | `float | None` | `None` | Seconds to wait for the query to finish before giving up, or `None` to wait indefinitely. |
 | `into` | `str | None` | `None` | Write the result into this table or view instead. |
 | `mode` | `str | None` | `None` | `create`, `replace`, `append` or `view`; required with `into`. |
@@ -80,7 +80,7 @@ Returns: `pa.Table or QueryStatus`. The result, or — with `into` — the finis
 | Error | When |
 |---|---|
 | `lakana.QueryFailed` | If the query fails. |
-| `lakana.ValidationError` | If the write options don't go together. |
+| `lakana.ValidationError` | If the write options don't go together, or, before a request, if `environment` has whitespace in it and `sql` has none, as when the two changed places. |
 | `TimeoutError` | If `timeout` elapses before the query finishes. |
 
 ## `client.whoami`

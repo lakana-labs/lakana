@@ -19,6 +19,7 @@ from lakana import _usage, context
 from lakana.ingest import (
     CapExceeded,
     ConnectionSetupError,
+    DirectoryError,
     FileShapeError,
     IngestError,
     SourceError,
@@ -27,7 +28,7 @@ from lakana.ingest import (
     _formats,
     files,
 )
-from lakana.ingest._directory import DirectoryError, DirectoryIOError, RootUnavailable
+from lakana.ingest._directory import DirectoryIOError, RootUnavailable
 
 _UTC = dt.UTC
 

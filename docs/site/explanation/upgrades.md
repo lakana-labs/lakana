@@ -272,8 +272,9 @@ No migration. Upgrade the SDK and the command line together with the server. Ver
 refused with a 400, `client_older_than_server`, whose message names the version to install. Version
 0.24 and older do not tell the server their version, so they get the new answers and fail with a
 Python error, such as `TypeError: string indices must be integers, not 'str'`. A program that calls
-the REST API itself needs the changes below. The methods of the SDK and the JSON of the command line
-keep their shape.
+the REST API itself needs the changes below. The JSON of the command line keeps its shape; the
+methods of the SDK change as [the note on its paging](#one-way-to-page-and-one-order-of-arguments-in-the-python-sdk-breaking)
+says.
 
 **The shape.** Every list answers `{"items": [...], "next_cursor": ...}`. The response header
 `X-Next-Cursor` is gone. Before, these answered a bare JSON array:
@@ -375,6 +376,103 @@ A result's preview now shows a column of a type that Lakana does not know, for e
 database extension, by what it is stored as, like the CSV and xlsx files do. Before, bytes were
 printed as Python text, and a list of them failed. A value that the preview cannot show, such as a
 list of unions with such a type in them, reads `(not shown: TYPE)`; before, the preview failed.
+
+### One way to page and one order of arguments in the Python SDK (breaking)
+
+No migration. This changes programs that use the Python SDK, asset code that calls it included;
+the command line keeps its commands, its options and its JSON. One thing differs there: an empty
+`--env ""` on a list that spans environments is refused instead of showing every environment.
+The old names are gone, not deprecated: a call by an old name raises `AttributeError`.
+
+**What fails loudly.** An old name, an old argument by position that is now by keyword, and
+`tokens.list("ana")` raise `AttributeError` or `TypeError` where the call stands. So does every
+`task_tokens.mint` with the principal by position: it never mints for the wrong one. A type checker
+such as `ty` or `mypy` finds them all before you run the program.
+
+**What does not fail, or fails somewhere else.** Search your code for these:
+
+- **A `list` that returned everything now returns one page** of up to 100 items: `ci_trust_rules`,
+  `column_masks`, `configuration`, `deployments`, `environments`, `groups.list_members`, `invites`,
+  `jobs`, `package_indexes`, `passkeys`, `recovery_links`, `repositories`, `row_filters`, `secrets`,
+  `sessions`, `stored_credentials`, `tables.list`, `tables.list_dropped`, `tokens` and `workers`.
+  `for x in client.secrets.list("prod")` still runs and stops after 100. Write `iter` in place of
+  `list` wherever you want every item.
+- **`None` now means "no filter" in places that refused it.** A variable that is not set then widens
+  the answer instead of stopping the program. An empty text raises `ValidationError` in all of them.
+  - **`tokens.list(principal=None)` gives an administrator the live tokens of everybody.** A script
+    that revokes each token of `client.tokens.list(principal=os.environ.get("LEAVER"))` used to stop
+    when `LEAVER` was not set, and **now revokes other people's tokens**. Use `os.environ["LEAVER"]`,
+    which raises `KeyError`. `tokens.iter` does the same.
+  - **`tables.list_dropped("dev", namespace=None)` gives the dropped tables of every namespace**, no
+    longer an error; `tables.iter_dropped` does the same.
+  - **`environment=None` means every environment you may read** on the `list` and `iter` of
+    `connections`, `deploys`, `queries` and `runs`, as it already did for `saved_queries`.
+    `client.runs.list(os.environ.get("LAKANA_ENV"))` used to fail with a variable that is not set;
+    use `os.environ["LAKANA_ENV"]`.
+- **A list is a `Page`, no longer a Python `list`.** Looping, `len(page)`, `x in page` and unpacking work.
+  `page[0]`, slicing and `page + [...]` raise `TypeError`: use `page.items`. **`page == [...]` is
+  always `False`**: compare `page.items`. An empty page is still false in an `if`.
+- **Two texts that changed places** cannot raise a `TypeError`. `queries.get`, `queries.cancel` and
+  `repositories.test_access` with the old order ask for an environment named like the id or the
+  repository, and raise `NotFound`; `queries.get` sends nothing itself, so the error comes from the
+  first use of its result. `client.sql` and `queries.submit` raise `ValidationError` before anything
+  is sent when the first text has whitespace in it and the second has none, as in
+  `client.sql("SELECT 1", "dev")`. Any other pair goes to the server, which answers `NotFound` for
+  an environment it does not have: SQL without whitespace, such as `FROM"gold.sales"`, is then part
+  of the request's URL, and so is SQL whose environment has a space in its name. A call in the old
+  order that names `environment=` raises `TypeError`.
+- **Without `limit`, `checks.list` and `saved_queries.list` answer 100 items**, no longer 50.
+
+| Before (0.25) | Now |
+|---|---|
+| `client.sql(sql, environment, timeout)` | `client.sql(environment, sql, *, timeout=)` |
+| `queries.submit(sql, environment, ...)` | `queries.submit(environment, sql, ...)` |
+| `queries.get(query_id, environment)`, `queries.cancel(query_id, environment)` | `queries.get(environment, query_id)`, `queries.cancel(environment, query_id)` |
+| `checks.rows(run_id, check, environment=)` | `checks.rows(environment, run_id, check)` |
+| `task_tokens.mint(principal, environment, asset_scope, ttl_seconds)` | `task_tokens.mint(environment, *, principal=, asset_scope=, ttl_seconds=)` |
+| `repositories.test_access(name, environment)` | `repositories.test_access(environment, name)` |
+| `ci_trust_rules.explain(claims, environment=, repository=)` | `ci_trust_rules.explain(environment, claims, repository=)` |
+| `connections.list_all()`, `.iter_all()` | `connections.list()`, `.iter()` |
+| `deploys.list_all()`, `.iter_all()`, `.list_page(environment)` | `deploys.list()`, `.iter()`, `.list(environment)` |
+| `queries.list_all()`, `.iter_all()`, `.list_page(environment)` | `queries.list()`, `.iter()`, `.list(environment)` |
+| `runs.list_all()`, `.iter_all()`, `.list_page(environment)` | `runs.list()`, `.iter()`, `.list(environment)` |
+| `list_all(environment="dev")`, `iter_all(environment="dev")` of these four | `list("dev")`, `iter("dev")` |
+| `list_page(...)` of `artifacts`, `column_masks`, `grants`, `groups`, `namespaces`, `principals`, `row_filters`, `task_tokens` | `list(...)` of the same resource, with the same filters |
+| `tokens.list(principal)` | `tokens.iter(principal=principal)` for all, `tokens.list(principal=principal)` for a page |
+| `tokens.list_all()`, `.list_all_page()`, `.iter_all()` | `tokens.list()`, `.list()`, `.iter()` |
+| `owner=` of those three (one person's live tokens) | gone; `tokens.iter(principal=)` also has the expired and revoked ones |
+| `tables.list_dropped(environment, namespace)` | `tables.iter_dropped(environment, namespace=)` for all, `tables.list_dropped(environment, namespace=)` for a page |
+| `tables.list_dropped_page(environment)` | `tables.list_dropped(environment)` |
+| `tables.expiring_page(environment)` | `tables.expiring(environment)` |
+| `runs.failed().truncated` | `runs.failed().next_cursor is not None`; `runs.iter_failed()` for all |
+| `orphans.list(environment).orphans` | `orphans.list(environment).items` |
+| `catalog.iter(limit=)` | `catalog.iter(page_size=)` |
+| `artifacts.list(environment, namespace)`, `.iter(...)` | `artifacts.list(environment, namespace=)`, `.iter(...)` |
+| `artifacts.list_uploads(environment, name)`, `.iter_uploads(...)` | `artifacts.list_uploads(environment, qualified_name=)`, `.iter_uploads(...)` |
+| `artifacts.version(environment, name, version)` | `artifacts.version(environment, name, version=)` |
+| `raw.list(environment, path)`, `.iter(...)` | `raw.list(environment, path=)`, `.iter(...)` |
+| `access.export(scopes)` | `access.export(scopes=)` |
+| `environments.update_storage(name, options, secret_ref)` | `environments.update_storage(name, options=, secret_ref=)` |
+| `invites.create(name, display_name)` | `invites.create(name, display_name=)` |
+| `namespaces.create(environment, namespace, properties)` | `namespaces.create(environment, namespace, properties=)` |
+| `runs.log(environment, run_id, asset, offset)` | `runs.log(environment, run_id, asset, offset=)` |
+| `runs.wait(environment, run_id, timeout, ...)`, `deploys.wait(environment, deploy_id, timeout, ...)`, `QueryRun.wait(timeout, ...)` | the same with `timeout=`, `poll_interval=`, `max_interval=`, `on_update=` |
+| `secrets.bind(environment, name, kind, target)` | `secrets.bind(environment, name, kind, target=)` |
+| `secrets.create(environment, name, values, kind, target)` | `secrets.create(environment, name, values, kind=, target=)` |
+| `sign_in_settings.update(idle, absolute, window)` | `sign_in_settings.update(idle_timeout_minutes=, absolute_lifetime_minutes=, token_provider_window_days=)` |
+| `tables.describe(environment, name, description)` | `tables.describe(environment, name, description=)` |
+| a page class of one list, such as `RunPage`, `GrantPage`, `ModelPage`, and `FailedRuns` | `lakana.types.Page`; `AbTestRunPage`, `CheckResultPage`, `ModelComparisonPage`, `RawPage`, `TableListPage` and `OrphanPage` (was `Orphans`) stay, each a `Page` with one field more |
+| `from lakana._models import Run` | `from lakana.types import Run` |
+| `lakana.resources.runs.run_from_json` and the other helpers that build a class from JSON | internal, with a leading `_` |
+
+**New.**
+
+- **`iter` beside every `list`:** those named above that had none, and `runs.iter_failed`,
+  `runs.iter_task_history` and `groups.iter_members`.
+- **`lakana.types`** exports every class a method returns or takes, for annotations and
+  `isinstance`. It is the promised place to import them from.
+- **`lakana.ingest`:** its errors, now with `DirectoryError`, and `files.SOURCE_MODIFIED` and
+  `files.DEFAULT_MAX_BYTES` are part of [the stability promise](../reference/stability.md#python-sdk).
 
 ## Notes for 0.25.0
 

@@ -67,8 +67,8 @@ class Raw:
     def list(
         self,
         environment: str,
-        path: str = "raw",
         *,
+        path: str = "raw",
         limit: int | None = None,
         cursor: str | None = None,
     ) -> RawPage:
@@ -110,7 +110,7 @@ class Raw:
         return _page_from_json(_object(response, _WHAT))
 
     def iter(
-        self, environment: str, path: str = "raw", *, page_size: int = 100
+        self, environment: str, *, path: str = "raw", page_size: int = 100
     ) -> Iterator[RawEntry]:
         """Yield every entry of a folder of `raw/`, fetching pages as needed.
 
@@ -129,5 +129,5 @@ class Raw:
             Each entry, once.
         """
         return every_page(
-            lambda cursor: self.list(environment, path, limit=page_size, cursor=cursor)
+            lambda cursor: self.list(environment, path=path, limit=page_size, cursor=cursor)
         )

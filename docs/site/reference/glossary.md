@@ -156,9 +156,9 @@ A term (`TermOut`) has `key`, `id` (stable across deploys), `name`, `definition`
   language. The synonyms are the main language's, then those of your languages that come before
   the term's main language in your list ([Translations](translations.md)).
 
-**SDK:** `client.terms.list(environment, owner=None, repository=None, q=None, lang=None,
+**SDK:** `client.terms.list(environment, *, owner=None, repository=None, q=None, lang=None,
 limit=None, cursor=None)` returns one page; `client.terms.iter(environment, ...)` yields every term; and
-`client.terms.get(environment, key, lang=None)` returns one `Term`.
+`client.terms.get(environment, key, *, lang=None)` returns one `Term`.
 
 **CLI:** `lakana term list [--owner] [--repository] [--search TEXT] [--lang] [--env]` and
 `lakana term get KEY [--lang] [--env]`; `--output json` prints every field.

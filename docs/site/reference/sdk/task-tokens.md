@@ -11,27 +11,7 @@ The `task-tokens` resource of the platform API.
 
 ### `client.task_tokens.list`
 
-Signature: `client.task_tokens.list(*, environment: str | None = None, limit: int | None = None, cursor: str | None = None) -> list[TaskToken]`
-
-List the live task tokens, newest first. Needs the ADMIN role.
-
-The tokens of one page; `list_page` also returns the cursor of the next one, and `iter` walks every page. Revoked and expired tokens are left out.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `str | None` | `None` | Only this environment's tokens; every environment when `None`. |
-| `limit` | `int | None` | `None` | Most tokens returned (1 to 1,000); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `environment` with every page. |
-
-Returns: `list of TaskToken`. Newest first, each with its principal and, for a token bound to a task, its run.
-
-| Error | When |
-|---|---|
-| `lakana.PermissionDenied` | If you do not hold the ADMIN role on the instance. |
-
-### `client.task_tokens.list_page`
-
-Signature: `client.task_tokens.list_page(*, environment: str | None = None, limit: int | None = None, cursor: str | None = None) -> TaskTokenPage`
+Signature: `client.task_tokens.list(*, environment: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[TaskToken]`
 
 List one page of the live task tokens, with the cursor of the next page.
 
@@ -41,7 +21,7 @@ List one page of the live task tokens, with the cursor of the next page.
 | `limit` | `int | None` | `None` | Most tokens returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `environment` with every page. |
 
-Returns: `TaskTokenPage`. The tokens, and the cursor for the next page (`None` on the last).
+Returns: `Page of TaskToken`. The tokens, and the cursor for the next page (`None` on the last).
 
 | Error | When |
 |---|---|
@@ -66,14 +46,14 @@ Returns: `Iterator of TaskToken`. Each token, once.
 
 ### `client.task_tokens.mint`
 
-Signature: `client.task_tokens.mint(principal: str, environment: str, asset_scope: list[str], ttl_seconds: int) -> MintedTaskToken`
+Signature: `client.task_tokens.mint(environment: str, *, principal: str, asset_scope: list[str], ttl_seconds: int) -> MintedTaskToken`
 
 Mint a task token.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `principal` | `str` | required | The identity the token authenticates as: your own name, unless you hold the `ADMIN` role on the instance. |
 | `environment` | `str` | required | The one environment this task may touch. |
+| `principal` | `str` | required | The identity the token authenticates as: your own name, unless you hold the `ADMIN` role on the instance. |
 | `asset_scope` | `list[str]` | required | The declared asset name/pattern strings, e.g. `["bronze.*"]`. |
 | `ttl_seconds` | `int` | required | Seconds until the token expires, from now. Capped server-side by the deployment's configured maximum. |
 

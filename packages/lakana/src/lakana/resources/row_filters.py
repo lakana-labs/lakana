@@ -11,8 +11,8 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any, TypedDict, Unpack
 
-from lakana._http import HttpTransport, every_page, json_page, query_params
-from lakana._models import RowFilter, RowFilterPage
+from lakana._http import HttpTransport, every_page, page_of, query_params
+from lakana._models import Page, RowFilter
 from lakana._routes import ROUTES
 from lakana.resources._override import override_params
 from lakana.resources._subject import subject_principal
@@ -55,15 +55,6 @@ class PolicyFilters(TypedDict, total=False):
     environment: str | None
     namespace: str | None
     table: str | None
-
-
-_RowFilterList = list[RowFilter]
-"""Alias for `list[RowFilter]`, resolved at module scope.
-
-`RowFilters` defines a method named `list`, which shadows the builtin
-`list` for any bare `list[...]` annotation written *inside* the class body —
-this alias is resolved before that happens, and referenced by name instead.
-"""
 
 
 class RowFilters:
@@ -142,36 +133,7 @@ class RowFilters:
         )
         return _row_filter_from_json(response.json())
 
-    def list(self, **filters: Unpack[PolicyFilters]) -> _RowFilterList:
-        """List every active row filter that matches, newest first, reading every page.
-
-        Every filter is optional, and they combine; with none, every row filter is listed.
-        `list_page` reads one page, and `iter` yields them as the pages come.
-
-        Parameters
-        ----------
-        **filters
-            The filters of `list_page`: `principal_name` or `group_name`, and `environment`,
-            `namespace`, `table`.
-
-        Returns
-        -------
-        list of RowFilter
-            Newest first.
-
-        Raises
-        ------
-        lakana.errors.ValidationError
-            If both `principal_name` and `group_name` are given, or `table` without `namespace`
-            or `namespace` without `environment`.
-        lakana.errors.NotFound
-            If no principal or group has the name given.
-        lakana.errors.PermissionDenied
-            Without `MANAGE_POLICY` on the instance.
-        """
-        return list(self.iter(**filters))
-
-    def list_page(
+    def list(
         self,
         *,
         principal_name: str | None = None,
@@ -181,7 +143,7 @@ class RowFilters:
         table: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> RowFilterPage:
+    ) -> Page[RowFilter]:
         """List one page of row filters, newest first, with the cursor of the next page.
 
         Parameters
@@ -203,8 +165,18 @@ class RowFilters:
 
         Returns
         -------
-        RowFilterPage
+        Page of RowFilter
             The row filters, and the cursor for the next page (`None` on the last).
+
+        Raises
+        ------
+        lakana.errors.ValidationError
+            If both `principal_name` and `group_name` are given, or `table` without `namespace`
+            or `namespace` without `environment`.
+        lakana.errors.NotFound
+            If no principal or group has the name given.
+        lakana.errors.PermissionDenied
+            Without `MANAGE_POLICY` on the instance.
         """
         response = self._transport.request(
             ROUTES["row_filters.list"],
@@ -218,11 +190,7 @@ class RowFilters:
                 cursor=cursor,
             ),
         )
-        page = json_page(response)
-        return RowFilterPage(
-            items=[_row_filter_from_json(item) for item in page.items],
-            next_cursor=page.next_cursor,
-        )
+        return page_of(response, _row_filter_from_json)
 
     def iter(
         self, *, page_size: int = 100, **filters: Unpack[PolicyFilters]
@@ -234,7 +202,7 @@ class RowFilters:
         page_size
             Row filters per request (1 to 1,000).
         **filters
-            The filters of `list_page`: `principal_name` or `group_name`, and `environment`,
+            The filters of `list`: `principal_name` or `group_name`, and `environment`,
             `namespace`, `table`.
 
         Returns
@@ -242,7 +210,7 @@ class RowFilters:
         Iterator of RowFilter
             Each row filter, once.
         """
-        return every_page(lambda cursor: self.list_page(limit=page_size, cursor=cursor, **filters))
+        return every_page(lambda cursor: self.list(limit=page_size, cursor=cursor, **filters))
 
     def revoke(self, row_filter_id: str, *, override_reason: str | None = None) -> None:
         """Revoke a row filter.

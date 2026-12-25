@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field, fields
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -38,6 +38,49 @@ def known_fields(model: type[DataclassInstance], data: dict[str, Any]) -> dict[s
     """
     names = {f.name for f in fields(model)}
     return {key: value for key, value in data.items() if key in names}
+
+
+_T = TypeVar("_T")
+
+
+@dataclass(frozen=True)
+class Page(Generic[_T]):
+    """One page of a list, as every `list` of the SDK returns it.
+
+    The page is iterable and sized over its items, so ``for run in client.runs.list("dev")``
+    walks this page and ``len(page)`` counts it. It is one page, not the whole list: the `iter`
+    beside each `list` walks every page.
+
+    Parameters
+    ----------
+    items
+        The entries of this page, in the list's order.
+    next_cursor
+        Pass it as ``cursor=`` with the same filters for the next page; `None` on the last.
+    """
+
+    items: list[_T]
+    next_cursor: str | None
+
+    def __iter__(self) -> Iterator[_T]:
+        """Walk the entries of this page.
+
+        Returns
+        -------
+        Iterator
+            Each entry of the page, in the list's order.
+        """
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        """Count the entries of this page.
+
+        Returns
+        -------
+        int
+            How many entries the page holds.
+        """
+        return len(self.items)
 
 
 @dataclass(frozen=True)
@@ -939,22 +982,6 @@ class HealthSignal:
     set_back: bool = False
 
 
-@dataclass(frozen=True)
-class HealthSignalPage:
-    """One page of the history of a table's health signals, newest first.
-
-    Parameters
-    ----------
-    items
-        The observations.
-    next_cursor
-        Pass it as `cursor` for the next page; `None` on the last.
-    """
-
-    items: list[HealthSignal]
-    next_cursor: str | None
-
-
 # jscpd:ignore-end
 
 
@@ -1072,45 +1099,6 @@ class TableProfile:
     sampled: int | None
     reference: bool
     columns: tuple[ColumnProfile, ...] | None = None
-
-
-@dataclass(frozen=True, kw_only=True)
-class TableProfilePage:
-    """One page of a table's profiles, newest snapshot first.
-
-    The page is iterable and sized over its items; `client.tables.profiles.iter` walks every
-    page.
-
-    Parameters
-    ----------
-    items
-        The profiles on this page, without their columns.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[TableProfile]
-    next_cursor: str | None
-
-    def __iter__(self) -> Iterator[TableProfile]:
-        """Walk the profiles of this page.
-
-        Returns
-        -------
-        Iterator of TableProfile
-            Each profile of the page, newest snapshot first.
-        """
-        return iter(self.items)
-
-    def __len__(self) -> int:
-        """Count the profiles of this page.
-
-        Returns
-        -------
-        int
-            How many profiles the page holds.
-        """
-        return len(self.items)
 
 
 @dataclass(frozen=True)
@@ -1640,22 +1628,6 @@ class SavedQuery:
 
 
 @dataclass(frozen=True)
-class SavedQueryPage:
-    """One page of saved queries, of an environment or of every environment you see.
-
-    Parameters
-    ----------
-    items
-        The saved queries on this page, by name in any letter case, then environment, then id.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[SavedQuery]
-    next_cursor: str | None
-
-
-@dataclass(frozen=True)
 class QueryEnvironment:
     """An environment where you may submit a query (`client.queries.environments`).
 
@@ -1908,22 +1880,6 @@ class Token:
     expires_at: datetime | None = None
     revoked_at: datetime | None = None
     exceeds_policy: bool = False
-
-
-@dataclass(frozen=True)
-class TokenPage:
-    """One page of every owner's live tokens, newest first.
-
-    Parameters
-    ----------
-    items
-        The tokens on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[Token]
-    next_cursor: str | None
 
 
 @dataclass(frozen=True)
@@ -2323,22 +2279,6 @@ class TaskToken:
 
 
 @dataclass(frozen=True)
-class TaskTokenPage:
-    """One page of the live task tokens, newest first.
-
-    Parameters
-    ----------
-    items
-        The tokens on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[TaskToken]
-    next_cursor: str | None
-
-
-@dataclass(frozen=True)
 class ConfiguredSetting:
     """One setting of the running server, never carrying a secret's value.
 
@@ -2439,102 +2379,6 @@ class Grant:
     note: str | None = None
     principal: SubjectPrincipal | None = None
     group: str | None = None
-
-
-@dataclass(frozen=True)
-class GrantPage:
-    """One page of grants, newest first.
-
-    Parameters
-    ----------
-    items
-        The grants on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[Grant]
-    next_cursor: str | None
-
-
-@dataclass(frozen=True)
-class PrincipalPage:
-    """One page of principals, newest first.
-
-    Parameters
-    ----------
-    items
-        The principals on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[Principal]
-    next_cursor: str | None
-
-
-@dataclass(frozen=True)
-class GroupPage:
-    """One page of groups, newest first.
-
-    Parameters
-    ----------
-    items
-        The groups on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[Group]
-    next_cursor: str | None
-
-
-@dataclass(frozen=True)
-class DroppedTablePage:
-    """One page of the dropped tables of an environment, newest drop first.
-
-    Parameters
-    ----------
-    items
-        The dropped tables on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[DroppedTable]
-    next_cursor: str | None
-
-
-@dataclass(frozen=True)
-class TableRetentionPage:
-    """One page of the expiring tables of an environment, soonest first.
-
-    Parameters
-    ----------
-    items
-        The tables on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[TableRetention]
-    next_cursor: str | None
-
-
-@dataclass(frozen=True)
-class NamespacePage:
-    """One page of the namespaces of an environment, in path order.
-
-    Parameters
-    ----------
-    items
-        The namespaces on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[Namespace]
-    next_cursor: str | None
 
 
 # jscpd:ignore-start
@@ -2787,38 +2631,6 @@ class ColumnMask:
 
 
 @dataclass(frozen=True)
-class RowFilterPage:
-    """One page of row filters, newest first.
-
-    Parameters
-    ----------
-    items
-        The row filters on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[RowFilter]
-    next_cursor: str | None
-
-
-@dataclass(frozen=True)
-class ColumnMaskPage:
-    """One page of column masks, newest first.
-
-    Parameters
-    ----------
-    items
-        The column masks on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[ColumnMask]
-    next_cursor: str | None
-
-
-@dataclass(frozen=True)
 class SecretCreate:
     """A secret-creation request, held only long enough to build the request body.
 
@@ -2927,23 +2739,6 @@ class AuditEvent:
     securable_table: str | None
     detail: dict
     event_type_raw: str | None = None
-
-
-@dataclass(frozen=True)
-class AuditEventPage:
-    """One page of audit events, newest first.
-
-    Parameters
-    ----------
-    items
-        The events on this page.
-    next_cursor
-        Pass back as `cursor=` to fetch the next page; `None` when this is
-        the last page.
-    """
-
-    items: list[AuditEvent]
-    next_cursor: str | None
 
 
 @dataclass(frozen=True)
@@ -3297,22 +3092,6 @@ class QueuedConnectionTest:
 
 
 @dataclass(frozen=True)
-class QueuedConnectionTestPage:
-    """One page of Test all: a test for each connection of a page of the environment's list.
-
-    Parameters
-    ----------
-    items
-        One entry per connection, newest connection first.
-    next_cursor
-        Pass back as `cursor=` to test the next page; `None` on the last page.
-    """
-
-    items: list[QueuedConnectionTest]
-    next_cursor: str | None
-
-
-@dataclass(frozen=True)
 class HostKey:
     """One SSH host key a repository check found.
 
@@ -3384,22 +3163,6 @@ class ConnectionEnvironment:
 
     name: str
     actions: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class ConnectionPage:
-    """One page of connections, of one environment or of all you may read, newest first.
-
-    Parameters
-    ----------
-    items
-        The connections of this page.
-    next_cursor
-        Pass back as `cursor=` to fetch the next page; `None` on the last page.
-    """
-
-    items: list[Connection]
-    next_cursor: str | None
 
 
 @dataclass(frozen=True)
@@ -3484,22 +3247,6 @@ class Term:
     links: tuple[TermLink, ...]
     related: tuple[RelatedTerm, ...]
     related_by: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class TermPage:
-    """One page of an environment's glossary terms, sorted by key.
-
-    Parameters
-    ----------
-    items
-        The terms of this page.
-    next_cursor
-        Pass back as `cursor=` to fetch the next page; `None` on the last page.
-    """
-
-    items: list[Term]
-    next_cursor: str | None
 
 
 @dataclass(frozen=True)
@@ -4087,23 +3834,17 @@ class Orphan:
     actions: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
-class Orphans:
-    """Orphans visible to the caller.
+@dataclass(frozen=True, kw_only=True)
+class OrphanPage(Page[Orphan]):
+    """One page of the orphans of an environment, by repository, then table.
 
     Parameters
     ----------
-    orphans
-        Readable orphans.
     hidden
         Orphans the caller may not read.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; `None` on the last page.
     """
 
-    orphans: list[Orphan]
     hidden: int
-    next_cursor: str | None = None
 
 
 @dataclass(frozen=True)
@@ -4175,40 +3916,18 @@ class CheckResult:
     generated: bool = False
 
 
-@dataclass(frozen=True)
-class CheckResultPage:
+@dataclass(frozen=True, kw_only=True)
+class CheckResultPage(Page[CheckResult]):
     """One page of check results, newest first.
 
     Parameters
     ----------
-    items
-        The results on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
     hidden
         How many results of this page were left out: generated reference checks whose target
         you may not read; 0 from an older server.
     """
 
-    items: list[CheckResult]
-    next_cursor: str | None
     hidden: int = 0
-
-
-@dataclass(frozen=True)
-class RunPage:
-    """One page of runs, newest first.
-
-    Parameters
-    ----------
-    items
-        The runs on this page, without tasks.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[Run]
-    next_cursor: str | None
 
 
 @dataclass(frozen=True)
@@ -4250,54 +3969,6 @@ class TaskHistoryEntry:
     cpu_seconds: float | None
     bytes_read: int | None
     failure_code: str | None
-
-
-@dataclass(frozen=True)
-class TaskHistoryPage:
-    """One page of a task's attempts across runs, newest first.
-
-    Parameters
-    ----------
-    items
-        The attempts on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[TaskHistoryEntry]
-    next_cursor: str | None
-
-
-@dataclass(frozen=True)
-class QueryListPage:
-    """One page of the queries of an environment, or of every environment you may query.
-
-    Parameters
-    ----------
-    items
-        The entries on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[QueryListEntry]
-    next_cursor: str | None
-
-
-@dataclass(frozen=True)
-class DeployPage:
-    """One page of deploy runs, newest first.
-
-    Parameters
-    ----------
-    items
-        The deploy runs on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[Deploy]
-    next_cursor: str | None
 
 
 @dataclass(frozen=True)
@@ -4659,23 +4330,6 @@ class FailedRun:
     run: Run
     task: str | None
     failure: Failure | None
-
-
-@dataclass(frozen=True)
-class FailedRuns:
-    """The failed runs of every environment you may read, newest end first.
-
-    Parameters
-    ----------
-    items
-        One entry per job (or per repository, for its runs of no job) whose newest finished run
-        within seven days failed.
-    truncated
-        Whether more were left out; narrow with an environment.
-    """
-
-    items: tuple[FailedRun, ...]
-    truncated: bool
 
 
 @dataclass(frozen=True)
@@ -5076,7 +4730,7 @@ class StatusDetail:
     memory_limit_bytes
         Their limits, added up; `None` when an alive worker reports no limit or none is alive.
     workers
-        Every registered worker, as `client.workers.list()` lists them.
+        Every registered worker, as `client.workers.iter()` yields them.
     """
 
     slots_busy: int
@@ -5357,22 +5011,6 @@ class Artifact:
 
 
 @dataclass(frozen=True)
-class ArtifactPage:
-    """One page of the artifacts of an environment, in namespace and name order.
-
-    Parameters
-    ----------
-    items
-        The artifacts on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[Artifact]
-    next_cursor: str | None
-
-
-@dataclass(frozen=True)
 class ModelInfo:
     """One model: an artifact whose versions carry the record of what they were trained on.
 
@@ -5419,45 +5057,6 @@ class ModelInfo:
     pointers: dict[str, int] = field(default_factory=dict)
     trained_at: datetime | None = None
     drift: ModelDriftSummary | None = None
-
-
-@dataclass(frozen=True, kw_only=True)
-class ModelPage:
-    """One page of the models of an environment, in namespace and name order.
-
-    The page is iterable and sized over its items, so ``for model in client.models.list(env)``
-    walks this page; `client.models.iter` walks every page.
-
-    Parameters
-    ----------
-    items
-        The models on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[ModelInfo]
-    next_cursor: str | None
-
-    def __iter__(self) -> Iterator[ModelInfo]:
-        """Walk the models of this page.
-
-        Returns
-        -------
-        Iterator of ModelInfo
-            Each model of the page, in order.
-        """
-        return iter(self.items)
-
-    def __len__(self) -> int:
-        """Count the models of this page.
-
-        Returns
-        -------
-        int
-            How many models the page holds.
-        """
-        return len(self.items)
 
 
 @dataclass(frozen=True)
@@ -5640,44 +5239,6 @@ class ModelDriftResult:
 
 
 @dataclass(frozen=True, kw_only=True)
-class ModelDriftPage:
-    """One page of a model's drift results, newest first.
-
-    The page is iterable and sized over its items; `client.models.drift.iter` walks every page.
-
-    Parameters
-    ----------
-    items
-        The results on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[ModelDriftResult]
-    next_cursor: str | None
-
-    def __iter__(self) -> Iterator[ModelDriftResult]:
-        """Walk the results of this page.
-
-        Returns
-        -------
-        Iterator of ModelDriftResult
-            Each result of the page, newest first.
-        """
-        return iter(self.items)
-
-    def __len__(self) -> int:
-        """Count the results of this page.
-
-        Returns
-        -------
-        int
-            How many results the page holds.
-        """
-        return len(self.items)
-
-
-@dataclass(frozen=True, kw_only=True)
 class ModelTrainingProfile:
     """The profile of one training set of a model version.
 
@@ -5811,45 +5372,6 @@ class ModelVersion:
 
 
 @dataclass(frozen=True, kw_only=True)
-class ModelVersionPage:
-    """One page of the versions of a model, newest first, deleted ones included.
-
-    The page is iterable and sized over its items; `client.models.versions.iter` walks every
-    page.
-
-    Parameters
-    ----------
-    items
-        The versions on this page, with their records but without files and features.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[ModelVersion]
-    next_cursor: str | None
-
-    def __iter__(self) -> Iterator[ModelVersion]:
-        """Walk the versions of this page.
-
-        Returns
-        -------
-        Iterator of ModelVersion
-            Each version of the page, newest first.
-        """
-        return iter(self.items)
-
-    def __len__(self) -> int:
-        """Count the versions of this page.
-
-        Returns
-        -------
-        int
-            How many versions the page holds.
-        """
-        return len(self.items)
-
-
-@dataclass(frozen=True, kw_only=True)
 class ModelPointer:
     """A pointer to a model version as it stands in one environment, such as ``champion``.
 
@@ -5882,45 +5404,6 @@ class ModelPointer:
 
 
 @dataclass(frozen=True, kw_only=True)
-class ModelPointerPage:
-    """One page of the pointers of a model, by name.
-
-    The page is iterable and sized over its items; `client.models.pointers.iter` walks every
-    page.
-
-    Parameters
-    ----------
-    items
-        The pointers on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[ModelPointer]
-    next_cursor: str | None
-
-    def __iter__(self) -> Iterator[ModelPointer]:
-        """Walk the pointers of this page.
-
-        Returns
-        -------
-        Iterator of ModelPointer
-            Each pointer of the page, by name.
-        """
-        return iter(self.items)
-
-    def __len__(self) -> int:
-        """Count the pointers of this page.
-
-        Returns
-        -------
-        int
-            How many pointers the page holds.
-        """
-        return len(self.items)
-
-
-@dataclass(frozen=True, kw_only=True)
 class ModelComparison:
     """A table downstream of a model that holds a comparison of its predictions.
 
@@ -5949,46 +5432,17 @@ class ModelComparison:
 
 
 @dataclass(frozen=True, kw_only=True)
-class ModelComparisonPage:
+class ModelComparisonPage(Page[ModelComparison]):
     """One page of a model's comparison tables, by name.
-
-    The page is iterable and sized over its items; `client.models.comparisons.iter` walks every
-    page.
 
     Parameters
     ----------
-    items
-        The tables on this page; only tables you may read.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
     truncated
         Whether more tables lay downstream than one search examines (50), so a comparison
         table may be missing from the list.
     """
 
-    items: list[ModelComparison]
-    next_cursor: str | None
     truncated: bool
-
-    def __iter__(self) -> Iterator[ModelComparison]:
-        """Walk the tables of this page.
-
-        Returns
-        -------
-        Iterator of ModelComparison
-            Each table of the page, by name.
-        """
-        return iter(self.items)
-
-    def __len__(self) -> int:
-        """Count the tables of this page.
-
-        Returns
-        -------
-        int
-            How many tables the page holds.
-        """
-        return len(self.items)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -6026,45 +5480,6 @@ class ModelPointerMove:
     commit_sha: str | None = None
     deployed_by: str | None = None
     project_version_id: str | None = None
-
-
-@dataclass(frozen=True, kw_only=True)
-class ModelPointerMovePage:
-    """One page of the moves of a pointer, newest first.
-
-    The page is iterable and sized over its items; `client.models.pointers.iter_history` walks
-    every page.
-
-    Parameters
-    ----------
-    items
-        The moves on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[ModelPointerMove]
-    next_cursor: str | None
-
-    def __iter__(self) -> Iterator[ModelPointerMove]:
-        """Walk the moves of this page.
-
-        Returns
-        -------
-        Iterator of ModelPointerMove
-            Each move of the page, newest first.
-        """
-        return iter(self.items)
-
-    def __len__(self) -> int:
-        """Count the moves of this page.
-
-        Returns
-        -------
-        int
-            How many moves the page holds.
-        """
-        return len(self.items)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -6210,123 +5625,17 @@ class AbTestRun:
 
 
 @dataclass(frozen=True, kw_only=True)
-class AbTestPage:
-    """One page of the A/B tests of a model, the newest started first.
-
-    The page is iterable and sized over its items; `client.models.ab_tests.iter` walks every page.
-
-    Parameters
-    ----------
-    items
-        The tests on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[AbTest]
-    next_cursor: str | None
-
-    def __iter__(self) -> Iterator[AbTest]:
-        """Walk the tests of this page.
-
-        Returns
-        -------
-        Iterator of AbTest
-            Each of the page's tests, in the list's order.
-        """
-        return iter(self.items)
-
-    def __len__(self) -> int:
-        """Count the tests of this page.
-
-        Returns
-        -------
-        int
-            How many tests the page holds.
-        """
-        return len(self.items)
-
-
-@dataclass(frozen=True, kw_only=True)
-class AbTestHistoryPage:
-    """One page of the changes of an A/B test, newest first.
-
-    The page is iterable and sized over its items; `client.models.ab_tests.iter_history` walks
-    every page.
-
-    Parameters
-    ----------
-    items
-        The changes on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
-    """
-
-    items: list[AbTestHistoryEntry]
-    next_cursor: str | None
-
-    def __iter__(self) -> Iterator[AbTestHistoryEntry]:
-        """Walk the changes of this page.
-
-        Returns
-        -------
-        Iterator of AbTestHistoryEntry
-            Each of the page's changes, in the list's order.
-        """
-        return iter(self.items)
-
-    def __len__(self) -> int:
-        """Count the changes of this page.
-
-        Returns
-        -------
-        int
-            How many changes the page holds.
-        """
-        return len(self.items)
-
-
-@dataclass(frozen=True, kw_only=True)
-class AbTestRunPage:
+class AbTestRunPage(Page[AbTestRun]):
     """One page of the group sizes of an A/B test's scoring runs, newest recorded first.
 
-    The page is iterable and sized over its items; `client.models.ab_tests.runs.iter` walks
-    every page.
-
     Parameters
     ----------
-    items
-        The sizes on this page.
-    next_cursor
-        Pass back as ``cursor=`` to fetch the next page; ``None`` on the last page.
     hidden_tables
         How many prediction tables of the test you may not read: their rows are left out of
         every page.
     """
 
-    items: list[AbTestRun]
-    next_cursor: str | None
     hidden_tables: int = 0
-
-    def __iter__(self) -> Iterator[AbTestRun]:
-        """Walk the sizes of this page.
-
-        Returns
-        -------
-        Iterator of AbTestRun
-            Each of the page's sizes, in the list's order.
-        """
-        return iter(self.items)
-
-    def __len__(self) -> int:
-        """Count the sizes of this page.
-
-        Returns
-        -------
-        int
-            How many sizes the page holds.
-        """
-        return len(self.items)
 
 
 @dataclass(frozen=True)
@@ -6349,22 +5658,6 @@ class ArtifactUpload:
     artifact: str
     created_at: str
     expires_at: str
-
-
-@dataclass(frozen=True)
-class ArtifactUploadPage:
-    """One page of your open uploads, newest first.
-
-    Parameters
-    ----------
-    items
-        The uploads on this page.
-    next_cursor
-        Pass back as `cursor=` to fetch the next page; `None` on the last page.
-    """
-
-    items: list[ArtifactUpload]
-    next_cursor: str | None
 
 
 @dataclass(frozen=True)
@@ -7019,23 +6312,17 @@ class TableListItem:
     actions: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
-class TableListPage:
+@dataclass(frozen=True, kw_only=True)
+class TableListPage(Page[TableListItem]):
     """One page of the catalog list.
 
     Parameters
     ----------
-    items
-        The tables, in the list's order.
-    next_cursor
-        Pass it as ``cursor`` for the next page; `None` on the last.
     capped
         Whether a search text stopped early while a further readable table matched; narrow
         it.
     """
 
-    items: list[TableListItem]
-    next_cursor: str | None
     capped: bool
 
 
@@ -7319,20 +6606,16 @@ class RawEntry:
     claimed_by: RawClaim | None
 
 
-@dataclass(frozen=True)
-class RawPage:
-    """One page of a folder of `raw/`.
+@dataclass(frozen=True, kw_only=True)
+class RawPage(Page[RawEntry]):
+    """One page of a folder of `raw/`: its folders and files, in key order.
+
+    A folder's key is its name followed by ``/``.
 
     Parameters
     ----------
     path
         The folder listed, such as ``raw/orders``.
-    items
-        Its folders and files, in key order (a folder's key is its name followed by ``/``).
-    next_cursor
-        Pass back as `cursor=` to fetch the next page; `None` on the last page.
     """
 
     path: str
-    items: list[RawEntry]
-    next_cursor: str | None

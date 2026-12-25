@@ -255,8 +255,8 @@ def list_artifacts(
         `--cursor`.
     """
     state = state_of(ctx)
-    page = state.client().artifacts.list_page(
-        resolve_environment(state, env), namespace, limit=limit, cursor=cursor
+    page = state.client().artifacts.list(
+        resolve_environment(state, env), namespace=namespace, limit=limit, cursor=cursor
     )
     if state.output == "json":
         _output.emit(state, page.items)
@@ -486,7 +486,7 @@ def delete_version(
     environment = resolve_environment(state, env)
     glass = break_glass_reason(break_glass, reason, environment)
     artifacts = state.client().artifacts
-    found = artifacts.version(environment, name, version)
+    found = artifacts.version(environment, name, version=version)
     if found.deleted_at is not None:
         raise CliError(
             f"Version {version} of {environment}/{name} was already deleted ({found.deleted_at}). "
@@ -649,10 +649,10 @@ def list_uploads(
     environment = resolve_environment(state, env)
     artifacts = state.client().artifacts
     if all_pages:
-        uploads = list(artifacts.iter_uploads(environment, name, page_size=limit))
+        uploads = list(artifacts.iter_uploads(environment, qualified_name=name, page_size=limit))
         next_cursor = None
     else:
-        page = artifacts.list_uploads(environment, name, limit=limit, cursor=cursor)
+        page = artifacts.list_uploads(environment, qualified_name=name, limit=limit, cursor=cursor)
         if state.output == "json":
             _output.print_json(page)
             return

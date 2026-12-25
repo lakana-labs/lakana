@@ -32,73 +32,38 @@ Returns: `IssuedToken`. The full token value — shown here exactly once.
 
 ### `client.tokens.list`
 
-Signature: `client.tokens.list(principal: str) -> list[Token]`
+Signature: `client.tokens.list(*, principal: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[Token]`
 
-List every PAT issued to a principal. Never includes a secret.
+List one page of a principal's PATs, or of every owner's. Never includes a secret.
 
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `principal` | `str` | required | The principal whose PATs to list. |
-
-Returns: `list of Token`. Every PAT for that principal.
-
-| Error | When |
-|---|---|
-| `lakana.NotFound` | If no principal of this name exists. |
-| `lakana.PermissionDenied` | If the call is refused: anyone may list their own tokens, but only an administrator lists those of another principal. |
-
-### `client.tokens.list_all`
-
-Signature: `client.tokens.list_all(*, owner: str | None = None, limit: int | None = None, cursor: str | None = None) -> list[Token]`
-
-List every owner's live PATs, newest first. Needs the ADMIN role.
-
-The tokens of one page; `list_all_page` also returns the cursor of the next one, and `iter_all` walks every page. Revoked and expired tokens are left out.
+`iter` walks every page. With `principal`, the list has every PAT of that principal, revoked and expired ones too. Without it, it has the live PATs of every owner, newest first, and needs the ADMIN role.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `owner` | `str | None` | `None` | Only this principal's tokens. |
+| `principal` | `str | None` | `None` | Whose PATs; `None` for the live ones of every owner. A variable that is not set is `None` too: read it with `os.environ[...]`, not `os.environ.get(...)`. |
 | `limit` | `int | None` | `None` | Most tokens returned (1 to 1,000); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `owner` with every page. |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `principal` with every page. |
 
-Returns: `list of Token`. Newest first, each with its owner.
-
-| Error | When |
-|---|---|
-| `lakana.NotFound` | If `owner` names no principal. |
-| `lakana.PermissionDenied` | If you do not hold the ADMIN role on the instance. |
-
-### `client.tokens.list_all_page`
-
-Signature: `client.tokens.list_all_page(*, owner: str | None = None, limit: int | None = None, cursor: str | None = None) -> TokenPage`
-
-List one page of every owner's live PATs, with the cursor of the next page.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `owner` | `str | None` | `None` | Only this principal's tokens. |
-| `limit` | `int | None` | `None` | Most tokens returned (1 to 1,000); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `owner` with every page. |
-
-Returns: `TokenPage`. The tokens, and the cursor for the next page (`None` on the last).
+Returns: `Page of Token`. The tokens, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
-| `lakana.NotFound` | If `owner` names no principal. |
-| `lakana.PermissionDenied` | If you do not hold the ADMIN role on the instance. |
+| `lakana.NotFound` | If no principal has the name. |
+| `lakana.PermissionDenied` | If the call is refused: anyone may list their own tokens, but only an administrator lists those of another principal, or of everyone. |
+| `lakana.ValidationError` | If `principal` is empty or `cursor` is not one the server issued for this list. |
 
-### `client.tokens.iter_all`
+### `client.tokens.iter`
 
-Signature: `client.tokens.iter_all(*, owner: str | None = None, page_size: int = 100) -> Iterator[Token]`
+Signature: `client.tokens.iter(*, principal: str | None = None, page_size: int = 100) -> Iterator[Token]`
 
-Yield every owner's live PATs, newest first, fetching pages as needed.
+Yield every PAT of a principal, or every owner's live ones, fetching pages as needed.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `owner` | `str | None` | `None` | Only this principal's tokens. |
+| `principal` | `str | None` | `None` | Whose PATs; `None` for the live ones of every owner, which needs the ADMIN role. A variable that is not set is `None` too: read it with `os.environ[...]`, not `os.environ.get(...)`. |
 | `page_size` | `int` | `100` | Tokens per request (1 to 1,000). |
 
-Returns: `Iterator of Token`. Each token, once.
+Returns: `Iterator of Token`. Each token, once; raises as `list` does.
 
 ### `client.tokens.revoke`
 

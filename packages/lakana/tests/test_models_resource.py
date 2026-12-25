@@ -20,13 +20,10 @@ from lakana._models import (
     ModelFeature,
     ModelInfo,
     ModelInput,
-    ModelPage,
     ModelPointerMove,
-    ModelPointerMovePage,
-    ModelPointerPage,
     ModelTrainingSet,
     ModelTrainingTable,
-    ModelVersionPage,
+    Page,
 )
 from lakana.errors import InvalidResponse, NotFound, PermissionDenied, ValidationError
 from lakana.resources.artifacts import Artifacts
@@ -270,7 +267,7 @@ def test_list_returns_a_page_and_iter_walks_it() -> None:
     api = _Api()
     models = api.models()
     page = models.list("dev", namespace="models", limit=1000)
-    assert isinstance(page, ModelPage)
+    assert isinstance(page, Page)
     assert (len(page), page.next_cursor) == (1, None)
     (listed,) = page
     assert listed == ModelInfo(
@@ -291,7 +288,7 @@ def test_versions_list_and_get() -> None:
     api = _Api()
     versions = api.models().versions
     page = versions.list("dev", "models.churn", limit=1)
-    assert isinstance(page, ModelVersionPage)
+    assert isinstance(page, Page)
     assert (len(page), page.next_cursor) == (1, "v-2")
     (version,) = page
     assert (version.version, version.features, version.artifact.files) == (2, (), [])
@@ -427,7 +424,7 @@ def test_pointers_list_is_a_page() -> None:
     api = _Pointers()
     pointers = api.models().pointers
     page = pointers.list("dev", "models.churn", limit=1)
-    assert isinstance(page, ModelPointerPage)
+    assert isinstance(page, Page)
     assert (len(page), page.next_cursor) == (1, "p")
     (first,) = page
     assert (first.pointer, first.version, first.deployed_by) == ("challenger", 2, "etl")
@@ -452,7 +449,7 @@ def test_history_iter_walks_every_page() -> None:
     api = _Pointers()
     pointers = api.models().pointers
     page = pointers.history("dev", "models.churn", "champion", limit=1)
-    assert isinstance(page, ModelPointerMovePage)
+    assert isinstance(page, Page)
     assert (len(page), page.next_cursor) == (1, "h")
     assert list(page) == [
         ModelPointerMove(

@@ -1,5 +1,5 @@
 {
-  "duplicated_lines": 881,
+  "duplicated_lines": 871,
   "clones": 54,
   "pairs": {
     "lakana-core/src/lakana_core/artifacts/manifest.py ↔ lakana/src/lakana/_artifact_manifest.py": {
@@ -156,7 +156,7 @@
     },
     "lakana/src/lakana/resources/column_masks.py ↔ lakana/src/lakana/resources/row_filters.py": {
       "clones": 3,
-      "lines": 54
+      "lines": 44
     }
   }
 }

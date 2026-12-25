@@ -36,27 +36,7 @@ Returns: `RowFilter`. The created row filter.
 
 ### `client.row_filters.list`
 
-Signature: `client.row_filters.list(**filters: Unpack[PolicyFilters]) -> list[RowFilter]`
-
-List every active row filter that matches, newest first, reading every page.
-
-Every filter is optional, and they combine; with none, every row filter is listed. `list_page` reads one page, and `iter` yields them as the pages come.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `**filters` | `Unpack[PolicyFilters]` | any number | The filters of `list_page`: `principal_name` or `group_name`, and `environment`, `namespace`, `table`. |
-
-Returns: `list of RowFilter`. Newest first.
-
-| Error | When |
-|---|---|
-| `lakana.ValidationError` | If both `principal_name` and `group_name` are given, or `table` without `namespace` or `namespace` without `environment`. |
-| `lakana.NotFound` | If no principal or group has the name given. |
-| `lakana.PermissionDenied` | Without `MANAGE_POLICY` on the instance. |
-
-### `client.row_filters.list_page`
-
-Signature: `client.row_filters.list_page(*, principal_name: str | None = None, group_name: str | None = None, environment: str | None = None, namespace: str | None = None, table: str | None = None, limit: int | None = None, cursor: str | None = None) -> RowFilterPage`
+Signature: `client.row_filters.list(*, principal_name: str | None = None, group_name: str | None = None, environment: str | None = None, namespace: str | None = None, table: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[RowFilter]`
 
 List one page of row filters, newest first, with the cursor of the next page.
 
@@ -70,7 +50,13 @@ List one page of row filters, newest first, with the cursor of the next page.
 | `limit` | `int | None` | `None` | Most row filters returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
 
-Returns: `RowFilterPage`. The row filters, and the cursor for the next page (`None` on the last).
+Returns: `Page of RowFilter`. The row filters, and the cursor for the next page (`None` on the last).
+
+| Error | When |
+|---|---|
+| `lakana.ValidationError` | If both `principal_name` and `group_name` are given, or `table` without `namespace` or `namespace` without `environment`. |
+| `lakana.NotFound` | If no principal or group has the name given. |
+| `lakana.PermissionDenied` | Without `MANAGE_POLICY` on the instance. |
 
 ### `client.row_filters.iter`
 
@@ -81,7 +67,7 @@ Yield every matching row filter, newest first, fetching pages as needed.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `page_size` | `int` | `100` | Row filters per request (1 to 1,000). |
-| `**filters` | `Unpack[PolicyFilters]` | any number | The filters of `list_page`: `principal_name` or `group_name`, and `environment`, `namespace`, `table`. |
+| `**filters` | `Unpack[PolicyFilters]` | any number | The filters of `list`: `principal_name` or `group_name`, and `environment`, `namespace`, `table`. |
 
 Returns: `Iterator of RowFilter`. Each row filter, once.
 

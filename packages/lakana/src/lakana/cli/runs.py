@@ -9,6 +9,7 @@ from typing import Annotated
 
 import typer
 
+from lakana._http import WHOLE_LIST_PAGE
 from lakana._models import CheckResult, FailedRun, Notification, Run, RunTask, WorkerInfo
 from lakana.cli import _output
 from lakana.cli._paging import ORDER, more_results, parse_since, sort_option
@@ -897,31 +898,18 @@ def list_runs(
     runs = state.client().runs
     environment = None if all_environments else resolve_environment(state, env)
     since_at = parse_since(since)
-    if environment is None:
-        page = runs.list_all(
-            repository=repo,
-            status=status,
-            trigger=trigger,
-            job=job,
-            since=since_at,
-            limit=limit,
-            cursor=cursor,
-            sort=sort,
-            order=order,
-        )
-    else:
-        page = runs.list_page(
-            environment,
-            repository=repo,
-            status=status,
-            trigger=trigger,
-            job=job,
-            since=since_at,
-            limit=limit,
-            cursor=cursor,
-            sort=sort,
-            order=order,
-        )
+    page = runs.list(
+        environment,
+        repository=repo,
+        status=status,
+        trigger=trigger,
+        job=job,
+        since=since_at,
+        limit=limit,
+        cursor=cursor,
+        sort=sort,
+        order=order,
+    )
     columns = (
         [_RUN_COLUMNS[0], "environment", *_RUN_COLUMNS[1:]] if all_environments else _RUN_COLUMNS
     )
@@ -1220,7 +1208,7 @@ def list_workers(ctx: typer.Context) -> None:
         The Typer context.
     """
     state = state_of(ctx)
-    workers = state.client().workers.list()
+    workers = list(state.client().workers.iter(page_size=WHOLE_LIST_PAGE))
     if not workers and state.output != "json":
         typer.echo(
             "No worker is registered. Start one; on a local instance, start it again with "
@@ -1372,11 +1360,11 @@ def failed_runs(
     state = state_of(ctx)
     failed = state.client().runs.failed(environment=env, limit=limit)
     if state.output == "json":
-        _output.emit(state, failed)
+        _output.print_json({"items": failed.items, "truncated": failed.next_cursor is not None})
         return
     _output.emit(
         state,
-        list(failed.items),
+        failed.items,
         columns=_FAILED_COLUMNS,
         droppable=_FAILED_DROPPABLE,
         derived={
@@ -1393,5 +1381,5 @@ def failed_runs(
         why = _failed_why(entry)
         where = f"{name} ({_output.inline(entry.run.environment)})"
         typer.echo(f"{where}: {why}" if why.strip() else where)
-    if failed.truncated:
+    if failed.next_cursor is not None:
         typer.echo("More failed runs than shown; narrow with --env.")

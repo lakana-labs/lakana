@@ -32,15 +32,15 @@ Returns: `Run`. The queued run.
 
 ### `client.runs.list`
 
-Signature: `client.runs.list(environment: str, *, repository: str | None = None, status: str | Sequence[str] | None = None, trigger: str | Sequence[str] | None = None, job: str | None = None, since: datetime | None = None, sort: str | None = None, order: str | None = None, limit: int | None = None, cursor: str | None = None) -> list[Run]`
+Signature: `client.runs.list(environment: str | None = None, *, repository: str | None = None, status: str | Sequence[str] | None = None, trigger: str | Sequence[str] | None = None, job: str | None = None, since: datetime | None = None, sort: str | None = None, order: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[Run]`
 
-List runs, newest first, without tasks.
+List one page of the runs of an environment, or of every environment, without tasks.
 
-The runs of one page; `list_page` also returns the cursor of the next one, and `iter` walks every page.
+`iter` walks every page. Without `environment`, the list spans the environments where you hold `READ_ENVIRONMENT`; one where you do not is left out, so that list is never refused for a missing right. Each run names its `environment`.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `environment` | `str` | required | Environment name. |
+| `environment` | `str | None` | `None` | The environment; `None` for every environment you may read. |
 | `repository` | `str | None` | `None` | Only this repository's runs. |
 | `status` | `str | Sequence[str] | None` | `None` | Only runs in this status or one of these (``queued``, ``running``, ``succeeded``, ``failed``, ``cancelled``). |
 | `trigger` | `str | Sequence[str] | None` | `None` | Only runs started this way or one of these (``schedule``, ``on_demand``, ``deploy``). |
@@ -51,95 +51,23 @@ The runs of one page; `list_page` also returns the cursor of the next one, and `
 | `limit` | `int | None` | `None` | Most runs returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
 
-Returns: `list of Run`. Newest first.
-
-| Error | When |
-|---|---|
-| `lakana.ValidationError` | If `limit` is outside 1 to 1,000, a filter value is unknown, `since` has no time zone, or `cursor` is not one the server issued for the runs list. |
-
-### `client.runs.list_page`
-
-Signature: `client.runs.list_page(environment: str, *, repository: str | None = None, status: str | Sequence[str] | None = None, trigger: str | Sequence[str] | None = None, job: str | None = None, since: datetime | None = None, sort: str | None = None, order: str | None = None, limit: int | None = None, cursor: str | None = None) -> RunPage`
-
-List one page of runs, newest first, with the cursor of the next page.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `str` | required | Environment name. |
-| `repository` | `str | None` | `None` | Only this repository's runs. |
-| `status` | `str | Sequence[str] | None` | `None` | Only runs in this status or one of these (``queued``, ``running``, ``succeeded``, ``failed``, ``cancelled``). |
-| `trigger` | `str | Sequence[str] | None` | `None` | Only runs started this way or one of these (``schedule``, ``on_demand``, ``deploy``). |
-| `job` | `str | None` | `None` | Only runs of this job. |
-| `since` | `datetime | None` | `None` | Only runs created at or after this time, which needs a time zone. |
-| `sort` | `str | None` | `None` | What the runs are sorted by: ``created`` (the default), ``name`` (the job's, else the repository's, in any letter case), ``status``, ``environment``, ``trigger``, ``duration`` (the longest first) or ``tasks`` (the most first); runs of one value come newest first. Send the same sort with every page. |
-| `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others. |
-| `limit` | `int | None` | `None` | Most runs returned (1 to 1,000); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
-
-Returns: `RunPage`. The runs, and the cursor for the next page (`None` on the last).
-
-| Error | When |
-|---|---|
-| `lakana.ValidationError` | If `limit` is outside 1 to 1,000, a filter value is unknown, `since` has no time zone, or `cursor` is not one the server issued for the runs list. |
-
-### `client.runs.iter`
-
-Signature: `client.runs.iter(environment: str, *, repository: str | None = None, status: str | Sequence[str] | None = None, trigger: str | Sequence[str] | None = None, job: str | None = None, since: datetime | None = None, sort: str | None = None, order: str | None = None, page_size: int = 100) -> Iterator[Run]`
-
-Yield every matching run, newest first, fetching pages as needed.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `str` | required | Environment name. |
-| `repository` | `str | None` | `None` | Only this repository's runs. |
-| `status` | `str | Sequence[str] | None` | `None` | Only runs in this status or one of these. |
-| `trigger` | `str | Sequence[str] | None` | `None` | Only runs started this way or one of these. |
-| `job` | `str | None` | `None` | Only runs of this job. |
-| `since` | `datetime | None` | `None` | Only runs created at or after this time, which needs a time zone. |
-| `sort` | `str | None` | `None` | What the runs are sorted by: ``created`` (the default), ``name`` (the job's, else the repository's, in any letter case), ``status``, ``environment``, ``trigger``, ``duration`` (the longest first) or ``tasks`` (the most first); runs of one value come newest first. Send the same sort with every page. |
-| `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others. |
-| `page_size` | `int` | `100` | Runs per request (1 to 1,000). |
-
-Yields: `Run`. Each run, once.
-
-### `client.runs.list_all`
-
-Signature: `client.runs.list_all(*, environment: str | None = None, repository: str | None = None, status: str | Sequence[str] | None = None, trigger: str | Sequence[str] | None = None, job: str | None = None, since: datetime | None = None, sort: str | None = None, order: str | None = None, limit: int | None = None, cursor: str | None = None) -> RunPage`
-
-List one page of the runs of every environment you may read, newest first.
-
-The environments are those where you hold `READ_ENVIRONMENT`; one where you do not is left out, so this is never refused for a missing right. The order is that of `list`, over all those environments, and each run names its `environment`. With `environment`, this is `list_page` of that environment.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `str | None` | `None` | Only this environment; then a missing right or environment is refused as by `list`. |
-| `repository` | `str | None` | `None` | Only this repository's runs. |
-| `status` | `str | Sequence[str] | None` | `None` | Only runs in this status or one of these (``queued``, ``running``, ``succeeded``, ``failed``, ``cancelled``). |
-| `trigger` | `str | Sequence[str] | None` | `None` | Only runs started this way or one of these (``schedule``, ``on_demand``, ``deploy``). |
-| `job` | `str | None` | `None` | Only runs of this job. |
-| `since` | `datetime | None` | `None` | Only runs created at or after this time, which needs a time zone. |
-| `sort` | `str | None` | `None` | What the runs are sorted by: ``created`` (the default), ``name`` (the job's, else the repository's, in any letter case), ``status``, ``environment``, ``trigger``, ``duration`` (the longest first) or ``tasks`` (the most first); runs of one value come newest first. Send the same sort with every page. |
-| `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others. |
-| `limit` | `int | None` | `None` | Most runs returned (1 to 1,000); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor` of this list. Send the same filters with every page. |
-
-Returns: `RunPage`. The runs, and the cursor for the next page (`None` on the last).
+Returns: `Page of Run`. The runs, newest first, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
 | `lakana.PermissionDenied` | With `environment`, if you may not read it. |
-| `lakana.NotFound` | If `environment` or `repository` does not exist; or, with a sentence saying so, if the server is older than this package and has no `GET /api/v1/runs`. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 1,000, a filter value is unknown, `since` has no time zone, or `cursor` is not one the server issued for this list. |
+| `lakana.NotFound` | If `environment` or `repository` does not exist; or, without `environment` and with a sentence saying so, if the server is older than this package and has no `GET /api/v1/runs`. |
+| `lakana.ValidationError` | If `environment` is empty, `limit` is outside 1 to 1,000, a filter value is unknown, `since` has no time zone, or `cursor` is not one the server issued for this list. |
 
-### `client.runs.iter_all`
+### `client.runs.iter`
 
-Signature: `client.runs.iter_all(*, environment: str | None = None, repository: str | None = None, status: str | Sequence[str] | None = None, trigger: str | Sequence[str] | None = None, job: str | None = None, since: datetime | None = None, sort: str | None = None, order: str | None = None, page_size: int = 100) -> Iterator[Run]`
+Signature: `client.runs.iter(environment: str | None = None, *, repository: str | None = None, status: str | Sequence[str] | None = None, trigger: str | Sequence[str] | None = None, job: str | None = None, since: datetime | None = None, sort: str | None = None, order: str | None = None, page_size: int = 100) -> Iterator[Run]`
 
-Yield every matching run of every environment you may read, fetching pages as needed.
+Yield every matching run of an environment, or of every environment, page by page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `environment` | `str | None` | `None` | Only this environment. |
+| `environment` | `str | None` | `None` | The environment; `None` for every environment you may read. |
 | `repository` | `str | None` | `None` | Only this repository's runs. |
 | `status` | `str | Sequence[str] | None` | `None` | Only runs in this status or one of these. |
 | `trigger` | `str | Sequence[str] | None` | `None` | Only runs started this way or one of these. |
@@ -149,32 +77,44 @@ Yield every matching run of every environment you may read, fetching pages as ne
 | `order` | `str | None` | `None` | ``asc`` or ``desc``; by default ``desc`` for ``created``, ``asc`` for the others. |
 | `page_size` | `int` | `100` | Runs per request (1 to 1,000). |
 
-Yields: `Run`. Each run, once, in the order of `list_all`.
-
-| Error | When |
-|---|---|
-| `lakana.NotFound` | As `list_all`. |
+Returns: `Iterator of Run`. Each run, once, in the order of `list`; raises as `list` does.
 
 ### `client.runs.failed`
 
-Signature: `client.runs.failed(*, environment: str | None = None, limit: int | None = None) -> FailedRuns`
+Signature: `client.runs.failed(*, environment: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[FailedRun]`
 
-List the jobs whose newest finished run failed, in every environment you may read.
+List one page of the jobs whose newest finished run failed, newest end first.
 
-The rule is Home's "Needs your attention": per job (or per repository, for runs of no job) the newest finished run of the last seven days, kept when it failed; a later cancelled run hides an earlier failure. Each entry names the first failed task and its failure; a run that failed without a failed task has neither, and its `error_message` says why.
+`iter_failed` walks every page.
+
+It spans every environment you may read, unless `environment` names one. The rule is Home's "Needs your attention": per job (or per repository, for runs of no job) the newest finished run of the last seven days, kept when it failed; a later cancelled run hides an earlier failure. Each entry names the first failed task and its failure; a run that failed without a failed task has neither, and its `error_message` says why.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `environment` | `str | None` | `None` | Only this environment; then a missing right or environment is refused as by `list`. |
 | `limit` | `int | None` | `None` | Most entries returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `environment` with every page. |
 
-Returns: `FailedRuns`. The entries, newest end first, and whether more were left out.
+Returns: `Page of FailedRun`. The entries, newest end first, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
 | `lakana.PermissionDenied` | With `environment`, if you may not read it. |
 | `lakana.NotFound` | If `environment` does not exist; or, with a sentence saying so, if the server is older than this package and has no `GET /api/v1/runs/failed`. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 1,000. |
+| `lakana.ValidationError` | If `environment` is empty, `limit` is outside 1 to 1,000 or `cursor` is not one the server issued for this list. |
+
+### `client.runs.iter_failed`
+
+Signature: `client.runs.iter_failed(*, environment: str | None = None, page_size: int = 100) -> Iterator[FailedRun]`
+
+Yield every job whose newest finished run failed, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str | None` | `None` | Only this environment. |
+| `page_size` | `int` | `100` | Entries per request (1 to 1,000). |
+
+Returns: `Iterator of FailedRun`. Each entry, once, the newest end first; raises as `failed` does.
 
 ### `client.runs.get`
 
@@ -217,9 +157,11 @@ Returns: `Run`. The new run.
 
 ### `client.runs.task_history`
 
-Signature: `client.runs.task_history(environment: str, job: str, task: str, *, repository: str | None = None, limit: int | None = None, cursor: str | None = None) -> TaskHistoryPage`
+Signature: `client.runs.task_history(environment: str, job: str, task: str, *, repository: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[TaskHistoryEntry]`
 
-List the attempts of one task of one job across runs, newest first.
+List one page of the attempts of a task of a job across runs, newest first.
+
+`iter_task_history` walks every page.
 
 Each entry carries what the attempt used, so a task whose memory climbs from run to run shows up. A figure that was not measured is `None`.
 
@@ -232,7 +174,7 @@ Each entry carries what the attempt used, so a task whose memory climbs from run
 | `limit` | `int | None` | `None` | Most attempts returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
 
-Returns: `TaskHistoryPage`. The attempts, and the cursor for the next page (`None` on the last).
+Returns: `Page of TaskHistoryEntry`. The attempts, and the cursor for the next page (`None` on the last).
 
 | Error | When |
 |---|---|
@@ -240,9 +182,25 @@ Returns: `TaskHistoryPage`. The attempts, and the cursor for the next page (`Non
 | `lakana.Conflict` | If several repositories ran the job and none was named. |
 | `lakana.ValidationError` | If `limit` is outside 1 to 1,000 or `cursor` is not one the server issued. |
 
+### `client.runs.iter_task_history`
+
+Signature: `client.runs.iter_task_history(environment: str, job: str, task: str, *, repository: str | None = None, page_size: int = 100) -> Iterator[TaskHistoryEntry]`
+
+Yield every attempt of a task of a job across runs, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | Environment name. |
+| `job` | `str` | required | The job's name. |
+| `task` | `str` | required | The task's dotted table name. |
+| `repository` | `str | None` | `None` | The repository; needed only when several repositories ran a job of this name. |
+| `page_size` | `int` | `100` | Attempts per request (1 to 1,000). |
+
+Returns: `Iterator of TaskHistoryEntry`. Each attempt, once, newest first; raises as `task_history` does.
+
 ### `client.runs.log`
 
-Signature: `client.runs.log(environment: str, run_id: str, asset: str, offset: int | None = None) -> TaskLog`
+Signature: `client.runs.log(environment: str, run_id: str, asset: str, *, offset: int | None = None) -> TaskLog`
 
 Return a task's free-text log and attempts, all of it or from a byte offset.
 
@@ -259,7 +217,7 @@ Returns: `TaskLog`. Text, where it ends in the stored log (`next_offset`), wheth
 
 ### `client.runs.wait`
 
-Signature: `client.runs.wait(environment: str, run_id: str, timeout: float | None = None, poll_interval: float = 1.0, max_interval: float = 5.0, on_update: Callable[[Run], None] | None = None) -> Run`
+Signature: `client.runs.wait(environment: str, run_id: str, *, timeout: float | None = None, poll_interval: float = 1.0, max_interval: float = 5.0, on_update: Callable[[Run], None] | None = None) -> Run`
 
 Poll a run until it finishes and the drift its writes queued is judged.
 
@@ -299,14 +257,31 @@ The workers of this instance (admin).
 
 ### `client.workers.list`
 
-Signature: `client.workers.list() -> list[WorkerInfo]`
+Signature: `client.workers.list(*, limit: int | None = None, cursor: str | None = None) -> Page[WorkerInfo]`
 
-List the registered workers, by id.
+List one page of the registered workers, by id.
 
-A worker is `alive` while its heartbeat is younger than the server's lease and `lost` after that; a lost worker's row is kept for an hour. Each entry shows the run ids of what the worker is doing (a query, a deploy, a pipeline task), never SQL, and `takes` says which work it takes: `all`, `interactive` or `pipeline` (`all` when the server is of an earlier release and sends none). `caches` has the sizes of the worker's caches, `memory` the memory it last reported.
+`iter` walks every page. A worker is `alive` while its heartbeat is younger than the server's lease and `lost` after that; a lost worker's row is kept for an hour. Each entry shows the run ids of what the worker is doing (a query, a deploy, a pipeline task), never SQL, and `takes` says which work it takes: `all`, `interactive` or `pipeline` (`all` when the server is of an earlier release and sends none). `caches` has the sizes of the worker's caches, `memory` the memory it last reported.
 
-Returns: `list of WorkerInfo`. The workers; empty when none is registered.
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `limit` | `int | None` | `None` | Most workers returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `Page of WorkerInfo`. The workers, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
 | `lakana.PermissionDenied` | Without `MANAGE_ENVIRONMENT` on the instance (as `scheduler.status`). |
+
+### `client.workers.iter`
+
+Signature: `client.workers.iter(*, page_size: int = 100) -> Iterator[WorkerInfo]`
+
+Yield every registered worker, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `page_size` | `int` | `100` | Workers per request (1 to 1,000). |
+
+Returns: `Iterator of WorkerInfo`. Each registered worker, once; raises as `list` does.

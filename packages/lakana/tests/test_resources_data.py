@@ -68,8 +68,8 @@ from lakana.errors import (
 from lakana.resources.checks import Checks
 from lakana.resources.environments import Environments
 from lakana.resources.namespaces import Namespaces
-from lakana.resources.queries import Queries, QueryRun, waiting_for_from_json
-from lakana.resources.runs import failure_from_json, run_from_json
+from lakana.resources.queries import Queries, QueryRun, _waiting_for_from_json
+from lakana.resources.runs import _failure_from_json, _run_from_json
 from lakana.resources.tables import (
     Tables,
     _model_from_json,
@@ -186,7 +186,7 @@ def test_environments_list_parses_every_item() -> None:
     environments = Environments(_transport(handler))
     result = environments.list()
 
-    assert result == [
+    assert result.items == [
         Environment(
             name="dev",
             storage_root="file:///tmp/dev",
@@ -245,7 +245,7 @@ def test_environments_restore_posts_and_list_deleted_asks_for_them() -> None:
 
     assert seen == [
         ("POST", "/api/v1/environments/dev/restore", ""),
-        ("GET", "/api/v1/environments", "deleted=true&limit=1000"),
+        ("GET", "/api/v1/environments", "deleted=true"),
     ]
     assert (restored.deleted_at, restored.purge_after) == (None, None)
     assert listed.purge_after == datetime(2026, 10, 27, 10, tzinfo=UTC)
@@ -379,7 +379,7 @@ def test_namespaces_list_parses_every_item() -> None:
     namespaces = Namespaces(_transport(handler))
     result = namespaces.list("dev")
 
-    assert result == [Namespace(path="gold", properties={})]
+    assert result.items == [Namespace(path="gold", properties={})]
 
 
 def test_namespaces_delete_sends_a_delete() -> None:
@@ -448,7 +448,9 @@ def test_tables_list_sends_the_namespace_path() -> None:
     tables = Tables(_transport(handler))
     result = tables.list("dev", "gold")
 
-    assert result == [Table(name="sales", namespace="gold", uuid="u1", metadata_location="loc1")]
+    assert result.items == [
+        Table(name="sales", namespace="gold", uuid="u1", metadata_location="loc1")
+    ]
 
 
 def test_tables_get_splits_the_qualified_name_into_the_url() -> None:
@@ -548,8 +550,8 @@ def test_tables_describe_patches_the_table_and_resets_with_none() -> None:
         )
 
     tables = Tables(_transport(handler))
-    table = tables.describe("dev", "bronze.sales", "Orders")
-    tables.describe("dev", "bronze.sales", None)
+    table = tables.describe("dev", "bronze.sales", description="Orders")
+    tables.describe("dev", "bronze.sales", description=None)
 
     assert table.description == "Orders"
     path = "/api/v1/environments/dev/namespaces/bronze/tables/sales"
@@ -577,7 +579,7 @@ def test_tables_describe_with_a_column_puts_to_the_columns_route() -> None:
             },
         )
 
-    Tables(_transport(handler)).describe("dev", "bronze.sales", "Key", column="id")
+    Tables(_transport(handler)).describe("dev", "bronze.sales", description="Key", column="id")
 
     method, path, body = seen[0]
     assert (method, path) == (
@@ -598,7 +600,12 @@ def test_tables_describe_sends_the_labels_own_language_in_the_body() -> None:
 
     tables = Tables(_transport(handler))
     tables.describe(
-        "dev", "bronze.sales", "Les ventes.", label="Sales", lang="fr", label_language="en"
+        "dev",
+        "bronze.sales",
+        description="Les ventes.",
+        label="Sales",
+        lang="fr",
+        label_language="en",
     )
     tables.describe("dev", "bronze.sales", label=None, column="id", label_language="de")
 
@@ -612,7 +619,7 @@ def test_tables_describe_refuses_a_label_language_without_a_label() -> None:
     """Nothing is sent: a label language without a label would change nothing."""
     tables = Tables(_transport(lambda request: httpx.Response(500)))
     with pytest.raises(ValueError, match="label_language names the language of label"):
-        tables.describe("dev", "bronze.sales", "Text", label_language="en")
+        tables.describe("dev", "bronze.sales", description="Text", label_language="en")
 
 
 def _labelled(label: str | None, source: str | None, language: str | None) -> dict[str, Any]:
@@ -880,7 +887,7 @@ def test_tables_list_dropped_reads_the_dropped_tables_route() -> None:
             },
         )
 
-    (dropped,) = Tables(_transport(handler)).list_dropped("dev", "bronze")
+    (dropped,) = Tables(_transport(handler)).list_dropped("dev", namespace="bronze")
 
     assert seen == ["/api/v1/environments/dev/namespaces/bronze/dropped-tables"]
     assert dropped == DroppedTable(
@@ -1977,7 +1984,7 @@ def test_queries_submit_sends_the_sql_and_returns_a_query_run() -> None:
         return httpx.Response(202, json={"query_id": "q1"})
 
     queries = Queries(_transport(handler))
-    run = queries.submit("SELECT 1", "dev")
+    run = queries.submit("dev", "SELECT 1")
 
     assert seen["method"] == "POST"
     assert seen["path"] == "/api/v1/environments/dev/queries"
@@ -1987,6 +1994,46 @@ def test_queries_submit_sends_the_sql_and_returns_a_query_run() -> None:
     assert run.environment == "dev"
 
 
+@pytest.mark.parametrize("swapped", ["SELECT * FROM gold.sales", "SELECT\n1"])
+def test_the_sql_in_the_environments_place_is_refused_without_a_request(swapped: str) -> None:
+    """Up to 0.25 the SQL text came first: it must not end up in a URL, nor in the message."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"{request.method} {request.url} was sent")
+
+    client = Client(url=_CONFIG.url, token=_CONFIG.token)
+    client.queries = Queries(_transport(handler))
+    for call in (client.sql, client.queries.submit):
+        with pytest.raises(ValidationError, match="look swapped") as refused:
+            call(swapped, "dev")
+        assert swapped not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("environment", "sql", "path"),
+    [
+        ("team a", "SELECT 1", "team%20a"),
+        # Only the server can tell what these are.
+        ("dev", "VALUES(1)", "dev"),
+        ('FROM"gold.sales"', "dev", "FROM%22gold.sales%22"),
+    ],
+)
+def test_every_other_pair_of_texts_goes_to_the_server(
+    environment: str, sql: str, path: str
+) -> None:
+    """An environment's name may hold a space, and SQL may hold none."""
+    sent: list[tuple[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append((request.url.raw_path.decode(), json.loads(request.content)))
+        return httpx.Response(202, json={"query_id": "q1"})
+
+    run = Queries(_transport(handler)).submit(environment, sql)
+
+    assert run.environment == environment
+    assert sent == [(f"/api/v1/environments/{path}/queries", {"sql": sql})]
+
+
 def test_queries_get_builds_a_handle_without_sending_a_request() -> None:
     """`queries.get` builds a handle for an id the caller already has, with no HTTP call."""
 
@@ -1994,7 +2041,7 @@ def test_queries_get_builds_a_handle_without_sending_a_request() -> None:
         raise AssertionError("queries.get must not send a request")
 
     queries = Queries(_transport(handler))
-    run = queries.get("q1", "dev")
+    run = queries.get("dev", "q1")
 
     assert run.id == "q1"
     assert run.environment == "dev"
@@ -2141,7 +2188,7 @@ def test_queries_cancel_is_the_same_call_by_id() -> None:
     """`Queries.cancel("id", "dev")` sends the same request, and returns the status."""
     seen: list[httpx.Request] = []
 
-    status = Queries(_transport(_cancel_handler(seen, "RUNNING"))).cancel("q1", "dev")
+    status = Queries(_transport(_cancel_handler(seen, "RUNNING"))).cancel("dev", "q1")
 
     (request,) = seen
     assert (request.method, request.url.path) == (
@@ -2212,7 +2259,7 @@ def test_sql_timeout_names_the_query_id(monkeypatch: pytest.MonkeyPatch) -> None
     client = Client(url=_CONFIG.url, token=_CONFIG.token, http_client=http_client)
 
     with pytest.raises(TimeoutError, match="abc123"):
-        client.sql("SELECT 1", environment="dev", timeout=0)
+        client.sql("dev", "SELECT 1", timeout=0)
 
 
 def test_query_run_result_reads_the_arrow_ipc_file_response() -> None:
@@ -2277,8 +2324,8 @@ def test_submit_sends_batch_rows_only_when_given() -> None:
         return httpx.Response(202, json={"query_id": "q1"})
 
     queries = Queries(_transport(handler))
-    queries.submit("SELECT 1", "dev")
-    queries.submit("SELECT 1", "dev", batch_rows=5_000)
+    queries.submit("dev", "SELECT 1")
+    queries.submit("dev", "SELECT 1", batch_rows=5_000)
     assert [json.loads(body) for body in bodies] == [
         {"sql": "SELECT 1"},
         {"sql": "SELECT 1", "batch_rows": 5_000},
@@ -2304,7 +2351,8 @@ def test_the_status_says_how_many_parts() -> None:
 # --- Client wiring -----------------------------------------------------
 
 
-def test_client_sql_submits_waits_and_returns_the_result() -> None:
+@pytest.mark.parametrize("environment", ["dev", "team a"])
+def test_client_sql_submits_waits_and_returns_the_result(environment: str) -> None:
     """`Client.sql` submits, waits for success, and returns the decoded result."""
     table = pa.table({"id": [1, 2]})
     sink = pa.BufferOutputStream()
@@ -2325,7 +2373,7 @@ def test_client_sql_submits_waits_and_returns_the_result() -> None:
     http_client = httpx.Client(transport=httpx.MockTransport(handler), base_url=_CONFIG.url)
     client = Client(url=_CONFIG.url, token=_CONFIG.token, http_client=http_client)
 
-    result = client.sql("SELECT * FROM t", environment="dev")
+    result = client.sql(environment, "SELECT * FROM t")
 
     assert result.equals(table)
 
@@ -2445,7 +2493,7 @@ def test_queries_submit_sends_a_write_target() -> None:
         return httpx.Response(202, json={"query_id": "q1"})
 
     Queries(_transport(handler)).submit(
-        "SELECT 1", "dev", into="gold.daily", mode="append", incremental_key="ts"
+        "dev", "SELECT 1", into="gold.daily", mode="append", incremental_key="ts"
     )
 
     assert seen["json"] == {
@@ -2477,7 +2525,7 @@ def test_write_options_without_their_partner_fail_before_any_request(
         raise AssertionError("no request should be sent")
 
     with pytest.raises(ValidationError):
-        Queries(_transport(handler)).submit("SELECT 1", "dev", **options)
+        Queries(_transport(handler)).submit("dev", "SELECT 1", **options)
 
 
 def test_client_sql_with_into_waits_and_returns_the_write_status() -> None:
@@ -2504,7 +2552,7 @@ def test_client_sql_with_into_waits_and_returns_the_write_status() -> None:
     http_client = httpx.Client(transport=httpx.MockTransport(handler), base_url=_CONFIG.url)
     client = Client(url=_CONFIG.url, token=_CONFIG.token, http_client=http_client)
 
-    result = client.sql("SELECT 1", "dev", into="gold.daily", mode="replace")
+    result = client.sql("dev", "SELECT 1", into="gold.daily", mode="replace")
 
     assert result == QueryStatus(
         id="q1",
@@ -2945,29 +2993,29 @@ def test_the_count_of_hidden_upstream_tables_is_parsed() -> None:
         "upstream_count": 2,
         "hidden_upstream": 1,
     }
-    waiting = waiting_for_from_json(body)
+    waiting = _waiting_for_from_json(body)
     assert waiting is not None
     assert (waiting.upstream, waiting.upstream_count, waiting.hidden_upstream) == (("a",), 2, 1)
-    older = waiting_for_from_json({"code": "upstream", "message": "m", "upstream": ["a"]})
+    older = _waiting_for_from_json({"code": "upstream", "message": "m", "upstream": ["a"]})
     assert older is not None and older.hidden_upstream is None
 
 
 def test_new_fields_of_a_reason_are_parsed() -> None:
     """The two newer codes carry `other_workers`, `running` and `limit`."""
-    kind = waiting_for_from_json(
+    kind = _waiting_for_from_json(
         {"code": "no_worker_of_kind", "message": "m", "workers": 0, "other_workers": 2}
     )
     assert kind == WaitingFor(code="no_worker_of_kind", message="m", workers=0, other_workers=2)
-    own = waiting_for_from_json({"code": "user_limit", "message": "m", "running": 2, "limit": 2})
+    own = _waiting_for_from_json({"code": "user_limit", "message": "m", "running": 2, "limit": 2})
     assert own == WaitingFor(code="user_limit", message="m", running=2, limit=2)
-    manager = waiting_for_from_json({"code": "user_limit", "message": "m", "limit": 2})
+    manager = _waiting_for_from_json({"code": "user_limit", "message": "m", "limit": 2})
     assert manager == WaitingFor(code="user_limit", message="m", limit=2)
     assert manager is not None and manager.running is None
 
 
 def test_a_reason_from_an_older_server_has_no_new_fields() -> None:
     """A body without the three fields parses, with each of them `None`."""
-    waiting = waiting_for_from_json({"code": "workers_busy", "message": "m", "workers": 2})
+    waiting = _waiting_for_from_json({"code": "workers_busy", "message": "m", "workers": 2})
     assert waiting == WaitingFor(code="workers_busy", message="m", workers=2)
     assert waiting is not None
     assert (waiting.other_workers, waiting.running, waiting.limit) == (None, None, None)
@@ -2984,7 +3032,7 @@ def test_a_reason_from_an_older_server_has_no_new_fields() -> None:
 )
 def test_malformed_new_fields_are_left_out(extra: dict) -> None:
     """The reason is kept; the field of the wrong shape is `None`."""
-    waiting = waiting_for_from_json({"code": "user_limit", "message": "m", **extra})
+    waiting = _waiting_for_from_json({"code": "user_limit", "message": "m", **extra})
     assert waiting is not None
     assert (waiting.code, waiting.message) == ("user_limit", "m")
     assert (waiting.other_workers, waiting.running, waiting.limit) == (None, None, None)
@@ -3058,7 +3106,7 @@ def test_a_run_task_parses_waiting_for() -> None:
             {**task, "asset": "gold.weekly"},
         ],
     }
-    waiting, old = run_from_json(body).tasks
+    waiting, old = _run_from_json(body).tasks
     assert waiting.waiting_for == WaitingFor(
         code="upstream",
         message="Waiting for upstream tasks: silver.clean.",
@@ -3100,7 +3148,7 @@ def test_a_run_task_parses_setting_back_and_defaults_it_for_an_older_server() ->
         "finished_at": None,
         "tasks": [{**task, "setting_back": True}, task],
     }
-    setting, old = run_from_json(body).tasks
+    setting, old = _run_from_json(body).tasks
     assert (setting.setting_back, old.setting_back) == (True, False)
 
 
@@ -3158,7 +3206,7 @@ def test_a_run_task_parses_policy_warnings_and_skips_what_it_cannot_read() -> No
             task,
         ],
     }
-    warned, odd, old = run_from_json(body).tasks
+    warned, odd, old = _run_from_json(body).tasks
     assert warned.schema_note == "This run changed the table's columns."
     assert (odd.schema_note, old.schema_note) == (None, None)
     assert warned.policy_warnings == (
@@ -3215,7 +3263,7 @@ def test_a_run_task_parses_impact_warnings_and_skips_what_it_cannot_read() -> No
             task,
         ],
     }
-    warned, old = run_from_json(body).tasks
+    warned, old = _run_from_json(body).tasks
     assert warned.impact_warnings == (
         ImpactWarning(
             "gold.orders",
@@ -3327,7 +3375,7 @@ _MALFORMED_REASONS: list[object] = [
 @pytest.mark.parametrize("reason", _MALFORMED_REASONS)
 def test_a_waiting_for_that_is_not_a_well_formed_object_parses_as_none(reason: object) -> None:
     """A status, a task and a list row with a malformed reason behave as if nothing waits."""
-    assert waiting_for_from_json(reason) is None
+    assert _waiting_for_from_json(reason) is None
     body = {**_QUEUED_BODY, "waiting_for": reason}
     run = QueryRun(
         _transport(lambda request: httpx.Response(200, json=body)), id="q1", environment="dev"
@@ -3348,7 +3396,7 @@ def test_a_waiting_for_that_is_not_a_well_formed_object_parses_as_none(reason: o
 )
 def test_optional_fields_of_the_wrong_shape_are_left_out_not_fatal(extra: dict) -> None:
     """The code and message are enough; a malformed optional field is dropped."""
-    waiting = waiting_for_from_json({"code": "x", "message": "m", **extra})
+    waiting = _waiting_for_from_json({"code": "x", "message": "m", **extra})
     assert waiting is not None
     assert (waiting.code, waiting.message) == ("x", "m")
     assert waiting.upstream is None
@@ -3517,7 +3565,7 @@ def test_tables_health_signals_sends_only_what_is_given_and_iterates() -> None:
     assert page.next_cursor == "c2" and len(page.items) == 1
     every = list(tables.iter_health_signals("dev", "bronze.sales"))
     assert [s.last_fired_at is None for s in every] == [False, True]
-    assert dict(seen[-1].url.params) == {"cursor": "c2"}
+    assert dict(seen[-1].url.params) == {"limit": "100", "cursor": "c2"}
 
 
 def test_a_health_signal_reads_its_set_back_mark_and_an_older_server_has_none() -> None:
@@ -3620,7 +3668,7 @@ def _run_body(*tasks: dict[str, object], **extra: object) -> dict[str, object]:
 def test_a_run_task_parses_its_failure_and_a_run_its_failed_task_count() -> None:
     """`failure` is the code, the cause and the next step; `error_message` stays the detail."""
     failure = {"code": "timeout", "cause": "It ran too long.", "next_step": "Make it faster."}
-    run = run_from_json(_run_body(_failed_task(failure=failure), failed_tasks=1))
+    run = _run_from_json(_run_body(_failed_task(failure=failure), failed_tasks=1))
 
     (task,) = run.tasks
     assert task.failure == Failure("timeout", "It ran too long.", "Make it faster.")
@@ -3632,8 +3680,8 @@ def test_a_failure_names_its_connection_and_exception_when_they_are_text() -> No
     """`connection` and `error_type` are read when the server sends text, else `None`."""
     base = {"code": "build_failed", "cause": "c", "next_step": "n"}
 
-    named = failure_from_json({**base, "connection": "crm-db", "error_type": "SourceRefused"})
-    odd = failure_from_json({**base, "connection": 7, "error_type": ["x"]})
+    named = _failure_from_json({**base, "connection": "crm-db", "error_type": "SourceRefused"})
+    odd = _failure_from_json({**base, "connection": 7, "error_type": ["x"]})
 
     assert named == Failure("build_failed", "c", "n", "crm-db", "SourceRefused")
     assert odd == Failure("build_failed", "c", "n")
@@ -3641,7 +3689,7 @@ def test_a_failure_names_its_connection_and_exception_when_they_are_text() -> No
 
 def test_a_run_task_without_a_failure_and_a_run_of_an_older_server_default() -> None:
     """A task with no error has none, and an older server sends neither field."""
-    run = run_from_json(_run_body(_failed_task(status="succeeded", error_message=None)))
+    run = _run_from_json(_run_body(_failed_task(status="succeeded", error_message=None)))
 
     assert run.tasks[0].failure is None
     assert run.failed_tasks == 0
@@ -3653,7 +3701,7 @@ def test_a_run_task_without_a_failure_and_a_run_of_an_older_server_default() -> 
 )
 def test_a_failure_that_cannot_be_read_never_fails_the_command(bad: object) -> None:
     """The failure only helps the reader, so a malformed one is no failure at all."""
-    assert failure_from_json(bad) is None
+    assert _failure_from_json(bad) is None
 
 
 _ORPHANED = {
@@ -3932,9 +3980,9 @@ def test_tables_list_sends_the_model_kind_and_lang_only_when_given() -> None:
     tables.list("dev", "gold", model_kind="fact", lang="de")
 
     assert [dict(r.url.params) for r in seen] == [
-        {"limit": "1000"},
-        {"model_kind": "fact", "limit": "1000"},
-        {"model_kind": "fact", "lang": "de", "limit": "1000"},
+        {},
+        {"model_kind": "fact"},
+        {"model_kind": "fact", "lang": "de"},
     ]
     assert fact.model is not None
 
@@ -3972,8 +4020,8 @@ def test_tables_references_gets_the_references_route_and_parses_it() -> None:
 
 def test_withheld_checks_are_counted_and_an_older_server_counts_none() -> None:
     """`hidden_checks` on a task and on table health, `hidden` on a page of checks."""
-    run = run_from_json(_run_body(_failed_task(hidden_checks=2)))
-    older = run_from_json(_run_body(_failed_task()))
+    run = _run_from_json(_run_body(_failed_task(hidden_checks=2)))
+    older = _run_from_json(_run_body(_failed_task()))
     assert (run.tasks[0].hidden_checks, older.tasks[0].hidden_checks) == (2, 0)
 
     body = {**_HEALTH_BODY, "hidden_checks": 1}

@@ -10,6 +10,7 @@ from scripts.house_rules import (
     BASELINE,
     NOT_LISTS,
     RULES,
+    SDK_ROUTES,
     Violation,
     check,
     cli_violations,
@@ -391,7 +392,13 @@ def _sdk(items: dict) -> set[Violation]:
     return set(sdk_violations({"surface": "sdk", "items": items}))
 
 
-def _param(name: str, kind: str = "positional or keyword", *, required: bool = True) -> dict:
+def _param(
+    name: str,
+    kind: str = "positional or keyword",
+    *,
+    required: bool = True,
+    default: str = "None",
+) -> dict:
     """Build a parameter.
 
     Parameters
@@ -402,13 +409,16 @@ def _param(name: str, kind: str = "positional or keyword", *, required: bool = T
         Its kind.
     required
         Whether it is required.
+    default
+        Its default as the snapshot writes it, when it is not required.
 
     Returns
     -------
     dict
         The parameter.
     """
-    return {"kind": kind, "name": name, "required": required}
+    more = {} if required else {"default": default}
+    return {"kind": kind, "name": name, "required": required, **more}
 
 
 def _method(*parameters: dict, **more: object) -> dict:
@@ -448,18 +458,81 @@ def test_a_new_list_page_method_fails() -> None:
     }
 
 
-def test_the_environment_comes_first() -> None:
-    """The environment is the first parameter, by position."""
-    found = _sdk(
-        {
-            "lakana.Client.a.get": _method(_param("environment"), _param("name")),
-            "lakana.Client.b.get": _method(_param("name"), _param("environment")),
-            "lakana.Client.c.get": _method(_param("name"), _param("environment", "keyword only")),
-        }
+_KEYWORD = "keyword only"
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        [_param("name")],
+        [_param("environment"), _param("name")],
+        [_param("environment", required=False), _param("limit", _KEYWORD, required=False)],
+        # A filter of a call about the whole instance.
+        [
+            _param("since", _KEYWORD, required=False),
+            _param("environment", _KEYWORD, required=False),
+        ],
+        [_param("env"), _param("name")],
+        # Everything by keyword: there is no first.
+        [_param("role", _KEYWORD), _param("environment", _KEYWORD)],
+    ],
+)
+def test_an_environment_first_or_as_a_filter_passes(parameters: list[dict]) -> None:
+    """The signature says that no environment is needed, or that nothing has a position."""
+    assert _sdk({"lakana.Client.a.do": _method(*parameters)}) == set()
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        [_param("name"), _param("environment")],
+        [_param("name"), _param("environment", required=False)],
+        [_param("name"), _param("environment", _KEYWORD)],
+        [_param("environment", _KEYWORD), _param("name", "positional only")],
+        # The id needs an environment, or the method picks one: neither is a filter.
+        [_param("run_id"), _param("environment", _KEYWORD, required=False)],
+        [
+            _param("run_id"),
+            _param("environment", _KEYWORD, required=False, default="'dev'"),
+        ],
+        [_param("environment", _KEYWORD, required=False, default="'dev'")],
+        [_param("name"), _param("env")],
+        [_param("name"), _param("environment_name", _KEYWORD, required=False)],
+    ],
+)
+def test_an_environment_that_is_not_first_and_no_filter_fails(parameters: list[dict]) -> None:
+    """A new method whose id lives in an environment takes the environment first."""
+    key = "lakana.Client.new.get"
+    assert _sdk({key: _method(*parameters)}) == {Violation("sdk-environment-first", key)}
+
+
+def test_an_optional_environment_after_an_id_passes_only_where_the_route_takes_a_filter() -> None:
+    """In the query it narrows the answer; in the path, the id lives in it; else nobody knows."""
+    environment = {"name": "environment", "in": "query"}
+    paths = {
+        "/api/v1/people/{name}/rights": {"get": {"parameters": [environment]}},
+        "/api/v1/environments/{env}/runs/{run_id}": {
+            "get": {"parameters": [{"name": "env", "in": "path"}]}
+        },
+        "/api/v1/environments/{env}/jobs/{name}": {
+            "get": {"parameters": [{"name": "env", "in": "path"}, environment]}
+        },
+    }
+    routes = """
+    "people.rights": Route("GET", "/api/v1/people/{name}/rights"),
+    "runs.get": Route(
+        "GET", "/api/v1/environments/{env}/runs/{run_id}"
+    ),
+    "jobs.get": Route("GET", "/api/v1/environments/{env}/jobs/{name}"),
+    """
+    method = _method(_param("name"), _param("environment", _KEYWORD, required=False))
+    names = ("people.rights", "runs.get", "jobs.get", "without.route")
+    items = {f"lakana.Client.{name}": method for name in names}
+    found = violations_in(
+        _api(paths), {"surface": "sdk", "items": items}, {"surface": "cli", "items": {}}, routes
     )
-    assert found == {
-        Violation("sdk-environment-first", "lakana.Client.b.get"),
-        Violation("sdk-environment-first", "lakana.Client.c.get"),
+    assert {v for v in found if v.rule.startswith("sdk-")} == {
+        Violation("sdk-environment-first", f"lakana.Client.{name}") for name in names[1:]
     }
 
 
@@ -478,7 +551,14 @@ def test_an_optional_positional_parameter_fails() -> None:
     assert found == {Violation("sdk-optional-keyword-only", "lakana.Client.a.list(limit)")}
 
 
-def test_only_the_client_s_live_methods_are_checked() -> None:
+def test_the_methods_of_a_returned_object_follow_the_rules_too() -> None:
+    """What the client returns, such as a query's handle, is called like the client."""
+    wait = _method(_param("timeout", required=False), _param("on_update", _KEYWORD, required=False))
+    key = "lakana.types.QueryRun.wait"
+    assert _sdk({key: wait}) == {Violation("sdk-optional-keyword-only", f"{key}(timeout)")}
+
+
+def test_only_live_methods_are_checked() -> None:
     """Functions of the documented modules and deprecated methods are left alone."""
     marker = {"since": "2026-12-07", "removed_in": "1.0.0", "instead": "list"}
     found = _sdk(
@@ -612,6 +692,7 @@ def test_every_rule_has_a_sentence() -> None:
             _api({"/api/v1/x": {"get": _get({"type": "array"})}}),
             {"surface": "sdk", "items": {"lakana.Client.a.iter_all": _method()}},
             {"surface": "cli", "items": {"lakana things": _GROUP}},
+            "",
         )
     }
     assert names <= set(RULES)
@@ -671,6 +752,8 @@ def _write_inputs(root: Path, paths: dict | None = None) -> None:
     (root / "docs/site/reference").mkdir(parents=True, exist_ok=True)
     (root / "docs/contract").mkdir(parents=True, exist_ok=True)
     (root / "scripts").mkdir(exist_ok=True)
+    (root / "packages/lakana/src/lakana").mkdir(parents=True, exist_ok=True)
+    (root / SDK_ROUTES).write_text("ROUTES = {}\n")
     (root / "docs/site/reference/openapi.json").write_text(json.dumps(_api(paths or {})))
     (root / "docs/contract/sdk.json").write_text(json.dumps({"surface": "sdk", "items": {}}))
     (root / "docs/contract/cli.json").write_text(json.dumps({"surface": "cli", "items": {}}))
@@ -701,6 +784,7 @@ def test_a_rule_the_base_branch_had_and_this_one_removed_passes(tmp_path: Path) 
     ("name", "text"),
     [
         ("docs/site/reference/openapi.json", None),
+        (SDK_ROUTES, None),
         ("docs/contract/cli.json", "{not json"),
         ("docs/contract/cli.json", '{"surface": "cli"}'),
         (BASELINE, '["a list"]'),
@@ -730,6 +814,8 @@ def test_the_command_line_checks_the_committed_files(tmp_path: Path) -> None:
     (tmp_path / "docs/site/reference").mkdir(parents=True)
     (tmp_path / "docs/contract").mkdir(parents=True)
     (tmp_path / "scripts").mkdir()
+    (tmp_path / "packages/lakana/src/lakana").mkdir(parents=True)
+    (tmp_path / SDK_ROUTES).write_text("ROUTES = {}\n")
     (tmp_path / "docs/site/reference/openapi.json").write_text(json.dumps(_api({})))
     (tmp_path / "docs/contract/sdk.json").write_text(json.dumps({"surface": "sdk", "items": {}}))
     cli = {"surface": "cli", "items": {"lakana things": _GROUP}}

@@ -643,15 +643,15 @@ client.connections.update("prod", "crm-db", settings={"user": "loader"})
 page = client.connections.list("prod")  # one page: page.items, page.next_cursor
 for each in client.connections.iter("prod"):  # every page
     print(each.name, each.declared_by)
-for each in client.connections.iter_all():  # every environment you may read
+for each in client.connections.iter():  # every environment you may read
     print(each.environment, each.name)
 client.connections.delete("prod", "crm-db")
-client.secrets.bind("prod", "crm-reader", "connection", "crm-db")
+client.secrets.bind("prod", "crm-reader", "connection", target="crm-db")
 events = client.audit_events.list(kind="connection")
 ```
 
 `update` takes `address`, `settings`, `secret`, `secret_values` and `clear` (a list of names).
-`list_all` (one page, `environment=`, `limit=`, `cursor=`) and `iter_all` list the connections of
+`list` (one page, `limit=`, `cursor=`) and `iter` without an environment list the connections of
 every environment you may read, as `GET /api/v1/connections` does; `client.connections.environments()`
 returns those environments as `ConnectionEnvironment`s with `name` and `actions`.
 A `Connection` also has `environment`, `last_test` (a `LastConnectionTest` with `state`,
@@ -670,7 +670,7 @@ of each, page by page, then polls them as `test` does until every one is done, a
 `dict` of each connection's name to its `ConnectionTest`. A connection with an open test gets that
 test. `wait=False` reads each test once; a wait that runs out raises `TimeoutError` naming every
 connection still open. `queue_tests("prod", limit=, cursor=)` is one page of it, as
-`POST .../connection-tests` answers: a `QueuedConnectionTestPage` of `QueuedConnectionTest`s
+`POST .../connection-tests` answers: a `Page` of `QueuedConnectionTest`s
 (`connection`, `test_id`, `queued`) and `next_cursor`.
 
 ## How a task gets its credential

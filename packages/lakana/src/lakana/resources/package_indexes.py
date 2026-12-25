@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime
 
-from lakana._http import HttpTransport, whole_list
-from lakana._models import PackageIndex, PackageIndexCredential
+from lakana._http import HttpTransport, every_page, page_of, query_params
+from lakana._models import PackageIndex, PackageIndexCredential, Page
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse
 from lakana.resources.artifacts import _ODD_ANSWER, _object
@@ -55,10 +56,6 @@ def _package_index_from_json(data: object) -> PackageIndex:
         raise InvalidResponse(_ODD_ANSWER.format(what="a package index")) from None
 
 
-_PackageIndexList = list[PackageIndex]
-"""`list[PackageIndex]` resolved before `PackageIndexes.list` shadows the builtin."""
-
-
 class PackageIndexes:
     """The `package_indexes` resource of the platform API.
 
@@ -102,18 +99,42 @@ class PackageIndexes:
         )
         return _package_index_from_json(_object(response, "a package index"))
 
-    def list(self) -> _PackageIndexList:
-        """List package indexes.
+    def list(self, *, limit: int | None = None, cursor: str | None = None) -> Page[PackageIndex]:
+        """List one page of the package indexes, by name.
+
+        `iter` walks every page.
+
+        Parameters
+        ----------
+        limit
+            Most indexes returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`.
 
         Returns
         -------
-        list of PackageIndex
-            Sorted by name.
+        Page of PackageIndex
+            The indexes, and the cursor of the next page (`None` on the last).
         """
-        found = whole_list(
-            self._transport, ROUTES["package_indexes.list"], what="the package indexes"
+        response = self._transport.request(
+            ROUTES["package_indexes.list"], params=query_params(limit=limit, cursor=cursor)
         )
-        return [_package_index_from_json(item) for item in found.items]
+        return page_of(response, _package_index_from_json, "the package indexes")
+
+    def iter(self, *, page_size: int = 100) -> Iterator[PackageIndex]:
+        """Yield every package index, fetching pages as needed.
+
+        Parameters
+        ----------
+        page_size
+            Indexes per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of PackageIndex
+            Each package index, once; raises as `list` does.
+        """
+        return every_page(lambda cursor: self.list(limit=page_size, cursor=cursor))
 
     def get(self, name: str) -> PackageIndex:
         """Show a package index.

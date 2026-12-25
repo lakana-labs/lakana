@@ -5,15 +5,15 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any, TypedDict, Unpack
 
-from lakana._http import HttpTransport, every_page, json_page, query_params, whole_list
-from lakana._models import Group, GroupPage, Principal
+from lakana._http import HttpTransport, every_page, page_of, query_params
+from lakana._models import Group, Page, Principal
 from lakana._routes import ROUTES
 from lakana.resources._override import override_params
 from lakana.resources.principals import _principal_from_json
 
 
 class GroupFilters(TypedDict, total=False):
-    """The filters of a groups listing; each is optional, as in `Groups.list_page`."""
+    """The filters of a groups listing; each is optional, as in `Groups.list`."""
 
     search: str | None
     member: str | None
@@ -33,18 +33,6 @@ def _group_from_json(data: dict[str, Any]) -> Group:
         The parsed group.
     """
     return Group(name=data["name"])
-
-
-_GroupList = list[Group]
-"""Alias for `list[Group]`, resolved at module scope.
-
-`Groups` defines a method named `list`, which shadows the builtin `list`
-for any bare `list[...]` annotation written *inside* the class body — this
-alias is resolved before that happens, and referenced by name instead.
-"""
-
-_PrincipalList = list[Principal]
-"""Alias for `list[Principal]`, resolved at module scope for the same reason."""
 
 
 class Groups:
@@ -89,39 +77,11 @@ class Groups:
     def list(
         self,
         *,
-        limit: int | None = None,
-        cursor: str | None = None,
-        **filters: Unpack[GroupFilters],
-    ) -> _GroupList:
-        """List groups, newest first.
-
-        The groups of one page; `list_page` also returns the cursor of the next one, and
-        `iter` walks every page.
-
-        Parameters
-        ----------
-        limit
-            Most groups returned (1 to 1,000); `None` leaves it to the server (100).
-        cursor
-            A previous page's `next_cursor`. Send the same filters with every page.
-        **filters
-            The filters of `list_page`: `search`, `member`.
-
-        Returns
-        -------
-        list of Group
-            Newest first.
-        """
-        return self.list_page(limit=limit, cursor=cursor, **filters).items
-
-    def list_page(
-        self,
-        *,
         search: str | None = None,
         member: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> GroupPage:
+    ) -> Page[Group]:
         """List one page of groups, newest first, with the cursor of the next page.
 
         Parameters
@@ -138,18 +98,14 @@ class Groups:
 
         Returns
         -------
-        GroupPage
+        Page of Group
             The groups, and the cursor for the next page (`None` on the last).
         """
         response = self._transport.request(
             ROUTES["groups.list"],
             params=query_params(q=search, member=member, limit=limit, cursor=cursor),
         )
-        page = json_page(response)
-        return GroupPage(
-            items=[_group_from_json(item) for item in page.items],
-            next_cursor=page.next_cursor,
-        )
+        return page_of(response, _group_from_json)
 
     def iter(self, *, page_size: int = 100, **filters: Unpack[GroupFilters]) -> Iterator[Group]:
         """Yield every matching group, newest first, fetching pages as needed.
@@ -159,14 +115,14 @@ class Groups:
         page_size
             Groups per request (1 to 1,000).
         **filters
-            The filters of `list_page`: `search`, `member`.
+            The filters of `list`: `search`, `member`.
 
         Returns
         -------
         Iterator of Group
             Each group, once.
         """
-        return every_page(lambda cursor: self.list_page(limit=page_size, cursor=cursor, **filters))
+        return every_page(lambda cursor: self.list(limit=page_size, cursor=cursor, **filters))
 
     def delete(self, name: str, *, override_reason: str | None = None) -> None:
         """Delete a group.
@@ -193,28 +149,55 @@ class Groups:
             path_params={"name": name},
         )
 
-    def list_members(self, name: str) -> _PrincipalList:
-        """List a group's members.
+    def list_members(
+        self, name: str, *, limit: int | None = None, cursor: str | None = None
+    ) -> Page[Principal]:
+        """List one page of a group's members, by name.
+
+        `iter_members` walks every page.
 
         Parameters
         ----------
         name
             The group's name.
+        limit
+            Most members returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`.
 
         Returns
         -------
-        list of Principal
-            Every member of the group, ordered by name.
+        Page of Principal
+            The members, and the cursor of the next page (`None` on the last).
 
         Raises
         ------
         lakana.errors.NotFound
             If no group of this name exists.
         """
-        found = whole_list(
-            self._transport, ROUTES["groups.list_members"], path_params={"name": name}
+        response = self._transport.request(
+            ROUTES["groups.list_members"],
+            path_params={"name": name},
+            params=query_params(limit=limit, cursor=cursor),
         )
-        return [_principal_from_json(item) for item in found.items]
+        return page_of(response, _principal_from_json)
+
+    def iter_members(self, name: str, *, page_size: int = 100) -> Iterator[Principal]:
+        """Yield every member of the group, fetching pages as needed.
+
+        Parameters
+        ----------
+        name
+            The group's name.
+        page_size
+            Members per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of Principal
+            Each member of the group, once; raises as `list_members` does.
+        """
+        return every_page(lambda cursor: self.list_members(name, limit=page_size, cursor=cursor))
 
     def _membership(
         self, route: str, name: str, principal_name: str, override_reason: str | None

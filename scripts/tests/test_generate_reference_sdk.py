@@ -5,22 +5,28 @@ from __future__ import annotations
 import dataclasses
 import enum
 import importlib
+import importlib.util
 import re
 import sys
 import types
 from datetime import date
 from pathlib import Path, PurePosixPath
-from typing import Literal
+from typing import Generic, Literal, TypeVar
 
 import pytest
 
 from lakana._deprecation import deprecated, deprecated_alias
 from lakana.ingest import files
+from scripts.reference.contract import sdk_items
 from scripts.reference.sdk import (
     DOCUMENTED_MODULES,
+    TYPES_MODULE,
     _classes_in,
+    annotation_text,
     client_resources,
     data_classes,
+    field_type,
+    fields_of,
     format_signature,
     import_path,
     render_sdk_pages,
@@ -671,6 +677,37 @@ def test_a_signature_spells_out_private_aliases_and_leaves_out_a_sentinel_s_type
     assert "| `mark` | `str | None` | `UNSET` | A mark. |" in beta
 
 
+_T = TypeVar("_T")
+
+
+@dataclasses.dataclass(frozen=True)
+class Listed(Generic[_T]):
+    """One page.
+
+    Attributes
+    ----------
+    items
+        Its entries.
+    """
+
+    items: list[_T]
+
+
+@dataclasses.dataclass(frozen=True)
+class ListedAlphas(Listed[Alpha]):
+    """One page of alphas."""
+
+
+def test_a_generic_class_shows_its_variable_and_a_subclass_the_type_it_chose() -> None:
+    """`Page[T]` says `list[T]`; `OrphanPage(Page[Orphan])` says `list[Orphan]`."""
+    shown = [
+        annotation_text(field_type(cls, field), globals())
+        for cls in (Listed, ListedAlphas)
+        for field in fields_of(cls)
+    ]
+    assert shown == ["list[T]", "list[Alpha]"]
+
+
 class _SchemaLike:
     """A private type a caller may pass: the page cannot name it."""
 
@@ -834,12 +871,16 @@ def test_the_real_sdk_pages_name_only_public_errors() -> None:
     import lakana.ingest
     from lakana.client import Client
 
-    pages = render_sdk_pages(lakana, Client, "lakana.resources", DOCUMENTED_MODULES)
+    pages = render_sdk_pages(lakana, Client, "lakana.resources", DOCUMENTED_MODULES, TYPES_MODULE)
     text = "\n".join(pages.values())
     assert not re.search(r"lakana\._[A-Za-z]", text) and "(not documented)" not in text
     public = {f"lakana.{n}" for n in lakana.__all__}
     public |= {f"lakana.ingest.{n}" for n in lakana.ingest.__all__}
-    public |= {f"{m}.{n}" for m in DOCUMENTED_MODULES for n in importlib.import_module(m).__all__}
+    public |= {
+        f"{m}.{n}"
+        for m in (*DOCUMENTED_MODULES, TYPES_MODULE)
+        for n in importlib.import_module(m).__all__
+    }
     for error in re.findall(r"^\| `([\w.]+)` \|", text, flags=re.MULTILINE):
         if "." in error and not error.startswith("client."):
             assert error in public, error
@@ -872,7 +913,7 @@ def test_no_sdk_page_takes_the_url_of_another_page_or_shows_maintainer_text() ->
     import lakana
     from lakana.client import Client
 
-    pages = render_sdk_pages(lakana, Client, "lakana.resources", DOCUMENTED_MODULES)
+    pages = render_sdk_pages(lakana, Client, "lakana.resources", DOCUMENTED_MODULES, TYPES_MODULE)
     others = {
         _url(page.relative_to(SITE).as_posix())
         for page in SITE.rglob("*.md")
@@ -1201,10 +1242,73 @@ def test_a_helper_its_module_does_not_list_stays_out(monkeypatch: pytest.MonkeyP
 def test_a_listed_name_the_reference_cannot_document_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A constant, an error or anything else listed in `__all__` is promised but unguarded."""
+    """A constant without a docstring is promised, but nothing says what it is."""
     _tools(monkeypatch, "LIMIT")
     with pytest.raises(ValueError, match=r"fake\.kit\.tools\.LIMIT is listed in __all__"):
         render_sdk_pages(FAKE, FakeClient, "fake.resources", modules=["fake.kit.tools"])
+
+
+def test_the_constants_and_errors_of_a_documented_module_are_documented(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The errors of `lakana.ingest` and `files.SOURCE_MODIFIED` are promised (#1068)."""
+    source = tmp_path / "constants.py"
+    source.write_text(
+        '''"""Constants."""
+from __future__ import annotations
+__all__ = ["COLUMN", "LIMIT", "Broken", "Odd"]
+COLUMN = "_seen"
+"""The column that is added."""
+LIMIT: int = 10
+"""The most rows."""
+class Broken(Exception):
+    """It broke."""
+class Odd(Broken):
+    """It broke in an odd way."""
+    def __init__(self, message: str, *, code: str = "odd") -> None: ...
+''',
+        encoding="utf-8",
+    )
+    spec = importlib.util.spec_from_file_location("fake.constants", source)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "fake.constants", module)
+    spec.loader.exec_module(module)
+
+    arguments = (FAKE, FakeClient, "fake.resources", ["fake.constants"])
+    page = render_sdk_pages(*arguments)["reference/sdk/constants.md"]
+    assert "## `fake.constants.COLUMN`\n\nValue: `'_seen'`\n\nThe column that is added.\n" in page
+    assert "Subclass of `Exception`.\n\nIt broke.\n" in page
+    assert "Subclass of `fake.constants.Broken`.\n\nIt broke in an odd way.\n" in page
+    index = render_sdk_pages(*arguments)["reference/sdk/index.md"]
+    assert "| `fake.constants.COLUMN` | value | [Constants](constants.md) |" in index
+    assert "| `fake.constants.Odd` | error | [Constants](constants.md) |" in index
+    items = sdk_items(sdk_api(*arguments), "lakana", FakeClient)
+    assert items["fake.constants.COLUMN"] == {"kind": "value", "value": "_seen"}
+    assert items["fake.constants.LIMIT"] == {"kind": "value", "value": 10}
+    assert items["fake.constants.Broken"] == {"kind": "error", "base": "Exception"}
+    assert items["fake.constants.Odd"]["base"] == "fake.constants.Broken"
+    assert [p["name"] for p in items["fake.constants.Odd"]["parameters"]] == ["message", "code"]
+
+
+def test_the_types_module_exports_exactly_the_data_classes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A class a method newly returns joins `lakana.types`, or the generator says so."""
+    typed = types.ModuleType("fake.types")
+    typed.__all__ = ["Alpha", "Part"]
+    typed.Alpha, typed.Part = Alpha, Part
+    monkeypatch.setitem(sys.modules, "fake.types", typed)
+    arguments = (FAKE, FakeClient, "fake.resources", (), "fake.types")
+    data = render_sdk_pages(*arguments)["reference/sdk/data-classes.md"]
+    assert "## `Part`\n\nImport: `fake.types.Part`\n" in data
+    items = sdk_items(sdk_api(*arguments), "lakana", FakeClient)
+    assert items["fake.types.Part"]["kind"] == "data class"
+
+    typed.__all__ = ["Alpha", "helper"]
+    typed.helper = helper
+    with pytest.raises(ValueError, match=r"Add: Part\. Remove: fake\.types\.helper\."):
+        sdk_api(*arguments)
 
 
 def test_a_documented_module_without_a_list_of_names_is_refused(

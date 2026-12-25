@@ -51,7 +51,7 @@ lakana runs list --all-environments --status running
 ```
 
 `--all-environments` and `--env` do not go together. Home shows the same failed runs; in the SDK
-they are `client.runs.failed()` and `client.runs.list_all()`.
+they are `client.runs.failed()` and `client.runs.list()`, without an environment.
 
 In the web interface, the Jobs page lists the same failed runs under **Failed, needs attention**,
 in every environment you may read or in the one chosen under **Environment**. Each row says why

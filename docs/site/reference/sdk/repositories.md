@@ -34,11 +34,30 @@ Returns: `Repository`. The registered repository.
 
 ### `client.repositories.list`
 
-Signature: `client.repositories.list() -> list[Repository]`
+Signature: `client.repositories.list(*, limit: int | None = None, cursor: str | None = None) -> Page[Repository]`
 
-List repositories.
+List one page of the repositories, by name.
 
-Returns: `list of Repository`. Sorted by name.
+`iter` walks every page.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `limit` | `int | None` | `None` | Most repositories returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `Page of Repository`. The repositories, and the cursor of the next page (`None` on the last).
+
+### `client.repositories.iter`
+
+Signature: `client.repositories.iter(*, page_size: int = 100) -> Iterator[Repository]`
+
+Yield every repository, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `page_size` | `int` | `100` | Repositories per request (1 to 1,000). |
+
+Returns: `Iterator of Repository`. Each repository, once; raises as `list` does.
 
 ### `client.repositories.get`
 
@@ -136,7 +155,7 @@ Returns: `RepositoryProbe`. The check; with its `host_keys` once done ``ok``.
 
 ### `client.repositories.test_access`
 
-Signature: `client.repositories.test_access(name: str, environment: str, *, wait: bool = True, timeout: float = 120.0, on_update: Callable[[RepositoryProbe], None] | None = None) -> RepositoryProbe`
+Signature: `client.repositories.test_access(environment: str, name: str, *, wait: bool = True, timeout: float = 120.0, on_update: Callable[[RepositoryProbe], None] | None = None) -> RepositoryProbe`
 
 Test that a worker can read a repository with an environment's credential.
 
@@ -144,8 +163,8 @@ Needs `MANAGE_REPOSITORY` and `READ_ENVIRONMENT` on the environment. The worker 
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `name` | `str` | required | The repository's name. |
 | `environment` | `str` | required | The environment whose secret of the repository's credential is used. |
+| `name` | `str` | required | The repository's name. |
 | `wait` | `bool` | `True` | Poll until the check is done; `False` returns it as queued. |
 | `timeout` | `float` | `120.0` | Seconds to keep polling. |
 | `on_update` | `Callable[[RepositoryProbe], None] | None` | `None` | Called with the check after each poll that found it not done yet. |

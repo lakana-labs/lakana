@@ -6,6 +6,7 @@ from typing import Annotated
 
 import typer
 
+from lakana._http import WHOLE_LIST_PAGE
 from lakana.cli import _output
 from lakana.cli._state import state_of
 from lakana.cli.sign_in import print_link, send_advice
@@ -55,7 +56,7 @@ def list_invites(ctx: typer.Context) -> None:
         The Typer context.
     """
     state = state_of(ctx)
-    _output.emit(state, state.client().invites.list())
+    _output.emit(state, list(state.client().invites.iter(page_size=WHOLE_LIST_PAGE)))
 
 
 @invite_app.command("withdraw")

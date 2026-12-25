@@ -10,6 +10,7 @@ from typing import Annotated
 
 import typer
 
+from lakana._http import WHOLE_LIST_PAGE
 from lakana._models import HostKey, RepositoryProbe
 from lakana.cli import _output
 from lakana.cli._state import CliError, CliState, confirm, resolve_environment, state_of
@@ -114,7 +115,7 @@ def list_repos(ctx: typer.Context) -> None:
     state = state_of(ctx)
     _output.emit(
         state,
-        state.client().repositories.list(),
+        list(state.client().repositories.iter(page_size=WHOLE_LIST_PAGE)),
         columns=_LIST_COLUMNS,
         droppable=["credential_secret", "default_ref", "kind"],
     )
@@ -536,8 +537,8 @@ def test_access(
     environment = resolve_environment(state, env)
     try:
         probe = state.client().repositories.test_access(
-            name,
             environment,
+            name,
             on_update=_StatusLine(state, f"the access check of {_output.inline(name)}"),
         )
     except TimeoutError as exc:

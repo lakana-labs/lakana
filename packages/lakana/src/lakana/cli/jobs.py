@@ -8,6 +8,7 @@ from typing import Annotated
 
 import typer
 
+from lakana._http import WHOLE_LIST_PAGE
 from lakana._models import Job, Trigger
 from lakana.cli import _output
 from lakana.cli._paging import ORDER, sort_option
@@ -236,8 +237,14 @@ def list_jobs(
         ``asc`` or ``desc``.
     """
     state = state_of(ctx)
-    jobs = state.client().jobs.list(
-        resolve_environment(state, env), repository=repo, sort=sort, order=order
+    jobs = list(
+        state.client().jobs.iter(
+            resolve_environment(state, env),
+            repository=repo,
+            sort=sort,
+            order=order,
+            page_size=WHOLE_LIST_PAGE,
+        )
     )
     _output.emit(
         state,

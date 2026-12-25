@@ -833,8 +833,8 @@ def sql(
     if into is not None and mode is not None:
         with _unsubmitted(environment):
             run = client.queries.submit(
-                text,
                 environment,
+                text,
                 into=into,
                 mode=mode,
                 incremental_key=incremental_key,
@@ -852,7 +852,7 @@ def sql(
     show_result(
         state,
         environment,
-        lambda: client.queries.submit(text, environment),
+        lambda: client.queries.submit(environment, text),
         out=out,
         fmt=fmt,
         max_rows=max_rows,
@@ -1028,27 +1028,16 @@ def list_queries(
     all_ = all_ or after is not None  # --since asks for the queries that ended since then
     queries = state.client().queries
     environment = None if all_environments else resolve_environment(state, env)
-    if environment is None:
-        page = queries.list_all(
-            include_ended=all_,
-            status=status,
-            submitter=submitter,
-            origin=origin,
-            since=after,
-            limit=limit,
-            cursor=cursor,
-        )
-    else:
-        page = queries.list_page(
-            environment,
-            include_ended=all_,
-            status=status,
-            submitter=submitter,
-            origin=origin,
-            since=after,
-            limit=limit,
-            cursor=cursor,
-        )
+    page = queries.list(
+        environment,
+        include_ended=all_,
+        status=status,
+        submitter=submitter,
+        origin=origin,
+        since=after,
+        limit=limit,
+        cursor=cursor,
+    )
     if not page.items and state.output != "json":
         typer.echo(
             _nothing_listed(
@@ -1128,7 +1117,7 @@ def submit(ctx: typer.Context, query: str, env: _ENV = None) -> None:
     state = state_of(ctx)
     environment = resolve_environment(state, env)
     text = sys.stdin.read() if query == "-" else query
-    run = state.client().queries.submit(text, environment)
+    run = state.client().queries.submit(environment, text)
     _output.done(
         state,
         f"Submitted query {_output.inline(run.id)}",
@@ -1150,7 +1139,7 @@ def status(ctx: typer.Context, query_id: str, env: _ENV = None) -> None:
         The environment.
     """
     state = state_of(ctx)
-    run = state.client().queries.get(query_id, resolve_environment(state, env))
+    run = state.client().queries.get(resolve_environment(state, env), query_id)
     _output.emit(state, run.status(), columns=_STATUS_COLUMNS, derived={"waiting_for": _reason})
 
 
@@ -1175,7 +1164,7 @@ def wait(ctx: typer.Context, query_id: str, env: _ENV = None, timeout: TIMEOUT =
     """
     state = state_of(ctx)
     environment = resolve_environment(state, env)
-    run = state.client().queries.get(query_id, environment)
+    run = state.client().queries.get(environment, query_id)
     _output.emit(
         state,
         _wait(run, environment, timeout, state),
@@ -1199,7 +1188,7 @@ def cancel(ctx: typer.Context, query_id: str, env: _ENV = None) -> None:
     """
     state = state_of(ctx)
     environment = resolve_environment(state, env)
-    status = state.client().queries.cancel(query_id, environment)
+    status = state.client().queries.cancel(environment, query_id)
     _output.done(state, _cancel_message(status, environment), status)
 
 
@@ -1232,7 +1221,7 @@ def result(
     state = state_of(ctx)
     fmt = result_format(out, file_format)
     environment = resolve_environment(state, env)
-    run = state.client().queries.get(query_id, environment)
+    run = state.client().queries.get(environment, query_id)
     with _fetching(run, environment):
         _deliver(state, run, out, fmt, max_rows)
 

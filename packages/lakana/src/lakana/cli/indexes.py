@@ -7,6 +7,7 @@ from typing import Annotated
 
 import typer
 
+from lakana._http import WHOLE_LIST_PAGE
 from lakana.cli import _output
 from lakana.cli._state import CliError, confirm, state_of
 from lakana.resources.package_indexes import UPDATABLE
@@ -80,7 +81,7 @@ def list_indexes(ctx: typer.Context) -> None:
     state = state_of(ctx)
     _output.emit(
         state,
-        state.client().package_indexes.list(),
+        list(state.client().package_indexes.iter(page_size=WHOLE_LIST_PAGE)),
         columns=_LIST_COLUMNS,
         droppable=["credential_secret"],
         whole=["url"],

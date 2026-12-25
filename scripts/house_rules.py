@@ -3,9 +3,10 @@
 The house rules (``docs/agent/conventions.md``, "Public surfaces: house rules") say how a route,
 an SDK method and a CLI command are shaped. This script reads the committed REST API
 (``docs/site/reference/openapi.json``) and the contract snapshots of the SDK and the CLI
-(``docs/contract/sdk.json``, ``docs/contract/cli.json``), finds every place that breaks a rule it
-can check, and compares them with ``scripts/house-rules-baseline.json``, the places that broke a
-rule when the ratchet was added. It fails on:
+(``docs/contract/sdk.json``, ``docs/contract/cli.json``), with the SDK's table of routes
+(``packages/lakana/src/lakana/_routes.py``), finds every place that breaks a rule it can check, and
+compares them with ``scripts/house-rules-baseline.json``, the places that broke a rule when the
+ratchet was added. It fails on:
 
 - a violation the baseline does not hold: a new surface breaks a rule;
 - an entry of the baseline that is no longer a violation: lower the baseline in the same pull
@@ -25,7 +26,7 @@ import argparse
 import json
 import re
 import sys
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ BASELINE = "scripts/house-rules-baseline.json"
 OPENAPI = "docs/site/reference/openapi.json"
 SDK_SNAPSHOT = "docs/contract/sdk.json"
 CLI_SNAPSHOT = "docs/contract/cli.json"
+SDK_ROUTES = "packages/lakana/src/lakana/_routes.py"
 REGENERATE = "uv run python scripts/generate_reference.py"
 UPDATE_COMMAND = "uv run python scripts/house_rules.py --update"
 CONVENTIONS = 'docs/agent/conventions.md, "Public surfaces: house rules"'
@@ -54,7 +56,10 @@ RULES = {
     ),
     "rest-error-code": "Every error body carries a code.",
     "sdk-paging-name": "Paging is list() and iter(); no list_page, list_all or iter_all.",
-    "sdk-environment-first": "The environment is a method's first parameter, by position.",
+    "sdk-environment-first": (
+        "A method's environment is its first parameter, by position; only a filter, or a call "
+        "given wholly by keyword, takes it by keyword."
+    ),
     "sdk-optional-keyword-only": "Every optional parameter but the environment is keyword-only.",
     "cli-verb": (
         "A command's verb is list, show, create, update or delete, or a domain verb the "
@@ -601,16 +606,50 @@ def rest_violations(document: Json) -> Iterator[Violation]:
                 yield Violation("rest-delete-204", route)
 
 
-def sdk_violations(snapshot: Json) -> Iterator[Violation]:
-    """Find the places the SDK's client breaks a house rule.
+_ROUTE = re.compile(r'"([\w.]+)": Route\(\s*"(\w+)",\s*"([^"]+)"')
+"""An entry of the SDK's table of routes: the client's method, the HTTP method and the path."""
 
-    Only the live methods reached through ``lakana.Client`` are checked: the rules are about
-    the resource methods (decisions D10 and D11), not the functions of the documented modules.
+
+def environment_filters(openapi: Json, routes: str) -> set[str]:
+    """Find the SDK methods whose route takes the environment only as a query parameter.
+
+    There it narrows the answer; an id that lives in an environment has it in the path. A method
+    without an entry of its own name in the table is not found, so it is held to the stricter rule.
+
+    Parameters
+    ----------
+    openapi
+        The OpenAPI document.
+    routes
+        The source of the SDK's table of routes.
+
+    Returns
+    -------
+    set[str]
+        The methods, as the client reaches them: ``principals.permissions``.
+    """
+    filters = set()
+    for name, method, path in _ROUTE.findall(routes):
+        operation = openapi.get("paths", {}).get(path, {}).get(method.lower(), {})
+        parameters = operation.get("parameters", [])
+        if {p.get("in") for p in parameters if p.get("name") in _ENVIRONMENT_NAMES} == {"query"}:
+            filters.add(name)
+    return filters
+
+
+def sdk_violations(snapshot: Json, filters: Collection[str] = ()) -> Iterator[Violation]:
+    """Find the places the SDK breaks a house rule.
+
+    The live methods are checked: those reached through ``lakana.Client`` and those of the
+    objects it returns, such as a query's handle. The rules are about methods (decisions D10
+    and D11), not about the functions of the documented modules.
 
     Parameters
     ----------
     snapshot
         The SDK's contract snapshot.
+    filters
+        The methods whose route takes the environment as a filter (`environment_filters`).
 
     Yields
     ------
@@ -618,21 +657,58 @@ def sdk_violations(snapshot: Json) -> Iterator[Violation]:
         Each one.
     """
     for key, item in snapshot.get("items", {}).items():
-        if not key.startswith("lakana.Client.") or item.get("kind") != "method":
-            continue
-        if item.get("deprecated"):
+        if item.get("kind") != "method" or item.get("deprecated"):
             continue
         name = key.rsplit(".", 1)[-1]
         words = name.split("_")
         if words[0] in {"list", "iter"} and len(words) > 1 and {"page", "all"} & set(words[1:]):
             yield Violation("sdk-paging-name", key)
         parameters = [p for p in item.get("parameters", []) if p.get("kind") not in _VARIADIC]
-        for index, parameter in enumerate(parameters):
-            if parameter["name"] == "environment":
-                if index != 0 or parameter.get("kind") not in _POSITIONAL:
-                    yield Violation("sdk-environment-first", key)
-            elif not parameter.get("required") and parameter.get("kind") in _POSITIONAL:
+        is_filter = key.removeprefix("lakana.Client.") in filters
+        if not _environment_is_well_placed(parameters, is_filter=is_filter):
+            yield Violation("sdk-environment-first", key)
+        for parameter in parameters:
+            optional = not parameter.get("required") and parameter.get("kind") in _POSITIONAL
+            if optional and parameter["name"] != "environment":
                 yield Violation("sdk-optional-keyword-only", f"{key}({parameter['name']})")
+
+
+_ENVIRONMENT_NAMES = {"environment", "env", "environment_name"}
+"""What a method may call its environment; the rule must not miss one by its spelling."""
+
+
+def _environment_is_well_placed(parameters: Sequence[Json], *, is_filter: bool) -> bool:
+    """Tell whether a method takes its environment where the rule wants it.
+
+    The signature and the route decide, so a new method needs no entry in a list of names. By
+    position, the environment comes first. By keyword it stands in two cases. One that defaults
+    to ``None`` is a filter: of a call about the whole instance (``audit_events.list``), or, when
+    the method needs an id by position, only if its route says so (``principals.permissions``);
+    another default would pick an environment for the caller. A required one stands among
+    parameters that are all given by keyword (``row_filters.create``), where no order exists.
+
+    Parameters
+    ----------
+    parameters
+        The method's parameters, without ``*args`` and ``**kwargs``.
+    is_filter
+        Whether the method's route takes the environment only as a query parameter.
+
+    Returns
+    -------
+    bool
+        Whether it does; also for a method without an environment.
+    """
+    environment = next((p for p in parameters if p["name"] in _ENVIRONMENT_NAMES), None)
+    if environment is None:
+        return True
+    if environment.get("kind") in _POSITIONAL:
+        return parameters[0] is environment
+    by_position = [p for p in parameters if p.get("kind") in _POSITIONAL]
+    if environment.get("required"):
+        return not by_position
+    needs_an_id = any(p.get("required") for p in by_position)
+    return environment.get("default") == "None" and (is_filter or not needs_an_id)
 
 
 def _plural(word: str) -> bool:
@@ -687,7 +763,7 @@ def cli_violations(snapshot: Json) -> Iterator[Violation]:
                     yield Violation("cli-flag-spelling", f"{path} {spelling}")
 
 
-def violations_in(openapi: Json, sdk: Json, cli: Json) -> set[Violation]:
+def violations_in(openapi: Json, sdk: Json, cli: Json, routes: str) -> set[Violation]:
     """Find every violation of the three documents.
 
     Parameters
@@ -698,13 +774,16 @@ def violations_in(openapi: Json, sdk: Json, cli: Json) -> set[Violation]:
         The SDK's contract snapshot.
     cli
         The CLI's contract snapshot.
+    routes
+        The source of the SDK's table of routes.
 
     Returns
     -------
     set[Violation]
         The violations.
     """
-    return {*rest_violations(openapi), *sdk_violations(sdk), *cli_violations(cli)}
+    filters = environment_filters(openapi, routes)
+    return {*rest_violations(openapi), *sdk_violations(sdk, filters), *cli_violations(cli)}
 
 
 def render_baseline(found: set[Violation]) -> str:
@@ -820,6 +899,32 @@ def check(
     return problems
 
 
+def _text(path: Path, name: str) -> str:
+    """Read a source file.
+
+    Parameters
+    ----------
+    path
+        The file.
+    name
+        How a message names it.
+
+    Returns
+    -------
+    str
+        Its text.
+
+    Raises
+    ------
+    ValueError
+        When it cannot be read; the message names it.
+    """
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ValueError(f"{name}: cannot be read ({error}).") from None
+
+
 def _load(path: Path, name: str) -> Json:
     """Read a JSON object from a file.
 
@@ -904,6 +1009,7 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
             _load(root / OPENAPI, OPENAPI),
             _snapshot(root, SDK_SNAPSHOT),
             _snapshot(root, CLI_SNAPSHOT),
+            _text(root / SDK_ROUTES, SDK_ROUTES),
         )
         baseline = read_baseline(baseline_path, BASELINE)
         base = None

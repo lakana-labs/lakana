@@ -8,6 +8,7 @@ from typing import Annotated
 
 import typer
 
+from lakana._http import WHOLE_LIST_PAGE
 from lakana.cli import _output
 from lakana.cli._paging import CURSOR, LIMIT, more_results
 from lakana.cli._state import CliError, confirm, resolve_environment, state_of
@@ -185,14 +186,18 @@ def list_tokens(
     state = state_of(ctx)
     client = state.client()
     if all_owners:
-        page = client.tokens.list_all_page(limit=limit, cursor=cursor)
+        page = client.tokens.list(limit=limit, cursor=cursor)
         _output.emit(state, page.items, droppable=_DROPPABLE)
         more_results(
             state, ["lakana", "token", "list", "--all"], {"--limit": limit}, page.next_cursor
         )
         return
     who = principal if principal is not None else client.whoami().name
-    _output.emit(state, client.tokens.list(who), droppable=_DROPPABLE)
+    _output.emit(
+        state,
+        list(client.tokens.iter(principal=who, page_size=WHOLE_LIST_PAGE)),
+        droppable=_DROPPABLE,
+    )
 
 
 @token_app.command("revoke")
@@ -250,7 +255,7 @@ def list_task_tokens(
         The cursor of the page to show.
     """
     state = state_of(ctx)
-    page = state.client().task_tokens.list_page(environment=env, limit=limit, cursor=cursor)
+    page = state.client().task_tokens.list(environment=env, limit=limit, cursor=cursor)
     _output.emit(state, page.items, droppable=_TASK_DROPPABLE)
     more_results(
         state,
@@ -292,7 +297,9 @@ def mint(
     """
     state = state_of(ctx)
     environment = resolve_environment(state, env)
-    minted = state.client().task_tokens.mint(principal, environment, scope, ttl)
+    minted = state.client().task_tokens.mint(
+        environment, principal=principal, asset_scope=scope, ttl_seconds=ttl
+    )
     if state.output == "json":
         _output.print_json(minted)
     else:

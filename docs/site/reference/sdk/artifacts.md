@@ -62,7 +62,7 @@ Withdraw an upload that was begun and will not be finished.
 
 ### `client.artifacts.list_uploads`
 
-Signature: `client.artifacts.list_uploads(environment: str, qualified_name: str | None = None, *, limit: int = 100, cursor: str | None = None) -> ArtifactUploadPage`
+Signature: `client.artifacts.list_uploads(environment: str, *, qualified_name: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[ArtifactUpload]`
 
 List your own open uploads, newest first, one page at a time.
 
@@ -72,10 +72,10 @@ An upload that was begun and never finished, for example after a killed process,
 |---|---|---|---|
 | `environment` | `str` | required | The environment name. |
 | `qualified_name` | `str | None` | `None` | Only this artifact, dot-joined ``"namespace.name"``; every artifact when `None`. |
-| `limit` | `int` | `100` | Uploads per page, 1 to 1,000; the server refuses a value outside that with a 422. |
+| `limit` | `int | None` | `None` | Most uploads returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`, to fetch the page after it. Pass the same `qualified_name` with every page; `iter_uploads` does this for you. |
 
-Returns: `ArtifactUploadPage`. Up to `limit` uploads, each with `upload_id`, `artifact`, `created_at` and `expires_at`, and the cursor of the next page.
+Returns: `Page of ArtifactUpload`. The uploads, each with `upload_id`, `artifact`, `created_at` and `expires_at`, and the cursor of the next page.
 
 | Error | When |
 |---|---|
@@ -86,7 +86,7 @@ Returns: `ArtifactUploadPage`. Up to `limit` uploads, each with `upload_id`, `ar
 
 ### `client.artifacts.iter_uploads`
 
-Signature: `client.artifacts.iter_uploads(environment: str, qualified_name: str | None = None, *, page_size: int = 100) -> Iterator[ArtifactUpload]`
+Signature: `client.artifacts.iter_uploads(environment: str, *, qualified_name: str | None = None, page_size: int = 100) -> Iterator[ArtifactUpload]`
 
 Yield every one of your open uploads, newest first, fetching pages as needed.
 
@@ -196,7 +196,7 @@ Returns: `list of ArtifactVersion`. The versions. A task token gets no run ident
 
 ### `client.artifacts.version`
 
-Signature: `client.artifacts.version(environment: str, qualified_name: str, version: int | None = None) -> ArtifactVersion`
+Signature: `client.artifacts.version(environment: str, qualified_name: str, *, version: int | None = None) -> ArtifactVersion`
 
 Show one version with its files.
 
@@ -251,11 +251,11 @@ Returns: `ArtifactDownload`. `path` is `directory` (resolved) for a directory ar
 
 ### `client.artifacts.list`
 
-Signature: `client.artifacts.list(environment: str, namespace: str | None = None, *, limit: int | None = None, cursor: str | None = None) -> builtins.list[Artifact]`
+Signature: `client.artifacts.list(environment: str, *, namespace: str | None = None, limit: int | None = None, cursor: str | None = None) -> Page[Artifact]`
 
 List one page of the artifacts of an environment that you may read.
 
-`list_page` also returns the cursor of the next page, and `iter` walks every page.
+`iter` walks every page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -264,29 +264,7 @@ List one page of the artifacts of an environment that you may read.
 | `limit` | `int | None` | `None` | Most artifacts returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `namespace`. |
 
-Returns: `list of Artifact`. Ordered by namespace and name. An artifact you may not read is not listed.
-
-| Error | When |
-|---|---|
-| `lakana.PermissionDenied` | If you may not read the environment. |
-| `lakana.NotFound` | If the environment does not exist. |
-| `lakana.ValidationError` | If `cursor` is not one the server issued. |
-| `lakana.InvalidResponse` | If the server's answer is not what a Lakana server sends. |
-
-### `client.artifacts.list_page`
-
-Signature: `client.artifacts.list_page(environment: str, namespace: str | None = None, *, limit: int | None = None, cursor: str | None = None) -> ArtifactPage`
-
-List one page of the artifacts, with the cursor of the next page.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `str` | required | The environment name. |
-| `namespace` | `str | None` | `None` | Only this dot-joined namespace path; every namespace when `None`. |
-| `limit` | `int | None` | `None` | Most artifacts returned (1 to 1,000); `None` leaves it to the server (100). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same `namespace`. |
-
-Returns: `ArtifactPage`. The artifacts, and the cursor for the next page (`None` on the last).
+Returns: `Page of Artifact`. The artifacts, by namespace and name, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
@@ -297,7 +275,7 @@ Returns: `ArtifactPage`. The artifacts, and the cursor for the next page (`None`
 
 ### `client.artifacts.iter`
 
-Signature: `client.artifacts.iter(environment: str, namespace: str | None = None, *, page_size: int = 100) -> Iterator[Artifact]`
+Signature: `client.artifacts.iter(environment: str, *, namespace: str | None = None, page_size: int = 100) -> Iterator[Artifact]`
 
 Yield every artifact you may read, in namespace and name order, fetching pages as needed.
 

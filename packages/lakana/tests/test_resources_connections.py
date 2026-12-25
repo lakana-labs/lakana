@@ -474,24 +474,27 @@ def test_an_odd_last_test_is_an_invalid_response(last_test: Any) -> None:  # ruf
         _connections({**_ANSWER, "last_test": last_test}, []).get("prod", "crm-db")
 
 
-def test_list_all_sends_the_environment_and_reads_the_cursor_from_the_body() -> None:
+def test_list_without_an_environment_asks_for_every_one() -> None:
     sent: list[httpx.Request] = []
     answer = {"items": [{**_ANSWER, "environment": "dev"}], "next_cursor": "n1"}
     resource = _connections(answer, sent)
 
-    page = resource.list_all(limit=1, cursor="c0")
-    resource.list_all(environment="dev")
+    page = resource.list(limit=1, cursor="c0")
+    resource.list("dev")
 
     assert [(c.environment, c.name) for c in page.items] == [("dev", "crm-db")]
     assert page.next_cursor == "n1"
-    assert [(r.method, r.url.path) for r in sent] == [("GET", "/api/v1/connections")] * 2
+    assert [r.url.path for r in sent] == [
+        "/api/v1/connections",
+        "/api/v1/environments/dev/connections",
+    ]
     assert [dict(r.url.params) for r in sent] == [
         {"limit": "1", "cursor": "c0"},
-        {"environment": "dev"},
+        {},
     ]
 
 
-def test_iter_all_follows_every_page() -> None:
+def test_iter_without_an_environment_follows_every_page() -> None:
     pages = {
         None: {"items": [{**_ANSWER, "environment": "prod"}], "next_cursor": "c1"},
         "c1": {"items": [{**_ANSWER, "name": "files", "environment": "dev"}], "next_cursor": None},
@@ -505,12 +508,12 @@ def test_iter_all_follows_every_page() -> None:
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url=_CONFIG.url)
     resource = Connections(HttpTransport(_CONFIG, http_client=client))
 
-    found = [(c.environment, c.name) for c in resource.iter_all(environment="prod", page_size=1)]
+    found = [(c.environment, c.name) for c in resource.iter(page_size=1)]
 
     assert found == [("prod", "crm-db"), ("dev", "files")]
     assert [dict(r.url.params) for r in sent] == [
-        {"environment": "prod", "limit": "1"},
-        {"environment": "prod", "limit": "1", "cursor": "c1"},
+        {"limit": "1"},
+        {"limit": "1", "cursor": "c1"},
     ]
 
 
@@ -543,7 +546,7 @@ def test_an_older_server_without_the_routes_says_to_upgrade() -> None:
     """The router's bare 404 names the route; a Lakana 404 (an unknown environment) stays."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.params.get("environment") == "nowhere":
+        if "/nowhere/" in request.url.path:
             return httpx.Response(
                 404, json={"detail": "No environment named 'nowhere'.", "code": "not_found"}
             )
@@ -553,11 +556,11 @@ def test_an_older_server_without_the_routes_says_to_upgrade() -> None:
     resource = Connections(HttpTransport(_CONFIG, http_client=client))
 
     with pytest.raises(NotFound, match=r"does not have GET /api/v1/connections; .* --env ENV"):
-        resource.list_all()
+        resource.list()
     with pytest.raises(NotFound, match=r"GET /api/v1/connections/environments; .* env list"):
         resource.environments()
     with pytest.raises(NotFound, match="No environment named 'nowhere'"):
-        resource.list_all(environment="nowhere")
+        resource.list("nowhere")
 
 
 _TEST_ALL_PATH = "/api/v1/environments/prod/connection-tests"

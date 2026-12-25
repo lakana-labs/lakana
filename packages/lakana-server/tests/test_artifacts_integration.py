@@ -712,7 +712,7 @@ def test_a_task_token_reads_only_declared_artifacts_and_writes_only_its_own(
             task.artifacts.upload(env, "gold.scores", model)
     # the same on every route, for the bound token on an existing artifact it did not declare
     # against one that does not exist: status, content type and the complete body
-    other_stored = stack.admin.artifacts.version(env, "models.other", 1)
+    other_stored = stack.admin.artifacts.version(env, "models.other", version=1)
     _assert_refusals_match(stack, env, attempt.token, "other", str(other_stored.manifest_sha256))
     with Session(stack.db) as session:
         downloads = session.scalars(
@@ -744,7 +744,7 @@ def test_a_task_token_does_not_see_which_task_produced_a_version(
         input_kinds={"model": "artifact"},
     )
     with stack.client(consumer.token) as task:
-        seen = task.artifacts.version(env, "models.made", 1)
+        seen = task.artifacts.version(env, "models.made", version=1)
         listed = task.artifacts.versions(env, "models.made")
     for version in (seen, *listed):
         assert (version.task_run_id, version.run_id, version.project_version_id) == (
@@ -753,7 +753,7 @@ def test_a_task_token_does_not_see_which_task_produced_a_version(
             None,
         )
         assert version.commit_sha == "a" * 40
-    full = stack.admin.artifacts.version(env, "models.made", 1)
+    full = stack.admin.artifacts.version(env, "models.made", version=1)
     assert full.task_run_id == str(producer.task_run_id)
     assert full.run_id == str(producer.run_id)
 
@@ -765,7 +765,7 @@ def test_a_principal_without_read_cannot_list_versions_or_download(
     env = stack.environment()
     stack.admin.artifacts.upload(env, "models.churn", _tree(tmp_path / "m", {"model.json": b"{}"}))
     with stack.client(stack.viewer(env, read=False)) as blind:
-        assert blind.artifacts.list(env) == []
+        assert blind.artifacts.list(env).items == []
         with pytest.raises(SdkPermissionDenied):
             blind.artifacts.versions(env, "models.churn")
         with pytest.raises(SdkPermissionDenied):
@@ -854,7 +854,7 @@ def test_deleting_dropping_and_the_sweep_on_object_storage(stack: _Stack, tmp_pa
     assert (Path(got.path) / "w").read_bytes() == b"shared"
     stack.admin.artifacts.drop(env, "models.churn")
     assert stack.stored(env, artifact_id) == []
-    assert stack.admin.artifacts.list(env) == []
+    assert stack.admin.artifacts.list(env).items == []
 
 
 _RULES = [
@@ -1084,7 +1084,8 @@ def test_a_protected_environment_takes_the_task_and_refuses_a_person(
         == 2
     )
     assert re.fullmatch(
-        r"[0-9a-f]{64}", stack.admin.artifacts.version(env, "models.guarded", 2).manifest_sha256
+        r"[0-9a-f]{64}",
+        stack.admin.artifacts.version(env, "models.guarded", version=2).manifest_sha256,
     )
 
 

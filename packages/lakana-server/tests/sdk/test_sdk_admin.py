@@ -75,7 +75,7 @@ def test_sdk_admin_lifecycle(
     assert issued.token.startswith("lakana_pat_")
     bob_client = lakana.Client(url="http://testserver", token=issued.token, http_client=client)
 
-    listed_tokens = lakana_client.tokens.list("bob")
+    listed_tokens = lakana_client.tokens.list(principal="bob")
     assert [t.key_id for t in listed_tokens] == [issued.key_id]
 
     # --- Step 3: grant bob VIEWER on dev ------------------------------------
@@ -122,18 +122,20 @@ def test_sdk_admin_lifecycle(
     )
     assert column_mask.column == "region"
 
-    run = bob_client.queries.submit("SELECT id, region FROM bronze.sales ORDER BY id", "dev")
+    run = bob_client.queries.submit("dev", "SELECT id, region FROM bronze.sales ORDER BY id")
     _run_worker_once(client, run.id)
     result = run.result()
     assert result.column("id").to_pylist() == [2]
     assert result.column("region").to_pylist() == ["MASKED"]
 
     # --- Step 7: a task token, used via a third Client ----------------------
-    minted = lakana_client.task_tokens.mint("bob", "dev", ["bronze.*"], 300)
+    minted = lakana_client.task_tokens.mint(
+        "dev", principal="bob", asset_scope=["bronze.*"], ttl_seconds=300
+    )
     assert minted.token.startswith("lakana_task_")
     task_client = lakana.Client(url="http://testserver", token=minted.token, http_client=client)
 
-    task_run = task_client.queries.submit("SELECT count(*) AS n FROM bronze.sales", "dev")
+    task_run = task_client.queries.submit("dev", "SELECT count(*) AS n FROM bronze.sales")
     _run_worker_once(client, task_run.id)
     task_result = task_run.result()
     # The task token authenticates as bob, so bob's own row filter

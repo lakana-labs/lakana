@@ -6,8 +6,8 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, every_page, json_page, query_params, whole_list
-from lakana._models import IssuedToken, Token, TokenPage
+from lakana._http import HttpTransport, every_page, page_of, query_params
+from lakana._models import IssuedToken, Page, Token
 from lakana._routes import ROUTES
 
 
@@ -51,15 +51,6 @@ def _token_from_json(data: dict[str, Any]) -> Token:
         revoked_at=moment("revoked_at"),
         exceeds_policy=bool(data.get("exceeds_policy")),
     )
-
-
-_TokenList = list[Token]
-"""Alias for `list[Token]`, resolved at module scope.
-
-`Tokens` defines a method named `list`, which shadows the builtin `list`
-for any bare `list[...]` annotation written *inside* the class body — this
-alias is resolved before that happens, and referenced by name instead.
-"""
 
 
 class Tokens:
@@ -132,113 +123,72 @@ class Tokens:
             expires_at=None if ends is None else datetime.fromisoformat(ends),
         )
 
-    def list(self, principal: str) -> _TokenList:
-        """List every PAT issued to a principal. Never includes a secret.
+    def list(
+        self,
+        *,
+        principal: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Page[Token]:
+        """List one page of a principal's PATs, or of every owner's. Never includes a secret.
+
+        `iter` walks every page. With `principal`, the list has every PAT of that principal,
+        revoked and expired ones too. Without it, it has the live PATs of every owner, newest
+        first, and needs the ADMIN role.
 
         Parameters
         ----------
         principal
-            The principal whose PATs to list.
-
-        Returns
-        -------
-        list of Token
-            Every PAT for that principal.
-
-        Raises
-        ------
-        lakana.errors.NotFound
-            If no principal of this name exists.
-        lakana.errors.PermissionDenied
-            If the call is refused: anyone may list their own tokens, but only an
-            administrator lists those of another principal.
-        """
-        found = whole_list(self._transport, ROUTES["tokens.list"], path_params={"name": principal})
-        return [_token_from_json(item) for item in found.items]
-
-    def list_all(
-        self, *, owner: str | None = None, limit: int | None = None, cursor: str | None = None
-    ) -> _TokenList:
-        """List every owner's live PATs, newest first. Needs the ADMIN role.
-
-        The tokens of one page; `list_all_page` also returns the cursor of the next one, and
-        `iter_all` walks every page. Revoked and expired tokens are left out.
-
-        Parameters
-        ----------
-        owner
-            Only this principal's tokens.
+            Whose PATs; `None` for the live ones of every owner. A variable that is not set
+            is `None` too: read it with `os.environ[...]`, not `os.environ.get(...)`.
         limit
             Most tokens returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
-            A previous page's `next_cursor`. Send the same `owner` with every page.
+            A previous page's `next_cursor`. Send the same `principal` with every page.
 
         Returns
         -------
-        list of Token
-            Newest first, each with its owner.
+        Page of Token
+            The tokens, and the cursor of the next page (`None` on the last).
 
         Raises
         ------
         lakana.errors.NotFound
-            If `owner` names no principal.
+            If no principal has the name.
         lakana.errors.PermissionDenied
-            If you do not hold the ADMIN role on the instance.
+            If the call is refused: anyone may list their own tokens, but only an administrator
+            lists those of another principal, or of everyone.
+        lakana.errors.ValidationError
+            If `principal` is empty or `cursor` is not one the server issued for this list.
         """
-        return self.list_all_page(owner=owner, limit=limit, cursor=cursor).items
+        params = query_params(limit=limit, cursor=cursor)
+        if principal is None:
+            response = self._transport.request(ROUTES["tokens.list_all"], params=params)
+        else:
+            response = self._transport.request(
+                ROUTES["tokens.list"], path_params={"name": principal}, params=params
+            )
+        return page_of(response, _token_from_json)
 
-    def list_all_page(
-        self, *, owner: str | None = None, limit: int | None = None, cursor: str | None = None
-    ) -> TokenPage:
-        """List one page of every owner's live PATs, with the cursor of the next page.
+    def iter(self, *, principal: str | None = None, page_size: int = 100) -> Iterator[Token]:
+        """Yield every PAT of a principal, or every owner's live ones, fetching pages as needed.
 
         Parameters
         ----------
-        owner
-            Only this principal's tokens.
-        limit
-            Most tokens returned (1 to 1,000); `None` leaves it to the server (100).
-        cursor
-            A previous page's `next_cursor`. Send the same `owner` with every page.
-
-        Returns
-        -------
-        TokenPage
-            The tokens, and the cursor for the next page (`None` on the last).
-
-        Raises
-        ------
-        lakana.errors.NotFound
-            If `owner` names no principal.
-        lakana.errors.PermissionDenied
-            If you do not hold the ADMIN role on the instance.
-        """
-        response = self._transport.request(
-            ROUTES["tokens.list_all"], params=query_params(owner=owner, limit=limit, cursor=cursor)
-        )
-        page = json_page(response)
-        return TokenPage(
-            items=[_token_from_json(item) for item in page.items],
-            next_cursor=page.next_cursor,
-        )
-
-    def iter_all(self, *, owner: str | None = None, page_size: int = 100) -> Iterator[Token]:
-        """Yield every owner's live PATs, newest first, fetching pages as needed.
-
-        Parameters
-        ----------
-        owner
-            Only this principal's tokens.
+        principal
+            Whose PATs; `None` for the live ones of every owner, which needs the ADMIN role.
+            A variable that is not set is `None` too: read it with `os.environ[...]`, not
+            `os.environ.get(...)`.
         page_size
             Tokens per request (1 to 1,000).
 
         Returns
         -------
         Iterator of Token
-            Each token, once.
+            Each token, once; raises as `list` does.
         """
         return every_page(
-            lambda cursor: self.list_all_page(owner=owner, limit=page_size, cursor=cursor)
+            lambda cursor: self.list(principal=principal, limit=page_size, cursor=cursor)
         )
 
     def revoke(self, principal: str, key_id: str) -> None:

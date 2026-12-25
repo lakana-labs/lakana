@@ -34,11 +34,30 @@ Returns: `CiTrustRule`. The rule.
 
 ### `client.ci_trust_rules.list`
 
-Signature: `client.ci_trust_rules.list() -> list[CiTrustRule]`
+Signature: `client.ci_trust_rules.list(*, limit: int | None = None, cursor: str | None = None) -> Page[CiTrustRule]`
 
-List every CI trust rule, oldest first.
+List one page of the CI trust rules, oldest first.
 
-Returns: `list of CiTrustRule`. The rules.
+`iter` walks every page.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `limit` | `int | None` | `None` | Most rules returned (1 to 1,000); `None` leaves it to the server (100). |
+| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. |
+
+Returns: `Page of CiTrustRule`. The rules, and the cursor of the next page (`None` on the last).
+
+### `client.ci_trust_rules.iter`
+
+Signature: `client.ci_trust_rules.iter(*, page_size: int = 100) -> Iterator[CiTrustRule]`
+
+Yield every CI trust rule, fetching pages as needed.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `page_size` | `int` | `100` | Rules per request (1 to 1,000). |
+
+Returns: `Iterator of CiTrustRule`. Each CI trust rule, once; raises as `list` does.
 
 ### `client.ci_trust_rules.get`
 
@@ -112,7 +131,7 @@ Delete a rule; the tokens issued under it end.
 
 ### `client.ci_trust_rules.explain`
 
-Signature: `client.ci_trust_rules.explain(claims: Mapping[str, Any], *, environment: str, repository: str, issuer: str | None = None) -> CiTrustExplanation`
+Signature: `client.ci_trust_rules.explain(environment: str, claims: Mapping[str, Any], *, repository: str, issuer: str | None = None) -> CiTrustExplanation`
 
 Say which rule an exchange with these ID token claims would match, and why not others.
 
@@ -120,8 +139,8 @@ Needs no ID token: paste the claims a CI job printed.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `claims` | `Mapping[str, Any]` | required | The ID token's claims, decoded. |
 | `environment` | `str` | required | The environment the exchange would ask for. |
+| `claims` | `Mapping[str, Any]` | required | The ID token's claims, decoded. |
 | `repository` | `str` | required | The repository it would ask for. |
 | `issuer` | `str | None` | `None` | The issuer; the ``iss`` claim when `None`. |
 

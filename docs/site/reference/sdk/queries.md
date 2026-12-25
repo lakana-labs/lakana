@@ -11,92 +11,42 @@ The `queries` resource of the platform API.
 
 ### `client.queries.list`
 
-Signature: `client.queries.list(environment: str, *, include_ended: bool = False, status: str | Sequence[str] | None = None, submitter: str | None = None, origin: str | Sequence[str] | None = None, since: datetime | None = None, limit: int = 100, cursor: str | None = None) -> list[QueryListEntry]`
+Signature: `client.queries.list(environment: str | None = None, *, include_ended: bool = False, status: str | Sequence[str] | None = None, submitter: str | None = None, origin: str | Sequence[str] | None = None, since: datetime | None = None, limit: int | None = None, cursor: str | None = None) -> Page[QueryListEntry]`
 
-List the queries of an environment: running, then queued, then (optionally) ended.
+List one page of queries: running, then queued, then (optionally) ended.
 
-With `SUBMIT_QUERY` you see the queries you submitted (a task token: its own); with `MANAGE_ENVIRONMENT` on the environment, everyone's. A row never holds the SQL text, an error message or a result, not even your own: read those through the query's status. Running queries come first, longest running first, then queued ones in the order they will be taken, with the reason each waits in `waiting_for`; with `include_ended`, then the queries that ended in the last 24 hours (or since `since`), newest first. `limit` cuts that order. `status`, `submitter` and `origin` only narrow what you may see; `list_page` also returns the cursor of the next page.
+`iter` walks every page. Without `environment`, the list spans the environments where you hold `SUBMIT_QUERY` or `MANAGE_ENVIRONMENT`; one where you hold neither is left out, so that list is never refused for a missing right. Each entry names its `environment`.
+
+With `SUBMIT_QUERY` you see the queries you submitted (a task token: its own); with `MANAGE_ENVIRONMENT` on the environment, everyone's. A row never holds the SQL text, an error message or a result, not even your own: read those through the query's status. Running queries come first, longest running first, then queued ones in the order they will be taken, with the reason each waits in `waiting_for`; with `include_ended`, then the queries that ended in the last 24 hours (or since `since`), newest first. `limit` cuts that order. `status`, `submitter` and `origin` only narrow what you may see.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `environment` | `str` | required | The environment. |
+| `environment` | `str | None` | `None` | The environment; `None` for every environment you may query. |
 | `include_ended` | `bool` | `False` | Also list the queries that ended in the last 24 hours (or since `since`). |
 | `status` | `str | Sequence[str] | None` | `None` | Only queries in this status or one of these (``queued``, ``running``, ``succeeded``, ``failed``, ``cancelled``). An ended status lists the ended queries of the last 24 hours (or since `since`), with or without `include_ended`. |
 | `submitter` | `str | None` | `None` | Only the queries submitted by the principal with this name. |
 | `origin` | `str | Sequence[str] | None` | `None` | Only queries of this origin or one of these (``written``, ``preview``, ``check``, ``write``, ``maintenance``, ``task``). |
 | `since` | `datetime | None` | `None` | List the queries that ended at or after this time, of any age, instead of those of the last 24 hours, with or without `include_ended`. It needs a time zone. |
-| `limit` | `int` | `100` | Most entries returned (1 to 1,000). |
+| `limit` | `int | None` | `None` | Most entries returned (1 to 1,000); `None` leaves it to the server (100). |
 | `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
 
-Returns: `list of QueryListEntry`. The entries, in the order above.
-
-| Error | When |
-|---|---|
-| `lakana.PermissionDenied` | If you may not submit queries in this environment. |
-| `lakana.NotFound` | If the environment does not exist. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 1,000, a status or an origin is unknown, `since` has no time zone, or `cursor` is not one the server issued for the queries list. |
-
-### `client.queries.list_page`
-
-Signature: `client.queries.list_page(environment: str, *, include_ended: bool = False, status: str | Sequence[str] | None = None, submitter: str | None = None, origin: str | Sequence[str] | None = None, since: datetime | None = None, limit: int = 100, cursor: str | None = None) -> QueryListPage`
-
-List one page of the queries of an environment, with the cursor of the next page.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `str` | required | The environment. |
-| `include_ended` | `bool` | `False` | Also list the queries that ended in the last 24 hours (or since `since`). |
-| `status` | `str | Sequence[str] | None` | `None` | Only queries in this status or one of these (``queued``, ``running``, ``succeeded``, ``failed``, ``cancelled``). |
-| `submitter` | `str | None` | `None` | Only the queries submitted by the principal with this name. |
-| `origin` | `str | Sequence[str] | None` | `None` | Only queries of this origin or one of these (``written``, ``preview``, ``check``, ``write``, ``maintenance``, ``task``). |
-| `since` | `datetime | None` | `None` | List the queries that ended at or after this time, of any age, instead of those of the last 24 hours, with or without `include_ended`. It needs a time zone. |
-| `limit` | `int` | `100` | Most entries returned (1 to 1,000). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor`. Send the same filters with every page. |
-
-Returns: `QueryListPage`. The entries in the order of `list`, and the cursor for the next page (`None` on the last).
-
-| Error | When |
-|---|---|
-| `lakana.PermissionDenied` | If you may not submit queries in this environment. |
-| `lakana.NotFound` | If the environment does not exist. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 1,000, a status or an origin is unknown, `since` has no time zone, or `cursor` is not one the server issued for the queries list. |
-
-### `client.queries.list_all`
-
-Signature: `client.queries.list_all(*, environment: str | None = None, include_ended: bool = False, status: str | Sequence[str] | None = None, submitter: str | None = None, origin: str | Sequence[str] | None = None, since: datetime | None = None, limit: int = 100, cursor: str | None = None) -> QueryListPage`
-
-List one page of the queries of every environment you may query.
-
-The environments are those where you hold `SUBMIT_QUERY` or `MANAGE_ENVIRONMENT`; one where you hold neither is left out, so this is never refused for a missing right. Where you hold `MANAGE_ENVIRONMENT` you see everyone's queries, elsewhere your own. The order is that of `list`, over all those environments, and each entry names its `environment`. With `environment`, this is `list_page` of that environment.
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `str | None` | `None` | Only this environment; then a missing right or environment is refused as by `list`. |
-| `include_ended` | `bool` | `False` | Also list the queries that ended in the last 24 hours (or since `since`). |
-| `status` | `str | Sequence[str] | None` | `None` | Only queries in this status or one of these (``queued``, ``running``, ``succeeded``, ``failed``, ``cancelled``). |
-| `submitter` | `str | None` | `None` | Only the queries submitted by the principal with this name. |
-| `origin` | `str | Sequence[str] | None` | `None` | Only queries of this origin or one of these (``written``, ``preview``, ``check``, ``write``, ``maintenance``, ``task``). |
-| `since` | `datetime | None` | `None` | List the queries that ended at or after this time, of any age, instead of those of the last 24 hours, with or without `include_ended`. It needs a time zone. |
-| `limit` | `int` | `100` | Most entries returned (1 to 1,000). |
-| `cursor` | `str | None` | `None` | A previous page's `next_cursor` of this list. Send the same filters with every page. |
-
-Returns: `QueryListPage`. The entries, and the cursor for the next page (`None` on the last).
+Returns: `Page of QueryListEntry`. The entries, in the order above, and the cursor of the next page (`None` on the last).
 
 | Error | When |
 |---|---|
 | `lakana.PermissionDenied` | With `environment`, if you may not submit queries there. |
-| `lakana.NotFound` | With `environment`, if it does not exist; or, with a sentence saying so, if the server is older than this package and has no `GET /api/v1/queries`. |
-| `lakana.ValidationError` | If `limit` is outside 1 to 1,000, a status or an origin is unknown, `since` has no time zone, or `cursor` is not one the server issued for this list. |
+| `lakana.NotFound` | With `environment`, if it does not exist; without it, with a sentence saying so, if the server is older than this package and has no `GET /api/v1/queries`. |
+| `lakana.ValidationError` | If `environment` is empty, `limit` is outside 1 to 1,000, a status or an origin is unknown, `since` has no time zone, or `cursor` is not one the server issued for this list. |
 
-### `client.queries.iter_all`
+### `client.queries.iter`
 
-Signature: `client.queries.iter_all(*, environment: str | None = None, include_ended: bool = False, status: str | Sequence[str] | None = None, submitter: str | None = None, origin: str | Sequence[str] | None = None, since: datetime | None = None, page_size: int = 100) -> Iterator[QueryListEntry]`
+Signature: `client.queries.iter(environment: str | None = None, *, include_ended: bool = False, status: str | Sequence[str] | None = None, submitter: str | None = None, origin: str | Sequence[str] | None = None, since: datetime | None = None, page_size: int = 100) -> Iterator[QueryListEntry]`
 
-Yield every query of every environment you may query, fetching pages as needed.
+Yield every query of an environment, or of every environment, page by page.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `environment` | `str | None` | `None` | Only this environment. |
+| `environment` | `str | None` | `None` | The environment; `None` for every environment you may query. |
 | `include_ended` | `bool` | `False` | Also the queries that ended in the last 24 hours (or since `since`). |
 | `status` | `str | Sequence[str] | None` | `None` | Only queries in this status or one of these. |
 | `submitter` | `str | None` | `None` | Only the queries submitted by the principal with this name. |
@@ -104,11 +54,7 @@ Yield every query of every environment you may query, fetching pages as needed.
 | `since` | `datetime | None` | `None` | The queries that ended at or after this time, of any age, with or without `include_ended`. It needs a time zone. |
 | `page_size` | `int` | `100` | Entries per request (1 to 1,000). |
 
-Yields: `QueryListEntry`. Each entry, once, in the order of `list_all`.
-
-| Error | When |
-|---|---|
-| `lakana.NotFound` | As `list_all`: with `environment`, if it does not exist, or if the server is older than this package and has no `GET /api/v1/queries`. |
+Returns: `Iterator of QueryListEntry`. Each entry, once, in the order of `list`; raises as `list` does.
 
 ### `client.queries.environments`
 
@@ -124,14 +70,14 @@ Returns: `list of QueryEnvironment`. Each one's name and whether it is protected
 
 ### `client.queries.submit`
 
-Signature: `client.queries.submit(sql: str, environment: str, *, into: str | None = None, mode: str | None = None, incremental_key: str | None = None, evolve_schema: bool = False, break_glass_reason: str | None = None, batch_rows: int | None = None) -> QueryRun`
+Signature: `client.queries.submit(environment: str, sql: str, *, into: str | None = None, mode: str | None = None, incremental_key: str | None = None, evolve_schema: bool = False, break_glass_reason: str | None = None, batch_rows: int | None = None) -> QueryRun`
 
 Submit a query for execution.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `sql` | `str` | required | The SQL text to run. |
 | `environment` | `str` | required | The environment to run the query against. |
+| `sql` | `str` | required | The SQL text to run. |
 | `into` | `str | None` | `None` | Write the result into this table or view. |
 | `mode` | `str | None` | `None` | `create`, `replace`, `append` or `view`. |
 | `incremental_key` | `str | None` | `None` | With `mode="append"`, append only rows whose key is past the target's maximum. |
@@ -144,31 +90,31 @@ Returns: `QueryRun`. A handle for polling status and fetching results.
 | Error | When |
 |---|---|
 | `lakana.NotFound` | If the environment does not exist. |
-| `lakana.ValidationError` | If the write options don't go together, or `batch_rows` is out of range, comes with `into`, or comes from anything but a task's token. |
+| `lakana.ValidationError` | If the write options don't go together, or `batch_rows` is out of range, comes with `into`, or comes from anything but a task's token; and, before a request, if `environment` has whitespace in it and `sql` has none, as when the two changed places. |
 
 ### `client.queries.get`
 
-Signature: `client.queries.get(query_id: str, environment: str) -> QueryRun`
+Signature: `client.queries.get(environment: str, query_id: str) -> QueryRun`
 
 Build a handle for an already-submitted query.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `query_id` | `str` | required | The query's id. |
 | `environment` | `str` | required | The environment the query runs against. |
+| `query_id` | `str` | required | The query's id. |
 
 Returns: `QueryRun`. A handle for polling status and fetching results. No request is sent until the handle is used.
 
 ### `client.queries.cancel`
 
-Signature: `client.queries.cancel(query_id: str, environment: str) -> QueryStatus`
+Signature: `client.queries.cancel(environment: str, query_id: str) -> QueryStatus`
 
-Cancel a query by id; the same call as `get(query_id, environment).cancel()`.
+Cancel a query by id; the same call as `get(environment, query_id).cancel()`.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `query_id` | `str` | required | The query's id. |
 | `environment` | `str` | required | The environment the query runs against. |
+| `query_id` | `str` | required | The query's id. |
 
 Returns: `QueryStatus`. The query's status after the request: `CANCELLED`, still `RUNNING` (it ends within the server's grace period), or the final status of a query that had already ended.
 

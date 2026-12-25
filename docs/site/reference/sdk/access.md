@@ -11,7 +11,7 @@ The access-as-code calls of the platform API; instance administrators only.
 
 ### `client.access.export`
 
-Signature: `client.access.export(scopes: Sequence[str] = ('instance',)) -> str`
+Signature: `client.access.export(*, scopes: Sequence[str] = ('instance',)) -> str`
 
 Write the live access of some scopes as an access file.
 

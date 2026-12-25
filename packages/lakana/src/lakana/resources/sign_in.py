@@ -16,10 +16,11 @@ link happen in a browser only, so the SDK has no methods for them.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, whole_list
+from lakana._http import HttpTransport, every_page, page_of, query_params
 from lakana._models import (
     BrowserSession,
     DeviceSignIn,
@@ -30,6 +31,7 @@ from lakana._models import (
     OidcInfo,
     OpenInvite,
     OpenRecoveryLink,
+    Page,
     Passkey,
     RecoveryLink,
     SignInBounds,
@@ -272,8 +274,26 @@ class SignIn:
         )
 
 
-_OpenInvites = list[OpenInvite]
-"""`list[OpenInvite]`, resolved before `Invites.list` shadows the builtin."""
+def _open_invite_from_json(data: dict[str, Any]) -> OpenInvite:
+    """Build an `OpenInvite` from one entry of the list.
+
+    Parameters
+    ----------
+    data
+        The entry.
+
+    Returns
+    -------
+    OpenInvite
+        The entry.
+    """
+    return OpenInvite(
+        id=data["id"],
+        name=data["name"],
+        display_name=data["display_name"],
+        created_at=_when(data["created_at"]),
+        expires_at=_when(data["expires_at"]),
+    )
 
 
 class Invites:
@@ -288,7 +308,7 @@ class Invites:
     def __init__(self, transport: HttpTransport) -> None:
         self._transport = transport
 
-    def create(self, name: str, display_name: str | None = None) -> Invite:
+    def create(self, name: str, *, display_name: str | None = None) -> Invite:
         """Invite a new person by a link that creates their account when used.
 
         Parameters
@@ -322,24 +342,42 @@ class Invites:
             expires_at=_when(data["expires_at"]),
         )
 
-    def list(self) -> _OpenInvites:
-        """List the open invites, oldest first, without their links.
+    def list(self, *, limit: int | None = None, cursor: str | None = None) -> Page[OpenInvite]:
+        """List one page of the open invites, oldest first, without their links.
+
+        `iter` walks every page. An open invite is neither used, withdrawn nor expired.
+
+        Parameters
+        ----------
+        limit
+            Most invites returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`.
 
         Returns
         -------
-        list of OpenInvite
-            Invites neither used, withdrawn nor expired.
+        Page of OpenInvite
+            The invites, and the cursor of the next page (`None` on the last).
         """
-        return [
-            OpenInvite(
-                id=row["id"],
-                name=row["name"],
-                display_name=row["display_name"],
-                created_at=_when(row["created_at"]),
-                expires_at=_when(row["expires_at"]),
-            )
-            for row in whole_list(self._transport, ROUTES["invites.list"]).items
-        ]
+        response = self._transport.request(
+            ROUTES["invites.list"], params=query_params(limit=limit, cursor=cursor)
+        )
+        return page_of(response, _open_invite_from_json)
+
+    def iter(self, *, page_size: int = 100) -> Iterator[OpenInvite]:
+        """Yield every open invite, fetching pages as needed.
+
+        Parameters
+        ----------
+        page_size
+            Invites per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of OpenInvite
+            Each open invite, once; raises as `list` does.
+        """
+        return every_page(lambda cursor: self.list(limit=page_size, cursor=cursor))
 
     def withdraw(self, invite_id: str) -> None:
         """Withdraw an open invite: its link stops working and its name is free again.
@@ -359,8 +397,25 @@ class Invites:
         self._transport.request(ROUTES["invites.withdraw"], path_params={"invite_id": invite_id})
 
 
-_OpenRecoveryLinks = list[OpenRecoveryLink]
-"""`list[OpenRecoveryLink]`, resolved before `RecoveryLinks.list` shadows the builtin."""
+def _open_link_from_json(data: dict[str, Any]) -> OpenRecoveryLink:
+    """Build an `OpenRecoveryLink` from one entry of the list.
+
+    Parameters
+    ----------
+    data
+        The entry.
+
+    Returns
+    -------
+    OpenRecoveryLink
+        The entry.
+    """
+    return OpenRecoveryLink(
+        id=data["id"],
+        name=data["name"],
+        created_at=_when(data["created_at"]),
+        expires_at=_when(data["expires_at"]),
+    )
 
 
 class RecoveryLinks:
@@ -411,23 +466,44 @@ class RecoveryLinks:
             expires_at=_when(data["expires_at"]),
         )
 
-    def list(self) -> _OpenRecoveryLinks:
-        """List the open recovery links, oldest first, without the links themselves.
+    def list(
+        self, *, limit: int | None = None, cursor: str | None = None
+    ) -> Page[OpenRecoveryLink]:
+        """List one page of the open recovery links, oldest first, without the links themselves.
+
+        `iter` walks every page. An open link is neither used, withdrawn nor expired.
+
+        Parameters
+        ----------
+        limit
+            Most links returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`.
 
         Returns
         -------
-        list of OpenRecoveryLink
-            Links neither used, withdrawn nor expired.
+        Page of OpenRecoveryLink
+            The links, and the cursor of the next page (`None` on the last).
         """
-        return [
-            OpenRecoveryLink(
-                id=row["id"],
-                name=row["name"],
-                created_at=_when(row["created_at"]),
-                expires_at=_when(row["expires_at"]),
-            )
-            for row in whole_list(self._transport, ROUTES["recovery_links.list"]).items
-        ]
+        response = self._transport.request(
+            ROUTES["recovery_links.list"], params=query_params(limit=limit, cursor=cursor)
+        )
+        return page_of(response, _open_link_from_json)
+
+    def iter(self, *, page_size: int = 100) -> Iterator[OpenRecoveryLink]:
+        """Yield every open recovery link, fetching pages as needed.
+
+        Parameters
+        ----------
+        page_size
+            Links per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of OpenRecoveryLink
+            Each open recovery link, once; raises as `list` does.
+        """
+        return every_page(lambda cursor: self.list(limit=page_size, cursor=cursor))
 
     def withdraw(self, link_id: str) -> None:
         """Withdraw an open recovery link; it stops working at once.
@@ -447,8 +523,30 @@ class RecoveryLinks:
         self._transport.request(ROUTES["recovery_links.withdraw"], path_params={"link_id": link_id})
 
 
-_BrowserSessions = list[BrowserSession]
-"""`list[BrowserSession]`, resolved before `Sessions.list` shadows the builtin."""
+def _session_from_json(data: dict[str, Any]) -> BrowserSession:
+    """Build a `BrowserSession` from one entry of the list.
+
+    Parameters
+    ----------
+    data
+        The entry.
+
+    Returns
+    -------
+    BrowserSession
+        The entry.
+    """
+    return BrowserSession(
+        id=data["id"],
+        via=data["via"],
+        created_at=_when(data["created_at"]),
+        last_seen_at=_when(data["last_seen_at"]),
+        absolute_expires_at=_when(data["absolute_expires_at"]),
+        user_agent=data["user_agent"],
+        browser=data.get("browser", data["user_agent"]),
+        peer=data["peer"],
+        current=data["current"],
+    )
 
 
 class Sessions:
@@ -463,42 +561,55 @@ class Sessions:
     def __init__(self, transport: HttpTransport) -> None:
         self._transport = transport
 
-    def list(self, principal: str) -> _BrowserSessions:
-        """List a person's open browser sessions, oldest first.
+    def list(
+        self, principal: str, *, limit: int | None = None, cursor: str | None = None
+    ) -> Page[BrowserSession]:
+        """List one page of a person's open browser sessions, oldest first.
 
-        Your own, or anyone's with the ADMIN role.
+        `iter` walks every page. Your own, or anyone's with the ADMIN role.
 
         Parameters
         ----------
         principal
             The person's principal name.
+        limit
+            Most sessions returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`.
 
         Returns
         -------
-        list of BrowserSession
-            The open sessions.
+        Page of BrowserSession
+            The sessions, and the cursor of the next page (`None` on the last).
 
         Raises
         ------
         lakana.errors.PermissionDenied
             For another person's sessions without the ADMIN role.
         """
-        return [
-            BrowserSession(
-                id=row["id"],
-                via=row["via"],
-                created_at=_when(row["created_at"]),
-                last_seen_at=_when(row["last_seen_at"]),
-                absolute_expires_at=_when(row["absolute_expires_at"]),
-                user_agent=row["user_agent"],
-                browser=row.get("browser", row["user_agent"]),
-                peer=row["peer"],
-                current=row["current"],
-            )
-            for row in whole_list(
-                self._transport, ROUTES["sessions.list"], path_params={"name": principal}
-            ).items
-        ]
+        response = self._transport.request(
+            ROUTES["sessions.list"],
+            path_params={"name": principal},
+            params=query_params(limit=limit, cursor=cursor),
+        )
+        return page_of(response, _session_from_json)
+
+    def iter(self, principal: str, *, page_size: int = 100) -> Iterator[BrowserSession]:
+        """Yield every open browser session of a person, fetching pages as needed.
+
+        Parameters
+        ----------
+        principal
+            The person's principal name.
+        page_size
+            Sessions per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of BrowserSession
+            Each open browser session of a person, once; raises as `list` does.
+        """
+        return every_page(lambda cursor: self.list(principal, limit=page_size, cursor=cursor))
 
     def end_all(self, principal: str) -> None:
         """End every browser session of a person; each is recorded in the audit log.
@@ -518,8 +629,28 @@ class Sessions:
         self._transport.request(ROUTES["sessions.end_all"], path_params={"name": principal})
 
 
-_Passkeys = list[Passkey]
-"""`list[Passkey]`, resolved before `Passkeys.list` shadows the builtin."""
+def _passkey_from_json(data: dict[str, Any]) -> Passkey:
+    """Build a `Passkey` from one entry of the list.
+
+    Parameters
+    ----------
+    data
+        The entry.
+
+    Returns
+    -------
+    Passkey
+        The entry.
+    """
+    return Passkey(
+        id=data["id"],
+        name=data["name"],
+        created_at=_when(data["created_at"]),
+        last_used_at=None if data["last_used_at"] is None else _when(data["last_used_at"]),
+        backup_eligible=data["backup_eligible"],
+        disabled_reason=data["disabled_reason"],
+        usable_here=data["usable_here"],
+    )
 
 
 class Passkeys:
@@ -528,46 +659,61 @@ class Passkeys:
     Parameters
     ----------
     transport
-        The HTTP transport to send requests through.
+        The HTTP transport of the client.
     """
 
     def __init__(self, transport: HttpTransport) -> None:
         self._transport = transport
 
-    def list(self, principal: str) -> _Passkeys:
-        """List a person's passkeys, oldest first.
+    def list(
+        self, principal: str, *, limit: int | None = None, cursor: str | None = None
+    ) -> Page[Passkey]:
+        """List one page of a person's passkeys, oldest first, disabled ones included.
 
-        Your own, or anyone's with the ADMIN role.
+        Yours, or anyone's with the ADMIN role. `iter` walks every page.
 
         Parameters
         ----------
         principal
-            The person's principal name.
+            The name of the principal whose passkeys they are.
+        limit
+            Most passkeys returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`.
 
         Returns
         -------
-        list of Passkey
-            The passkeys, disabled ones included.
+        Page of Passkey
+            The passkeys, and the cursor of the next page (`None` on the last).
 
         Raises
         ------
         lakana.errors.PermissionDenied
             For another person's passkeys without the ADMIN role.
         """
-        return [
-            Passkey(
-                id=row["id"],
-                name=row["name"],
-                created_at=_when(row["created_at"]),
-                last_used_at=None if row["last_used_at"] is None else _when(row["last_used_at"]),
-                backup_eligible=row["backup_eligible"],
-                disabled_reason=row["disabled_reason"],
-                usable_here=row["usable_here"],
-            )
-            for row in whole_list(
-                self._transport, ROUTES["passkeys.list"], path_params={"name": principal}
-            ).items
-        ]
+        response = self._transport.request(
+            ROUTES["passkeys.list"],
+            path_params={"name": principal},
+            params=query_params(limit=limit, cursor=cursor),
+        )
+        return page_of(response, _passkey_from_json)
+
+    def iter(self, principal: str, *, page_size: int = 100) -> Iterator[Passkey]:
+        """Yield every passkey of a person, fetching pages as needed.
+
+        Parameters
+        ----------
+        principal
+            The person's principal name.
+        page_size
+            Passkeys per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of Passkey
+            Each passkey of a person, once; raises as `list` does.
+        """
+        return every_page(lambda cursor: self.list(principal, limit=page_size, cursor=cursor))
 
     def remove(self, principal: str, passkey_id: str) -> None:
         """Remove a passkey.
@@ -660,10 +806,10 @@ class SignInSettingsResource:
 
     def update(
         self,
+        *,
         idle_timeout_minutes: int | None = None,
         absolute_lifetime_minutes: int | None = None,
         token_provider_window_days: int | None = None,
-        *,
         person_token_max_days: int | None = None,
         service_account_token_max_days: int | None = None,
         allow_no_expiry: bool | None = None,

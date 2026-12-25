@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 import typer
 
 import lakana
+from lakana._http import WHOLE_LIST_PAGE
 from lakana._models import Whoami
 from lakana._pkce import s256
 from lakana.cli import _output, _profiles
@@ -75,7 +76,7 @@ def _choose_environment(state: CliState, client: lakana.Client, who: Whoami) -> 
     """
     if not state.is_interactive():
         return None
-    environments = client.environments.list()
+    environments = list(client.environments.iter(page_size=WHOLE_LIST_PAGE))
     names = [env.name for env in environments]
     unprotected = [env.name for env in environments if not env.is_protected]
     if who.task_token is not None:

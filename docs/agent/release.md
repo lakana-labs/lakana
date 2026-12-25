@@ -121,16 +121,17 @@ also have a pinned list in a test.
   `{"surface", "items"}`, one item per line, so the pull request's diff of the file is the list of
   what changed:
   - `sdk.json`: exactly what the SDK reference documents (D1): the exports, the client's
-    attributes, methods and resources (`lakana.Client.tables.get`), and the data classes (by
-    their import path, or `data class X` for one without), each with its parameters (name, kind,
+    attributes, methods and resources (`lakana.Client.tables.get`), and the data classes (as
+    `lakana.types.X`; one the package exports itself is `lakana.X`, with an alias), each with its parameters (name, kind,
     whether required, default, `annotation`) or fields (with their `annotation`), what a
     function, method or property `returns`, and the deprecation marker. Annotations are text, as
     the reference writes them (`str | None`, private aliases spelt out). A documented class that is
     no data class and has its own constructor (`lakana.Model`) has the constructor's parameters
     and an item per attribute the constructor sets (`lakana.Model.pointer`). The documented
-    modules `lakana.ml` and `lakana.ingest`'s `connections`, `files`, `rest` and `sql`
-    (`DOCUMENTED_MODULES` in `scripts/reference/sdk.py`) add every function and class their
-    `__all__` lists, by its full name (`lakana.ingest.files.read`); a name the package exports
+    modules `lakana.ml`, `lakana.ingest` and its `connections`, `files`, `rest` and `sql`
+    (`DOCUMENTED_MODULES` in `scripts/reference/sdk.py`) add every function, class, error and
+    constant (with its `value`) their `__all__` lists, by its full name
+    (`lakana.ingest.files.read`, `lakana.ingest.UsageError`); a name the package exports
     too is an `alias` of the export (`lakana.ml.log_metrics`). A documented module without
     `__all__` fails the generator; `lakana init` templates stay in `cli.json` by name only.
   - `cli.json`: every command, hidden aliases included (`lakana runs list`), with its arguments

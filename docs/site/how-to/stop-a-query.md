@@ -61,7 +61,7 @@ You see the queries you submitted. A holder of `MANAGE_ENVIRONMENT` on the envir
 role includes it) sees everyone's, and can cancel them. The list never shows a query's SQL, its
 error message or its result, not even your own: read those with `lakana query status ID`, which
 only the person who submitted the query can do. A task's token lists only the queries it
-submitted. From Python, `client.queries.list("dev")` returns the same rows.
+submitted. From Python, `client.queries.iter("dev")` yields the same rows.
 
 ## Cancel a query
 
@@ -144,7 +144,7 @@ and exit status 9. `lakana query status` shows the status `CANCELLED` and the sa
 From Python, a handle cancels its query, and `client.queries.cancel` does the same by id:
 
 ```python
-status = client.queries.get(query_id, "dev").cancel()
+status = client.queries.get("dev", query_id).cancel()
 print(status.status)  # CANCELLED, RUNNING, or the status a finished query ended with
 ```
 

@@ -11,15 +11,15 @@ from test_models_resource import _VERSION
 from test_resources_data import _transport
 from test_table_profiles_resource import AMOUNT
 
-from lakana._models import ModelDriftPage, ModelDriftResult, ModelDriftSummary
+from lakana._models import ModelDriftResult, ModelDriftSummary, Page
 from lakana.errors import InvalidResponse, ValidationError
 from lakana.resources.artifacts import Artifacts
 from lakana.resources.model_drift import (
-    drift_result_from_json,
-    drift_summary_from_json,
-    model_profile_from_json,
+    _drift_result_from_json,
+    _drift_summary_from_json,
+    _model_profile_from_json,
 )
-from lakana.resources.models import Models, model_version_from_json
+from lakana.resources.models import Models, _model_version_from_json
 
 _MODELS = "/api/v1/environments/dev/namespaces/gold/models/churn_model"
 FIRED: dict[str, Any] = {
@@ -90,7 +90,7 @@ def test_sdk_drift_list_is_a_page_and_iter_walks_it() -> None:
         days=7,
         limit=1,
     )
-    assert isinstance(page, ModelDriftPage)
+    assert isinstance(page, Page)
     assert (len(page), page.next_cursor) == (1, "c1")
     (result,) = page
     assert result == ModelDriftResult(
@@ -128,7 +128,7 @@ def test_sdk_drift_list_is_a_page_and_iter_walks_it() -> None:
 
 
 def test_an_unknown_kind_or_state_is_kept() -> None:
-    result = drift_result_from_json(
+    result = _drift_result_from_json(
         {
             **FIRED,
             "kind": "from_a_newer_server",
@@ -138,7 +138,7 @@ def test_an_unknown_kind_or_state_is_kept() -> None:
         }
     )
     assert (result.kind, result.state, result.measure) == ("from_a_newer_server",) * 3
-    profile = model_profile_from_json({**PROFILE, "state": "from_a_newer_server"})
+    profile = _model_profile_from_json({**PROFILE, "state": "from_a_newer_server"})
     assert profile.state == "from_a_newer_server"
 
 
@@ -154,7 +154,7 @@ def test_an_unknown_kind_or_state_is_kept() -> None:
 )
 def test_a_malformed_result_is_an_invalid_response(broken: object) -> None:
     with pytest.raises(InvalidResponse, match="model drift result"):
-        drift_result_from_json(broken)
+        _drift_result_from_json(broken)
 
 
 def test_an_answer_that_is_not_a_page_is_refused() -> None:
@@ -183,7 +183,7 @@ def test_profile_is_read_for_a_version_or_the_current_one() -> None:
     (training,) = profile.training_sets
     assert (training.parameter, training.rows, training.sampled) == ("train", 500, None)
     assert [c.name for c in training.columns] == ["amount"]
-    none = model_profile_from_json(
+    none = _model_profile_from_json(
         {"version": 1, "state": "none", "profiled_at": None, "training_sets": []}
     )
     assert (none.profiled_at, none.training_sets) == (None, ())
@@ -194,15 +194,15 @@ def test_profile_is_read_for_a_version_or_the_current_one() -> None:
 @pytest.mark.parametrize("broken", [[], {}, {**PROFILE, "training_sets": [{}]}])
 def test_a_malformed_profile_is_an_invalid_response(broken: object) -> None:
     with pytest.raises(InvalidResponse, match="training profile"):
-        model_profile_from_json(broken)
+        _model_profile_from_json(broken)
 
 
 def test_a_version_carries_its_drift_summary() -> None:
-    assert model_version_from_json(_VERSION).drift is None
+    assert _model_version_from_json(_VERSION).drift is None
     summary = {"state": "fired", "fired": 2, "checked_at": "2026-12-10T06:00:00Z", "run_id": None}
-    shown = model_version_from_json({**_VERSION, "drift": summary})
+    shown = _model_version_from_json({**_VERSION, "drift": summary})
     assert shown.drift == ModelDriftSummary(
         state="fired", fired=2, checked_at=datetime(2026, 12, 10, 6, tzinfo=UTC), run_id=None
     )
     with pytest.raises(InvalidResponse, match="drift"):
-        drift_summary_from_json({"state": "fired"})
+        _drift_summary_from_json({"state": "fired"})

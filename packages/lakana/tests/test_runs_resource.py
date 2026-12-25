@@ -13,7 +13,7 @@ from lakana._http import HttpTransport
 from lakana._models import Failure
 from lakana.errors import RunFailed
 from lakana.resources.queries import _status_from_json
-from lakana.resources.runs import Runs, run_from_json
+from lakana.resources.runs import Runs, _run_from_json
 
 _CONFIG = ResolvedConfig(url="http://api.example", token="lakana_pat_abc_supersecret")
 _TASK: dict[str, Any] = {
@@ -51,7 +51,7 @@ def test_a_task_carries_the_figures_of_each_attempt() -> None:
             "bytes_read": 1288490188,
         },
     ]
-    run = run_from_json({**_RUN, "tasks": [{**_TASK, "attempts": attempts}]})
+    run = _run_from_json({**_RUN, "tasks": [{**_TASK, "attempts": attempts}]})
     first, second = run.tasks[0].attempts
     assert (first.attempt, first.peak_memory_bytes, first.cpu_seconds, first.bytes_read) == (
         1,
@@ -68,7 +68,7 @@ def test_a_task_carries_the_figures_of_each_attempt() -> None:
 
 def test_a_task_from_an_older_server_has_no_attempts() -> None:
     """A body without the key reads as an empty tuple."""
-    assert run_from_json({**_RUN, "tasks": [_TASK]}).tasks[0].attempts == ()
+    assert _run_from_json({**_RUN, "tasks": [_TASK]}).tasks[0].attempts == ()
 
 
 def _log(attempt: dict[str, Any]) -> Any:  # ruff: ignore[any-type]
@@ -163,18 +163,18 @@ def test_task_history_asks_for_a_page_and_parses_the_entries() -> None:
 
 
 def test_a_listed_run_reads_actions_and_an_older_server_gives_none() -> None:
-    assert run_from_json(_RUN).actions == ()
-    assert run_from_json({**_RUN, "actions": ["cancel"]}).actions == ("cancel",)
+    assert _run_from_json(_RUN).actions == ()
+    assert _run_from_json({**_RUN, "actions": ["cancel"]}).actions == ("cancel",)
 
 
 def test_run_reads_task_counts_and_an_older_server_gives_zero() -> None:
-    older = run_from_json(_RUN)
+    older = _run_from_json(_RUN)
     assert (older.total_tasks, older.ended_tasks) == (0, 0)
-    counted = run_from_json({**_RUN, "total_tasks": 5, "ended_tasks": 3})
+    counted = _run_from_json({**_RUN, "total_tasks": 5, "ended_tasks": 3})
     assert (counted.total_tasks, counted.ended_tasks) == (5, 3)
 
 
-def test_failed_reads_items_task_failure_and_truncated() -> None:
+def test_failed_reads_items_task_failure_and_the_cursor() -> None:
     seen: list[httpx.Request] = []
     failure = {"code": "timeout", "cause": "It ran too long.", "next_step": "Raise the timeout."}
     body = {
@@ -197,7 +197,7 @@ def test_failed_reads_items_task_failure_and_truncated() -> None:
     failed = Runs(HttpTransport(_CONFIG, http_client=client)).failed(environment="prod", limit=7)
     assert seen[0].url.path == "/api/v1/runs/failed"
     assert dict(seen[0].url.params) == {"environment": "prod", "limit": "7"}
-    assert failed.truncated is True
+    assert failed.next_cursor == "f1"
     first, second = failed.items
     assert (first.task, first.failure) == (
         "silver.clean",
@@ -225,4 +225,4 @@ def test_wait_raises_for_a_failed_run_once_its_drift_is_judged(
     with pytest.raises(RunFailed, match="failed"):
         runs.wait("dev", _RUN["id"], on_update=lambda r: seen.append(r.drift_due))
     assert seen == [1, 0]
-    assert run_from_json(_RUN).drift_due == 0
+    assert _run_from_json(_RUN).drift_due == 0

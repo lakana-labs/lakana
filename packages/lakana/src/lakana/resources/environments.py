@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
-from lakana._http import HttpTransport, whole_list
+from lakana._http import HttpTransport, every_page, page_of, query_params
 from lakana._models import (
     Environment,
     EnvironmentStorage,
     EnvironmentUsage,
     OrphanedLocation,
     OrphanedLocations,
+    Page,
     UsagePart,
     known_fields,
 )
@@ -93,15 +95,6 @@ def _orphaned_from_json(data: dict[str, Any]) -> OrphanedLocations:
     )
 
 
-_EnvironmentList = list[Environment]
-"""Alias for `list[Environment]`, resolved at module scope.
-
-`Environments` defines a method named `list`, which shadows the builtin
-`list` for any bare `list[...]` annotation written *inside* the class body —
-this alias is resolved before that happens, and referenced by name instead.
-"""
-
-
 class Environments:
     """The `environments` resource of the platform API.
 
@@ -165,23 +158,51 @@ class Environments:
         response = self._transport.request(ROUTES["environments.get"], path_params={"name": name})
         return _environment_from_json(response.json())
 
-    def list(self, *, deleted: bool = False) -> _EnvironmentList:
-        """List every environment the caller may read.
+    def list(
+        self, *, deleted: bool = False, limit: int | None = None, cursor: str | None = None
+    ) -> Page[Environment]:
+        """List one page of the environments you may read.
+
+        `iter` walks every page.
 
         Parameters
         ----------
         deleted
-            List the deleted environments whose files are not deleted yet instead, each with
-            its `purge_after`.
+            List the deleted environments whose files are not deleted yet instead, each with its
+            `purge_after`.
+        limit
+            Most environments returned (1 to 1,000); `None` leaves it to the server (100).
+        cursor
+            A previous page's `next_cursor`. Send the same `deleted` with every page.
 
         Returns
         -------
-        list of Environment
-            Every readable environment.
+        Page of Environment
+            The environments, and the cursor of the next page (`None` on the last).
         """
-        params = {"deleted": "true"} if deleted else None
-        found = whole_list(self._transport, ROUTES["environments.list"], params=params)
-        return [_environment_from_json(item) for item in found.items]
+        response = self._transport.request(
+            ROUTES["environments.list"],
+            params=query_params(deleted="true" if deleted else None, limit=limit, cursor=cursor),
+        )
+        return page_of(response, _environment_from_json)
+
+    def iter(self, *, deleted: bool = False, page_size: int = 100) -> Iterator[Environment]:
+        """Yield every environment you may read, fetching pages as needed.
+
+        Parameters
+        ----------
+        deleted
+            List the deleted environments whose files are not deleted yet instead, each with its
+            `purge_after`.
+        page_size
+            Environments per request (1 to 1,000).
+
+        Returns
+        -------
+        Iterator of Environment
+            Each environment you may read, once; raises as `list` does.
+        """
+        return every_page(lambda cursor: self.list(deleted=deleted, limit=page_size, cursor=cursor))
 
     def delete(self, name: str, *, purge: bool = False) -> None:
         """Delete an environment: its tables can be restored with `restore` for a while.
@@ -301,7 +322,7 @@ class Environments:
         )
 
     def update_storage(
-        self, name: str, options: dict[str, str] | None = None, secret_ref: str | None = None
+        self, name: str, *, options: dict[str, str] | None = None, secret_ref: str | None = None
     ) -> Environment:
         """Update an environment's storage options and/or secret reference.
 

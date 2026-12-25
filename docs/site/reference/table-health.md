@@ -693,12 +693,12 @@ commit can judge, with the reason (empty from an older server).
 `Table.owner` (a `TableOwner` or `None`), `Table.created_at`, `Table.last_read_at`, `Table.readers_7d` and `Table.health_summary` (a `HealthSummary`, or `None` from an older server) hold the owner, the creation time, the last read, the readers of the last 7 days and the one word. [Table list](table-list.md) lists them for every table.
 
 `client.tables.health(...).signals` is a list of `HealthSignal`, or `None` from a server older
-than signals. `client.tables.health_signals(environment, "namespace.table", days=None, signal=None,
-column=None, limit=None, cursor=None)` returns one `HealthSignalPage` (`items`, `next_cursor`), and
+than signals. `client.tables.health_signals(environment, "namespace.table", *, days=None, signal=None,
+column=None, limit=None, cursor=None)` returns one `Page` (`items`, `next_cursor`), and
 `client.tables.iter_health_signals(...)` yields every observation across the pages.
 
-`client.tables.profiles.list(environment, "namespace.table", limit=None, cursor=None)` returns one
-`TableProfilePage` of `TableProfile` (without `columns`), `client.tables.profiles.iter(...)` yields
+`client.tables.profiles.list(environment, "namespace.table", *, limit=None, cursor=None)` returns one
+`Page` of `TableProfile` (without `columns`), `client.tables.profiles.iter(...)` yields
 every profile across the pages, and `client.tables.profiles.get(environment, "namespace.table",
 snapshot_id)` returns one `TableProfile` whose `columns` are `ColumnProfile`s, with `top` as
 `TopValue`s. `Table.drift` is a `TableDrift`, or `None`.

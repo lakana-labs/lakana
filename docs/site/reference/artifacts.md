@@ -569,14 +569,25 @@ class Artifacts:
         dir_fd: int | None = None,
     ) -> ArtifactVersion: ...
 
-    def list(self, environment: str, namespace: str | None = None) -> list[Artifact]: ...
+    def list(
+        self,
+        environment: str,
+        *,
+        namespace: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Page[Artifact]: ...
+
+    def iter(
+        self, environment: str, *, namespace: str | None = None, page_size: int = 100
+    ) -> Iterator[Artifact]: ...
 
     def get(self, environment: str, qualified_name: str) -> Artifact: ...
 
     def versions(self, environment: str, qualified_name: str) -> list[ArtifactVersion]: ...
 
     def version(
-        self, environment: str, qualified_name: str, version: int | None = None
+        self, environment: str, qualified_name: str, *, version: int | None = None
     ) -> ArtifactVersion: ...
 
     def download(
@@ -608,14 +619,14 @@ class Artifacts:
     def list_uploads(
         self,
         environment: str,
-        qualified_name: str | None = None,
         *,
-        limit: int = 100,
+        qualified_name: str | None = None,
+        limit: int | None = None,
         cursor: str | None = None,
-    ) -> ArtifactUploadPage: ...
+    ) -> Page[ArtifactUpload]: ...
 
     def iter_uploads(
-        self, environment: str, qualified_name: str | None = None, *, page_size: int = 100
+        self, environment: str, *, qualified_name: str | None = None, page_size: int = 100
     ) -> Iterator[ArtifactUpload]: ...
 ```
 

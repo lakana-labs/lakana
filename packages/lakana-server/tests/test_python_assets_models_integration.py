@@ -192,7 +192,7 @@ def test_train_then_predict(stack: Stack, wheelhouse: Path, tmp_path: Path) -> N
     stack.succeed(env, first_run.id)
     assert admin.artifacts.get(env, "models.slope").current_version == 1
     assert stack.sql(predictions, env) == [{"id": 1, "prediction": 2}, {"id": 2, "prediction": 4}]
-    first = admin.artifacts.version(env, "models.slope", 1)
+    first = admin.artifacts.version(env, "models.slope", version=1)
     assert (
         first.is_directory,
         first.file_count,
@@ -1274,7 +1274,7 @@ def _sql_as(stack: Stack, token: str, sql: str, environment: str) -> list[dict[s
         The rows.
     """
     with lakana.Client(stack.url, token, timeout=60.0) as client:
-        query = client.queries.submit(sql, environment)
+        query = client.queries.submit(environment, sql)
         stack.work()
         query.wait(timeout=30)
         return query.result().to_pylist()

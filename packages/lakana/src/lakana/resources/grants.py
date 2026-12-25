@@ -11,8 +11,8 @@ from collections.abc import Iterator
 from datetime import datetime
 from typing import Any, TypedDict, Unpack
 
-from lakana._http import HttpTransport, every_page, json_page, query_params
-from lakana._models import Grant, GrantPage
+from lakana._http import HttpTransport, check_environment, every_page, page_of, query_params
+from lakana._models import Grant, Page
 from lakana._routes import ROUTES
 from lakana.resources._override import override_params
 from lakana.resources._subject import subject_principal
@@ -50,7 +50,7 @@ def _grant_from_json(data: dict[str, Any]) -> Grant:
 
 
 class GrantFilters(TypedDict, total=False):
-    """The filters of a grants listing; each is optional, as in `Grants.list_page`."""
+    """The filters of a grants listing; each is optional, as in `Grants.list`."""
 
     principal_name: str | None
     group_name: str | None
@@ -60,15 +60,6 @@ class GrantFilters(TypedDict, total=False):
     namespace: str | None
     table: str | None
     kind: str | None
-
-
-_GrantList = list[Grant]
-"""Alias for `list[Grant]`, resolved at module scope.
-
-`Grants` defines a method named `list`, which shadows the builtin `list`
-for any bare `list[...]` annotation written *inside* the class body — this
-alias is resolved before that happens, and referenced by name instead.
-"""
 
 
 class Grants:
@@ -138,7 +129,7 @@ class Grants:
         Raises
         ------
         lakana.errors.ValidationError
-            If the given fields don't form a valid combination.
+            If the given fields don't form a valid combination, or `environment` is empty.
         lakana.errors.NotFound
             If the named principal, group, or securable does not exist.
         lakana.errors.Conflict
@@ -146,6 +137,7 @@ class Grants:
             securable (the message names that grant's id; nothing is created), or an access
             file manages the scope.
         """
+        check_environment(environment)
         response = self._transport.request(
             ROUTES["grants.create"],
             params=override_params(override_reason),
@@ -165,45 +157,6 @@ class Grants:
     def list(
         self,
         *,
-        limit: int | None = None,
-        cursor: str | None = None,
-        **filters: Unpack[GrantFilters],
-    ) -> _GrantList:
-        """List active grants, newest first; every filter is optional and they combine.
-
-        The grants of one page; `list_page` also returns the cursor of the next one, and
-        `iter` walks every page.
-
-        Parameters
-        ----------
-        limit
-            Most grants returned (1 to 1,000); `None` leaves it to the server (100).
-        cursor
-            A previous page's `next_cursor`. Send the same filters with every page.
-        **filters
-            The filters of `list_page`: `principal_name`, `group_name`, `action`, `role`,
-            `environment`, `namespace`, `table`, `kind`.
-
-        Returns
-        -------
-        list of Grant
-            Newest first.
-
-        Raises
-        ------
-        lakana.errors.ValidationError
-            If both `principal_name` and `group_name` are given, or both `role` and `action`,
-            an object filter has a gap, `action`, `role` or `kind` is unknown, `kind` is not
-            the object filter's kind, or `cursor` is not one the server issued for the grants
-            list.
-        lakana.errors.PermissionDenied
-            Without the `ADMIN` role on the instance.
-        """
-        return self.list_page(limit=limit, cursor=cursor, **filters).items
-
-    def list_page(
-        self,
-        *,
         principal_name: str | None = None,
         group_name: str | None = None,
         action: str | None = None,
@@ -214,7 +167,7 @@ class Grants:
         kind: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> GrantPage:
+    ) -> Page[Grant]:
         """List one page of grants, newest first, with the cursor of the next page.
 
         Parameters
@@ -244,8 +197,18 @@ class Grants:
 
         Returns
         -------
-        GrantPage
+        Page of Grant
             The grants, and the cursor for the next page (`None` on the last).
+
+        Raises
+        ------
+        lakana.errors.ValidationError
+            If both `principal_name` and `group_name` are given, or both `role` and `action`,
+            an object filter has a gap, `action`, `role` or `kind` is unknown, `kind` is not
+            the object filter's kind, or `cursor` is not one the server issued for the grants
+            list.
+        lakana.errors.PermissionDenied
+            Without the `ADMIN` role on the instance.
         """
         response = self._transport.request(
             ROUTES["grants.list"],
@@ -262,11 +225,7 @@ class Grants:
                 cursor=cursor,
             ),
         )
-        page = json_page(response)
-        return GrantPage(
-            items=[_grant_from_json(item) for item in page.items],
-            next_cursor=page.next_cursor,
-        )
+        return page_of(response, _grant_from_json)
 
     def iter(self, *, page_size: int = 100, **filters: Unpack[GrantFilters]) -> Iterator[Grant]:
         """Yield every matching grant, newest first, fetching pages as needed.
@@ -276,7 +235,7 @@ class Grants:
         page_size
             Grants per request (1 to 1,000).
         **filters
-            The filters of `list_page`: `principal_name`, `group_name`, `action`, `role`,
+            The filters of `list`: `principal_name`, `group_name`, `action`, `role`,
             `environment`, `namespace`, `table`, `kind`.
 
         Returns
@@ -284,7 +243,7 @@ class Grants:
         Iterator of Grant
             Each grant, once.
         """
-        return every_page(lambda cursor: self.list_page(limit=page_size, cursor=cursor, **filters))
+        return every_page(lambda cursor: self.list(limit=page_size, cursor=cursor, **filters))
 
     def revoke(self, grant_id: str, *, override_reason: str | None = None) -> None:
         """Revoke a grant.

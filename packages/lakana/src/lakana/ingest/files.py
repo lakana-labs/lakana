@@ -46,7 +46,7 @@ from lakana.ingest._errors import (
     safe_name,
 )
 
-__all__ = ["list", "read"]
+__all__ = ["DEFAULT_MAX_BYTES", "SOURCE_MODIFIED", "list", "read"]
 
 if TYPE_CHECKING:
     import httpx
@@ -54,7 +54,8 @@ if TYPE_CHECKING:
     from obstore.store import AzureStore, GCSStore, S3Store
 
 DEFAULT_MAX_BYTES = 256 * 1024 * 1024
-"""The default of `max_file_bytes` and `max_total_bytes`: the server's default write cap."""
+"""The default of `max_file_bytes` and `max_total_bytes`, in bytes: the server's default cap on
+one write."""
 DEFAULT_MAX_ROWS = 10_000_000
 """The default of `max_rows`: about the most rows of a narrow table the server's 256 MiB append
 takes, and the bound on what a compressed file (Parquet, a workbook) is decoded to."""

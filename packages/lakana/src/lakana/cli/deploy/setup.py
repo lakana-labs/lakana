@@ -17,6 +17,7 @@ from collections.abc import Callable
 from typing import TextIO
 
 import lakana
+from lakana._http import WHOLE_LIST_PAGE
 from lakana._models import Environment
 from lakana.errors import (
     AuthenticationError,
@@ -104,7 +105,7 @@ def run_setup(
             )
             return
     values = {"s3.access-key-id": access_key, "s3.secret-access-key": secret_key}
-    existing = {s.name: s for s in client.secrets.list(ENVIRONMENT)}
+    existing = {s.name: s for s in client.secrets.iter(ENVIRONMENT, page_size=WHOLE_LIST_PAGE)}
     if SECRET_NAME not in existing:
         client.secrets.create(ENVIRONMENT, SECRET_NAME, values)
         out.write(f"Created storage secret '{SECRET_NAME}'\n")

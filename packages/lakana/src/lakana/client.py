@@ -71,7 +71,7 @@ from lakana.resources.queries import Queries
 from lakana.resources.raw import Raw
 from lakana.resources.repositories import Repositories
 from lakana.resources.row_filters import RowFilters
-from lakana.resources.runs import Runs, Scheduler, Workers, worker_info
+from lakana.resources.runs import Runs, Scheduler, Workers, _worker_info
 from lakana.resources.saved_queries import SavedQueries
 from lakana.resources.secrets import Secrets
 from lakana.resources.sign_in import (
@@ -285,10 +285,10 @@ class Client:
     @overload
     def sql(
         self,
-        sql: str,
         environment: str,
-        timeout: float | None = None,
+        sql: str,
         *,
+        timeout: float | None = None,
         into: None = None,
         mode: None = None,
         incremental_key: str | None = None,
@@ -299,10 +299,10 @@ class Client:
     @overload
     def sql(
         self,
-        sql: str,
         environment: str,
-        timeout: float | None = None,
+        sql: str,
         *,
+        timeout: float | None = None,
         into: str,
         mode: str,
         incremental_key: str | None = None,
@@ -312,10 +312,10 @@ class Client:
 
     def sql(
         self,
-        sql: str,
         environment: str,
-        timeout: float | None = None,
+        sql: str,
         *,
+        timeout: float | None = None,
         into: str | None = None,
         mode: str | None = None,
         incremental_key: str | None = None,
@@ -326,10 +326,10 @@ class Client:
 
         Parameters
         ----------
-        sql
-            The SQL text to run.
         environment
             The environment to run the query against.
+        sql
+            The SQL text to run.
         timeout
             Seconds to wait for the query to finish before giving up, or `None` to wait
             indefinitely.
@@ -359,13 +359,14 @@ class Client:
         lakana.errors.QueryFailed
             If the query fails.
         lakana.errors.ValidationError
-            If the write options don't go together.
+            If the write options don't go together, or, before a request, if `environment` has
+            whitespace in it and `sql` has none, as when the two changed places.
         TimeoutError
             If `timeout` elapses before the query finishes.
         """
         run = self.queries.submit(
-            sql,
             environment,
+            sql,
             into=into,
             mode=mode,
             incremental_key=incremental_key,
@@ -655,7 +656,7 @@ class Client:
                 slots_total=detail["slots_total"],
                 memory_used_bytes=detail["memory_used_bytes"],
                 memory_limit_bytes=detail["memory_limit_bytes"],
-                workers=[worker_info(item) for item in detail["workers"]],
+                workers=[_worker_info(item) for item in detail["workers"]],
             ),
         )
 

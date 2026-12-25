@@ -14,7 +14,7 @@ from lakana.resources.queries import QueryRun
 _ResultList = list[CheckResult]
 
 
-def check_result_from_json(data: dict[str, Any]) -> CheckResult:
+def _check_result_from_json(data: dict[str, Any]) -> CheckResult:
     """Build a `CheckResult` from a `CheckResultOut` body.
 
     Parameters
@@ -89,9 +89,9 @@ class Checks:
             ROUTES["checks.for_run"],
             path_params={"env": environment, "run_id": run_id},
         )
-        return [check_result_from_json(item) for item in found.items]
+        return [_check_result_from_json(item) for item in found.items]
 
-    def rows(self, run_id: str, check: str, *, environment: str) -> QueryRun:
+    def rows(self, environment: str, run_id: str, check: str) -> QueryRun:
         """Queue the query that shows the rows a check found in a run.
 
         The rows are shown as they were then, also after the table was set back. The query is an
@@ -105,12 +105,12 @@ class Checks:
 
         Parameters
         ----------
+        environment
+            Environment name.
         run_id
             The run.
         check
             The check as `lakana check list` shows it: ``<namespace>.<table>/<check>``.
-        environment
-            Environment name.
 
         Returns
         -------
@@ -141,7 +141,7 @@ class Checks:
         environment: str,
         *,
         table: str | None = None,
-        limit: int = 50,
+        limit: int | None = None,
         cursor: str | None = None,
     ) -> CheckResultPage:
         """List one page of an environment's check results, newest first (needs `READ_ENVIRONMENT`).
@@ -156,14 +156,15 @@ class Checks:
         table
             Only this table's results (dotted name).
         limit
-            Results per page, between 1 and 1,000 inclusive.
+            Most results returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`, to fetch the page after it.
 
         Returns
         -------
         CheckResultPage
-            Up to `limit` results, and the cursor for the next page.
+            The results, how many are hidden from you, and the cursor of the next page (`None`
+            on the last).
 
         Raises
         ------
@@ -179,13 +180,13 @@ class Checks:
         )
         body = response.json()
         return CheckResultPage(
-            items=[check_result_from_json(item) for item in body["items"]],
+            items=[_check_result_from_json(item) for item in body["items"]],
             next_cursor=body["next_cursor"],
             hidden=body.get("hidden", 0),
         )
 
     def iter(
-        self, environment: str, *, table: str | None = None, page_size: int = 50
+        self, environment: str, *, table: str | None = None, page_size: int = 100
     ) -> Iterator[CheckResult]:
         """Yield every check result of an environment, newest first, fetching pages as needed.
 
@@ -196,7 +197,7 @@ class Checks:
         table
             Only this table's results (dotted name).
         page_size
-            Results per request, between 1 and 1,000 inclusive.
+            Results per request (1 to 1,000).
 
         Yields
         ------

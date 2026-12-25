@@ -754,12 +754,11 @@ def list_connections(
     if all_environments and env is not None:
         raise CliError("--all-environments lists every environment; leave out --env.")
     resource = state.client().connections
+    environment = None if all_environments else resolve_environment(state, env)
+    connections = list(resource.iter(environment, sort=sort, order=order))
+    columns = ["name", "kind", "address", "secret", "declared_by", "last_test"]
     if all_environments:
-        connections = list(resource.iter_all(sort=sort, order=order))
-        columns = ["name", "environment", "kind", "address", "secret", "declared_by", "last_test"]
-    else:
-        connections = list(resource.iter(resolve_environment(state, env), sort=sort, order=order))
-        columns = ["name", "kind", "address", "secret", "declared_by", "last_test"]
+        columns.insert(1, "environment")
     _output.emit(
         state,
         connections,

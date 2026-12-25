@@ -386,7 +386,7 @@ def test_describe_sends_only_the_given_fields_and_lang() -> None:
     client.tables.describe("dev", "gold.t", label="Ventes", lang="fr")
     assert json.loads(seen[0].content) == {"label": "Ventes"}
     assert dict(seen[0].url.params) == {"lang": "fr"}
-    client.tables.describe("dev", "gold.t", None)
+    client.tables.describe("dev", "gold.t", description=None)
     assert json.loads(seen[1].content) == {"description": None}
     assert dict(seen[1].url.params) == {}
     with pytest.raises(ValueError, match="give description, label or both; None removes an edit"):

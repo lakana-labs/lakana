@@ -8,6 +8,7 @@ from typing import Annotated
 
 import typer
 
+from lakana._http import WHOLE_LIST_PAGE
 from lakana.cli import _output
 from lakana.cli._state import CliError, confirm, parse_key_values, resolve_environment, state_of
 
@@ -239,7 +240,9 @@ def list_secrets(ctx: typer.Context, env: _ENV = None) -> None:
         The environment.
     """
     state = state_of(ctx)
-    secrets = state.client().secrets.list(resolve_environment(state, env))
+    secrets = list(
+        state.client().secrets.iter(resolve_environment(state, env), page_size=WHOLE_LIST_PAGE)
+    )
     _output.emit(
         state,
         secrets,
@@ -340,7 +343,7 @@ def bind(
     kind, target = chosen
     state = state_of(ctx)
     environment = resolve_environment(state, env)
-    secret = state.client().secrets.bind(environment, name, kind, target)
+    secret = state.client().secrets.bind(environment, name, kind, target=target)
     what = _use_text(kind, target, secret.use_target_url)
     if kind == "connection":
         what += "; it is now the secret the connection uses"

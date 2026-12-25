@@ -18,17 +18,18 @@ from lakana._http import (
     HttpTransport,
     csv_param,
     every_page,
-    json_page,
+    page_of,
     query_params,
+    request_list,
     retry_wait,
     route_of_a_newer_server,
     whole_list,
 )
 from lakana._models import (
     MaskedColumn,
+    Page,
     QueryEnvironment,
     QueryListEntry,
-    QueryListPage,
     QueryStatus,
     ResultColumn,
     ResultPage,
@@ -45,7 +46,6 @@ from lakana.errors import (
 ResultFileFormat = Literal["csv", "xlsx"]
 """The file formats the server makes of a whole result: CSV and a spreadsheet."""
 
-_EntryList = list[QueryListEntry]
 _EnvironmentList = list[QueryEnvironment]
 
 
@@ -65,7 +65,7 @@ def _int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def waiting_for_from_json(data: object) -> WaitingFor | None:
+def _waiting_for_from_json(data: object) -> WaitingFor | None:
     """Build a `WaitingFor` from the `waiting_for` value of a response body.
 
     A reason is only a help for the reader, so a value that cannot be read never fails a
@@ -159,7 +159,7 @@ def _status_from_json(data: dict[str, Any]) -> QueryStatus:
         schema_diff=data.get("schema_diff"),
         maintenance=data.get("maintenance"),
         error_cause=data.get("error_cause"),
-        waiting_for=waiting_for_from_json(data.get("waiting_for")),
+        waiting_for=_waiting_for_from_json(data.get("waiting_for")),
         origin=data.get("origin"),
         sql=data.get("sql"),
         created_at=_optional_time(data.get("created_at")),
@@ -201,7 +201,7 @@ def _entry_from_json(data: dict[str, Any]) -> QueryListEntry:
         started_at=None if started is None else datetime.fromisoformat(started),
         finished_at=None if finished is None else datetime.fromisoformat(finished),
         error_cause=data["error_cause"],
-        waiting_for=waiting_for_from_json(data.get("waiting_for")),
+        waiting_for=_waiting_for_from_json(data.get("waiting_for")),
         environment=data.get("environment"),
         origin=data.get("origin"),
     )
@@ -213,7 +213,7 @@ def _list_params(
     submitter: str | None,
     origin: str | Sequence[str] | None,
     since: datetime | None,
-    limit: int,
+    limit: int | None,
     cursor: str | None,
 ) -> dict[str, object]:
     """Build the query parameters of the query lists.
@@ -249,6 +249,22 @@ def _list_params(
         limit=limit,
         cursor=cursor,
     )
+
+
+def _has_whitespace(text: str) -> bool:
+    """Tell whether a text has whitespace anywhere in it.
+
+    Parameters
+    ----------
+    text
+        The text.
+
+    Returns
+    -------
+    bool
+        Whether it does.
+    """
+    return any(character.isspace() for character in text)
 
 
 def _write_target(
@@ -294,7 +310,7 @@ def _write_target(
 
 
 _LIST_ALL_INSTEAD = "list one environment with `lakana query list --env ENV`"
-"""What to do instead of `Queries.list_all` against a server without `GET /api/v1/queries`."""
+"""What to do instead of `Queries.list()` of every environment against a server without it."""
 
 _ENVIRONMENTS_INSTEAD = "see the environments with `lakana env list`"
 """What to do instead of `Queries.environments` against a server without that route."""
@@ -379,6 +395,7 @@ class QueryRun:
 
     def wait(
         self,
+        *,
         timeout: float | None = None,
         poll_interval: float = 0.25,
         max_interval: float = 2.0,
@@ -695,22 +712,26 @@ class Queries:
     def __init__(self, transport: HttpTransport) -> None:
         self._transport = transport
 
-    # `list`, `list_page`, `list_all` and `iter_all` take the same filters and each documents
-    # them: a public method states its own parameters.
+    # `list` and `iter` take the same filters and each documents them: a public method states its
+    # own parameters.
     # jscpd:ignore-start
     def list(
         self,
-        environment: str,
+        environment: str | None = None,
         *,
         include_ended: bool = False,
         status: str | Sequence[str] | None = None,
         submitter: str | None = None,
         origin: str | Sequence[str] | None = None,
         since: datetime | None = None,
-        limit: int = 100,
+        limit: int | None = None,
         cursor: str | None = None,
-    ) -> _EntryList:
-        """List the queries of an environment: running, then queued, then (optionally) ended.
+    ) -> Page[QueryListEntry]:
+        """List one page of queries: running, then queued, then (optionally) ended.
+
+        `iter` walks every page. Without `environment`, the list spans the environments where
+        you hold `SUBMIT_QUERY` or `MANAGE_ENVIRONMENT`; one where you hold neither is left out,
+        so that list is never refused for a missing right. Each entry names its `environment`.
 
         With `SUBMIT_QUERY` you see the queries you submitted (a task token: its own); with
         `MANAGE_ENVIRONMENT` on the environment, everyone's. A row never holds the SQL text, an
@@ -718,13 +739,12 @@ class Queries:
         Running queries come first, longest running first, then queued ones in the order they
         will be taken, with the reason each waits in `waiting_for`; with `include_ended`, then
         the queries that ended in the last 24 hours (or since `since`), newest first. `limit`
-        cuts that order. `status`, `submitter` and `origin` only narrow what you may see;
-        `list_page` also returns the cursor of the next page.
+        cuts that order. `status`, `submitter` and `origin` only narrow what you may see.
 
         Parameters
         ----------
         environment
-            The environment.
+            The environment; `None` for every environment you may query.
         include_ended
             Also list the queries that ended in the last 24 hours (or since `since`).
         status
@@ -740,173 +760,41 @@ class Queries:
             List the queries that ended at or after this time, of any age, instead of those
             of the last 24 hours, with or without `include_ended`. It needs a time zone.
         limit
-            Most entries returned (1 to 1,000).
+            Most entries returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
             A previous page's `next_cursor`. Send the same filters with every page.
 
         Returns
         -------
-        list of QueryListEntry
-            The entries, in the order above.
-
-        Raises
-        ------
-        lakana.errors.PermissionDenied
-            If you may not submit queries in this environment.
-        lakana.errors.NotFound
-            If the environment does not exist.
-        lakana.errors.ValidationError
-            If `limit` is outside 1 to 1,000, a status or an origin is unknown, `since` has no
-            time zone, or `cursor` is not one the server issued for the queries list.
-        """
-        return self.list_page(
-            environment,
-            include_ended=include_ended,
-            status=status,
-            submitter=submitter,
-            origin=origin,
-            since=since,
-            limit=limit,
-            cursor=cursor,
-        ).items
-
-    def list_page(
-        self,
-        environment: str,
-        *,
-        include_ended: bool = False,
-        status: str | Sequence[str] | None = None,
-        submitter: str | None = None,
-        origin: str | Sequence[str] | None = None,
-        since: datetime | None = None,
-        limit: int = 100,
-        cursor: str | None = None,
-    ) -> QueryListPage:
-        """List one page of the queries of an environment, with the cursor of the next page.
-
-        Parameters
-        ----------
-        environment
-            The environment.
-        include_ended
-            Also list the queries that ended in the last 24 hours (or since `since`).
-        status
-            Only queries in this status or one of these (``queued``, ``running``,
-            ``succeeded``, ``failed``, ``cancelled``).
-        submitter
-            Only the queries submitted by the principal with this name.
-        origin
-            Only queries of this origin or one of these (``written``, ``preview``, ``check``,
-            ``write``, ``maintenance``, ``task``).
-        since
-            List the queries that ended at or after this time, of any age, instead of those
-            of the last 24 hours, with or without `include_ended`. It needs a time zone.
-        limit
-            Most entries returned (1 to 1,000).
-        cursor
-            A previous page's `next_cursor`. Send the same filters with every page.
-
-        Returns
-        -------
-        QueryListPage
-            The entries in the order of `list`, and the cursor for the next page (`None` on
-            the last).
-
-        Raises
-        ------
-        lakana.errors.PermissionDenied
-            If you may not submit queries in this environment.
-        lakana.errors.NotFound
-            If the environment does not exist.
-        lakana.errors.ValidationError
-            If `limit` is outside 1 to 1,000, a status or an origin is unknown, `since` has no
-            time zone, or `cursor` is not one the server issued for the queries list.
-        """
-        response = self._transport.request(
-            ROUTES["queries.list"],
-            path_params={"env": environment},
-            params=_list_params(include_ended, status, submitter, origin, since, limit, cursor),
-        )
-        page = json_page(response)
-        return QueryListPage(
-            items=[_entry_from_json(item) for item in page.items],
-            next_cursor=page.next_cursor,
-        )
-
-    def list_all(
-        self,
-        *,
-        environment: str | None = None,
-        include_ended: bool = False,
-        status: str | Sequence[str] | None = None,
-        submitter: str | None = None,
-        origin: str | Sequence[str] | None = None,
-        since: datetime | None = None,
-        limit: int = 100,
-        cursor: str | None = None,
-    ) -> QueryListPage:
-        """List one page of the queries of every environment you may query.
-
-        The environments are those where you hold `SUBMIT_QUERY` or `MANAGE_ENVIRONMENT`; one
-        where you hold neither is left out, so this is never refused for a missing right. Where
-        you hold `MANAGE_ENVIRONMENT` you see everyone's queries, elsewhere your own. The order
-        is that of `list`, over all those environments, and each entry names its
-        `environment`. With `environment`, this is `list_page` of that environment.
-
-        Parameters
-        ----------
-        environment
-            Only this environment; then a missing right or environment is refused as by `list`.
-        include_ended
-            Also list the queries that ended in the last 24 hours (or since `since`).
-        status
-            Only queries in this status or one of these (``queued``, ``running``,
-            ``succeeded``, ``failed``, ``cancelled``).
-        submitter
-            Only the queries submitted by the principal with this name.
-        origin
-            Only queries of this origin or one of these (``written``, ``preview``, ``check``,
-            ``write``, ``maintenance``, ``task``).
-        since
-            List the queries that ended at or after this time, of any age, instead of those
-            of the last 24 hours, with or without `include_ended`. It needs a time zone.
-        limit
-            Most entries returned (1 to 1,000).
-        cursor
-            A previous page's `next_cursor` of this list. Send the same filters with every page.
-
-        Returns
-        -------
-        QueryListPage
-            The entries, and the cursor for the next page (`None` on the last).
+        Page of QueryListEntry
+            The entries, in the order above, and the cursor of the next page (`None` on the last).
 
         Raises
         ------
         lakana.errors.PermissionDenied
             With `environment`, if you may not submit queries there.
         lakana.errors.NotFound
-            With `environment`, if it does not exist; or, with a sentence saying so, if the
-            server is older than this package and has no `GET /api/v1/queries`.
+            With `environment`, if it does not exist; without it, with a sentence saying so, if
+            the server is older than this package and has no `GET /api/v1/queries`.
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 1,000, a status or an origin is unknown, `since` has no
-            time zone, or `cursor` is not one the server issued for this list.
+            If `environment` is empty, `limit` is outside 1 to 1,000, a status or an origin is
+            unknown, `since` has no time zone, or `cursor` is not one the server issued for this
+            list.
         """
-        params = _list_params(include_ended, status, submitter, origin, since, limit, cursor)
-        with route_of_a_newer_server("GET /api/v1/queries", _LIST_ALL_INSTEAD):
-            response = self._transport.request(
-                ROUTES["queries.list_all"],
-                params=query_params(environment=environment, **params),
-            )
-        body = response.json()
-        return QueryListPage(
-            items=[_entry_from_json(item) for item in body["items"]],
-            next_cursor=body["next_cursor"],
+        response = request_list(
+            self._transport,
+            one=ROUTES["queries.list"],
+            every=ROUTES["queries.list_all"],
+            environment=environment,
+            params=_list_params(include_ended, status, submitter, origin, since, limit, cursor),
+            instead=_LIST_ALL_INSTEAD,
         )
+        return page_of(response, _entry_from_json)
 
-    def iter_all(
+    def iter(
         self,
-        *,
         environment: str | None = None,
+        *,
         include_ended: bool = False,
         status: str | Sequence[str] | None = None,
         submitter: str | None = None,
@@ -914,12 +802,12 @@ class Queries:
         since: datetime | None = None,
         page_size: int = 100,
     ) -> Iterator[QueryListEntry]:
-        """Yield every query of every environment you may query, fetching pages as needed.
+        """Yield every query of an environment, or of every environment, page by page.
 
         Parameters
         ----------
         environment
-            Only this environment.
+            The environment; `None` for every environment you may query.
         include_ended
             Also the queries that ended in the last 24 hours (or since `since`).
         status
@@ -934,20 +822,14 @@ class Queries:
         page_size
             Entries per request (1 to 1,000).
 
-        Yields
-        ------
-        QueryListEntry
-            Each entry, once, in the order of `list_all`.
-
-        Raises
-        ------
-        lakana.errors.NotFound
-            As `list_all`: with `environment`, if it does not exist, or if the server is older
-            than this package and has no `GET /api/v1/queries`.
+        Returns
+        -------
+        Iterator of QueryListEntry
+            Each entry, once, in the order of `list`; raises as `list` does.
         """
-        yield from every_page(
-            lambda cursor: self.list_all(
-                environment=environment,
+        return every_page(
+            lambda cursor: self.list(
+                environment,
                 include_ended=include_ended,
                 status=status,
                 submitter=submitter,
@@ -982,8 +864,8 @@ class Queries:
 
     def submit(
         self,
-        sql: str,
         environment: str,
+        sql: str,
         *,
         into: str | None = None,
         mode: str | None = None,
@@ -996,10 +878,10 @@ class Queries:
 
         Parameters
         ----------
-        sql
-            The SQL text to run.
         environment
             The environment to run the query against.
+        sql
+            The SQL text to run.
         into
             Write the result into this table or view.
         mode
@@ -1029,8 +911,17 @@ class Queries:
             If the environment does not exist.
         lakana.errors.ValidationError
             If the write options don't go together, or `batch_rows` is out of range, comes
-            with `into`, or comes from anything but a task's token.
+            with `into`, or comes from anything but a task's token; and, before a request, if
+            `environment` has whitespace in it and `sql` has none, as when the two changed
+            places.
         """
+        if _has_whitespace(environment) and not _has_whitespace(sql):
+            raise ValidationError(
+                "The environment and the SQL text look swapped: the first argument has "
+                "whitespace in it and the second has none. The environment comes first: "
+                "sql('dev', 'SELECT 1'). If they are in that order, write the SQL text with a "
+                "space in it."
+            )
         body: dict[str, object] = {"sql": sql}
         target = _write_target(into, mode, incremental_key, evolve_schema)
         if target is not None:
@@ -1044,15 +935,15 @@ class Queries:
         )
         return QueryRun(self._transport, id=response.json()["query_id"], environment=environment)
 
-    def get(self, query_id: str, environment: str) -> QueryRun:
+    def get(self, environment: str, query_id: str) -> QueryRun:
         """Build a handle for an already-submitted query.
 
         Parameters
         ----------
-        query_id
-            The query's id.
         environment
             The environment the query runs against.
+        query_id
+            The query's id.
 
         Returns
         -------
@@ -1062,15 +953,15 @@ class Queries:
         """
         return QueryRun(self._transport, id=query_id, environment=environment)
 
-    def cancel(self, query_id: str, environment: str) -> QueryStatus:
-        """Cancel a query by id; the same call as `get(query_id, environment).cancel()`.
+    def cancel(self, environment: str, query_id: str) -> QueryStatus:
+        """Cancel a query by id; the same call as `get(environment, query_id).cancel()`.
 
         Parameters
         ----------
-        query_id
-            The query's id.
         environment
             The environment the query runs against.
+        query_id
+            The query's id.
 
         Returns
         -------
@@ -1087,4 +978,4 @@ class Queries:
             If the query is the write of a pipeline task (cancel the run) or a maintenance run
             that has started.
         """
-        return self.get(query_id, environment).cancel()
+        return self.get(environment, query_id).cancel()

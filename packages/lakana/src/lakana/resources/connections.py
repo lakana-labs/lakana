@@ -12,19 +12,19 @@ from lakana._http import (
     HttpTransport,
     every_page,
     query_params,
+    request_list,
     route_of_a_newer_server,
     whole_list,
 )
 from lakana._models import (
     Connection,
     ConnectionEnvironment,
-    ConnectionPage,
     ConnectionRunFailure,
     ConnectionTest,
     DeclaringAsset,
     LastConnectionTest,
+    Page,
     QueuedConnectionTest,
-    QueuedConnectionTestPage,
 )
 from lakana._routes import ROUTES
 from lakana.errors import InvalidResponse
@@ -36,7 +36,7 @@ KINDS_SINCE = date(2026, 12, 23)
 """The day the old spellings were deprecated."""
 
 _LIST_ALL_INSTEAD = "list one environment with `lakana connection list --env ENV`"
-"""What to do instead of `Connections.list_all` against a server without that route."""
+"""What to do instead of `Connections.list()` of every environment against a server without it."""
 
 _ENVIRONMENTS_INSTEAD = "see the environments with `lakana env list`"
 """What to do instead of `Connections.environments` against a server without that route."""
@@ -226,8 +226,8 @@ def _connection_test_from_json(data: object) -> ConnectionTest:
         raise InvalidResponse(_ODD_ANSWER.format(what="a connection test")) from None
 
 
-def _page_from_json(data: dict[str, Any]) -> ConnectionPage:
-    """Build a `ConnectionPage` from a `ConnectionPage` body.
+def _page_from_json(data: dict[str, Any]) -> Page[Connection]:
+    """Build a `Page` from a `ConnectionPage` body.
 
     Parameters
     ----------
@@ -236,7 +236,7 @@ def _page_from_json(data: dict[str, Any]) -> ConnectionPage:
 
     Returns
     -------
-    ConnectionPage
+    Page of Connection
         The page.
 
     Raises
@@ -247,7 +247,7 @@ def _page_from_json(data: dict[str, Any]) -> ConnectionPage:
     items, cursor = data.get("items"), data.get("next_cursor")
     if not isinstance(items, list) or not (cursor is None or isinstance(cursor, str)):
         raise InvalidResponse(_ODD_ANSWER.format(what="the connections"))
-    return ConnectionPage(items=[_connection_from_json(item) for item in items], next_cursor=cursor)
+    return Page(items=[_connection_from_json(item) for item in items], next_cursor=cursor)
 
 
 def _environments_from_json(data: object) -> list[ConnectionEnvironment]:
@@ -286,8 +286,8 @@ def _environments_from_json(data: object) -> list[ConnectionEnvironment]:
         raise InvalidResponse(_ODD_ANSWER.format(what="the environments")) from None
 
 
-def _queued_page_from_json(data: dict[str, Any]) -> QueuedConnectionTestPage:
-    """Build a `QueuedConnectionTestPage` from a `ConnectionQueuedTestPage` body.
+def _queued_page_from_json(data: dict[str, Any]) -> Page[QueuedConnectionTest]:
+    """Build a `Page` from a `ConnectionQueuedTestPage` body.
 
     A field this SDK does not know is ignored.
 
@@ -298,7 +298,7 @@ def _queued_page_from_json(data: dict[str, Any]) -> QueuedConnectionTestPage:
 
     Returns
     -------
-    QueuedConnectionTestPage
+    Page of QueuedConnectionTest
         The page.
 
     Raises
@@ -310,7 +310,7 @@ def _queued_page_from_json(data: dict[str, Any]) -> QueuedConnectionTestPage:
         items, cursor = data["items"], data["next_cursor"]
         assert isinstance(items, list)  # nosec B101 -- an untrusted answer; caught just below
         assert cursor is None or isinstance(cursor, str)  # nosec B101 -- as above
-        return QueuedConnectionTestPage(
+        return Page(
             items=[
                 QueuedConnectionTest(
                     connection=str(item["connection"]),
@@ -485,19 +485,23 @@ class Connections:
 
     def list(
         self,
-        environment: str,
+        environment: str | None = None,
         *,
         limit: int | None = None,
         cursor: str | None = None,
         sort: str | None = None,
         order: str | None = None,
-    ) -> ConnectionPage:
-        """List one page of an environment's connections, newest first.
+    ) -> Page[Connection]:
+        """List one page of the connections of an environment, or of every one, newest first.
+
+        `iter` walks every page. Without `environment`, the list spans the environments where
+        you hold `READ_ENVIRONMENT`; one where you do not is left out, so that list is never
+        refused for a missing right. Each connection names its `environment`.
 
         Parameters
         ----------
         environment
-            The environment.
+            The environment; `None` for every environment you may read.
         limit
             Most connections returned (1 to 1,000); `None` leaves it to the server (100).
         cursor
@@ -512,115 +516,44 @@ class Connections:
 
         Returns
         -------
-        ConnectionPage
-            The connections, and the cursor of the next page (`None` on the last).
-        """
-        response = self._transport.request(
-            ROUTES["connections.list"],
-            path_params={"environment_name": environment},
-            params=query_params(limit=limit, cursor=cursor, sort=sort, order=order),
-        )
-        return _page_from_json(_object(response, "the connections"))
-
-    def iter(
-        self,
-        environment: str,
-        *,
-        page_size: int = 100,
-        sort: str | None = None,
-        order: str | None = None,
-    ) -> Iterator[Connection]:
-        """Yield every connection of an environment, newest first, fetching pages as needed.
-
-        Parameters
-        ----------
-        environment
-            The environment.
-        sort
-            The sort, as `list` takes it.
-        order
-            ``asc`` or ``desc``, as `list` takes it.
-        page_size
-            Connections per request (1 to 1,000).
-
-        Returns
-        -------
-        Iterator of Connection
-            Each connection, once.
-        """
-        return every_page(
-            lambda cursor: self.list(
-                environment, limit=page_size, cursor=cursor, sort=sort, order=order
-            )
-        )
-
-    def list_all(
-        self,
-        *,
-        environment: str | None = None,
-        limit: int | None = None,
-        cursor: str | None = None,
-        sort: str | None = None,
-        order: str | None = None,
-    ) -> ConnectionPage:
-        """List one page of the connections of every environment you may read, newest first.
-
-        The environments are those where you hold `READ_ENVIRONMENT`; one where you do not is
-        left out, so this is never refused for a missing right. Each connection names its
-        `environment`. With `environment`, this is `list` of that environment.
-
-        Parameters
-        ----------
-        environment
-            Only this environment; then a missing right or environment is refused as by `list`.
-        limit
-            Most connections returned (1 to 1,000); `None` leaves it to the server (100).
-        cursor
-            A previous page's `next_cursor` of this list.
-        sort
-            The sort, as `list` takes it.
-        order
-            ``asc`` or ``desc``, as `list` takes it.
-
-        Returns
-        -------
-        ConnectionPage
+        Page of Connection
             The connections, and the cursor of the next page (`None` on the last).
 
         Raises
         ------
         lakana.errors.PermissionDenied
-            With a task's token; with `environment`, also if you may not read it.
+            With `environment`, if you may not read it; without it, with a task's token.
         lakana.errors.NotFound
-            With `environment`, if it does not exist; or, with a sentence saying so, if the
-            server is older than this package and has no `GET /api/v1/connections`.
+            With `environment`, if it does not exist; without it, with a sentence saying so, if
+            the server is older than this package and has no `GET /api/v1/connections`.
         lakana.errors.ValidationError
-            If `limit` is outside 1 to 1,000 or `cursor` is not one the server issued for this
-            list.
+            If `environment` is empty, `limit` is outside 1 to 1,000 or `cursor` is not one the
+            server issued for this list.
         """
-        with route_of_a_newer_server("GET /api/v1/connections", _LIST_ALL_INSTEAD):
-            response = self._transport.request(
-                ROUTES["connections.list_all"],
-                params=query_params(
-                    environment=environment, limit=limit, cursor=cursor, sort=sort, order=order
-                ),
-            )
+        response = request_list(
+            self._transport,
+            one=ROUTES["connections.list"],
+            every=ROUTES["connections.list_all"],
+            environment=environment,
+            params=query_params(limit=limit, cursor=cursor, sort=sort, order=order),
+            instead=_LIST_ALL_INSTEAD,
+        )
         return _page_from_json(_object(response, "the connections"))
 
-    def iter_all(
+    def iter(
         self,
-        *,
         environment: str | None = None,
+        *,
         page_size: int = 100,
         sort: str | None = None,
         order: str | None = None,
     ) -> Iterator[Connection]:
-        """Yield every connection of every environment you may read, fetching pages as needed.
+        """Yield every connection of an environment, or of every environment, page by page.
 
         Parameters
         ----------
         environment
-            Only this environment.
+            The environment; `None` for every environment you may read.
         sort
             The sort, as `list` takes it.
         order
@@ -631,11 +564,11 @@ class Connections:
         Returns
         -------
         Iterator of Connection
-            Each connection, once, in the order of `list_all`.
+            Each connection, once, in the order of `list`; raises as `list` does.
         """
         return every_page(
-            lambda cursor: self.list_all(
-                environment=environment, limit=page_size, cursor=cursor, sort=sort, order=order
+            lambda cursor: self.list(
+                environment, limit=page_size, cursor=cursor, sort=sort, order=order
             )
         )
 
@@ -839,7 +772,7 @@ class Connections:
 
     def queue_tests(
         self, environment: str, *, limit: int | None = None, cursor: str | None = None
-    ) -> QueuedConnectionTestPage:
+    ) -> Page[QueuedConnectionTest]:
         """Queue a test of every connection on one page of an environment's list (Test all).
 
         Needs `MANAGE_CONNECTION` in the environment. The pages go in the order of `list`, newest
@@ -858,7 +791,7 @@ class Connections:
 
         Returns
         -------
-        QueuedConnectionTestPage
+        Page of QueuedConnectionTest
             A test for each connection of the page, and the cursor of the next (`None` on the
             last).
 

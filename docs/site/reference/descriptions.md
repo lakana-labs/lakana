@@ -142,7 +142,7 @@ A translation edit does not need a translation file; the language then appears i
 
 ## SDK
 
-`client.tables.describe(environment, "namespace.table", description, label=…, column=None,
+`client.tables.describe(environment, "namespace.table", *, description=…, label=…, column=None,
 lang=None, label_language=None)` returns the `Table`, with its texts in `lang` (or your usual
 language). Pass `description`, `label` or both; a field left out stays as it is, and `None` resets
 its edit. Passing neither raises `ValueError("give description, label or both; None removes an

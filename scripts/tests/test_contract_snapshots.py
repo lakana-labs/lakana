@@ -689,8 +689,16 @@ def test_the_functions_of_the_documented_modules_are_in_the_sdk_snapshot() -> No
         assert committed[key]["kind"] == "function", key
     assert committed["lakana.ingest.rest.PageNumber"]["kind"] == "data class"
     assert committed["lakana.ingest.connections.Endpoint"]["kind"] == "data class"
-    assert "data class Endpoint" not in committed
-    assert "lakana.ml.check_param" not in committed  # a helper `__all__` leaves out
+    assert committed["lakana.ingest.UsageError"] == {
+        "kind": "error",
+        "base": "lakana.ingest.IngestError",
+    }
+    assert committed["lakana.ingest.files.SOURCE_MODIFIED"]["value"] == "_source_modified"
+    assert committed["lakana.ingest.files.DEFAULT_MAX_BYTES"]["kind"] == "value"
+    # `lakana.types` names every data class, also one the package exports itself.
+    assert committed["lakana.types.QueryRun"]["kind"] == "class"
+    assert committed["lakana.types.SavedQuery"] == {"kind": "alias", "of": "lakana.SavedQuery"}
+    assert not [key for key in committed if key.startswith(("data class ", "lakana.resources."))]
 
 
 class _Listed:
