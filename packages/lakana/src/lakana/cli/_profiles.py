@@ -21,6 +21,7 @@ from typing import Any
 
 from lakana._config import _read_profile_file, validate_profile_document
 from lakana._shown_url import without_credentials
+from lakana.cli import _output
 from lakana.cli._filelock import LockTimeout, locked
 from lakana.errors import ConfigError
 
@@ -395,7 +396,8 @@ def _known(data: dict[str, Any], name: str) -> dict[str, Any]:
         raise CliError(
             f"No profile named {name!r}",
             6,
-            hint=f"see 'lakana profile list', or add it with 'lakana login --profile {name}'",
+            hint="see 'lakana profile list', or add it: "
+            f"lakana login --profile {_output.shell_word(name)}",
             kind="NotFound",
         )
     return profiles

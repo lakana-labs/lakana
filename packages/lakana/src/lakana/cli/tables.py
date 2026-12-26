@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -955,7 +954,7 @@ def get(ctx: typer.Context, name: str, lang: _LANG = None, env: _ENV = None) -> 
         _output.emit(
             state,
             f"{_output.inline(name)} is an artifact. See its versions with: "
-            f"lakana artifact version list {shlex.quote(_output.inline(name))}",
+            f"lakana artifact version list {_output.shell_word(name)}",
         )
         return
     _output.emit(state, table, columns=[*_GET_COLUMNS, "metadata_location"], derived=_DERIVED)
@@ -966,8 +965,8 @@ def get(ctx: typer.Context, name: str, lang: _LANG = None, env: _ENV = None) -> 
         _output.emit(
             state,
             f"This table {_retention.expiry_text(table.expires_at)}. Keep it with: lakana table "
-            f"retention {shlex.quote(_output.inline(name))} --env "
-            f"{shlex.quote(_output.inline(environment))} --never",
+            f"retention {_output.shell_word(name)} --env "
+            f"{_output.shell_word(environment)} --never",
         )
     _emit_defined_by(state, table)
     _emit_texts(state, table)
@@ -1147,8 +1146,8 @@ def _maintenance_line(health: TableHealth, environment: str, name: str) -> str:
     if last is None:
         return (
             "Last maintenance: none yet. Run it with: "
-            f"lakana table maintain {shlex.quote(_output.inline(name))} "
-            f"--env {shlex.quote(_output.inline(environment))}"
+            f"lakana table maintain {_output.shell_word(name)} "
+            f"--env {_output.shell_word(environment)}"
         )
     line = (
         f"Last maintenance: {_utc(last.finished_at)}, {last.status}. "
@@ -1626,11 +1625,12 @@ def delete(
         )
         return
     namespace = name.rsplit(".", 1)[0]
+    env_word = _output.shell_word(environment)
     _output.done(
         state,
         f"{deleted}. Restore it during the undo period with "
-        f"`lakana table undrop {_output.inline(name)} --env {_output.inline(environment)}`; "
-        f"`lakana table list {_output.inline(namespace)} --env {_output.inline(environment)} "
+        f"`lakana table undrop {_output.shell_word(name)} --env {env_word}`; "
+        f"`lakana table list {_output.shell_word(namespace)} --env {env_word} "
         "--dropped` shows until when.",
     )
 
@@ -1798,7 +1798,8 @@ def rebuild(
     _output.done(
         state,
         f"Dropped {_output.inline(environment)}/{_output.inline(name)} and queued run {run} of "
-        f"{where}. Follow it with `lakana runs show {run} --env {_output.inline(environment)}`.",
+        f"{where}. Follow it with `lakana runs show {run} --env "
+        f"{_output.shell_word(environment)}`.",
         rebuilt,
     )
 

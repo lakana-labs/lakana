@@ -162,7 +162,8 @@ in-process worker: "in-process worker" in older text means one *command*,
 not one process, so user SQL still never runs inside the API. The catalog is SQLite in WAL
 journal mode (`lakana_core.db.create_engine` turns on WAL and a busy timeout on every SQLite
 **file** connection, not in-memory SQLite or Postgres), so the server and worker can share
-one database file without "database is locked" errors, and storage is a `file://` lake
+one database file: a write waits up to 30 s for the other process's lock, and one no request
+depends on (when a token or a session was last used) 1 s, then it is left out. Storage is a `file://` lake
 under the data directory. The worker has a memory watchdog (`LAKANA_WORKER__MEMORY_LIMIT`, default 4GB; Linux measures the
 worker and its descendants, macOS the worker only, Windows nothing). A worker that exceeds it first kills its largest query child or Python task process tree (Linux), and exits
 with code 75 only if it is still over the limit afterwards or nothing endable was running, and the supervisor restarts it (at most 3 times in 5 minutes), printing one line

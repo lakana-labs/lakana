@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from lakana_core.identifiers import command_word
 from lakana_core.projects.manifest import job_on_deploy, manifest_jobs
 
 OUTCOME_PENDING = "pending"
@@ -111,7 +112,10 @@ def run_it_yourself(job: str, repository: str, environment: str) -> str:
     str
         ``lakana job run JOB --repo REPO --env ENV`` in backticks.
     """
-    return f"`lakana job run {job} --repo {repository} --env {environment}`"
+    return (
+        f"`lakana job run {command_word(job)} --repo {command_word(repository)} "
+        f"--env {command_word(environment)}`"
+    )
 
 
 def lost_message(job: str, repository: str, environment: str) -> str:
@@ -136,8 +140,10 @@ def lost_message(job: str, repository: str, environment: str) -> str:
     """
     return (
         f"job `{job}` may not have been started: the worker stopped before it recorded the "
-        f"start. Look for its run first with `lakana runs list --env {environment} --repo "
-        f"{repository} --trigger deploy --job {job}`; if there is none, start it with "
+        f"start. Look for its run first with `lakana runs list --env {command_word(environment)} "
+        "--repo "
+        f"{command_word(repository)} --trigger deploy --job {command_word(job)}`; if there is "
+        "none, start it with "
         f"{run_it_yourself(job, repository, environment)}."
     )
 

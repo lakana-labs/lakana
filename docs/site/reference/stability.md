@@ -3,15 +3,15 @@
 This page says which parts of Lakana you can build on, what Lakana promises about each of them
 from v1.0.0, what counts as a breaking change, and how a removal is announced before it happens.
 It covers every public surface: the REST API, the Python SDK, the command line, the project
-files, the settings, the stored formats and the tools for AI agents.
+files, the settings, the stored formats, the deep links of the web interface and the tools for AI
+agents.
 
 ## When it applies
 
 - **Before v1.0.0**, Lakana is at 0.x and a minor release (0.N.0) may break any of these
   surfaces, but only openly: the change is marked breaking, its `BREAKING CHANGE:` entry in the
   changelog says what changed and how to migrate, and the release's [upgrade
-  notes](../explanation/upgrades.md) say what to do. The surfaces are being brought to one set of
-  rules before v1.0.0, so expect such changes until then.
+  notes](../explanation/upgrades.md) say what to do.
 - **From v1.0.0**, a minor or a patch release never breaks a covered surface. A breaking change
   waits for the next major release, and what it removes is deprecated first
   ([Deprecations](#deprecations)).
@@ -28,6 +28,8 @@ files, the settings, the stored formats and the tools for AI agents.
 | Project files | `lakana.yaml`, asset headers and decorators, checks, access files, templates | [Project layout](project-layout.md), [The access file](access-file.md) |
 | Settings | every `LAKANA_*` setting and its environment variable name | [Settings](settings.md) |
 | Stored formats | what Lakana writes that a client can read | [Stored names](stored-names.md) and below |
+| Notifications | the fields of the message that a job sends in the `json` format, and its signature | [The fields of a json message](../how-to/get-told-when-a-job-fails.md#the-fields-of-a-json-message) |
+| Deep links | the addresses of a table, a run, a query and a model version in the web interface | [Deep links](deep-links.md) |
 | Tools for AI agents | the tools of Lakana's MCP server, once it ships | below |
 
 ### REST API
@@ -105,10 +107,9 @@ a way that changes what an instance does.
 
 **Additive:** a new setting whose default keeps the behaviour of an instance that does not set it.
 
-Since 0.26.0 each setting has one name, used everywhere, and the web interface is on by default
-(`LAKANA_UI__ENABLED=false` turns it off). A name from before that release stops the start of every
-process, with a text that names the new one
-([Upgrade policy](../explanation/upgrades.md)).
+Each setting has one name, used everywhere, and the web interface is on by default
+(`LAKANA_UI__ENABLED=false` turns it off). A name that Lakana no longer reads stops the start of
+every process, with a text that names the new one ([Upgrade policy](../explanation/upgrades.md)).
 
 ### Stored formats
 
@@ -160,6 +161,36 @@ Lakana stores some with a table one day, they go into Iceberg's own place for th
 them only on columns that cannot be null, which the result of an SQL asset does not guarantee. A
 later release may write them; that is additive.
 
+### Notifications
+
+**Promised:** the message that a job's `notify:` sends to another program, in the `json` format and for
+every event: each field that [its page](../how-to/get-told-when-a-job-fails.md#the-fields-of-a-json-message)
+lists keeps its name, its type, its meaning and the messages it is in. So do the headers
+`X-Lakana-Signature` and `X-Lakana-Timestamp` of a signed message, and [the way the signature is
+computed](../how-to/get-told-when-a-job-fails.md#check-a-signature).
+
+**Breaking:** such a field is renamed or removed, or its type or meaning changes; one of the two
+headers is renamed, or a receiver that checks the signature as described refuses the message. Only a
+breaking change raises `version`.
+
+**Additive:** a new field, a new event, a new value of `event`, `status`, `trigger`,
+`signal`, `state` or `kind` ([Open lists](#open-lists)).
+
+**Not promised:**
+
+- The words of `alert`, which are for a person, and which command `command` names.
+- The text and the layout of a message in the `slack` and `teams` formats. They are for people to read.
+
+### Deep links
+
+**Promised:** the four addresses in the web interface that [Deep links](deep-links.md) lists, with
+their parameters, so that another system can link to a table, a run, a query and a model version.
+
+**Breaking:** one of them leads somewhere else or nowhere, or one of its parameters is renamed,
+moved or read in another way.
+
+**Additive:** a new address on that page; an optional part that an address did not have.
+
 ### Tools for AI agents
 
 Lakana's MCP server, which lets an AI agent work under the same rights and audit as a person, is
@@ -174,7 +205,7 @@ terms from the release that brings them.
 - **Names that start with `_`,** in Python, in JSON and anywhere else.
 - **The physical files inside a table:** Parquet settings, file sizes and the sort order Lakana
   chooses. Read a table through Iceberg, never by its files.
-- **Links into the web interface,** except deep links this documentation names as such.
+- **Every other address in the web interface,** and what its pages show.
 
 ## Security fixes
 
@@ -205,8 +236,9 @@ instead, and the deprecated form keeps working until then.
 |---|---|
 | REST API | `deprecated: true` in the OpenAPI document, and the `Deprecation` and `Sunset` headers on every answer of a deprecated route ([Deprecations](rest-api.md#deprecations)) |
 | Python SDK | a `DeprecationWarning` that names the method by its full path (such as `client.tables.get`) and points at the line of your code that called it; the [SDK reference](sdk/index.md) marks the name as deprecated |
-| Command line | one line on standard error per deprecated command or option you typed, in table and JSON mode, for example `lakana: "repo create" is deprecated since 2026-12-07 and is removed in 1.0.0; use "repo create".` Standard output is unchanged, so `--output json` still parses. The old spelling is hidden from `--help`; the [command line reference](cli.md) lists it under the command |
+| Command line | one line on standard error per deprecated command or option you typed, in table and JSON mode, for example `lakana: "repo add" is deprecated since 2026-12-24 and is removed in 1.0.0; use "repo create".` Standard output is unchanged, so `--output json` still parses. The old spelling is hidden from `--help`; the [command line reference](cli.md) lists it under the command |
 | Project files | for a key of `lakana.yaml` (also when it is set under `environments.<name>`), of the `/* lakana */` header of an SQL asset or a check, or of a file under `translations/` or `glossary/`: a warning of the deploy and the dry run that names the file, the line, the key and what to write instead; the deploy succeeds. The decorators of Python assets, the access file and the templates of `lakana init` have no such warning; a deprecation there is announced in the changelog and the upgrade notes only |
+| Notifications | the changelog, the upgrade notes and [the list of the fields](../how-to/get-told-when-a-job-fails.md#the-fields-of-a-json-message); a message has no notice of its own |
 | Settings | a warning in the log of the server and the worker at start-up, with the code [`setting_deprecated`](log-events.md); the old environment variable is still read under the new name, which the [settings reference](settings.md) gives with the old one. If both names are set to different values, the process does not start and names both |
 
 Python shows a `DeprecationWarning` only in code run as a script (`__main__`), in a test run, or
@@ -294,6 +326,9 @@ Additive changes arrive in minor releases, so code that keeps working across rel
   reasons and codes), for example by treating it as "other" ([Open lists](#open-lists));
 - treats an error status it does not know by its class (`4xx`: the request, `5xx`: the server), and
   an exit code it does not know as a failure;
+- receives a notification by its `event` and the fields it knows, treats an event it does not know as
+  "other" and a field that is missing as "did not happen", and drops a message whose `delivery_id` it
+  has seen;
 - passes optional SDK arguments by keyword, and builds data classes by keyword;
 - relies on the documented defaults for what it does not set.
 
@@ -321,7 +356,7 @@ These are the open lists most likely to grow, as examples:
 | Search result kinds | `kind` of a search hit and of a kind's group in the counts |
 | Graph node and edge kinds | `kind` of a node and of an edge of the catalog graph (`client.graph`) |
 | Audit event types | `event_type` of an audit event |
-| Notification event types and states | `event` and `state` of a job's notification |
+| Notification event types and states | `event` and `state` of a job's notification; `event`, `status`, `trigger`, `signal`, `state` and `kind` of a `json` message |
 | Connection kinds | `kind` of a connection |
 | Model formats and input kinds | `format` of a model version; `kind` of each of its `inputs` |
 | A/B test changes | `change` of each of a deploy's `ab_test_changes` and of each change of a test's history (`started`, `share_changed`, `ended`, `resumed` today) |
@@ -378,13 +413,19 @@ Every change is checked against the promise before it lands:
   value's type that changes (`str` to `str | None`, say) or is dropped is listed in the check's
   output as needing review, neither breaking nor additive: a wider parameter breaks no caller, a
   wider return value may, and the reviewer decides by the rules of this page.
-- **What the lists do not hold yet is checked by review:** the type of a command option's value
-  (text or a whole number, say), the shape of `--output json`, and a setting's type beyond its
-  name (any change to it is treated as breaking).
-- **The stored formats and the exit codes** are also pinned in Lakana's tests, so a change to one
-  is a deliberate edit that says whether it breaks.
+- **What the lists do not hold is checked by review** until the freeze check before v1.0.0 adds it
+  ([#977](https://github.com/lakana-labs/lakana/issues/977)): the type of a command option's value
+  (text or a whole number, say), the shape of `--output json`, a setting's type beyond its name
+  (any change to it is treated as breaking), what an asset reads from `ctx` (such as
+  `ctx.watermark` and the fields of `ctx.run`), and a [log code](log-events.md) that is removed.
+- **The stored formats, the fields of a notification and the exit codes** are pinned in Lakana's
+  tests, so a change to one is a deliberate edit that says whether it breaks.
 - **Every stored `lakana.*` name** comes from one list, from which its [reference
   page](stored-names.md) is generated. Lakana refuses to write a name that is not in it.
+- **The deep links** are read from [their page](deep-links.md) by a test that opens each one in the
+  web interface, and a second test holds the page to the same four addresses.
+- **The tools for AI agents** get such a list with the release that brings them
+  ([#1009](https://github.com/lakana-labs/lakana/issues/1009)).
 
 A breaking change marked as such still waits for the next major release from v1.0.0; before it,
 the change is announced as described in [When it applies](#when-it-applies).

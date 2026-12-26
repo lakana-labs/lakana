@@ -61,6 +61,7 @@ import { CONNECTIONS_PATH, connectionPath } from "./paths";
 import { readFilter } from "./remember";
 import { type KeptSecret, SecretFields, type SecretInputs, useSecretInputs } from "./SecretFields";
 import "./formStrings";
+import { wordFor } from "../i18n/serverWord";
 
 /** A connection's name, as the server takes it (`kinds.NAME`). */
 const NAME = /^[a-z][a-z0-9-]{0,62}$/;
@@ -335,7 +336,7 @@ function Identity({ connection }: IdentityProps): JSX.Element {
           <VisibleText text={connection.environment} />
         </Fact>
         <Fact term={t("connections.page.kind")}>
-          {t(`connections.kinds.${connection.kind}.name`)}
+          {wordFor(t, `connections.kinds.${connection.kind}.name`, connection.kind)}
         </Fact>
         <Fact term={t("connections.form.name")}>
           <VisibleText text={connection.name} />

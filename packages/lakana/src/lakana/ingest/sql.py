@@ -33,6 +33,7 @@ import decimal
 import math
 import os
 import re
+import shlex
 import socket
 import ssl
 import stat
@@ -188,7 +189,7 @@ def _authentication(name: str, product: str, said: str) -> SourceRefused:
     """
     return SourceRefused(
         f"`{name}`: authentication failed ({product} said: {said}). Check the secret with "
-        f"`lakana connection test {name} --env {task_environment()}`."
+        f"`lakana connection test {shlex.quote(name)} --env {task_environment()}`."
     )
 
 
@@ -209,7 +210,8 @@ def _untrusted(name: str, host: str) -> SourceRefused:
     """
     return SourceRefused(
         f"`{name}`: the server's certificate is not trusted for `{host}`. Give the connection "
-        f"your CA: `lakana connection update {name} --env {task_environment()} --ca-file ca.pem`."
+        f"your CA: `lakana connection update {shlex.quote(name)} --env "
+        f"{task_environment()} --ca-file ca.pem`."
     )
 
 
@@ -380,7 +382,8 @@ def _read_postgres(
         if "\x00" in value:
             raise ConnectionSetupError(
                 f"the `{key}` of `{conn.name}` holds a NUL character, which a connection string "
-                f"cannot carry; set it again with `lakana connection update {conn.name}`"
+                f"cannot carry; set it again with `lakana connection update "
+                f"{shlex.quote(conn.name)}`"
             )
     own = conn.settings.get("ca_certificate")
     try:
@@ -783,7 +786,7 @@ def _mariadb_context(conn: FetchedConnection) -> ssl.SSLContext | None:
             # The bundle alone is fine, so the connection's own CA is what ssl refused.
             raise ConnectionSetupError(
                 f"the CA certificate of `{conn.name}` holds no certificate ssl can read; give "
-                f"the connection your CA: `lakana connection update {conn.name} --env "
+                f"the connection your CA: `lakana connection update {shlex.quote(conn.name)} --env "
                 f"{task_environment()} --ca-file ca.pem`"
             ) from None
         raise UsageError(
@@ -932,13 +935,14 @@ def _mariadb_error(
         return SourceRefused(
             f"`{conn.name}`: the server offers no TLS, and the connection's tls is "
             f"{conn.settings.get('tls', 'verify-full')}. Enable TLS on the server, or, on a "
-            f"network you trust, run `lakana connection update {conn.name} --env "
+            f"network you trust, run `lakana connection update {shlex.quote(conn.name)} --env "
             f"{task_environment()} --tls disable`."
         )
     if code == 3159:  # ER_SECURE_TRANSPORT_REQUIRED, the same number on MariaDB and MySQL
         return SourceRefused(
-            f"`{conn.name}`: the server requires TLS (MariaDB said: {said}). Run `lakana "
-            f"connection update {conn.name} --env {task_environment()} --tls verify-full`."
+            f"`{conn.name}`: the server requires TLS (MariaDB said: {said}). Run "
+            f"`lakana connection update {shlex.quote(conn.name)} --env {task_environment()} "
+            "--tls verify-full`."
         )
     if connecting and code == 1049:  # ER_BAD_DB_ERROR: at the login, the connection's database
         return ConnectionSetupError(f"`{conn.name}`: the query failed (MariaDB said: {said})")

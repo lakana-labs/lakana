@@ -27,7 +27,7 @@ from lakana_core.catalog.service import CatalogService
 from lakana_core.catalog.tombstones import drop_row
 from lakana_core.db import db_now
 from lakana_core.errors import ConflictError
-from lakana_core.identifiers import TableRef, check_new_name
+from lakana_core.identifiers import TableRef, check_new_name, fill_message
 from lakana_core.identity.sessions import require_step_up
 from lakana_core.models import AuditEventType, RunKind, TableType
 from lakana_core.policy.own import refuse_dropping_own_policy
@@ -187,7 +187,7 @@ class TableRebuild:
         found = defining_ref(self._session, ns.environment_id, ref)
         if found is None:
             raise ConflictError(
-                NOT_BUILT_BY_A_PROJECT.format(name=ref.dotted(), environment=ref.environment)
+                fill_message(NOT_BUILT_BY_A_PROJECT, name=ref.dotted(), environment=ref.environment)
             )
         # The run creates the table as a new one, so its name is judged before anything is dropped.
         check_new_name(ref.name, what="Table name")
@@ -225,7 +225,8 @@ class TableRebuild:
                     repository=found.repository, environment=ref.environment, name=ref.dotted()
                 )
             else:
-                message = REBUILD_RUN_ACTIVE.format(
+                message = fill_message(
+                    REBUILD_RUN_ACTIVE,
                     run_id=exc.run_id,
                     repository=found.repository,
                     environment=ref.environment,

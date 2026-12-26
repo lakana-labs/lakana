@@ -12,6 +12,10 @@ reads it through `parse_one`, `parse` and `parse_type` here:
   sqlglot no longer records the spelling, so `upper(lambda j: 'a')` and `upper(j -> 'a')` became
   one tree; the guard turns only the arrow into the JSON extract DuckDB reads it as
   (`query_rewrite._json_arrows_outside_lambda_functions`), and needs the mark to tell them apart.
+- A `SELECT * FROM (VALUES ...)` that sqlglot makes of a bare `VALUES` list in a `WITH` or a set
+  operation is marked (`BARE_VALUES` in its `meta`). DuckDB takes less after a bare list than after
+  a `SELECT`, and the guard needs the mark to tell the two apart
+  (`query_rewrite._reject_clauses_on_values`).
 
 Nesting past the parser's limit is a `RecursionError` here, as sqlglot raised it before 30.39;
 since then it is a `ParseError` with that cause (`_nesting_limit`).
@@ -52,6 +56,9 @@ logger = logging.getLogger(__name__)
 
 KEYWORD_LAMBDA = "lakana_keyword_lambda"
 """The `meta` key set on an `exp.Lambda` the text wrote with the `LAMBDA` keyword."""
+
+BARE_VALUES = "lakana_bare_values"
+"""The `meta` key set on an `exp.Select` that stands for a bare `VALUES` list of the text."""
 
 _DUCKDB = "duckdb"
 
@@ -579,6 +586,26 @@ class _LakanaDuckDBParser(DuckDBParser):
         if keyword and isinstance(node, exp.Lambda):
             node.meta[KEYWORD_LAMBDA] = True
         return node
+
+    def _values_to_select(self, values: exp.Values) -> exp.Select:
+        """Make a bare `VALUES` list a `SELECT` of it as sqlglot does, marking the result.
+
+        sqlglot calls this for a list in a `WITH` and for an operand of a set operation. A list the
+        text itself selects from does not come through here.
+
+        Parameters
+        ----------
+        values
+            The bare list, with every clause read after it so far.
+
+        Returns
+        -------
+        sqlglot.expressions.Select
+            The `SELECT` of it, with `BARE_VALUES` in its `meta`.
+        """
+        select = super()._values_to_select(values)
+        select.meta[BARE_VALUES] = True
+        return select
 
 
 class LakanaDuckDB(DuckDB):

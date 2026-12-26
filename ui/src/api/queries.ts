@@ -247,6 +247,7 @@ export function downloadResult(
   return api.download(
     withQuery(runPath(environment, id, "/result"), new URLSearchParams({ format })),
     Number.POSITIVE_INFINITY,
+    // eslint-disable-next-line lakana/open-values -- the format the interface asks for
     RESULT_MEDIA_TYPES[format],
   );
 }

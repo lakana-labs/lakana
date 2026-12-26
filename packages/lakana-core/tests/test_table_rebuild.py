@@ -226,6 +226,22 @@ def test_rebuild_drops_the_table_and_queues_a_run_of_its_asset(
     assert rebuilt.securable_table == "clean"
 
 
+def test_the_drop_a_refused_rebuild_suggests_quotes_a_name_with_a_space(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """The name is one word of the command, and as it is in the text."""
+    catalog = _catalog(session, tmp_path)
+    ref = TableRef("dev", _SILVER, "clean rows")
+    catalog.create_table(principal, ref, schema=_minimal_schema())
+    deploy_assets(session, "dev", "analytics", {"silver.other": {}})
+
+    with pytest.raises(ConflictError) as refused:
+        _rebuild(session, catalog).rebuild(principal, ref, reason=_REASON)
+
+    assert str(refused.value).startswith("`silver.clean rows` is not built")
+    assert "`lakana table delete 'silver.clean rows' --env dev`" in str(refused.value)
+
+
 def test_rebuild_of_a_table_no_project_builds_points_to_drop(
     session: Session, tmp_path: Path, principal: PrincipalRef
 ) -> None:

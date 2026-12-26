@@ -955,6 +955,7 @@ function currentVersion(asset: string | null): ProjectVersionOut & Record<string
           table: VERSION_ASSET,
           path: "assets/gold/dim_store.sql",
           materialize: "table",
+          write: "merge",
           metadata: { owner: "retail-analytics", grain: "one row per store" },
           ...(asset === VERSION_ASSET ? { sql: VERSION_SQL } : {}),
           content_reason: null,
@@ -965,6 +966,7 @@ function currentVersion(asset: string | null): ProjectVersionOut & Record<string
           table: TIMED_OUT,
           path: "assets/silver/customers.sql",
           materialize: "table",
+          write: "replace",
           metadata: { owner: "crm-team", grain: "one row per customer" },
           content_reason: "restricted",
           content_message:
@@ -975,6 +977,7 @@ function currentVersion(asset: string | null): ProjectVersionOut & Record<string
           table: "bronze.orders_raw",
           path: "assets/bronze/orders_raw.sql",
           materialize: "table",
+          write: "append",
           metadata: {},
           content_reason: "not_scanned",
           content_message:

@@ -7,7 +7,6 @@
 import { type JSX, lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { Button, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
 import { useTranslation } from "react-i18next";
-import type { PlaceAction } from "../../api";
 import { useFocusAfter } from "../../shell/useFocusAfter";
 import { markedName } from "../../shell/VisibleText";
 import type { CatalogNode } from "../tree";
@@ -18,11 +17,14 @@ import "./placeStrings";
 // The external table's form, with its fields and format choice, which most visits never open.
 const ExternalTableDialog = lazy(() => import("./ExternalTableDialog"));
 
+/** What the menu offers; an action a newer server lists has no item here. */
+type MenuAction = "create_namespace" | "create_external_table" | "drop";
+
 /** The items before the separator, which add to the place, in menu order. */
-const ADDING: readonly PlaceAction[] = ["create_namespace", "create_external_table"];
+const ADDING: readonly MenuAction[] = ["create_namespace", "create_external_table"];
 
 /** The i18n key of each item's label. */
-const ITEM_KEYS: Readonly<Record<PlaceAction, string>> = {
+const ITEM_KEYS: Readonly<Record<MenuAction, string>> = {
   create_namespace: "catalog.places.menu.newNamespace",
   create_external_table: "catalog.places.menu.newExternalTable",
   drop: "catalog.places.menu.delete",
@@ -75,7 +77,7 @@ export default function PlaceActions({
 }: PlaceActionsProps): JSX.Element | null {
   const { t } = useTranslation();
   const note = useId();
-  const [open, setOpen] = useState<PlaceAction | null>(null);
+  const [open, setOpen] = useState<MenuAction | null>(null);
   const { target: actionsButton, arm: armFocus } = useFocusAfter<HTMLButtonElement>(open);
   const mounted = useRef(true);
   const dialogOpen = useRef(false);
@@ -123,7 +125,7 @@ export default function PlaceActions({
       onChanged();
     }
   };
-  const item = (action: PlaceAction): JSX.Element => (
+  const item = (action: MenuAction): JSX.Element => (
     <MenuItem className="menu-item" key={action} id={action}>
       {t(ITEM_KEYS[action])}
     </MenuItem>
@@ -145,7 +147,7 @@ export default function PlaceActions({
             className="menu"
             disabledKeys={deleteBlocked ? ["drop"] : []}
             onAction={(key) => {
-              setOpen(key as PlaceAction);
+              setOpen(ADDING.find((action) => action === key) ?? "drop");
             }}
             {...(deleteBlocked ? { "aria-describedby": note } : {})}
           >

@@ -62,6 +62,8 @@ import "./environmentDialogStrings";
 import { ENVIRONMENTS_PATH, environmentPath } from "./environmentPaths";
 import { TypedName } from "./TypedName";
 import { useSettingsViewer } from "./viewer";
+import type { MessageKey } from "../i18n/messageKey";
+import { wordFor } from "../i18n/serverWord";
 
 const D = "settings.environmentDialogs";
 
@@ -83,7 +85,7 @@ export interface CreatedState {
  * @param name - The name typed.
  * @returns The i18n key of the problem, or null.
  */
-function nameProblem(name: string): string | null {
+function nameProblem(name: string): MessageKey | null {
   if (name.trim() === "") return `${D}.create.nameMissing`;
   return name.includes(".") ? `${D}.create.nameDot` : null;
 }
@@ -175,7 +177,7 @@ export function CreateEnvironmentDialog({
         <TextField className="field" value={root} onChange={setRoot}>
           <Label>{t(`${c}.root`)}</Label>
           <Input autoComplete="off" spellCheck={false} />
-          <Text slot="description">{t(`${c}.examples.${scheme}`)}</Text>
+          <Text slot="description">{wordFor(t, `${c}.examples.${scheme}`, "")}</Text>
         </TextField>
         <SecretValuesFields
           rows={rows}
@@ -255,7 +257,7 @@ export function RetentionDialog({
           className="field"
           value={choice}
           onChange={(value) => {
-            setChoice(value as "keep" | "expire");
+            setChoice(value === "expire" ? "expire" : "keep");
           }}
         >
           <Label>{t(`${r}.rule`)}</Label>

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
@@ -93,7 +92,7 @@ def list_profiles(
         )
     more_results(
         state,
-        ["lakana", "table", "profile", "list", shlex.quote(_output.inline(name))],
+        ["lakana", "table", "profile", "list", _output.shell_word(name)],
         {"--env": env, "--limit": limit},
         page.next_cursor,
     )

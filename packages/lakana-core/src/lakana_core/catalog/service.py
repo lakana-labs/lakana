@@ -393,6 +393,8 @@ from lakana_core.identifiers import (
     check_new_column_name,
     check_new_name,
     check_new_table_name,
+    command_word,
+    fill_message,
     refuse_reserved_suffix,
     shown,
     validate_path_component,
@@ -476,6 +478,7 @@ from lakana_core.projects.drift import DriftConfig, stored_drift
 from lakana_core.projects.history_columns import surrogate_column
 from lakana_core.projects.layers import LAYERS
 from lakana_core.projects.parse import sql_file_references
+from lakana_core.projects.sql_names import quote_table
 from lakana_core.projects.translations import MAX_LANGUAGES
 from lakana_core.query_rewrite import ViewDefinition
 from lakana_core.runs.checks import (
@@ -543,11 +546,11 @@ WRITE_OUTCOME_UNKNOWN_MESSAGE = (
     "The write to {table} may or may not have been committed: the database did not confirm it, "
     "and asking it afterwards failed too. The files of the write were kept. Do not run the write "
     "again before you know: if it was committed, an append would add the rows twice. Read the "
-    "table to see whether the rows are there ('lakana sql \"SELECT count(*) FROM {table}\"'), "
-    "or look at the query ('lakana query status ID'). {leftovers}"
+    "table to see whether the rows are there (`lakana sql {count_word}`), "
+    "or look at the query (`lakana query status ID`). {leftovers}"
 )
-"""Raised as `WriteOutcomeUnknownError` (`{table}` is the dotted name, `{leftovers}` says what
-stays behind)."""
+"""Raised as `WriteOutcomeUnknownError` (`{table}` is the dotted name, `{count_word}` the
+statement that counts its rows, quoted for a shell, `{leftovers}` says what stays behind)."""
 
 LOCK_TIMEOUT_SECONDS = 5
 """How long the check after a failed commit waits for a transaction that is still moving the
@@ -660,7 +663,8 @@ def _name_taken_message(existing: Table, name: str, namespace: NamespacePath) ->
     if existing.table_type is TableType.ARTIFACT:
         return (
             f"{name!r} already exists in {namespace} as an artifact. Choose another name, or "
-            f"drop the artifact first (`lakana artifact delete {namespace}.{name}`)."
+            "drop the artifact first (`lakana artifact delete "
+            f"{command_word(f'{namespace}.{name}')}`)."
         )
     return f"Table {name!r} already exists in {namespace}."
 
@@ -1928,8 +1932,10 @@ class CatalogService:
         if existing is not None and existing.deleted_at is not None:
             assert existing.purge_after is not None  # nosec B101 -- set with deleted_at
             raise AlreadyExistsError(
-                NAME_HELD_MESSAGE.format(
-                    name=name, purge_after=existing.purge_after.isoformat(timespec="seconds")
+                fill_message(
+                    NAME_HELD_MESSAGE,
+                    name=name,
+                    purge_after=existing.purge_after.isoformat(timespec="seconds"),
                 )
             )
         if existing is not None:
@@ -2132,7 +2138,7 @@ class CatalogService:
                 raise ConflictError(
                     f"Environment {name!r} still has deployed repositories: "
                     f"{', '.join(deployed)}. Undeploy each first (`lakana undeploy REPO --env "
-                    f"{name}`)."
+                    f"{command_word(name)}`)."
                 )
             refuse_deleting_own_policies(self._session, self._authz, p, name, env.id)
             purge_after = now if purge else now + timedelta(days=self._undo_days)
@@ -2268,7 +2274,7 @@ class CatalogService:
             raise NotFoundError(ROWS_PURGE_MISSING_MESSAGE.format(name=name))
         if env.deleted_at is None or env.purge_after is None:
             self._session.rollback()
-            raise ConflictError(ROWS_PURGE_NOT_DELETED_MESSAGE.format(name=name))
+            raise ConflictError(fill_message(ROWS_PURGE_NOT_DELETED_MESSAGE, name=name))
         # Decided on the stored root alone: a secret, a key or an option can be fixed, and the
         # files behind them may all be there, so only a root no release could open counts.
         if FSSPEC_CHAIN in env.storage_root:
@@ -2280,7 +2286,9 @@ class CatalogService:
         if not root_never_resolves(env.storage_root):
             until = env.purge_after.astimezone(UTC).strftime("%Y-%m-%d %H:%M")
             self._session.rollback()
-            raise ConflictError(ROWS_PURGE_REACHABLE_MESSAGE.format(name=name, purge_after=until))
+            raise ConflictError(
+                fill_message(ROWS_PURGE_REACHABLE_MESSAGE, name=name, purge_after=until)
+            )
         forgotten = purge_rows(self._session, p, env, now=db_now(self._session))
         self._session.commit()
         return forgotten
@@ -2664,8 +2672,10 @@ class CatalogService:
             )
         ):
             return f"No environment named {env.name!r}."
-        return DELETED_HINT_MESSAGE.format(
-            name=env.name, purge_after=env.purge_after.isoformat(timespec="seconds")
+        return fill_message(
+            DELETED_HINT_MESSAGE,
+            name=env.name,
+            purge_after=env.purge_after.isoformat(timespec="seconds"),
         )
 
     def update_environment_storage(
@@ -5685,7 +5695,9 @@ class CatalogService:
         env = self._lock_live_environment(name)
         if days is not None and env.is_protected:
             self._session.rollback()
-            raise ValidationError(PROTECTED_ENVIRONMENT_MESSAGE.format(environment=shown(name)))
+            raise ValidationError(
+                fill_message(PROTECTED_ENVIRONMENT_MESSAGE, environment=shown(name))
+            )
         previous = env.retention_days
         if days is not None and (previous is None or days < previous):
             refuse_letting_go_of_own_policies(
@@ -6616,7 +6628,8 @@ class CatalogService:
             raise ValidationError(
                 f"Table {shown(dotted)} {has} To add {added}, first remove another language's "
                 "texts: reset its edits "
-                f"(`lakana table describe {shown(dotted)} --lang TAG --reset`, also with "
+                f"(`lakana table describe {command_word(shown(dotted))} --lang TAG --reset`, "
+                "also with "
                 "`--column` for each column that has one) and remove its file from translations/."
             )
         detail: dict[str, object] = {"language": lang}
@@ -6999,8 +7012,8 @@ class CatalogService:
 
         A writer that loses the compare-and-swap surfaces as `ConflictError`
         on SQLite as elsewhere in the common case, but is not guaranteed to:
-        a winner that holds its transaction open past pysqlite's five-second
-        busy timeout instead surfaces `OperationalError: database is
+        a winner that holds its transaction open past the
+        connection's busy timeout (`lakana_core.db`) instead surfaces `OperationalError: database is
         locked` to the loser. `ConflictError` is not the only possible
         outcome of a lost race.
 
@@ -7281,7 +7294,7 @@ class CatalogService:
         ):
             if had is not None and has is None and not internal_rollback:
                 raise ValidationError(
-                    _NO_UNPUBLISHING.format(table=ref.dotted(), environment=ref.environment)
+                    fill_message(_NO_UNPUBLISHING, table=ref.dotted(), environment=ref.environment)
                 )
             if not maintenance and unpublished and has is not None and has not in added:
                 raise ValidationError(_NO_SIDE_DOOR.format(table=ref.dotted()))
@@ -8693,7 +8706,8 @@ class CatalogService:
                 raise NotFoundError(
                     f"Namespace `{shown(namespace)}` does not exist in "
                     f"{shown(ref.environment)!r}: create it with `lakana ns create "
-                    f"{shown(namespace)} --env {shown(ref.environment)}`, then load again."
+                    f"{command_word(shown(namespace))} --env "
+                    f"{command_word(shown(ref.environment))}`, then load again."
                 ) from None
             if missing_without_pin:
                 raise NotFoundError(
@@ -10306,7 +10320,8 @@ class CatalogService:
         if row.table_type is not TableType.ICEBERG:
             article = "an" if row.kind[0] in "AEIOU" else "a"
             next_step = (
-                f" Drop the artifact (`lakana artifact delete {ref.dotted()}`) or write to "
+                f" Drop the artifact (`lakana artifact delete {command_word(ref.dotted())}`) or "
+                "write to "
                 "another name."
                 if row.table_type is TableType.ARTIFACT
                 else ""
@@ -10711,7 +10726,7 @@ class CatalogService:
         if existing is not None and existing.table_type is TableType.ARTIFACT:
             raise AlreadyExistsError(
                 f"{ref.dotted()} is an artifact; a view can't replace it. Drop it first "
-                f"(`lakana artifact delete {ref.dotted()}`), or choose another name."
+                f"(`lakana artifact delete {command_word(ref.dotted())}`), or choose another name."
             )
         if existing is not None and existing.table_type is not TableType.VIEW:
             raise AlreadyExistsError(f"{ref.dotted()} is a table; a view can't replace it.")
@@ -11767,6 +11782,9 @@ class CatalogService:
         """
         return WRITE_OUTCOME_UNKNOWN_MESSAGE.format(
             table=ref.dotted(),
+            count_word=command_word(
+                f"SELECT count(*) FROM {quote_table(ref.dotted())}"  # nosec B608: text to paste
+            ),
             leftovers=(
                 "They stay in the environment's storage until the worker's clean-up has proven "
                 "that the commit did not land: it removes them then, and keeps them if the table "
@@ -11856,7 +11874,7 @@ class CatalogService:
                 raise NotFoundError(_not_exposed_artifact_message(ref.dotted()))
             raise ValidationError(
                 f"{ref.dotted()} is an artifact; drop it with `lakana artifact delete "
-                f"{ref.dotted()}`, which also deletes its versions' bytes."
+                f"{command_word(ref.dotted())}`, which also deletes its versions' bytes."
             )
         if not include_views and row.table_type is TableType.VIEW:
             raise NotFoundError(
@@ -11988,8 +12006,8 @@ class CatalogService:
         if record is None or record.state is not TableLocationState.DROPPED or not snapshot:
             self._session.rollback()
             raise NotFoundError(
-                NO_TOMBSTONE_MESSAGE.format(
-                    name=shown(ref.name), namespace=shown(str(ref.namespace))
+                fill_message(
+                    NO_TOMBSTONE_MESSAGE, name=shown(ref.name), namespace=shown(str(ref.namespace))
                 )
             )
         if record.purge_started_at is not None:
@@ -12006,8 +12024,10 @@ class CatalogService:
         if namespace is None:
             self._session.rollback()
             raise NotFoundError(
-                NAMESPACE_GONE_MESSAGE.format(
-                    table=shown(ref.dotted()), namespace=shown(str(ref.namespace))
+                fill_message(
+                    NAMESPACE_GONE_MESSAGE,
+                    table=shown(ref.dotted()),
+                    namespace=shown(str(ref.namespace)),
                 )
             )
         taken = self._lookup_table(namespace, target.name)
@@ -12123,7 +12143,8 @@ class CatalogService:
         str
             `NAME_TAKEN_MESSAGE`, filled in.
         """
-        return NAME_TAKEN_MESSAGE.format(
+        return fill_message(
+            NAME_TAKEN_MESSAGE,
             table=shown(ref.dotted()),
             name=shown(target.name),
             namespace=shown(str(target.namespace)),

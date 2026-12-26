@@ -196,7 +196,8 @@ press **Changed** to list the latest changed first, and a header again for the o
 2. Press **Save…**. Give it a **Name**, and under **Who may run it** choose **Only me** or
    **Everyone who can run queries in dev**. The window names the environment it is saved in.
 3. Press **Save as new**. The screen moves to the saved query's own address, which you can
-   bookmark or send to a colleague who may see it.
+   bookmark or send to a colleague who may see it. That address may change in a later release: it is
+   not one of the [deep links](../reference/deep-links.md).
 
 A name you already use in that environment is refused in the window with the server's sentence;
 what you typed stays, so you can change the name.

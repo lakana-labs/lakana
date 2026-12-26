@@ -5,6 +5,7 @@
   "lastUsed": "Last used",
   "expires": "Expires",
   "never": "never",
+  "noUse": "no use recorded",
   "state": "State",
   "active": "active",
   "revokedAt": "revoked {{when}}",

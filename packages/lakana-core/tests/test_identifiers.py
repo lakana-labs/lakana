@@ -7,6 +7,8 @@ from lakana_core.identifiers import (
     NAMESPACE_SEPARATOR,
     NamespacePath,
     TableRef,
+    command_word,
+    fill_message,
     shown,
     shown_path,
     validate_path_component,
@@ -173,3 +175,31 @@ def test_shown_path_cuts_a_file_name_that_is_itself_too_long_from_its_front() ->
     assert cut.endswith("n.parquet")
     assert shown_path("n" * 400 + ".parquet").endswith(".parquet")
     assert shown_path(7) == "int"
+
+
+@pytest.mark.parametrize(
+    ("template", "filled"),
+    [
+        (
+            "`{name}` is old: `lakana table show {name} --env {env}`. See `{name}`.",
+            "`gold.my sales` is old: `lakana table show 'gold.my sales' --env dev`. "
+            "See `gold.my sales`.",
+        ),
+        (
+            "{name} is old; ask: lakana graph impact {name} --env {env}. {name} stays.",
+            "gold.my sales is old; ask: lakana graph impact 'gold.my sales' --env dev. "
+            "gold.my sales stays.",
+        ),
+        ("The lakana server knows no {name}.", "The lakana server knows no gold.my sales."),
+    ],
+)
+def test_a_message_quotes_a_name_only_in_a_command(template: str, filled: str) -> None:
+    """A name with a space is one word of the command and unchanged in the text around it."""
+    assert fill_message(template, name="gold.my sales", env="dev") == filled
+
+
+def test_a_plain_name_stays_as_it_is_in_a_command() -> None:
+    """Only a name a shell would misread gets quotes; a control character never gets through."""
+    assert command_word("gold.sales") == "gold.sales"
+    assert command_word("gold.a;b") == "'gold.a;b'"
+    assert "\n" not in command_word("gold.a\nb")

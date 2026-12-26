@@ -33,5 +33,7 @@ export function hitPath(environment: string, hit: SearchHitOut): string | null {
       return hit.principal === null ? null : personPath(hit.principal);
     case "term":
       return hit.term === null ? null : termPath(environment, hit.term);
+    default:
+      return null;
   }
 }

@@ -2823,8 +2823,9 @@ class TokenOut(BaseModel):
     created_at
         When the token was issued.
     last_used_at
-        When this PAT last successfully authenticated a request, or `None`
-        if never.
+        About when this PAT last successfully authenticated a request (written at most once a
+        minute), or `None` when no use is recorded. A local instance can miss a use while its
+        database is busy: the audit log is the record of when a token signed in, not of from where.
     expires_at
         When the token stops working, or `None` if it never expires.
     revoked_at

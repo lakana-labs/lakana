@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -321,7 +320,7 @@ def list_versions(
         _version_rows(state, page.items)
     more_results(
         state,
-        ["lakana", "model", "version", "list", shlex.quote(_output.inline(name))],
+        ["lakana", "model", "version", "list", _output.shell_word(name)],
         {"--env": env, "--limit": limit},
         page.next_cursor,
     )
@@ -535,7 +534,7 @@ def list_pointers(
         )
     more_results(
         state,
-        ["lakana", "model", "pointer", "list", shlex.quote(_output.inline(name))],
+        ["lakana", "model", "pointer", "list", _output.shell_word(name)],
         {"--env": env, "--limit": limit},
         page.next_cursor,
     )
@@ -715,8 +714,8 @@ def pointer_history(
             "model",
             "pointer",
             "history",
-            shlex.quote(_output.inline(name)),
-            shlex.quote(_output.inline(pointer)),
+            _output.shell_word(name),
+            _output.shell_word(pointer),
         ],
         {"--env": env, "--limit": limit},
         page.next_cursor,

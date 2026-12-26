@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 from collections.abc import Callable, Sequence
 from typing import Annotated, Protocol
 
@@ -99,7 +98,7 @@ def _revoke_lines(grants: Sequence[Grant], subject: Callable[[Grant], str]) -> l
     for grant in stale[:_MAX_REVOKE_LINES]:
         what = _output.inline(grant.action or grant.role or "")
         lines.append(f"{what}, {_output.inline(subject(grant))}:")
-        lines.append(f"  lakana grant revoke {shlex.quote(_output.inline(grant.id))}")
+        lines.append(f"  lakana grant revoke {_output.shell_word(grant.id)}")
     if len(stale) > _MAX_REVOKE_LINES:
         lines.append(f"and {len(stale) - _MAX_REVOKE_LINES} more: use --output json")
     return lines
@@ -412,9 +411,7 @@ def list_grants(
     droppable = ["kind", "namespace", "table", "environment"]
     footnotes: dict[str, str] = {}
     if len(grants) == 1:
-        footnotes["id"] = (
-            f"Revoke it with: lakana grant revoke {shlex.quote(_output.inline(grants[0].id))}"
-        )
+        footnotes["id"] = f"Revoke it with: lakana grant revoke {_output.shell_word(grants[0].id)}"
     else:
         footnotes["id"] = "Revoke one with: lakana grant revoke ID"
     if any(grant.note for grant in grants):

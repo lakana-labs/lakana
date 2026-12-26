@@ -26,7 +26,7 @@ from typing import Any, cast
 
 import sqlalchemy
 import sqlalchemy.exc
-from sqlalchemy import event, func, select
+from sqlalchemy import Update, event, func, select
 from sqlalchemy.engine import CursorResult, Engine
 from sqlalchemy.engine.interfaces import DBAPIConnection, ExceptionContext
 from sqlalchemy.orm import Session
@@ -35,8 +35,13 @@ from lakana_core.config import DatabaseConfig
 from lakana_core.errors import ConflictError
 from lakana_core.log_setup import LOG_FORMAT, SafeFormatter
 
-_BUSY_TIMEOUT_MS = 5000
-"""How long a SQLite connection waits for another process's lock (M4c local mode)."""
+_BUSY_TIMEOUT_MS = 30_000
+"""How long a SQLite connection waits for another process's lock (M4c local mode).
+
+Long, because on a slow disk one commit of the other process can take several seconds."""
+
+_NOTE_BUSY_TIMEOUT_MS = 1_000
+"""How long `write_note` waits for that lock: the request it belongs to does not need the note."""
 
 
 def _configure_sqlite(dbapi_connection: object, connection_record: object) -> None:
@@ -326,6 +331,75 @@ def db_now(session: Session) -> datetime:
         Aware UTC time.
     """
     return _as_utc(session.execute(select(func.current_timestamp())).scalar_one())
+
+
+def _is_locked(error: sqlalchemy.exc.DBAPIError) -> bool:
+    """Say whether a statement failed only because another connection holds SQLite's write lock.
+
+    Parameters
+    ----------
+    error
+        SQLAlchemy's error.
+
+    Returns
+    -------
+    bool
+        `True` for SQLite's ``SQLITE_BUSY``, its extended codes included.
+    """
+    code = getattr(error.orig, "sqlite_errorcode", None)
+    return isinstance(code, int) and code & 0xFF == sqlite3.SQLITE_BUSY
+
+
+def write_note(session: Session, statement: Update) -> bool:
+    """Write and commit a note the request does not depend on, such as when a token was last used.
+
+    On SQLite the write waits only briefly for another process's lock; if it does not get it,
+    the note is dropped and the session goes on without it. Any other error is raised, as is
+    any error of what the caller had already written or still had pending: that is flushed
+    first, outside the tolerated part, and a transaction that has written holds the lock, so
+    the note cannot then fail for the lack of it. The session's rows are expired either way.
+
+    Parameters
+    ----------
+    session
+        The session to write with; its transaction ends here.
+    statement
+        The update.
+
+    Returns
+    -------
+    bool
+        Whether the note was written.
+
+    Raises
+    ------
+    OperationalError
+        If the update fails for another reason than SQLite's lock.
+    """
+    session.flush()
+    connection = session.connection()
+    waits = None
+    if connection.dialect.name == "sqlite":
+        waits = int(connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one())
+        short = min(waits, _NOTE_BUSY_TIMEOUT_MS)
+        connection.exec_driver_sql(f"PRAGMA busy_timeout={short}")
+    try:
+        session.execute(statement)
+    except sqlalchemy.exc.OperationalError as exc:
+        if not _is_locked(exc):
+            raise
+        logger.debug("Another process holds the database's write lock; a note was not written.")
+        written = False
+    else:
+        written = True
+    finally:
+        if waits is not None:
+            connection.exec_driver_sql(f"PRAGMA busy_timeout={waits}")
+    if written:
+        session.commit()
+    else:
+        session.rollback()
+    return written
 
 
 _CONCURRENT_STATES = frozenset({"40P01", "40001"})

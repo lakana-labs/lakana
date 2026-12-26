@@ -17,6 +17,7 @@ import { ActionDialog } from "../shell/ActionDialog";
 import { useResource } from "../shell/useResource";
 import { useAttempt } from "../sign-in/Attempt";
 import "./deployStrings";
+import type { MessageKey } from "../i18n/messageKey";
 
 /** Properties of {@link UndeployDialog}. */
 export interface UndeployDialogProps {
@@ -53,7 +54,7 @@ const PENDING_START_STATES: readonly string[] = ["waiting", "waiting_to_start"];
  * @param job - The job.
  * @returns The key of its line.
  */
-function jobLine(job: JobOut): string {
+function jobLine(job: JobOut): MessageKey {
   const scheduled = scheduleOf(job) !== null;
   const waiting = PENDING_START_STATES.includes(job.state);
   if (scheduled) {

@@ -28,7 +28,7 @@ from lakana_core.audit.service import AuditService
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
 from lakana_core.db import db_now
 from lakana_core.errors import NotFoundError
-from lakana_core.identifiers import shown
+from lakana_core.identifiers import command_word, shown
 from lakana_core.identity.sessions import require_step_up
 from lakana_core.models import (
     LIVE_ENVIRONMENT,
@@ -281,7 +281,7 @@ class StoredCredentialService:
         if found is None:
             raise NotFoundError(
                 f"No stored credential {credential_id} in {shown(environment)}; "
-                f"`lakana stored-credential list --env {environment}` lists them."
+                f"`lakana stored-credential list --env {command_word(environment)}` lists them."
             )
         row, repository_id, repository = found
         now = db_now(self._session)

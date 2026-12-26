@@ -11,7 +11,6 @@ because the worker writes them and the server shows them. Each text is a module 
 from __future__ import annotations
 
 import re
-import shlex
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -24,7 +23,7 @@ from sqlalchemy.orm import Session
 from lakana_core.audit.service import AuditService
 from lakana_core.auth import Securable
 from lakana_core.db import db_now
-from lakana_core.identifiers import TableRef, shown
+from lakana_core.identifiers import TableRef, command_word, fill_message, shown
 from lakana_core.models import (
     AuditEventType,
     CheckOutcome,
@@ -706,7 +705,8 @@ def health_blocked(
     setting = (
         f"{{{signal}: warn}}" if column is None else f"{{{signal}: {{{shown(column)}: warn}}}}"
     )
-    return (HEALTH_BLOCKED if kept else HEALTH_BLOCKED_FIRST_BUILD).format(
+    return fill_message(
+        HEALTH_BLOCKED if kept else HEALTH_BLOCKED_FIRST_BUILD,
         what=what,
         snapshot=snapshot,
         table=shown(table),
@@ -834,7 +834,7 @@ def _special_sentence(table: str, environment: str, rollback: Rollback) -> str |
     from lakana_core.catalog.service import CHANGED_BY_ANOTHER_REASON, ROLLBACK_NOT_KNOWN_REASON
 
     if rollback.outcome is RollbackOutcome.FAILED and rollback.reason is ROLLBACK_NOT_KNOWN_REASON:
-        return _ROLLBACK_NOT_KNOWN.format(table=shown(table), environment=shown(environment))
+        return fill_message(_ROLLBACK_NOT_KNOWN, table=shown(table), environment=shown(environment))
     if rollback.outcome is RollbackOutcome.CHANGED_SINCE and rollback.reason not in {
         None,
         CHANGED_BY_ANOTHER_REASON,
@@ -911,15 +911,14 @@ def rows_sentences(
         r.check_name for r in results if r.checked_snapshot_id is not None and not _without_rows(r)
     )
     return [
-        _LOOK_AT_THE_ROWS.format(
+        fill_message(
+            _LOOK_AT_THE_ROWS,
             run=run_id,
-            check=shlex.quote(name),
-            environment=shlex.quote(shown(environment)),
+            check=name,
+            environment=shown(environment),
         )
         if shown(name) == name
-        else _LOOK_AT_THE_ROWS_UNSHOWN.format(
-            run=run_id, environment=shlex.quote(shown(environment))
-        )
+        else fill_message(_LOOK_AT_THE_ROWS_UNSHOWN, run=run_id, environment=shown(environment))
         for name in names[:_ROWS_NAMED]
     ]
 
@@ -971,7 +970,7 @@ def failure_message(
             _first_sentence(blocking, table, set_back=set_back),
             _second_sentence(table, environment, rollback, refused),
             *rows_sentences(blocking, run_id, environment),
-            _AFTER_A_FIX.format(run=run_id, environment=shown(environment)),
+            fill_message(_AFTER_A_FIX, run=run_id, environment=shown(environment)),
         )
     )
 
@@ -1019,7 +1018,8 @@ def kept_failure_message(
             _first_sentence([result], result.table_name, set_back=False) for result in refused
         )
         table = shown(refused[0].table_name)
-        return f"{first} {_KEPT_NOT_CHECKED.format(table=table, run=run_id, environment=shown_env)}"
+        rest = fill_message(_KEPT_NOT_CHECKED, table=table, run=run_id, environment=shown_env)
+        return f"{first} {rest}"
     sentences = [
         _first_sentence(kept, kept[0].table_name, set_back=False),
         *(_first_sentence([result], result.table_name, set_back=False) for result in refused),
@@ -1028,7 +1028,7 @@ def kept_failure_message(
         return " ".join((*sentences, _KEPT_DROPPED))
     sentences += [
         *rows_sentences(kept, run_id, environment),
-        _KEPT.format(run=run_id, environment=shown_env),
+        fill_message(_KEPT, run=run_id, environment=shown_env),
     ]
     return " ".join(sentences)
 
@@ -1094,7 +1094,9 @@ def kept_no_checks_error(
         template = ERROR_KEPT_NO_CHECKS_UNKNOWN
     else:
         template = ERROR_KEPT_NO_CHECKS_UNCHECKED if unchecked else ERROR_KEPT_NO_CHECKS
-    return template.format(table=shown(table), kept_run=kept_run_id, environment=shown(environment))
+    return fill_message(
+        template, table=shown(table), kept_run=kept_run_id, environment=shown(environment)
+    )
 
 
 def kept_check_message(
@@ -1159,15 +1161,15 @@ def kept_check_message(
     sentences = [_first_sentence(failing, table, set_back=False)] if failing else []
     sentences += [_first_sentence([result], table, set_back=False) for result in refused]
     if not failing:
-        rest = _KEPT_NOT_CHECKED.format(table=shown_table, run=run_id, environment=shown_env)
+        rest = fill_message(_KEPT_NOT_CHECKED, table=shown_table, run=run_id, environment=shown_env)
     elif kept_run_id is None:
-        rest = _AFTER_A_FIX.format(run=run_id, environment=shown_env)
+        rest = fill_message(_AFTER_A_FIX, run=run_id, environment=shown_env)
     else:
         if unknown:
             again = _KEPT_AGAIN_UNKNOWN
         else:
             again = _KEPT_AGAIN_UNCHECKED if unchecked else _KEPT_AGAIN
-        rest = again.format(table=shown_table, kept_run=kept_run_id, environment=shown_env)
+        rest = fill_message(again, table=shown_table, kept_run=kept_run_id, environment=shown_env)
     return " ".join((*sentences, *rows_sentences(failing, run_id, environment), rest))
 
 
@@ -1343,7 +1345,7 @@ def unchecked_retry_message(failure: str | None, run_id: uuid.UUID, environment:
     str
         The failure, then the state of the table and the command that stops the run.
     """
-    stop = _STILL_UNCHECKED.format(run=run_id, environment=shown(environment))
+    stop = fill_message(_STILL_UNCHECKED, run=run_id, environment=shown(environment))
     return f"{_with_stop(failure)} {stop}"
 
 
@@ -1394,7 +1396,8 @@ def reference_check_log_line(run_id: uuid.UUID, environment: str) -> str:
         The text after ``check ref_<column>: ``.
     """
     return (
-        f"outcome withheld from the log; see `lakana runs show {run_id} --env {shown(environment)}`"
+        f"outcome withheld from the log; see `lakana runs show {run_id} --env "
+        f"{command_word(shown(environment))}`"
     )
 
 
@@ -1415,7 +1418,7 @@ def log_withheld_message(run_id: uuid.UUID, environment: str) -> str:
     """
     return (
         "This task's message names a reference check, so it is not in the log; see "
-        f"`lakana runs show {run_id} --env {shown(environment)}`."
+        f"`lakana runs show {run_id} --env {command_word(shown(environment))}`."
     )
 
 
@@ -1807,8 +1810,8 @@ def checked_snapshot_gone_message(table: str, run_id: uuid.UUID, environment: st
     str
         `CHECKED_SNAPSHOT_GONE` with the names escaped.
     """
-    return CHECKED_SNAPSHOT_GONE.format(
-        table=shown(table), run=run_id, environment=shown(environment)
+    return fill_message(
+        CHECKED_SNAPSHOT_GONE, table=shown(table), run=run_id, environment=shown(environment)
     )
 
 
@@ -1904,8 +1907,8 @@ def no_snapshot_could_not_run_message(run_id: uuid.UUID, environment: str) -> st
     str
         The text, with the name escaped.
     """
-    return NO_CHECKED_SNAPSHOT.format(run=run_id) + _COULD_NOT_RUN.format(
-        run=run_id, environment=shown(environment)
+    return NO_CHECKED_SNAPSHOT.format(run=run_id) + fill_message(
+        _COULD_NOT_RUN, run=run_id, environment=shown(environment)
     )
 
 
@@ -2034,7 +2037,9 @@ def check_not_in_run_message(run_id: uuid.UUID, check: str, environment: str) ->
     str
         `CHECK_NOT_IN_RUN` with the names escaped.
     """
-    return CHECK_NOT_IN_RUN.format(run=run_id, check=shown(check), environment=shown(environment))
+    return fill_message(
+        CHECK_NOT_IN_RUN, run=run_id, check=shown(check), environment=shown(environment)
+    )
 
 
 CHECK_SQL_UNREADABLE = (
@@ -2074,8 +2079,11 @@ def health_check_rows_message(check: str, table: str, environment: str) -> str:
     str
         `HEALTH_CHECK_HAS_NO_ROWS` with the names escaped.
     """
-    return HEALTH_CHECK_HAS_NO_ROWS.format(
-        check=shown(check), table=shown(table), environment=shown(environment)
+    return fill_message(
+        HEALTH_CHECK_HAS_NO_ROWS,
+        check=shown(check),
+        table=shown(table),
+        environment=shown(environment),
     )
 
 
@@ -2094,7 +2102,7 @@ def check_sql_gone_message(run_id: uuid.UUID, environment: str) -> str:
     str
         `CHECK_SQL_GONE` with the name escaped.
     """
-    return CHECK_SQL_GONE.format(run=run_id, environment=shown(environment))
+    return fill_message(CHECK_SQL_GONE, run=run_id, environment=shown(environment))
 
 
 def check_sql_unreadable_message(run_id: uuid.UUID, environment: str) -> str:
@@ -2112,7 +2120,7 @@ def check_sql_unreadable_message(run_id: uuid.UUID, environment: str) -> str:
     str
         `CHECK_SQL_UNREADABLE` with the name escaped.
     """
-    return CHECK_SQL_UNREADABLE.format(run=run_id, environment=shown(environment))
+    return fill_message(CHECK_SQL_UNREADABLE, run=run_id, environment=shown(environment))
 
 
 def column_not_shown_message(column: str, table: str, run_id: uuid.UUID, environment: str) -> str:
@@ -2134,8 +2142,12 @@ def column_not_shown_message(column: str, table: str, run_id: uuid.UUID, environ
     str
         `COLUMN_NOT_SHOWN` with the names escaped.
     """
-    return COLUMN_NOT_SHOWN.format(
-        column=shown(column), table=shown(table), run=run_id, environment=shown(environment)
+    return fill_message(
+        COLUMN_NOT_SHOWN,
+        column=shown(column),
+        table=shown(table),
+        run=run_id,
+        environment=shown(environment),
     )
 
 
@@ -2184,7 +2196,9 @@ def no_column_left_message(table: str, run_id: uuid.UUID, environment: str) -> s
     str
         `NO_COLUMN_LEFT` with the names escaped.
     """
-    return NO_COLUMN_LEFT.format(table=shown(table), run=run_id, environment=shown(environment))
+    return fill_message(
+        NO_COLUMN_LEFT, table=shown(table), run=run_id, environment=shown(environment)
+    )
 
 
 def policy_needs_a_column_message(
@@ -2208,6 +2222,10 @@ def policy_needs_a_column_message(
     str
         `POLICY_NEEDS_A_COLUMN` with the names escaped.
     """
-    return POLICY_NEEDS_A_COLUMN.format(
-        column=shown(column), table=shown(table), run=run_id, environment=shown(environment)
+    return fill_message(
+        POLICY_NEEDS_A_COLUMN,
+        column=shown(column),
+        table=shown(table),
+        run=run_id,
+        environment=shown(environment),
     )

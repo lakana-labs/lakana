@@ -83,9 +83,9 @@ function startFrom(start: GrantFilter): {
 } {
   const { who, what, where } = start;
   return {
-    who: who?.kind ?? "principal",
+    who: who?.kind === "group" ? "group" : "principal",
     name: who?.name ?? "",
-    what: what?.kind ?? "role",
+    what: what?.kind === "action" ? "action" : "role",
     role: what?.kind === "role" ? what.role : null,
     action:
       what?.kind === "action" && !(NO_EFFECT_ACTIONS as readonly string[]).includes(what.action)
@@ -170,7 +170,7 @@ export function AddGrantDialog({
           orientation="horizontal"
           value={who}
           onChange={(value) => {
-            set({ who: value as typeof who });
+            set({ who: value === "group" ? "group" : "principal" });
           }}
         >
           <Label>{t("access.addGrant.who")}</Label>
@@ -195,7 +195,7 @@ export function AddGrantDialog({
           orientation="horizontal"
           value={what}
           onChange={(value) => {
-            set({ what: value as typeof what });
+            set({ what: value === "action" ? "action" : "role" });
           }}
         >
           <Label>{t("access.addGrant.what")}</Label>

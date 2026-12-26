@@ -7,6 +7,7 @@
 import type { TFunction } from "i18next";
 
 import type { CiTrustKind } from "../api/ciTrust";
+import type { MessageKey } from "../i18n/messageKey";
 
 /** Settings › CI trust. */
 export const CI_TRUST_PATH = "/settings/ci-trust";
@@ -20,8 +21,11 @@ export const GITHUB_ISSUER = "https://token.actions.githubusercontent.com";
 /** GitLab.com's issuer. */
 export const GITLAB_ISSUER = "https://gitlab.com";
 
+/** The issuers the form offers, in its order. */
+export const ISSUER_PRESETS = ["github", "gitlab", "other"] as const;
+
 /** An issuer as the form chooses it: one of the two presets, or another by its URL. */
-export type IssuerPreset = "github" | "gitlab" | "other";
+export type IssuerPreset = (typeof ISSUER_PRESETS)[number];
 
 /** One claim condition as the form holds it. */
 export interface ConditionRow {
@@ -155,7 +159,7 @@ export function startingConditions(issuer: IssuerPreset): readonly ConditionRow[
  * @param issuer - The issuer chosen.
  * @returns The key.
  */
-export function conditionsHelpKey(issuer: IssuerPreset): string {
+export function conditionsHelpKey(issuer: IssuerPreset): MessageKey {
   return issuer === "github"
     ? "settings.ciTrust.dialog.conditionsHelpGithub"
     : "settings.ciTrust.dialog.conditionsHelpGitlab";

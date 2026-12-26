@@ -4,6 +4,7 @@
  *
  * @packageDocumentation
  */
+import i18next from "i18next";
 import type { JSX, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -11,7 +12,6 @@ import type { ConnectionOut } from "../api";
 import { markedText, VisibleText } from "../shell/VisibleText";
 import { useWhen } from "../shell/useWhen";
 import { isKnownKind } from "./kinds";
-import words from "./connections.en.json";
 import "./connectionStrings";
 
 /** Properties of {@link Fact}. */
@@ -93,11 +93,13 @@ function Setting({ name, value }: SettingProps): JSX.Element {
       </Fact>
     );
   }
-  const group = name === "tls" ? words.tls : name === "auth" ? words.auth : null;
-  const known = group !== null && typeof value === "string" && Object.hasOwn(group, value);
+  const word =
+    (name === "tls" || name === "auth") && typeof value === "string"
+      ? `connections.${name}.${value}`
+      : null;
   return (
     <Fact term={<VisibleText text={name} />}>
-      {known ? t(`connections.${name}.${value}`) : <VisibleText text={valueText(value)} />}
+      {word !== null && i18next.exists(word) ? t(word) : <VisibleText text={valueText(value)} />}
     </Fact>
   );
 }

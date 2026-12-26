@@ -126,7 +126,7 @@ from lakana_core.errors import (
     ValidationError,
 )
 from lakana_core.heap import trim_heap
-from lakana_core.identifiers import NamespacePath, TableRef, shown
+from lakana_core.identifiers import NamespacePath, TableRef, command_word, shown
 from lakana_core.identity.task_tokens import resolve_task_token_scope
 from lakana_core.lineage import LineageTooLargeError, extract_lineage
 from lakana_core.log_events import LogEvent, log_event
@@ -2575,8 +2575,9 @@ def _run_maintenance(
         raise QueryTimeout(
             f"Maintenance ran past its time limit ({_MAINTENANCE_TIMEOUT:g} s) and stopped at "
             f"a safe point; the table is consistent. Run `lakana table maintain "
-            f"{environment_name} {run.target_name}` again to continue where it stopped, or "
-            "ask the operator to raise LAKANA_RUN__MAINTENANCE_TIMEOUT."
+            f"{command_word(run.target_name)} --env {command_word(environment_name)}` again "
+            "to continue where it stopped, or ask the operator to raise "
+            "LAKANA_RUN__MAINTENANCE_TIMEOUT."
         ) from stopped
     run.maintenance = {"request": request, "report": report.to_json()}
 

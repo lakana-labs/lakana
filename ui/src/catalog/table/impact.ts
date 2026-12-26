@@ -120,7 +120,7 @@ export function impactTarget(
     case "asset":
       return tableAt(environment, built.get(node.id));
     default: {
-      const tab = HOLDING_TAB[node.kind];
+      const tab = Object.hasOwn(HOLDING_TAB, node.kind) ? HOLDING_TAB[node.kind] : undefined;
       return tab === undefined ? null : tableAt(environment, node.table, tab);
     }
   }

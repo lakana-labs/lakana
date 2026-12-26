@@ -94,9 +94,10 @@ def test_a_caller_without_a_valid_token_learns_no_version(
     versioned: TestClient, credential: dict[str, str]
 ) -> None:
     """Only a signed-in caller learns the server's version: the others get the 401 first."""
-    for path in ("/api/v1/environments", "/api/v1/info", "/api/v1/no-such-route"):
+    answers = {"/api/v1/environments": 401, "/api/v1/info": 401, "/api/v1/no-such-route": 404}
+    for path, status in answers.items():
         response = versioned.get(path, headers={**credential, CLIENT_VERSION_HEADER: "9.0.0"})
-        assert response.status_code in (401, 404), (path, response.text)
+        assert response.status_code == status, (path, response.text)
         assert SERVER not in response.text
         assert "client_newer_than_server" not in response.text
 

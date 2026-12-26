@@ -303,8 +303,8 @@ as two statements.
   expires exists only where an administrator allowed that, and its issue is in the audit log.
   Tokens issued before 0.24.0 keep working without expiry until they are revoked: the token lists
   mark them **Exceeds policy**, so replace them ([upgrade notes](upgrades.md)). The operator's
-  bootstrap token never expires. Revoke a token that is no longer used; the token list shows when
-  each was last used.
+  bootstrap token never expires. Revoke a token that is no longer used; the token list shows about
+  when each was last used, and the audit log has the record to rely on ([Access](../reference/access.md)).
 - **Under the local runner, one instance is one trust domain for Python code.** A Python task runs as
   the worker's operating system user, so someone who may deploy Python code can read what the worker
   reads, filters and masks included. Deploy Python only from people you would trust with the stored data,

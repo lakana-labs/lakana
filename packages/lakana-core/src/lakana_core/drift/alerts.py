@@ -14,7 +14,7 @@ from typing import Any
 from lakana_core.catalog.health_signals import _bound_text, _percent
 from lakana_core.drift.measures import NULL_RATE_SHIFT, Judgement, _shifted
 from lakana_core.drift.profile import ColumnProfile
-from lakana_core.identifiers import shown
+from lakana_core.identifiers import command_word, shown
 from lakana_core.models import MlDriftResult
 from lakana_core.projects.drift import FIRST_RUN
 
@@ -166,7 +166,8 @@ def _model_command(subject: DriftSubject, kind: str) -> str:
         The command, in backticks.
     """
     return (
-        f"`lakana model drift list {shown(subject.model)} --env {shown(subject.environment)} "
+        f"`lakana model drift list {command_word(shown(subject.model))} --env "
+        f"{command_word(shown(subject.environment))} "
         f"--run {shown(subject.run_id)} --kind {kind}`"
     )
 
@@ -383,7 +384,8 @@ def value_free_drift_alert(subject: DriftSubject, column: str) -> str:
         name = shown(subject.table)
         return (
             f"{_head(subject, column)} fired at snapshot {subject.snapshot_id} ({subject.at}); "
-            f"`lakana table health {name} --env {shown(subject.environment)} --signals --signal "
+            f"`lakana table health {command_word(name)} --env "
+            f"{command_word(shown(subject.environment))} --signals --signal "
             f"drift` shows the usual and new values to readers who may see them; "
             f"{_TABLE_STEP.format(column=shown(column))}"
         )

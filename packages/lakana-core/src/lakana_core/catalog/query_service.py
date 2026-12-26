@@ -32,7 +32,7 @@ from lakana_core.catalog.maintenance import (
 from lakana_core.config import ViewAuditConfig
 from lakana_core.db import db_now, rowcount
 from lakana_core.errors import AlreadyExistsError, ConflictError, NotFoundError, ValidationError
-from lakana_core.identifiers import TableRef
+from lakana_core.identifiers import TableRef, command_word
 from lakana_core.models import (
     LIVE_ENVIRONMENT,
     AuditEventType,
@@ -1510,7 +1510,7 @@ class QueryService:
             )
             raise ValidationError(
                 f"Query run {query_id} {what}. Cancel that run instead: "
-                f"lakana runs cancel {pipeline_run} --env {environment}"
+                f"lakana runs cancel {pipeline_run} --env {command_word(environment)}"
             )
         postgres = pools.on_postgres(self._session)
         try:
@@ -1545,8 +1545,9 @@ class QueryService:
             raise ConflictError(
                 f"Query {query_id} is being started or is finishing right now, so it cannot be "
                 "cancelled at this moment. Check it with: "
-                f"lakana query status {query_id} --env {environment}. If it is still running, "
-                f"cancel it with: lakana query cancel {query_id} --env {environment}"
+                f"lakana query status {query_id} --env {command_word(environment)}. If it is "
+                "still running, "
+                f"cancel it with: lakana query cancel {query_id} --env {command_word(environment)}"
             ) from error
         if was is None:
             self._session.rollback()
@@ -1555,7 +1556,7 @@ class QueryService:
                 raise ValidationError(
                     f"Query run {query_id} is a maintenance run that has already started. It "
                     "cannot be stopped and ends by itself; follow it with: "
-                    f"lakana query status {query_id} --env {environment}"
+                    f"lakana query status {query_id} --env {command_word(environment)}"
                 )
         else:
             AuditService(self._session).record(

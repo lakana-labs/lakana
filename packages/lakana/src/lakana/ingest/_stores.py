@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shlex
 import ssl
 import threading
 from collections.abc import Callable, Generator, Iterable
@@ -192,8 +193,8 @@ def _build(conn: Connection, make: Callable[[], _Store], fix: str) -> _Store:
         except (obstore.exceptions.BaseError, ValueError, TypeError):
             raise ConnectionSetupError(
                 f"obstore cannot use the secret of `{conn.name}` ({fix}); store the right one "
-                f"with `lakana connection update {conn.name} --env {task_environment()} "
-                "--values-stdin`"
+                f"with `lakana connection update {shlex.quote(conn.name)} --env "
+                f"{task_environment()} --values-stdin`"
             ) from None
 
 
@@ -255,7 +256,7 @@ def _gcs_key(conn: Connection) -> str:
             f"the secret of `{conn.name}` is not a service-account key: it must be the JSON "
             "Google gives you, with type service_account, private_key, private_key_id and "
             "client_email; store it with `lakana connection update "
-            f"{conn.name} --env {task_environment()} --values-stdin`"
+            f"{shlex.quote(conn.name)} --env {task_environment()} --values-stdin`"
         )
     return json.dumps({field: key[field] for field in _GCS_KEY_FIELDS})
 

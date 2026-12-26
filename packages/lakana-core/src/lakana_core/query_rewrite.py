@@ -45,7 +45,7 @@ import itertools
 import logging
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple, ParamSpec, TypeVar
 
@@ -1686,45 +1686,79 @@ def _select_of_values(values: exp.Values, sql: str) -> exp.Select:
     return select.from_(values, copy=False)
 
 
+def _reject_clauses(
+    node: exp.Expr, args: Iterable[tuple[str, object]], sql: str, fallback: str | None = None
+) -> None:
+    """Refuse the first clause that stands on a `VALUES` list but may not.
+
+    Parameters
+    ----------
+    node
+        The node that carries the clauses, for a refusal's position when the clause has none.
+    args
+        The arguments of `node` that are not allowed there, set or not.
+    sql
+        The text `node` was parsed from.
+    fallback
+        A clause to refuse when `args` holds none; `None` lets the node pass.
+
+    Raises
+    ------
+    SqlRefusal
+        For an alias `_ALIASED_VALUES_MESSAGE`; for a clause DuckDB never takes, such as
+        `SORT BY`, `_NO_SUCH_CLAUSE_MESSAGE`; for any other `_VALUES_CLAUSE_MESSAGE`, naming the
+        clause.
+    """
+    found = next(((key, value) for key, value in args if value is not None and value != []), None)
+    if found is None:
+        if fallback is not None:
+            raise SqlRefusal(
+                _VALUES_CLAUSE_MESSAGE.format(clause=fallback), node_position(node, sql)
+            )
+        return
+    key, value = found
+    where = node_position(value, sql) if isinstance(value, exp.Expr) else None
+    if key == "alias":
+        raise SqlRefusal(_ALIASED_VALUES_MESSAGE, where)
+    clause = _VALUES_CLAUSES.get(key, key.upper())
+    hint = _CLAUSES_DUCKDB_LACKS.get(clause)
+    if hint is not None:
+        raise SqlRefusal(_NO_SUCH_CLAUSE_MESSAGE.format(clause=clause, hint=hint), where)
+    raise SqlRefusal(_VALUES_CLAUSE_MESSAGE.format(clause=clause), where)
+
+
 def _reject_values_clauses(values: exp.Values, sql: str) -> None:
     """Refuse a bare `VALUES` list that carries anything but its rows, an order and a limit.
 
     Parameters
     ----------
     values
-        The parsed top-level `VALUES` list. Not modified.
+        The parsed `VALUES` list. Not modified.
     sql
         The text `values` was parsed from, for the refusal's position.
 
     Raises
     ------
     SqlRefusal
-        If it carries an argument outside `_VALUES_ARGS` — an alias (`_ALIASED_VALUES_MESSAGE`)
-        or a clause such as `WHERE` or `JOIN` (`_VALUES_CLAUSE_MESSAGE`, naming the clause), or
-        one DuckDB never takes, such as `SORT BY` (`_NO_SUCH_CLAUSE_MESSAGE`).
+        If it carries an argument outside `_VALUES_ARGS`: an alias or a clause such as `WHERE`;
+        see `_reject_clauses`.
     """
-    for key, value in values.args.items():
-        if key in _VALUES_ARGS or value is None or value == []:
-            continue
-        where = node_position(value, sql) if isinstance(value, exp.Expr) else None
-        if key == "alias":
-            raise SqlRefusal(_ALIASED_VALUES_MESSAGE, where)
-        clause = _VALUES_CLAUSES.get(key, key.upper())
-        hint = _CLAUSES_DUCKDB_LACKS.get(clause)
-        if hint is not None:
-            raise SqlRefusal(_NO_SUCH_CLAUSE_MESSAGE.format(clause=clause, hint=hint), where)
-        raise SqlRefusal(_VALUES_CLAUSE_MESSAGE.format(clause=clause), where)
+    _reject_clauses(
+        values, ((key, arg) for key, arg in values.args.items() if key not in _VALUES_ARGS), sql
+    )
 
 
 def _reject_joined_values(parsed: exp.Expr, sql: str) -> None:
     """Refuse a `VALUES` list with a `JOIN` that sqlglot reads as a table of the list.
 
     sqlglot 30.36 and later read `VALUES (1) JOIN t ON ...` as an `exp.Table` whose `this` is the
-    `exp.Values`, with the join on the table. At the top level earlier versions put the join on
-    the list, and inside parentheses, as in `SELECT * FROM (VALUES (1) JOIN t ON TRUE) AS s`,
-    they did not parse it at all. DuckDB refuses both. Left alone, the table of the list would
-    reach `extract_table_refs` as a table with an empty name, so it is refused wherever it is,
-    with the `SELECT` form DuckDB runs, as `_reject_values_clauses` does for the older reading.
+    `exp.Values`, with the join on the table. Left alone, the table of the list would reach
+    `extract_table_refs` as a table with an empty name, so it is refused wherever it is, with the
+    `SELECT` form that works.
+
+    DuckDB refuses the join at the top level, in a `WITH` and in a set operation. It does run it
+    inside parentheses, as in `SELECT * FROM (VALUES (1) JOIN t ON TRUE) AS s`; Lakana refuses that
+    form too, because the same query can be written as a `SELECT` whose tables the guard resolves.
 
     Parameters
     ----------
@@ -1736,19 +1770,95 @@ def _reject_joined_values(parsed: exp.Expr, sql: str) -> None:
     Raises
     ------
     SqlRefusal
-        If `parsed` holds a table of a `VALUES` list (`_VALUES_CLAUSE_MESSAGE`, naming the first
-        clause the table carries, or `JOIN`).
+        If `parsed` holds a table of a `VALUES` list, naming the first clause the table carries,
+        or its alias, or `JOIN` if it carries nothing (`_reject_clauses`).
     """
     for table in parsed.find_all(exp.Table):
-        if not isinstance(table.this, exp.Values):
-            continue
-        for key, value in table.args.items():
-            if key == "this" or value is None or value == []:
-                continue
-            where = node_position(value, sql) if isinstance(value, exp.Expr) else None
-            clause = _VALUES_CLAUSES.get(key, key.upper())
-            raise SqlRefusal(_VALUES_CLAUSE_MESSAGE.format(clause=clause), where)
-        raise SqlRefusal(_VALUES_CLAUSE_MESSAGE.format(clause="JOIN"), node_position(table, sql))
+        if isinstance(table.this, exp.Values):
+            args = [(key, arg) for key, arg in table.args.items() if key != "this"]
+            # The join is what makes the list a table: name it before the list's own alias.
+            args.sort(key=lambda item: item[0] == "alias")
+            _reject_clauses(table, args, sql, fallback="JOIN")
+
+
+def _last_operand(operation: exp.SetOperation) -> exp.Expr:
+    """Find the query a set operation ends with, whose clauses sqlglot moves to the operation.
+
+    Parameters
+    ----------
+    operation
+        A parsed `UNION`, `INTERSECT` or `EXCEPT`.
+
+    Returns
+    -------
+    sqlglot.expressions.Expr
+        Its last operand that is not a set operation or a parenthesis itself.
+    """
+    last: exp.Expr = operation
+    while isinstance(last, exp.SetOperation | exp.Subquery):
+        last = last.expression if isinstance(last, exp.SetOperation) else last.this
+    return last
+
+
+def _reject_clauses_on_values(parsed: exp.Expr, sql: str) -> None:
+    """Refuse a `VALUES` list anywhere with a clause or an alias DuckDB does not take there.
+
+    DuckDB takes `ORDER BY`, `LIMIT` and `OFFSET` after a bare list and nothing else, wherever the
+    list stands: alone, in parentheses, in a `WITH` or in a set operation. sqlglot reads every
+    clause there, and makes a list in a `WITH` or a set operation a `SELECT` of it
+    (`sql_dialect.BARE_VALUES`), in which the clause would run as part of a different query.
+
+    A list that a `FROM` or a `JOIN` reads, `FROM (VALUES ...) AS t(a)`, takes its alias, a
+    `PIVOT` and the rest as any table does, and is left alone.
+
+    Parameters
+    ----------
+    parsed
+        The parsed statement. Not modified.
+    sql
+        The text `parsed` was parsed from, for the refusal's position.
+
+    Raises
+    ------
+    SqlRefusal
+        If a list carries anything else; see `_reject_joined_values` and `_reject_clauses`.
+    """
+    _reject_joined_values(parsed, sql)
+    for node in parsed.find_all(exp.Values, exp.Select, exp.SetOperation):
+        if isinstance(node, exp.Values):
+            if not isinstance(node.parent, exp.From | exp.Join):
+                _reject_values_clauses(node, sql)
+        elif isinstance(node, exp.Select):
+            if node.meta.get(sql_dialect.BARE_VALUES):
+                _reject_clauses(node, _clauses_of_bare_values(node), sql)
+        elif _last_operand(node).meta.get(sql_dialect.BARE_VALUES):
+            args = ((key, arg) for key, arg in node.args.items() if key in _VALUES_CLAUSES)
+            _reject_clauses(node, args, sql)
+
+
+def _clauses_of_bare_values(select: exp.Select) -> list[tuple[str, object]]:
+    """List what the text wrote after a bare `VALUES` list that sqlglot made a `SELECT` of.
+
+    Parameters
+    ----------
+    select
+        The `SELECT`, marked with `sql_dialect.BARE_VALUES`.
+
+    Returns
+    -------
+    list of tuple
+        Its arguments beyond the list, an order and a limit, and the list's alias if the text
+        gave one (sqlglot's own has no position in the text).
+    """
+    found = [
+        (key, arg)
+        for key, arg in select.args.items()
+        if key not in {"expressions", "from_", *_VALUES_MODIFIERS}
+    ]
+    alias = select.args["from_"].this.args.get("alias")
+    if alias is not None and any("start" in node.meta for node in alias.walk()):
+        found.append(("alias", alias))
+    return found
 
 
 def _parse_checked(sql: str, dialect: str) -> exp.Expr:
@@ -1776,9 +1886,9 @@ def _parse_checked(sql: str, dialect: str) -> exp.Expr:
         bindings `_cte_reference_ids` cannot classify soundly, or a `CONNECT BY`, which
         renders as one — see `_reject_recursive_ctes`. Or if it holds a statement that is not a read
         anywhere, see `_reject_statements_inside`. Or if a `SELECT` has a `JOIN` and no
-        `FROM`, see `_reject_joins_without_from`. Or if it is a bare `VALUES` list with an
+        `FROM`, see `_reject_joins_without_from`. Or if it holds a bare `VALUES` list with an
         alias or a clause other than `ORDER BY`, `LIMIT` and `OFFSET`, see
-        `_reject_values_clauses` and `_reject_joined_values`. `check_blacklist` already
+        `_reject_clauses_on_values`. `check_blacklist` already
         refuses these first in `lakana_worker.pipeline.run_one`, so this is defence in
         depth: the promise `extract_table_refs` makes its caller is that
         every name it leaves out is genuinely not a table, and it cannot
@@ -1789,7 +1899,7 @@ def _parse_checked(sql: str, dialect: str) -> exp.Expr:
         other (`sql_dialect.require_bounded_scopes`).
     """
     parsed = _parse_with_hints(sql, dialect)
-    _reject_joined_values(parsed, sql)
+    _reject_clauses_on_values(parsed, sql)
     if isinstance(parsed, exp.Values):
         parsed = _select_of_values(parsed, sql)
     _reject_placeholders(parsed, sql)
@@ -2893,15 +3003,13 @@ def check_blacklist(sql: str, dialect: str = "duckdb") -> None:
                 node_position(command, sql),
             )
     _reject_placeholders(parsed, sql)
-    _reject_joined_values(parsed, sql)
+    _reject_clauses_on_values(parsed, sql)
     if not isinstance(parsed, _TOP_LEVEL_READS):
         raise SqlRefusal(
             f"Only a single query may be submitted, not {parsed.key.upper()}; "
             "submit one SELECT statement.",
             node_position(parsed, sql),
         )
-    if isinstance(parsed, exp.Values):
-        _reject_values_clauses(parsed, sql)
     _reject_statements_inside(parsed, dialect, sql)
     _reject_recursive_ctes(parsed, sql)
     _reject_pivot_without_values(parsed, sql)

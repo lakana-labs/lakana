@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated
@@ -170,7 +169,7 @@ def list_ab_tests(
         )
     more_results(
         state,
-        ["lakana", "model", "ab-test", "list", shlex.quote(_output.inline(name))],
+        ["lakana", "model", "ab-test", "list", _output.shell_word(name)],
         {"--env": env, "--status": status, "--limit": limit},
         page.next_cursor,
     )
@@ -339,8 +338,8 @@ def ab_test_history(
             "model",
             "ab-test",
             "history",
-            shlex.quote(_output.inline(name)),
-            shlex.quote(_output.inline(test)),
+            _output.shell_word(name),
+            _output.shell_word(test),
         ],
         {"--env": env, "--limit": limit},
         page.next_cursor,
@@ -405,8 +404,8 @@ def list_ab_test_runs(
             "ab-test",
             "run",
             "list",
-            shlex.quote(_output.inline(name)),
-            shlex.quote(_output.inline(test)),
+            _output.shell_word(name),
+            _output.shell_word(test),
         ],
         {"--env": env, "--limit": limit},
         page.next_cursor,

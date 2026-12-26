@@ -50,6 +50,7 @@ export function SortControl({ view, onChange }: SortControlProps): JSX.Element {
         label={t("catalog.order")}
         choices={orders.map((order) => ({
           id: order,
+          // eslint-disable-next-line lakana/open-values -- the sort the interface asks for, read from its own address and checked there
           text: t(`catalog.orders.${view.sort}.${order}`),
         }))}
         selected={view.order}

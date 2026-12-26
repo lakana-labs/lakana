@@ -1333,7 +1333,7 @@ def init(
     setup = [
         f"  cd {shlex.quote(str(target))}",
         "  git init && git add -A && git commit -m 'Initial project'",
-        f"  lakana repo create {name} --kind local --url {shlex.quote(str(target))}",
+        f"  lakana repo create {shlex.quote(name)} --kind local --url {shlex.quote(str(target))}",
     ]
     if template is Template.python:
         lines = [
@@ -1374,7 +1374,8 @@ def init(
             "  " + _create_command(INGEST_TEMPLATES[template]["README.md"]),
             "  uv lock",
             "  git init && git add -A && git commit -m 'Initial project'",
-            f"  lakana repo create {name} --kind local --url {shlex.quote(str(target))}",
+            f"  lakana repo create {shlex.quote(name)} --kind local "
+            f"--url {shlex.quote(str(target))}",
             "  lakana deploy --env dev",
             "  lakana run --env dev",
         ]

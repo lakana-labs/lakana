@@ -674,9 +674,10 @@ def test_a_health_delivery_carries_the_table_and_the_alert_of_its_signal(world: 
     assert (data["event"], data["table"], data["run_id"], data["delivery_id"]) == (
         "health",
         "silver.orders",
-        "",
+        None,
         str(row_id),
     )
+    assert (data["signal"], data["state"], data["columns"]) == ("volume", "fired", [])
     assert data["alert"].startswith("silver.orders: volume 3 rows, usually 900")
     assert data["command"] == "lakana table health silver.orders --env prod"
     assert world.row(row_id).state is NotificationState.DELIVERED
@@ -760,10 +761,13 @@ def test_a_drift_delivery_carries_the_model_the_version_and_the_run(world: World
     sent = Sent()
     deliver_due(world.engine, T0, settings(sent), limit=10)
     data = json.loads(sent.requests[0][1])
-    assert {k: data[k] for k in ("event", "model", "version", "pointer", "run_id")} == {
+    assert {
+        k: data[k] for k in ("event", "kind", "model", "model_version", "pointer", "run_id")
+    } == {
         "event": "drift",
+        "kind": "feature",
         "model": "gold.churn",
-        "version": 3,
+        "model_version": 3,
         "pointer": None,
         "run_id": str(run_id),
     }

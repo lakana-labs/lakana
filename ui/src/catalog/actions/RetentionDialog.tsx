@@ -34,6 +34,9 @@ import { useProtected } from "./useProtected";
 /** The three rules a table can have. */
 type Choice = "days" | "on" | "never";
 
+/** Every {@link Choice}. */
+const CHOICES: readonly Choice[] = ["days", "on", "never"];
+
 /** Properties of {@link RetentionDialog}. */
 export interface RetentionDialogProps {
   /** The table. */
@@ -158,7 +161,7 @@ function RetentionForm({
         className="field"
         value={choice}
         onChange={(value) => {
-          onEdit({ choice: value as Choice });
+          onEdit({ choice: CHOICES.find((one) => one === value) ?? "never" });
         }}
       >
         <Label>{t("table.actions.retention.rule")}</Label>

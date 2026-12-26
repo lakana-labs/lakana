@@ -9,6 +9,7 @@ import type { TFunction } from "i18next";
 
 import type { TableHealthOut } from "../../api";
 import "./tableStrings";
+import type { MessageKey } from "../../i18n/messageKey";
 
 /** One line of the health block. */
 export interface FiredLine {
@@ -151,7 +152,7 @@ const SIGNAL_WORDS = "table.healthTab.signals";
  */
 function duration(seconds: number, t: TFunction, number: Intl.NumberFormat): string {
   const whole = Math.max(Math.floor(seconds), 0);
-  const [count, unit] =
+  const [count, unit]: [number, "minutes" | "hours" | "days"] =
     whole < 7_200
       ? [Math.floor(whole / 60), "minutes"]
       : whole < 172_800
@@ -478,15 +479,18 @@ export function observedWords(
 }
 
 /**
- * The words for the days a weekday's volume band is of, by the names the server stores
+ * The days a weekday's volume band can be of, by the names the server stores
  * (`WEEKDAYS` in lakana-core's health_signals.py, #637).
  */
-const WEEKDAY_WORDS: ReadonlyMap<unknown, string> = new Map(
-  ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].map((day) => [
-    day,
-    `${SIGNAL_WORDS}.bandWords.weekdays.${day}`,
-  ]),
-);
+const WEEKDAYS = [
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+] as const;
 
 /**
  * The words for the day a volume band is of: its weekday when its basis is one, else null (a
@@ -495,8 +499,9 @@ const WEEKDAY_WORDS: ReadonlyMap<unknown, string> = new Map(
  * @param band - The usual band.
  * @returns The translation key of the day's words, or null.
  */
-function bandWeekday(band: Readonly<Record<string, unknown>>): string | null {
-  return band["basis"] === "weekday" ? (WEEKDAY_WORDS.get(band["weekday"]) ?? null) : null;
+function bandWeekday(band: Readonly<Record<string, unknown>>): MessageKey | null {
+  const day = WEEKDAYS.find((one) => band["basis"] === "weekday" && one === band["weekday"]);
+  return day === undefined ? null : `${SIGNAL_WORDS}.bandWords.weekdays.${day}`;
 }
 
 /**
@@ -603,6 +608,5 @@ const EFFECT_WORDS: Readonly<Record<string, string>> = {
  * @returns The word, or null for a value the server never sends.
  */
 export function effectWord(effect: string, t: TFunction): string | null {
-  const key = EFFECT_WORDS[effect];
-  return key === undefined ? null : t(key);
+  return Object.hasOwn(EFFECT_WORDS, effect) ? t(EFFECT_WORDS[effect] ?? "") : null;
 }

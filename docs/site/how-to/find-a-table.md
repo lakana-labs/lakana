@@ -200,7 +200,8 @@ choose a namespace.
 
 Press **Ctrl K** (**⌘ K** on a Mac) anywhere in the interface to search tables, columns, runs,
 people and terms at once; **See all results** under the top matches opens the results page
-(`/search?q=…&env=…`), which you can also bookmark and share. It searches one environment, the one
+(`/search?q=…&env=…`), which you can also bookmark and share; its address may change in a later
+release ([Deep links](../reference/deep-links.md) lists those that do not). It searches one environment, the one
 of the page you came from; the **Environment** picker beside the field changes it, and with none
 in the address the page takes the environment you last searched, else the first one you may read.
 Type two or more characters; the page follows about a quarter of a second after you stop typing, and

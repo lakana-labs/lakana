@@ -1,13 +1,17 @@
 """Tests for the documentation site's configuration."""
 
+import json
 import os
 import re
 import subprocess
 import unicodedata
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
 
+from lakana_core.notifications.payload import Facts, build
 from scripts.docs_blocks import check, find_blocks
 from scripts.reference.rest import OPENAPI_PAGE
 
@@ -647,3 +651,69 @@ def test_no_table_is_split_by_an_empty_line() -> None:
             if starts and not in_code and not re.match(r"\s*\|[ :|-]+$", lines[number + 1]):
                 split.append(f"{page.relative_to(ROOT)}:{number + 1}")
     assert split == []
+
+
+def test_the_page_of_the_notifications_lists_every_field_of_a_json_message() -> None:
+    """The stability promise covers the fields the table lists, so it holds what is sent."""
+    facts = Facts(
+        job="daily",
+        environment="prod",
+        repository="analytics",
+        commit="a",
+        run_id="r",
+        trigger="schedule",
+        finished_at=datetime(2026, 10, 14, tzinfo=UTC),
+        status="failed",
+        failed_tasks=("gold.sales",),
+        failed_checks=("gold.sales/no_nulls",),
+        delivery_id="d",
+        table="gold.sales",
+        alert="late",
+        signal="range",
+        state="fired",
+        columns=("amount",),
+        model="gold.churn",
+        version=3,
+        kind="feature",
+        pointer="champion",
+    )
+    happened = replace(
+        facts,
+        reference_check_failed=True,
+        columns_changed=("gold.sales",),
+        checks_unfinished=("gold.sales",),
+    )
+    unknown = replace(
+        facts, commit="", run_id="", trigger="", finished_at=None, status="", pointer=None
+    )
+    words = {str: "text", int: "number", bool: "true", list: "list of texts"}
+    events = ("failed", "recovered", "columns_changed", "test", "health", "drift")
+    plain = {event: json.loads(build("json", event, facts)[0]) for event in events}
+    sent: dict[str, tuple[str, str]] = {}
+    for event in events:
+        without = json.loads(build("json", event, unknown)[0])
+        for name, value in json.loads(build("json", event, happened)[0]).items():
+            of = [f"`{one}`" for one in events if name in plain[one]]
+            where = "every message" if len(of) == len(events) else ", ".join(of) or "some messages"
+            nullable = " or null" if without.get(name, value) is None else ""
+            sent[name] = (words[type(value)] + nullable, where)
+
+    text = (SITE / "how-to" / "get-told-when-a-job-fails.md").read_text(encoding="utf-8")
+    section = text.split("### The fields of a json message\n")[1].split("\n## ")[0]
+    rows = re.findall(r"^\| `(\w+)` \| ([^|]+) \| ([^|]+) \|", section, flags=re.MULTILINE)
+    assert {name: (kind, where) for name, kind, where in rows} == sent
+
+
+def test_the_deep_links_page_names_the_four_promised_addresses() -> None:
+    """Changing one breaks a link stored elsewhere, so it takes an edit here too.
+
+    `ui/src/shell/deepLinks.test.tsx` opens the addresses of the page, but the interface's tests
+    do not run for a change of the documentation alone.
+    """
+    text = (SITE / "reference" / "deep-links.md").read_text(encoding="utf-8")
+    assert re.findall(r"^\| [^|]+ \| `(/[^`]*)` \|$", text, flags=re.MULTILINE) == [
+        "/catalog/{environment}/{namespace}/{table}",
+        "/jobs/{environment}/runs/{run_id}",
+        "/queries/{environment}/runs/{query_id}",
+        "/models/{environment}/{namespace}/{model}/versions/{version}",
+    ]

@@ -20,6 +20,7 @@ import { MIN_SEARCH } from "./searchPath";
 import { SearchSection } from "./SearchSection";
 import { rememberSearchEnvironment, useSearchEnvironment } from "./useSearchEnvironment";
 import "./searchStrings";
+import { wordFor } from "../i18n/serverWord";
 
 // How long typing must pause before the address, and so the search, follows; as in People.
 const SEARCH_PAUSE_MS = 250;
@@ -183,9 +184,11 @@ function Results({ environment, q, announce }: ResultsProps): JSX.Element {
     // Not busy and not failed: the read has answered.
     const { items: answered } = answer.data as SearchKindsOut;
     // The server's order is the page's order, and a kind it did not search is never shown.
-    const searched = SEARCH_KINDS.flatMap((kind) =>
-      answered.filter((group) => group.kind === kind && group.searched),
-    );
+    // A kind a newer server adds comes last, under its name as sent.
+    const searched = [
+      ...SEARCH_KINDS.flatMap((kind) => answered.filter((group) => group.kind === kind)),
+      ...answered.filter((group) => !SEARCH_KINDS.includes(group.kind)),
+    ].filter((group) => group.searched);
     const found = searched.filter((group) => group.count > 0);
     const empty = searched.filter((group) => group.count === 0);
     if (searched.length === 0) {
@@ -194,14 +197,14 @@ function Results({ environment, q, announce }: ResultsProps): JSX.Element {
     }
     if (found.length === 0) {
       const kinds = new Intl.ListFormat(language, { type: "disjunction" }).format(
-        searched.map((group) => t(`search.kindOne.${group.kind}`)),
+        searched.map((group) => wordFor(t, `search.kindOne.${group.kind}`, group.kind)),
       );
       const line = t("search.nothing", { kinds, q, environment: named });
       return { status: line, node: <p className="empty">{line}</p> };
     }
     const heading = (group: (typeof found)[number]): string =>
       t(group.capped ? "search.headingMore" : "search.heading", {
-        kind: t(`search.kinds.${group.kind}`),
+        kind: wordFor(t, `search.kinds.${group.kind}`, group.kind),
         count: group.count,
       });
     return {
@@ -226,7 +229,10 @@ function Results({ environment, q, announce }: ResultsProps): JSX.Element {
               {t("search.noneOf", {
                 kinds: new Intl.ListFormat(language, { type: "unit" }).format(
                   empty.map((group) =>
-                    t("search.heading", { kind: t(`search.kinds.${group.kind}`), count: 0 }),
+                    t("search.heading", {
+                      kind: wordFor(t, `search.kinds.${group.kind}`, group.kind),
+                      count: 0,
+                    }),
                   ),
                 ),
               })}

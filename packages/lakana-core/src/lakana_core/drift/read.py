@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from lakana_core.drift.profile import ColumnProfile, Profile, parse_profile
 from lakana_core.drift.queue import DONE, DUE, FAILED, TABLE, TRAINING
 from lakana_core.errors import CursorInvalidError, NotFoundError, ValidationError
+from lakana_core.identifiers import fill_message
 from lakana_core.models import ArtifactVersion, DriftProfile, MlDriftResult, MlModelVersion
 from lakana_core.pagination import (
     BAD_CURSOR,
@@ -395,7 +396,9 @@ def get_table_profile(
     ).first()
     if row is None:
         raise NotFoundError(
-            PROFILE_NOT_FOUND.format(table=table, snapshot=snapshot_id, environment=environment),
+            fill_message(
+                PROFILE_NOT_FOUND, table=table, snapshot=snapshot_id, environment=environment
+            ),
             code="table_profile_not_found",
         )
     return _view(row, visibility)

@@ -494,7 +494,8 @@ def delete_version(
     if found.deleted_at is not None:
         raise CliError(
             f"Version {version} of {environment}/{name} was already deleted ({found.deleted_at}). "
-            f"Run `lakana artifact version list {name} --env {environment}` to see the others.",
+            f"Run `lakana artifact version list {_output.shell_word(name)} --env "
+            f"{_output.shell_word(environment)}` to see the others.",
             6,
             kind="Gone",
         )
@@ -675,7 +676,7 @@ def list_uploads(
     _output.emit(
         state,
         "Withdraw one with `lakana artifact open-upload abort NAME UPLOAD_ID --env "
-        f"{shown(environment)}`.",
+        f"{_output.shell_word(environment)}`.",
     )
     if page.next_cursor:
         sys.stdout.write(f"More: --cursor {shown(page.next_cursor)}\n")

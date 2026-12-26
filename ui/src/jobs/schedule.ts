@@ -74,7 +74,11 @@ export function describeSchedule(
   }
   if (day === "*" && dayOfWeek !== null) {
     return words(
-      t("jobs.schedule.weekly", { day: t(`jobs.schedule.weekdays.${String(dayOfWeek)}`), time }),
+      t("jobs.schedule.weekly", {
+        // eslint-disable-next-line lakana/open-values -- a number from 0 to 6, checked above
+        day: t(`jobs.schedule.weekdays.${String(dayOfWeek)}`),
+        time,
+      }),
     );
   }
   if (weekday === "*" && dayOfMonth !== null) {

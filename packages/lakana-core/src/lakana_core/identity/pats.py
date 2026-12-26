@@ -7,17 +7,19 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from lakana_core.audit.service import AuditService
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
+from lakana_core.db import write_note
 from lakana_core.errors import AuthenticationError, ConflictError, NotFoundError, PermissionDenied
 from lakana_core.grants.admin import authorize_admin_only, may_manage_tokens
 from lakana_core.identifiers import refuse_hidden_characters, refuse_outer_whitespace
 from lakana_core.identity.provider_issuer import is_linked, recorded_issuer
 from lakana_core.identity.sessions import (
+    LAST_SEEN_WRITE_INTERVAL,
     OIDC_OFF_TOKEN_WINDOW_MESSAGE,
     STALE_TOKEN_WINDOW_MESSAGE,
     TOKEN_WINDOW_MESSAGE,
@@ -477,8 +479,8 @@ class PatService:
             page.
         sort
             What the list is sorted by: ``created`` (the default), ``owner``, ``name``,
-            ``last_used`` or ``expires``; a token never used or that never ends comes last in
-            either direction, and the tokens of one value newest first.
+            ``last_used`` or ``expires``; a token with no recorded use or that never
+            ends comes last in either direction, and the tokens of one value newest first.
         order
             ``asc`` or ``desc``; by default ``desc`` for ``created`` and ``last_used``, ``asc``
             for the others.
@@ -664,6 +666,10 @@ class PatService:
     def verify(self, key_id: str, secret: str, *, now: datetime | None = None) -> PrincipalRef:
         """Verify a presented PAT and resolve it to its principal.
 
+        A verified token's `last_used_at` is written at most once a minute, and a local
+        instance's locked database leaves it out (`lakana_core.db.write_note`): the note never
+        decides whether the token works.
+
         Parameters
         ----------
         key_id
@@ -715,9 +721,7 @@ class PatService:
             else:
                 message = STALE_TOKEN_WINDOW_MESSAGE
             raise AuthenticationError(message.format(days=days))
-        pat.last_used_at = now
-        self._session.commit()
-        return PrincipalRef(
+        ref = PrincipalRef(
             id=principal.id,
             name=principal.name,
             type=principal.type,
@@ -725,3 +729,13 @@ class PatService:
             credential="pat",
             token_id=pat.id,
         )
+        due = now - LAST_SEEN_WRITE_INTERVAL
+        if pat.last_used_at is None or pat.last_used_at <= due:
+            used = PersonalAccessToken.last_used_at
+            write_note(
+                self._session,
+                update(PersonalAccessToken)
+                .where(PersonalAccessToken.id == ref.token_id, or_(used.is_(None), used <= due))
+                .values(last_used_at=now),
+            )
+        return ref

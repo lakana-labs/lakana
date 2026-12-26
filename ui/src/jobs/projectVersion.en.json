@@ -20,6 +20,7 @@
   "columns": {
     "table": "Table",
     "materialize": "Materialization",
+    "write": "Write mode",
     "owner": "Owner",
     "sql": "SQL",
     "name": "Name",
@@ -27,6 +28,7 @@
   },
   "noOwner": "No owner",
   "noValue": "Not set",
+  "noWrite": "No write mode: no run writes a table for it",
   "openSql": "(show its SQL)",
   "onFailure": {
     "block": "Blocks publication",

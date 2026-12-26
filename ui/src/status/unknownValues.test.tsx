@@ -14,6 +14,7 @@ import { RunRow } from "../jobs/RunRow";
 import { runStatusKind, taskStatusKind } from "../jobs/status";
 import { triggerWord } from "../jobs/trigger";
 import "../jobs/jobStrings";
+import "../settings/packageIndexPageStrings";
 import { aJobRun, aNotification } from "../test/jobs";
 import { actionWords, roleName, roleSummary, whereText } from "../access/words";
 import { secretUseText } from "../access/secretUse";
@@ -21,7 +22,7 @@ import { kindOrder } from "../catalog/table/layout";
 import { ColumnProfileView } from "../catalog/profile/ColumnProfileView";
 import { allowedBecause } from "../catalog/table/reasons";
 import { observedWords, reasonWord } from "../catalog/table/health";
-import { SIGNAL_NAMES, wordOr, wordText } from "../catalog/table/healthWords";
+import { wordOr } from "../catalog/table/healthWords";
 import { wordFor } from "../i18n/serverWord";
 import { pageCells } from "../shell/ResultGrid";
 import { result } from "../test/table";
@@ -175,11 +176,21 @@ describe("values the interface does not know", () => {
 
   it("shows an unknown state of a list with its own words as other, by its code", () => {
     const { container } = render(
-      <ServerState glyphs={{ set: "succeeded" }} word={() => "Set"} value="rotating" />,
+      <ServerState
+        glyphs={{ set: "succeeded" }}
+        prefix="settings.packageIndexes.credentials.states"
+        value="rotating"
+      />,
     );
     expect(container.querySelector(".status-glyph-other")).not.toBeNull();
     expect(container).toHaveTextContent("rotating");
-    render(<ServerState glyphs={{ set: "succeeded" }} word={() => "Set"} value="set" />);
+    render(
+      <ServerState
+        glyphs={{ set: "succeeded" }}
+        prefix="settings.packageIndexes.credentials.states"
+        value="set"
+      />,
+    );
     expect(screen.getByText("Set")).toBeInTheDocument();
   });
 
@@ -270,13 +281,11 @@ describe("values the interface does not know", () => {
   it("keeps an unknown signal as the server's value", () => {
     const t = i18next.t.bind(i18next);
     const { container } = render(
-      <>{wordOr(SIGNAL_NAMES, "skew", (name) => t(`table.healthTab.signals.names.${name}`))}</>,
+      <>{wordOr(t, "table.healthTab.signals.names.skew\u202e", "skew\u202e")}</>,
     );
 
-    expect(container).toHaveTextContent("skew");
-    expect(
-      wordText(SIGNAL_NAMES, "drift", (name) => t(`table.healthTab.signals.names.${name}`)),
-    ).toBe("Drift");
+    expect(container).toHaveTextContent("skewU+202E");
+    expect(wordOr(t, "table.healthTab.signals.names.drift", "drift")).toBe("Drift");
   });
 
   it("words the drift reasons it knows and shows one it does not as sent", () => {

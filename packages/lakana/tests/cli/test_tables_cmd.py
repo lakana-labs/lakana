@@ -740,6 +740,19 @@ def test_table_delete_says_how_to_undo_and_purge_asks_for_it(tmp_path: Path) -> 
     assert [str(r.url.query, "ascii") for r in api.requests] == ["", "purge=true"]
 
 
+def test_the_way_back_from_a_delete_quotes_a_table_name_with_a_space(tmp_path: Path) -> None:
+    """The suggested commands can be pasted: the name stays one word."""
+    api = FakeApi()
+    api.on("DELETE", f"{_BASE}/my sales", status=204)
+
+    done = invoke(
+        make_state(tmp_path, api), "table", "delete", "bronze.my sales", "--env", "dev", "--yes"
+    )
+
+    assert done.exit_code == 0, done.stderr
+    assert "lakana table undrop 'bronze.my sales' --env dev" in _plain(done.stdout)
+
+
 def test_table_delete_with_purge_asks_a_harder_question(tmp_path: Path) -> None:
     """Without `--yes`, the prompt for `--purge` says the files go at the next sweep."""
     api = FakeApi()

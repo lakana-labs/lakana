@@ -49,7 +49,8 @@ export function grantsPath(filter: Partial<GrantFilter>): string {
   const query = new URLSearchParams();
   // The server's query, without the page size, and with the address's shorter names for who.
   for (const [key, value] of grantQuery({ ...NO_FILTER, ...filter })) {
-    if (key !== "limit") query.set(ADDRESS_NAMES[key] ?? key, value);
+    if (key !== "limit")
+      query.set((Object.hasOwn(ADDRESS_NAMES, key) ? ADDRESS_NAMES[key] : undefined) ?? key, value);
   }
   const text = query.toString();
   return text === "" ? GRANTS_PATH : `${GRANTS_PATH}?${text}`;

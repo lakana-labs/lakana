@@ -370,9 +370,8 @@ def test_a_suppressed_success_writes_no_row_and_commits_nothing(session: Session
 
     _sign_in(session, issued.token, limiter)
 
-    # The one commit is `PatService.verify`'s `last_used_at`, as before this change.
-    assert len(commits) == 1
-    assert not [s for s in statements if "audit_events" in s]
+    assert commits == []
+    assert not [s for s in statements if not s.startswith("SELECT")]
     assert len(_succeeded(session)) == 1
 
 

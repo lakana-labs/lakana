@@ -20,10 +20,11 @@ import { useMe } from "../../shell/me";
 import { markedName, VisibleText } from "../../shell/VisibleText";
 import { wordFor } from "../../i18n/serverWord";
 import { StatusGlyph } from "../../status/StatusGlyph";
+import { statusOf } from "../../status/status";
 import { When } from "../cells";
 import { formatBytes } from "../format";
 import { effectWord, firedLines, judged } from "./health";
-import { OUTCOME_GLYPHS, SIGNAL_NAMES, SIGNAL_STATES, wordOr, wordText } from "./healthWords";
+import { OUTCOME_GLYPHS, wordOr } from "./healthWords";
 import { useAddressDialog, useDialogLink } from "../../shell/addressDialog";
 import { SignalState, SignalValueCells, SignalWhatCells } from "./signalCells";
 import { SignalHistory } from "./SignalHistory";
@@ -184,7 +185,6 @@ function Checks({ health }: HealthProps): JSX.Element {
   const { t, i18n } = useTranslation();
   const sorting = useListSort(CHECK_SORT);
   const row = (check: Check): JSX.Element => {
-    const glyph = OUTCOME_GLYPHS[check.outcome];
     return (
       <tr key={check.name}>
         <td>
@@ -192,10 +192,8 @@ function Checks({ health }: HealthProps): JSX.Element {
         </td>
         <td>
           <span className="glyph-word">
-            {glyph !== undefined && <StatusGlyph kind={glyph} />}
-            {wordOr(Object.keys(OUTCOME_GLYPHS), check.outcome, (outcome) =>
-              t(`table.healthTab.checks.outcome.${outcome}`),
-            )}
+            <StatusGlyph kind={statusOf(OUTCOME_GLYPHS, check.outcome)} />
+            {wordOr(t, `table.healthTab.checks.outcome.${check.outcome}`, check.outcome)}
           </span>
           {check.error !== null && (
             <span className="second">
@@ -257,9 +255,7 @@ function Checks({ health }: HealthProps): JSX.Element {
               {sortRows(health.checks, sorting.sort, {
                 name: (check) => check.name,
                 result: (check) =>
-                  wordText(Object.keys(OUTCOME_GLYPHS), check.outcome, (outcome) =>
-                    t(`table.healthTab.checks.outcome.${outcome}`),
-                  ),
+                  wordFor(t, `table.healthTab.checks.outcome.${check.outcome}`, check.outcome),
                 failing: (check) => check.failing_rows,
                 finished: (check) => check.finished_at,
               }).map(row)}
@@ -360,15 +356,11 @@ function Signals({ health }: HealthProps): JSX.Element {
               <tbody>
                 {sortRows(health.signals, sorting.sort, {
                   signal: (signal) =>
-                    wordText(SIGNAL_NAMES, signal.signal, (name) =>
-                      t(`table.healthTab.signals.names.${name}`),
-                    ),
+                    wordFor(t, `table.healthTab.signals.names.${signal.signal}`, signal.signal),
                   // The whole table sorts before its columns.
                   column: (signal) => signal.column ?? "",
                   state: (signal) =>
-                    wordText(SIGNAL_STATES, signal.state, (state) =>
-                      t(`table.healthTab.signals.states.${state}`),
-                    ),
+                    wordFor(t, `table.healthTab.signals.states.${signal.state}`, signal.state),
                   effect: (signal) => effectWord(signal.effect, t) ?? signal.effect,
                   lastFired: (signal) => signal.last_fired_at ?? null,
                 }).map((signal) => (
@@ -395,6 +387,9 @@ function Signals({ health }: HealthProps): JSX.Element {
   );
 }
 
+/** What the last maintenance says of itself, each with its name in words. */
+type MaintenanceFact = "finished" | "status" | "snapshots" | "files" | "tags";
+
 /**
  * The last maintenance that changed the table: when, whether it completed, and what it removed.
  *
@@ -405,7 +400,7 @@ function Signals({ health }: HealthProps): JSX.Element {
 function Maintenance({ health }: HealthProps): JSX.Element {
   const { t, i18n } = useTranslation();
   const last = health.last_maintenance;
-  const fact = (term: string, answer: ReactNode): JSX.Element => (
+  const fact = (term: MaintenanceFact, answer: ReactNode): JSX.Element => (
     <div className="fact">
       <dt>{t(`table.healthTab.maintenance.${term}`)}</dt>
       <dd>{answer}</dd>

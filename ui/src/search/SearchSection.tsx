@@ -18,6 +18,7 @@ import { problemText } from "../sign-in/messages";
 import { HitText } from "./HitText";
 import { hitPath } from "./hitPath";
 import "./searchStrings";
+import { wordFor } from "../i18n/serverWord";
 
 /** One page of a kind's hits, as {@link useLaterPages} reads it. */
 interface HitPage {
@@ -100,7 +101,7 @@ export function SearchSection({ environment, q, group, reload }: SearchSectionPr
   const rows = expanded ? hits : hits.slice(0, shown);
   const hasMore = group.count > shown || group.capped;
   const title = t(group.capped ? "search.headingMore" : "search.heading", {
-    kind: t(`search.kinds.${group.kind}`),
+    kind: wordFor(t, `search.kinds.${group.kind}`, group.kind),
     count: group.count,
   });
   return (

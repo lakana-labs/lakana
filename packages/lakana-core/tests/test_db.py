@@ -175,7 +175,7 @@ def test_sqlite_file_connections_use_wal_and_a_busy_timeout(tmp_path: Path) -> N
     engine.dispose()
 
     assert mode == "wal"
-    assert timeout == 5000
+    assert timeout == 30_000
 
 
 def test_in_memory_sqlite_is_left_alone(tmp_path: Path) -> None:

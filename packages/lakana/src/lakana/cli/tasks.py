@@ -160,7 +160,7 @@ def history(
     if not page.items:
         typer.echo(
             "No attempts yet: the task has not run. Start its job with "
-            f"`lakana job run {_output.inline(job)}`; the attempts appear here."
+            f"`lakana job run {_output.shell_word(job)}`; the attempts appear here."
         )
         return
     _output.emit(

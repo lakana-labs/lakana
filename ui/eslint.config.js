@@ -8,6 +8,10 @@ import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
 
 import { noLiteralText } from "./build/no-literal-text.ts";
+import { openValues } from "./build/open-values.ts";
+
+// The interface's own rules.
+const lakana = { rules: { "no-literal-text": noLiteralText, "open-values": openValues } };
 
 const SERVER_ONLY_THROUGH_API =
   "Only ui/src/api/ talks to the server (the REST API is the only way in)";
@@ -156,8 +160,16 @@ export default defineConfig(
   {
     files: ["src/**/*.tsx", "scripts/lint-fixtures/*.tsx"],
     ignores: ["src/**/*.test.tsx", "src/test/**"],
-    plugins: { lakana: { rules: { "no-literal-text": noLiteralText } } },
+    plugins: { lakana },
     rules: { "lakana/no-literal-text": "error" },
+  },
+  // A value the server may add to is looked up only behind a check that the interface knows it
+  // (docs/agent/conventions.md, "Values").
+  {
+    files: ["src/**/*.{ts,tsx}", "scripts/lint-fixtures/open-values-*.tsx"],
+    ignores: ["src/**/*.test.{ts,tsx}", "src/test/**"],
+    plugins: { lakana },
+    rules: { "lakana/open-values": "error" },
   },
   {
     // eslint-plugin-jsx-a11y ships no types, so its config is `any` in this one file.

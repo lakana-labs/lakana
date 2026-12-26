@@ -11,7 +11,9 @@ that Lakana can check its columns.
 A **row filter** says: when this principal (or anyone in this group) reads this table, they get
 only the rows for which this condition is true. The data in storage does not change. The filter is
 applied inside every query the person runs, so a join, a view, a `SELECT *` and a write into another
-table all see only the filtered rows. It is the same idea as a [column mask](mask-a-column.md), for
+table all see only the filtered rows. The other table does not get the filter: whoever may read it
+sees every row it holds ([A policy stays on its table](../reference/access-file.md#a-policy-stays-on-its-table)).
+It is the same idea as a [column mask](mask-a-column.md), for
 rows instead of values, and it has the same limits.
 
 ## Create the table first

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.glossary_read import GlossaryService, TermView
 from lakana_core.errors import NotFoundError, PermissionDenied
+from lakana_core.identifiers import fill_message
 from lakana_server.api.platform.languages import LANG_DESCRIPTION, reader_languages
 from lakana_server.api.platform.listing import Paging, get_paging
 from lakana_server.api.platform.schemas import (
@@ -191,4 +192,4 @@ def get_term(
     try:
         return _out(service.get(principal, env, key, languages=languages))
     except PermissionDenied:
-        raise NotFoundError(_NO_TERM.format(key=key, env=env)) from None
+        raise NotFoundError(fill_message(_NO_TERM, key=key, env=env)) from None

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -193,7 +192,7 @@ def list_drift(
         )
     more_results(
         cli,
-        ["lakana", "model", "drift", "list", shlex.quote(_output.inline(name))],
+        ["lakana", "model", "drift", "list", _output.shell_word(name)],
         {
             "--env": env,
             "--version": version,

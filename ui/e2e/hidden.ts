@@ -99,9 +99,9 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["code_sha256","code_uri","commit_sha","created_at","deployed_by","deployed_by_name","environment","id","manifest","repository"]':
     "ProjectVersionOut",
   '["assets","checks","package_indexes"]': "ProjectVersionOut.manifest",
-  '["content_message","content_reason","credential_message","hidden_credentials","hidden_references","materialize","metadata","path","table"]':
+  '["content_message","content_reason","credential_message","hidden_credentials","hidden_references","materialize","metadata","path","table","write"]':
     "VersionAssetOut",
-  '["content_message","content_reason","credential_message","hidden_credentials","hidden_references","materialize","metadata","path","sql","table"]':
+  '["content_message","content_reason","credential_message","hidden_credentials","hidden_references","materialize","metadata","path","sql","table","write"]':
     "VersionAssetOut",
   '["check","content_message","content_reason","credential_message","description","hidden_credentials","hidden_references","name","on_failure","path","table"]':
     "VersionCheckOut",

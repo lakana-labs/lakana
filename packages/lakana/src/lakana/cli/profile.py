@@ -1,4 +1,4 @@
-"""`lakana profile list|use|remove`: manage the profile file locally."""
+"""`lakana profile list|use|delete`: manage the profile file locally."""
 
 from __future__ import annotations
 

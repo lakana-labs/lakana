@@ -3445,7 +3445,7 @@ A previously issued PAT, as listed. Never carries a secret.
 |---|---|---|
 | `key_id` | `str` | The public lookup key. |
 | `name` | `str` | The label given at issuance. |
-| `last_used_at` | `datetime | None` | When this PAT last successfully authenticated a request, or `None` if never. |
+| `last_used_at` | `datetime | None` | About when this PAT last successfully authenticated a request (written at most once a minute), or `None` when no use is recorded. A local instance can miss a use while its database is busy: the audit log is the record of when a token signed in, not of from where. |
 | `owner` | `str | None` | The name of the principal the token signs in as; `None` from a server that does not say. |
 | `created_at` | `datetime | None` | When the token was issued; `None` from a server that does not say. |
 | `expires_at` | `datetime | None` | When the token stops working, or `None` if it never expires (or the server does not say). |

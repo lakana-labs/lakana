@@ -27,6 +27,7 @@ import { useTour } from "../tour/TourProvider";
 import { AREA_NAVIGATION, type ShippedArea } from "./areas";
 import { usePaletteSearch } from "./usePaletteSearch";
 import { markedName, markedText } from "./VisibleText";
+import { wordFor } from "../i18n/serverWord";
 
 /** How long a search may take before the palette says it is searching. */
 const SLOW_MS = 1000;
@@ -222,7 +223,9 @@ function PaletteContent({ areas, onClose, onShortcuts }: PaletteContentProps): J
             (group) =>
               group.matches.length > 0 && (
                 <MenuSection className="menu-section" key={group.kind}>
-                  <Header className="menu-header">{t(`search.kinds.${group.kind}`)}</Header>
+                  <Header className="menu-header">
+                    {wordFor(t, `search.kinds.${group.kind}`, group.kind)}
+                  </Header>
                   {group.matches.map(({ id, hit, path }) => (
                     <MenuItem
                       className="menu-item"

@@ -27,6 +27,7 @@ import hashlib
 import json
 import math
 import re
+import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -564,7 +565,8 @@ def _refusal(name: str, answer: _http.Answer) -> SourceError:
     if status in (401, 403):
         return SourceRefused(
             f"`{name}`: the API refused the credential (HTTP {status} for {shown}). Check the "
-            f"secret with `lakana connection test {name} --env {task_environment()}`, and that "
+            f"secret with `lakana connection test {shlex.quote(name)} --env "
+            f"{task_environment()}`, and that "
             "it may read this path."
         )
     if 300 <= status < 400:

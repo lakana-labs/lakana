@@ -228,7 +228,7 @@ def default_client_factory(state: CliState) -> lakana.Client:
             f"--url {shown} doesn't match profile {name!r} "
             f"({without_credentials(config.url)}); "
             "refusing to send its token elsewhere. Use LAKANA_URL/LAKANA_TOKEN or "
-            f"`lakana login --profile NAME --url {again}`."
+            f"`lakana login --profile NAME --url {_output.shell_word(again, 4096)}`."
         )
     return lakana.Client(url=state.url, token=config.token, timeout=state.timeout)
 

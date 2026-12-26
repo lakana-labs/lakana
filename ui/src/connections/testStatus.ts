@@ -8,9 +8,10 @@ import type { TFunction } from "i18next";
 import type { ConnectionOut } from "../api";
 import { relativeTime } from "../catalog/format";
 import type { StatusKind } from "../status/status";
-import { OUTCOMES } from "./kinds";
 import { NO_WORKER_AFTER_MS } from "./useOpenTests";
 import "./connectionStrings";
+import type { MessageKey } from "../i18n/messageKey";
+import { wordFor } from "../i18n/serverWord";
 
 /** The status of a connection's last test, ready to draw. */
 export interface TestStatusView {
@@ -42,7 +43,7 @@ const TIME_MARK = "\uE000";
  */
 function timed(
   t: TFunction,
-  key: string,
+  key: MessageKey,
   when: string,
   extra: Record<string, string> = {},
 ): Pick<TestStatusView, "word" | "lead" | "trail"> {
@@ -55,7 +56,7 @@ function timed(
  *
  * @remarks
  * A test that finished before the connection's last change says so and carries no glyph, so it
- * is never shown as a current ✓. An outcome this build does not know is "failed".
+ * is never shown as a current ✓. An outcome this build does not know is a failure, named as sent.
  * @param connection - The connection.
  * @param now - The present, in milliseconds since the epoch.
  * @param language - The interface language.
@@ -98,8 +99,8 @@ export function testStatus(
   if (last.outcome === "ok") {
     return { kind: "ok", glyph: "succeeded", ...timed(t, "connections.status.ok", when), when };
   }
-  const known = last.outcome !== null && OUTCOMES.includes(last.outcome);
-  const word = t(`connections.outcomes.${known ? last.outcome : "failed"}.word`);
+  const outcome = last.outcome ?? "failed";
+  const word = wordFor(t, `connections.outcomes.${outcome}.word`, outcome);
   return {
     kind: "failed",
     glyph: "failed",

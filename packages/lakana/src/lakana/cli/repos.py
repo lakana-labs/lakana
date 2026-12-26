@@ -519,10 +519,11 @@ def host_keys(
         for key in chosen:
             _output.next_step(state, f"Saved {key.type} {key.fingerprint} to {save}.")
         _output.next_step(state, COMPARE)
-        again = _output.inline(url) if shown == url else "URL"
+        again = _output.shell_word(url) if shown == url else "URL"
         _output.next_step(
             state,
-            f"Then: lakana repo create NAME --kind ssh --url {again} --known-hosts-file {save}",
+            f"Then: lakana repo create NAME --kind ssh --url {again} "
+            f"--known-hosts-file {_output.shell_word(str(save), 4096)}",
         )
     _finish(state, probe)
 
@@ -629,14 +630,14 @@ def deploy_key(
         _output.next_step(
             state,
             f"No key in {_output.inline(skipped)}: you may not manage its secrets. Someone who "
-            f"may runs: lakana repo deploy-key {_output.inline(name)}",
+            f"may runs: lakana repo deploy-key {_output.shell_word(name)}",
         )
     if made.keys:
         _output.next_step(state, "Add each key as a read-only deploy key at your git host.")
         _output.next_step(
             state,
-            f"Then: lakana repo test {_output.inline(name)} --env "
-            f"{_output.inline(made.keys[0].environment)}",
+            f"Then: lakana repo test {_output.shell_word(name)} --env "
+            f"{_output.shell_word(made.keys[0].environment)}",
         )
 
 

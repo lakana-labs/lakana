@@ -395,6 +395,7 @@ export function aVersionAsset(over: Partial<VersionAssetOut> = {}): VersionAsset
     table: "gold.sales.fact_sales",
     path: "assets/gold/fact_sales.sql",
     materialize: "table",
+    write: "merge",
     metadata: { owner: "sales-analytics", grain: "one row per sale" },
     hidden_references: 0,
     content_reason: null,

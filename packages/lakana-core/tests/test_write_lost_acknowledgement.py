@@ -479,6 +479,7 @@ def test_an_outcome_that_cannot_be_checked_keeps_the_files_and_says_so(
     assert "may or may not" in message
     assert "lakana query status" in message
     assert "lakana table maintain" in message
+    assert """`lakana sql 'SELECT count(*) FROM "gold"."daily"'`""" in message
     assert "database is gone" not in message  # the driver's text is not shown to a client
     assert _pointer(other, "daily") == before  # this commit did not land ...
     assert _files(store) > files_before  # ... and the files are kept anyway: an orphan is harmless

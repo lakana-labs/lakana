@@ -845,7 +845,7 @@ def test_the_message_of_a_kept_table_that_has_no_checks_left() -> None:
 def test_the_text_of_a_kept_table_without_checks_escapes_its_names() -> None:
     error = kept_no_checks_error(table="silver.caf\u00e9", kept_run_id=_KEPT_RUN, environment="d\n")
     assert "`silver.caf\\xe9`" in error
-    assert error.endswith("`lakana run --select silver.caf\\xe9 --env d\\n`.")
+    assert error.endswith("`lakana run --select 'silver.caf\\xe9' --env 'd\\n'`.")
 
 
 def test_the_message_of_a_table_without_checks_whose_note_is_gone() -> None:
@@ -1627,9 +1627,9 @@ def test_names_in_the_messages_are_escaped() -> None:
     for text in (one, several, note):
         assert "\x1b" not in text
         assert "od\\x1b[31md" in text
-    assert "`silver.t\\x1b`" in one and "--env de\\x1bv`" in one
+    assert "`silver.t\\x1b`" in one and "--env 'de\\x1bv'`" in one
     assert "2 checks of `silver.t\\x1b` failed" in several
-    assert "`lakana table show silver.t\\x1b --env dev`" in several
+    assert "`lakana table show 'silver.t\\x1b' --env dev`" in several
 
 
 _COMMANDS = {

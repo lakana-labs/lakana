@@ -103,13 +103,13 @@ describe("testStatus", () => {
     expect(status({ outcome: "credentials" }, 3 * DAY, 2 * DAY).glyph).toBeNull();
   });
 
-  it("an unknown outcome is failed", () => {
+  it("an unknown outcome is a failure, named as sent", () => {
     const newer = { outcome: "quota" } as unknown as Partial<ConnectionLastTestOut>;
 
     expect(status(newer)).toMatchObject({
       kind: "failed",
       glyph: "failed",
-      word: "failed · 2 hours ago",
+      word: "quota · 2 hours ago",
     });
     expect(status({ outcome: null, finished_at: null })).toMatchObject({
       kind: "failed",

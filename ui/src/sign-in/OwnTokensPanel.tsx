@@ -328,7 +328,7 @@ export function OwnTokensPanel({ name, account = null }: OwnTokensPanelProps): J
                       </td>
                       <td>{when(token.created_at)}</td>
                       <td>
-                        {token.last_used_at === null ? t("tokens.never") : when(token.last_used_at)}
+                        {token.last_used_at === null ? t("tokens.noUse") : when(token.last_used_at)}
                       </td>
                       <ExpiresCell token={token} />
                       <td>

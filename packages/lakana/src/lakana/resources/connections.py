@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date, datetime
@@ -325,6 +326,26 @@ def _queued_page_from_json(data: dict[str, Any]) -> Page[QueuedConnectionTest]:
         raise InvalidResponse(_ODD_ANSWER.format(what="the queued tests")) from None
 
 
+def _again(environment: str, name: str, test: ConnectionTest) -> str:
+    """Write what follows ``lakana connection test`` to look at a test again.
+
+    Parameters
+    ----------
+    environment
+        The environment.
+    name
+        The connection's name.
+    test
+        The test as last seen.
+
+    Returns
+    -------
+    str
+        The connection and the options, each quoted where a shell needs it.
+    """
+    return f"{shlex.quote(name)} --env {shlex.quote(environment)} --id {test.id}"
+
+
 def _still(environment: str, name: str, test: ConnectionTest, timeout: float) -> str:
     """Write the message of a test that is not done in time.
 
@@ -345,7 +366,7 @@ def _still(environment: str, name: str, test: ConnectionTest, timeout: float) ->
         What state it is in, who runs tests (queued) or which worker log to read (running), and
         how to look again.
     """
-    again = f"Look again with lakana connection test {name} --env {environment} --id {test.id}"
+    again = f"Look again with lakana connection test {_again(environment, name, test)}"
     if test.state == "queued":
         found = (
             "no worker has taken it. A worker of either runner runs connection tests: check "
@@ -383,8 +404,8 @@ def _still_all(environment: str, open_tests: Mapping[str, ConnectionTest], timeo
         ((name, test),) = open_tests.items()
         return _still(environment, name, test, timeout)
     each = ", ".join(
-        f"`{name}` is still {test.state} (look again with lakana connection test {name} "
-        f"--env {environment} --id {test.id})"
+        f"`{name}` is still {test.state} (look again with lakana connection test "
+        f"{_again(environment, name, test)})"
         for name, test in sorted(open_tests.items())
     )
     states = {test.state for test in open_tests.values()}

@@ -117,7 +117,7 @@ export function Downloads({ environment, run, name }: DownloadsProps): JSX.Eleme
         void download(format);
       }}
     >
-      {t(`queries.download.${format}`)}
+      {t(format === "csv" ? "queries.download.csv" : "queries.download.xlsx")}
     </PendingButton>
   );
   return (

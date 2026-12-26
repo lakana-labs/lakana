@@ -10,10 +10,12 @@ component that itself contains a dot.
 from __future__ import annotations
 
 import re
+import shlex
 import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
+from string import Formatter
 from typing import Final
 
 from lakana_core.errors import NameReservedError, ValidationError
@@ -72,6 +74,70 @@ def shown(path: object) -> str:
     if not isinstance(path, str):
         return type(path).__name__
     return ascii(path)[1:-1][:_SHOWN_CHARS]
+
+
+def command_word(name: str) -> str:
+    """Write a name as one word of a command that a message suggests.
+
+    Parameters
+    ----------
+    name
+        A table, environment, connection or other name.
+
+    Returns
+    -------
+    str
+        The name, in quotes when a shell would otherwise split it or read a character of it; a
+        plain name comes back as it is. A name with an unprintable character is escaped first
+        (`shown`).
+    """
+    return shlex.quote(name if name.isprintable() else shown(name))
+
+
+_COMMAND_START = re.compile(r"(?:^|[`'(]|: )lakana [a-z]")
+_COMMAND_END = re.compile(r"`|; |\. | \u2014 ")
+
+
+def fill_message(template: str, /, **values: object) -> str:
+    """Fill a message's fields, each value in a command the message suggests as one shell word.
+
+    A command starts with ``lakana`` and a command name, after a backtick, an opening quote or
+    parenthesis, or a colon, and ends at a backtick or the end of the sentence. A name with a
+    space so stays as it is in the text and is quoted in the command.
+
+    Parameters
+    ----------
+    template
+        The message, with `str.format` fields.
+    **values
+        The fields' values.
+
+    Returns
+    -------
+    str
+        The message.
+
+    Raises
+    ------
+    KeyError
+        If a field has no value.
+    """
+    parts: list[str] = []
+    since = ""
+    inside = False
+    for literal, field, spec, conversion in Formatter().parse(template):
+        parts.append(literal)
+        since += literal
+        for start in _COMMAND_START.finditer(literal):
+            inside, since = True, literal[start.end() :]
+        if inside and _COMMAND_END.search(since):
+            inside = False
+        if field is None:
+            continue
+        whole = f"{{{field}{f'!{conversion}' if conversion else ''}{f':{spec}' if spec else ''}}}"
+        text = whole.format(**values)
+        parts.append(command_word(text) if inside else text)
+    return "".join(parts)
 
 
 def shown_path(path: object) -> str:

@@ -59,7 +59,7 @@ export function LastTest({
   const view = testStatus(connection, now, i18n.language, t, queuedSince);
   const last = connection.last_test;
   const finished = last?.finished_at ?? connection.updated_at;
-  // An outcome this build does not know is worded as "failed", as the status is.
+  // An outcome this build does not know has the cause and the next step of "failed"; the status names it as sent.
   const outcome =
     last?.outcome != null && OUTCOMES.includes(last.outcome) ? last.outcome : "failed";
   const message = last?.message;

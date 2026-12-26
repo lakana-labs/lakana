@@ -550,7 +550,7 @@ def test_the_messages_of_a_kept_table_escape_the_names_they_are_given(
     text = refused_message(_table(session), "silver.caf\u00e9", "d\n")
 
     assert "`silver.caf\\xe9`" in text
-    assert "--env d\\n`" in text
+    assert "--env 'd\\n'`" in text
 
 
 def test_the_shown_checks_name_the_first_and_count_the_rest(

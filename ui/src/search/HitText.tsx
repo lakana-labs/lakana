@@ -4,7 +4,7 @@
  *
  * @packageDocumentation
  */
-import type { TFunction } from "i18next";
+import i18next, { type TFunction } from "i18next";
 import type { JSX, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -51,7 +51,8 @@ interface Title {
 
 /**
  * The title of a hit by kind: a table's dotted name, a column's name, a run's job (else its
- * repository, else the start of its id), a person's name, a term's key. A field its kind needs
+ * repository, else the start of its id), a person's name, a term's key. A hit of a
+ * kind a newer server adds has its own name. A field its kind needs
  * and the hit lacks falls back to the hit's own name.
  *
  * @param hit - The hit.
@@ -76,6 +77,8 @@ function titleOf(hit: SearchHitOut): Title {
       return { title: hit.principal ?? hit.name, id: null };
     case "term":
       return { title: hit.term ?? hit.name, id: null };
+    default:
+      return { title: hit.name, id: null };
   }
 }
 
@@ -123,6 +126,8 @@ function contextOf(
       return hit.principal_type === "SERVICE_ACCOUNT" ? t("search.service") : t("search.person");
     case "term":
       return hit.repository === null ? null : <VisibleText text={hit.repository} name />;
+    default:
+      return null;
   }
 }
 
@@ -133,20 +138,14 @@ function contextOf(
  * @param hit - The hit.
  * @param t - The translation function.
  * @param language - The interface's language.
- * @param known - Whether the interface has words for a key.
  * @returns The sentence; null when the title says it all.
  */
-function matchedOf(
-  hit: SearchHitOut,
-  t: TFunction,
-  language: string,
-  known: (key: string) => boolean,
-): string | null {
+function matchedOf(hit: SearchHitOut, t: TFunction, language: string): string | null {
   if (SAID_BY_TITLE.has(hit.matched) || hit.snippet === null) {
     return null;
   }
   const key = `search.matched.${hit.matched}`;
-  const sentence = known(key)
+  const sentence = i18next.exists(key)
     ? t(key, { text: hit.snippet, term: hit.term ?? hit.name })
     : markedText(hit.snippet);
   return hit.translated && hit.language !== null
@@ -170,7 +169,7 @@ export function HitText({ environment, hit, now, compact = false, to }: HitTextP
   const { t, i18n } = useTranslation();
   const { title, id } = titleOf(hit);
   const context = contextOf(hit, environment, now, t, i18n.language);
-  const matched = matchedOf(hit, t, i18n.language, (key) => i18n.exists(key));
+  const matched = matchedOf(hit, t, i18n.language);
   const named = <VisibleText text={title} name />;
   const classes = `hit-title${hit.kind === "term" ? " hit-key" : ""}`;
   return (

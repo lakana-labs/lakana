@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from lakana_core.audit.service import AuditService
 from lakana_core.auth import AuthorizationService, PrincipalRef, Securable
 from lakana_core.errors import ConflictError, NotFoundError, PermissionDenied, ValidationError
+from lakana_core.identifiers import command_word
 from lakana_core.jobs.audit import start_detail
 from lakana_core.jobs.service import (
     DROP_NOT_ON_DEPLOY,
@@ -78,8 +79,9 @@ def _lacks_run_message(job: str, principal: str, repository: str, environment: s
     """
     return (
         f"job `{job}` was not started: {principal} may not RUN in `{environment}`. Grant RUN "
-        f"with `lakana grant create --principal {principal} --action RUN --kind ENVIRONMENT "
-        f"--env {environment}`, or start the job yourself with "
+        f"with `lakana grant create --principal {command_word(principal)} --action RUN --kind "
+        "ENVIRONMENT "
+        f"--env {command_word(environment)}`, or start the job yourself with "
         f"{run_it_yourself(job, repository, environment)}."
     )
 

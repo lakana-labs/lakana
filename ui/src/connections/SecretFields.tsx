@@ -30,6 +30,7 @@ import { TextFileInput } from "./CaCertificateField";
 import type { SecretChoice } from "./formBody";
 import { FREE_KEYS_MAX, SECRET_VALUE_BYTES, secretKeys } from "./kinds";
 import "./formStrings";
+import { wordFor } from "../i18n/serverWord";
 
 /** A `tcp` key's name, as the server takes it. */
 const KEY_NAME = /^[a-z][a-z0-9_]{0,31}$/;
@@ -346,7 +347,9 @@ function NewValues({ kind, settings, inputs }: NewValuesProps): JSX.Element {
           <Label>{t("connections.form.azureKey")}</Label>
           {oneOf.map((key) => (
             <RadioField className="radio-field" key={key} value={key}>
-              <RadioButton className="radio">{t(`connections.form.azure.${key}`)}</RadioButton>
+              <RadioButton className="radio">
+                {wordFor(t, `connections.form.azure.${key}`, key)}
+              </RadioButton>
             </RadioField>
           ))}
         </RadioGroup>

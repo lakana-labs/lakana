@@ -124,7 +124,7 @@ def _quoted_command(text: str, options: list[str]) -> str:
         The command; a text that starts with a dash follows a ``--``, or it would be read as an
         option.
     """
-    quoted = shlex.quote(_output.inline(text))
+    quoted = _output.shell_word(text)
     parts = (
         ["lakana", "search", *options, "--", quoted]
         if text.startswith("-")
@@ -196,8 +196,8 @@ def _by_kind(
         columns=["kind", "count", "first"],
         derived={"count": _count, "first": _first},
     )
-    options = ["--lang", shlex.quote(_output.inline(lang))] if lang is not None else []
-    options += ["--kind", "KIND", "--env", shlex.quote(_output.inline(environment))]
+    options = ["--lang", _output.shell_word(lang)] if lang is not None else []
+    options += ["--kind", "KIND", "--env", _output.shell_word(environment)]
     _output.emit(state, "One kind: " + _quoted_command(text, options))
 
 
@@ -341,18 +341,18 @@ def search(
     if page.next_cursor is not None:
         options: list[str] = []
         if kind is not None:
-            options += ["--kind", shlex.quote(_output.inline(kind))]
+            options += ["--kind", _output.shell_word(kind)]
         if model_kind is not None:
-            options += ["--model-kind", shlex.quote(_output.inline(model_kind))]
+            options += ["--model-kind", _output.shell_word(model_kind)]
         if limit != 20:
             options += ["--limit", str(limit)]
         if lang is not None:
-            options += ["--lang", shlex.quote(_output.inline(lang))]
+            options += ["--lang", _output.shell_word(lang)]
         options += [
             "--cursor",
             shlex.quote(page.next_cursor),
             "--env",
-            shlex.quote(_output.inline(environment)),
+            _output.shell_word(environment),
         ]
         typer.echo("More results: " + _quoted_command(text, options), err=state.output == "json")
 

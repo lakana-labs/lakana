@@ -7,7 +7,6 @@ CI job's claims against the rules without any token.
 
 from __future__ import annotations
 
-import shlex
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -112,7 +111,7 @@ def create(
         f"{' and '.join(rule.kinds)} {_output.inline(repo)} to {_output.inline(env)} as "
         f"{_output.inline(principal)}.{starts}\n"
         f"Check that {_output.inline(principal)} holds DEPLOY there: "
-        f"lakana access explain {shlex.quote(principal)} --scope {shlex.quote(env)}",
+        f"lakana access explain {_output.shell_word(principal)} --scope {_output.shell_word(env)}",
         rule,
     )
 

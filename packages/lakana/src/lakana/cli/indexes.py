@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 from typing import Annotated
 
 import typer
@@ -56,8 +55,8 @@ def add(
     index = state.client().package_indexes.create(name, url, credential_secret=credential_secret)
     _output.done(state, f"Registered package index {_output.inline(name)}", index)
     if credential_secret is not None and state.output == "table":
-        secret = _output.inline(shlex.quote(credential_secret), limit=_WHOLE)
-        index_name = _output.inline(shlex.quote(name), limit=_WHOLE)
+        secret = _output.shell_word(credential_secret, _WHOLE)
+        index_name = _output.shell_word(name, _WHOLE)
         typer.echo(
             f"Next: in each environment where the secret {secret} does not exist yet, someone who "
             "may manage secrets creates it, bound to this index (the values are a JSON object "

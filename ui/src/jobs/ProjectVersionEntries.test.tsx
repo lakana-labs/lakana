@@ -202,6 +202,54 @@ describe("ProjectVersionEntries", () => {
     expect(within(row).queryByRole("link")).toBeNull();
   });
 
+  it("names a table appended to before the upgrade in the words of today", async () => {
+    const older = aVersionAsset({ table: "gold.older", materialize: "incremental" });
+    Reflect.deleteProperty(older, "write");
+    renderManifest({
+      assets: [
+        aVersionAsset({ table: "gold.log", materialize: "incremental", write: "append" }),
+        older,
+      ],
+    });
+
+    const words = rows(await list("Assets of this version")).map((row) =>
+      within(row)
+        .getAllByRole("cell")
+        .slice(1, 3)
+        .map((cell) => cell.textContent),
+    );
+    expect(words).toEqual([
+      ["table", "append"],
+      ["table", "append"],
+    ]);
+  });
+
+  it("says how a run writes each table, and nothing for what is no table", async () => {
+    const unsaid = aVersionAsset({ table: "gold.unsaid" });
+    Reflect.deleteProperty(unsaid, "write");
+    renderManifest({
+      assets: [
+        aVersionAsset({ table: "gold.merged", write: "merge" }),
+        aVersionAsset({ table: "gold.newer", write: "upsert_\u202Eall" }),
+        unsaid,
+        aVersionAsset({ table: "gold.seen", materialize: "view", write: "replace" }),
+        aVersionAsset({ table: "gold.churn", output: "model", write: "replace" }),
+      ],
+    });
+
+    const assets = await list("Assets of this version");
+    expect(within(assets).getByRole("columnheader", { name: "Write mode" })).toBeInTheDocument();
+    const modes = rows(assets).map((row) => within(row).getAllByRole("cell")[2]?.textContent);
+    const none = expect.stringContaining("No write mode: no run writes a table for it") as string;
+    expect(modes).toEqual([
+      "merge",
+      "upsert_U+202Eall",
+      expect.stringContaining("Not set"),
+      none,
+      none,
+    ]);
+  });
+
   it("writes a missing materialization, and a newer reason without a sentence by its code", async () => {
     const bare = aVersionAsset({ content_reason: "quarantined", content_message: null });
     Reflect.deleteProperty(bare, "materialize");

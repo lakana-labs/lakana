@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Annotated
@@ -122,5 +121,5 @@ def more_results(
         if value is not True:
             shown = ",".join(value) if isinstance(value, list | tuple) else str(value)
             # Whole, however long: a cursor cut short would be refused.
-            words.append(shlex.quote(_output.inline(shown, limit=_WHOLE)))
+            words.append(_output.shell_word(shown, limit=_WHOLE))
     typer.echo("More results: " + " ".join(words), err=state.output == "json")

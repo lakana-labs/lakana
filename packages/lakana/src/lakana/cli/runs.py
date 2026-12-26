@@ -280,7 +280,7 @@ def _emit_tasks(state: CliState, run: Run) -> None:
         typer.echo(
             f"+{hidden} more failed tasks; "
             f"see `lakana runs show {_output.inline(run.id)} --env "
-            f"{_output.inline(run.environment)} --output json`."
+            f"{_output.shell_word(run.environment)} --output json`."
         )
 
 
@@ -786,14 +786,16 @@ def follow_run(
     except KeyboardInterrupt as exc:
         typer.echo(
             "Interrupted. The run keeps going; follow it with "
-            f"'lakana runs show {_output.inline(started.id)} --env {environment}'.",
+            f"'lakana runs show {_output.inline(started.id)} --env "
+            f"{_output.shell_word(environment)}'.",
             err=True,
         )
         raise typer.Exit(130) from exc
     except TimeoutError as exc:
         typer.echo(
             f"error: {exc}. The run keeps going; follow it with "
-            f"'lakana runs show {_output.inline(started.id)} --env {environment}'.",
+            f"'lakana runs show {_output.inline(started.id)} --env "
+            f"{_output.shell_word(environment)}'.",
             err=True,
         )
         raise typer.Exit(14) from exc

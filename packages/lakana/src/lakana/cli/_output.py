@@ -6,6 +6,7 @@ import base64
 import json
 import math
 import re
+import shlex
 import sys
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
@@ -370,6 +371,25 @@ def inline(text: str, limit: int = 200) -> str:
     """
     flat = _visible(text).replace("\n", "\\n")
     return flat if len(flat) <= limit else flat[:limit] + "…"
+
+
+def shell_word(text: str, limit: int = 200) -> str:
+    r"""Make one value safe to put into a command that a message suggests.
+
+    Parameters
+    ----------
+    text
+        The value, such as the name of a profile or a table.
+    limit
+        As for `inline`.
+
+    Returns
+    -------
+    str
+        `text` as `inline` shows it, in quotes when a shell would otherwise split it or read a
+        character of it; a plain name comes back as it is.
+    """
+    return shlex.quote(inline(text, limit))
 
 
 def _cell(value: Any) -> Text:  # ruff: ignore[any-type]

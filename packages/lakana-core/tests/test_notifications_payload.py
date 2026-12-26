@@ -90,7 +90,7 @@ def test_payload_matches_golden_file(fmt: str, case: str) -> None:
 def test_json_payload_is_versioned_and_carries_the_delivery_id() -> None:
     body, _ = build("json", "failed", _facts())
     data = json.loads(body)
-    assert data["version"] == 1
+    assert data["version"] == 2
     assert data["delivery_id"] == DELIVERY
     assert data["event"] == "failed"
     assert data["command"] == f"lakana runs show {RUN_ID} --env prod"
@@ -375,6 +375,13 @@ def test_checks_that_never_finished_are_named_with_the_next_step(session: Sessio
         assert b"SECRET-MARKER" not in build(fmt, "failed", facts)[0]
 
 
+def test_the_command_of_a_message_quotes_a_name_with_a_space() -> None:
+    """The command can be pasted: a table's name stays one word."""
+    data = json.loads(build("json", "health", _facts(table="gold.my sales", alert="late"))[0])
+    assert data["command"] == "lakana table health 'gold.my sales' --env prod"
+    assert data["table"] == "gold.my sales"
+
+
 def test_without_unfinished_checks_the_json_has_no_such_key() -> None:
     assert "checks_unfinished" not in json.loads(build("json", "failed", _facts())[0])
 
@@ -400,8 +407,8 @@ def test_a_health_message_names_the_table_the_alert_and_the_command() -> None:
         "health",
         "silver.orders",
         "lakana table health silver.orders --env dev",
-        "",
-        "",
+        None,
+        None,
     )
     assert data["alert"].startswith("silver.orders: volume 3 rows")
     slack = json.loads(build("slack", "health", facts)[0])["text"].splitlines()

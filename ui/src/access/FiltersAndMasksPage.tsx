@@ -188,7 +188,13 @@ export function FiltersAndMasksPage(): JSX.Element {
             }}
             onCreated={(kind) => {
               setAdding(false);
-              setNote(t(`policies.${kind}.created`));
+              setNote(
+                t(
+                  kind === "column-mask"
+                    ? "policies.column-mask.created"
+                    : "policies.row-filter.created",
+                ),
+              );
               setRounds((previous) => ({ ...previous, [kind]: previous[kind] + 1 }));
             }}
           />

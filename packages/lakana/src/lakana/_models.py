@@ -1862,8 +1862,9 @@ class Token:
     name
         The label given at issuance.
     last_used_at
-        When this PAT last successfully authenticated a request, or `None`
-        if never.
+        About when this PAT last successfully authenticated a request (written at most once a
+        minute), or `None` when no use is recorded. A local instance can miss a use while its
+        database is busy: the audit log is the record of when a token signed in, not of from where.
     owner
         The name of the principal the token signs in as; `None` from a server that does not
         say.
