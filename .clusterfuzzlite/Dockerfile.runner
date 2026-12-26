@@ -5,4 +5,4 @@
 # fuzzers are PyInstaller packages that bundle the builder's libstdc++, which needs the runner's
 # glibc to be as new as the builder's (a runner on Ubuntu 20.04 against a builder on 24.04 made
 # every nightly run fail at start-up, #895). Pinned by tag and digest.
-FROM gcr.io/oss-fuzz-base/base-runner:latest@sha256:8b0340d6e2bb31992fcc6a94db1b64a00e204161ddc2239d7e5e4bf6d9215e6b
+FROM gcr.io/oss-fuzz-base/base-runner:latest@sha256:0e4ebaf60e1d135b436f56e553c75a32d1bd4db3fd2bca0fb64976298dd2c090
