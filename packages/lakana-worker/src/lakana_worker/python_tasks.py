@@ -77,7 +77,7 @@ from lakana_core.errors import (
     PermissionDenied,
     ValidationError,
 )
-from lakana_core.identifiers import TableRef
+from lakana_core.identifiers import TableRef, command_word, fill_message
 from lakana_core.identity.task_tokens import TaskTokenService
 from lakana_core.kept_mark import KeptSeen
 from lakana_core.ml.service import model_record, pointer_at, resolve_version
@@ -1652,7 +1652,7 @@ def _connection_secrets(
         except UnicodeEncodeError:
             raise TaskFailure(
                 FailureKind.PERMANENT,
-                _NOT_TEXT.format(name=name, environment=prepared.environment),
+                fill_message(_NOT_TEXT, name=name, environment=prepared.environment),
                 FailureCode.NO_RUNTIME,
             ) from None
     session.rollback()
@@ -2838,7 +2838,7 @@ class PythonRuntime:
             return ended(stop[0], _stop_text(stop), failure_code=stop_code(stop[0]))
         return ended(
             FailureKind.PERMANENT,
-            _NOT_ITS_WRITE.format(table=claimed.asset, environment=prepared.environment),
+            fill_message(_NOT_ITS_WRITE, table=claimed.asset, environment=prepared.environment),
             failure_code=FailureCode.CONFLICT,
         )
 
@@ -3467,7 +3467,7 @@ class PythonRuntime:
             raise TaskFailure(
                 FailureKind.PERMANENT,
                 f"{claimed.asset} is {words}, not an artifact. Drop it (`lakana table delete "
-                f"{claimed.asset}`) or give the asset another name and redeploy.",
+                f"{command_word(claimed.asset)}`) or give the asset another name and redeploy.",
                 FailureCode.BUILD_FAILED,
             )
 
@@ -4143,7 +4143,8 @@ class PythonRuntime:
                 raise TaskFailure(
                     FailureKind.PERMANENT,
                     f"{ref.dotted()} is an artifact, and this asset produces a table. Drop the "
-                    f"artifact (`lakana artifact delete {ref.dotted()}`) or give the asset "
+                    f"artifact (`lakana artifact delete {command_word(ref.dotted())}`) or give "
+                    "the asset "
                     "another name and redeploy.",
                     FailureCode.BUILD_FAILED,
                 )

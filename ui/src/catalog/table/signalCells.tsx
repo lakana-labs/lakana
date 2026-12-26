@@ -12,7 +12,7 @@ import type { HealthSignalOut } from "../../api/table";
 import { VisibleText } from "../../shell/VisibleText";
 import { StatusGlyph } from "../../status/StatusGlyph";
 import { bandWords, observedWords } from "./health";
-import { SIGNAL_NAMES, SIGNAL_STATES, wordOr } from "./healthWords";
+import { wordOr } from "./healthWords";
 
 /** Properties of the signal's cells. */
 interface SignalProps {
@@ -32,7 +32,7 @@ export function SignalWhatCells({ signal }: SignalProps): JSX.Element {
   return (
     <>
       <td className="one-line">
-        {wordOr(SIGNAL_NAMES, signal.signal, (name) => t(`table.healthTab.signals.names.${name}`))}
+        {wordOr(t, `table.healthTab.signals.names.${signal.signal}`, signal.signal)}
       </td>
       <td>
         {signal.column === null ? (
@@ -98,7 +98,7 @@ export function SignalState({ signal }: SignalProps): JSX.Element {
         <StatusGlyph kind={signal.effect === "block" ? "failed" : "warning"} />
       )}
       {signal.state === "ok" && <StatusGlyph kind="succeeded" />}
-      {wordOr(SIGNAL_STATES, signal.state, (state) => t(`table.healthTab.signals.states.${state}`))}
+      {wordOr(t, `table.healthTab.signals.states.${signal.state}`, signal.state)}
     </span>
   );
 }

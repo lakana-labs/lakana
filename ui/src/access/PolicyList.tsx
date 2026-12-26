@@ -133,6 +133,7 @@ export function PolicyList({
   const when = useWhen();
   const { admin } = useMe();
   const masks = kind === "column-mask";
+  const words = masks ? "policies.column-mask" : "policies.row-filter";
   // The row filters' spec has no column, so `column` is never read from the address for them.
   const sorting = useListSort(masks ? MASK_SORTS : (FILTER_SORTS as ListSortSpec<PolicyField>));
   const sort = sorting.choice;
@@ -166,17 +167,17 @@ export function PolicyList({
   return (
     <>
       <p className="step-status" role="status">
-        {pages.busy && pages.items === undefined ? t(`policies.${kind}.reading`) : ""}
+        {pages.busy && pages.items === undefined ? t(`${words}.reading`) : ""}
       </p>
       <ViewList
         pages={pages}
         rowCount={rows.length}
-        empty={filtered ? t(`policies.${kind}.noMatch`) : t(`policies.${kind}.none`)}
-        region={t(`policies.${kind}.title`)}
+        empty={filtered ? t(`${words}.noMatch`) : t(`${words}.none`)}
+        region={t(`${words}.title`)}
         scroll="policies-scroll"
         toolbar={{
-          count: `policies.${kind}`,
-          heading: t(`policies.${kind}.title`),
+          count: words,
+          heading: t(`${words}.title`),
           headingId,
           headingRef,
         }}

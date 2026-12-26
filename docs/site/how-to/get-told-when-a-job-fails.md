@@ -145,23 +145,25 @@ started, when it finished and its status, the failed tasks and checks by name, t
 blocking check failed names that check; there is no second message. A check that only warns does
 not fail a run and sends nothing.
 
-**json** is an object with `"version": 1`. Fields may be added later; ignore the ones you do not
-know. It is sent compact, with the keys in alphabetical order; the lines below are one message,
+**json** is an object for a program of yours. [The fields of a json message](#the-fields-of-a-json-message)
+lists all of them. It is sent compact, with the keys in alphabetical order; the lines below are one message,
 with the values of a test project:
 
 <!-- output -->
 ```text
-{"command":"lakana runs show 11111111-2222-3333-4444-555555555555 --env prod","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","delivery_id":"99999999-8888-7777-6666-555555555555","environment":"prod","event":"failed","failed_checks":["silver.clean/no_nulls"],"failed_tasks":["silver.clean"],"finished_at":"2026-10-14T06:05:00+00:00","job":"daily","repository":"analytics","run_id":"11111111-2222-3333-4444-555555555555","status":"failed","trigger":"schedule","version":1}
+{"command":"lakana runs show 11111111-2222-3333-4444-555555555555 --env prod","commit_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","delivery_id":"99999999-8888-7777-6666-555555555555","environment":"prod","event":"failed","failed_assets":["silver.clean"],"failed_checks":["silver.clean/no_nulls"],"finished_at":"2026-10-14T06:05:00+00:00","job":"daily","repository":"analytics","run_id":"11111111-2222-3333-4444-555555555555","status":"failed","trigger":"schedule","version":2}
 ```
 
 `event` is `failed`, `recovered`, `columns_changed`, `health`, `drift` or, from `notify-test`,
 `test`.
 
-A `health` message has no run, so its `run_id`, `commit`, `trigger` and `status` are empty
-(`failed_tasks` and `failed_checks` are empty lists), and its `finished_at` is when the signal was
-observed: the commit that fired it, or the freshness sweep that found the table late. Two keys are
-added: `table`, the
-table whose signal fired, and `alert`, the signal's text. Its `command` is
+A `health` message has no run, so its `run_id`, `commit_sha`, `trigger` and `status` are `null`
+(`failed_assets` and `failed_checks` are empty lists), and its `finished_at` is when the signal was
+observed: at the commit it is about, or in the freshness sweep that found the table late. Five keys
+are added: `table`, `signal` (such as `volume`), `state`, `columns` (every column the message is about; an empty
+list when the signal is about the whole table) and `alert`, the signal's text. The message is sent when
+a signal fired (`state` is `fired`), and also when a signal that blocks could not be judged (`state` is
+`no_metrics`). Its `command` is
 ``lakana table health TABLE --env ENV``. In **slack** and **teams** the message has these lines:
 the title ``Lakana: table `silver.orders` needs a look in `prod` ``, the alert, the job and
 repository, ``Details: `lakana table health silver.orders --env prod` `` and the delivery id. For a
@@ -169,10 +171,10 @@ table with a row filter, or a `null_rate` or `range` signal of a table with a co
 leaves out the usual band and the new value, because nobody can ask whether a policy applies to
 whoever reads the channel; `lakana table health` shows them to those who may see them.
 
-A `drift` message is about a scoring run, so its `run_id` is set; its `commit`, `trigger` and
-`status` are empty, and its `finished_at` is when the run's data was judged. Four keys are added:
-`model`, `version` (a number), `pointer` (the pointer the run read the version by, or `null`) and
-`alert`. Its `command` is ``lakana model drift list MODEL --env ENV --run RUN``. In **slack** and
+A `drift` message is about a scoring run, so its `run_id` is set; its `commit_sha`, `trigger` and
+`status` are `null`, and its `finished_at` is when the run's data was judged. Seven keys are added:
+`model`, `model_version`, `kind` (`feature` or `prediction`), `pointer` (the pointer the run read the version by, or `null`), `signal`
+(always `drift`), `columns` (the feature or prediction that drifted) and `alert`. Its `command` is ``lakana model drift list MODEL --env ENV --run RUN``. In **slack** and
 **teams** it has the title ``Lakana: model `gold.churn_model` needs a look in `prod` ``, the alert,
 the job and repository, the command and the delivery id. The alert leaves out the values for a
 version trained on a table a policy restricted, and for a column profiled as counts only.
@@ -219,6 +221,50 @@ Delivery `99999999-8888-7777-6666-555555555555`
 targets a Teams webhook created **through Workflows** (Power Automate, the trigger "When a Teams
 webhook request is received"), not the older Office 365 connector.
 
+### The fields of a json message
+
+| Field | Type | In | What it says |
+|---|---|---|---|
+| `version` | number | every message | The version of this format, `2`. Only a change that breaks a receiver raises it |
+| `event` | text | every message | What happened: `failed`, `recovered`, `columns_changed`, `health`, `drift` or `test` today |
+| `delivery_id` | text | every message | The id of the delivery; a message sent again has the same one |
+| `job` | text | every message | The job's name |
+| `environment` | text | every message | The environment's name |
+| `repository` | text | every message | The repository's name |
+| `commit_sha` | text or null | every message | The commit the run ran at; `null` in `health` and `drift` |
+| `run_id` | text or null | every message | The run's id; `null` in `health` |
+| `trigger` | text or null | every message | What started the run: `schedule`, `on_demand` or `deploy` today; `null` in `health` and `drift` |
+| `finished_at` | text or null | every message | When the run finished, or when the signal or the drift was observed: ISO 8601 in UTC; `null` if unknown |
+| `status` | text or null | every message | The run's final status, such as `failed`; `null` in `health` and `drift` |
+| `failed_assets` | list of texts | every message | The names of the assets whose task failed |
+| `failed_checks` | list of texts | every message | The blocking checks that failed or could not run, as `table/check` |
+| `command` | text | every message | The command that shows more, for a person to paste |
+| `reference_check_failed` | true | some messages | A generated reference check failed |
+| `columns_changed` | list of texts | some messages | The tables whose columns the run removed or retyped |
+| `checks_unfinished` | list of texts | some messages | The tables whose checks never finished |
+| `table` | text | `health` | The table with the signal |
+| `signal` | text | `health`, `drift` | In `health`, the [table health signal](../reference/table-health.md): one that fired, or one that blocks and could not be judged. In `drift`, always `drift` |
+| `state` | text | `health` | `fired`, or `no_metrics` when a signal that blocks could not be judged |
+| `columns` | list of texts | `health`, `drift` | Every column the message is about, also when `alert` names only the first ones; empty for a signal of the whole table |
+| `alert` | text | `health`, `drift` | What happened, in words for a person |
+| `model` | text | `drift` | The model |
+| `model_version` | number | `drift` | The version of the model |
+| `kind` | text | `drift` | What moved: a `feature` or a `prediction` of the model |
+| `pointer` | text or null | `drift` | The pointer the run read the version by |
+
+A message of an event that "In" does not name does not have the field at all. So a `health` message
+about the drift of a table's column has a `state` and no `kind`.
+
+From v1.0.0 these fields are part of [the stability promise](../reference/stability.md#notifications),
+which says what may change. Write your receiver so that it ignores a field it does not know, takes an
+`event`, a `status`, a `trigger`, a `signal`, a `state` or a `kind` it does not know as "other", and reads a field that is only in some
+messages as "did not happen" when it is missing.
+
+Let the receiver accept messages of 1 MB. Most have a few kilobytes, but `columns` is never cut, so a
+message about a wide table with long column names can come close to that. A receiver that refuses one as
+too large (413) does not get it again: like most 4xx answers, that one is final
+([What a delivery can show](#what-a-delivery-can-show)).
+
 ## When a message is sent
 
 - **`failed`:** every run of the job that ends failed: a manual run, a run started through the API
@@ -231,7 +277,7 @@ webhook request is received"), not the older Office 365 connector.
   ``Lakana: job `daily` changed table columns in `prod` ``. A run that fails or recovers sends its
   own event, with the same line in it.
 - **`health`:** a table health signal fired on a table the job builds (its selection holds the
-  table). Its title reads ``Lakana: table `silver.orders` needs a look in `prod` ``, and it names
+  table), or one that blocks could not be judged there. Its title reads ``Lakana: table `silver.orders` needs a look in `prod` ``, and it names
   the table, the alert and `lakana table health TABLE --env ENV` instead of a run; a signal that
   keeps firing sends one message. Which signals, and when an alert leaves its values out:
   [Table health](../reference/table-health.md#notifications).

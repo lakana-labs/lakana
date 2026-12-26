@@ -166,6 +166,40 @@ function EntryTable({ region, heads, nameHead, children }: EntryTableProps): JSX
   );
 }
 
+/** What Lakana 0.25.0 and earlier stored as the materialization of a table that a run appends to. */
+const APPENDED = "incremental";
+
+/**
+ * Names a materialization in the words of today.
+ *
+ * @param materialize - The materialization, as the manifest stores it.
+ * @returns `table` for a table appended to in the words of before; else what the manifest says.
+ */
+function storedAs(materialize: string): string {
+  return materialize === APPENDED ? "table" : materialize;
+}
+
+/**
+ * How a run writes the asset's table, as the asset's own header names it. A view has no rows of its
+ * own and an artifact is no table, so neither has a mode, whatever the manifest says.
+ *
+ * @param props - The asset.
+ * @param props.asset - The asset.
+ * @returns The mode, or a dash with the reason in words.
+ */
+function WriteMode({ asset }: { readonly asset: VersionAssetOut }): JSX.Element {
+  const { t } = useTranslation();
+  if (asset.materialize === "view" || (asset.output ?? "table") !== "table") {
+    return <Unknown words={t("jobs.version.noWrite")} />;
+  }
+  const write = asset.write ?? (asset.materialize === APPENDED ? "append" : undefined);
+  return write === undefined ? (
+    <Unknown words={t("jobs.version.noValue")} />
+  ) : (
+    <VisibleText text={write} />
+  );
+}
+
 /** Properties of {@link AssetList}. */
 export interface AssetListProps {
   /** The version's assets, in the manifest's order. */
@@ -173,7 +207,7 @@ export interface AssetListProps {
 }
 
 /**
- * The version's assets: table, materialization, owner (from the header's metadata, when it is a
+ * The version's assets: table, materialization, write mode, owner (from the header's metadata, when it is a
  * name) and whether the SQL is shown; a sentence for a version without assets.
  *
  * @param props - The assets.
@@ -190,7 +224,11 @@ export function AssetList({ assets }: AssetListProps): JSX.Element {
     <EntryTable
       region={t("jobs.version.assetsRegion")}
       nameHead={t("jobs.version.columns.table")}
-      heads={[t("jobs.version.columns.materialize"), t("jobs.version.columns.owner")]}
+      heads={[
+        t("jobs.version.columns.materialize"),
+        t("jobs.version.columns.write"),
+        t("jobs.version.columns.owner"),
+      ]}
     >
       {assets.map((asset, index) => {
         const owner = asset.metadata?.owner;
@@ -207,8 +245,11 @@ export function AssetList({ assets }: AssetListProps): JSX.Element {
               {asset.materialize === undefined ? (
                 <Unknown words={t("jobs.version.noValue")} />
               ) : (
-                <VisibleText text={asset.materialize} />
+                <VisibleText text={storedAs(asset.materialize)} />
               )}
+            </td>
+            <td>
+              <WriteMode asset={asset} />
             </td>
             <td>
               {typeof owner === "string" ? (

@@ -35,6 +35,7 @@ from lakana_core.ci_oidc.rules import CiTrustRuleService, resolve_issuer
 from lakana_core.errors import LakanaError, NotFoundError, ValidationError
 from lakana_core.grants.roles import Role
 from lakana_core.grants.service import GrantService
+from lakana_core.identifiers import command_word
 from lakana_core.models import Group, Principal, PrincipalType
 from lakana_core.policy.column_masks import ColumnMaskService
 from lakana_core.policy.columns import PolicyTarget
@@ -253,7 +254,8 @@ class _References:
         if found == (PrincipalType.SERVICE_ACCOUNT, True):
             return None
         return (
-            f"no active service account {name}; create it with lakana principal create {name} "
+            f"no active service account {name}; create it with lakana principal create "
+            f"{command_word(name)} "
             "--type SERVICE_ACCOUNT, or manage instance and list it under service_accounts"
         )
 

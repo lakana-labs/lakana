@@ -218,10 +218,19 @@ administrator may still create tokens with a token, as `lakana token issue` does
 else's tokens, anyone who is not an administrator gets the same `403` whether or not that person
 exists. A task or CI token has no say over its owner's tokens.
 
-A listed token says its `owner`, `name`, `key_id`, `created_at`, `last_used_at`, `expires_at` (empty
+A listed token says its `owner`, `name`, `key_id`, `created_at`, `last_used_at`
+(accurate to about a minute; empty when no use is recorded), `expires_at` (empty
 for a token that never expires) and `revoked_at` (empty while it is not revoked), and never its
 value. A principal's own list holds its revoked and expired tokens too, so they can be told apart.
 A deactivated owner's unrevoked tokens still appear in `--every-owner`, but no longer sign in.
+
+`last_used_at` is a hint, not proof. On a local instance a use can go unrecorded while the other
+process holds the database, so the field can be empty or old for a token that was used. To see
+whether and when a token was used, read the audit log: `lakana --output json audit list
+--event-type AUTHENTICATION_SUCCEEDED` names the token of each sign-in in `detail.key_id`, once per
+token every 15 minutes unless the operator changed that ([what the log leaves
+out](../how-to/export-and-keep-the-audit-log.md)). It does not say from where a token was used. If you
+see a use that its owner cannot explain, revoke the token.
 
 ### Expiry of personal tokens
 

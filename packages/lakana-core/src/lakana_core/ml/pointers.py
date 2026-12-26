@@ -24,7 +24,7 @@ from lakana_core.artifacts.store import lock_artifact
 from lakana_core.audit.service import AuditService
 from lakana_core.auth import PrincipalRef, Securable
 from lakana_core.catalog.identity import resolve_table_id
-from lakana_core.identifiers import NamespacePath, TableRef
+from lakana_core.identifiers import NamespacePath, TableRef, fill_message
 from lakana_core.models import (
     ArtifactVersion,
     AuditEventType,
@@ -443,7 +443,8 @@ def version_issues(
             ):
                 issues.append(
                     model_issue(
-                        model, POINTER_VERSION_MISSING.format(**said, environment=environment)
+                        model,
+                        fill_message(POINTER_VERSION_MISSING, **said, environment=environment),
                     )
                 )
     return issues

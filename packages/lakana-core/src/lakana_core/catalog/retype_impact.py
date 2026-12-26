@@ -35,7 +35,7 @@ from lakana_core.catalog.graph_model import NodeKind, parse_node
 from lakana_core.catalog.graph_service import GraphService
 from lakana_core.catalog.warning_text import named, typed
 from lakana_core.errors import PermissionDenied, ValidationError
-from lakana_core.identifiers import shown
+from lakana_core.identifiers import command_word, shown
 from lakana_core.models import Repository, Run, TaskRun
 
 logger = logging.getLogger(__name__)
@@ -420,7 +420,7 @@ def impact_for_reader(
             grouped[key].append(entry.use)
     views: list[ImpactWarningView] = []
     for (table, column), uses in grouped.items():
-        names = {"column": named(column), "table": named(table), "env": environment}
+        names = {"column": named(column), "table": named(table), "env": command_word(environment)}
         command = typed(table, column)
         if (table, column) in unchecked:
             if (table, column) in unreadable:

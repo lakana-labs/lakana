@@ -39,7 +39,7 @@ const KINDS: Readonly<Record<DeliveryStep, StatusKind>> = {
  */
 function deliveryStep(
   notification: Pick<NotificationOut, "state" | "attempts" | "last_result">,
-): DeliveryStep {
+): DeliveryStep | NotificationOut["state"] {
   if (notification.state === "pending") {
     if (notification.attempts === 0) {
       return "queued";

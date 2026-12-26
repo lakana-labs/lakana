@@ -110,6 +110,19 @@ Every policy has `kind`, `table`, `expression` and `to`; a column mask also has 
 A policy follows its table's columns: after a column is renamed, a file that still uses the old
 name matches the same policy, and `export` writes the current name.
 
+#### A policy stays on its table
+
+A row filter or a column mask, made by an access file or in any other way, applies to the table it
+is declared on and to no other. A view reads that table, so the policy holds in it. **It is not
+carried to a table derived from it.** A project's run, a query saved as a table or a merge writes the
+rows and values that whoever runs it may see; the new table has no filter and no mask until you
+declare one on it, and everyone who may read it sees all it holds. So give each derived table its
+own policies, before you give access to it.
+
+This holds in every 1.x release: a policy does not start to cover another table by itself, so a
+read that works today is not refused by an upgrade. If a later release can carry policies on to
+derived tables, that will be something you turn on.
+
 ### CI trust rules
 
 A rule says which CI jobs may deploy which repository, see [CI trust rules and CI

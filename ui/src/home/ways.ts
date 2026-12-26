@@ -10,7 +10,7 @@ import { DOCS_URL, TUTORIAL_URL } from "../shell/docs";
 type Way = { readonly to: string } | { readonly href: string; readonly command?: string };
 
 /** The way of each step. */
-export const STEP_WAYS: Record<GetStartedStepId, Way> = {
+const STEP_WAYS: Record<GetStartedStepId, Way> = {
   connect_repository: { to: "/settings/repositories/new" },
   invite_team: { to: "/settings/sign-in/invites" },
   add_passkey: { to: "/account" },
@@ -23,3 +23,13 @@ export const STEP_WAYS: Record<GetStartedStepId, Way> = {
   open_table: { to: "/catalog" },
   run_query: { to: "/queries" },
 };
+
+/**
+ * The way to do a step.
+ *
+ * @param id - The step, as the server names it.
+ * @returns The way; null for a step a newer server adds, which has no link here.
+ */
+export function wayOf(id: string): Way | null {
+  return Object.hasOwn(STEP_WAYS, id) ? STEP_WAYS[id as GetStartedStepId] : null;
+}

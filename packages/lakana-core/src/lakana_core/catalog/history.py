@@ -63,6 +63,7 @@ from lakana_core.catalog.schema_compat import (
 )
 from lakana_core.catalog.writes import max_rows_message
 from lakana_core.errors import UnsupportedTableError, ValidationError
+from lakana_core.identifiers import command_word
 from lakana_core.models import Run, TaskRun
 from lakana_core.projects.history_columns import (
     IS_CURRENT,
@@ -1034,7 +1035,8 @@ def recreate_hint(table: str, environment: str) -> str:
         The next step, with the command and what it costs.
     """
     return (
-        f"Build it again from git: `lakana table rebuild {table} --env {environment} "
+        f"Build it again from git: `lakana table rebuild {command_word(table)} --env "
+        f"{command_word(environment)} "
         '--reason "…"` (it drops the table and queues the run that creates it; its history '
         "starts again with that run)."
     )
@@ -1248,7 +1250,8 @@ def count_open_versions(
                 "added; a history write cannot keep its versions right with them, so nothing was "
                 "read or written. Compact the table with that writer so that no delete files "
                 "remain, or build it again from git "
-                f'(`lakana table rebuild {table} --env {environment} --reason "…"`, which drops '
+                f"(`lakana table rebuild {command_word(table)} --env {command_word(environment)} "
+                '--reason "…"`, which drops '
                 "the table and queues the run that creates it; its history starts again with "
                 "that run)."
             )
@@ -1285,7 +1288,8 @@ def not_history_message(table: str, environment: str) -> str:
     return (
         f"{table} exists without the columns `write: history` adds; a history table is created "
         f"by its first history run. Build it again from git: "
-        f'`lakana table rebuild {table} --env {environment} --reason "…"` (it drops the table '
+        f"`lakana table rebuild {command_word(table)} --env {command_word(environment)} --reason "
+        '"…"` (it drops the table '
         "and queues the run that creates it, with every row as an open version), or build the "
         "history into a new asset."
     )

@@ -9,6 +9,7 @@
 import { matchRoutes, type RouteObject } from "react-router";
 
 import type { AccessOut } from "../api";
+import type { MessageKey } from "../i18n/messageKey";
 
 /** The id of a place. */
 export type SettingsPlaceId =
@@ -107,7 +108,7 @@ export interface SettingsPlace {
   /** Its path under `/settings`, without slashes at either end (`"sign-in/invites"`). */
   readonly path: string;
   /** The i18n key of its name (`"settings.places.signIn"`). */
-  readonly label: string;
+  readonly label: MessageKey;
   /** The place it is listed under, or null at the top. */
   readonly parent: SettingsPlaceId | null;
   /** A page, or a group: a plain label over its children, with no page of its own. */

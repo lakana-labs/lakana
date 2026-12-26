@@ -28,6 +28,7 @@ from lakana_core.ci_oidc.scope import refuse_ci_token
 from lakana_core.db import db_now
 from lakana_core.errors import ConflictError, NotFoundError, ValidationError
 from lakana_core.grants.authorization import GrantAuthorization
+from lakana_core.identifiers import command_word
 from lakana_core.identity.named import principal_name
 from lakana_core.jobs.audit import start_detail
 from lakana_core.jobs.cron import fire_times_between, next_fire_after
@@ -165,7 +166,8 @@ class WaitingStart:
         return (
             f"`{self.job}` waits for run {self.waits_for_run_id} to finish; it starts then. "
             f"Follow that run with `lakana runs show {self.waits_for_run_id} --env "
-            f"{self.environment}`; `lakana job list --env {self.environment}` shows this job."
+            f"{command_word(self.environment)}`; `lakana job list --env "
+            f"{command_word(self.environment)}` shows this job."
         )
 
 
@@ -732,7 +734,8 @@ class JobService:
                 if removed or entry is not None:
                     raise NotFoundError(
                         f"Job `{job}` was removed from `{repo_name}` in `{env_name}` by a deploy "
-                        f"meanwhile. `lakana job list --env {env_name}` shows the jobs it has "
+                        f"meanwhile. `lakana job list --env {command_word(env_name)}` shows the "
+                        "jobs it has "
                         "now; to run its assets anyway, use `lakana run --select`."
                     )
                 raise NotFoundError(job_missing_message(manifest, job, repo_name, env_name))

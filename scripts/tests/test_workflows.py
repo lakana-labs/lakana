@@ -4081,23 +4081,19 @@ def test_a_repeated_failure_comments_on_the_open_issue(tmp_path: Path) -> None:
     assert "https://github.com/lakana-labs/lakana/actions/runs/1" in args[args.index("--body") + 1]
 
 
-def _run_house_rules_step(tmp_path: Path, *, base: str, head: str) -> int:
-    """Run the conventional check's house-rules step on a scratch pull request merge commit.
-
-    The API and snapshots hold one violation, a plural group, in both commits.
+@pytest.mark.parametrize(("group", "status"), [("lakana thing", 0), ("lakana things", 1)])
+def test_the_conventional_check_fails_on_a_broken_house_rule(
+    tmp_path: Path, group: str, status: int
+) -> None:
+    """A plural group fails the step, whatever broke the rule before.
 
     Parameters
     ----------
     tmp_path
         Directory for the scratch repository.
-    base
-        The base branch's baseline.
-    head
-        The pull request's baseline.
-
-    Returns
-    -------
-    int
+    group
+        The one command group of its CLI snapshot.
+    status
         The step's exit code.
     """
     (step,) = [
@@ -4105,55 +4101,21 @@ def _run_house_rules_step(tmp_path: Path, *, base: str, head: str) -> int:
         for s in _jobs("conventional.yml")["conventional"]["steps"]
         if "house_rules" in s.get("run", "")
     ]
-    repo = tmp_path / "repo"
     for name, text in {
         "scripts/house_rules.py": (ROOT / "scripts/house_rules.py").read_text(),
         "docs/site/reference/openapi.json": json.dumps({"openapi": "3.1.0", "paths": {}}),
         "docs/contract/sdk.json": json.dumps({"surface": "sdk", "items": {}}),
         "docs/contract/cli.json": json.dumps(
-            {"surface": "cli", "items": {"lakana things": {"kind": "group", "options": []}}}
+            {"surface": "cli", "items": {group: {"kind": "group", "options": []}}}
         ),
         "packages/lakana/src/lakana/_routes.py": "ROUTES = {}\n",
     }.items():
-        (repo / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo / name).write_text(text)
-    baseline = repo / step["env"]["BASELINE"]
-    runner_temp = tmp_path / "runner"
-    runner_temp.mkdir()
-    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "RUNNER_TEMP": str(runner_temp)}
-    env |= {"BASELINE": step["env"]["BASELINE"]}
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
 
-    def git(*args: str) -> None:
-        identity = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
-        subprocess.run(
-            ["git", *identity, *args], cwd=repo, env=env, check=True, capture_output=True
-        )
+    ran = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path, check=False)
 
-    git("init", "-q", "-b", "main")
-    baseline.write_text(base)
-    git("add", "-A")
-    git("commit", "-q", "-m", "base")
-    git("checkout", "-q", "-b", "pr")
-    baseline.write_text(head)
-    (repo / "change").write_text("x")
-    git("add", "-A")
-    git("commit", "-q", "-m", "pr")
-    git("checkout", "-q", "main")
-    git("merge", "-q", "--no-ff", "-m", "merge", "pr")
-    return subprocess.run(["bash", "-e", "-c", step["run"]], cwd=repo, env=env).returncode
-
-
-_KNOWN = json.dumps({"cli-singular-group": ["lakana things"]})
-
-
-def test_the_house_rules_hold_when_the_baseline_knows_the_violation(tmp_path: Path) -> None:
-    """A violation the base branch's baseline already held passes."""
-    assert _run_house_rules_step(tmp_path, base=_KNOWN, head=_KNOWN) == 0
-
-
-def test_a_baseline_entry_added_by_hand_fails_the_check(tmp_path: Path) -> None:
-    """The baseline only shrinks: an entry the base branch did not hold fails."""
-    assert _run_house_rules_step(tmp_path, base="{}", head=_KNOWN) == 1
+    assert ran.returncode == status
 
 
 # ---- A label starts the integration jobs without touching ci.yml's run or its required checks ----

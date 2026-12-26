@@ -503,7 +503,7 @@ def test_join_path_says_when_more_paths_exist(tmp_path: Path) -> None:
         json={"paths": [{"steps": [back]}, {"steps": [back]}], "reason": None, "more_paths": True},
     )
     result = invoke(
-        make_state(tmp_path, api), "graph", "join-path", "gold.a", "gold.b", "--env", "prod"
+        make_state(tmp_path, api), "graph", "join-path", "gold.my sales", "gold.b", "--env", "prod"
     )
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
@@ -513,7 +513,8 @@ def test_join_path_says_when_more_paths_exist(tmp_path: Path) -> None:
     assert lines[2] == "Path 2:"
     assert lines[-1] == (
         "Only the first 10 paths of this length are shown. To see the others, list the tables "
-        "gold.a joins to with: lakana graph neighbours gold.a --kind references --env prod, then "
+        "'gold.my sales' joins to with: lakana graph neighbours 'gold.my sales' --kind references "
+        "--env prod, then "
         "ask for the join path from one of them to gold.b."
     )
 

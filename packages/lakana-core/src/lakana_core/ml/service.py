@@ -90,7 +90,7 @@ from lakana_core.errors import (
     StorageUnavailableError,
     ValidationError,
 )
-from lakana_core.identifiers import NamespacePath, TableRef, shown
+from lakana_core.identifiers import NamespacePath, TableRef, fill_message, shown
 from lakana_core.identity.task_tokens import tables_behind
 from lakana_core.ml.comparisons import ComparisonPage, find_comparisons
 from lakana_core.ml.formats import RUNS_CODE_FORMATS
@@ -1770,7 +1770,7 @@ class MlModelService:
         ).first()
         if record is None:
             raise NotFoundError(
-                NO_RECORD.format(version=number, name=ref.dotted()),
+                fill_message(NO_RECORD, version=number, name=ref.dotted()),
                 code="model_version_without_record",
             )
         return found, record

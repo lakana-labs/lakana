@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
 from lakana_core.errors import ConflictError
-from lakana_core.identifiers import TableRef
+from lakana_core.identifiers import TableRef, fill_message
 from lakana_core.projects.definition import DefiningFile, defining_ref, owned_by_git
 
 GIT_OWNED_DROP = (
@@ -100,7 +100,8 @@ def git_owned_refusal(
     if not authz.permits(p, Action.READ_TABLE, scope):
         return ConflictError(hidden)
     return ConflictError(
-        template.format(
+        fill_message(
+            template,
             name=ref.dotted(),
             repository=found.repository,
             path=found.path,

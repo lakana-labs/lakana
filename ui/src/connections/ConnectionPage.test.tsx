@@ -222,7 +222,7 @@ describe("ConnectionPage", () => {
     );
 
     const test = await screen.findByRole("region", { name: "Last test" });
-    expect(test).toHaveTextContent("failed · ");
+    expect(test).toHaveTextContent("quota · ");
     expect(
       within(test).getByText(
         "The check failed in another way, or no worker finished it within 10 minutes.",

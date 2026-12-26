@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import enum
-import shlex
 import sys
 from collections import defaultdict, deque
 from collections.abc import Callable, Iterable, Mapping
@@ -46,8 +45,8 @@ _MAY_USE_NOTE = (
 _COLUMN_AND_KEY = "--column and --key ask different questions; give one of them."
 _MORE_PATHS = (
     "Only the first 10 paths of this length are shown. To see the others, list the tables "
-    "{start} joins to with: lakana graph neighbours {start} --kind references --env {env}, then "
-    "ask for the join path from one of them to {goal}."
+    "{start} joins to with: lakana graph neighbours {start_word} --kind references --env {env}, "
+    "then ask for the join path from one of them to {goal}."
 )
 
 
@@ -418,8 +417,13 @@ def join_path(
             kinds = f"{inline(s.from_model_kind or '?')} → {inline(s.to_model_kind or '?')}"
             lines.append(f"  {inline(s.from_name)} → {inline(s.to_name)} on {on} ({way}: {kinds})")
     if answer.more_paths:
-        start, goal = shlex.quote(from_table), shlex.quote(to_table)
-        more = _MORE_PATHS.format(start=start, goal=goal, env=shlex.quote(environment))
+        start, goal = _output.shell_word(from_table), _output.shell_word(to_table)
+        more = _MORE_PATHS.format(
+            start=start,
+            start_word=start,
+            goal=goal,
+            env=_output.shell_word(environment),
+        )
         lines.append(inline(more, 500))
     sys.stdout.write("\n".join(lines) + "\n")
 

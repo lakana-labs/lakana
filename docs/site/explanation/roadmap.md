@@ -6,7 +6,8 @@ will not do, is in [`scope.md`](scope.md).
 
 Releases before v1.0.0 may change the public surfaces. **v1.0.0 is the freeze of every public
 surface (#966):** the REST API, the SDK's public names, the CLI's commands, flags, JSON output and exit
-codes, the project files, the settings and their environment variables, the stored formats and
+codes, the project files, the settings and their environment variables, the stored formats, the fields
+of a job's `json` notification, the [deep links](../reference/deep-links.md) into the web interface and
 the MCP tools. From v1.0.0 each of them is kept on the terms the
 [REST API](../reference/rest-api.md#the-promise) has: a breaking change waits for a major release,
 and what it removes is deprecated first ([The stability promise](../reference/stability.md) says

@@ -5107,7 +5107,7 @@ not defended" for what an unlisted proxy means.
 0 to 1,440; server only) admits it: once per credential per window, the window running from the
 last *recorded* row, so a poller writes one row per window, not none. The next recorded row carries
 `detail.suppressed` (only when nonzero). A suppressed success writes nothing and commits nothing in
-`get_principal` (`PatService.verify`'s own `last_used_at` commit is unchanged). **Mechanism: in
+`get_principal` (`PatService.verify` writes `last_used_at` itself, at most once a minute). **Mechanism: in
 process, not a database lookup** — a lookup would add a query to every authenticated request (and
 an index on `detail->>'key_id'`), exactly the per-request database cost this exists to remove; the
 price is that each server process records a credential once per window, and a restart records

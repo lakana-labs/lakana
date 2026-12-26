@@ -34,6 +34,7 @@ from lakana_core.errors import (
 )
 from lakana_core.grants.admin import holds_instance_admin, require_admin_role
 from lakana_core.identifiers import (
+    command_word,
     is_secret_name,
     refuse_hidden_characters,
     refuse_outer_whitespace,
@@ -571,7 +572,10 @@ class RepositoryService:
         if deployed:
             raise ConflictError(
                 f"Repository {name!r} is deployed in {', '.join(deployed)}. Undeploy it first: "
-                + "; ".join(f"lakana undeploy {name} --env {env}" for env in deployed)
+                + "; ".join(
+                    f"lakana undeploy {command_word(name)} --env {command_word(env)}"
+                    for env in deployed
+                )
                 + "."
             )
         AuditService(self._session).record(

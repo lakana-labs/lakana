@@ -4,7 +4,9 @@
  * @packageDocumentation
  */
 import type { JSX } from "react";
+import { useTranslation } from "react-i18next";
 
+import type { MessageKey } from "../i18n/messageKey";
 import { StatusLabel } from "./StatusLabel";
 import { statusOf, type StatusKind } from "./status";
 
@@ -12,8 +14,8 @@ import { statusOf, type StatusKind } from "./status";
 export interface ServerStateProps {
   /** The state of each value the interface knows. */
   readonly glyphs: Readonly<Partial<Record<string, StatusKind>>>;
-  /** The word of a known value. */
-  readonly word: (value: string) => string;
+  /** The prefix of the words' keys: a known value's word is `<prefix>.<value>`. */
+  readonly prefix: MessageKey;
   /** The value as the server sent it. */
   readonly value: string;
 }
@@ -24,15 +26,16 @@ export interface ServerStateProps {
  *
  * @param props - The map, the word and the value.
  * @param props.glyphs - The state of each value the interface knows.
- * @param props.word - The word of a known value.
+ * @param props.prefix - The prefix of the words' keys.
  * @param props.value - The value as the server sent it.
  * @returns The pill.
  */
-export function ServerState({ glyphs, word, value }: ServerStateProps): JSX.Element {
+export function ServerState({ glyphs, prefix, value }: ServerStateProps): JSX.Element {
+  const { t } = useTranslation();
   const kind = statusOf(glyphs, value);
   return kind === "other" ? (
     <StatusLabel kind={kind} value={value} />
   ) : (
-    <StatusLabel kind={kind} label={word(value)} />
+    <StatusLabel kind={kind} label={t(`${prefix}.${value}`)} />
   );
 }

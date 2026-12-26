@@ -1,23 +1,17 @@
-"""Hold every new public surface to the house rules: a ratchet over the API and the snapshots.
+"""Hold every public surface to the house rules, over the API and the contract snapshots.
 
 The house rules (``docs/agent/conventions.md``, "Public surfaces: house rules") say how a route,
 an SDK method and a CLI command are shaped. This script reads the committed REST API
 (``docs/site/reference/openapi.json``) and the contract snapshots of the SDK and the CLI
 (``docs/contract/sdk.json``, ``docs/contract/cli.json``), with the SDK's table of routes
-(``packages/lakana/src/lakana/_routes.py``), finds every place that breaks a rule it can check, and
-compares them with ``scripts/house-rules-baseline.json``, the places that broke a rule when the
-ratchet was added. It fails on:
+(``packages/lakana/src/lakana/_routes.py``), and fails on every place that breaks a rule it can
+check.
 
-- a violation the baseline does not hold: a new surface breaks a rule;
-- an entry of the baseline that is no longer a violation: lower the baseline in the same pull
-  request (``--update``), so the room is not spent by the next change;
-- with ``--base``, an entry the base branch's baseline did not hold: the baseline only shrinks.
+A deprecated route, method, command or option is not checked: it is an old form that keeps
+working until the release that removes it.
 
-The baseline is the work list of M12 phase 2, which empties it. A deprecated route, method,
-command or option is not checked: it is the old form kept working until v1.0.0.
-
-Usage: ``python3 scripts/house_rules.py [--base BASE_BASELINE] [--update]``. The script uses only
-the standard library, so CI runs it without installing the project.
+Usage: ``python3 scripts/house_rules.py``. The script uses only the standard library, so CI runs
+it without installing the project.
 """
 
 from __future__ import annotations
@@ -32,13 +26,11 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-BASELINE = "scripts/house-rules-baseline.json"
 OPENAPI = "docs/site/reference/openapi.json"
 SDK_SNAPSHOT = "docs/contract/sdk.json"
 CLI_SNAPSHOT = "docs/contract/cli.json"
 SDK_ROUTES = "packages/lakana/src/lakana/_routes.py"
 REGENERATE = "uv run python scripts/generate_reference.py"
-UPDATE_COMMAND = "uv run python scripts/house_rules.py --update"
 CONVENTIONS = 'docs/agent/conventions.md, "Public surfaces: house rules"'
 
 RULES = {
@@ -69,7 +61,7 @@ RULES = {
     "cli-flag-spelling": "One spelling per concept: --env, --repo, --namespace, --output-file.",
     "cli-short-flag": "No short forms of a flag.",
 }
-"""Each rule the ratchet checks, as the failure states it."""
+"""Each rule this script checks, as the failure states it."""
 
 UPPER_ENUMS = {"Action", "AuditEventFilter", "AuditEventType", "Role", "SecurableKind"}
 """The named UPPER_SNAKE enums of the upper-case exception (decision D7)."""
@@ -649,7 +641,7 @@ def rest_violations(document: Json) -> Iterator[Violation]:
 
     Every place is named by route (``METHOD /path``, its parameters written ``{}`` as
     ``openapi_diff.py`` compares them), so renaming a path parameter or a component schema,
-    neither of them breaking, never moves an entry of the baseline.
+    neither of them breaking, never changes the place a message names.
 
     Parameters
     ----------
@@ -856,119 +848,6 @@ def violations_in(openapi: Json, sdk: Json, cli: Json, routes: str) -> set[Viola
     return {*rest_violations(openapi), *sdk_violations(sdk, filters), *cli_violations(cli)}
 
 
-def render_baseline(found: set[Violation]) -> str:
-    """Write a baseline: each rule's places, sorted, one per line.
-
-    Parameters
-    ----------
-    found
-        The violations.
-
-    Returns
-    -------
-    str
-        The JSON text.
-    """
-    grouped: dict[str, list[str]] = {}
-    for violation in sorted(found):
-        grouped.setdefault(violation.rule, []).append(violation.where)
-    return json.dumps(grouped, indent=2, ensure_ascii=False) + "\n"
-
-
-def read_baseline(
-    path: Path, name: str | None = None, *, other_rules: bool = False
-) -> set[Violation]:
-    """Read a baseline.
-
-    Parameters
-    ----------
-    path
-        Its file.
-    name
-        How a message names the file; defaults to `path`.
-    other_rules
-        Skip the entries of a rule this script does not know instead of refusing them: the
-        base branch's baseline may hold a rule this pull request removes or renames.
-
-    Returns
-    -------
-    set[Violation]
-        Its violations.
-
-    Raises
-    ------
-    ValueError
-        When the file is missing or is not a map from known rules to lists of places, with a
-        message that names the file.
-    """
-    label = name or str(path)
-    grouped = dict(_load(path, label))
-    for rule, places in list(grouped.items()):
-        if not isinstance(places, list) or not all(isinstance(p, str) for p in places):
-            raise ValueError(f"{label}: the places of {rule!r} are not a list of strings.")
-        if rule not in RULES:
-            if not other_rules:
-                raise ValueError(f"{label}: {rule!r} is not a rule of scripts/house_rules.py.")
-            del grouped[rule]
-    return {Violation(rule, where) for rule, places in grouped.items() for where in places}
-
-
-def shrink(found: set[Violation], baseline: set[Violation]) -> set[Violation]:
-    """Drop the entries of a baseline that are fixed; never add one.
-
-    Parameters
-    ----------
-    found
-        Today's violations.
-    baseline
-        The baseline.
-
-    Returns
-    -------
-    set[Violation]
-        The entries still broken.
-    """
-    return baseline & found
-
-
-def check(
-    found: set[Violation], baseline: set[Violation], base: set[Violation] | None = None
-) -> list[str]:
-    """Compare today's violations with the baseline.
-
-    Parameters
-    ----------
-    found
-        Today's violations.
-    baseline
-        The committed baseline.
-    base
-        The base branch's baseline, when known.
-
-    Returns
-    -------
-    list[str]
-        One message per problem; none when the ratchet holds.
-    """
-    problems = [
-        f"{violation} Change the new surface to follow the rule ({CONVENTIONS}); a change to "
-        "a rule is the maintainer's decision, never an entry in the baseline."
-        for violation in sorted(found - baseline)
-    ]
-    problems += [
-        f"{violation.where}: {violation.rule} is fixed. Remove it from {BASELINE} with "
-        f"`{UPDATE_COMMAND}`."
-        for violation in sorted(baseline - found)
-    ]
-    if base is not None:
-        problems += [
-            f"{violation.where}: {violation.rule} was added to {BASELINE}, which may only "
-            "shrink. Follow the rule instead and remove the entry."
-            for violation in sorted(baseline - base)
-        ]
-    return problems
-
-
 def _text(path: Path, name: str) -> str:
     """Read a source file.
 
@@ -1053,7 +932,7 @@ def _snapshot(root: Path, name: str) -> Json:
 
 
 def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
-    """Check the committed API and snapshots against the baseline.
+    """Check the committed API and snapshots.
 
     Parameters
     ----------
@@ -1065,15 +944,10 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
     Returns
     -------
     int
-        1 when a problem is found, 0 otherwise.
+        1 when a rule is broken or an input cannot be read, 0 otherwise.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
-    parser.add_argument("--base", help="the base branch's baseline; a missing file is skipped")
-    parser.add_argument(
-        "--update", action="store_true", help="remove the fixed entries from the baseline"
-    )
-    args = parser.parse_args(argv)
-    baseline_path = root / BASELINE
+    parser.parse_args(argv)
     try:
         found = violations_in(
             _load(root / OPENAPI, OPENAPI),
@@ -1081,24 +955,18 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
             _snapshot(root, CLI_SNAPSHOT),
             _text(root / SDK_ROUTES, SDK_ROUTES),
         )
-        baseline = read_baseline(baseline_path, BASELINE)
-        base = None
-        if args.base is not None and Path(args.base).exists():
-            base = read_baseline(
-                Path(args.base), f"{args.base} (the base branch's baseline)", other_rules=True
-            )
     except ValueError as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1
-    if args.update:
-        baseline = shrink(found, baseline)
-        baseline_path.write_text(render_baseline(baseline), encoding="utf-8")
-    problems = check(found, baseline, base)
-    for problem in problems:
-        print(f"::error::{problem}", file=sys.stderr)
-    if problems:
+    for violation in sorted(found):
+        print(
+            f"::error::{violation} Change the surface to follow the rule ({CONVENTIONS}); a "
+            "change to a rule is the maintainer's decision.",
+            file=sys.stderr,
+        )
+    if found:
         return 1
-    print(f"The house rules hold: {len(baseline)} known violation(s) in {BASELINE}, none new.")
+    print("The house rules hold.")
     return 0
 
 

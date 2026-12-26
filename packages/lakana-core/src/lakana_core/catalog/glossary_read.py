@@ -25,7 +25,7 @@ from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securab
 from lakana_core.catalog.glossary import MAIN_TEXT_LANGUAGE
 from lakana_core.catalog.search import term_ids_matching
 from lakana_core.errors import NotFoundError, ValidationError
-from lakana_core.identifiers import TableRef
+from lakana_core.identifiers import TableRef, command_word
 from lakana_core.languages import DEFAULT_MAIN_LANGUAGE, lookup_chain
 from lakana_core.models import (
     DeclaredMeasure,
@@ -470,7 +470,11 @@ def _check_lookup(
     """
     if value is None:
         return
-    after = f"; list the terms with: lakana term list --env {environment}" if hint else "."
+    after = (
+        f"; list the terms with: lakana term list --env {command_word(environment)}"
+        if hint
+        else "."
+    )
     if limit is not None and len(value) > limit:
         raise ValidationError(
             f"The {what} has {len(value)} characters, more than the {limit} allowed. "
@@ -661,7 +665,7 @@ class GlossaryService:
         if term is None:
             raise NotFoundError(
                 f"Term `{key}` does not exist in environment `{environment}`. List the terms "
-                f"with: lakana term list --env {environment}"
+                f"with: lakana term list --env {command_word(environment)}"
             )
         return self._views(p, environment, env.id, [term], languages)[0]
 

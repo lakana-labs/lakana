@@ -58,7 +58,9 @@ export function needsPasskey(error: unknown): boolean {
  */
 export function problemText(t: TFunction, error: unknown): string {
   if (error instanceof DOMException) {
-    const key = BROWSER_REFUSALS[error.name];
+    const key = Object.hasOwn(BROWSER_REFUSALS, error.name)
+      ? BROWSER_REFUSALS[error.name]
+      : undefined;
     return key === undefined ? t("passkey.failed", { name: error.name }) : t(key);
   }
   if (needsPasskey(error)) {

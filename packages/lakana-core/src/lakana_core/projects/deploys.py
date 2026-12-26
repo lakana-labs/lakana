@@ -110,6 +110,8 @@ from lakana_core.identifiers import (
     TableRef,
     check_new_name,
     check_new_table_name,
+    command_word,
+    fill_message,
     refuse_reserved_suffix,
     shown,
 )
@@ -550,8 +552,11 @@ def connection_issues(
         ProjectIssue(
             item.path,
             item.line,
-            UNKNOWN_CONNECTION_MESSAGE.format(
-                asset=item.asset, name=name, environment=environment_name
+            fill_message(
+                UNKNOWN_CONNECTION_MESSAGE,
+                asset=item.asset,
+                name=name,
+                environment=environment_name,
             ),
         )
         for item in assets
@@ -1954,10 +1959,11 @@ class DeployService:
                 p, env_name, [item[0] for item in checked if item[0] not in unreadable]
             )
         except (ValidationError, GraphBusyError):
+            command = items[0][3]
             return [
                 {
                     "warning": IMPACT_UNCHECKED.format(
-                        **_counted(len(items)), command=items[0][3], env=env_name
+                        **_counted(len(items)), command=command, env=command_word(env_name)
                     ),
                     "tables": sorted({item[2] for item in items}),
                 }
@@ -1968,7 +1974,7 @@ class DeployService:
                 warnings.append(
                     {
                         "warning": IMPACT_UNREADABLE.format(
-                            what=what, table=_typed(table), env=env_name
+                            what=what, table=_typed(table), env=command_word(env_name)
                         ),
                         "tables": [table],
                     }
@@ -1985,7 +1991,7 @@ class DeployService:
             warnings.append(
                 {
                     "warning": IMPACT_WARNING.format(
-                        what=what, items=listed, command=command, env=env_name
+                        what=what, items=listed, command=command, env=command_word(env_name)
                     ),
                     "tables": sorted({table, *(t for *_, named in broken for t in named)}),
                 }
@@ -1994,7 +2000,7 @@ class DeployService:
             warnings.append(
                 {
                     "warning": IMPACT_MORE.format(
-                        **_counted(len(items) - _MAX_IMPACT_WARNINGS), env=env_name
+                        **_counted(len(items) - _MAX_IMPACT_WARNINGS), env=command_word(env_name)
                     ),
                     "tables": sorted({item[2] for item in items}),
                 }
@@ -6307,7 +6313,8 @@ class DeployService:
         elif not stores_artifact(asset.output) and existing is TableType.ARTIFACT:
             issue(
                 f"`{asset.table}` already exists in {environment} as an artifact; drop it "
-                f"first (`lakana artifact delete {asset.table}`), or choose another name.",
+                f"first (`lakana artifact delete {command_word(asset.table)}`), or choose "
+                "another name.",
                 (asset.table,),
             )
         return issues
@@ -6821,7 +6828,8 @@ class DeployService:
         def create(secret: str) -> str:
             return (
                 f'printf \'{{"url": "https://hooks.example.com/..."}}\' | lakana secret create '
-                f'{secret} --env {environment_name} --values-stdin (add "signing_key" to '
+                f"{command_word(secret)} --env {command_word(environment_name)} --values-stdin "
+                '(add "signing_key" to '
                 "the object to sign the json format)"
             )
 

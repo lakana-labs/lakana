@@ -81,6 +81,32 @@ def test_an_unreachable_profile_is_named_with_the_next_step(tmp_path: Path) -> N
     assert "lakana profile list" in text
 
 
+def test_a_suggested_command_quotes_a_profile_name_that_needs_it(tmp_path: Path) -> None:
+    """A name with a space or a shell character is one word in every command that is offered.
+
+    Parameters
+    ----------
+    tmp_path
+        Pytest's per-test directory.
+    """
+    other = _unreachable(
+        tmp_path / "other",
+        _REFUSED,
+        ("team", "http://127.0.0.1:18999"),
+        ("my $laptop", "http://localhost:8000"),
+    )
+    text = " ".join(invoke(other, "invite", "list").stderr.split())
+    assert "lakana --profile 'my $laptop' COMMAND" in text
+    assert "lakana profile use 'my $laptop'" in text
+
+    bare = _unreachable(tmp_path / "bare", _REFUSED, ("my team", "127.0.0.1:18999"))
+    text = " ".join(invoke(bare, "invite", "list").stderr.split())
+    assert "lakana login --profile 'my team' --url" in text
+
+    text = " ".join(invoke(bare, "profile", "use", "a;b").stderr.split())
+    assert "add it: lakana login --profile 'a;b'" in text
+
+
 def test_the_next_step_is_in_the_json_error_too(tmp_path: Path) -> None:
     """JSON output carries no hint line, so the message itself names the next step."""
     state = _unreachable(

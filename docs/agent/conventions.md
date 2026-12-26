@@ -501,22 +501,19 @@ never uses (the server image has none), and its wheels are built without libimag
 
 ## Public surfaces: house rules
 
-Every **new or changed** route, SDK method, CLI command and setting follows these rules; they
-are what the stability promise (`docs/site/reference/stability.md`) freezes at v1.0.0. Existing
-surfaces that break a rule are listed in the M12 phase-2 issues (#968 lists, #969 errors, #970
-REST, #971 SDK and CLI, #972 settings, #976 stored formats) and are brought to it there: do not
-copy a violation because a neighbour has it, and do not fix one in passing without the
-deprecation `docs/agent/release.md` ("Deprecation on each surface") asks for. A reviewer checks
-every rule; the house-rules ratchet ("The house-rules ratchet" below) also fails a new violation
-of the parts marked *(ratchet: `rule`)*. A change to a rule is a decision for the maintainer, not
-a refactor.
+Every route, SDK method, CLI command and setting follows these rules; they are what the stability
+promise (`docs/site/reference/stability.md`) freezes at v1.0.0. A change that would break an
+existing surface needs the deprecation `docs/agent/release.md` ("Deprecation on each surface")
+asks for. A reviewer checks every rule; CI ("The house rules in CI" below) also fails on every
+place that breaks a part marked *(checked: `rule`)*. A change to a rule is a decision for the
+maintainer, not a refactor.
 
 ### Lists
 
 Every list answers `{"items": [...], "next_cursor": str | null}` and accepts `?limit=` and
 `?cursor=`; `limit` defaults to 100 and is capped at 1,000. No bare arrays, no cursor headers. A
 list may carry a fact about the whole beside them (`hidden`, `capped`, `main_language`).
-*(ratchet: `rest-list-shape`, `rest-list-cursor`, `rest-list-limit`, `rest-limit-maximum`,
+*(checked: `rest-list-shape`, `rest-list-cursor`, `rest-list-limit`, `rest-limit-maximum`,
 `rest-next-cursor-header`)*
 
 A route takes both through one dependency, `paging: Paging = Depends(get_paging)`
@@ -568,7 +565,7 @@ An error answers `detail` (the human message: what was wrong and the next step, 
 string) and `code` (lowercase snake_case, stable for good, from an open list like the log event
 codes; never a Python class name). `field`, `reason` and `state` are optional and keep their
 meaning. A 422 from request validation answers `detail` (one sentence) plus `problems: [...]`.
-There is no `type`: no answer names a Python class. *(ratchet: `rest-error-code`, every error
+There is no `type`: no answer names a Python class. *(checked: `rest-error-code`, every error
 schema has a required `code`; that each code is snake_case is the reviewer's)*
 
 ```json
@@ -591,7 +588,7 @@ Every value the API sends or accepts is lower snake_case and is declared as an e
 `openapi.json`: `ImpactReasonCode` sends `key_column`, `checks_key`; `SearchKind` accepts
 `table`, `column`, `run`. Run and task statuses are lower snake_case (`upstream_failed`) but not
 yet declared (#970). A query parameter with a closed set of values (`sort`, `order`, `status`,
-`kind`) is declared as an enum too, and every `limit` has a `maximum`. *(ratchet:
+`kind`) is declared as an enum too, and every `limit` has a `maximum`. *(checked:
 `rest-enum-case`; `rest-closed-query-enum` for `sort` and `order`, whose sets are always closed;
 `rest-limit-maximum`)* A list's `sort` is `Annotated[str, OneOf(RUN_SORTS)] | None` and its `order` is
 `OrderParam` (`lakana_server.api.platform.listing`): the enum is built from the mapping
@@ -618,15 +615,26 @@ there and a case in each client's test (`packages/lakana/tests/test_open_values.
 `packages/lakana/tests/cli/test_open_values_cmd.py`, `ui/src/status/unknownValues.test.tsx`); the
 SDK types it `str`, the CLI takes it as a plain string option, and the interface maps it with
 `statusOf` (a state), `wordFor` (a word) or an `Object.hasOwn` check, never a bare
-``t(`…${value}`)`` or `MAP[value]`. `ui/scripts/open-values.test.ts` is the ratchet: it counts
-the lookups keyed by a value that no guard wraps, line by line, against
-`ui/scripts/open-values-baseline.json`, and fails on a new one; a lookup of the interface's own
-values (a tab, an area) goes into the baseline with `UPDATE_OPEN_VALUES=1` and a reason in the
-pull request. The lookups the baseline holds are audited in #998.
+``t(`…${value}`)`` or `MAP[value]`. The lint rule `lakana/open-values` (`ui/build/open-values.ts`)
+fails on one that no check guards. It reads the types: a lookup by the interface's own values (a tab,
+a step of a form) passes when the value comes from a constant or from a closed union declared in
+`ui/src` outside `ui/src/api/`, whose types describe what the server sends. A server value passes
+where a check of it has succeeded: `Object.hasOwn(MAP, value)`, `KNOWN.includes(value)`,
+`i18next.exists(key)`, `statusOf(…) !== "other"`, or an equality. A key passed on to another part of
+the interface has the type `MessageKey` (`ui/src/i18n/messageKey.ts`), and the rule checks what is
+given to it; it also reports a server value given to a closed union of the interface: as an argument, a prop or
+a result, assigned to a variable, or as the start or the new value of a `useState<Own>`. Where it
+cannot tell, a disable comment on that line gives the reason. `ui/build/open-values.test.ts` holds a
+case per form (`ui/scripts/lint-fixtures/open-values-*.tsx`): a bypass found later becomes one.
+What it does not reach, so a review looks for it: a map built at run time, `Map.get`, and a map of
+plain texts given to a helper, which it cannot tell from data; a whole object given to a helper or by a
+JSX spread (`wordOfRow(row)`, `<Word {...row} />`); a helper passed as a callback
+(`rows.map(wordOfRow)`); a list given to a `readonly Own[]`; a destructuring with a type written on it;
+and a `useState` whose type is only inferred.
 
 ### Status codes
 
-One status per situation *(ratchet: `rest-delete-204`; the others are the reviewer's, since the
+One status per situation *(checked: `rest-delete-204`; the others are the reviewer's, since the
 API does not say which action creates)*:
 
 | Situation | Status |
@@ -661,7 +669,7 @@ caller's own second manifest as for a full server.
   (`client.principals.permissions(name, *, environment=None)`). `env` and
   `environment_name` count as an environment too. Where two texts in the wrong order would make a
   credential for the wrong principal, the principal is keyword-only although required
-  (`client.task_tokens.mint(environment, *, principal, asset_scope, ttl_seconds)`). *(ratchet: `sdk-environment-first`,
+  (`client.task_tokens.mint(environment, *, principal, asset_scope, ttl_seconds)`). *(checked: `sdk-environment-first`,
   `sdk-optional-keyword-only`, on every method reached through `lakana.Client` and on those of the
   objects it returns, such as `QueryRun.wait`)*
 - **Paging:** `list(..., *, limit=None, cursor=None)` returns one `Page[T]` (`items`,
@@ -673,7 +681,7 @@ caller's own second manifest as for a full server.
   every item calls `iter`, never `list`. A method that is a noun and returns a plain `list`
   (`client.principals.grants(name)`) has read every page. No `list_page`, `list_all`,
   `list_all_page` or `iter_all`. `packages/lakana/tests/test_paging.py` walks every pair.
-  *(ratchet: `sdk-paging-name`, a `list_…` or `iter_…` name with `page` or `all` in it)*
+  *(checked: `sdk-paging-name`, a `list_…` or `iter_…` name with `page` or `all` in it)*
 - **Exceptions:** every 4xx and 5xx maps to a class under `LakanaError`, exported from `lakana`.
   The existing names stay as they are (`NotFound`, `Conflict`, `AuthenticationError`,
   `ValidationError`, …); a **new** class takes no `Error` suffix: `BadRequest` (400),
@@ -695,7 +703,7 @@ caller's own second manifest as for a full server.
 
 - **Verbs:** `list`, `show`, `create`, `update`, `delete`. Not `get`, `add`, `remove`, `drop` or
   `ls`. Example: `lakana job show NAME`. Two kinds of command take another word, and each is listed
-  here first. *(ratchet: `cli-verb`, for every command inside a group; top-level commands such as
+  here first. *(checked: `cli-verb`, for every command inside a group; top-level commands such as
   `lakana deploy` and `lakana login` are the reviewer's)*
   - **A domain verb**, where the act is not a plain create, update or delete: `revoke` (the record
     stays: grant, token, task token, secret, row filter, column mask), `withdraw`, `deactivate`,
@@ -718,10 +726,10 @@ caller's own second manifest as for a full server.
     when an option says so.
 - **Groups:** singular (`lakana table`, `lakana deployment`), with two exceptions, `runs` and
   `deploys`, because `lakana run` and `lakana deploy` are the verbs people type most.
-  *(ratchet: `cli-singular-group`)*
+  *(checked: `cli-singular-group`)*
 - **Flags:** one spelling per concept: `--env`, `--repo`, `--namespace`, `--output-file`.
   `--all` means only "every item, all pages"; other meanings take their own word (`--ended`,
-  `--every-owner`). No short forms. *(ratchet: `cli-flag-spelling` for `--environment`,
+  `--every-owner`). No short forms. *(checked: `cli-flag-spelling` for `--environment`,
   `--repository`, `--ns` and `--out`, `cli-short-flag`; the meaning of `--all` is the reviewer's)*
 - **A rename** is one line in `packages/lakana/src/lakana/cli/_renamed.py`, which keeps the old name
   as a hidden alias until v1.0.0. An old name is never given another meaning, and no text names one.
@@ -757,23 +765,34 @@ names its new one (`lakana_core.removed_settings`), so no setting falls back to 
 and a default that works for a small team on one machine. Document it in the settings model's
 `Parameters` section; `reference/settings.md` is generated from it.
 
-### The house-rules ratchet
+### Commands in messages
+
+A name in a command that a message suggests is one word of a shell: `command_word` or `fill_message`
+(`lakana_core.identifiers`), `shell_word` (`lakana.cli._output`), `shlex.quote`, or `shellQuote` in
+the interface. A variable or a field that already holds such text ends in `_word` or is called
+`command`. `scripts/tests/test_suggested_commands.py` fails on an f-string or a `.format(...)` that puts
+another name into a `lakana` command. It does not see text joined with `+` or `%`, the arguments of a
+log line, names passed as `**names`, a template held in a variable, a name that is quoted twice, or
+the interface.
+
+### The house rules in CI
 
 `scripts/house_rules.py` reads the committed REST API (`docs/site/reference/openapi.json`) and
 the contract snapshots of the SDK and the CLI (`docs/contract/sdk.json`, `docs/contract/cli.json`),
-with the SDK's table of routes (`packages/lakana/src/lakana/_routes.py`), finds every place that breaks a rule marked *(ratchet)* above, and compares them with
-`scripts/house-rules-baseline.json`. It runs in the `conventional` check on every pull request
-and in `scripts/tests/test_house_rules.py`. Only the platform API (`/api/`) is checked, not the
-Iceberg REST routes; a deprecated route, SDK method, command or option is not checked, since it
-is the old form kept working until v1.0.0. The SDK rules cover every method of the snapshot:
+with the SDK's table of routes (`packages/lakana/src/lakana/_routes.py`), and fails on every place
+that breaks a rule marked *(checked)* above. There is no baseline: every violation fails. It
+runs in the `conventional` check on every pull request and in `scripts/tests/test_house_rules.py`.
+Only the platform API (`/api/`) is checked, not the Iceberg REST routes; a deprecated route, SDK
+method, command or option is not checked, since it is an old form that keeps working until it is
+removed. The SDK rules cover every method of the snapshot:
 those reached through `lakana.Client` and those of the objects it returns (`QueryRun.wait`). The
 functions of `lakana`, `lakana.ml` and `lakana.ingest` are not checked: they have no environment
 and no list, and a decorator such as `lakana.asset(function=None, *, …)` needs its position.
 
-Every REST entry is named by route, with path parameters written `{}` as `scripts/openapi_diff.py`
+A place in REST is named by its route, with path parameters written `{}` as `scripts/openapi_diff.py`
 compares paths (`DELETE /api/v1/environments/{}`), and a value by the route and the properties
 that lead to it (`POST /api/v1/environments/{}/connections body.kind`), never by a component
-schema's name: renaming a path parameter or a schema breaks nothing and moves no entry. The
+schema's name. The
 named UPPER enums are matched by schema name (`UPPER_ENUMS` in the script), so renaming one of
 those changes that list in the same pull request.
 
@@ -789,21 +808,11 @@ A failure names the place, the rule and what the rule asks:
 ::error::lakana thing get: cli-verb. A command's verb is list, show, create, update or delete, or a domain verb the conventions list. ...
 ```
 
-- **A new violation:** the surface you added or changed breaks the rule. Change the surface (`lakana
-  thing show`, not `get`); never copy the shape of a neighbour in the baseline. If the rule is
-  wrong for it, that is a question for the maintainer, and the rule (and this section) changes
-  first, in its own pull request.
-- **"… is fixed":** a baseline entry no longer breaks the rule (you fixed it, renamed it with a
-  deprecated alias, or removed it). Lower the baseline in the same pull request:
-  `uv run python scripts/house_rules.py --update`, which only removes entries.
-- **"… may only shrink":** the baseline holds an entry the base branch's did not. Entries are
-  never added by hand; follow the rule instead.
-
-The baseline lists, per rule, the places that broke it when the ratchet was added: it is the
-work list of M12 phase 2 (#968 lists, #969 errors, #970 REST, #971 SDK and CLI), which brings
-them to the rules and empties it. A new value of the table kind or the principal type stays
-UPPER and goes into `UPPER_FAMILIES` in the script; a new domain verb gets its line under "CLI"
-above and in `DOMAIN_VERBS`.
+The surface you added or changed breaks the rule. Change the surface (`lakana thing show`, not
+`get`). If the rule is wrong for it, that is a question for the maintainer, and the rule (and this
+section) changes first, in its own pull request. A new value of the table kind or the principal
+type stays UPPER and goes into `UPPER_FAMILIES` in the script; a new domain verb gets its line
+under "CLI" above and in `DOMAIN_VERBS`.
 
 ## Two ruff quirks worth knowing
 

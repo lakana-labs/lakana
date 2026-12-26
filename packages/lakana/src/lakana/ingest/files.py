@@ -26,6 +26,7 @@ import builtins
 import contextlib
 import datetime as dt
 import re
+import shlex
 import sys
 from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass
@@ -381,13 +382,13 @@ def _refuse(
         raise SourceRefused(
             f"`{name}`: the server's certificate is not trusted ({problem}). Add your CA to the "
             "workers' trust bundle (LAKANA_RUN__CA_BUNDLE); for an http connection, give the "
-            f"connection your CA: `lakana connection update {name} --env {environment} "
-            "--ca-file ca.pem`."
+            f"connection your CA: `lakana connection update {shlex.quote(name)} --env "
+            f"{shlex.quote(environment)} --ca-file ca.pem`."
         ) from None
     if credentials:
         raise SourceRefused(
             f"`{name}`: authentication failed (the store said: {problem}). Check the secret with "
-            f"`lakana connection test {name} --env {environment}`."
+            f"`lakana connection test {shlex.quote(name)} --env {shlex.quote(environment)}`."
         ) from None
     raise SourceError(f"`{name}`: {problem}") from None
 

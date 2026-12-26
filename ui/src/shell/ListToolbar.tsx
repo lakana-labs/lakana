@@ -9,6 +9,7 @@ import { type JSX, type ReactNode, type Ref, useCallback, useState } from "react
 import { useTranslation } from "react-i18next";
 
 import { PendingButton } from "./PendingButton";
+import type { MessageKey } from "../i18n/messageKey";
 
 /**
  * The count of a list in words: "5 connections", or "The first 100 connections" while more can
@@ -22,7 +23,7 @@ import { PendingButton } from "./PendingButton";
  */
 export function countWords(
   t: TFunction,
-  key: string,
+  key: MessageKey,
   shown: number | undefined,
   more = false,
 ): string | null {

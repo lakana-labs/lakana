@@ -212,7 +212,7 @@ environment, with their roles; `--kind INSTANCE` lists the grants on the whole i
 the administrators' `ADMIN` role, which apply everywhere; without a filter `lakana grant list` shows every grant, newest
 first, and a long list ends with the command that shows the next page. In `token list`,
 `exceeds_policy` says whether a token lives longer than the instance now allows a new one, and the
-columns `last_used_at` (whether a token is in use) and `expires_at` show on a wider terminal or
+columns `last_used_at` (about when a token was last used, empty when no use is recorded) and `expires_at` show on a wider terminal or
 with `--output json`. To see what one person may do and through which
 grant, read [Why may (or may not) someone do this?](why-may-someone-do-this.md). Every filter and
 option is in [Grants, permissions, principals and groups](../reference/access.md).

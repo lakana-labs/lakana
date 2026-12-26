@@ -34,7 +34,7 @@ from pyiceberg.types import (
     TimestamptzType,
 )
 
-from lakana_core.identifiers import shown
+from lakana_core.identifiers import command_word, shown
 from lakana_core.jobs.cron import next_fire_after
 
 SIGNALS = ("freshness", "volume", "null_rate", "range", "schema", "drift")
@@ -1421,8 +1421,10 @@ def value_free_alert(
     )
     return (
         f"{name}: health signal {what} fired at snapshot {snapshot_id} "
-        f"({observed_at.astimezone(UTC):%d %b %H:%M} UTC); `lakana table health {name} --env "
-        f"{shown(environment)} --signals` shows its usual band and new value to readers who may "
+        f"({observed_at.astimezone(UTC):%d %b %H:%M} UTC); `lakana table health "
+        f"{command_word(name)} --env "
+        f"{command_word(shown(environment))} --signals` shows its usual band and new value to "
+        "readers who may "
         f"see them; {step}, or set health: {setting} if this is expected"
     )
 
@@ -1504,7 +1506,8 @@ def unjudged_text(
     elif reason != "missing":
         step = (
             "the next commit is judged again, and `lakana table health "
-            f"{shown(table)} --env {shown(environment)} --signals` shows what was recorded"
+            f"{command_word(shown(table))} --env {command_word(shown(environment))} --signals` "
+            "shows what was recorded"
         )
     elif col is not None:
         step = (
@@ -1513,7 +1516,8 @@ def unjudged_text(
         )
     else:
         step = (
-            f"`lakana table health {shown(table)} --env {shown(environment)} --signals` shows "
+            f"`lakana table health {command_word(shown(table))} --env "
+            f"{command_word(shown(environment))} --signals` shows "
             "what was recorded"
         )
     cause = _UNJUDGED_CAUSE.get(reason, _UNJUDGED_CAUSE["missing"])

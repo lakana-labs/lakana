@@ -634,7 +634,7 @@ def _last_run_lines(connection: Connection) -> list[str]:
         return []
     run = _output.inline(failure.run_id)
     # A server that sends the failure sends the environment too.
-    env = _output.inline(connection.environment or "ENVIRONMENT")
+    env = _output.shell_word(connection.environment or "ENVIRONMENT")
     return [
         f"Last run:    failed on it at {failure.finished_at.isoformat()}: "
         f"{_output.inline(failure.asset)} in run {run} (lakana runs show {run} --env {env})"
@@ -1036,8 +1036,8 @@ def test(
     except TimeoutError as exc:
         raise CliError(str(exc), 14, kind="ConnectionTestTimeout") from exc
     again = (
-        f"lakana connection test {_output.inline(name)} --env {_output.inline(environment)} "
-        f"--id {_output.inline(result.id)}"
+        f"lakana connection test {_output.shell_word(name)} "
+        f"--env {_output.shell_word(environment)} --id {_output.inline(result.id)}"
     )
     if state.output == "json":
         _output.print_json(result)
@@ -1092,7 +1092,7 @@ def _test_all(state: CliState, environment: str, *, no_wait: bool) -> None:
             _output.next_step(
                 state,
                 "Look at one with lakana connection test NAME "
-                f"--env {_output.inline(environment)} --id ID",
+                f"--env {_output.shell_word(environment)} --id ID",
             )
         else:
             _no_connections(state, environment)

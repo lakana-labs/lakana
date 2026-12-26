@@ -157,6 +157,7 @@ from lakana_core.grants.revocation import revoke_attached
 from lakana_core.identifiers import (
     NamespacePath,
     TableRef,
+    command_word,
     refuse_hidden_characters,
     refuse_outer_whitespace,
     refuse_reserved_suffix,
@@ -268,7 +269,7 @@ FILES_NOT_STORED = (
 words ``files are not stored yet`` (pinned in `lakana-worker`'s tests); keep them."""
 VERSION_DELETED_MESSAGE = (
     "Version {version} of {name} was deleted; its bytes are gone. Read a version that exists: "
-    "`lakana artifact version list {name} --env {environment}` shows which."
+    "`lakana artifact version list {name_word} --env {env_word}` shows which."
 )
 NO_VERSION_YET = "{name} has no version yet; run the asset that produces it."
 _VERSIONS_SORT = ListSort("version", descending=True)
@@ -1005,7 +1006,7 @@ class ArtifactService:
         if row.table_type is not TableType.ARTIFACT:
             raise ValidationError(
                 f"{ref.dotted()} is {_KIND_WORDS[row.kind]}, not an artifact. "
-                f"See `lakana table show {ref.dotted()}`."
+                f"See `lakana table show {command_word(ref.dotted())}`."
             )
         return row
 
@@ -1840,7 +1841,8 @@ class ArtifactService:
             raise ConflictError(
                 f"{ref.dotted()} has {MAX_OPEN_UPLOADS} uploads in progress, the most allowed "
                 "at once. Commit one, withdraw one you began (`lakana artifact open-upload list "
-                f"{ref.dotted()}` shows yours, `lakana artifact open-upload abort {ref.dotted()} "
+                f"{command_word(ref.dotted())}` shows yours, `lakana artifact open-upload abort "
+                f"{command_word(ref.dotted())} "
                 "UPLOAD_ID` withdraws one), or wait for one to expire (they expire after "
                 f"{self._config.upload_ttl_seconds} seconds), then try again."
             )
@@ -3260,7 +3262,10 @@ class ArtifactService:
         if found.deleted_at is not None:
             raise NotFoundError(
                 VERSION_DELETED_MESSAGE.format(
-                    version=version, name=ref.dotted(), environment=ref.environment
+                    version=version,
+                    name=ref.dotted(),
+                    name_word=command_word(ref.dotted()),
+                    env_word=command_word(ref.environment),
                 )
             )
         try:

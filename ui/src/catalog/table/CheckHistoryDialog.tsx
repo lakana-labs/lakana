@@ -19,6 +19,7 @@ import { PendingButton } from "../../shell/PendingButton";
 import { markedName, VisibleText } from "../../shell/VisibleText";
 import { problemText } from "../../sign-in/messages";
 import { StatusGlyph } from "../../status/StatusGlyph";
+import { statusOf } from "../../status/status";
 import { useResource } from "../../shell/useResource";
 import { When } from "../cells";
 import { ReadFailed } from "../ReadFailed";
@@ -58,7 +59,6 @@ interface ResultRowProps {
  */
 function ResultRow({ result, environment }: ResultRowProps): JSX.Element {
   const { t, i18n } = useTranslation();
-  const glyph = OUTCOME_GLYPHS[result.outcome];
   return (
     <tr>
       <td className="one-line">
@@ -66,10 +66,8 @@ function ResultRow({ result, environment }: ResultRowProps): JSX.Element {
       </td>
       <td>
         <span className="glyph-word">
-          {glyph !== undefined && <StatusGlyph kind={glyph} />}
-          {wordOr(Object.keys(OUTCOME_GLYPHS), result.outcome, (outcome) =>
-            t(`table.healthTab.checks.outcome.${outcome}`),
-          )}
+          <StatusGlyph kind={statusOf(OUTCOME_GLYPHS, result.outcome)} />
+          {wordOr(t, `table.healthTab.checks.outcome.${result.outcome}`, result.outcome)}
         </span>
         {result.error !== null && (
           <span className="second">

@@ -139,13 +139,13 @@ describe("TokensPage", () => {
 
     const personal = await screen.findByRole("region", { name: "Live personal tokens" });
     const [, row, used] = within(personal).getAllByRole("row");
-    expect(used).not.toHaveTextContent("never");
+    expect(used).not.toHaveTextContent("no use recorded");
     const cells = within(row as HTMLElement).getAllByRole("cell");
     expect(cells.map((cell) => cell.textContent)).toEqual([
       expect.stringContaining("maria"),
       "laptop",
       expect.any(String),
-      "never",
+      "no use recorded",
       "never",
       "Revoke",
     ]);

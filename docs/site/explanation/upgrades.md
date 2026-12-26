@@ -151,13 +151,73 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### What to do, in order
+
+These notes are for an instance on 0.25.0. From an older release, upgrade to 0.25.0 first; that changes
+the database, so make a backup before it too. The sections below follow the order of these steps.
+
+**Before the upgrade, while 0.25.0 runs:**
+
+1. List what would stop the upgrade, and do what each entry says:
+   [The upgrade stops while old forms are left](#the-upgrade-stops-while-old-forms-are-left-breaking).
+2. See whether a person or an automatic job loses a right it uses:
+   [Some changes now need an administrator](#some-changes-now-need-an-administrator-breaking).
+3. Correct SQL that puts a clause on a `VALUES` list, and deploy it. Deployed assets, checks, views and saved
+   queries with that form fail from the upgrade on, without a new deploy:
+   [A `VALUES` list](#a-values-list-takes-only-order-by-limit-and-offset-breaking).
+4. Prepare what reads Lakana's answers. A script or a program that reads a list, a value or an exit code
+   that changes stops working at the moment of the upgrade, so have its new version ready:
+
+    | You have | Read |
+    |---|---|
+    | A script that runs `lakana` | [The command line](#one-shape-for-the-command-line-breaking), [the exit codes](#one-error-body-final-statuses-and-exit-codes-breaking), [the values](#one-spelling-for-every-value-breaking) |
+    | A program or a Python asset that uses the SDK | [The SDK](#one-way-to-page-and-one-order-of-arguments-in-the-python-sdk-breaking), [its exceptions](#one-error-body-final-statuses-and-exit-codes-breaking), [the values](#one-spelling-for-every-value-breaking) |
+    | A program that calls the REST API | [The errors and statuses](#one-error-body-final-statuses-and-exit-codes-breaking), [the lists](#every-list-has-one-shape-and-one-paging-breaking), [the values](#one-spelling-for-every-value-breaking) |
+    | A receiver of a job's notifications in the `json` format | [The fields](#the-json-message-of-a-job-has-new-field-names-breaking), [the values](#one-spelling-for-every-value-breaking) |
+    | A filter on the worker's log | [The loggers](#task-messages-have-their-own-loggers) |
+    | An Iceberg client that writes `lakana.*` entries into a snapshot's summary | [The stored names](#one-list-of-the-names-lakana-stores) |
+
+5. Let runs finish, and [back up](../how-to/deploy-with-compose.md#backups).
+
+**The upgrade:**
+
+1. Rename the settings, and replace a bundle's `compose.yaml` first:
+   [One name for each setting](#one-name-for-each-setting-breaking).
+2. Decide whether the web interface is on:
+   [The web interface is on by default](#the-web-interface-is-on-by-default-breaking).
+3. Migrate, then start the server and every worker of the new release, as at
+   [every upgrade](#what-every-upgrade-asks). Migration `0108` changes values only, in batches but in one
+   transaction, so it takes longer the more runs the instance has. Migration `0109` adds two columns that
+   may be empty to the query runs and to the task attempts; it changes no row, so it is quick on a large
+   instance too.
+4. Upgrade the command line and the SDK together with the server. Version 0.25 of them is refused with a
+   400, `client_older_than_server`, whose message names the version to install. Version 0.24 and older do
+   not tell the server their version, so they get the new answers and fail with a Python error, such as
+   `TypeError: string indices must be integers, not 'str'`.
+
+**After the upgrade:**
+
+1. Change the files of each project that use what a deploy refuses now, also of a project with only SQL
+   assets: [The format of `lakana.yaml`](#the-format-of-lakanayaml-has-a-version-breaking).
+2. Then lock each project with Python assets to the new `lakana` and deploy it, as after
+   [every minor release](#what-every-minor-release-asks-of-projects-with-python-assets). Do this only
+   once the server is upgraded.
+3. Put the new versions of your scripts and programs in place (step 4 before the upgrade).
+
+Every section that neither these steps nor the table name asks nothing of you.
+
+**Going back.** An upgrade that stopped needs no restore
+([If the upgrade stopped](#the-upgrade-stops-while-old-forms-are-left-breaking)). Once migration `0108`
+ran, going back needs the backup, as always. The downgrade of the migration writes `api` for the runs of
+service accounts and `manual` for those of people.
+
 ### The upgrade stops while old forms are left (breaking)
 
-Migration `0108` changes values only. Before it runs, Lakana looks for what this release no longer
-reads. It changes nothing while something is found: `lakana-server migrate` prints what it found,
-each with what to do, and ends with exit code 1. In the Compose bundle no server or
-worker of the new release then starts (`docker compose logs migrate` shows the list); a local instance
-does not start, prints it, and `lakana server start --local` exits with 11.
+Before migration `0108` runs, Lakana looks for what this release no longer reads. It changes nothing
+while something is found: `lakana-server migrate` prints what it found, each with what to do, and ends
+with exit code 1. In the Compose bundle no server or worker of the new release then starts (`docker
+compose logs migrate` shows the list); a local instance does not start, prints it, and `lakana server
+start --local` exits with 11.
 
 **Look before you upgrade**, while 0.25.0 is running. This reads the database with the new image and
 changes nothing; exit code 0 means that nothing stops the upgrade:
@@ -216,8 +276,7 @@ named the old name, and the access files before you apply them again.
 
 **If the upgrade stopped**, nothing in the database has changed. Put the old `compose.yaml` and `.env`
 back, start 0.25.0 with `docker compose up -d --wait`, do what each entry says, and upgrade again. No
-restore is needed. From a release before 0.25.0, upgrade to 0.25.0 first; that changes the database, so
-make a backup. After a migration that ran, going back needs the backup, as always.
+restore is needed.
 
 **What does not stop the upgrade, and is refused later:**
 
@@ -225,13 +284,94 @@ make a backup. After a migration that ran, going back needs the backup, as alway
 - A row filter or column mask from before 0.22.0 that comes back with a restored table refuses every read
   of the people it applies to, until it is created again and the old one is revoked.
 - An older version of a project, deployed before 0.21.0, stays readable; a rollback to it, and a run that
-  still waits with it, fails before it writes. Let runs finish before you upgrade.
+  still waits with it, fails before it writes.
 
 **Removed with it:** `--parts` of `lakana ns rename` and `lakana table rename`; a list of parts as the
 name in `client.namespaces.rename` and `client.tables.rename` of the Python SDK, which now take the
 dotted name alone; the row **Rename needed** on Home, which is the kind `legacy_name` and the field
 `command` of `GET /api/v1/home/attention`. A row filter or column mask on an Iceberg table is never
 applied by name.
+
+### Some changes now need an administrator (breaking)
+
+These answer `403` for someone who holds the action but not the `ADMIN` role on the instance:
+
+| Change | Code |
+|---|---|
+| Revoke a row filter or column mask that applies to you, directly or through a group | `policy_applies_to_you` |
+| Drop or rebuild a table, or delete an environment, with a row filter or column mask that applies to you | `policy_applies_to_you` |
+| Set or shorten the retention of a table with a row filter or column mask that applies to you, or of an environment that holds one without a retention of its own | `policy_applies_to_you` |
+| End the protection of an environment while a retention there would let go of a table with a row filter or column mask that applies to you | `policy_applies_to_you` |
+| Create a row filter or column mask for yourself, or a group of yours, that reads a column masked for you | `policy_reads_masked_column` |
+| Deactivate an administrator | `admin_deactivation_needs_admin` |
+| Let runs write as a service account that is an administrator (`lakana deployment set-run-as`) | `admin_binding_needs_admin` |
+| Change the URL, default ref or known hosts of a repository whose runs write as such an account (`lakana repo update`) | `admin_binding_needs_admin` |
+
+**Check before you upgrade.** `lakana row-filter list` and `lakana column-mask list` show who each
+policy is for; both take `--principal` or `--group`.
+
+- **A clean-up job that drops tables or environments, or sets retentions.** It fails where a row filter or column mask
+  applies to its service account, also through a group of everyone. Make the policy for a group
+  without that account, or take the account out of the group.
+- **Owners who drop or rebuild their own tables.** Someone a policy on the table names asks an
+  administrator to do it, or to revoke the policy first.
+- **Retentions.** The same people ask an administrator to set or shorten one. They still make it longer
+  or remove it themselves, and a retention set before the upgrade stays. Before they end an
+  environment's protection they turn off the retentions that apply to such a table, or ask an
+  administrator.
+- **Policy managers.** One who is masked cannot correct their own mask; an administrator creates the new
+  one and revokes the old one.
+- **Automation with an administrator's task or CI token.** Such a token never counts as an
+  administrator; use a personal token.
+
+[What only an administrator may
+do](../reference/access.md#what-only-an-administrator-may-do-whatever-else-you-hold) lists every case.
+A binding made before the upgrade stays.
+To find such bindings, compare the accounts that `lakana deployment --env ENV` shows (before the
+upgrade: `lakana deployments --env ENV`) with the holders of `ADMIN`: `lakana grant list --role ADMIN
+--kind INSTANCE`, and `lakana group members GROUP` for each group in that list.
+
+**A column mask waits for a policy that reads its column.** Creating a mask, on its own or in an
+access file, answers `409` (`mask_read_by_policy`) while a row filter or column mask that someone it is
+for made for themselves reads the column. The message names that policy. If it is still needed, an
+administrator creates the same one again, revokes the old one, and then creates the mask. Where an
+access file manages the environment, make that replacement with `--override-managed --reason`, then apply
+the file with the mask. If the policy is not needed any more, revoke it and create the mask; with an
+access file that takes two applies, first a file without the policy, then one with the mask ([the
+rule](../reference/access.md#what-only-an-administrator-may-do-whatever-else-you-hold)).
+
+**A task token needs an environment that exists.** `lakana task-token mint` (`POST
+/api/v1/task-tokens`) answers `404` for a name no environment has, and for an environment in which the
+caller holds nothing.
+
+**One administrator always remains** on SQLite too when two changes are made at the same moment.
+
+### A `VALUES` list takes only `ORDER BY`, `LIMIT` and `OFFSET` (breaking)
+
+A query that puts another clause or an alias on a `VALUES` list inside a `WITH`, a set operation or
+parentheses is refused, as it already was where the list stands alone. An example is
+`WITH c AS (VALUES (1), (2) WHERE TRUE) SELECT * FROM c`.
+
+Search the SQL of your projects for `VALUES`, assets, views and checks alike, and your saved queries.
+Correct what you find while 0.25.0 still runs, and deploy it. `lakana-server check-upgrade` does not
+find it, and Lakana reads the SQL at every run and every read, so what is deployed already breaks
+without a new deploy:
+
+| What holds the form | After the upgrade |
+|---|---|
+| An SQL asset or a check | Its next run fails with `query_invalid` |
+| A view | The next query that reads it is refused |
+| A saved query | It is refused the next time someone runs it |
+
+Put the list into a `SELECT`, which runs on 0.25.0 too:
+`WITH c AS (SELECT * FROM (VALUES (1), (2)) AS t(col0) WHERE TRUE) SELECT * FROM c`.
+
+Keep the names of the columns. A list without names calls them `col0`, `col1` and so on, so write
+those: another name, as in `AS t(a)`, renames the column of the table the asset builds, and the
+write is refused until the asset allows it with `evolve_schema: true`.
+
+DuckDB itself refuses most of these forms; where one ran until now, Lakana had made another query of it.
+A `JOIN` in the same parentheses as the list is one that DuckDB runs, and 0.25.0 refused it already.
 
 ### One name for each setting (breaking)
 
@@ -279,6 +419,8 @@ order, and do not run `docker compose` between the two edits:
 names.** Going back then needs the backup. With an old `compose.yaml` and a renamed `.env` the published
 address and port are empty, so the server is not published where you chose. Do not start either.
 
+Outside a bundle, rename the settings wherever you set them.
+
 The server and the workers now accept the same `LAKANA_TABLES__` settings; set them alike on both.
 
 ### The web interface is on by default (breaking)
@@ -309,19 +451,215 @@ interface off.
   | `incremental_key: ordered_at` | `watermark: ordered_at` |
 
   The runs are the same. A deployed project keeps running as it was deployed, so change its files before
-  its next deploy. The project version page shows `table` for such an asset.
+  its next deploy. 0.25.0 already understands `write: append` and `watermark`, so you can also make that
+  change before the upgrade. The project version page shows `table` for such an asset.
 
-### Task messages have their own loggers
+### One shape for the command line (breaking)
 
-What the worker logs about a task's checks, its lease and its log file comes from the loggers
-`lakana_worker.task_checks`, `lakana_worker.task_lease` and `lakana_worker.task_logs`. It came from
-`lakana_worker.tasks`: a filter on that name needs the three others too.
+**The JSON of a list is an object.** With `--output json` every list prints
+`{"items": [...], "next_cursor": ...}`, the shape the REST API and the SDK have. Most lists printed a
+bare array before, so a script that reads one must be changed when you upgrade the command line;
+there is no old spelling for it. With `jq`, after `lakana --output json runs list |`:
+
+| Before | Now |
+|---|---|
+| `jq -r '.[].id'` | `jq -r '.items[].id'` |
+| `jq '.[0]'` | `jq '.items[0]'` |
+
+`length` becomes `.items | length`. In a script that must work with both versions, start the filter
+with `(.items? // .)`. `next_cursor` is `null` on the last page; otherwise pass it to `--cursor`.
+These lists were objects already, and a field has another name:
+
+| Command | Before | Now |
+|---|---|---|
+| `lakana artifact versions list` | `artifact`, `versions` | `lakana artifact version list`: `items`, `next_cursor`, `artifact` |
+| `lakana orphans` | `orphans`, `hidden`, `next_cursor` | `items`, `next_cursor`, `hidden` |
+| `lakana runs failed` | `items`, `truncated` | `items`, `next_cursor` |
+| `lakana search` | `results`, `limit`, `offset`, `has_more` | `items`, `next_cursor` |
+| `lakana search --by-kind` | `kinds` | `items`, `next_cursor` |
+| `lakana task history` | `attempts`, `next_cursor` | `items`, `next_cursor` |
+
+`lakana audit list --all` and `lakana artifact open-upload list --all` print the same object as
+without `--all`, with `next_cursor` `null`. The rows of a query stay an array of objects, because
+they are your data: `lakana sql`, `lakana query result` and `lakana check rows` are unchanged.
+
+A command that changes something and gets nothing back prints `{"status": "ok"}`, without the
+`message` it had before. `lakana init`, `lakana bundle init`, `lakana server stop`, `lakana server
+reset` and `lakana access export --output-file` print it too, where they printed a sentence.
+
+`--limit` takes up to 1,000 on every paged list, and `lakana table list` and `lakana runs failed` show 100
+rows by default, no longer 50. `lakana runs failed`, `lakana check list` and `lakana search` take `--cursor`; the line "More
+results" of the search now names it instead of `--offset`, which still works. In the SDK,
+`client.search` takes `cursor`, and `SearchPage` has `next_cursor`.
+
+These print one JSON document now, where they printed something else with `--output json`:
+
+| Command | Before | Now |
+|---|---|---|
+| `lakana connection test --all` | an object with one key per connection | `items`, `next_cursor`; each item has the connection's `name` beside the fields of the test |
+| `lakana connection test --all --no-wait` | an array of objects with `connection` | `items`, `next_cursor`; each item has `name` too |
+| `lakana runs logs`, also with `--follow` | the text of the logs | `items`, `next_cursor`, printed at the end, also after Ctrl-C or an error; each item has `asset` and `text` |
+| `lakana access export` | the text of the file | an object with `text` |
+| `lakana server start --local` | the logs of the server and the worker around `status` and `message` | `status` and `url`; the logs go to stderr |
+
+The `url` in the JSON of `lakana login`, `lakana profile list` and `lakana --version` no longer has a
+user name, password, path parameters (`;...`) or query; the profile file keeps the URL as you gave it.
+For an address that cannot be shown safely, such as one with an `@` in its path, `url` is a sentence
+that says so instead of a URL.
+A server address with a query or a fragment (`?...`, `#...`) is refused by the SDK, `lakana login` and
+`lakana bundle init`; end it before the `?` or `#`. This is new for an address with only a `#...`, which worked before.
+`lakana profile list` and `delete` still take one.
+A CI job cannot sign in (`LAKANA_OIDC`, `Client.from_ci_oidc`) at an address with a user or password in
+it, which never worked; with an `http_client` of your own, name the audience as well. An address with
+an `@` in its path needs a named audience too (`LAKANA_OIDC_AUDIENCE`).
+
+**New names.** The old names below work until 1.0.0. Each prints one line on stderr that names the
+new one, and does exactly what the new one does; an old option together with its new one is refused.
+Help, the reference and every message show the new names only.
+
+| Old command | New command |
+|---|---|
+| `lakana env get` | `lakana env show` |
+| `lakana ns get` | `lakana ns show` |
+| `lakana principal get` | `lakana principal show` |
+| `lakana table get` | `lakana table show` |
+| `lakana term get` | `lakana term show` |
+| `lakana index add` | `lakana index create` |
+| `lakana repo add` | `lakana repo create` |
+| `lakana artifact drop` | `lakana artifact delete` |
+| `lakana index remove` | `lakana index delete` |
+| `lakana passkey remove` | `lakana passkey delete` |
+| `lakana profile remove` | `lakana profile delete` |
+| `lakana repo remove` | `lakana repo delete` |
+| `lakana raw ls` | `lakana raw list` |
+| `lakana me set` | `lakana me update` |
+| `lakana stored-credential rotated` | `lakana stored-credential mark-rotated` |
+| `lakana deployments …` | `lakana deployment …` |
+| `lakana artifact versions …` | `lakana artifact version …` |
+| `lakana artifact uploads …` | `lakana artifact open-upload …` |
+
+`lakana artifact upload` still uploads: the uploads that were begun and not finished are
+`lakana artifact open-upload`.
+
+| Old option | New option |
+|---|---|
+| `lakana access export -o` | `lakana access export --output-file` |
+| `lakana check rows --out` | `lakana check rows --output-file` |
+| `lakana grant create --ns` | `lakana grant create --namespace` |
+| `lakana grant list --ns` | `lakana grant list --namespace` |
+| `lakana query list --all` | `lakana query list --ended` |
+| `lakana query result --out` | `lakana query result --output-file` |
+| `lakana repo deploy-key --environment` | `lakana repo deploy-key --env` |
+| `lakana secret bind --repository` | `lakana secret bind --repo` |
+| `lakana secret create --repository` | `lakana secret create --repo` |
+| `lakana sql --out` | `lakana sql --output-file` |
+| `lakana term list --repository` | `lakana term list --repo` |
+| `lakana token list --all` | `lakana token list --every-owner` |
+
+`--all` now means "every item" wherever it stays: `lakana audit list`,
+`lakana artifact open-upload list` and `lakana connection test`.
+
+### One way to page and one order of arguments in the Python SDK (breaking)
+
+This changes programs that use the Python SDK, asset code that calls it included.
+On the command line it changes one thing: an empty
+`--env ""` on a list that spans environments is refused instead of showing every environment.
+The old names are gone, not deprecated: a call by an old name raises `AttributeError`.
+
+**What fails loudly.** An old name, an old argument by position that is now by keyword, and
+`tokens.list("ana")` raise `AttributeError` or `TypeError` where the call stands. So does every
+`task_tokens.mint` with the principal by position: it never mints for the wrong one. A type checker
+such as `ty` or `mypy` finds them all before you run the program.
+
+**What does not fail, or fails somewhere else.** Search your code for these:
+
+- **A `list` that returned everything now returns one page** of up to 100 items: `ci_trust_rules`,
+  `column_masks`, `configuration`, `deployments`, `environments`, `groups.list_members`, `invites`,
+  `jobs`, `package_indexes`, `passkeys`, `recovery_links`, `repositories`, `row_filters`, `secrets`,
+  `sessions`, `stored_credentials`, `tables.list`, `tables.list_dropped`, `tokens` and `workers`.
+  `for x in client.secrets.list("prod")` still runs and stops after 100. Write `iter` in place of
+  `list` wherever you want every item.
+- **`None` now means "no filter" in places that refused it.** A variable that is not set then widens
+  the answer instead of stopping the program. An empty text raises `ValidationError` in all of them.
+  - **`tokens.list(principal=None)` gives an administrator the live tokens of everybody.** A script
+    that revokes each token of `client.tokens.list(principal=os.environ.get("LEAVER"))` used to stop
+    when `LEAVER` was not set, and **now revokes other people's tokens**. Use `os.environ["LEAVER"]`,
+    which raises `KeyError`. `tokens.iter` does the same.
+  - **`tables.list_dropped("dev", namespace=None)` gives the dropped tables of every namespace**, no
+    longer an error; `tables.iter_dropped` does the same.
+  - **`environment=None` means every environment you may read** on the `list` and `iter` of
+    `connections`, `deploys`, `queries` and `runs`, as it already did for `saved_queries`.
+    `client.runs.list(os.environ.get("LAKANA_ENV"))` used to fail with a variable that is not set;
+    use `os.environ["LAKANA_ENV"]`.
+- **A list is a `Page`, no longer a Python `list`.** Looping, `len(page)`, `x in page` and unpacking work.
+  `page[0]`, slicing and `page + [...]` raise `TypeError`: use `page.items`. **`page == [...]` is
+  always `False`**: compare `page.items`. An empty page is still false in an `if`.
+- **Two texts that changed places** cannot raise a `TypeError`. `queries.get`, `queries.cancel` and
+  `repositories.test_access` with the old order ask for an environment named like the id or the
+  repository, and raise `NotFound`; `queries.get` sends nothing itself, so the error comes from the
+  first use of its result. `client.sql` and `queries.submit` raise `ValidationError` before anything
+  is sent when the first text has whitespace in it and the second has none, as in
+  `client.sql("SELECT 1", "dev")`. Any other pair goes to the server, which answers `NotFound` for
+  an environment it does not have: SQL without whitespace, such as `FROM"gold.sales"`, is then part
+  of the request's URL, and so is SQL whose environment has a space in its name. A call in the old
+  order that names `environment=` raises `TypeError`.
+- **Without `limit`, `checks.list` and `saved_queries.list` answer 100 items**, no longer 50.
+
+| Before (0.25) | Now |
+|---|---|
+| `client.sql(sql, environment, timeout)` | `client.sql(environment, sql, *, timeout=)` |
+| `queries.submit(sql, environment, ...)` | `queries.submit(environment, sql, ...)` |
+| `queries.get(query_id, environment)`, `queries.cancel(query_id, environment)` | `queries.get(environment, query_id)`, `queries.cancel(environment, query_id)` |
+| `checks.rows(run_id, check, environment=)` | `checks.rows(environment, run_id, check)` |
+| `task_tokens.mint(principal, environment, asset_scope, ttl_seconds)` | `task_tokens.mint(environment, *, principal=, asset_scope=, ttl_seconds=)` |
+| `repositories.test_access(name, environment)` | `repositories.test_access(environment, name)` |
+| `ci_trust_rules.explain(claims, environment=, repository=)` | `ci_trust_rules.explain(environment, claims, repository=)` |
+| `connections.list_all()`, `.iter_all()` | `connections.list()`, `.iter()` |
+| `deploys.list_all()`, `.iter_all()`, `.list_page(environment)` | `deploys.list()`, `.iter()`, `.list(environment)` |
+| `queries.list_all()`, `.iter_all()`, `.list_page(environment)` | `queries.list()`, `.iter()`, `.list(environment)` |
+| `runs.list_all()`, `.iter_all()`, `.list_page(environment)` | `runs.list()`, `.iter()`, `.list(environment)` |
+| `list_all(environment="dev")`, `iter_all(environment="dev")` of these four | `list("dev")`, `iter("dev")` |
+| `list_page(...)` of `artifacts`, `column_masks`, `grants`, `groups`, `namespaces`, `principals`, `row_filters`, `task_tokens` | `list(...)` of the same resource, with the same filters |
+| `tokens.list(principal)` | `tokens.iter(principal=principal)` for all, `tokens.list(principal=principal)` for a page |
+| `tokens.list_all()`, `.list_all_page()`, `.iter_all()` | `tokens.list()`, `.list()`, `.iter()` |
+| `owner=` of those three (one person's live tokens) | gone; `tokens.iter(principal=)` also has the expired and revoked ones |
+| `tables.list_dropped(environment, namespace)` | `tables.iter_dropped(environment, namespace=)` for all, `tables.list_dropped(environment, namespace=)` for a page |
+| `tables.list_dropped_page(environment)` | `tables.list_dropped(environment)` |
+| `tables.expiring_page(environment)` | `tables.expiring(environment)` |
+| `runs.failed().truncated` | `runs.failed().next_cursor is not None`; `runs.iter_failed()` for all |
+| `orphans.list(environment).orphans` | `orphans.list(environment).items` |
+| `catalog.iter(limit=)` | `catalog.iter(page_size=)` |
+| `artifacts.list(environment, namespace)`, `.iter(...)` | `artifacts.list(environment, namespace=)`, `.iter(...)` |
+| `artifacts.list_uploads(environment, name)`, `.iter_uploads(...)` | `artifacts.list_uploads(environment, qualified_name=)`, `.iter_uploads(...)` |
+| `artifacts.version(environment, name, version)` | `artifacts.version(environment, name, version=)` |
+| `raw.list(environment, path)`, `.iter(...)` | `raw.list(environment, path=)`, `.iter(...)` |
+| `access.export(scopes)` | `access.export(scopes=)` |
+| `environments.update_storage(name, options, secret_ref)` | `environments.update_storage(name, options=, secret_ref=)` |
+| `invites.create(name, display_name)` | `invites.create(name, display_name=)` |
+| `namespaces.create(environment, namespace, properties)` | `namespaces.create(environment, namespace, properties=)` |
+| `runs.log(environment, run_id, asset, offset)` | `runs.log(environment, run_id, asset, offset=)` |
+| `runs.wait(environment, run_id, timeout, ...)`, `deploys.wait(environment, deploy_id, timeout, ...)`, `QueryRun.wait(timeout, ...)` | the same with `timeout=`, `poll_interval=`, `max_interval=`, `on_update=` |
+| `secrets.bind(environment, name, kind, target)` | `secrets.bind(environment, name, kind, target=)` |
+| `secrets.create(environment, name, values, kind, target)` | `secrets.create(environment, name, values, kind=, target=)` |
+| `sign_in_settings.update(idle, absolute, window)` | `sign_in_settings.update(idle_timeout_minutes=, absolute_lifetime_minutes=, token_provider_window_days=)` |
+| `tables.describe(environment, name, description)` | `tables.describe(environment, name, description=)` |
+| a page class of one list, such as `RunPage`, `GrantPage`, `ModelPage`, and `FailedRuns` | `lakana.types.Page`; `AbTestRunPage`, `CheckResultPage`, `ModelComparisonPage`, `RawPage`, `TableListPage` and `OrphanPage` (was `Orphans`) stay, each a `Page` with one field more |
+| `from lakana._models import Run` | `from lakana.types import Run` |
+| `lakana.resources.runs.run_from_json` and the other helpers that build a class from JSON | internal, with a leading `_` |
+
+**New.**
+
+- **`iter` beside every `list`:** those named above that had none, and `runs.iter_failed`,
+  `runs.iter_task_history` and `groups.iter_members`.
+- **`lakana.types`** exports every class a method returns or takes, for annotations and
+  `isinstance`. It is the promised place to import them from.
+- **`lakana.ingest`:** its errors, now with `DirectoryError`, and `files.SOURCE_MODIFIED` and
+  `files.DEFAULT_MAX_BYTES` are part of [the stability promise](../reference/stability.md#python-sdk).
 
 ### One error body, final statuses and exit codes (breaking)
 
-No migration of the catalog. Upgrade the server, the workers and the SDK together; a program that
-calls the REST API, catches the SDK's exceptions or reads the command line's exit codes may need a
-change.
+A program that calls the REST API, catches the SDK's exceptions or reads the command line's exit codes
+may need a change. A script that only tells zero from non-zero keeps working.
 
 **The body of an error (REST).** Every error answer of the platform API is
 `{"detail", "code"}`, with `field`, `reason`, `state` or `problems` where they apply.
@@ -470,17 +808,13 @@ and 429 are `BadRequest`, `RequestTimeout`, `Gone` and `RateLimited` instead of 
 `error.code`. `lakana env delete --output json`, and clearing a deployment's run-as account with it,
 print `{"status": "ok"}` instead of the object when you may not read it afterwards.
 
-A script that only tells zero from non-zero keeps working. The whole table is in the [command line reference](../reference/cli.md#exit-codes).
+The whole table is in the [command line reference](../reference/cli.md#exit-codes).
 
 ### Every list has one shape and one paging (breaking)
 
-No migration. Upgrade the SDK and the command line together with the server. Version 0.25 of them is
-refused with a 400, `client_older_than_server`, whose message names the version to install. Version
-0.24 and older do not tell the server their version, so they get the new answers and fail with a
-Python error, such as `TypeError: string indices must be integers, not 'str'`. A program that calls
-the REST API itself needs the changes below. The JSON of the command line changes as [the note on
-the command line](#one-shape-for-the-command-line-breaking) says, and the methods of the SDK as [the note on its
-paging](#one-way-to-page-and-one-order-of-arguments-in-the-python-sdk-breaking) says.
+A program that calls the REST API itself needs the changes below. What they mean for the command line
+and the SDK is in [the note on the command line](#one-shape-for-the-command-line-breaking) and [the
+note on the SDK](#one-way-to-page-and-one-order-of-arguments-in-the-python-sdk-breaking).
 
 **The shape.** Every list answers `{"items": [...], "next_cursor": ...}`. The response header
 `X-Next-Cursor` is gone. Before, these answered a bare JSON array:
@@ -537,15 +871,10 @@ results left out between the start of the page and its last entry, or up to the 
 the last page. Before, it counted those among a fixed number of results read. Added up over all
 pages, it is every result left out, each counted once.
 
-**The command line.** `--limit` takes up to 1,000 on every paged list. `lakana table list` and
-`lakana runs failed` show 100 rows by default, no longer 50.
-
 ### One spelling for every value (breaking)
 
-Migration 0108 rewrites the trigger of the stored runs and of the starts that wait, in batches. It
-runs in one transaction, so it takes longer the more runs the instance has; run it before the
-new server starts, as at [every upgrade](#what-every-upgrade-asks). Upgrade the server, the workers, the SDK and the
-command line together. A program that compares one of these values needs the new one:
+A program that compares one of these values needs the new one. Migration `0108` rewrites the trigger of
+the stored runs and of the starts that wait:
 
 | What | Before | Now |
 |---|---|---|
@@ -575,279 +904,51 @@ command line together. A program that compares one of these values needs the new
   `POST /api/v1/sign-in/local-link`.
 - **The audit log** keeps the words that its events were written with; only new events have the new
   ones. A search over the log for `api` or `manual` finds the older runs.
-- **Going back:** the downgrade of migration 0108 writes `api` for the runs of service accounts and
-  `manual` for those of people.
 
 A result's preview now shows a column of a type that Lakana does not know, for example one of a
 database extension, by what it is stored as, like the CSV and xlsx files do. Before, bytes were
 printed as Python text, and a list of them failed. A value that the preview cannot show, such as a
 list of unions with such a type in them, reads `(not shown: TYPE)`; before, the preview failed.
 
-### One way to page and one order of arguments in the Python SDK (breaking)
+### The `json` message of a job has new field names (breaking)
 
-No migration. This changes programs that use the Python SDK, asset code that calls it included.
-On the command line it changes one thing: an empty
-`--env ""` on a list that spans environments is refused instead of showing every environment.
-The old names are gone, not deprecated: a call by an old name raises `AttributeError`.
+A program that receives [a job's notifications](../how-to/get-told-when-a-job-fails.md#the-fields-of-a-json-message)
+in the `json` format needs a change. The text of `slack` and `teams` messages stays the same.
 
-**What fails loudly.** An old name, an old argument by position that is now by keyword, and
-`tokens.list("ana")` raise `AttributeError` or `TypeError` where the call stands. So does every
-`task_tokens.mint` with the principal by position: it never mints for the wrong one. A type checker
-such as `ty` or `mypy` finds them all before you run the program.
-
-**What does not fail, or fails somewhere else.** Search your code for these:
-
-- **A `list` that returned everything now returns one page** of up to 100 items: `ci_trust_rules`,
-  `column_masks`, `configuration`, `deployments`, `environments`, `groups.list_members`, `invites`,
-  `jobs`, `package_indexes`, `passkeys`, `recovery_links`, `repositories`, `row_filters`, `secrets`,
-  `sessions`, `stored_credentials`, `tables.list`, `tables.list_dropped`, `tokens` and `workers`.
-  `for x in client.secrets.list("prod")` still runs and stops after 100. Write `iter` in place of
-  `list` wherever you want every item.
-- **`None` now means "no filter" in places that refused it.** A variable that is not set then widens
-  the answer instead of stopping the program. An empty text raises `ValidationError` in all of them.
-  - **`tokens.list(principal=None)` gives an administrator the live tokens of everybody.** A script
-    that revokes each token of `client.tokens.list(principal=os.environ.get("LEAVER"))` used to stop
-    when `LEAVER` was not set, and **now revokes other people's tokens**. Use `os.environ["LEAVER"]`,
-    which raises `KeyError`. `tokens.iter` does the same.
-  - **`tables.list_dropped("dev", namespace=None)` gives the dropped tables of every namespace**, no
-    longer an error; `tables.iter_dropped` does the same.
-  - **`environment=None` means every environment you may read** on the `list` and `iter` of
-    `connections`, `deploys`, `queries` and `runs`, as it already did for `saved_queries`.
-    `client.runs.list(os.environ.get("LAKANA_ENV"))` used to fail with a variable that is not set;
-    use `os.environ["LAKANA_ENV"]`.
-- **A list is a `Page`, no longer a Python `list`.** Looping, `len(page)`, `x in page` and unpacking work.
-  `page[0]`, slicing and `page + [...]` raise `TypeError`: use `page.items`. **`page == [...]` is
-  always `False`**: compare `page.items`. An empty page is still false in an `if`.
-- **Two texts that changed places** cannot raise a `TypeError`. `queries.get`, `queries.cancel` and
-  `repositories.test_access` with the old order ask for an environment named like the id or the
-  repository, and raise `NotFound`; `queries.get` sends nothing itself, so the error comes from the
-  first use of its result. `client.sql` and `queries.submit` raise `ValidationError` before anything
-  is sent when the first text has whitespace in it and the second has none, as in
-  `client.sql("SELECT 1", "dev")`. Any other pair goes to the server, which answers `NotFound` for
-  an environment it does not have: SQL without whitespace, such as `FROM"gold.sales"`, is then part
-  of the request's URL, and so is SQL whose environment has a space in its name. A call in the old
-  order that names `environment=` raises `TypeError`.
-- **Without `limit`, `checks.list` and `saved_queries.list` answer 100 items**, no longer 50.
-
-| Before (0.25) | Now |
-|---|---|
-| `client.sql(sql, environment, timeout)` | `client.sql(environment, sql, *, timeout=)` |
-| `queries.submit(sql, environment, ...)` | `queries.submit(environment, sql, ...)` |
-| `queries.get(query_id, environment)`, `queries.cancel(query_id, environment)` | `queries.get(environment, query_id)`, `queries.cancel(environment, query_id)` |
-| `checks.rows(run_id, check, environment=)` | `checks.rows(environment, run_id, check)` |
-| `task_tokens.mint(principal, environment, asset_scope, ttl_seconds)` | `task_tokens.mint(environment, *, principal=, asset_scope=, ttl_seconds=)` |
-| `repositories.test_access(name, environment)` | `repositories.test_access(environment, name)` |
-| `ci_trust_rules.explain(claims, environment=, repository=)` | `ci_trust_rules.explain(environment, claims, repository=)` |
-| `connections.list_all()`, `.iter_all()` | `connections.list()`, `.iter()` |
-| `deploys.list_all()`, `.iter_all()`, `.list_page(environment)` | `deploys.list()`, `.iter()`, `.list(environment)` |
-| `queries.list_all()`, `.iter_all()`, `.list_page(environment)` | `queries.list()`, `.iter()`, `.list(environment)` |
-| `runs.list_all()`, `.iter_all()`, `.list_page(environment)` | `runs.list()`, `.iter()`, `.list(environment)` |
-| `list_all(environment="dev")`, `iter_all(environment="dev")` of these four | `list("dev")`, `iter("dev")` |
-| `list_page(...)` of `artifacts`, `column_masks`, `grants`, `groups`, `namespaces`, `principals`, `row_filters`, `task_tokens` | `list(...)` of the same resource, with the same filters |
-| `tokens.list(principal)` | `tokens.iter(principal=principal)` for all, `tokens.list(principal=principal)` for a page |
-| `tokens.list_all()`, `.list_all_page()`, `.iter_all()` | `tokens.list()`, `.list()`, `.iter()` |
-| `owner=` of those three (one person's live tokens) | gone; `tokens.iter(principal=)` also has the expired and revoked ones |
-| `tables.list_dropped(environment, namespace)` | `tables.iter_dropped(environment, namespace=)` for all, `tables.list_dropped(environment, namespace=)` for a page |
-| `tables.list_dropped_page(environment)` | `tables.list_dropped(environment)` |
-| `tables.expiring_page(environment)` | `tables.expiring(environment)` |
-| `runs.failed().truncated` | `runs.failed().next_cursor is not None`; `runs.iter_failed()` for all |
-| `orphans.list(environment).orphans` | `orphans.list(environment).items` |
-| `catalog.iter(limit=)` | `catalog.iter(page_size=)` |
-| `artifacts.list(environment, namespace)`, `.iter(...)` | `artifacts.list(environment, namespace=)`, `.iter(...)` |
-| `artifacts.list_uploads(environment, name)`, `.iter_uploads(...)` | `artifacts.list_uploads(environment, qualified_name=)`, `.iter_uploads(...)` |
-| `artifacts.version(environment, name, version)` | `artifacts.version(environment, name, version=)` |
-| `raw.list(environment, path)`, `.iter(...)` | `raw.list(environment, path=)`, `.iter(...)` |
-| `access.export(scopes)` | `access.export(scopes=)` |
-| `environments.update_storage(name, options, secret_ref)` | `environments.update_storage(name, options=, secret_ref=)` |
-| `invites.create(name, display_name)` | `invites.create(name, display_name=)` |
-| `namespaces.create(environment, namespace, properties)` | `namespaces.create(environment, namespace, properties=)` |
-| `runs.log(environment, run_id, asset, offset)` | `runs.log(environment, run_id, asset, offset=)` |
-| `runs.wait(environment, run_id, timeout, ...)`, `deploys.wait(environment, deploy_id, timeout, ...)`, `QueryRun.wait(timeout, ...)` | the same with `timeout=`, `poll_interval=`, `max_interval=`, `on_update=` |
-| `secrets.bind(environment, name, kind, target)` | `secrets.bind(environment, name, kind, target=)` |
-| `secrets.create(environment, name, values, kind, target)` | `secrets.create(environment, name, values, kind=, target=)` |
-| `sign_in_settings.update(idle, absolute, window)` | `sign_in_settings.update(idle_timeout_minutes=, absolute_lifetime_minutes=, token_provider_window_days=)` |
-| `tables.describe(environment, name, description)` | `tables.describe(environment, name, description=)` |
-| a page class of one list, such as `RunPage`, `GrantPage`, `ModelPage`, and `FailedRuns` | `lakana.types.Page`; `AbTestRunPage`, `CheckResultPage`, `ModelComparisonPage`, `RawPage`, `TableListPage` and `OrphanPage` (was `Orphans`) stay, each a `Page` with one field more |
-| `from lakana._models import Run` | `from lakana.types import Run` |
-| `lakana.resources.runs.run_from_json` and the other helpers that build a class from JSON | internal, with a leading `_` |
-
-**New.**
-
-- **`iter` beside every `list`:** those named above that had none, and `runs.iter_failed`,
-  `runs.iter_task_history` and `groups.iter_members`.
-- **`lakana.types`** exports every class a method returns or takes, for annotations and
-  `isinstance`. It is the promised place to import them from.
-- **`lakana.ingest`:** its errors, now with `DirectoryError`, and `files.SOURCE_MODIFIED` and
-  `files.DEFAULT_MAX_BYTES` are part of [the stability promise](../reference/stability.md#python-sdk).
-
-### One shape for the command line (breaking)
-
-No migration.
-
-**The JSON of a list is an object.** With `--output json` every list prints
-`{"items": [...], "next_cursor": ...}`, the shape the REST API and the SDK have. Most lists printed a
-bare array before, so a script that reads one must be changed when you upgrade the command line;
-there is no old spelling for it. With `jq`, after `lakana --output json runs list |`:
-
-| Before | Now |
-|---|---|
-| `jq -r '.[].id'` | `jq -r '.items[].id'` |
-| `jq '.[0]'` | `jq '.items[0]'` |
-
-`length` becomes `.items | length`. In a script that must work with both versions, start the filter
-with `(.items? // .)`. `next_cursor` is `null` on the last page; otherwise pass it to `--cursor`.
-These lists were objects already, and a field has another name:
-
-| Command | Before | Now |
+| Field | Before | Now |
 |---|---|---|
-| `lakana artifact versions list` | `artifact`, `versions` | `lakana artifact version list`: `items`, `next_cursor`, `artifact` |
-| `lakana orphans` | `orphans`, `hidden`, `next_cursor` | `items`, `next_cursor`, `hidden` |
-| `lakana runs failed` | `items`, `truncated` | `items`, `next_cursor` |
-| `lakana search` | `results`, `limit`, `offset`, `has_more` | `items`, `next_cursor` |
-| `lakana search --by-kind` | `kinds` | `items`, `next_cursor` |
-| `lakana task history` | `attempts`, `next_cursor` | `items`, `next_cursor` |
+| The version of the format | `version` is `1`, but not in `drift` | `version` is `2` in every message |
+| The version of the model, in `drift` | `version` | `model_version` |
+| The commit | `commit` | `commit_sha` |
+| The assets whose task failed | `failed_tasks` | `failed_assets` |
+| No value in `commit_sha`, `run_id`, `trigger`, `finished_at` or `status` | `""` | `null` |
+| The signal, in `health` and `drift` | only in the words of `alert` | `signal` |
+| Whether it fired or could not be judged, in `health` only | only in the words of `alert` | `state`: `fired` or `no_metrics` |
+| Whether a feature or a prediction of the model moved, in `drift` only | only in the words of `alert` | `kind`: `feature` or `prediction` |
+| Its columns, in `health` and `drift` | only in the words of `alert`, at most ten | `columns`, all of them |
 
-`lakana audit list --all` and `lakana artifact open-upload list --all` print the same object as
-without `--all`, with `next_cursor` `null`. The rows of a query stay an array of objects, because
-they are your data: `lakana sql`, `lakana query result` and `lakana check rows` are unchanged.
+**Before the upgrade,** change the receiver so that it takes both forms. A message that has
+`commit_sha` is in the new form. Do not decide by `version`: in a `drift` message of 0.25.0 it is the
+version of the model, which can be `2` too. The headers and the signature did not change.
 
-A command that changes something and gets nothing back prints `{"status": "ok"}`, without the
-`message` it had before. `lakana init`, `lakana bundle init`, `lakana server stop`, `lakana server
-reset` and `lakana access export --output-file` print it too, where they printed a sentence.
+**During the upgrade,** a message is written when it is sent, not when it is queued. One that waits
+at the upgrade is still sent, in the new form and with the `delivery_id` it had. If an earlier
+attempt reached the receiver in the old form, the same `delivery_id` arrives in both.
 
-`lakana runs failed`, `lakana check list` and `lakana search` take `--cursor`; the line "More
-results" of the search now names it instead of `--offset`, which still works. In the SDK,
-`client.search` takes `cursor`, and `SearchPage` has `next_cursor`.
+**After the upgrade,** once no worker of 0.25.0 runs, take the old form out of the receiver.
 
-These print one JSON document now, where they printed something else with `--output json`:
+### Task messages have their own loggers
 
-| Command | Before | Now |
-|---|---|---|
-| `lakana connection test --all` | an object with one key per connection | `items`, `next_cursor`; each item has the connection's `name` beside the fields of the test |
-| `lakana connection test --all --no-wait` | an array of objects with `connection` | `items`, `next_cursor`; each item has `name` too |
-| `lakana runs logs`, also with `--follow` | the text of the logs | `items`, `next_cursor`, printed at the end, also after Ctrl-C or an error; each item has `asset` and `text` |
-| `lakana access export` | the text of the file | an object with `text` |
-| `lakana server start --local` | the logs of the server and the worker around `status` and `message` | `status` and `url`; the logs go to stderr |
-
-The `url` in the JSON of `lakana login`, `lakana profile list` and `lakana --version` no longer has a
-user name, password, path parameters (`;...`) or query; the profile file keeps the URL as you gave it.
-For an address that cannot be shown safely, such as one with an `@` in its path, `url` is a sentence
-that says so instead of a URL.
-A server address with a query or a fragment (`?...`, `#...`) is refused by the SDK, `lakana login` and
-`lakana bundle init`; end it before the `?` or `#`. This is new for an address with only a `#...`, which worked before.
-`lakana profile list` and `delete` still take one.
-A CI job cannot sign in (`LAKANA_OIDC`, `Client.from_ci_oidc`) at an address with a user or password in
-it, which never worked; with an `http_client` of your own, name the audience as well. An address with
-an `@` in its path needs a named audience too (`LAKANA_OIDC_AUDIENCE`).
-
-**New names.** The old names below work until 1.0.0. Each prints one line on stderr that names the
-new one, and does exactly what the new one does; an old option together with its new one is refused.
-Help, the reference and every message show the new names only.
-
-| Old command | New command |
-|---|---|
-| `lakana env get` | `lakana env show` |
-| `lakana ns get` | `lakana ns show` |
-| `lakana principal get` | `lakana principal show` |
-| `lakana table get` | `lakana table show` |
-| `lakana term get` | `lakana term show` |
-| `lakana index add` | `lakana index create` |
-| `lakana repo add` | `lakana repo create` |
-| `lakana artifact drop` | `lakana artifact delete` |
-| `lakana index remove` | `lakana index delete` |
-| `lakana passkey remove` | `lakana passkey delete` |
-| `lakana profile remove` | `lakana profile delete` |
-| `lakana repo remove` | `lakana repo delete` |
-| `lakana raw ls` | `lakana raw list` |
-| `lakana me set` | `lakana me update` |
-| `lakana stored-credential rotated` | `lakana stored-credential mark-rotated` |
-| `lakana deployments …` | `lakana deployment …` |
-| `lakana artifact versions …` | `lakana artifact version …` |
-| `lakana artifact uploads …` | `lakana artifact open-upload …` |
-
-`lakana artifact upload` still uploads: the uploads that were begun and not finished are
-`lakana artifact open-upload`.
-
-| Old option | New option |
-|---|---|
-| `lakana access export -o` | `lakana access export --output-file` |
-| `lakana check rows --out` | `lakana check rows --output-file` |
-| `lakana grant create --ns` | `lakana grant create --namespace` |
-| `lakana grant list --ns` | `lakana grant list --namespace` |
-| `lakana query list --all` | `lakana query list --ended` |
-| `lakana query result --out` | `lakana query result --output-file` |
-| `lakana repo deploy-key --environment` | `lakana repo deploy-key --env` |
-| `lakana secret bind --repository` | `lakana secret bind --repo` |
-| `lakana secret create --repository` | `lakana secret create --repo` |
-| `lakana sql --out` | `lakana sql --output-file` |
-| `lakana term list --repository` | `lakana term list --repo` |
-| `lakana token list --all` | `lakana token list --every-owner` |
-
-`--all` now means "every item" wherever it stays: `lakana audit list`,
-`lakana artifact open-upload list` and `lakana connection test`.
-
-### Some changes now need an administrator (breaking)
-
-These answer `403` for someone who holds the action but not the `ADMIN` role on the instance:
-
-| Change | Code |
-|---|---|
-| Revoke a row filter or column mask that applies to you, directly or through a group | `policy_applies_to_you` |
-| Drop or rebuild a table, or delete an environment, with a row filter or column mask that applies to you | `policy_applies_to_you` |
-| Set or shorten the retention of a table with a row filter or column mask that applies to you, or of an environment that holds one without a retention of its own | `policy_applies_to_you` |
-| End the protection of an environment while a retention there would let go of a table with a row filter or column mask that applies to you | `policy_applies_to_you` |
-| Create a row filter or column mask for yourself, or a group of yours, that reads a column masked for you | `policy_reads_masked_column` |
-| Deactivate an administrator | `admin_deactivation_needs_admin` |
-| Let runs write as a service account that is an administrator (`lakana deployment set-run-as`) | `admin_binding_needs_admin` |
-| Change the URL, default ref or known hosts of a repository whose runs write as such an account (`lakana repo update`) | `admin_binding_needs_admin` |
-
-**Check before you upgrade.** `lakana row-filter list` and `lakana column-mask list` show who each
-policy is for; both take `--principal` or `--group`.
-
-- **A clean-up job that drops tables or environments, or sets retentions.** It fails where a row filter or column mask
-  applies to its service account, also through a group of everyone. Make the policy for a group
-  without that account, or take the account out of the group.
-- **Owners who drop or rebuild their own tables.** Someone a policy on the table names asks an
-  administrator to do it, or to revoke the policy first.
-- **Retentions.** The same people ask an administrator to set or shorten one. They still make it longer
-  or remove it themselves, and a retention set before the upgrade stays. Before they end an
-  environment's protection they turn off the retentions that apply to such a table, or ask an
-  administrator.
-- **Policy managers.** One who is masked cannot correct their own mask; an administrator creates the new
-  one and revokes the old one.
-- **Automation with an administrator's task or CI token.** Such a token never counts as an
-  administrator; use a personal token.
-
-[What only an administrator may
-do](../reference/access.md#what-only-an-administrator-may-do-whatever-else-you-hold) lists every case.
-A binding made before the upgrade stays.
-To find such bindings, compare the accounts that `lakana deployment --env ENV` shows (before the
-upgrade: `lakana deployments --env ENV`) with the holders of `ADMIN`: `lakana grant list --role ADMIN
---kind INSTANCE`, and `lakana group members GROUP` for each group in that list.
-
-**A column mask waits for a policy that reads its column.** Creating a mask, on its own or in an
-access file, answers `409` (`mask_read_by_policy`) while a row filter or column mask that someone it is
-for made for themselves reads the column. The message names that policy. If it is still needed, an
-administrator creates the same one again, revokes the old one, and then creates the mask. Where an
-access file manages the environment, make that replacement with `--override-managed --reason`, then apply
-the file with the mask. If the policy is not needed any more, revoke it and create the mask; with an
-access file that takes two applies, first a file without the policy, then one with the mask ([the
-rule](../reference/access.md#what-only-an-administrator-may-do-whatever-else-you-hold)).
-
-**A task token needs an environment that exists.** `lakana task-token mint` (`POST
-/api/v1/task-tokens`) answers `404` for a name no environment has, and for an environment in which the
-caller holds nothing.
-
-**One administrator always remains** on SQLite too when two changes are made at the same moment.
+What the worker logs about a task's checks, its lease and its log file comes from the loggers
+`lakana_worker.task_checks`, `lakana_worker.task_lease` and `lakana_worker.task_logs`. It came from
+`lakana_worker.tasks`: a filter on that name needs the three others too.
 
 ### Each query, attempt and snapshot names the versions that ran it
 
-Migration `0109` adds two columns that may be empty to the query runs and to the task attempts. It
-changes no row, so it is quick on a large instance too. From this release on, a query and an attempt
-keep the version of DuckDB and of Lakana that ran them, and a snapshot that Lakana writes has
+From this release on, a query and an attempt keep the version of DuckDB and of Lakana that ran them, and a snapshot that Lakana writes has
 `lakana.version` and, when a query computed its rows, `lakana.engine-version` in its summary ([See
 which versions ran it](../how-to/find-a-run.md#see-which-versions-ran-it)). What ran before shows
-**Not recorded**. Upgrade the workers with the server: an older worker records no version.
+**Not recorded**.
 
 ### One list of the names Lakana stores
 
@@ -855,13 +956,31 @@ which versions ran it](../how-to/find-a-run.md#see-which-versions-ran-it)). What
 snapshots.
 
 - **The record of the files an asset read** is sent under `lakana.files-read`. The server still
-  reads `lakana.files_read`, so a project locked to an earlier `lakana` needs no change. Upgrade the
-  server before you lock a project to this release: an older server does not know the new name.
+  reads `lakana.files_read`, which a project locked to an earlier `lakana` sends; an older server does
+  not know the new name.
 - **An Iceberg client's snapshot summary** may carry no `lakana.*` entry at all. Lakana removes
   every one; the commit itself still goes through.
 - [The stability promise](../reference/stability.md#stored-formats) now says that the layout of data
   files and the folders of the artifact store may change in any release. Read a table through the
   catalog and an artifact through the API.
+
+### Four addresses of the web interface are promised
+
+[Deep links](../reference/deep-links.md) names the addresses of a table, a run, a query and a model
+version. Links to them keep working from v1.0.0.
+
+### The web interface shows values it does not know
+
+A value that the interface does not know is shown as the server sent it. Such an outcome of a
+connection test is no longer named "failed". The page of a project version shows how a run
+writes each table.
+
+### When a token was last used is accurate to about a minute
+
+Lakana writes that time at most once a minute. On a local instance a request no longer fails when it
+cannot be written because the other process holds the database. The time can then be missing or old for a
+token that was used; [the audit log](../reference/access.md) has the record to rely on. Other writes
+wait up to 30 seconds for the database instead of 5.
 
 ## Notes for 0.25.0
 

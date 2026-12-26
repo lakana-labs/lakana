@@ -14,7 +14,7 @@ import { useInterfaceState } from "../shell/InterfaceState";
 import { useAttempt } from "../sign-in/Attempt";
 import { StatusGlyph } from "../status/StatusGlyph";
 import { wordFor } from "../i18n/serverWord";
-import { STEP_WAYS } from "./ways";
+import { wayOf } from "./ways";
 import { PendingButton } from "../shell/PendingButton";
 
 /** Properties of {@link StepWay}. */
@@ -29,12 +29,13 @@ interface StepWayProps {
  *
  * @param props - The step.
  * @param props.id - The step.
- * @returns The link, and the command.
+ * @returns The link, and the command; nothing for a step a newer server adds.
  */
-function StepWay({ id }: StepWayProps): JSX.Element {
+function StepWay({ id }: StepWayProps): JSX.Element | null {
   const { t } = useTranslation();
-  const way = STEP_WAYS[id];
-  const label = t(`home.getStarted.steps.${id}.action`);
+  const way = wayOf(id);
+  if (way === null) return null;
+  const label = wordFor(t, `home.getStarted.steps.${id}.action`, id);
   if ("to" in way) {
     return <Link to={way.to}>{label}</Link>;
   }
@@ -111,7 +112,7 @@ export function GetStarted({ list, onGone }: GetStartedProps): JSX.Element | nul
                 <span>{t("home.getStarted.done")}</span>
               </span>
             ) : (
-              Object.hasOwn(STEP_WAYS, step.id) && <StepWay id={step.id} />
+              <StepWay id={step.id} />
             )}
           </li>
         ))}

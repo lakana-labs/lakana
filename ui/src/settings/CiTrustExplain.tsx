@@ -181,6 +181,9 @@ function Report({ report, names }: ReportProps): JSX.Element {
   );
 }
 
+/** The sentence for each thing the form can still need. */
+type Need = "claimsNeeded" | "environmentNeeded" | "repositoryNeeded";
+
 /**
  * Renders the form (the claims, the environment and the repository the job asks for, and the
  * issuer if the claims' `iss` is not the one to compare) and, once answered, the report. Explain
@@ -210,7 +213,7 @@ export function CiTrustExplain(): JSX.Element {
       }),
     ]),
   );
-  const needs: [boolean, string][] = [
+  const needs: [boolean, Need][] = [
     [claims.trim() === "", "claimsNeeded"],
     [environment === null, "environmentNeeded"],
     [repository === null, "repositoryNeeded"],

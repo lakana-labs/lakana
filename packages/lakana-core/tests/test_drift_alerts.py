@@ -255,7 +255,7 @@ def test_names_are_shown_safely() -> None:
     assert "(PSI 4.02, alerts from 0.20; snapshot 1, 03 Nov 06:00 UTC)" in alert
     value_free = value_free_drift_alert(subject, "a\n`b")
     assert value_free.startswith("gold.or\\nders: drift of a\\n`b fired at snapshot 1")
-    assert "--env pr`od --signals" in value_free
+    assert "--env 'pr`od' --signals" in value_free
     hostile = ColumnProfile(
         name="c", kind="category", rows=1_000, nulls=0, counts_only=False,
         top=(("x‮y", 900), ("z", 100)), other=0,

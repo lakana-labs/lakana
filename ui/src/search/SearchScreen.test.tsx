@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18next from "i18next";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -166,6 +166,20 @@ describe("SearchScreen", () => {
     expect(line).toHaveTextContent("No matches in Columns · 0, Runs · 0, People · 0, Terms · 0.");
     expect(line).toHaveClass("second");
     expect(headings()).toEqual(["Tables · 1"]);
+  });
+
+  it("shows a kind a newer server adds last, by its name as sent, its hits as plain text", async () => {
+    const hit = { ...aTableHit(), kind: "contract", name: "orders_v2" };
+    const body = {
+      items: [{ ...SOME.items[0], kind: "contract", count: 1, results: [hit] }, ...SOME.items],
+    };
+    renderShell(ADDRESS, { routes: routes({ status: 200, body }) });
+
+    const section = await screen.findByRole("region", { name: "contract · 1" });
+    expect(headings().at(-1)).toBe("contract · 1");
+    expect(within(section).getByText("orders_v2")).toBeInTheDocument();
+    expect(within(section).queryByRole("link")).toBeNull();
+    expect(screen.queryByText(/search\.kind/)).toBeNull();
   });
 
   it("never shows a kind the server did not search", async () => {

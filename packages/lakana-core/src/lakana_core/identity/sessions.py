@@ -37,6 +37,7 @@ from lakana_core.auth import (
     Securable,
     SessionContext,
 )
+from lakana_core.db import write_note
 from lakana_core.errors import (
     AuthenticationError,
     NotFoundError,
@@ -121,7 +122,8 @@ STEP_UP_WINDOW = timedelta(minutes=15)
 """How old a passkey touch may be for an action that needs step-up."""
 
 LAST_SEEN_WRITE_INTERVAL = timedelta(seconds=60)
-"""How often a session's `last_seen_at` is written at most, so a request costs no write."""
+"""How often a session's `last_seen_at` and a token's `last_used_at` are written at most, so a
+request costs no write."""
 
 IDLE_KEY = "sign_in.idle_seconds"
 """The instance setting that holds the idle timeout, in seconds."""
@@ -1031,10 +1033,16 @@ class SessionService:
             # A concurrent end may have won the update; name the reason it stored.
             raise SessionEndedError(self._stored_reason(row.id) or reason)
         assert principal is not None  # nosec B101 -- refused above when missing
-        if extend and now - row.last_seen_at >= LAST_SEEN_WRITE_INTERVAL:
-            row.last_seen_at = now
-            self._session.commit()
-        return _ref(principal, row, now)
+        ref = _ref(principal, row, now)
+        due = now - LAST_SEEN_WRITE_INTERVAL
+        if extend and row.last_seen_at <= due:
+            write_note(
+                self._session,
+                update(BrowserSession)
+                .where(BrowserSession.id == row.id, BrowserSession.last_seen_at <= due)
+                .values(last_seen_at=now),
+            )
+        return ref
 
     def _stored_reason(self, row_id: uuid.UUID) -> str | None:
         """Read the reason a session ended with.

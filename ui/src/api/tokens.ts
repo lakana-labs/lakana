@@ -21,7 +21,7 @@ export interface TokenOut {
   readonly owner: string;
   /** When it was made. */
   readonly created_at: string;
-  /** When it was last used; null when never, or when the server does not know. */
+  /** When it was last used, to about a minute; null when the server has no use recorded, which is no proof that it was not used. */
   readonly last_used_at: string | null;
   /** When it stops working; null for never. */
   readonly expires_at: string | null;

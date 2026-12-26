@@ -225,7 +225,7 @@ def _report(state: CliState, deploy: Deploy, verb: str) -> None:
             typer.echo(
                 f"warning: the start of job `{_output.inline(start.job)}` is not recorded yet. "
                 f"See what came of it with 'lakana deploys show {_output.inline(deploy.id)} --env "
-                f"{deploy.environment}'.",
+                f"{_output.shell_word(deploy.environment)}'.",
                 err=True,
             )
         elif start.outcome not in _ACCEPTED:
@@ -390,7 +390,7 @@ def _wait(
     except TimeoutError as exc:
         typer.echo(
             f"error: {exc}. The deploy is still in progress; check it with "
-            f"'lakana deploys show {deploy_id} --env {environment}'.",
+            f"'lakana deploys show {deploy_id} --env {_output.shell_word(environment)}'.",
             err=True,
         )
         raise typer.Exit(14) from exc
@@ -552,15 +552,18 @@ def deploy(
     outcomes = {start.outcome for start in finished.job_starts}
     if outcomes & _ACCEPTED:
         typer.echo(
-            f"Hint: follow a run with 'lakana runs show RUN_ID --env {environment}'.", err=True
+            "Hint: follow a run with 'lakana runs show RUN_ID --env "
+            f"{_output.shell_word(environment)}'.",
+            err=True,
         )
     elif not dry_run and _PENDING not in outcomes:
         # A repository named on the command line must be named again: the short form only
         # works from inside the project. A start not recorded yet may still happen, and a run
         # by hand next to it would run the job twice.
-        target = f"{repo} " if repo else ""
+        target = f"{_output.shell_word(repo)} " if repo else ""
         typer.echo(
-            f"Hint: run 'lakana run {target}--env {environment}' to run what you just deployed.",
+            f"Hint: run 'lakana run {target}--env {_output.shell_word(environment)}' to run what "
+            "you just deployed.",
             err=True,
         )
 

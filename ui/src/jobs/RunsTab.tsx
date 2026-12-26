@@ -19,10 +19,17 @@ import type { ListSortSpec } from "../shell/listSort";
 import { SortHeader } from "../shell/SortHeader";
 import { useListSort } from "../shell/useListSort";
 import { Environments } from "./Environments";
-import { PERIOD_CHOICES } from "./period";
+import { type Period, PERIOD_CHOICES } from "./period";
 import { RunRow } from "./RunRow";
 import "./runStrings";
-import { STATE_CHOICES, toAllRunsFilter, TRIGGER_CHOICES, useRunsFilter } from "./useRunsFilter";
+import {
+  type StateChoice,
+  type TriggerChoice,
+  STATE_CHOICES,
+  toAllRunsFilter,
+  TRIGGER_CHOICES,
+  useRunsFilter,
+} from "./useRunsFilter";
 import { useRunPages } from "./useRunPages";
 import { readWaitingStarts, WaitingRow } from "./WaitingRow";
 
@@ -187,7 +194,7 @@ function RunsList({ environments }: RunsListProps): JSX.Element {
           label={t("jobs.runsTab.state")}
           choices={STATE_CHOICES.map((id) => ({ id, text: t(`jobs.runsTab.states.${id}`) }))}
           selected={choice.status}
-          onChoose={(status) => {
+          onChoose={(status: StateChoice) => {
             filter.set({ status });
           }}
         />
@@ -196,7 +203,7 @@ function RunsList({ environments }: RunsListProps): JSX.Element {
           label={t("jobs.runsTab.trigger")}
           choices={TRIGGER_CHOICES.map((id) => ({ id, text: t(`jobs.runsTab.triggers.${id}`) }))}
           selected={choice.trigger}
-          onChoose={(trigger) => {
+          onChoose={(trigger: TriggerChoice) => {
             filter.set({ trigger });
           }}
         />
@@ -212,7 +219,7 @@ function RunsList({ environments }: RunsListProps): JSX.Element {
           label={t("jobs.runsTab.period")}
           choices={PERIOD_CHOICES.map((id) => ({ id, text: t(`jobs.runs.periods.${id}`) }))}
           selected={choice.period}
-          onChoose={(period) => {
+          onChoose={(period: Period) => {
             filter.set({ period });
           }}
         />

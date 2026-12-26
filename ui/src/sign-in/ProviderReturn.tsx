@@ -97,7 +97,7 @@ const confirmation = new Once(async (): Promise<Confirmed> => {
   return {
     answer,
     note: {
-      purpose: started?.purpose ?? "step_up",
+      purpose: started?.purpose === "link" ? "link" : "step_up",
       provider: info?.display_name ?? null,
     },
   };

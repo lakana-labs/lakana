@@ -18,11 +18,17 @@ import { Trans, useTranslation } from "react-i18next";
 
 import { usePreferences } from "../preferences/PreferencesProvider";
 import { Avatar } from "../profile/Avatar";
-import { INTERFACE_LANGUAGES, type Preferences, type Theme } from "../preferences/preferences";
+import {
+  INTERFACE_LANGUAGES,
+  type Language,
+  type Preferences,
+  type Theme,
+} from "../preferences/preferences";
 import { problemText } from "../sign-in/messages";
 import { useSession } from "../sign-in/SessionProvider";
 import { useMe } from "./me";
 import { VisibleText } from "./VisibleText";
+import type { MessageKey } from "../i18n/messageKey";
 
 const PictureDialog = lazy(async () => {
   const { PictureDialog: loaded } = await import("../profile/PictureDialog");
@@ -34,18 +40,26 @@ const TextLanguageDialog = lazy(async () => {
   return { default: loaded };
 });
 
-const THEMES: readonly Theme[] = ["system", "light", "dark"];
-
-/**
- * The i18n key of a value's name.
- *
- * @param names - The key prefix.
- * @param option - The value.
- * @returns The key.
- */
-function nameKey(names: string, option: string): string {
-  return `${names}.${option}`;
+/** One value of a {@link ChoiceSection}. */
+interface ChoiceOption<T extends string> {
+  /** The value. */
+  readonly value: T;
+  /** The key of its name. */
+  readonly name: MessageKey;
 }
+
+/** The themes and their names, in menu order. */
+const THEMES: readonly ChoiceOption<Theme>[] = [
+  { value: "system", name: "shell.themes.system" },
+  { value: "light", name: "shell.themes.light" },
+  { value: "dark", name: "shell.themes.dark" },
+];
+
+/** The languages and their names, in menu order. */
+const LANGUAGES: readonly ChoiceOption<Language>[] = INTERFACE_LANGUAGES.map((value) => ({
+  value,
+  name: `shell.languages.${value}`,
+}));
 
 /** Properties of {@link ChoiceSection}. */
 interface ChoiceSectionProps<K extends keyof Preferences> {
@@ -54,9 +68,7 @@ interface ChoiceSectionProps<K extends keyof Preferences> {
   /** The section's heading. */
   readonly label: string;
   /** The values, in menu order. */
-  readonly options: readonly Preferences[K][];
-  /** The i18n key prefix of the values' names. */
-  readonly names: string;
+  readonly options: readonly ChoiceOption<Preferences[K]>[];
 }
 
 /**
@@ -66,14 +78,12 @@ interface ChoiceSectionProps<K extends keyof Preferences> {
  * @param props.field - The preference.
  * @param props.label - The heading.
  * @param props.options - The values.
- * @param props.names - The i18n key prefix of the values' names.
  * @returns The section.
  */
 function ChoiceSection<K extends keyof Preferences>({
   field,
   label,
   options,
-  names,
 }: ChoiceSectionProps<K>): JSX.Element {
   const { t } = useTranslation();
   const [preferences, update] = usePreferences();
@@ -85,18 +95,18 @@ function ChoiceSection<K extends keyof Preferences>({
       selectedKeys={[preferences[field]]}
     >
       <Header className="menu-header">{label}</Header>
-      {options.map((option) => (
+      {options.map(({ value, name }) => (
         <MenuItem
           className="menu-item"
-          key={option}
-          id={option}
+          key={value}
+          id={value}
           onAction={() => {
-            update({ [field]: option });
+            update({ [field]: value });
           }}
         >
           {/* The check mark is drawn here, not by ::before on the item, so it stays out of the name. */}
           <span className="menu-check" aria-hidden="true" />
-          {t(nameKey(names, option))}
+          {t(name)}
         </MenuItem>
       ))}
     </MenuSection>
@@ -150,20 +160,10 @@ export function UserMenu(): JSX.Element {
           </p>
           {/* Named by its title, not by the trigger: the trigger says who is signed in. */}
           <Menu className="menu" aria-labelledby={title}>
-            <ChoiceSection
-              field="theme"
-              label={t("shell.theme")}
-              options={THEMES}
-              names="shell.themes"
-            />
+            <ChoiceSection field="theme" label={t("shell.theme")} options={THEMES} />
             {/* A choice of one is no choice: the group comes with a second interface language. */}
             {INTERFACE_LANGUAGES.length > 1 && (
-              <ChoiceSection
-                field="language"
-                label={t("shell.language")}
-                options={INTERFACE_LANGUAGES}
-                names="shell.languages"
-              />
+              <ChoiceSection field="language" label={t("shell.language")} options={LANGUAGES} />
             )}
             <MenuSection className="menu-section">
               <Header className="menu-header">{t("shell.account")}</Header>

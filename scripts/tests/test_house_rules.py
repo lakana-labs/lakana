@@ -1,4 +1,4 @@
-"""Tests for the house-rules ratchet: a new public surface follows the house rules."""
+"""Tests for `scripts/house_rules.py`: every public surface follows the house rules."""
 
 import json
 import re
@@ -7,21 +7,16 @@ from pathlib import Path
 import pytest
 
 from scripts.house_rules import (
-    BASELINE,
     DOMAIN_VERBS,
     NAMED_VIEWS,
     NOT_LISTS,
     RULES,
     SDK_ROUTES,
     Violation,
-    check,
     cli_violations,
     main,
-    read_baseline,
-    render_baseline,
     rest_violations,
     sdk_violations,
-    shrink,
     violations_in,
 )
 
@@ -313,7 +308,7 @@ def test_a_sort_or_order_without_an_enum_fails() -> None:
 
 
 def test_a_route_is_keyed_without_the_names_of_its_parameters() -> None:
-    """Renaming a path parameter is not breaking, so it does not move an entry."""
+    """Renaming a path parameter is not breaking, so the place keeps its name."""
     deleting = {"responses": {"200": {"description": "OK"}}}
     found = _rest({"/api/v1/environments/{name}/x/{id}": {"delete": deleting}})
     assert found == {Violation("rest-delete-204", "DELETE /api/v1/environments/{}/x/{}")}
@@ -714,46 +709,6 @@ def test_every_rule_has_a_sentence() -> None:
     assert all(RULES[name].endswith(".") for name in RULES)
 
 
-def test_the_baseline_renders_one_entry_per_line_and_reads_back() -> None:
-    """The baseline is grouped by rule and sorted, so its diff reads well."""
-    found = {Violation("cli-verb", "lakana b get"), Violation("cli-verb", "lakana a get")}
-    text = render_baseline(found)
-    assert json.loads(text) == {"cli-verb": ["lakana a get", "lakana b get"]}
-    assert text.endswith("\n")
-
-
-def test_a_violation_outside_the_baseline_fails() -> None:
-    """A new violation is a failure that names the rule, the place and what the rule asks."""
-    new = Violation("cli-verb", "lakana thing get")
-    problems = check({new}, set())
-    assert len(problems) == 1
-    assert "lakana thing get" in problems[0]
-    assert RULES["cli-verb"] in problems[0]
-
-
-def test_the_baseline_only_shrinks() -> None:
-    """A fixed entry fails until removed; `shrink` removes it and never adds one."""
-    kept = Violation("cli-verb", "lakana a get")
-    fixed = Violation("cli-verb", "lakana b get")
-    new = Violation("cli-verb", "lakana c get")
-    problems = check({kept}, {kept, fixed})
-    assert len(problems) == 1
-    assert "lakana b get" in problems[0]
-    assert "--update" in problems[0]
-    assert shrink({kept, new}, {kept, fixed}) == {kept}
-
-
-def test_a_baseline_that_grew_past_the_base_branch_s_fails() -> None:
-    """Adding an entry by hand to make a new violation pass is refused."""
-    old = Violation("cli-verb", "lakana a get")
-    added = Violation("cli-verb", "lakana c get")
-    problems = check({old, added}, {old, added}, base={old})
-    assert len(problems) == 1
-    assert "lakana c get" in problems[0]
-    assert "only shrink" in problems[0]
-    assert check({old}, {old}, base={old, added}) == []
-
-
 def _write_inputs(root: Path, paths: dict | None = None) -> None:
     """Write an API and two empty snapshots under `root`.
 
@@ -774,27 +729,6 @@ def _write_inputs(root: Path, paths: dict | None = None) -> None:
     (root / "docs/contract/cli.json").write_text(json.dumps({"surface": "cli", "items": {}}))
 
 
-def test_renaming_a_path_parameter_passes_against_the_base(tmp_path: Path) -> None:
-    """`/environments/{name}` becoming `/environments/{env}` keeps its baseline entry."""
-    deleting = {"responses": {"200": {"description": "OK"}}}
-    _write_inputs(tmp_path, {"/api/v1/environments/{env}": {"delete": deleting}})
-    known = render_baseline({Violation("rest-delete-204", "DELETE /api/v1/environments/{}")})
-    (tmp_path / BASELINE).write_text(known)
-    base = tmp_path / "base.json"
-    base.write_text(known)
-    assert main(["--update", "--base", str(base)], root=tmp_path) == 0
-    assert (tmp_path / BASELINE).read_text() == known
-
-
-def test_a_rule_the_base_branch_had_and_this_one_removed_passes(tmp_path: Path) -> None:
-    """The base's entries of a rule that no longer exists cannot be new; they are ignored."""
-    _write_inputs(tmp_path)
-    (tmp_path / BASELINE).write_text(render_baseline(set()))
-    base = tmp_path / "base.json"
-    base.write_text(json.dumps({"rest-retired-rule": ["GET /api/v1/x"]}))
-    assert main(["--base", str(base)], root=tmp_path) == 0
-
-
 @pytest.mark.parametrize(
     ("name", "text"),
     [
@@ -802,9 +736,6 @@ def test_a_rule_the_base_branch_had_and_this_one_removed_passes(tmp_path: Path) 
         (SDK_ROUTES, None),
         ("docs/contract/cli.json", "{not json"),
         ("docs/contract/cli.json", '{"surface": "cli"}'),
-        (BASELINE, '["a list"]'),
-        (BASELINE, '{"rest-error-code": "GET /api/v1/x 422"}'),
-        (BASELINE, '{"no-such-rule": ["x"]}'),
     ],
 )
 def test_a_missing_or_malformed_input_is_one_line_naming_the_file(
@@ -812,7 +743,6 @@ def test_a_missing_or_malformed_input_is_one_line_naming_the_file(
 ) -> None:
     """No traceback: one `::error::` line that names the file."""
     _write_inputs(tmp_path)
-    (tmp_path / BASELINE).write_text(render_baseline(set()))
     if text is None:
         (tmp_path / name).unlink()
     else:
@@ -824,39 +754,30 @@ def test_a_missing_or_malformed_input_is_one_line_naming_the_file(
     assert name in lines[0]
 
 
-def test_the_command_line_checks_the_committed_files(tmp_path: Path) -> None:
-    """`main` exits 1 on a new violation, 0 when all are in the baseline."""
-    (tmp_path / "docs/site/reference").mkdir(parents=True)
-    (tmp_path / "docs/contract").mkdir(parents=True)
-    (tmp_path / "scripts").mkdir()
-    (tmp_path / "packages/lakana/src/lakana").mkdir(parents=True)
-    (tmp_path / SDK_ROUTES).write_text("ROUTES = {}\n")
-    (tmp_path / "docs/site/reference/openapi.json").write_text(json.dumps(_api({})))
-    (tmp_path / "docs/contract/sdk.json").write_text(json.dumps({"surface": "sdk", "items": {}}))
-    cli = {"surface": "cli", "items": {"lakana things": _GROUP}}
-    (tmp_path / "docs/contract/cli.json").write_text(json.dumps(cli))
-    baseline = tmp_path / BASELINE
-    baseline.write_text(render_baseline(set()))
-    assert main([], root=tmp_path) == 1
-    baseline.write_text(render_baseline({Violation("cli-singular-group", "lakana things")}))
+def test_a_broken_rule_fails_with_the_place_and_what_the_rule_asks(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`main` exits 1 with a line per violation, and 0 once the surface follows the rule."""
+    _write_inputs(tmp_path)
     assert main([], root=tmp_path) == 0
-    base = tmp_path / "base.json"
-    base.write_text(render_baseline(set()))
-    assert main(["--base", str(base)], root=tmp_path) == 1
-    assert main(["--base", str(tmp_path / "missing.json")], root=tmp_path) == 0
-    (tmp_path / "docs/contract/cli.json").write_text(json.dumps({"surface": "cli", "items": {}}))
-    assert main(["--update"], root=tmp_path) == 0
-    assert read_baseline(baseline) == set()
+    snapshot = tmp_path / "docs/contract/cli.json"
+    snapshot.write_text(json.dumps({"surface": "cli", "items": {"lakana things": _GROUP}}))
+    capsys.readouterr()
+
+    assert main([], root=tmp_path) == 1
+    (line,) = capsys.readouterr().err.strip().splitlines()
+    assert line.startswith("::error::lakana things: cli-singular-group.")
+    assert RULES["cli-singular-group"] in line
 
 
-def test_main_has_no_violation_outside_the_baseline() -> None:
-    """The committed API and snapshots hold nothing new, and the baseline holds nothing fixed."""
+def test_the_committed_surfaces_follow_every_rule() -> None:
+    """The API and the snapshots in the repository break no rule."""
     assert main([], root=ROOT) == 0
 
 
 @pytest.mark.parametrize("rule", sorted(RULES))
 def test_every_rule_is_described_in_the_conventions(rule: str) -> None:
-    """`docs/agent/conventions.md` names every rule the ratchet checks."""
+    """`docs/agent/conventions.md` names every rule the script checks."""
     conventions = (ROOT / "docs/agent/conventions.md").read_text(encoding="utf-8")
     assert f"`{rule}`" in conventions
 

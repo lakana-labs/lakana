@@ -1188,9 +1188,9 @@ def test_a_name_in_a_text_is_escaped() -> None:
     """A name a manifest or a request gave cannot break out of the line it is shown in."""
     gone = checked_snapshot_gone_message("gold.or\nders", _RUN, "d\nev")
     assert "`gold.or\\nders`" in gone
-    assert gone.endswith("--env d\\nev`.")
+    assert gone.endswith("--env 'd\\nev'`.")
     assert "`a\\nb` is a view" in no_snapshot_of_a_view_message(_RUN, "a\nb", "p\nq")
     assert "`p\\nq` in the project." in no_snapshot_of_a_view_message(_RUN, "a\nb", "p\nq")
     assert "does not read `a\\nb`" in no_snapshot_not_read_message(_RUN, "a\nb", "p\nq")
     assert "`p\\nq` in the project." in no_snapshot_not_read_message(_RUN, "a\nb", "p\nq")
-    assert no_snapshot_could_not_run_message(_RUN, "d\nev").endswith("--env d\\nev`.")
+    assert no_snapshot_could_not_run_message(_RUN, "d\nev").endswith("--env 'd\\nev'`.")

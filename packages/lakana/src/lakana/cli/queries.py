@@ -360,7 +360,7 @@ def _cancel_message(status: QueryStatus, environment: str) -> str:
         return (
             f"Asked query {query} to stop. A running query ends within the grace period (10 s "
             f"unless the operator changed it); check with 'lakana query status {query} "
-            f"--env {_output.inline(environment)}'."
+            f"--env {_output.shell_word(environment)}'."
         )
     return f"Query {query} had already ended ({status.status}); nothing was changed."
 
@@ -383,7 +383,7 @@ def _interrupted(run: QueryRun, environment: str) -> str:
     str
         The line for standard error.
     """
-    query, env = _output.inline(run.id), _output.inline(environment)
+    query, env = _output.inline(run.id), _output.shell_word(environment)
     later = f"cancel it with 'lakana query cancel {query} --env {env}'"
     try:
         with contextlib.suppress(KeyboardInterrupt):  # a Ctrl-C in the announcement still cancels
@@ -515,7 +515,7 @@ def _fetching(run: QueryRun, environment: str) -> Generator[None]:
     try:
         yield
     except KeyboardInterrupt as exc:
-        query, env = _output.inline(run.id), _output.inline(environment)
+        query, env = _output.inline(run.id), _output.shell_word(environment)
         typer.echo(
             f"Interrupted. Query {query} had finished; fetch its result with "
             f"'lakana query result {query} --env {env}'.",
@@ -546,7 +546,7 @@ def _unsubmitted(environment: str) -> Generator[None]:
     typer.Exit
         With status 130 after a Ctrl-C.
     """
-    env = _output.inline(environment)
+    env = _output.shell_word(environment)
     try:
         yield
     except KeyboardInterrupt as exc:

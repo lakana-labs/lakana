@@ -93,7 +93,8 @@ const SORT_VALUES: Readonly<Record<string, (job: JobOut) => string | number | nu
  */
 export function jobOrder(sort: ListSortChoice | null): (a: JobOut, b: JobOut) => number {
   const sign = sort?.order === "desc" ? -1 : 1;
-  const value = sort === null ? undefined : SORT_VALUES[sort.sort];
+  const value =
+    sort !== null && Object.hasOwn(SORT_VALUES, sort.sort) ? SORT_VALUES[sort.sort] : undefined;
   if (value === undefined) {
     return (a, b) => sign * byName(a, b);
   }

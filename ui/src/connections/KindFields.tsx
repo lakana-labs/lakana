@@ -28,6 +28,7 @@ import { CaCertificateField } from "./CaCertificateField";
 import type { CaChoice } from "./formBody";
 import { type FieldSpec, kindFields } from "./kinds";
 import "./formStrings";
+import { wordFor } from "../i18n/serverWord";
 
 /** Properties of {@link KindFields}. */
 export interface KindFieldsProps {
@@ -85,7 +86,8 @@ function ChoiceSelect({ field, value, onChange }: ChoiceSelectProps): JSX.Elemen
   const { t } = useTranslation();
   const nameId = useId();
   const chosen = value === "" ? String(field.default) : value;
-  const words = (choice: string): string => t(`connections.${field.key}.${choice}`);
+  const words = (choice: string): string =>
+    wordFor(t, `connections.${field.key}.${choice}`, choice);
   return (
     <Select
       className="field connection-select"
@@ -230,7 +232,7 @@ export function KindFields({
               {(field.choices as readonly string[]).map((choice) => (
                 <RadioField className="radio-field" key={choice} value={choice}>
                   <RadioButton className="radio">
-                    {t(`connections.form.apiKeyIn.${choice}`)}
+                    {wordFor(t, `connections.form.apiKeyIn.${choice}`, choice)}
                   </RadioButton>
                 </RadioField>
               ))}

@@ -17,6 +17,7 @@ import { Button, FieldError, Input, Label, TextField } from "react-aria-componen
 import { useTranslation } from "react-i18next";
 
 import { markedText } from "../shell/VisibleText";
+import type { MessageKey } from "../i18n/messageKey";
 import "./secretStrings";
 
 /** One row of the values: its key; the value stays in the row's password field. */
@@ -94,7 +95,7 @@ function keyProblem(
   t: TFunction,
   rows: readonly ValueRow[],
   row: ValueRow,
-  words: string,
+  words: MessageKey,
 ): string | null {
   const key = row.key.trim();
   if (key === "") return t(`${words}.keyMissing`);
@@ -148,7 +149,7 @@ export interface SecretValuesFieldsProps {
    * The prefix of the strings the fields say (its `legend`, `help`, `key`, `value`, `add`,
    * `remove`, `removeOf`, `removeUnnamed`, `keyMissing` and `keyTwice`); a secret's by default.
    */
-  readonly words?: string;
+  readonly words?: MessageKey;
   /** Whether the last row may be removed too, for values that may be none; no by default. */
   readonly mayBeNone?: boolean;
 }

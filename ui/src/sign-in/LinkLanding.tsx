@@ -19,14 +19,14 @@ import { markedText, VisibleText } from "../shell/VisibleText";
 import { useProviderName } from "./useProviderName";
 
 /** The states of a link the server answers 410 with. */
-const UNUSABLE = new Set(["used", "expired", "withdrawn", "unknown"]);
+const UNUSABLE = ["used", "expired", "withdrawn", "unknown"] as const;
 
 /** Where the page is. */
 type Phase =
   | { readonly kind: "checking" }
   | { readonly kind: "failed"; readonly text: string }
   | { readonly kind: "open"; readonly link: LinkDescriptionOut }
-  | { readonly kind: "unusable"; readonly state: string };
+  | { readonly kind: "unusable"; readonly state: (typeof UNUSABLE)[number] };
 
 /**
  * The phase of a link the server refused.
@@ -36,8 +36,8 @@ type Phase =
  */
 function unusable(error: unknown): Phase | null {
   if (error instanceof ApiError && error.status === 410) {
-    const state = error.state ?? "unknown";
-    return { kind: "unusable", state: UNUSABLE.has(state) ? state : "unknown" };
+    const state = UNUSABLE.find((known) => known === error.state) ?? "unknown";
+    return { kind: "unusable", state };
   }
   return null;
 }

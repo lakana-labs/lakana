@@ -126,7 +126,8 @@ describe("OwnTokensPanel", () => {
         .map((button) => button.textContent),
     ).toEqual(["Revoke"]);
     expect(within(region).getByRole("button", { name: "Revoke laptop" })).toBeVisible();
-    expect(within(rows[1] as HTMLElement).getAllByText("never")).toHaveLength(2);
+    expect(within(rows[1] as HTMLElement).getByText("no use recorded")).toBeVisible();
+    expect(within(rows[1] as HTMLElement).getByText("never")).toBeVisible();
   });
 
   it("sorts the tokens by each column, never used or never expiring last", async () => {

@@ -8,7 +8,8 @@ read at least one table.
 ## Open the page
 
 Press a table's row in the **Catalog** (see [Find a table](find-a-table.md)), a table's name in
-**Recently opened** on Home, or go to its address, `/catalog/{environment}/{namespace}/{table}`.
+**Recently opened** on Home, or go to its address, `/catalog/{environment}/{namespace}/{table}`,
+which you may store elsewhere ([Deep links](../reference/deep-links.md)).
 Opening a table puts it in **Recently opened** on Home.
 
 The page has:

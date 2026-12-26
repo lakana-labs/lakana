@@ -2793,19 +2793,177 @@ def test_a_clause_duckdb_does_not_take_on_a_bare_values_list_is_refused(
         assert str(caught.value) == message
 
 
-def test_a_values_list_joined_inside_parentheses_is_refused() -> None:
-    """A `VALUES` list joined inside parentheses, which sqlglot 30.36 parses, is refused.
+def _refused_everywhere(sql: str) -> str:
+    """Say why every entry point of the guard refuses a query, which must be for one reason.
 
-    sqlglot 30.36 reads it as a table of the list with a join, earlier versions did not parse it,
-    and DuckDB refuses it. Left alone, `extract_table_refs` would return the table of the list
-    as a table with an empty name.
+    Parameters
+    ----------
+    sql
+        A query `check_blacklist`, `extract_table_refs` and `rewrite_query` must refuse.
+
+    Returns
+    -------
+    str
+        The refusal's message.
     """
-    sql = "SELECT * FROM (VALUES (1) JOIN bronze.x ON TRUE) AS s"
-    message = _SELECT_FORM.format(c="JOIN")
+    messages = set()
     for check in (check_blacklist, extract_table_refs, lambda text: rewrite_query(text, {})):
-        with pytest.raises(ValidationError) as caught:
+        with pytest.raises(SqlRefusal) as caught:
             check(sql)
-        assert str(caught.value) == message
+        messages.add(str(caught.value))
+    (message,) = messages
+    return message
+
+
+@pytest.mark.parametrize(
+    "joined",
+    [
+        "VALUES (1) JOIN bronze.x ON TRUE",
+        "VALUES (1) CROSS JOIN bronze.x",
+        "VALUES (1) AS v JOIN bronze.x ON TRUE",
+        "VALUES (1) AS v(a) JOIN bronze.x ON TRUE",
+        "(VALUES (1)) JOIN bronze.x ON TRUE",
+    ],
+)
+def test_a_values_list_joined_inside_parentheses_is_refused(joined: str) -> None:
+    """The guard refuses a list joined inside parentheses with the form that works.
+
+    DuckDB runs it. sqlglot 30.36 and later read it as a table of the list with a join; left alone,
+    `extract_table_refs` would return the table of the list as a table with an empty name.
+
+    Parameters
+    ----------
+    joined
+        The joined list, whose alias must not hide what is refused.
+    """
+    message = _refused_everywhere(f"SELECT * FROM ({joined}) AS s")
+
+    assert message == _SELECT_FORM.format(c="JOIN")
+
+
+def test_an_alias_on_a_joined_values_list_does_not_garble_the_refusal() -> None:
+    """The refusal names the join, or the alias alone, never `alias` as if it were a clause."""
+    assert _refused_everywhere("VALUES (1) AS v JOIN bronze.x ON TRUE") == _SELECT_FORM.format(
+        c="JOIN"
+    )
+    assert _refused_everywhere("SELECT * FROM ((VALUES (1)) v)") == (
+        "A VALUES list on its own takes no alias; to name its columns, write "
+        "SELECT * FROM (VALUES ...) AS t(a, b)."
+    )
+
+
+_AROUND_A_VALUES_LIST = [
+    pytest.param("SELECT * FROM ({}) AS s", id="derived-table"),
+    pytest.param("SELECT * FROM bronze.x JOIN ({}) AS s ON TRUE", id="joined-derived-table"),
+    pytest.param("SELECT ({})", id="scalar"),
+    pytest.param("({})", id="parenthesised"),
+    pytest.param("WITH c AS ({}) SELECT * FROM c", id="cte"),
+    pytest.param("WITH c AS (({})) SELECT * FROM c", id="parenthesised-cte"),
+    pytest.param("SELECT 1 UNION ALL {}", id="last-operand"),
+    pytest.param("SELECT 1 UNION ALL ({})", id="parenthesised-operand"),
+    pytest.param("SELECT 1 UNION ALL VALUES (2) INTERSECT {}", id="nested-set-operation"),
+    pytest.param("SELECT * FROM (SELECT 1 EXCEPT {}) AS s", id="operand-in-a-derived-table"),
+]
+"""The places a bare `VALUES` list may stand in, beside alone."""
+
+
+@pytest.mark.parametrize("around", _AROUND_A_VALUES_LIST)
+@pytest.mark.parametrize(("clause", "message"), _VALUES_CLAUSES_DUCKDB_REFUSES)
+def test_a_clause_on_a_values_list_is_refused_wherever_the_list_stands(
+    around: str, clause: str, message: str
+) -> None:
+    """DuckDB refuses the clause in every place; the guard says so and never rewrites it.
+
+    Parameters
+    ----------
+    around
+        The query around the list.
+    clause
+        The clause after the `VALUES` list.
+    message
+        The refusal, word for word.
+    """
+    assert _refused_everywhere(around.format(f"VALUES (1) {clause}")) == message
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH c AS (VALUES (1) AS v) SELECT * FROM c",
+        "WITH c AS ((VALUES (1) v(a))) SELECT * FROM c",
+        "SELECT 1 UNION ALL VALUES (1) AS v",
+        "SELECT 1 UNION ALL (VALUES (1) AS v)",
+        "VALUES (1) AS v UNION ALL SELECT 1",
+        "SELECT (VALUES (1) AS v)",
+    ],
+)
+def test_an_alias_on_a_values_list_no_from_reads_is_refused(sql: str) -> None:
+    """The alias names nothing there, and DuckDB refuses it.
+
+    Parameters
+    ----------
+    sql
+        A query with an alias on a bare list.
+    """
+    assert "takes no alias; to name its columns" in _refused_everywhere(sql)
+
+
+@pytest.mark.parametrize("around", _AROUND_A_VALUES_LIST)
+def test_a_plain_values_list_works_wherever_it_stands(around: str) -> None:
+    """Rows, an order and a limit are what a list takes, and a table read in a row is found.
+
+    Parameters
+    ----------
+    around
+        The query around the list.
+    """
+    others = ["bronze.x"] if "bronze.x" in around else []
+    for sql, refs in (
+        (around.format("VALUES (1), (2)"), others),
+        (around.format("VALUES (2), (1) ORDER BY 1 LIMIT 1 OFFSET 0"), others),
+        (around.format("VALUES ((SELECT max(a) FROM gold.y))"), [*others, "gold.y"]),
+    ):
+        check_blacklist(sql)
+        assert sorted(extract_table_refs(sql)) == refs
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM (VALUES (1)) AS t(a) WHERE a = 1",
+        "SELECT * FROM VALUES (1) AS t(a) WHERE a = 1 GROUP BY a",
+        "SELECT * FROM (VALUES (1)) AS t(a) TABLESAMPLE 10%",
+        "SELECT * FROM (VALUES (1)) AS t(a) PIVOT (sum(a) FOR a IN (1))",
+        "SELECT * FROM (VALUES (1)) AS t(a), LATERAL (SELECT a) AS u",
+        "FROM (VALUES (1)) AS t(a) WHERE a = 1",
+        "WITH c AS (SELECT * FROM (VALUES (1)) AS _values WHERE FALSE) SELECT * FROM c",
+        "SELECT 1 UNION ALL FROM (VALUES (1)) AS _values WHERE FALSE",
+        "SELECT 1 UNION ALL SELECT * FROM (VALUES (1)) AS t(a) USING SAMPLE 1",
+        "VALUES (1) UNION ALL SELECT 1 USING SAMPLE 1",
+    ],
+)
+def test_a_select_of_a_values_list_keeps_every_clause(sql: str) -> None:
+    """The form the refusals name stays allowed, also with sqlglot's own name for the list.
+
+    Parameters
+    ----------
+    sql
+        A query that selects from a list, which DuckDB runs.
+    """
+    check_blacklist(sql)
+
+    assert extract_table_refs(sql) == []
+
+
+def test_tables_joined_to_a_selected_values_list_are_found() -> None:
+    """The form a refused join is sent to lists every table it reads."""
+    sql = (
+        "SELECT * FROM (VALUES ((SELECT max(a) FROM gold.y))) AS t(a) JOIN bronze.x ON TRUE "
+        "UNION ALL SELECT * FROM VALUES (1) AS u(a) JOIN silver.z ON TRUE"
+    )
+    check_blacklist(sql)
+
+    assert sorted(extract_table_refs(sql)) == ["bronze.x", "gold.y", "silver.z"]
 
 
 def test_a_table_of_a_values_list_with_no_clause_is_refused_as_a_join() -> None:

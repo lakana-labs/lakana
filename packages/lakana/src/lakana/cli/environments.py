@@ -257,7 +257,7 @@ def delete(
         _output.done(
             state,
             f"Deleted environment {shown}. Restore it with its tables until {until} with "
-            f"`lakana env restore {shown}`.",
+            f"`lakana env restore {_output.shell_word(name)}`.",
             deleted,
         )
 
@@ -335,11 +335,12 @@ def purge(
     state = state_of(ctx)
     shown = _output.inline(name)
     if not rows_only:
+        word = _output.shell_word(name)
         raise CliError(
             f"`lakana env purge` removes only an environment's rows from the catalog and leaves "
-            f"its files; say so with `lakana env purge {shown} --rows-only`. To have the "
+            f"its files; say so with `lakana env purge {word} --rows-only`. To have the "
             f"worker's clean-up delete its files and then the environment, run "
-            f"`lakana env delete {shown} --purge`."
+            f"`lakana env delete {word} --purge`."
         )
     client = state.client()
     root = next(
@@ -565,7 +566,7 @@ def _retention_line(name: str, days: int | None, *, now: bool) -> str:
     return (
         f"Tables in {shown} that set no retention of their own {verb} {days} days after their "
         "last write or read. See what expires soon with: lakana table expiring --env "
-        f"{shown}"
+        f"{_output.shell_word(name)}"
     )
 
 
@@ -758,7 +759,7 @@ def _show_listing(
     if named:
         total += f" {named} {'is' if named == 1 else 'are'} kept for the reason shown."
     if old:
-        shown = _output.inline(found.environment)
+        shown = _output.shell_word(found.environment)
         total += (
             f" Delete the other {len(old)} ({_amount(old)}) with: lakana env orphaned-locations "
             f"{shown} --older-than {days}d --delete"

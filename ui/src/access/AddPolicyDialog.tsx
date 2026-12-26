@@ -85,7 +85,7 @@ interface Fields {
 function startFrom(start: PolicyFilter): Fields {
   return {
     kind: "row-filter",
-    who: start.who?.kind ?? "principal",
+    who: start.who?.kind === "group" ? "group" : "principal",
     name: start.who?.name ?? "",
     environment: start.environment,
     namespace: start.namespace ?? "",
@@ -95,6 +95,15 @@ function startFrom(start: PolicyFilter): Fields {
   };
 }
 
+/** The sentence for each thing the form can still need. */
+type Need =
+  | "nameNeeded"
+  | "environmentNeeded"
+  | "namespaceNeeded"
+  | "tableNeeded"
+  | "columnNeeded"
+  | "expressionNeeded";
+
 /**
  * Says what the form still needs, in the order of its fields; null when it is complete.
  *
@@ -103,7 +112,7 @@ function startFrom(start: PolicyFilter): Fields {
  * @returns The sentence, or null.
  */
 function missing(t: ReturnType<typeof useTranslation>["t"], fields: Fields): string | null {
-  const needs: [boolean, string][] = [
+  const needs: [boolean, Need][] = [
     [fields.name.trim() === "", "nameNeeded"],
     [fields.environment === null, "environmentNeeded"],
     [fields.namespace.trim() === "", "namespaceNeeded"],
@@ -239,7 +248,7 @@ export function AddPolicyDialog({
           orientation="horizontal"
           value={who}
           onChange={(value) => {
-            set({ who: value as Fields["who"] });
+            set({ who: value === "group" ? "group" : "principal" });
           }}
         >
           <Label>{t("policies.addDialog.for")}</Label>

@@ -489,6 +489,34 @@ describe("the tour", () => {
     );
   });
 
+  it("passes over a step a newer server adds, and names the next one it has a link for", async () => {
+    const { user } = firstSignIn({
+      routes: {
+        "GET /api/v1/home/get-started": {
+          status: 200,
+          body: {
+            ...FRESH_ADMIN,
+            steps: [
+              { id: "sign_contract", done: false },
+              { id: "run_query", done: false },
+            ],
+          },
+        },
+      },
+    });
+    let step = await startTour(user);
+    for (let index = 0; index < 7; index += 1) {
+      await user.click(within(step).getByRole("button", { name: "Next" }));
+      step = await screen.findByRole("dialog", { name: /./ });
+    }
+
+    expect(await within(step).findByRole("link", { name: "Open Queries" })).toHaveAttribute(
+      "href",
+      "/queries",
+    );
+    expect(step).not.toHaveTextContent("home.getStarted");
+  });
+
   it("names no next step when Get started is complete or cannot be read", async () => {
     const { user } = firstSignIn({
       routes: { "GET /api/v1/home/get-started": { status: 503, body: { detail: "down" } } },

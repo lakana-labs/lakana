@@ -18,6 +18,7 @@ import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import cast
 
+from lakana_core.identifiers import fill_message
 from lakana_core.projects.asset_model import (
     ModelSelector,
     ParsedAsset,
@@ -667,8 +668,8 @@ def selector_issues(
                 if not version_live(name, selector.version):
                     # It tells that the input is a model: others read the refusal a pin on
                     # what is not one gets (#1049).
-                    text = PIN_MISSING.format(
-                        **said, version=selector.version, environment=environment
+                    text = fill_message(
+                        PIN_MISSING, **said, version=selector.version, environment=environment
                     )
                     withheld = PIN_NOT_A_MODEL.format(**said, version=selector.version)
                     problems.append(Refusal(text, (name,), withheld))

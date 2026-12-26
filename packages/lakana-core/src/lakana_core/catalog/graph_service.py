@@ -93,7 +93,7 @@ from lakana_core.catalog.graph_model import (
 from lakana_core.catalog.texts import TextChooser
 from lakana_core.connections.service import acts_for_a_task
 from lakana_core.errors import GraphBusyError, NotFoundError, ValidationError
-from lakana_core.identifiers import TableRef, shown
+from lakana_core.identifiers import TableRef, fill_message, shown
 from lakana_core.languages import DEFAULT_MAIN_LANGUAGE
 from lakana_core.models import Environment, TextTranslation
 from lakana_core.models.environment import LIVE_ENVIRONMENT
@@ -725,7 +725,7 @@ class GraphService:
                 p, Action.READ_ENVIRONMENT, Securable.environment_scope(environment)
             ):
                 raise NotFoundError(NO_ENVIRONMENT.format(env=environment))
-            raise NotFoundError(NO_NODE.format(node=shown(node), env=shown(environment)))
+            raise NotFoundError(fill_message(NO_NODE, node=shown(node), env=shown(environment)))
         # The schema is read only for a reader who can see mask nodes (`_Visibility.policies`).
         sees_masks = self._authz.permits(p, Action.MANAGE_POLICY, Securable.instance_scope())
         graph = load_graph(
@@ -769,7 +769,9 @@ class GraphService:
         """
         found = ctx.graph.resolve(ref)
         if found is None or not ctx.visible.node(found):
-            raise NotFoundError(NO_NODE.format(node=shown(node), env=shown(ctx.graph.environment)))
+            raise NotFoundError(
+                fill_message(NO_NODE, node=shown(node), env=shown(ctx.graph.environment))
+            )
         return found
 
     def lineage(
@@ -828,8 +830,11 @@ class GraphService:
         ref = parse_node(node)
         if ref.kind not in _LINEAGE_STARTS:
             raise ValidationError(
-                LINEAGE_KINDS.format(
-                    node=shown(node), word=KIND_WORDS[ref.kind], env=shown(environment)
+                fill_message(
+                    LINEAGE_KINDS,
+                    node=shown(node),
+                    word=KIND_WORDS[ref.kind],
+                    env=shown(environment),
                 )
             )
         after = _after(_LINEAGE, cursor)
@@ -1074,8 +1079,11 @@ class GraphService:
         ref = parse_node(node)
         if ref.kind not in (NodeKind.TABLE, NodeKind.COLUMN):
             raise ValidationError(
-                IMPACT_KINDS.format(
-                    node=shown(node), word=KIND_WORDS[ref.kind], env=shown(environment)
+                fill_message(
+                    IMPACT_KINDS,
+                    node=shown(node),
+                    word=KIND_WORDS[ref.kind],
+                    env=shown(environment),
                 )
             )
         if key and ref.kind is NodeKind.COLUMN:
@@ -1085,7 +1093,9 @@ class GraphService:
         root = self._root(ctx, node, ref)
         table = ctx.graph.tables[table_part(root)]
         if key and not table.key:
-            raise ValidationError(NO_KEY.format(table=table.ref.dotted(), env=shown(environment)))
+            raise ValidationError(
+                fill_message(NO_KEY, table=table.ref.dotted(), env=shown(environment))
+            )
         hits, edges = impact_of(ctx, root, key=key)
         found = {n: _Found(h.distance, h.reason, h.may_use) for n, h in hits.items()}
         return self._page(ctx, _IMPACT, found, edges, languages, limit, after)
@@ -1143,11 +1153,13 @@ class GraphService:
         tables = ctx.graph.tables
         a, b = tables[table_part(first)], tables[table_part(last)]
         if a.id == b.id:
-            raise ValidationError(SAME_TABLE.format(table=a.ref.dotted(), env=shown(environment)))
+            raise ValidationError(
+                fill_message(SAME_TABLE, table=a.ref.dotted(), env=shown(environment))
+            )
         found, more = shortest_paths(ctx, a.id, b.id)
         if not found:
-            reason = NO_PATH.format(
-                start=a.ref.dotted(), goal=b.ref.dotted(), env=shown(environment)
+            reason = fill_message(
+                NO_PATH, start=a.ref.dotted(), goal=b.ref.dotted(), env=shown(environment)
             )
             return JoinPaths((), reason, False)
         reached = {a.id} | {hop.to_table for path in found for hop in path}

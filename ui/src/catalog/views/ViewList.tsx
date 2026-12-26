@@ -18,6 +18,7 @@ import { PendingButton } from "../../shell/PendingButton";
 import { ReadFailed } from "../ReadFailed";
 import { ListSkeleton } from "../ListSkeleton";
 import type { CursorPages } from "./useCursorPages";
+import type { MessageKey } from "../../i18n/messageKey";
 
 /** Properties of {@link ViewList}. */
 export interface ViewListProps {
@@ -53,7 +54,7 @@ export interface ViewListProps {
    */
   readonly toolbar?: {
     /** The key the count's strings sit under, such as `connections.list`. */
-    readonly count: string;
+    readonly count: MessageKey;
     /** The search field, on the left after the count. */
     readonly search?: ReactNode;
     /** The filters, on the right before Refresh. */

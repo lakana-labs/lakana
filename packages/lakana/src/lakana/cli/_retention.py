@@ -268,8 +268,8 @@ def set_expiry(
             f"{created}, but could not set its retention: {exc}",
             exit_code_for(exc),
             hint=(
-                f"Set it with `lakana table retention {_output.inline(name)} --days {days} "
-                f"--env {_output.inline(environment)}`."
+                f"Set it with `lakana table retention {_output.shell_word(name)} --days {days} "
+                f"--env {_output.shell_word(environment)}`."
             ),
             kind=type(exc).__name__,
             code=exc.code,

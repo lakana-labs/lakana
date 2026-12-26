@@ -194,7 +194,7 @@ def list_all_tokens(
         The page size, and where in the list the page starts.
     sort
         What the list is sorted by: `created` (the default), `owner`, `name`, `last_used` or
-        `expires`; a token never used or that never ends comes last.
+        `expires`; a token with no recorded use or that never ends comes last.
     order
         `asc` or `desc`; by default `desc` for `created` and `last_used`, `asc` for the others.
     principal

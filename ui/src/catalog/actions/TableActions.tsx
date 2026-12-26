@@ -26,14 +26,17 @@ const RetentionDialog = lazy(() =>
   import("./RetentionDialog").then((module) => ({ default: module.RetentionDialog })),
 );
 
+/** What the menu offers; an action a newer server lists has no item here. */
+type MenuAction = "maintain" | "set_retention" | "rebuild" | "drop";
+
 /** The items before the separator, which keep the table, in menu order. */
-const KEEPING: readonly TableAction[] = ["maintain", "set_retention"];
+const KEEPING: readonly MenuAction[] = ["maintain", "set_retention"];
 
 /** The items after it, which drop the table, in menu order. */
-const DROPPING: readonly TableAction[] = ["rebuild", "drop"];
+const DROPPING: readonly MenuAction[] = ["rebuild", "drop"];
 
 /** The i18n key of each item's label. */
-const ITEM_KEYS: Readonly<Record<TableAction, string>> = {
+const ITEM_KEYS: Readonly<Record<MenuAction, string>> = {
   maintain: "table.actions.menu.maintain",
   set_retention: "table.actions.menu.retention",
   rebuild: "table.actions.menu.rebuild",
@@ -74,7 +77,7 @@ export default function TableActions({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const note = useId();
-  const [open, setOpen] = useState<TableAction | null>(null);
+  const [open, setOpen] = useState<MenuAction | null>(null);
   const { target: actionsButton, arm: armFocus } = useFocusAfter<HTMLButtonElement>(open);
   const isArtifact = table.kind === "ARTIFACT";
   // An artifact's own actions decide; its menu has Drop alone.
@@ -90,7 +93,7 @@ export default function TableActions({
     armFocus();
     setOpen(null);
   };
-  const item = (action: TableAction): JSX.Element => (
+  const item = (action: MenuAction): JSX.Element => (
     <MenuItem className="menu-item" key={action} id={action}>
       {t(ITEM_KEYS[action])}
     </MenuItem>
@@ -106,7 +109,7 @@ export default function TableActions({
             className="menu"
             disabledKeys={definedBy === null ? [] : ["drop"]}
             onAction={(key) => {
-              setOpen(key as TableAction);
+              setOpen([...KEEPING, ...DROPPING].find((action) => action === key) ?? null);
             }}
             {...(definedBy === null ? {} : { "aria-describedby": note })}
           >

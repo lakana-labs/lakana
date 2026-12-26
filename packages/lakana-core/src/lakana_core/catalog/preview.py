@@ -23,7 +23,7 @@ from lakana_core import sql_dialect
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
 from lakana_core.catalog.identity import live_table
 from lakana_core.errors import ConflictError, NotFoundError, PermissionDenied
-from lakana_core.identifiers import NamespacePath, TableRef, shown
+from lakana_core.identifiers import NamespacePath, TableRef, command_word, shown
 from lakana_core.models import (
     Environment,
     Namespace,
@@ -85,7 +85,8 @@ def preview_of_an_artifact_message(dotted: str, environment: str) -> str:
     """
     return (
         "An artifact holds files, not rows; download it with "
-        f"`lakana artifact download {shown(dotted)} DIRECTORY --env {shown(environment)}`."
+        f"`lakana artifact download {command_word(shown(dotted))} DIRECTORY --env "
+        f"{command_word(shown(environment))}`."
     )
 
 

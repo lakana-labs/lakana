@@ -56,6 +56,7 @@ import {
   type ConditionRow,
   conditionsHelpKey,
   issuerPreset,
+  ISSUER_PRESETS,
   type IssuerPreset,
   issuerWords,
   startingConditions,
@@ -332,14 +333,23 @@ function claimNamedTwice(rows: readonly ConditionRow[]): string | null {
   return null;
 }
 
+/** The sentence for each thing the form can still need. */
+type Need =
+  | "issuerUrlNeeded"
+  | "environmentNeeded"
+  | "repositoryNeeded"
+  | "principalNeeded"
+  | "kindsNeeded"
+  | "conditionsNeeded";
+
 /**
  * Says what the form still needs, in the order of its fields; null when it is complete.
  *
  * @param fields - The form.
  * @returns The key of the sentence, or null.
  */
-function missingKey(fields: Fields): string | null {
-  const needs: [boolean, string][] = [
+function missingKey(fields: Fields): Need | null {
+  const needs: [boolean, Need][] = [
     [fields.issuer === "other" && fields.issuerUrl.trim() === "", "issuerUrlNeeded"],
     [fields.environment === null || fields.environment.trim() === "", "environmentNeeded"],
     [fields.repository === null || fields.repository.trim() === "", "repositoryNeeded"],
@@ -443,12 +453,12 @@ export function RuleDialog({ mode, scopes, onDone, onClose }: RuleDialogProps): 
               orientation="horizontal"
               value={fields.issuer}
               onChange={(value) => {
-                const issuer = value as IssuerPreset;
+                const issuer = ISSUER_PRESETS.find((one) => one === value) ?? "other";
                 set(touched ? { issuer } : { issuer, conditions: startingConditions(issuer) });
               }}
             >
               <Label>{t(`${P}.issuer`)}</Label>
-              {(["github", "gitlab", "other"] as const).map((preset) => (
+              {ISSUER_PRESETS.map((preset) => (
                 <RadioField key={preset} value={preset} className="radio-field">
                   <RadioButton className="radio">
                     {t(`settings.ciTrust.issuers.${preset}`)}

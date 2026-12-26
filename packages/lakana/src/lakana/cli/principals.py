@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 from datetime import date
 from enum import StrEnum
 from typing import Annotated
@@ -60,7 +59,7 @@ def create(
     why = override_reason(override_managed, reason)
     state = state_of(ctx)
     principal = state.client().principals.create(name, principal_type.value, override_reason=why)
-    who = shlex.quote(_output.inline(name))
+    who = _output.shell_word(name)
     _output.done(
         state,
         f"Created {principal_type.value.lower().replace('_', ' ')} {_output.inline(name)}\n"
@@ -189,7 +188,9 @@ def unlink_provider(
     )
     state.client().principals.unlink_provider(name)
     _output.done(state, f"Unlinked {_output.inline(name)} from the identity provider")
-    _output.next_step(state, f"Send them a recovery link: lakana recovery create {name}")
+    _output.next_step(
+        state, f"Send them a recovery link: lakana recovery create {_output.shell_word(name)}"
+    )
 
 
 def register(app: typer.Typer) -> None:

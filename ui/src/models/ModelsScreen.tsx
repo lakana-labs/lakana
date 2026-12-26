@@ -44,7 +44,7 @@ function useModelRef(): ModelRef {
 }
 
 /** The tabs below a model's own address; Overview is the address itself. */
-const TABS_BELOW: readonly string[] = ["versions", "ab-tests"] satisfies readonly ModelTab[];
+const TABS_BELOW: readonly ModelTab[] = ["versions", "ab-tests"];
 
 /**
  * Renders a model's page on the tab the address names, afresh for each model but not for each
@@ -56,10 +56,10 @@ const TABS_BELOW: readonly string[] = ["versions", "ab-tests"] satisfies readonl
 function Model(): JSX.Element {
   const ref = useModelRef();
   const below = useParams()["tab"];
-  if (below !== undefined && !TABS_BELOW.includes(below)) {
+  const tab = below === undefined ? "overview" : TABS_BELOW.find((one) => one === below);
+  if (tab === undefined) {
     return <NotFound />;
   }
-  const tab = (below ?? "overview") as ModelTab;
   return (
     <ModelPage key={`${ref.environment}/${ref.namespace}/${ref.name}`} modelRef={ref} tab={tab} />
   );

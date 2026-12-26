@@ -106,9 +106,9 @@ every surface.
 
 ### A check per surface
 
-Each surface but the stored formats has a generated snapshot that the `conventional` check
-compares with the base branch's, as it does `openapi.json`; the stored formats and the exit codes
-also have a pinned list in a test.
+Each surface but the stored formats and the deep links has a generated snapshot that the
+`conventional` check compares with the base branch's, as it does `openapi.json`; the stored
+formats, the exit codes and the deep links have a pinned list in a test.
 
 - **The snapshots are generated, never edited.** `uv run python scripts/generate_reference.py`
   writes `docs/contract/{sdk,cli,settings,project-files}.json` beside the reference pages
@@ -145,8 +145,11 @@ also have a pinned list in a test.
     generator by name.
 
   Text (help, docstrings, descriptions) is in none of them, so rewording changes no snapshot.
-  Not in them either, so the reviewer judges these: the type of a CLI option's value and the
-  shape of `--output json`; a setting's type is compared only as its text.
+  Not in them either, so the reviewer judges these until the freeze check adds them (#977): the
+  type of a CLI option's value; the shape of `--output json`; what an asset reads from `ctx` (its
+  attributes and the fields of `ctx.run`), which `sdk.json` does not hold; and a log code
+  (`event=<code>`) that is removed, as the test only compares the page with the enum. A setting's
+  type is compared only as its text.
 - **A breaking difference needs `!`.** One step per snapshot runs
   `python3 scripts/contract_diff.py BASE HEAD --require-breaking-title`; its docstring lists what
   is breaking (a removed name, parameter, option or spelling; a parameter made required, moved or
@@ -168,15 +171,27 @@ also have a pinned list in a test.
   ```
 - **Pinned lists.** `packages/lakana-core/tests/test_stored_formats_pinned.py` pins the `lakana.*`
   table properties, the snapshot summary keys, the history columns and the history key's hash, the
-  layout of the artifact store and the version of a notification's payload;
+  layout of the artifact store, and a notification's `json` payload: its version and, for each event,
+  every field with its type (`test_notifications_payload.py` beside it holds the two headers and the
+  signature). A removed, renamed or retyped field fails it, and so does a new one, which
+  is an additive edit of the list; `scripts/tests/test_docs_site.py` holds the page's table of the
+  fields to the same messages. The meaning of a field is checked by review;
   `packages/lakana/tests/cli/test_exit_codes_pinned.py` pins `EXIT_CODES` and the README's table.
   A pull request that changes one edits the list and says in its description whether it is
   breaking.
+- **Deep links.** `docs/site/reference/deep-links.md` names the four addresses of the web interface
+  that are promised. `ui/src/shell/deepLinks.test.tsx` reads them from the page and opens each one,
+  so a changed route fails there; `scripts/tests/test_docs_site.py` pins them, so a change of the
+  page alone, for which the interface's tests do not run, fails too. A new screen's address is not
+  a deep link: adding one to the page is a promise, and the maintainer decides it.
 
-Not covered yet, each with an M12 issue: the MCP tools (a snapshot when M8b builds them, #1009),
-the deep links of the web interface the documentation names (#1010), and, after v1.0.0, a check
-that a removal only takes an item deprecated long enough (#1011). PR D of M12 phase 1 adds the house-rules ratchet over
-these snapshots.
+The house rules (`scripts/house_rules.py`, "The house rules in CI" in `docs/agent/conventions.md`)
+are checked over the same snapshots.
+
+Not covered yet, each with an open issue: the shape of `--output json`, the types, `ctx` and the log
+codes above (#977),
+the MCP tools (a snapshot when M8b builds them, #1009), and, after v1.0.0, a check that a removal
+only takes an item deprecated long enough (#1011).
 
 ## Changelog sections
 

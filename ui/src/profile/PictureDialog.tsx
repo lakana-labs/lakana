@@ -12,6 +12,7 @@ import { ActionDialog } from "../shell/ActionDialog";
 import { PendingButton } from "../shell/PendingButton";
 import { AttemptStatus, useAttempt } from "../sign-in/Attempt";
 import { Avatar, useCurrentPicture } from "./Avatar";
+import type { MessageKey } from "../i18n/messageKey";
 
 /** Properties of {@link PictureDialog}. */
 export interface PictureDialogProps {
@@ -74,7 +75,7 @@ export function PictureDialog({
       setDone(t("profile.saved"));
     });
   };
-  const refuse = (key: string): void => {
+  const refuse = (key: MessageKey): void => {
     setDone(null);
     attempt.run(
       () => Promise.reject(new Error(key)),

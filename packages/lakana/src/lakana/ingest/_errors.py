@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import re
+import shlex
 from collections.abc import Callable
 from typing import ClassVar, ParamSpec, TypeVar
 
@@ -202,8 +203,9 @@ def missing_secret(name: str, key: str, option: str) -> ConnectionSetupError:
         Naming the command, with the task's environment inside a task.
     """
     return ConnectionSetupError(
-        f"`{name}` has no secret with `{key}`; give it one: `lakana connection update {name} "
-        f"--env {task_environment()} {option}` (see `lakana connection update --help`)"
+        f"`{name}` has no secret with `{key}`; give it one: `lakana connection update "
+        f"{shlex.quote(name)} --env {task_environment()} {option}` "
+        "(see `lakana connection update --help`)"
     )
 
 
@@ -213,9 +215,9 @@ def task_environment() -> str:
     Returns
     -------
     str
-        The environment, or ``<environment>`` outside a task.
+        The environment, quoted where a shell needs it, or ``<environment>`` outside a task.
     """
     try:
-        return context.current().environment
+        return shlex.quote(context.current().environment)
     except RuntimeError:
         return "<environment>"

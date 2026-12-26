@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.audit.service import AuditService
 from lakana_core.auth import Securable
-from lakana_core.identifiers import NamespacePath, shown
+from lakana_core.identifiers import NamespacePath, fill_message, shown
 from lakana_core.kept_mark import KeptSeen
 from lakana_core.models import (
     AuditEventType,
@@ -254,7 +254,7 @@ def refused_message(row: Table, table: str, environment: str, check: str | None 
     else:
         template = _KEPT_REFUSED_UNCHECKED if row.kept_unchecked else _KEPT_REFUSED
     refused = template.format(check=_check_part(row, check), run=row.kept_run_id, **names)
-    return f"{refused} {KEPT_WAY_OUT.format(**names)}"
+    return f"{refused} {fill_message(KEPT_WAY_OUT, **names)}"
 
 
 def shown_kept_check(

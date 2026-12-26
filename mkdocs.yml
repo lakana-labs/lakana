@@ -190,6 +190,7 @@ nav:
       - Compatibility:
           - reference/stability.md
           - reference/stored-names.md
+          - reference/deep-links.md
       - API reference:
           # generated:begin api-nav — written by scripts/generate_reference.py; do not edit by hand
           - Command line:

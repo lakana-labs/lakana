@@ -113,13 +113,13 @@ def _triggers_detail(job: Job) -> str:
     lines = []
     for trigger in job.triggers:
         if trigger.kind == "on_demand":
-            lines.append(f"on demand: lakana job run {_output.inline(job.name)}")
+            lines.append(f"on demand: lakana job run {_output.shell_word(job.name)}")
         elif trigger.kind == "deploy":
             lines.append("after each deploy: starts as the deployer")
         elif trigger.kind != "schedule":
             lines.append(_trigger(trigger))
         elif trigger.paused:
-            resume = f"lakana job resume {_output.inline(job.name)}"
+            resume = f"lakana job resume {_output.shell_word(job.name)}"
             lines.append(f"{_trigger(trigger)}; resume it with '{resume}'")
         else:
             lines.append(f"{_trigger(trigger)}; next run {_next_run(job)}".rstrip())
@@ -375,8 +375,8 @@ def pause(ctx: typer.Context, name: _NAME, env: _ENV = None, repo: _REPO = None)
     _output.done(
         state,
         f"Paused {_output.inline(name)} in {_output.inline(environment)}; "
-        f"resume it with 'lakana job resume {_output.inline(name)} --env "
-        f"{_output.inline(environment)}'.",
+        f"resume it with 'lakana job resume {_output.shell_word(name)} --env "
+        f"{_output.shell_word(environment)}'.",
         paused,
     )
 
@@ -451,7 +451,8 @@ def notify_test(ctx: typer.Context, name: _NAME, env: _ENV = None, repo: _REPO =
     if delivery.state == "delivered":
         return
     if state.output != "json":
-        again = f"lakana job notify-test {_output.inline(name)} --env {_output.inline(environment)}"
+        env_word = _output.shell_word(environment)
+        again = f"lakana job notify-test {_output.shell_word(name)} --env {env_word}"
         if delivery.state == "failed":
             typer.echo(notification_state(delivery), err=True)
             typer.echo(
@@ -459,10 +460,7 @@ def notify_test(ctx: typer.Context, name: _NAME, env: _ENV = None, repo: _REPO =
                 err=True,
             )
         else:
-            later = (
-                f"lakana job notification {_output.inline(delivery_id)} "
-                f"--env {_output.inline(environment)}"
-            )
+            later = f"lakana job notification {_output.inline(delivery_id)} --env {env_word}"
             tried = (
                 f"still trying (attempt {delivery.attempts} of {delivery.max_attempts})"
                 if delivery.attempts

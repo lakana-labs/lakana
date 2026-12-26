@@ -800,7 +800,8 @@ def _later_run_profile_check(state: CliState, data_dir: DataDir, url: str) -> st
     if local_profile is None or token is None:
         sys.stderr.write(
             "No 'local' profile found; to start fresh, stop Lakana and run "
-            f"'lakana server reset --local --data-dir {data_dir.root}'\n"
+            "'lakana server reset --local --data-dir "
+            f"{_output.shell_word(str(data_dir.root), 4096)}'\n"
         )
         return None
     old_url = local_profile.get("url")
@@ -862,7 +863,8 @@ def _ensure_dev_environment(state: CliState, data_dir: DataDir, url: str, token:
         sys.stderr.write(
             f"Couldn't check environment 'dev' with profile 'local' ({type(exc).__name__}); "
             "if the profile's token is stale, stop Lakana and run "
-            f"'lakana server reset --local --data-dir {data_dir.root}' to start fresh\n"
+            "'lakana server reset --local --data-dir "
+            f"{_output.shell_word(str(data_dir.root), 4096)}' to start fresh\n"
         )
 
 

@@ -49,6 +49,7 @@ import {
 import { secretUseText } from "./secretUse";
 import { TypedName, typedMatches } from "./TypedName";
 import "./secretStrings";
+import { wordFor } from "../i18n/serverWord";
 
 /** Properties of each secret dialog. */
 export interface SecretDialogProps {
@@ -87,6 +88,17 @@ const KEYS_OF: Readonly<Partial<Record<SecretUseKind, readonly string[]>>> = {
   package_index: ["username", "password"],
   repository: ["token"],
 };
+
+/**
+ * The keys a use reads: null for none, and for a use that names no keys, such as one a newer
+ * server knows and this build does not.
+ *
+ * @param use - The secret's use.
+ * @returns The keys.
+ */
+function keysOf(use: SecretUseKind | null): readonly string[] | null {
+  return use !== null && Object.hasOwn(KEYS_OF, use) ? (KEYS_OF[use] ?? null) : null;
+}
 
 /**
  * The use to send, or null for none.
@@ -181,12 +193,14 @@ function UseFields({ value, onChange, offerNone, checked }: UseFieldsProps): JSX
           }}
         >
           <Label>
-            {t("secrets.useField.target", { kind: t(`secrets.useField.targetKinds.${kind}`) })}
+            {t("secrets.useField.target", {
+              kind: wordFor(t, `secrets.useField.targetKinds.${kind}`, kind),
+            })}
           </Label>
           <Input autoComplete="off" spellCheck={false} />
           <FieldError>
             {t("secrets.useField.targetMissing", {
-              kind: t(`secrets.useField.targetKinds.${kind}`),
+              kind: wordFor(t, `secrets.useField.targetKinds.${kind}`, kind),
             })}
           </FieldError>
         </TextField>
@@ -285,8 +299,8 @@ export function AddSecretDialog({ environment, onDone, onClose }: SecretDialogPr
           checked={checked}
           onChange={(next) => {
             setUse(next);
-            const keys = next.kind === null ? undefined : KEYS_OF[next.kind];
-            if (keys !== undefined) setRows((previous) => withKeys(previous, keys));
+            const keys = keysOf(next.kind);
+            if (keys !== null) setRows((previous) => withKeys(previous, keys));
           }}
         />
         <Actions label={t("secrets.addDialog.submit")} busy={attempt.busy} onClose={onClose} />
@@ -319,8 +333,8 @@ export function RotateSecretDialog({
   const { name } = secret;
   // The values replace every value the secret has: start from the keys its use reads.
   const [rows, setRows] = useState<readonly ValueRow[]>(() => {
-    const keys = secret.use === null ? undefined : KEYS_OF[secret.use];
-    return keys === undefined ? [newRow()] : keys.map((key) => newRow(key));
+    const keys = keysOf(secret.use);
+    return keys === null ? [newRow()] : keys.map((key) => newRow(key));
   });
   const inputs = useValueInputs();
   const [checked, setChecked] = useState(false);

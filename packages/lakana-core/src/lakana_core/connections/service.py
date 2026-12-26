@@ -67,7 +67,7 @@ from lakana_core.errors import (
     PermissionDenied,
     ValidationError,
 )
-from lakana_core.identifiers import shown
+from lakana_core.identifiers import command_word, shown
 from lakana_core.identity.sessions import require_step_up
 from lakana_core.models import (
     LIVE_ENVIRONMENT,
@@ -802,7 +802,7 @@ class ConnectionService:
         if row is None:
             raise NotFoundError(
                 f"environment `{shown(env.name)}` has no connection `{shown(name)}`; "
-                f"`lakana connection list --env {shown(env.name)}` lists them"
+                f"`lakana connection list --env {command_word(shown(env.name))}` lists them"
             )
         return row
 
@@ -1708,7 +1708,8 @@ class ConnectionService:
                 raise ConflictError(
                     f"a test of `{shown(name)}` is already "
                     f"{'queued' if state == 'queued' else 'running'}; see it with "
-                    f"lakana connection test {shown(name)} --env {shown(env.name)} "
+                    f"lakana connection test {command_word(shown(name))} --env "
+                    f"{command_word(shown(env.name))} "
                     f"--id {open_test.id}"
                 )
             test = self._queue_test(p, env, row, scope)
@@ -1922,7 +1923,8 @@ class ConnectionService:
         if test is None:
             raise NotFoundError(
                 f"connection `{shown(name)}` has no test `{shown(str(test_id))}`; "
-                f"`lakana connection test {shown(name)} --env {shown(env.name)}` starts one"
+                f"`lakana connection test {command_word(shown(name))} --env "
+                f"{command_word(shown(env.name))}` starts one"
             )
         return test
 
@@ -2021,7 +2023,8 @@ class ConnectionService:
         """
         return (
             f"environment `{shown(env.name)}` already has a connection `{shown(name)}`; change it "
-            f"with `lakana connection update {shown(name)} --env {shown(env.name)}`"
+            f"with `lakana connection update {command_word(shown(name))} --env "
+            f"{command_word(shown(env.name))}`"
         )
 
     def _commit(self, env: Environment, name: str) -> None:
@@ -2169,7 +2172,7 @@ class ConnectionService:
             f"secrets `{shown(base)}` to `{shown(base)}-{_MAX_SECRET_NUMBER}` all exist in "
             f"`{shown(env.name)}`; give the connection another name, or create it without new "
             "values and ask an administrator to bind a secret to it: `lakana secret bind NAME "
-            f"--env {shown(env.name)} --connection {shown(name)}`"
+            f"--env {command_word(shown(env.name))} --connection {command_word(shown(name))}`"
         )
 
     def _secret_name(self, row: Connection) -> str | None:
@@ -2338,7 +2341,7 @@ class ConnectionService:
         if secret is None:
             raise NotFoundError(
                 f"environment `{shown(env.name)}` has no secret `{shown(name)}`; "
-                f"`lakana secret list --env {shown(env.name)}` lists them"
+                f"`lakana secret list --env {command_word(shown(env.name))}` lists them"
             )
         bind_or_require_named_secrets(
             self._session,
@@ -2358,7 +2361,7 @@ class ConnectionService:
         ):
             raise NotFoundError(
                 f"environment `{shown(env.name)}` has no secret `{shown(name)}` this connection "
-                f"may use; `lakana secret list --env {shown(env.name)}` lists them"
+                f"may use; `lakana secret list --env {command_word(shown(env.name))}` lists them"
             )
         self._let_go(p, env, row, keep=secret.id)
         return secret

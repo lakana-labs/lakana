@@ -24,8 +24,8 @@ from lakana_core.models import (
     MlModelVersion,
     TaskRun,
 )
-from lakana_core.notifications.events import DRIFT
-from lakana_core.notifications.payload import build, facts_for_drift
+from lakana_core.notifications.events import DRIFT, JOB_NOTIFY_EVENTS
+from lakana_core.notifications.payload import PAYLOAD_VERSION, build, facts_for_drift
 
 _MANIFEST = {
     "version": 17,
@@ -261,6 +261,31 @@ def test_each_scoring_asset_and_scoring_set_fires_on_its_own(
     assert told(4, table, "other") == 0
 
 
+@pytest.mark.parametrize("kind", ["feature", "prediction"])
+def test_a_drift_message_says_whether_a_feature_or_a_prediction_moved(
+    catalog: CatalogService, session: Session, principal: PrincipalRef, kind: str
+) -> None:
+    """`kind` is the result's own; no other event has the field."""
+    (version,) = versions(session, 1)
+    task = python_task_run(session, principal.id, asset="gold.scores")
+    marker = profile_row(session, version, amounts(), task=task)
+    result = new_result(
+        marker, version, kind=kind, column="amount", state="fired", now=NOW, profile_id=marker.id
+    )
+    session.add(result)
+    session.commit()
+    (delivery,) = queue_drift_notifications(
+        session, environment_id=marker.environment_id, results=[result], now=NOW
+    )
+    facts = facts_for_drift(session, delivery, "dev", "d-1")
+    sent = {
+        event: json.loads(build("json", event, facts)[0]) for event in (*JOB_NOTIFY_EVENTS, "test")
+    }
+    assert {event: data["kind"] for event, data in sent.items() if "kind" in data} == {
+        "drift": kind
+    }
+
+
 def test_a_drift_message_names_the_model_version_and_run(
     catalog: CatalogService, session: Session, principal: PrincipalRef
 ) -> None:
@@ -277,10 +302,14 @@ def test_a_drift_message_names_the_model_version_and_run(
     facts = facts_for_drift(session, delivery, "dev", "d-1")
     command = f"lakana model drift list gold.m --env dev --run {task.run_id}"
     data = json.loads(build("json", DRIFT, facts)[0])
-    assert {k: data[k] for k in ("event", "model", "version", "pointer", "run_id", "command")} == {
+    said = ("event", "signal", "columns", "model", "version", "model_version", "pointer", "run_id")
+    assert {k: data[k] for k in (*said, "command")} == {
         "event": "drift",
+        "signal": "drift",
+        "columns": ["amount"],
         "model": "gold.m",
-        "version": 1,
+        "version": PAYLOAD_VERSION,
+        "model_version": 1,
         "pointer": "champion",
         "run_id": str(task.run_id),
         "command": command,

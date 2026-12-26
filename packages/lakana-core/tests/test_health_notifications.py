@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -50,7 +51,8 @@ from lakana_core.models import (
     TaskRun,
     TaskStatus,
 )
-from lakana_core.notifications.payload import facts_for_health
+from lakana_core.notifications.events import JOB_NOTIFY_EVENTS
+from lakana_core.notifications.payload import build, facts_for_health
 from lakana_core.projects.manifest import JobNotify
 
 _FIRED_AT = datetime(2026, 11, 3, 6, 0, tzinfo=UTC)
@@ -923,6 +925,21 @@ def test_a_value_that_did_not_fit_is_told_without_values(
     )
 
 
+@pytest.mark.parametrize("state", ["fired", "no_metrics"])
+def test_a_health_message_says_whether_the_signal_fired_or_could_not_be_judged(
+    catalog: CatalogService, session: Session, state: str
+) -> None:
+    """`state` is the row's own, also for a table's drift; no other event has the field."""
+    delivery = _fired(session, "drift", "amount", *_DRIFT, state=state)
+    facts = facts_for_health(session, delivery, "dev", delivery.id)
+    sent = {
+        event: json.loads(build("json", event, facts)[0]) for event in (*JOB_NOTIFY_EVENTS, "test")
+    }
+    assert {event: data["state"] for event, data in sent.items() if "state" in data} == {
+        "health": state
+    }
+
+
 def test_one_message_names_up_to_ten_columns_of_a_check(
     catalog: CatalogService, session: Session
 ) -> None:
@@ -959,7 +976,10 @@ def test_one_message_names_up_to_ten_columns_of_a_check(
             )
         )
     session.commit()
-    alert = facts_for_health(session, delivery, "dev", delivery.id).alert
+    facts = facts_for_health(session, delivery, "dev", delivery.id)
+    data = json.loads(build("json", "health", facts)[0])
+    assert (data["signal"], data["columns"]) == ("null_rate", [f"c{n:03}" for n in range(200)])
+    alert = facts.alert
     assert alert.startswith(
         "silver.orders: health signal null_rate of c000, c001, c002, c003, c004, c005, c006, "
         "c007, c008, c009 and 190 more could not be judged: the commit's files carry no counts "

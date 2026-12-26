@@ -194,7 +194,7 @@ def unreachable_message(state: CliState, exc: LakanaConnectionError) -> str:
     found = f"Could not reach profile {name!r} at {shown} ({reason})."
     if address == NO_SCHEME:
         return (
-            f"{found} Give the whole address: lakana login --profile {name} "
+            f"{found} Give the whole address: lakana login --profile {_output.shell_word(name)} "
             "--url http://HOST:PORT, or https:// for a server with TLS."
         )
     if not others:
@@ -202,7 +202,7 @@ def unreachable_message(state: CliState, exc: LakanaConnectionError) -> str:
             f"{found} Start that instance, or add a profile for another one with "
             "lakana login --profile NAME --url URL."
         )
-    other = others[0]
+    other = _output.shell_word(others[0])
     return (
         f"{found} Start that instance, or use another profile: lakana --profile {other} "
         f"COMMAND, or make it the default with lakana profile use {other} "

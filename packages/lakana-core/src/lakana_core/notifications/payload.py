@@ -32,7 +32,7 @@ from lakana_core.catalog.health_signals import (
 )
 from lakana_core.drift.alerts import model_result_alert
 from lakana_core.drift.notify import values_withheld
-from lakana_core.identifiers import NOTIFY_FORMATS, NamespacePath
+from lakana_core.identifiers import NOTIFY_FORMATS, NamespacePath, command_word
 from lakana_core.models import (
     CheckOutcome,
     CheckResult,
@@ -61,7 +61,7 @@ _UNFINISHED_NEXT = (
     "to do next"
 )
 
-PAYLOAD_VERSION = 1
+PAYLOAD_VERSION = 2
 """The `version` of the `json` payload; raised only by a change that breaks a receiver."""
 
 FORMATS = NOTIFY_FORMATS
@@ -121,10 +121,21 @@ class Facts:
         For the ``health`` event: the table whose signal fired; empty otherwise.
     alert
         For the ``health`` and ``drift`` events: the alert text; empty otherwise.
+    signal
+        For the ``health`` event: the signal's name; ``drift`` for the ``drift`` event; empty
+        otherwise.
+    state
+        For the ``health`` event: the signal's state, ``fired``, or ``no_metrics`` when a blocking
+        signal could not be judged; empty otherwise.
+    columns
+        For the ``health`` and ``drift`` events: every column the message is about; empty for a
+        signal of the whole table.
     model
         For the ``drift`` event: the model whose drift fired; empty otherwise.
     version
         For the ``drift`` event: the model version; `None` otherwise.
+    kind
+        For the ``drift`` event: whether a ``feature`` or a ``prediction`` moved; empty otherwise.
     pointer
         For the ``drift`` event: the pointer the run scored through, if it named one.
     """
@@ -145,8 +156,12 @@ class Facts:
     checks_unfinished: tuple[str, ...] = ()
     table: str = ""
     alert: str = ""
+    signal: str = ""
+    state: str = ""
+    columns: tuple[str, ...] = ()
     model: str = ""
     version: int | None = None
+    kind: str = ""
     pointer: str | None = None
 
     @property
@@ -160,13 +175,15 @@ class Facts:
             `table` is set; ``lakana model drift list MODEL --env ENV --run RUN`` when `model`
             is set.
         """
+        env = command_word(self.environment)
         if self.model:
             return (
-                f"lakana model drift list {self.model} --env {self.environment} --run {self.run_id}"
+                f"lakana model drift list {command_word(self.model)} --env {env} "
+                f"--run {self.run_id}"
             )
         if self.table:
-            return f"lakana table health {self.table} --env {self.environment}"
-        return f"lakana runs show {self.run_id} --env {self.environment}"
+            return f"lakana table health {command_word(self.table)} --env {env}"
+        return f"lakana runs show {self.run_id} --env {env}"
 
     @property
     def finished(self) -> str:
@@ -359,10 +376,13 @@ def facts_for_health(
     ).one()
     table = f"{NamespacePath.parse(path)}.{name}"
     repository = session.get(Repository, row.repository_id)
+    columns = [] if signal.column_name is None else [signal.column_name]
     alert = None
     if signal.state == "no_metrics":
         # A blocking signal its commit could not judge: the text names no value. A row without
         # a reason is one whose number did not fit what is stored.
+        others = _unjudged_siblings(session, signal)
+        columns += others
         reason = signal.observed.get("reason") if isinstance(signal.observed, dict) else None
         alert = f"{table}: " + unjudged_text(
             signal.signal,
@@ -371,7 +391,7 @@ def facts_for_health(
             reason if isinstance(reason, str) else "unstorable",
             table,
             environment,
-            others=_unjudged_siblings(session, signal),
+            others=others,
         )
     elif not _values_withheld(session, signal):
         try:
@@ -410,6 +430,9 @@ def facts_for_health(
         delivery_id=str(delivery_id),
         table=table,
         alert=alert,
+        signal=signal.signal,
+        state=signal.state,
+        columns=tuple(columns),
     )
 
 
@@ -465,8 +488,11 @@ def facts_for_drift(
         failed_checks=(),
         delivery_id=str(delivery_id),
         alert=alert,
+        signal="drift",
+        columns=(result.column_name,),
         model=model,
         version=result.version,
+        kind=result.kind,
         pointer=result.pointer,
     )
 
@@ -561,7 +587,7 @@ def build(fmt: str, event: str, facts: Facts) -> tuple[bytes, dict[str, str]]:
 
 
 def _json(event: str, facts: Facts) -> dict[str, Any]:
-    """Build the `json` payload.
+    """Build the `json` payload, with `None` for a fact the event does not have.
 
     Parameters
     ----------
@@ -582,30 +608,51 @@ def _json(event: str, facts: Facts) -> dict[str, Any]:
         "job": facts.job,
         "environment": facts.environment,
         "repository": facts.repository,
-        "commit": facts.commit,
-        "run_id": facts.run_id,
-        "trigger": facts.trigger,
-        "finished_at": facts.finished,
-        "status": facts.status,
-        "failed_tasks": list(facts.failed_tasks),
+        "commit_sha": facts.commit or None,
+        "run_id": facts.run_id or None,
+        "trigger": facts.trigger or None,
+        "finished_at": facts.finished or None,
+        "status": facts.status or None,
+        "failed_assets": list(facts.failed_tasks),
         "failed_checks": list(facts.failed_checks),
         "command": facts.command,
     } | (
         ({"reference_check_failed": True} if facts.reference_check_failed else {})
         | ({"columns_changed": list(facts.columns_changed)} if facts.columns_changed else {})
         | ({"checks_unfinished": list(facts.checks_unfinished)} if facts.checks_unfinished else {})
-        | ({"table": facts.table, "alert": facts.alert} if event == "health" else {})
+        | (
+            {"table": facts.table, "state": facts.state, **_signal(facts)}
+            if event == "health"
+            else {}
+        )
         | (
             {
                 "model": facts.model,
-                "version": facts.version,
+                "model_version": facts.version,
+                "kind": facts.kind,
                 "pointer": facts.pointer,
-                "alert": facts.alert,
+                **_signal(facts),
             }
             if event == "drift"
             else {}
         )
     )
+
+
+def _signal(facts: Facts) -> dict[str, Any]:
+    """Build the fields that say what a ``health`` or ``drift`` message is about.
+
+    Parameters
+    ----------
+    facts
+        The facts.
+
+    Returns
+    -------
+    dict
+        The signal, its columns and the alert.
+    """
+    return {"signal": facts.signal, "columns": list(facts.columns), "alert": facts.alert}
 
 
 def _title(event: str, facts: Facts) -> str:

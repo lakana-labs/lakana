@@ -115,7 +115,7 @@ from lakana_core.audit.content import stored_query_text
 from lakana_core.audit.service import AuditService
 from lakana_core.auth import Securable
 from lakana_core.db import rowcount
-from lakana_core.identifiers import shown
+from lakana_core.identifiers import command_word, shown
 from lakana_core.log_events import LogEvent, log_event
 from lakana_core.models import (
     AttemptOutcome,
@@ -786,7 +786,7 @@ def _log_checks_unfinished(session: Session, transition: TaskTransition) -> None
         transition.run_id,
         MAX_CHECK_CLAIMS,
         transition.run_id,
-        shown(asset),
+        command_word(shown(asset)),
         extra=log_event(LogEvent.CHECKS_UNFINISHED),
     )
 

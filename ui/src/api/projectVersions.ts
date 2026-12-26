@@ -27,6 +27,14 @@ export interface VersionAssetOut {
   readonly path?: string;
   /** How it is materialized, such as `table` or `view`. */
   readonly materialize?: string;
+  /** What it makes: a `table` (also when missing, and for a view), an `artifact` or a `model`. */
+  readonly output?: string;
+  /**
+   * How a run writes the table, such as `replace` or `merge`; a newer one is shown as sent. A view
+   * and an artifact carry one too, which means nothing for them. A version from an older release
+   * may lack it.
+   */
+  readonly write?: string;
   /** Its metadata from the file's header, values that look like credentials hidden. */
   readonly metadata?: Readonly<Record<string, unknown>> | null;
   /** Its SQL; only in the answer of {@link getVersionSource} for this asset, when shown. */

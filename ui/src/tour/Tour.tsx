@@ -13,7 +13,8 @@ import { Link } from "react-router";
 
 import { getGetStarted, type GetStartedStepId } from "../api";
 import { isReleaseVersion } from "../home/links";
-import { STEP_WAYS } from "../home/ways";
+import { wayOf } from "../home/ways";
+import { wordFor } from "../i18n/serverWord";
 import type { ShippedArea } from "../shell/areas";
 import { DOCS_URL, HOW_TO_URL, TUTORIAL_URL } from "../shell/docs";
 import { useInterfaceState } from "../shell/InterfaceState";
@@ -75,13 +76,16 @@ interface NextStepProps {
  * @param props - The step and the end of the tour.
  * @param props.id - The step.
  * @param props.onLeave - Ends the tour.
- * @returns The sentence with its link.
+ * @returns The sentence with its link; nothing for a step without one.
  */
-function NextStep({ id, onLeave }: NextStepProps): JSX.Element {
+function NextStep({ id, onLeave }: NextStepProps): JSX.Element | null {
   const { t } = useTranslation();
-  const way = STEP_WAYS[id];
+  const way = wayOf(id);
+  if (way === null) return null;
   const label =
-    id === "connect_repository" ? t("tour.connectFirst") : t(`home.getStarted.steps.${id}.action`);
+    id === "connect_repository"
+      ? t("tour.connectFirst")
+      : wordFor(t, `home.getStarted.steps.${id}.action`, id);
   return (
     <p>
       {t("tour.nextStep")}{" "}
@@ -237,7 +241,11 @@ export function Tour({ areas, welcome, onClose }: TourProps): JSX.Element {
   const folded = useFolded();
   const getStarted = useResource(getGetStarted);
   const list = getStarted.data;
-  const next = list?.complete === false ? list.steps.find((step) => !step.done)?.id : undefined;
+  const next =
+    list?.complete === false
+      ? // A step a newer server adds has no link here; the next one that has is named instead.
+        list.steps.find((step) => !step.done && wayOf(step.id) !== null)?.id
+      : undefined;
 
   const end = useCallback(() => {
     const record = async (): Promise<void> => {

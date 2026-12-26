@@ -55,8 +55,9 @@ Reference states exact facts, to look up, and does not teach.
 
 ## Compatibility
 
-- [The stability promise](stability.md): what Lakana promises about the REST API, the SDK, the command line, the project files, the settings and the stored formats from v1.0.0, what counts as breaking on each, how a removal is announced, which versions work together and which names are reserved.
+- [The stability promise](stability.md): what Lakana promises about the REST API, the SDK, the command line, the project files, the settings, the stored formats and the deep links from v1.0.0, what counts as breaking on each, how a removal is announced, which versions work together and which names are reserved.
 - [Stored names](stored-names.md): every `lakana.*` name Lakana writes into a table's properties and snapshots, what it holds and who writes it.
+- [Deep links](deep-links.md): the four addresses in the web interface that another system can store, with their parameters: a table, a run, a query and a model version.
 
 ## API reference
 

@@ -23,6 +23,7 @@ from lakana_core.catalog.query_service import (
     refuse_batch_rows,
 )
 from lakana_core.errors import ConflictError, NotFoundError, ResultGoneError, ValidationError
+from lakana_core.identifiers import command_word, shown
 from lakana_core.models import QueryOrigin, QueryRun, QueryRunStatus, WriteMode
 from lakana_core.result_size import MAX_SCHEMA_BYTES
 from lakana_core.runs.waiting import WaitReason
@@ -1163,7 +1164,8 @@ def get_query_result(
         raise ConflictError(
             f"Query {query_id} {_NO_RESULT_CLAUSES[run.write_mode]}, so it has no result rows to "
             "download. "
-            f"See what it did with: lakana query status {query_id} --env {env}"
+            f"See what it did with: lakana query status {query_id} --env "
+            f"{command_word(shown(env))}"
         )
     if result_format != "json":
         if limit is not None or offset is not None:

@@ -14,31 +14,27 @@ import type { ModelDriftSummaryOut } from "../api/models";
 import { wordFor } from "../i18n/serverWord";
 import { StatusLabel } from "../status/StatusLabel";
 import "./modelStrings";
-
-/** The pointers with a word of their own: roles, so each is a quiet pill, never a tinted one. */
-const POINTERS: ReadonlySet<string> = new Set(["champion", "challenger"]);
+import type { MessageKey } from "../i18n/messageKey";
 
 /**
  * A known value's quiet pill, or a value a newer server sends as `other`, named as sent.
  *
- * @param props - The value, its key and the values with a word.
+ * @param props - The value and its key.
  * @param props.value - The server's value.
  * @param props.prefix - The key its word sits under, such as `models.words.pointer`.
- * @param props.known - The values with a word.
  * @returns The pill.
  */
 function NamedPill({
   value,
   prefix,
-  known,
 }: {
   readonly value: string;
-  readonly prefix: string;
-  readonly known: ReadonlySet<string>;
+  readonly prefix: MessageKey;
 }): JSX.Element {
   const { t } = useTranslation();
-  return known.has(value) ? (
-    <span className="pill pill-neutral">{t(`${prefix}.${value}`)}</span>
+  const word = `${prefix}.${value}`;
+  return i18next.exists(word) ? (
+    <span className="pill pill-neutral">{t(word)}</span>
   ) : (
     <StatusLabel kind="other" value={value} />
   );
@@ -52,11 +48,8 @@ function NamedPill({
  * @returns The pill.
  */
 export function PointerPill({ pointer }: { readonly pointer: string }): JSX.Element {
-  return <NamedPill value={pointer} prefix="models.words.pointer" known={POINTERS} />;
+  return <NamedPill value={pointer} prefix="models.words.pointer" />;
 }
-
-/** The A/B test states with a quiet pill of their own; Running has the running glyph. */
-const QUIET_STATUSES: ReadonlySet<string> = new Set(["ended"]);
 
 /**
  * An A/B test's state as a pill: Running with the running glyph, Ended quiet, any other state as
@@ -71,7 +64,7 @@ export function TestStatus({ status }: { readonly status: string }): JSX.Element
   if (status === "running") {
     return <StatusLabel kind="running" label={t("models.words.status.running")} />;
   }
-  return <NamedPill value={status} prefix="models.words.status" known={QUIET_STATUSES} />;
+  return <NamedPill value={status} prefix="models.words.status" />;
 }
 
 /**

@@ -870,6 +870,15 @@ describe("ConnectionForm, edit", () => {
     expect(screen.queryByLabelText("password")).not.toBeInTheDocument();
   });
 
+  it("shows a stored setting it has no word for as sent", async () => {
+    renderEdit({ ...STORED, settings: { ...STORED.settings, tls: "post-quantum" } });
+
+    const tls = await screen.findByRole("button", { name: /^tls/ });
+
+    expect(tls).toHaveAccessibleName(expect.stringContaining("post-quantum") as string);
+    expect(tls).not.toHaveTextContent("connections.tls");
+  });
+
   it("says a kind it does not know cannot be edited here, with no form", async () => {
     renderEdit({ ...MANAGING, kind: "kafka" as never });
 

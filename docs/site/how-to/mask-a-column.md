@@ -348,7 +348,8 @@ encryption, and it does not cover the following.
   a fixed text when the value must not be reconstructed.
 - **Copies.** A write run copies what its author sees. If an unmasked person writes the real values
   into another table, that table has no mask until you create one; and a person who is masked writes
-  only masked values.
+  only masked values. The same goes for a table a project derives from this one ([A policy stays on
+  its table](../reference/access-file.md#a-policy-stays-on-its-table)).
 - **People who can change masks.** The administrators who may create and revoke masks may take them
   away. An administrator is masked too, if a mask names them: nothing is exempt from the masks that
   apply to a person. A compromised administrator account is not a case Lakana defends against.

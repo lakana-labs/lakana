@@ -15,7 +15,7 @@ import { useJobsFilter } from "./useJobsFilter";
 export const STATE_CHOICES = ["all", "queued,running", "succeeded", "failed", "cancelled"] as const;
 
 /** A choice of the State menu. */
-type StateChoice = (typeof STATE_CHOICES)[number];
+export type StateChoice = (typeof STATE_CHOICES)[number];
 
 /** The choices of the Trigger menu, each the address's `trigger`; `all` is no narrowing. */
 export const TRIGGER_CHOICES = ["all", "schedule", "on_demand", "deploy"] as const;
@@ -24,7 +24,7 @@ export const TRIGGER_CHOICES = ["all", "schedule", "on_demand", "deploy"] as con
 const OLD_TRIGGERS: readonly (string | null)[] = ["manual", "api"];
 
 /** A choice of the Trigger menu. */
-type TriggerChoice = (typeof TRIGGER_CHOICES)[number];
+export type TriggerChoice = (typeof TRIGGER_CHOICES)[number];
 
 /** Each filter's default, which the address holds as no parameter. */
 const DEFAULTS: Readonly<Record<string, string>> = {

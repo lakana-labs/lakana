@@ -68,7 +68,7 @@ from lakana_core.grants.service import (
     held_admin_ids,
     lapsed_issuer_reason,
 )
-from lakana_core.identifiers import HIDDEN_CHARACTER_CATEGORIES
+from lakana_core.identifiers import HIDDEN_CHARACTER_CATEGORIES, command_word
 from lakana_core.identity.link_withdrawal import withdraw_open_links
 from lakana_core.identity.notices import NoticeService
 from lakana_core.identity.oidc_flows import ProviderIdentity
@@ -144,7 +144,8 @@ def not_operator_recovery(name: str) -> str:
     """
     return (
         f"{name!r} holds or has held the administrator role, so only the server operator can "
-        f"recover the account: run `lakana recovery create {name}` with the bootstrap token "
+        f"recover the account: run `lakana recovery create {command_word(name)}` with the "
+        "bootstrap token "
         "where the server runs."
     )
 
@@ -166,7 +167,8 @@ def already_set_up(bootstrap_name: str) -> str:
     return (
         "Already set up: the first administrator has a passkey, even if it stopped working "
         "after a change of the public address. The server operator recovers the account: run "
-        f"`lakana recovery create {bootstrap_name}` with the bootstrap token where the server "
+        f"`lakana recovery create {command_word(bootstrap_name)}` with the bootstrap token where "
+        "the server "
         "runs."
     )
 

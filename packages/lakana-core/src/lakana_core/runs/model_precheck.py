@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
 from lakana_core.catalog.columns import stored_columns
 from lakana_core.errors import ValidationError
-from lakana_core.identifiers import TableRef
+from lakana_core.identifiers import TableRef, fill_message
 from lakana_core.models import LIVE_ENVIRONMENT, Environment
 from lakana_core.projects.checks import CheckSpec, GeneratedFrom
 from lakana_core.projects.history_columns import VALID_FROM, VALID_TO, added_columns
@@ -318,8 +318,8 @@ def _key_problem(
     if generated.history:
         for column in added_columns(spec.table):
             if column not in own:
-                return HISTORY_COLUMN_MISSING.format(
-                    table=spec.table, column=column, environment=environment
+                return fill_message(
+                    HISTORY_COLUMN_MISSING, table=spec.table, column=column, environment=environment
                 )
     return None
 

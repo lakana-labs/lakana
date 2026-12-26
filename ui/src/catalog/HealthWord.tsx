@@ -8,6 +8,7 @@ import type { JSX } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { HealthSummaryOut } from "../api";
+import { wordFor } from "../i18n/serverWord";
 import { StatusGlyph } from "../status/StatusGlyph";
 import { statusOf, type StatusKind } from "../status/status";
 
@@ -35,9 +36,8 @@ export interface HealthWordProps {
  */
 export function HealthWord({ summary }: HealthWordProps): JSX.Element {
   const { t } = useTranslation();
-  const word = t(`catalog.health.${summary.item === "" ? summary.state : summary.item}`, {
-    defaultValue: summary.text,
-  });
+  const said = summary.item === "" ? summary.state : summary.item;
+  const word = wordFor(t, `catalog.health.${said}`, summary.text);
   const described =
     summary.others > 0 ? t("catalog.healthMore", { word, count: summary.others }) : null;
   return (

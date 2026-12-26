@@ -293,7 +293,7 @@ def test_a_maintenance_run_past_its_deadline_stops_between_steps_and_the_next_ru
     assert run.error_cause == QueryErrorCause.TIMEOUT.value
     assert run.error_message is not None
     assert "LAKANA_RUN__MAINTENANCE_TIMEOUT" in run.error_message
-    assert "lakana table maintain dev gold.daily" in run.error_message
+    assert "`lakana table maintain gold.daily --env dev`" in run.error_message
     assert run.maintenance is not None
     assert len(run.maintenance["report"]["snapshots_expired"]) == 2
     assert run.maintenance["report"]["stopped"] is True

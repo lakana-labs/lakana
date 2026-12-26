@@ -310,11 +310,11 @@ def _outcome_lines(tables: list[ModelComparison], environment: str) -> str:
     if not tables:
         return _NO_OUTCOMES + "\n"
     lines = ["Outcome comparisons:"]
-    env_word = shlex.quote(_output.inline(environment))
+    env_word = _output.shell_word(environment)
     for table in tables:
         by = f" by {', '.join(table.by)}" if table.by else ""
         lines.append(f"  {_output.inline(table.table)}  {_output.inline(table.kind + by)}")
-        preview = shlex.quote(_output.inline(table.table))
+        preview = _output.shell_word(table.table)
         lines.append(f"    lakana table preview {preview} --env {env_word}")
     return "\n".join(lines) + "\n"
 

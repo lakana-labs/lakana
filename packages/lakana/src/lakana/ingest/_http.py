@@ -23,6 +23,7 @@ import json
 import math
 import random
 import re
+import shlex
 import ssl
 import time
 import zlib
@@ -171,7 +172,8 @@ def header_value(name: str, key: str, value: str) -> str:
         raise ConnectionSetupError(
             f"the secret's `{key}` of `{name}` holds a line break, another control character or "
             "a character outside ASCII, which an HTTP header cannot carry; store it again: "
-            f"`lakana connection update {name} --env {task_environment()} --password-stdin`"
+            f"`lakana connection update {shlex.quote(name)} --env "
+            f"{task_environment()} --password-stdin`"
         )
     return value
 
@@ -246,8 +248,9 @@ def transport_failure(name: str, host: str, error: httpx.HTTPError) -> IngestErr
     if certificate_refused(error):
         return SourceRefused(
             f"`{name}`: the server's certificate is not trusted for `{shown}`. Give the "
-            f"connection your CA: `lakana connection update {name} --env {environment} "
-            "--ca-file ca.pem`, or add it to the workers' trust bundle (LAKANA_RUN__CA_BUNDLE)."
+            f"connection your CA: `lakana connection update {shlex.quote(name)} --env "
+            f"{environment} --ca-file ca.pem`, or add it to the "
+            "workers' trust bundle (LAKANA_RUN__CA_BUNDLE)."
         )
     if isinstance(error, httpx.ProxyError):
         status = proxy_status(error)
@@ -577,7 +580,7 @@ class ClientCredentials:
                 raise SourceRefused(
                     f"`{self.name}`: the token endpoint `{where}` refused the client credentials "
                     f"(HTTP {status}). Check client_id and the secret with `lakana connection "
-                    f"test {self.name} --env {environment}`."
+                    f"test {shlex.quote(self.name)} --env {environment}`."
                 )
             if status != 200 and status < 500 and status not in (408, 429):
                 raise SourceRefused(
@@ -898,8 +901,9 @@ def client_for(conn: Connection) -> httpx.Client:
     except ssl.SSLError:
         raise ConnectionSetupError(
             f"the CA certificate of `{conn.name}` or the workers' trust bundle holds no PEM "
-            f"certificate; give the connection your CA: `lakana connection update {conn.name} "
-            f"--env {task_environment()} --ca-file ca.pem`, and check LAKANA_RUN__CA_BUNDLE"
+            f"certificate; give the connection your CA: `lakana connection update "
+            f"{shlex.quote(conn.name)} --env {task_environment()} --ca-file ca.pem`, "
+            "and check LAKANA_RUN__CA_BUNDLE"
         ) from None
     except OSError as exc:
         raise UsageError(

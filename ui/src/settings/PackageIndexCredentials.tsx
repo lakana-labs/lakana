@@ -88,11 +88,7 @@ export function PackageIndexCredentials({ index }: PackageIndexCredentialsProps)
                       </span>
                     </td>
                     <td>
-                      <ServerState
-                        glyphs={KINDS}
-                        word={(state) => t(`${P}.states.${state}`)}
-                        value={row.state}
-                      />
+                      <ServerState glyphs={KINDS} prefix={`${P}.states`} value={row.state} />
                     </td>
                   </tr>
                 ))}
