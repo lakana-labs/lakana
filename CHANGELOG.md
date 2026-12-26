@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.26.0](https://github.com/lakana-labs/lakana/compare/v0.25.0...v0.26.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* The `json` message of a job has new field names and sends `null` for a field without a value, and a `VALUES` list takes only `ORDER BY`, `LIMIT` and `OFFSET`. See the upgrade notes.
+* Some changes to policies, tables, retentions, administrators and repositories need the `ADMIN` role, creating a mask can answer 409, and a task token needs an environment that exists. See the upgrade notes.
+* Renamed settings are refused under their old names, the web interface is on by default, deprecated keys of `lakana.yaml` and old name forms are refused, and the upgrade stops while the database holds one of them. Replace `compose.yaml` before you change `.env`, and run `lakana-server check-upgrade` first. See the upgrade notes.
+* **cli:** With `--output json`, lists print an object with `items` and `next_cursor` instead of an array, and exit codes have one meaning each. The SDK and the command line refuse a server address with a query or a fragment. See the upgrade notes for every changed field, name and code.
+* **sdk:** The SDK's `list()` methods return one page, `iter()` yields every item, and the `list_all`, `list_page` and `iter_all` variants are gone. The environment is the first argument, and optional arguments go by keyword. See the upgrade notes for the old and new calls.
+* **server:** Several values and fields of the REST API have one spelling now: principal types, lineage directions, job states, the run trigger `on_demand`, `is_key`, and snapshot ids as text. A job's schedule is only in `triggers`. See "One spelling for every value" in the upgrade notes for the old and new values.
+* **server:** Every list of the REST API answers `{items, next_cursor}`, 100 entries by default and at most 1,000. Follow `next_cursor` until it is null; the header `X-Next-Cursor` and the search's `offset` are gone. A 0.25 SDK or command line is refused: upgrade both together with the server. See "Every list has one shape and one paging" in the upgrade notes.
+* **server:** Error answers of the REST API no longer have `type`; compare `code`. `detail` is always text, and field errors are in `problems`. Limits of one person answer 429 instead of 503 or 409, and two DELETE routes answer 204. The SDK raises new exception classes for 400, 408, 410, 429 and a busy server, and `error_type` is removed. The command line exits 13 for a failed run and 14 for a timeout. See "One error body, final statuses and exit codes" in the upgrade notes.
+
+### Features
+
+* **cli:** one JSON shape, one set of names and one meaning for every exit code ([#1171](https://github.com/lakana-labs/lakana/issues/1171)) ([9eaa0cd](https://github.com/lakana-labs/lakana/commit/9eaa0cde404c4ee03df79f6186d0e5d794f86f81))
+* final stored names, the versions behind every result, and changes only an administrator makes ([#1173](https://github.com/lakana-labs/lakana/issues/1173)) ([b6eb771](https://github.com/lakana-labs/lakana/commit/b6eb771fdd260113180eb20f173ba79ead1e8064))
+* one name for every setting, and an upgrade that stops while old forms are left ([#1172](https://github.com/lakana-labs/lakana/issues/1172)) ([fc2bacf](https://github.com/lakana-labs/lakana/commit/fc2bacf7af8812ae853f85c924838f39c0859573))
+* **sdk:** one way to page, the environment first, and public names for every type ([#1170](https://github.com/lakana-labs/lakana/issues/1170)) ([e5f4bdf](https://github.com/lakana-labs/lakana/commit/e5f4bdf6d4fef17a2291f780b4411168f8b2d6cd))
+* **server:** every list answers items and next_cursor, and pages the same way ([#1168](https://github.com/lakana-labs/lakana/issues/1168)) ([c6b1124](https://github.com/lakana-labs/lakana/commit/c6b1124e65530ed2024aa2f76dd4418ece4b6a9c))
+* **server:** one error body with a stable code, and an SDK exception per kind of answer ([#1166](https://github.com/lakana-labs/lakana/issues/1166)) ([80ded54](https://github.com/lakana-labs/lakana/commit/80ded54fa0fffcaa2059c535d71b346cfbbcb90b))
+* **server:** one spelling for every value of the REST API, and declared value sets ([#1169](https://github.com/lakana-labs/lakana/issues/1169)) ([edefceb](https://github.com/lakana-labs/lakana/commit/edefceb9dd5f889056a0b8bdd8a759b89c890378))
+* the full stability promise, and a clearer json message for jobs ([#1182](https://github.com/lakana-labs/lakana/issues/1182)) ([89be01b](https://github.com/lakana-labs/lakana/commit/89be01b83b7a9a6fa91b2383cf9b5e45588e2c25))
+
+
+### Documentation
+
+* name the upgrade notes of 0.26.0 and mark M12 as built ([#1186](https://github.com/lakana-labs/lakana/issues/1186)) ([5407d8d](https://github.com/lakana-labs/lakana/commit/5407d8d024883789a5ee43f51915bcd467119c38))
+
+
+### Dependencies
+
+* update the base images, i18next and the interface's tools ([#1184](https://github.com/lakana-labs/lakana/issues/1184)) ([640bcd8](https://github.com/lakana-labs/lakana/commit/640bcd876267ebca7895d5ed4e664841ed83d28e))
+
 ## [0.25.0](https://github.com/lakana-labs/lakana/compare/v0.24.0...v0.25.0) (2026-12-24)
 
 
