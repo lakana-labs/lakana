@@ -131,13 +131,15 @@ M8d, data modelling (#249), shipped with 0.22.0 (see the
 [notes for 0.22.0](upgrades.md#notes-for-0220)), and M7, the web interface and sign-in, with 0.23.1
 (0.23.0 was tagged but never published; see the
 [notes for 0.23.0](upgrades.md#notes-for-0230)). M8, machine learning (#13), was completed with
-0.25.0 (see the [notes for 0.25.0](upgrades.md#notes-for-0250)). The next elements are M12,
-M8b, M8c, M9, M11, M10, M13 and the release candidates that lead to v1.0.0.
+0.25.0 (see the [notes for 0.25.0](upgrades.md#notes-for-0250)). M12, the stable contract (#980),
+was completed with 0.26.0, which collects most of its breaking changes (see the
+[notes for 0.26.0](upgrades.md#notes-for-0260)). The next elements are M8b, M8c, M9, M11, M10,
+M13 and the release candidates that lead to v1.0.0.
 
 ## To v1.0.0
 
 The order up to v1.0.0 is: M6 ingestion (built), M8d data modelling (built), M7 web interface
-and sign-in (built), M8 machine learning (built), M12 (under way), M8b,
+and sign-in (built), M8 machine learning (built), M12 stable contract (built), M8b,
 M8c, M9, M11, M10, M13, and then the release candidates. The plan was changed on 2026-12-06:
 M12 and M13 are new, M10 is now security only, and v1.0.0 comes later than planned before.
 There is no public beta: the 0.x releases are on PyPI for anyone to try, but Lakana has no active
@@ -225,13 +227,13 @@ interface.
     to an A/B test, and runs end to end as M8's exit test; a safe model format for forecasting
     libraries (#978); and the run's own details for task code, as `ctx.run` (#979). See
     [Machine learning in Lakana](machine-learning.md) for why it is built this way.
-8. **M12, stable contract (under way).** The written stability promise for every public
+8. **M12, stable contract (built).** The written stability promise for every public
     surface (#966), and every surface brought to it before v1.0.0. The first phase ran beside M8: the rules, reserved
     names, open value lists, the rule for a client and a server of different versions, and room
-    kept for later features. The second phase comes after M8 and before M8b: one shape for lists,
+    kept for later features. The second phase came after M8 and shipped with 0.26.0: one shape for lists,
     with paging, a stable error code, the SDK and the CLI made consistent, settings names,
-    deprecated forms removed, and the web interface on by default. Done when every surface
-    matches the promise and the freeze check (#977) finds nothing left to change.
+    deprecated forms removed, and the web interface on by default. The freeze
+    check in M13 (#977) compares every surface with the promise once more.
 9. **M8b, agents.** An MCP server so AI agents can operate Lakana under the same authorization
     and audit as a person. It is built on the SDK after M12, and its tools fall under the
     stability promise. The server exposes the graph queries of M8d (lineage, impact and
