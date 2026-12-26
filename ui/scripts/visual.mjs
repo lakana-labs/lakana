@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
  * since the arm64 build's Chromium draws other pixels.
  */
 export const IMAGE =
-  "mcr.microsoft.com/playwright:v1.65.1-noble@sha256:766137e2d9caad4744187e53cdc89320ba6f2eb57cff097374020944b44dd0a9";
+  "mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e4815b5ff11cda4a541946976a4d75be8ad3aa034198628327e1e251067d79e";
 
 /** The platform of IMAGE, asked for explicitly on every host. */
 const PLATFORM = "linux/amd64";
