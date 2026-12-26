@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import time
 import unicodedata
 
 import pytest
 import sqlglot
 import sqlglot.errors
+from scripts.test_support.cpu_time import cpu_time_under
 from sqlglot import exp
 
 from lakana_core.errors import SqlPosition, SqlRefusal
@@ -139,10 +139,9 @@ def test_a_huge_whitespace_operator_returns_at_once_and_stays_bounded() -> None:
     """N1: no pattern may cost more than linear time on text sqlglot echoes back."""
     error = _error("SELECT 1 FROM t |> '" + " " * 200_000 + "'")
 
-    started = time.monotonic()
-    message = describe_syntax_error(error)
+    with cpu_time_under(2):
+        message = describe_syntax_error(error)
 
-    assert time.monotonic() - started < 2
     assert len(message) <= MAX_MESSAGE_CHARS
     assert _unsafe(message) == []
 
@@ -188,10 +187,9 @@ def test_a_recursion_error_reads_as_nesting_too_deep() -> None:
 
 def test_reducing_class_names_costs_the_same_whatever_the_caller_cut() -> None:
     """D: the function bounds its own input, so a caller that forgets to cut is still safe."""
-    started = time.monotonic()
-    reduced = _reduce_class_names("<class 'a.B'>" * 400_000)
+    with cpu_time_under(2):
+        reduced = _reduce_class_names("<class 'a.B'>" * 400_000)
 
-    assert time.monotonic() - started < 2
     assert len(reduced) <= 2000
 
 

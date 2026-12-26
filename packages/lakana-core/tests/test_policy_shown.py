@@ -310,7 +310,7 @@ def test_a_read_past_its_time_gives_no_fields_without_waiting_for_storage(
     released = threading.Event()
 
     def hang(*_args: object) -> None:
-        released.wait(5)
+        released.wait(30)
 
     started = time.monotonic()
     with mock.patch.object(current_fields, "read_metadata", side_effect=hang):
@@ -319,7 +319,7 @@ def test_a_read_past_its_time_gives_no_fields_without_waiting_for_storage(
         )
     released.set()
     assert found is None
-    assert time.monotonic() - started < 0.5
+    assert time.monotonic() - started < 20  # the storage hangs for 30
     assert "did not answer within" in caplog.text
 
 

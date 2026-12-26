@@ -548,7 +548,7 @@ def test_a_recording_that_hangs_is_abandoned_after_the_timeout(
     release.set()
     assert order == ["kill", "exit"]
     assert "took more than" in caplog.text
-    assert elapsed < 2.0
+    assert elapsed < 20  # the record hangs for 30
 
 
 # -- recording ---------------------------------------------------------------------------------

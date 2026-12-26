@@ -11,13 +11,13 @@ import io
 import random
 import string
 import tarfile
-import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import re2
+from scripts.test_support.cpu_time import cpu_time_of, cpu_time_under
 
 from lakana_core.projects.credential_rules import RULE_SET, Rule, rule_set
 from lakana_core.projects.credential_scan import (
@@ -204,11 +204,10 @@ def test_allow_patterns(pattern: str, path: str, allowed: bool) -> None:
 
 def test_a_hostile_allow_pattern_cannot_stall_a_match() -> None:
     """The reviewer's pattern, that took 69 s with a backtracking regex, and a far longer one."""
-    started = time.perf_counter()
-    assert not glob_matches("assets/" + "*a" * 12 + "b", "assets/" + "a" * 40 + ".sql")
-    assert not glob_matches("assets/" + "*a" * 240 + "b", "assets/" + "a" * 2000 + ".sql")
-    assert not glob_matches("/".join(["**"] * 200) + "/x", "/".join(["a"] * 2000))
-    assert time.perf_counter() - started < 2.0
+    with cpu_time_under(2.0):
+        assert not glob_matches("assets/" + "*a" * 12 + "b", "assets/" + "a" * 40 + ".sql")
+        assert not glob_matches("assets/" + "*a" * 240 + "b", "assets/" + "a" * 2000 + ".sql")
+        assert not glob_matches("/".join(["**"] * 200) + "/x", "/".join(["a"] * 2000))
 
 
 def _random(
@@ -248,10 +247,9 @@ def test_a_file_dense_with_findings_is_scanned_in_bounded_time(
     """Hundreds of findings in 16 KiB (growth with the size is the slow test below)."""
     draw = random.Random(1)
     text = "".join(line(draw) for _ in range(1_000))[: 16 * 1024]
-    started = time.perf_counter()
-    found = scan_text("assets/a.sql", text)
-    assert len(found) > 300
-    assert time.perf_counter() - started < 5.0
+    with cpu_time_under(5.0):
+        found = scan_text("assets/a.sql", text)
+        assert len(found) > 300
 
 
 def _best_time(text: str) -> float:
@@ -267,12 +265,7 @@ def _best_time(text: str) -> float:
     float
         Seconds.
     """
-    times = []
-    for _ in range(2):
-        started = time.perf_counter()
-        scan_text("assets/a.sql", text)
-        times.append(time.perf_counter() - started)
-    return min(times)
+    return min(cpu_time_of(lambda: scan_text("assets/a.sql", text)) for _ in range(2))
 
 
 @pytest.mark.slow
@@ -287,9 +280,9 @@ def test_the_scan_time_grows_linearly_with_the_findings() -> None:
     """
     draw = random.Random(1)
     lines = "".join(f"key={_random(draw, 14)}\n" for _ in range(80_000))[: 1024 * 1024]
-    started = time.perf_counter()
-    assert len(scan_text("assets/a.sql", lines)) > 30_000
-    whole = time.perf_counter() - started
+    found: list[Finding] = []
+    whole = cpu_time_of(lambda: found.extend(scan_text("assets/a.sql", lines)))
+    assert len(found) > 30_000
     assert whole / _best_time(lines[: 256 * 1024]) < 7.0
     draw = random.Random(2)
     line = " ".join(f"key={_random(draw, 14)}" for _ in range(26_000))[: 256 * 1024]
@@ -300,9 +293,8 @@ def test_one_long_line_dense_with_findings_is_scanned_in_bounded_time() -> None:
     """A line's allowlists and excuse are checked once, however many findings it holds."""
     draw = random.Random(2)
     text = " ".join(f"key={_random(draw, 14)}" for _ in range(1_000))[: 16 * 1024]
-    started = time.perf_counter()
-    assert len(scan_text("assets/a.sql", text)) > 300
-    assert time.perf_counter() - started < 5.0
+    with cpu_time_under(5.0):
+        assert len(scan_text("assets/a.sql", text)) > 300
 
 
 def test_dropping_generic_findings_takes_n_log_n() -> None:
@@ -311,10 +303,9 @@ def test_dropping_generic_findings_takes_n_log_n() -> None:
         Finding("a", 1, "generic-api-key" if number % 2 else "aws-access-token", start, start + 5)
         for number, start in enumerate(range(0, 1_000_000, 10))
     ]
-    started = time.perf_counter()
-    kept = _drop_generic(found)
-    assert len(kept) == 100_000
-    assert time.perf_counter() - started < 2.0
+    with cpu_time_under(2.0):
+        kept = _drop_generic(found)
+        assert len(kept) == 100_000
     covered = [Finding("a", 1, "aws-access-token", 0, 10), Finding("a", 1, "generic-api-key", 2, 8)]
     assert _drop_generic(covered) == covered[:1]
 
@@ -331,9 +322,8 @@ def test_a_scan_of_a_hostile_file_of_1_mib_is_bounded() -> None:
     """Every keyword on one line, then lines of dashes: the reviewer's file, at 1 MiB."""
     keywords = " ".join(word for rule in rule_set().rules for word in rule.keywords)
     text = keywords + "\n" + ("-" * 1023 + "\n") * 1000
-    started = time.perf_counter()
-    scan_text("assets/a.sql", text)
-    assert time.perf_counter() - started < 10.0
+    with cpu_time_under(10.0):
+        scan_text("assets/a.sql", text)
 
 
 def test_global_and_rule_allowlists_and_rule_paths_are_honoured() -> None:

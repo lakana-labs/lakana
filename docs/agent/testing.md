@@ -233,6 +233,19 @@ busy machine, `lakana-server` and `lakana-worker` 7 each, `scripts` 3, `lakana` 
   passed, and `scripts/coverage_gate.py` accepted the merged report. Python
   3.11 at `-n 4`: 154 s, peak 4.77 GB.
 
+### A test's result depends neither on the order nor on a stalled runner
+
+On 26 December 2026 the full run before 0.26.0 failed twice in a row, each time in another test
+whose code was right. Three rules came out of it:
+
+- **Bound processor time, not elapsed time, for code that computes:** `cpu_time_under(seconds)` in
+  `scripts/test_support/cpu_time.py`. A runner can stall for seconds.
+- **A test that something is not waited for** needs elapsed time. Let the thing hang for 30 s, end
+  it with an event, and allow 20 s, not half a second.
+- **Load what a memory or time test needs before it measures.** Run such a test on its own once: the
+  first test of a process pays for the imports of all that follow. `packages/conftest.py` fixes
+  Typer's choice of a terminal for the same reason, which it makes once per process.
+
 ### The CLI tests share one app (#101)
 
 `invoke` in `packages/lakana/tests/cli/conftest.py` runs the CLI in-process. Typer turns an app

@@ -16,6 +16,9 @@ __all__ = ["_writable_temp_trees", "pytest_collection_modifyitems", "pytest_conf
 # A checkout has no built interface, and a server that should serve one without its files does not
 # start. Tests of the interface turn it on with a stand-in build.
 os.environ.setdefault("LAKANA_UI__ENABLED", "false")
+# Typer decides once, when its renderer is first loaded, whether GitHub Actions is a terminal; the
+# width of an error then depended on which test of the process came first.
+os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
 
 @pytest.fixture(autouse=True)
