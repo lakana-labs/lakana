@@ -2,7 +2,7 @@ name: CI
 
 # Three tiers (docs/agent/testing.md, "CI tiers"). Every pull request runs the lean one; the full
 # one (the integration jobs, `docs-examples`, `five-minute`, `compose-smoke`, the 3.11
-# unit run) runs every night when `main` changed, by hand before a release (`workflow_dispatch`),
+# unit run) runs three nights a week when `main` changed, by hand before a release (`workflow_dispatch`),
 # and the integration part (integration.yml) also on a pull request that carries the label
 # `ci:integration`.
 on:
@@ -14,7 +14,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "30 2 * * *"
+    - cron: "30 2 * * 2,4,6"   # Tuesday, Thursday and Saturday, 02:30 UTC
   workflow_dispatch:
 
 # One run per ref and event: a push to `main` must not cancel the night's run, nor the other way
