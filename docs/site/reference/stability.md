@@ -128,6 +128,11 @@ no longer read what an earlier one of the same major version wrote.
 table, a new field in a catalog row, a new [column type](#open-lists), and a higher Iceberg format version of a
 table that has a column of a type which needs it.
 
+A column may be listed as `binary` only because Lakana does not support its real type yet, such as a
+geometry in an external Parquet file or in the result of a SQL asset. When a later release supports
+that type, the column may get it, and this counts as additive too. A column whose real type is
+`binary` keeps it.
+
 A table's Iceberg format version is not part of the promise. A later release may write a table in a
 higher version than 2 when one of its columns has a type that version 2 does not have, such as a
 geometry. An engine that reads the table through the Iceberg REST catalog must then support that

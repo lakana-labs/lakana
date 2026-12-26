@@ -426,8 +426,8 @@ the night's run.
 ## What CI runs, and when
 
 GitHub Actions time is a cost, so CI has three tiers. A pull request runs the **lean** tier, which
-holds every required check. The **full** tier, which holds everything else, runs every night, by
-hand before a release, and in part for a pull request that asks for it. See "CI tiers" below
+holds every required check. The **full** tier, which holds everything else, runs three nights a
+week, by hand before a release, and in part for a pull request that asks for it. See "CI tiers" below
 for the reasons and the release gate.
 
 `ci.yml` has one `changes` job that decides what the rest runs. Every doubt, every error and
@@ -443,7 +443,7 @@ every missing output of it means "the lean tier".
 | Release pull request (branch `release-please--*`) | as for a documentation-only one; `release gate` fails until a full run succeeded on its head commit (below) |
 | Push to `main`: the squash merge of an up-to-date pull request whose last run was green | `lint`, `docs`, `time budgets` (the rest was just tested on the same tree) |
 | Push to `main`: anything else (a direct push, a re-run that failed, any doubt) | the lean tier |
-| Nightly (02:30 UTC), when `main` changed since the last successful nightly | the full tier (below), and `time budgets` |
+| Nightly (Tuesday, Thursday and Saturday, 02:30 UTC), when `main` changed since the last successful nightly | the full tier (below), and `time budgets` |
 | Nightly, nothing new on `main` | nothing but `changes` and `time budgets` |
 | Manual run (`workflow_dispatch`) on a branch | the full tier on that branch |
 
@@ -609,7 +609,7 @@ breaks: another Python version, another OS, the services, the examples. So (22 D
 2. **The full tier**: `unit (3.11)` with `test (3.11)`,
    `integration / integration (services)`, `(python assets)` and `(docker)`,
    `integration / docs-examples (examples)` with `integration / docs-examples`, `compose-smoke` and `five-minute`. It runs
-   - **every night at 02:30 UTC, only if `main` changed**: the `tier` step of `changes` compares
+   - **on Tuesday, Thursday and Saturday at 02:30 UTC, only if `main` changed**: the `tier` step of `changes` compares
      `main`'s head with the head of the last successful scheduled run of `ci.yml`; if they are
      the same, every job skips (the run says so and costs about a minute), and any doubt runs the
      full tier. The lean tier is not repeated: every commit on `main` came through a pull
@@ -685,8 +685,8 @@ the branch name in its own job, not from `changes`, so a failed `changes` job ca
 
 **Pull requests that need the full tier** (a change to `Dockerfile*`, the packaging, the
 worker's isolation or the compose files) carry the label `ci:integration`; `compose-smoke`,
-`five-minute` and the 3.11 run wait for the night, and `main` is fixed the next day
-if one fails. A red night is the next thing to fix.
+`five-minute` and the 3.11 run wait for the next nightly run, and `main` is
+fixed the day after one fails. A red night is the next thing to fix.
 
 **A red `ci:integration` run does not block the merge.** `integration / ...` and
 `integration-label / ...` are not required checks, so GitHub lets a pull request merge on red
