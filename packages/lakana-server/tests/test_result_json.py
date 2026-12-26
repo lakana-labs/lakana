@@ -3,7 +3,6 @@
 import ast
 import collections
 import json
-import time
 import uuid
 from collections.abc import Callable
 from decimal import Decimal
@@ -13,6 +12,7 @@ from types import ModuleType
 import pyarrow as pa
 import pyarrow.compute as pc
 import pytest
+from scripts.test_support.cpu_time import cpu_time_under
 
 from lakana_server import result_json
 from lakana_server.result_json import CELL_BUDGET, MAX_TYPE_CHARS, PAGE_BUDGET, json_page
@@ -756,9 +756,8 @@ def test_the_labels_of_nested_lists_are_cut_once() -> None:
     """A page of lists of lists cuts a label once, however many elements name it."""
     codes = pa.repeat(pa.scalar(0, pa.int8()), 1_000 * 101 * 101)
     labels = pa.DictionaryArray.from_arrays(codes, pa.array(["x" * 16_000]))
-    start = time.perf_counter()
-    _, parsed = page(pa.table({"c": list_of(list_of(labels, 101), 101)}))
-    assert time.perf_counter() - start < 2
+    with cpu_time_under(2):
+        _, parsed = page(pa.table({"c": list_of(list_of(labels, 101), 101)}))
     assert parsed["rows"][0] == [{"cut": True}]
 
 

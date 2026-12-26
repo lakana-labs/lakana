@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import base64
 import gzip
+import importlib
 import itertools
 import json
 import secrets
 import ssl
-import time
 import tracemalloc
 import zlib
 from collections.abc import Iterator, Mapping
@@ -18,6 +18,7 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
+from scripts.test_support.cpu_time import cpu_time_under
 from sdk_tls_fixture import Answer, Authority, Exchange, make_authority, scripted
 
 from lakana import _usage, context
@@ -1141,17 +1142,15 @@ def test_bytes_after_the_end_of_a_gzip_stream_are_refused_at_once() -> None:
         stream=_Chunks(chunks),
         request=httpx.Request("GET", "https://api.test/items"),
     )
-    started = time.monotonic()
     tracemalloc.start()
     try:
-        with pytest.raises((SourceRefused, OverflowError)):
+        with cpu_time_under(0.5), pytest.raises((SourceRefused, OverflowError)):
             _http.read_capped(response, _CAP, "api")
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
 
     assert peak < 4 * _CAP
-    assert time.monotonic() - started < 0.5
 
 
 def test_raw_bytes_count_against_the_cap_too() -> None:
@@ -1225,6 +1224,9 @@ def test_files_read_stops_a_compressed_file_at_its_cap(
 
     with scripted(authority, tmp_path, answer) as server:
         _http_task(server.base, authority)
+        # The first read of a process loads these: 15 MiB that are not the file's.
+        importlib.import_module("httpcore")
+        importlib.import_module("polars")
         tracemalloc.start()
         try:
             with pytest.raises(CapExceeded, match=r"more than max_file_bytes \(1048576\)"):

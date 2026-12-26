@@ -6,7 +6,6 @@ import email.message
 import io
 import json
 import re
-import time
 import urllib.error
 import urllib.request
 from datetime import UTC, datetime, timedelta
@@ -16,6 +15,7 @@ import pytest
 import yaml
 
 from scripts import check_base_digests as check
+from scripts.test_support.cpu_time import cpu_time_under
 
 ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 11, 30, 3, 0, tzinfo=UTC)
@@ -137,9 +137,8 @@ def test_a_from_line_names_its_image_tag_and_digest() -> None:
 
 def test_a_line_that_is_no_pin_is_read_in_linear_time() -> None:
     """Code scanning flagged a nested repetition in the pattern; a long odd line is no pin."""
-    started = time.perf_counter()
-    assert check.parse_pins("FROM " + "!/" * 50_000 + "\n", "Dockerfile") == []
-    assert time.perf_counter() - started < 1
+    with cpu_time_under(1):
+        assert check.parse_pins("FROM " + "!/" * 50_000 + "\n", "Dockerfile") == []
 
 
 @pytest.mark.parametrize(

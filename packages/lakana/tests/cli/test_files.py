@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import time
 import tracemalloc
 import uuid
 from decimal import Decimal
@@ -14,6 +13,7 @@ import pyarrow.feather as feather
 import pyarrow.ipc as ipc
 import pyarrow.parquet as pq
 import pytest
+from scripts.test_support.cpu_time import cpu_time_under
 
 from lakana._models import Column
 from lakana.cli import _files
@@ -442,19 +442,14 @@ def test_conform_accepts_an_integer_source_cast_to_a_floating_target() -> None:
 def test_conform_casts_a_million_row_decimal_column_quickly(tmp_path: Path) -> None:
     """Fix round 2, finding 2: the decimal exactness check is vectorized, not a Python loop.
 
-    A generous bound (well under the ~0.7s/1M-rows a Python `zip(...to_pylist())`
-    loop would take) so CI doesn't flake, while still catching a regression
-    back to a row-by-row check.
+    The check takes about 0.015 s; a Python loop over the rows takes 0.3 s and more.
     """
     path = tmp_path / "t.parquet"
     pq.write_table(pa.table({"amount": pa.array([1.5] * 1_000_000, pa.float64())}), path)
     table = _files.read_table(path, "parquet")
 
-    started = time.perf_counter()
-    _files.conform(table, [Column("amount", "decimal(10,2)", True)])
-    elapsed = time.perf_counter() - started
-
-    assert elapsed < 2.0
+    with cpu_time_under(0.2):
+        _files.conform(table, [Column("amount", "decimal(10,2)", True)])
 
 
 def test_read_table_parses_a_csv_with_the_given_column_types(tmp_path: Path) -> None:

@@ -1482,17 +1482,19 @@ def test_decode_arrow_stream_refuses_schema_over_1000_columns() -> None:
 
 
 def test_decode_arrow_stream_stops_at_max_arrays_before_decoding_every_batch() -> None:
-    """Many one-row batches past `max_arrays` are refused quickly, not after decoding all."""
-    schema = pa.schema([pa.field("id", pa.int64(), nullable=False)])
-    batches = [pa.RecordBatch.from_pydict({"id": [i]}, schema=schema) for i in range(20_000)]
-    body = _ipc_stream_bytes_multi_batch(schema, batches)
+    """The batches past `max_arrays` are not decoded: here they cannot be, and go unnoticed."""
+    name = pa.schema([pa.field("name", pa.string(), nullable=False)])
+    number = pa.schema([pa.field("name", pa.int64(), nullable=False)])
+    good = [pa.RecordBatch.from_pydict({"name": ["ab"]}, schema=name)] * 10
+    # A number has a buffer less than a string: under the schema of strings its batch is broken.
+    broken = pa.RecordBatch.from_pydict({"name": [1]}, schema=number).serialize().to_pybytes()
+    end = b"\xff\xff\xff\xff\x00\x00\x00\x00"
+    body = _ipc_stream_bytes_multi_batch(name, good).removesuffix(end) + broken * 10 + end
 
-    start = time.monotonic()
     with pytest.raises(PayloadTooLargeError, match="array"):
         _decode_arrow_stream(pa.py_buffer(body), max_bytes=10**9, max_arrays=5)
-    elapsed = time.monotonic() - start
-
-    assert elapsed < 2.0, f"took {elapsed:.2f}s -- looks like every batch was still decoded"
+    with pytest.raises(ValidationError):
+        _decode_arrow_stream(pa.py_buffer(body), max_bytes=10**9, max_arrays=10**9)
 
 
 def test_decode_arrow_stream_combines_chunks_before_returning() -> None:
