@@ -1037,12 +1037,12 @@ def test_a_read_that_hangs_does_not_hold_up_the_end_of_the_query(
     release = threading.Event()
     monkeypatch.setattr("lakana_worker.pipeline._CANCEL_WATCH_JOIN_SECONDS", 0.05)
     monkeypatch.setattr(
-        "lakana_worker.pipeline._cancel_requested", lambda *a, **k: release.wait(5) and False
+        "lakana_worker.pipeline._cancel_requested", lambda *a, **k: release.wait(30) and False
     )
     try:
         started = time.monotonic()
         assert run_one(session, run_id, AllowAllAuthorization()) is None
-        assert time.monotonic() - started < 3
+        assert time.monotonic() - started < 20
         assert len(_pollers()) == 1  # still blocked in its read
         run = session.get(QueryRun, run_id)
         assert run is not None and run.status is QueryRunStatus.SUCCEEDED
@@ -1060,13 +1060,13 @@ def test_the_callable_the_supervisor_asks_never_waits_for_the_database(
     run_id = _run(session, principal.id, "SELECT 1 AS x")
     release = threading.Event()
     monkeypatch.setattr(
-        "lakana_worker.pipeline._cancel_requested", lambda *a, **k: release.wait(1) and False
+        "lakana_worker.pipeline._cancel_requested", lambda *a, **k: release.wait(30) and False
     )
     try:
         with pipeline._watching_for_cancel(session, run_id) as requested:
             started = time.monotonic()
             assert [requested() for _ in range(5)] == [False] * 5
-            assert time.monotonic() - started < 0.5
+            assert time.monotonic() - started < 20  # the read hangs for 30
             release.set()
     finally:
         release.set()

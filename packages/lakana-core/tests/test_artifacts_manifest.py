@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-import time
 
 import pytest
+from scripts.test_support.cpu_time import cpu_time_under
 
 from lakana_core.artifacts.manifest import (
     ArtifactManifest,
@@ -607,20 +607,17 @@ def test_validating_a_manifest_at_the_file_count_limit_is_fast() -> None:
     assert max(len(p.encode()) for p in paths) <= 1024
     document = _doc([_file(p, 1, hashlib.sha256(p.encode()).hexdigest()) for p in paths])
     limits = ManifestLimits.from_config(ArtifactsConfig())
-    started = time.perf_counter()
-    manifest = parse_manifest(document, limits)
-    elapsed = time.perf_counter() - started
+    with cpu_time_under(60):
+        manifest = parse_manifest(document, limits)
     assert manifest.file_count == 10_000
     # About 1 s untraced; under coverage's C tracer 5 s on a desktop and 13 s on a CI runner
     # that shares two cores between two test processes. The limit is there to catch
     # work that grows with the square of the file count, which takes minutes.
-    assert elapsed < 60.0, f"validation took {elapsed:.1f}s"
 
 
 def test_validating_many_flat_and_colliding_paths_is_fast() -> None:
     flat = sorted((f"f{i:05d}" + "y" * 1000 for i in range(10_000)), key=lambda p: p.encode())
-    started = time.perf_counter()
-    assert paths_problem(flat) is None
-    clash = [*flat, "F00000" + "y" * 1000]
-    assert paths_problem(clash) is not None
-    assert time.perf_counter() - started < 10.0
+    with cpu_time_under(10):
+        assert paths_problem(flat) is None
+        clash = [*flat, "F00000" + "y" * 1000]
+        assert paths_problem(clash) is not None

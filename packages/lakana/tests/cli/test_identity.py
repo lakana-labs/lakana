@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 from conftest import FakeApi, invoke, make_state
+from typer import rich_utils
 
 _BOB = {
     "name": "bob",
@@ -51,6 +52,11 @@ def test_principal_create_refuses_an_unknown_type_and_names_the_two(tmp_path: Pa
     result = invoke(make_state(tmp_path, FakeApi()), "principal", "create", "bob", "--type", "bot")
     assert result.exit_code == 2
     assert "'USER', 'SERVICE_ACCOUNT'" in result.stderr and "service-account" not in result.stderr
+
+
+def test_an_error_keeps_its_width_whichever_test_loads_the_renderer_first() -> None:
+    """Left to Typer, the refusal above wrapped at 80 columns in some CI runs."""
+    assert rich_utils.FORCE_TERMINAL is False
 
 
 def test_principal_list_get_and_deactivate(tmp_path: Path) -> None:

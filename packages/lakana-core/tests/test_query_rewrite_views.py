@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable
 
 import pytest
+from scripts.test_support.cpu_time import cpu_time_under
 
 from lakana_core.errors import SqlRefusal, ValidationError
 from lakana_core.query_rewrite import (
@@ -279,13 +279,11 @@ def test_expansion_is_capped_against_reference_blowup() -> None:
         looked_up.append(dotted)
         return lookup(dotted)
 
-    started = time.monotonic()
-    with pytest.raises(ValidationError, match=f"more than {MAX_EXPANDED_VIEWS}"):
+    refused = pytest.raises(ValidationError, match=f"more than {MAX_EXPANDED_VIEWS}")
+    with cpu_time_under(10), refused:
         expand_views("SELECT id FROM gold.v1", counting_lookup)
-    elapsed = time.monotonic() - started
 
     assert len(looked_up) <= MAX_EXPANDED_VIEWS + fanout, len(looked_up)
-    assert elapsed < 10.0, f"expansion took {elapsed:.3f}s; the cap must fail fast, not hang"
 
 
 @pytest.mark.parametrize(

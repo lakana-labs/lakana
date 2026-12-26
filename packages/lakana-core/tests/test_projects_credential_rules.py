@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import math
-import time
 from importlib import resources
 
 import re2
+from scripts.test_support.cpu_time import cpu_time_under
 
 from lakana_core.projects.credential_rules import (
     GITLEAKS_SHA256,
@@ -67,9 +67,8 @@ def test_a_scan_of_a_hostile_file_takes_linear_time() -> None:
     okta = rules["okta-access-token"].regex
     assert okta is not None
     text = "okta" * (256 * 1024)
-    started = time.perf_counter()
-    assert list(okta.finditer(text)) == []
-    assert time.perf_counter() - started < 5.0
+    with cpu_time_under(5.0):
+        assert list(okta.finditer(text)) == []
 
 
 def test_entropy_is_shannons_in_bits() -> None:

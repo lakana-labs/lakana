@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
+from scripts.test_support.cpu_time import cpu_time_under
 
 from lakana_core.jobs.cron import (
     _fires_after,
@@ -259,13 +260,10 @@ def test_the_count_of_a_window_equals_a_one_by_one_count(
 
 
 def test_a_year_of_minutes_is_counted_quickly_and_exactly() -> None:
-    import time
-
-    started = time.monotonic()
-    window = fire_times_between(
-        "* * * * *", "Europe/Berlin", utc(2025, 12, 31, 23, 0), utc(2026, 12, 31, 23, 0)
-    )
-    assert time.monotonic() - started < 10.0
+    with cpu_time_under(10):
+        window = fire_times_between(
+            "* * * * *", "Europe/Berlin", utc(2025, 12, 31, 23, 0), utc(2026, 12, 31, 23, 0)
+        )
     # real time: 365 days of 1440 minutes, whatever the clock did
     assert window.count == 365 * 24 * 60
     assert len(window.times) == 100

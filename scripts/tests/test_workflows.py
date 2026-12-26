@@ -2784,6 +2784,7 @@ _PYTHON_ASSETS_EXCLUDED = (
 )
 
 POLARS_EXCLUDED = {
+    "packages/lakana/tests/test_ingest_http.py": "only loads it, before a test measures memory",
     "packages/lakana-server/tests/test_python_assets_integration.py": _PYTHON_ASSETS_EXCLUDED,
     "packages/lakana-server/tests/test_python_assets_models_integration.py": (
         _PYTHON_ASSETS_EXCLUDED
