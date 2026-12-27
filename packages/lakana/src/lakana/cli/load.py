@@ -158,7 +158,8 @@ def _ndjson(path: Path, data: bytes) -> pa.Table:
     Raises
     ------
     CliError
-        For text that is not UTF-8 or nests deeper than the helpers read (exit 8).
+        For text that is not UTF-8, nests deeper than the helpers read, or that pyarrow cannot
+        read (exit 8).
     """
     from lakana.ingest._formats import MAX_NESTING, nested_deeper
 
@@ -170,7 +171,22 @@ def _ndjson(path: Path, data: bytes) -> pa.Table:
             8,
             kind="FileError",
         )
-    return pajson.read_json(pa.BufferReader(data))
+    try:
+        return pajson.read_json(pa.BufferReader(data))
+    except pa.ArrowInvalid as exc:
+        # Arrow explains a column that changes its type or comes twice, but not these limits.
+        limits = (
+            ""
+            if "Column(" in str(exc)
+            else ". Each line must be one JSON object of at most 1,000,000 bytes, without NaN, "
+            "Infinity or a whole number below -2^63 or of 2^64 or more"
+        )
+        raise CliError(
+            f"Could not read {_output.inline(path.name)} as ndjson: "
+            f"{_output.inline(str(exc))}{limits}",
+            8,
+            kind="FileError",
+        ) from None
 
 
 def _with_extra(path: Path, data: bytes, fmt: str, sheet: str | None, header_row: int) -> pa.Table:

@@ -62,7 +62,9 @@ A location is a directory under `raw/` and a file pattern, such as `raw/orders/*
 `--format` says how to read the files; every file of a table has the same format.
 
 - `csv`: comma-separated values with a header row, which names the columns.
-- `json`: one JSON object per line (often `.jsonl`); the keys name the columns.
+- `json`: one JSON object per line (often `.jsonl`); the keys name the columns. In the file the columns are
+  taken from, a line may have at most 1,000,000 bytes and hold no `NaN`, `Infinity` or whole number
+  below -2^63 or of 2^64 or more.
 - `parquet`: Parquet files, which carry their own columns and types.
 
 ## A name a deployed project declares

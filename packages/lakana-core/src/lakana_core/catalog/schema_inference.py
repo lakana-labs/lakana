@@ -172,7 +172,13 @@ def infer_schema(sample_bytes: bytes, file_format: str) -> dict[str, str]:
         return {field.name: str(field.type) for field in schema}
     except (pyarrow.ArrowException, OSError, UnicodeDecodeError) as exc:
         # Arrow's own text can quote the file's values, so it is not passed on.
+        hint = (
+            " Each line must be one JSON object of at most 1,000,000 bytes, without NaN, Infinity "
+            "or a whole number below -2^63 or of 2^64 or more; all text must be UTF-8."
+            if file_format == "json"
+            else " Column names must be UTF-8."
+        )
         raise ValidationError(
             f"The first matching file cannot be read as {file_format}, so its columns are not "
-            "known. Check the file and `format`; column names must be UTF-8."
+            f"known. Check the file and `format`.{hint}"
         ) from exc

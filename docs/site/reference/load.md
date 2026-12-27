@@ -60,7 +60,7 @@ What the command does, in order:
 | CSV | `.csv` | pyarrow, with each column's type inferred, as `lakana table append` reads it |
 | Parquet | `.parquet`, `.pq` | pyarrow |
 | Arrow | `.arrow`, `.ipc`, `.feather` (file or stream), uncompressed | pyarrow |
-| Newline-delimited JSON | `.ndjson`, `.jsonl` | pyarrow; the text must be UTF-8 |
+| Newline-delimited JSON | `.ndjson`, `.jsonl` | pyarrow; the text must be UTF-8, and each line one JSON object of at most 1,000,000 bytes, without `NaN`, `Infinity` or a whole number below -2^63 or of 2^64 or more |
 | A JSON array | `.json` | the files helper's reader; needs the `assets` extra |
 | Spreadsheets | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods` | the files helper's reader; needs the `assets` extra |
 
