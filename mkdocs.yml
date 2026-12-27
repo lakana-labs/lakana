@@ -115,6 +115,7 @@ nav:
           - how-to/let-tables-expire.md
           - how-to/organise-tables-in-namespaces.md
           - how-to/register-files-as-an-external-table.md
+          - how-to/connect-an-ai-agent.md
       - Run an instance:
           - how-to/deploy-with-compose.md
           - how-to/operate-for-others.md
@@ -238,6 +239,7 @@ nav:
               - reference/cli/lakana-audit.md
               - reference/cli/lakana-server.md
               - reference/cli/lakana-bundle.md
+              - reference/cli/lakana-mcp.md
           - REST API:
               - reference/rest-api.md
               - reference/rest/environments.md
@@ -318,6 +320,8 @@ nav:
               - reference/sdk/task-tokens.md
               - reference/sdk/terms.md
               - reference/sdk/tokens.md
+          - Tools for AI agents:
+              - reference/mcp-tools.md
           # generated:end api-nav
   - Project:
       - explanation/roadmap.md

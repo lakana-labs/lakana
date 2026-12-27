@@ -76,7 +76,7 @@ jobs:
       - name: Build wheels
         run: uv build --all-packages -o dist
       - name: Generate the pinned requirements file (with hashes) for the image build
-        run: uv export --frozen --no-dev --all-packages --no-emit-workspace -o dist/requirements.txt
+        run: uv export --frozen --no-dev --all-packages --extra mcp --no-emit-workspace -o dist/requirements.txt
       - name: Build the image to scan
         run: docker build -t lakana:scan .
       # Pinned by commit SHA, not the mutable v0.36.0 tag: trivy-action tags

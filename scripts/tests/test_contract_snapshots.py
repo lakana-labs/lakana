@@ -1,4 +1,4 @@
-"""Tests for the contract snapshots of the SDK, the CLI, the settings and the project files."""
+"""Tests for the contract snapshots: SDK, CLI, settings, project files and MCP tools."""
 
 import dataclasses
 import enum
@@ -767,3 +767,25 @@ def test_a_function_without_annotations_records_none() -> None:
             {"name": "y", "kind": "positional or keyword", "required": False, "default": "1"},
         ],
     }
+
+
+def test_the_tools_snapshot_holds_parameters_and_answer_fields_but_no_text() -> None:
+    """It comes from the registry the server is built from; descriptions are not promised."""
+    from lakana.mcp._tools import TOOLS
+
+    items = _committed("mcp")
+    assert set(items) == {tool.name for tool in TOOLS}
+    tables = items["list_tables"]
+    limit = next(p for p in tables["parameters"] if p["name"] == "limit")
+    assert limit == {
+        "name": "limit",
+        "kind": "keyword only",
+        "required": False,
+        "default": 100,
+        "type": ["integer"],
+        "bounds": {"minimum": 1, "maximum": 100},
+    }
+    assert tables["read_only"] is True
+    assert tables["answer"]["items[].owner.name"] == ["string"]
+    assert tables["answer"]["next_cursor"] == ["null", "string"]
+    assert TOOLS[0].description not in json.dumps(items)

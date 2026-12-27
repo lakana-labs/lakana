@@ -88,3 +88,4 @@ Usage: `lakana [OPTIONS] COMMAND [ARGS]...`
 - [`lakana audit`](cli/lakana-audit.md): Read the audit log.
 - [`lakana server`](cli/lakana-server.md): Run Lakana on this machine (local only).
 - [`lakana bundle`](cli/lakana-bundle.md): Generate and upgrade a team deployment bundle.
+- [`lakana mcp`](cli/lakana-mcp.md): Let an AI agent work with Lakana through the Model Context Protocol (MCP).

@@ -10,8 +10,14 @@ from scripts.pytest_writable_tmp import _writable_temp_trees
 from scripts.test_support.ports import release_closed_ports
 from scripts.test_support.postgres import stop_shared_postgres
 from scripts.test_support.seaweedfs import stop_shared_seaweedfs
+from scripts.test_support.starlette_client import TestClient as _TestClientOnHttpx
 
-__all__ = ["_writable_temp_trees", "pytest_collection_modifyitems", "pytest_configure"]
+__all__ = [
+    "_TestClientOnHttpx",
+    "_writable_temp_trees",
+    "pytest_collection_modifyitems",
+    "pytest_configure",
+]
 
 # A checkout has no built interface, and a server that should serve one without its files does not
 # start. Tests of the interface turn it on with a stand-in build.

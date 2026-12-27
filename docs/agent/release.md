@@ -28,7 +28,7 @@ is all release-please reads, so `.github/workflows/conventional.yml` (the requir
 
 Every public surface is a contract from v1.0.0: the REST API, the SDK, the CLI (commands, flags,
 `--output json` shapes, exit codes), the project files, the settings and their env var names, the
-stored formats and, once M8b builds them, the MCP tools. The user page is
+stored formats and the MCP tools. The user page is
 `docs/site/reference/stability.md`: what each surface promises, what counts as breaking, what is
 not covered, the security-fix exception, version skew and the reservations. The rules a new
 surface follows are in `docs/agent/conventions.md`, "Public surfaces: house rules". The terms are
@@ -97,7 +97,7 @@ The deprecated form keeps working, unchanged, until it is removed.
 | Project files | a deploy and dry-run warning that names the file, line, key and replacement; the deploy succeeds. Covered: `lakana.yaml`, the `/* lakana */` header of an SQL asset or a check, the files under `translations/` and `glossary/` | a `DeprecatedKey(kind, ("defaults", "layer"), since, instead)` (a tuple of whole keys, so a dotted table name is one part; `*` matches any one key, as in `("*", "synonyms")` for every glossary term or `("columns", "*", "label")` for every column of a header; a leading `*` of a translation leaves its `glossary:` section out; each `*` of `instead` is filled in with the key the same `*` of the path matched, so `jobs.*.tables` reads `jobs.daily.tables`; a `lakana.yaml` key is also found under every `environments.<name>` override) in `lakana_core.deprecation.DEPRECATED_KEYS`, `kind` one of `lakana.yaml`, `front matter`, `check header`, `translation`, `glossary`; the model keeps accepting the key. Not covered yet: a Python asset's decorator arguments (read by AST, `projects/python_assets.py`), the access file (applied by `lakana access apply`, not by a deploy) and the templates of `lakana init`. How those announce a deprecation is a maintainer's decision, taken before the first one is deprecated |
 | Settings and env vars | a start-up warning with the log event code `setting_deprecated` from the server, the worker (which holds the scheduler) and its health check; the old name is read as an alias in any letter case, as the settings models read every name, and old and new set to different values refuse to start, naming both; the settings reference gives the old name under the new | a `RenamedSetting(old, new, since)` in `lakana_core.deprecation.RENAMED_SETTINGS`; the settings model has only the new field; a new name no model reads fails `generate_reference.py` by name. The launcher (`LAKANA_LAUNCHER_*`, standard library only) reads its own variables and has no alias yet. When the alias is removed, the old name goes into the three `REMOVED_SETTINGS` tables (`lakana_core.removed_settings` and its copies in the launcher and the CLI), so that it stops the start of the server, the worker, the launcher, the egress proxy and a local instance instead of being ignored |
 | Stored formats | the release that changes a stored name reads both forms for the deprecation window and says so in the upgrade note | by hand |
-| MCP tools | decided when M8b builds them | — |
+| MCP tools | the fixed description of the tool or parameter, which the agent reads on connecting, and so the generated page `docs/site/reference/mcp-tools.md`; the old form keeps working | by hand, in the description in `lakana.mcp._tools`: `Deprecated since <day>, removed in <release>; use <name>.` A marker in the registry and the snapshot comes with the first deprecation |
 
 Pass `since=` as the day the PR lands and leave `removed_in` at its default (`"1.0.0"`) before
 v1.0.0. Every helper words a notice the same way (`lakana._deprecation.deprecation_message`;
@@ -111,7 +111,7 @@ Each surface but the stored formats and the deep links has a generated snapshot 
 formats, the exit codes and the deep links have a pinned list in a test.
 
 - **The snapshots are generated, never edited.** `uv run python scripts/generate_reference.py`
-  writes `docs/contract/{sdk,cli,settings,project-files}.json` beside the reference pages
+  writes `docs/contract/{sdk,cli,settings,project-files,mcp}.json` beside the reference pages
   (`scripts/reference/contract.py`), and CI's `docs` job runs `--check`. Each is
   `{"surface", "items"}`, one item per line, so the pull request's diff of the file is the list of
   what changed:
@@ -143,6 +143,12 @@ formats, the exit codes and the deep links have a pinned list in a test.
     (`TOP_KEYS`, `GRANT_KEYS`, `POLICY_KINDS`, `SUBJECT_PREFIXES`, …), the ones its reader uses. A
     key in `DEPRECATED_KEYS` carries a `deprecated` marker; a path no model reads fails the
     generator by name.
+  - `mcp.json`: every tool of `lakana mcp serve`, from the registry the server itself is built from
+    (`lakana.mcp._tools.TOOLS`): whether it is `read_only`, its `parameters` (type, required,
+    default, values, bounds) and its `answer`, the JSON types of each field by its path
+    (`items[].name`). An answer shows the fields of the SDK's data classes that the tool's `fields`
+    names, and no other: a field a class gains reaches no agent until somebody names it there. Adding
+    one is additive and removing one is breaking, so name only what an agent has a use for.
 
   Text (help, docstrings, descriptions) is in none of them, so rewording changes no snapshot.
   Not in them either, so the reviewer judges these until the freeze check adds them (#977): the
@@ -156,7 +162,8 @@ formats, the exit codes and the deep links have a pinned list in a test.
   no longer passable by keyword or position; a changed default; a narrower value; a setting no
   longer read by a component or under an old name; a flag turned into a value option or back; an
   option or argument that can no longer be repeated; an exit code that no longer means an error it
-  meant; defaults and values compared as JSON, so `1`, `true` and `1.0` differ) and what is
+  meant; a field of a tool's answer removed, or one that may now hold another type; a tool that no
+  longer only reads; defaults and values compared as JSON, so `1`, `true` and `1.0` differ) and what is
   additive, and its tests have a case for each. A changed or removed SDK annotation (a
   parameter's or field's `annotation`, a `returns`; one only the head holds is not compared) is
   a third class, **needs review**: listed in its own group with a `::notice::`, it never fails
@@ -189,8 +196,7 @@ The house rules (`scripts/house_rules.py`, "The house rules in CI" in `docs/agen
 are checked over the same snapshots.
 
 Not covered yet, each with an open issue: the shape of `--output json`, the types, `ctx` and the log
-codes above (#977),
-the MCP tools (a snapshot when M8b builds them, #1009), and, after v1.0.0, a check that a removal
+codes above (#977), and, after v1.0.0, a check that a removal
 only takes an item deprecated long enough (#1011).
 
 ## Changelog sections

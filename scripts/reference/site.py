@@ -10,6 +10,7 @@ from pathlib import Path
 
 from scripts.reference.cli import render_cli_pages
 from scripts.reference.contract import real_snapshots
+from scripts.reference.mcp import MCP_PAGE, render_mcp_tools
 from scripts.reference.rest import (
     OPENAPI_PAGE,
     REST_INDEX_PAGE,
@@ -119,6 +120,7 @@ def real_pages(root: Path = ROOT) -> dict[str, str]:
     from lakana.cli._exit_codes import EXIT_MEANINGS
     from lakana.cli.app import build_app
     from lakana.client import Client
+    from lakana.mcp._tools import TOOLS
     from lakana_core.config import Settings as CoreSettings
     from lakana_core.deprecation import RENAMED_SETTINGS
     from lakana_core.stored_names import STORED_NAMES
@@ -140,6 +142,7 @@ def real_pages(root: Path = ROOT) -> dict[str, str]:
             ("Command line", list(cli)),
             ("REST API", [REST_INDEX_PAGE, *rest]),
             ("Python SDK", [p for p in sdk if p not in resource_pages] + sorted(resource_pages)),
+            ("Tools for AI agents", [MCP_PAGE]),
         ]
     )
     rest_index_page = SITE_PREFIX + REST_INDEX_PAGE
@@ -149,6 +152,7 @@ def real_pages(root: Path = ROOT) -> dict[str, str]:
             [("server", ServerSettings), ("worker", CoreSettings)], RENAMED_SETTINGS
         ),
         SITE_PREFIX + STORED_NAMES_PAGE: render_stored_names(STORED_NAMES),
+        SITE_PREFIX + MCP_PAGE: render_mcp_tools(TOOLS),
         SITE_PREFIX + OPENAPI_PAGE: openapi,
         rest_index_page: splice_region(
             (root / rest_index_page).read_text(encoding="utf-8"),

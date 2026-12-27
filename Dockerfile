@@ -3,7 +3,7 @@
 # Build context: run these two commands first, from the repo root (the second writes every
 # third-party package with its hashes from uv.lock; pip installs nothing that does not match):
 #   uv build --all-packages -o dist
-#   uv export --frozen --no-dev --all-packages --no-emit-workspace -o dist/requirements.txt
+#   uv export --frozen --no-dev --all-packages --extra mcp --no-emit-workspace -o dist/requirements.txt
 
 # Base image: pinned by tag and digest; Dependabot bumps the two together.
 FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS builder

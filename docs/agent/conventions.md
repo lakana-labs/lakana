@@ -714,7 +714,7 @@ caller's own second manifest as for a full server.
     `compare` (versions of one model side by side: `lakana model compare`); for data `append`,
     `merge`, `replace`, `rebuild`, `maintain`, `create-external`, `describe`, `upload`, `download`;
     for work `submit`, `wait`, `run`, `notify-test`; for files `init`, `export`, `plan`, `apply`; for
-    the local instance `start`, `stop`, `reset`.
+    the local instance `start`, `stop`, `reset`; for a program that talks to an agent `serve`.
   - **A named view**, which shows one named part of an object and is allowed for that object only:
     `access explain`, `access grants`, `access status`, `check rows`, `ci-trust explain`,
     `env orphaned-locations`, `env retention`, `env storage`, `env usage`, `graph impact`,

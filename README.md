@@ -30,7 +30,8 @@ Principles:
 - **Two languages:** SQL and Python, nothing else.
 - **What works, not what is possible:** one proven way to do each thing.
 - **Easy to use,** with documentation that is part of the product.
-- **Usable by AI agents:** an MCP server is planned before v1.0.0.
+- **Usable by AI agents:** an MCP server lets an agent look up tables, columns, terms and lineage with
+  your rights. Tools that run queries and deploys are planned before v1.0.0.
 - **Self-hosted and flexible:** from a laptop to a cluster, with no hosted service to depend on.
 
 What is in scope, what is not, and who it is for:
