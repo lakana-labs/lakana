@@ -29,7 +29,7 @@ A test is code to read, run and keep green. It stays only if it earns that.
 
 ## `unit` vs `integration`
 
-`pyproject.toml` registers five pytest markers:
+`pyproject.toml` registers six pytest markers:
 
 ```toml
 markers = [
@@ -37,6 +37,7 @@ markers = [
     "integration: tests requiring Postgres or object storage",
     "docker: tests that start containers through the Docker Engine (also marked integration)",
     "slow: a unit test that takes 2 s or more; their number may fall, never rise (scripts/slow-tests-baseline.json)",
+    "source_scan: checks the source code itself (other packages' files, a class's list of methods); the mutation run, which works on an altered copy of lakana-core alone, leaves it out",
     "quarantine(issue): a flaky test, skipped in the required jobs until its issue is fixed",
 ]
 addopts = "-m 'not integration'"
@@ -53,6 +54,12 @@ unit jobs so a Docker or testcontainers hiccup shows up as its own failure inste
 unit results. Run them locally with `uv run pytest -m integration` (that includes the `docker`
 tests, which skip without Docker). `slow` and `quarantine` are described in "Time budgets" and
 "Flaky tests: the same-day rule"; `uv run pytest -m "not slow"` is the quick local loop.
+
+Mark a test `source_scan` when it reads source files instead of running them (it parses the code of
+another package, or lists every method of a class) and lakana-core's own tests hold it. Such a test
+still runs everywhere; only the mutation run leaves it out, because on the
+altered copy it fails before any mutant is tried, and the run stops
+(`docs/security/mutation-testing.md`).
 
 **Integration tests are for Postgres or object storage, and must use testcontainers against
 real services — never mocks.** This is architectural intent: core is

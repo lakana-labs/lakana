@@ -88,6 +88,8 @@ def test_a_nested_iceberg_type_has_no_cast() -> None:
         ("timestamp[us, tz=Europe/Berlin]", "TIMESTAMPTZ"),
         ("decimal128(10, 2)", "DECIMAL(10, 2)"),
         ("decimal128(38, 0)", "DECIMAL(38, 0)"),
+        ("decimal128(5, 5)", "DECIMAL(5, 5)"),
+        ("decimal128(1, 0)", "DECIMAL(1, 0)"),
     ],
 )
 def test_a_stored_arrow_type_name_maps_through_a_closed_list(stored: str, rendered: str) -> None:
@@ -114,6 +116,8 @@ def test_a_stored_arrow_type_name_maps_through_a_closed_list(stored: str, render
         "decimal128(10, 2) ",
         "decimal128(1_0, 2)",
         "decimal128(10,2)",
+        "decimal128(x, 2)",
+        "timestamp[us, tz=UTC;]",
         "DECIMAL(10, (SELECT 42))",
         "timestamp[us, tz=UTC) , x",
         "timestamp[us, tz=",

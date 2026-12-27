@@ -1121,6 +1121,7 @@ def _other_mentions(
     return found
 
 
+@pytest.mark.source_scan
 @pytest.mark.slow
 def test_only_the_rows_of_a_check_bind_a_query_run_to_a_check_result(
     parsed_sources: dict[str, tuple[str, ast.Module]],
@@ -1145,6 +1146,7 @@ def test_only_the_rows_of_a_check_bind_a_query_run_to_a_check_result(
     }
 
 
+@pytest.mark.source_scan
 def test_only_submit_preview_sets_preview_table_id(
     parsed_sources: dict[str, tuple[str, ast.Module]],
 ) -> None:
@@ -1173,6 +1175,7 @@ def test_only_submit_preview_sets_preview_table_id(
     }
 
 
+@pytest.mark.source_scan
 @pytest.mark.slow
 def test_nothing_sets_the_binding_on_a_query_run_that_exists(
     parsed_sources: dict[str, tuple[str, ast.Module]],

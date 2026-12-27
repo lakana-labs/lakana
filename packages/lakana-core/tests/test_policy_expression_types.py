@@ -37,8 +37,15 @@ COLUMNS = [
         ("dec38", "decimal(38,0)"),
         ("amount2", "decimal(10,2)"),
         ("amount3", "decimal(12,2)"),
+        ("whole", "decimal(10,0)"),
+        ("tenths", "decimal(10,1)"),
+        ("wide", "decimal(11,0)"),
+        ("share", "decimal(2,2)"),
+        ("opens", "time"),
         ("ref", "uuid"),
         ("tag", "struct<a: int>"),
+        ("blob", "binary"),
+        ("Xray", "string"),
     ]
 ]
 """One column of each type the check tells apart, and one of a type it does not know."""
@@ -93,6 +100,10 @@ def _refusal(expression: str, kind: str = "filter", masked: str | None = None) -
         ("active = 1", "`active` is boolean; compare it with TRUE or FALSE, not 1."),
         ("active = 'yes'", "`active` is boolean; compare it with TRUE or FALSE, not 'yes'."),
         ("ref = 'abc'", "`ref` is uuid; it can only be compared with another uuid column"),
+        ("blob = 5", "`blob` is binary; it can only be compared with another binary column"),
+        ("1 = tag", "the type of `tag` is struct<a: int>, which a policy cannot compare"),
+        ("code = id", "`code` is text but `id` is long; compare columns of the same type."),
+        ("opens = 5", "`opens` is time; it can only be compared with another time column"),
         ("current_user() = 5", "current_user() is text; compare it with '5', not 5."),
         ("code = current_user() AND id = current_user()", "`id` is long but current_user() is"),
         ("(id = 1) AND (code = 5)", "`code` is text; compare it with '5', not 5."),
@@ -103,6 +114,8 @@ def _refusal(expression: str, kind: str = "filter", masked: str | None = None) -
         ("'a' = 1", "the text 'a' is text; compare it with '1', not 1."),
         ("code", "`code` is text, not boolean; a condition is needed here."),
         ("id", "`id` is long, not boolean; a condition is needed here."),
+        ("id", "Compare it with a number, for example `id = ...`."),
+        ("ref", "Compare it with a value of its own type, for example `ref = ...`."),
         ("code AND active", "`code` is text, not boolean; a condition is needed here."),
         ("active OR amount", "`amount` is decimal(10,2), not boolean"),
         ("NOT code", "`code` is text, not boolean"),
@@ -131,6 +144,10 @@ def _refusal(expression: str, kind: str = "filter", masked: str | None = None) -
         ),
         ("dec38 = amount", "`dec38` is decimal(38,0) but `amount` is decimal(10,2)"),
         ("id = 1.5", "`id` is long; compare it with a whole number such as 5, not 1.5."),
+        ("1.5 = id", "`id` is long; compare it with a whole number such as 5, not 1.5."),
+        ("40000 = small", "from -32768 to 32767, not 40000."),
+        ("share = 1", "at most 2 decimal places and 0 digits before the point, not 1."),
+        ("share = 0.000", "at most 2 decimal places and 0 digits before the point, not 0.000."),
         ("id = 1e3", "`id` is long; compare it with a whole number such as 5, not 1e3."),
         (
             "n = 99999999999",
@@ -172,6 +189,7 @@ def _refusal(expression: str, kind: str = "filter", masked: str | None = None) -
         ("seen_tz = seen", "the read does not fix a time zone"),
         ("seen_tz = 5", "`seen_tz` is timestamptz"),
         ("(seen_tz) = 'x'", "`seen_tz` is timestamptz"),
+        ("5 = seen_tz", "`seen_tz` is timestamptz"),
     ],
 )
 def test_a_row_filter_that_needs_an_implicit_cast_is_refused(
@@ -191,6 +209,9 @@ def test_a_row_filter_that_needs_an_implicit_cast_is_refused(
         "n = id",
         "amount = amount2",
         "score = flt",
+        "flt = score",
+        "share = 0",
+        "share = 0.25",
         "small = n",
         "id = small",
         "seen_tz = seen_tz",
@@ -207,6 +228,8 @@ def test_a_row_filter_that_needs_an_implicit_cast_is_refused(
         "amount = 0",
         "dec38 = 12345678901234567890123456789012345678",
         "flt = 1e38",
+        "flt = 3.4028234663852886e38",
+        "share = -0",
         "score = 1e300",
         "score = 5",
         "flt = 1.5",
@@ -263,6 +286,7 @@ def test_a_filter_that_reads_no_column_is_checked_without_a_table() -> None:
         "born = DATE '2026-13-01'",
         "born = DATE '20260101'",
         "born = DATE '2026-1-1'",
+        "born = DATE '2026-01- 1'",
         "seen = TIMESTAMP 'banana'",
         "seen = TIMESTAMP '2026-01-01T00:00:00'",
         "seen = TIMESTAMP '2026-01-01 00:00'",
@@ -281,7 +305,15 @@ def test_a_typed_literal_that_is_not_a_valid_date_is_refused_at_creation(
 
 @pytest.mark.parametrize(
     "expression",
-    ["CAST(code AS INT)", "CAST('5' AS INT)", "TRY_CAST(code AS DATE)", "id = code::INT"],
+    [
+        "CAST(code AS INT)",
+        "CAST('5' AS INT)",
+        "TRY_CAST(code AS DATE)",
+        "id = code::INT",
+        "born = CAST(5 AS DATE)",
+        "born = CAST('2026-01-01' AS DATE DEFAULT NULL ON CONVERSION ERROR)",
+        "seen = TIMESTAMP(3) '2026-01-01 00:00:00'",
+    ],
 )
 def test_no_other_cast_is_allowed(expression: str) -> None:
     """Only a typed date or timestamp literal is a conversion; the rest stays refused."""
@@ -304,6 +336,8 @@ def test_no_other_cast_is_allowed(expression: str) -> None:
         ("email", "substr(email, 1, 2) || '…'"),
         ("email", "substring(email, 3)"),
         ("email", "md5(email)"),
+        ("email", "md5(NULL)"),
+        ("email", "email || NULL"),
         ("email", "current_user()"),
         ("email", "code || '-' || email"),
         ("email", "email"),
@@ -318,11 +352,16 @@ def test_no_other_cast_is_allowed(expression: str) -> None:
         ("active", "NOT active"),
         ("tag", "NULL"),
         ("tag", "tag"),
+        ("email", "substr(email, -2147483648, 2147483647)"),
         ("id", "n"),
         ("id", "small"),
         ("n", "small"),
         ("n", "2147483647"),
         ("score", "flt"),
+        ("flt", "flt"),
+        ("whole", "whole"),
+        ("whole", "n"),
+        ("whole", "0"),
         ("score", "1e300"),
         ("flt", "1.5"),
         ("amount", "amount2"),
@@ -376,6 +415,8 @@ def test_a_mask_of_the_columns_own_type_is_accepted(column: str, expression: str
         ("email", "email || id", "`email` is text but `id` is long; `||` joins text"),
         ("email", "substr(id, 1, 2)", "`id` is long, not text; substr needs text"),
         ("email", "substr(email, 'a')", "substr needs a whole number such as substr(email, 1, 2)"),
+        ("Xray", "substr(Xray, 'a')", "a whole number such as substr(Xray, 1, 2)"),
+        ("email", "substr(email, md5(id))", "MD5(id) cannot be a position"),
         ("email", "substr(email, 1.5)", "substr needs a whole number"),
         ("email", "substr(email, 1e30)", "substr needs a whole number"),
         ("email", "substr(email, score)", "substr needs a whole number"),
@@ -407,13 +448,24 @@ def test_a_mask_of_the_columns_own_type_is_accepted(column: str, expression: str
             "`amount` is decimal(10,2), but the mask `amount3` is decimal(12,2) and may not fit",
         ),
         ("amount", "1e3", "`amount` is decimal(10,2), but the mask 1e3 may not fit"),
+        ("whole", "wide", "the mask `wide` is decimal(11,0) and may not fit"),
+        ("whole", "tenths", "the mask `tenths` is decimal(10,1) and may not fit"),
+        ("code", "0", "'***', NULL, or a text function such as substr(code, 1, 2)."),
         (
             "seen_tz",
             "TIMESTAMP '1900-01-01 00:00:00'",
             "`seen_tz` is timestamptz, but the mask is timestamp",
         ),
         ("seen_tz", "seen", "`seen_tz` is timestamptz, but the mask is timestamp"),
-        ("ref", "'x'", "`ref` is uuid, but the mask is text"),
+        (
+            "ref",
+            "'x'",
+            "`ref` is uuid, but the mask is text. Use a value of its own type: NULL.",
+        ),
+        ("tag", "0", "which a mask cannot be checked against. Use NULL."),
+        ("active", "id = md5(code)", "`id` is long but MD5(code) is text; compare values of"),
+        ("active", "id = md5('a')", "`id` is long but MD5('a') is text; compare values of"),
+        ("email", "email || tag", "the type of `tag` is struct<a: int>, which a policy cannot"),
         ("ref", "born", "`ref` is uuid, but the mask is date"),
         ("email", "md5(id)", "`id` is long, not text; md5 needs text"),
         ("id", "0 AND 1", "the number 0 is not a condition"),
@@ -496,6 +548,7 @@ def test_the_types_an_external_table_stores_are_understood_in_a_filter(
         (pa.date32(), "c = 5", "`c` is date32[day]; compare it with a date such as DATE"),
         (pa.decimal128(10, 2), "c = 1.234", "`c` is decimal128(10, 2); compare it with a number"),
         (pa.int64(), "c = 99999999999999999999", "from -9223372036854775808"),
+        (pa.int32(), "c = 2147483648", "from -2147483648 to 2147483647"),
     ],
 )
 def test_a_mismatch_on_an_external_table_names_the_stored_type(
@@ -576,6 +629,20 @@ def test_sql_spellings_of_a_type_are_understood_too(declared: str, family: str) 
     check_expression_types(comparable, kind="filter", columns=columns)
 
 
+def test_every_spelling_of_a_text_type_is_called_text() -> None:
+    """The word a message uses is the one its advice uses, not the declared type."""
+    columns = [ColumnSpec(name="c", type="varchar(20)", nullable=True)]
+    with pytest.raises(ValidationError, match="`c` is text; compare it with '5', not 5"):
+        check_expression_types("c = 5", kind="filter", columns=columns)
+
+
+def test_a_column_named_like_the_group_function_keeps_its_own_type() -> None:
+    """Only the call `has_group('...')` is a condition; a text column of that name is not."""
+    columns = [ColumnSpec(name="has_group", type="string", nullable=True)]
+    with pytest.raises(ValidationError, match="`has_group` is text, not boolean"):
+        check_expression_types("has_group", kind="filter", columns=columns)
+
+
 def test_a_function_of_the_wrong_type_used_as_a_condition_is_refused() -> None:
     """A text function where a condition is needed names the function and its type."""
     message = _refusal("0 = 0 AND md5(code)", kind="mask", masked="active")
@@ -586,6 +653,16 @@ def test_a_function_result_compared_with_a_number_is_refused() -> None:
     """The subject of a mismatch can be a function, not only a column."""
     message = _refusal("md5(code) = 5", kind="mask", masked="active")
     assert "MD5(code) is text; compare it with '5', not 5." in message
+
+
+def test_a_mask_on_a_column_without_a_name_is_checked_against_its_type() -> None:
+    """The header of a CSV file can leave one empty; that is a name, not a missing column."""
+    text = [ColumnSpec(name="", type="string", nullable=True)]
+    assert check_expression_types("'***'", kind="mask", columns=text, masked_column="")
+    nanoseconds = [ColumnSpec(name="", type="timestamp[ns]", nullable=True)]
+    assert not check_expression_types("NULL", kind="mask", columns=nanoseconds, masked_column="")
+    with pytest.raises(ValidationError, match=r"is timestamp\[ns\], but the mask is text"):
+        check_expression_types("'x'", kind="mask", columns=nanoseconds, masked_column="")
 
 
 def test_a_mask_whose_column_is_not_in_the_table_cannot_be_checked() -> None:
@@ -608,8 +685,8 @@ def test_a_clash_of_column_names_in_letter_case_is_refused_and_a_mask_is_typed_e
         ColumnSpec(name="Email", type="string", nullable=True),
         ColumnSpec(name="email", type="long", nullable=True),
     ]
-    with pytest.raises(ValidationError, match="differ only in letter case"):
-        check_expression_types("email = 'x'", kind="filter", columns=columns)
+    with pytest.raises(ValidationError, match=r"\(`Email`, `email`\), so `EMAIL` is ambiguous"):
+        check_expression_types("EMAIL = 'x'", kind="filter", columns=columns)
     with pytest.raises(ValidationError, match="`email` is long, but the mask is text"):
         check_expression_types("'***'", kind="mask", columns=columns, masked_column="email")
     check_expression_types("'***'", kind="mask", columns=columns, masked_column="Email")
@@ -727,8 +804,23 @@ def test_a_decimal_without_parameters_has_duckdbs_default_precision_and_scale() 
 def test_a_decimal_with_unreadable_parameters_is_an_unknown_type() -> None:
     """A type the check cannot read is refused when used, never guessed."""
     columns = [ColumnSpec(name="d", type="decimal(x,y)", nullable=True)]
-    with pytest.raises(ValidationError, match="which a policy cannot compare"):
+    message = r"the type of `d` is decimal\(x,y\), which a policy cannot compare"
+    with pytest.raises(ValidationError, match=message):
         check_expression_types("d = 1.5", kind="filter", columns=columns)
+
+
+def test_a_decimal_without_digits_holds_no_number_but_zero() -> None:
+    columns = [
+        ColumnSpec(name=name, type=declared, nullable=True)
+        for name, declared in [("none", "decimal(0,0)"), ("one", "decimal(1,0)")]
+    ]
+    check_expression_types('"none" = 0', kind="filter", columns=columns)
+    with pytest.raises(ValidationError, match="0 decimal places and 0 digits before the point"):
+        check_expression_types('"none" = 5', kind="filter", columns=columns)
+    for masked in ("one", "none"):
+        check_expression_types('"none"', kind="mask", columns=columns, masked_column=masked)
+    with pytest.raises(ValidationError, match="may not fit"):
+        check_expression_types("one", kind="mask", columns=columns, masked_column="none")
 
 
 def test_a_number_literal_that_is_not_finite_has_no_exact_representation() -> None:
@@ -752,11 +844,13 @@ def test_a_mask_that_is_a_column_of_an_unknown_type_names_that_column_and_its_ty
     assert "the type of `tag` is struct<a: int>, which a mask cannot be checked against" in message
 
 
-@pytest.mark.parametrize("declared", ["DOUBLE", "Double", "FLOAT"])
+@pytest.mark.parametrize("declared", ["DOUBLE", "Double", "FLOAT", "REAL"])
 def test_an_uppercase_float_spelling_is_a_float_not_a_decimal(declared: str) -> None:
     """The SQL spellings reach the float rules: any finite number in range, not three places."""
     columns = [ColumnSpec(name="x", type=declared, nullable=True)]
     check_expression_types("x > 1.2345", kind="filter", columns=columns)
+    with pytest.raises(ValidationError, match=f"`x` is {declared.lower()}; compare it with"):
+        check_expression_types("x = 'a'", kind="filter", columns=columns)
 
 
 def test_a_text_literal_for_a_number_column_is_suggested_without_leading_zeros() -> None:
@@ -834,9 +928,11 @@ def test_a_nanosecond_timestamp_refuses_a_literal_outside_the_nanosecond_range(
     """The refusal names the range."""
     with pytest.raises(ValidationError) as caught:
         check_expression_types(expression, kind="filter", columns=_NS)
-    assert f"`c` is timestamp[ns]; compare it with a date or timestamp {_NS_RANGE}" in str(
-        caught.value
-    )
+    message = str(caught.value)
+    assert f"`c` is timestamp[ns]; compare it with a date or timestamp {_NS_RANGE}" in message
+    # What was written is named again after the range.
+    literal = expression.removeprefix("c < ").removeprefix("c > ").removesuffix(" > c")
+    assert literal[literal.index("'") :] in message.partition(_NS_RANGE)[2]
 
 
 def test_a_nanosecond_timestamp_is_not_compared_with_a_column_of_another_precision() -> None:
@@ -946,9 +1042,15 @@ def test_a_moment_is_refused_in_a_policy_on_a_table_without_stored_types(kind: s
     expression = "seen >= TIMESTAMPTZ '2026-01-01 00:00:00+00:00'"
     with pytest.raises(ValidationError) as caught:
         refuse_zoned_literal_without_types(expression, kind=kind, table="raw.events")  # ty: ignore[invalid-argument-type]
-    message = str(caught.value)
-    assert "raw.events is a CSV or JSON file, whose columns have no stored types" in message
-    assert "Load the file into a table (lakana load)" in message
+    policy = "row filter" if kind == "filter" else "column mask"
+    assert str(caught.value) == (
+        f"'{expression}' is not a valid {kind} expression: raw.events is a CSV or JSON file, "
+        "whose columns have no stored types; the query engine reads its timestamps and dates "
+        "without a time zone, in the host's, so a moment written as TIMESTAMPTZ '...' would make "
+        f"the {policy} select different rows on different hosts. Load the file into a table "
+        f"(lakana load) and create the {policy} there, or compare a column of the file with text "
+        "or a number instead."
+    )
     refuse_zoned_literal_without_types("seen >= '2026'", kind=kind, table="raw.events")  # ty: ignore[invalid-argument-type]
 
 

@@ -1423,7 +1423,9 @@ class _SwappedInput(InputFile):
 class _SwappedIO(FileIO):
     """A FileIO that serves `_SwappedInput` for every path."""
 
-    stream = _EndlessStream()
+    def __init__(self) -> None:
+        super().__init__()
+        self.stream = _EndlessStream()
 
     def new_input(self, location: str) -> InputFile:
         """Open a file that reports a small size but holds more.

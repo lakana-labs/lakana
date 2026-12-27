@@ -306,8 +306,10 @@ def test_the_start_is_allowed_in_the_rules_environment_only(
     )
     authz = GrantAuthorization(session)
 
-    assert authz.permits(starting, Action.RUN, Securable.environment_scope("prod"))
-    assert not authz.permits(starting, Action.RUN, Securable.environment_scope("dev"))
+    allowed = authz.explain(starting, Action.RUN, Securable.environment_scope("prod"))
+    assert (allowed.allowed, allowed.grants) == (True, ())  # by the rule, not by a grant
+    refused = authz.explain(starting, Action.RUN, Securable.environment_scope("dev"))
+    assert (refused.allowed, refused.grants) == (False, ())
     assert not authz.permits(starting, Action.DROP_TABLE, Securable.environment_scope("prod"))
     assert not authz.permits(ci, Action.RUN, Securable.environment_scope("prod"))
 

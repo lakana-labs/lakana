@@ -45,6 +45,7 @@ from lakana_core.policy.schema_change import (
     broken_policies,
     changed_columns,
     changed_tables,
+    merge_schema_change,
     schema_change_for_reader,
 )
 from lakana_core.runs.lockdown import ProtectedWriteGuard, WriteOperation
@@ -446,15 +447,37 @@ def test_a_reader_who_manages_no_policies_sees_one_neutral_line_whatever_the_pol
     assert schema_change_for_reader({"tables": []}, manages_policies=True) == (None, ())
 
 
+def test_a_change_stored_without_a_list_of_policies_still_shows_its_note() -> None:
+    stored = {"tables": [_TABLE]}
+    assert schema_change_for_reader(stored, manages_policies=True) == (COLUMNS_CHANGED_NOTE, ())
+
+
+def test_two_writes_of_a_task_keep_each_use_in_another_repository_once() -> None:
+    first, second = {"path": "models/a.sql"}, {"path": "models/b.sql"}
+    held = merge_schema_change(None, _TABLE, [], [first])
+    assert merge_schema_change(held, _TABLE, [], [first, second])["impact"] == [first, second]
+
+
+def test_a_task_keeps_what_its_earlier_write_of_another_table_left_out_of_date() -> None:
+    """A later write adds to the tables, policies and uses held; it replaces none."""
+    use = {"path": "models/a.sql"}
+    held = merge_schema_change(None, _TABLE, [_MASK.to_json()], [use])
+    assert merge_schema_change(held, "gold.other", [_FILTER.to_json()]) == {
+        "tables": [_TABLE, "gold.other"],
+        "policies": [_MASK.to_json(), _FILTER.to_json()],
+        "impact": [use],
+    }
+
+
 def test_a_policy_manager_sees_every_warning_with_the_id_and_the_revoke_command() -> None:
     note, shown = schema_change_for_reader(
         {
             "tables": [_TABLE],
             "policies": [
                 _MASK.to_json(),
-                _FILTER.to_json(),
                 {"kind": "unknown"},
                 "junk",
+                _FILTER.to_json(),
                 {**_MASK.to_json(), "kind": "grant"},
                 {**_MASK.to_json(), "policy_id": "not an id"},
             ],
@@ -717,6 +740,85 @@ def test_an_unbound_policy_is_still_judged_by_name(
     found = _judged(session, table.id, before, _schema((2, "team", StringType())))
 
     assert found == (BrokenPolicy(_TABLE, "row_filter", row, "dept", "removed"),)
+
+
+def test_only_active_policies_of_the_table_are_judged(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    """A revoked policy and those of another table are nobody's warning."""
+    _catalog(session, principal, tmp_path)
+    table = session.scalars(select(Table)).one()
+    _policy(session, principal, RowFilter, "dept = 'a'")
+    _policy(session, principal, ColumnMask, "'*'", column="dept")
+    before, after = _schema((2, "dept", StringType())), _schema((1, "id", LongType()))
+
+    assert _judged(session, uuid.uuid4(), before, after) == ()
+    assert len(_judged(session, table.id, before, after)) == 2
+
+    for model in (RowFilter, ColumnMask):
+        session.scalars(select(model)).one().revoked_at = datetime.now(UTC)
+    session.commit()
+    assert _judged(session, table.id, before, after) == ()
+
+
+def test_a_bound_policy_written_under_an_older_name_is_judged_by_its_field(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    """The column was `dept`, is `team` and is replaced: the warning says so by the name written.
+
+    A field that was gone before is removed.
+    """
+    _catalog(session, principal, tmp_path)
+    table = session.scalars(select(Table)).one()
+    renamed = _policy(session, principal, RowFilter, "dept = 'a'", bound={"dept": 2})
+    gone = _policy(session, principal, RowFilter, "zone = 'a'", bound={"zone": 9})
+
+    found = _judged(
+        session, table.id, _schema((2, "team", StringType())), _schema((5, "team", StringType()))
+    )
+
+    assert found == (
+        BrokenPolicy(_TABLE, "row_filter", renamed, "dept", "replaced"),
+        BrokenPolicy(_TABLE, "row_filter", gone, "zone", "removed"),
+    )
+
+
+def test_a_bound_mask_that_reads_its_column_in_another_case_is_named_once_as_masked(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    _catalog(session, principal, tmp_path)
+    table = session.scalars(select(Table)).one()
+    ids = {"dept": 2, "DEPT": 2}
+    mask = _policy(session, principal, ColumnMask, "DEPT || '*'", column="dept", bound=ids)
+
+    found = _judged(
+        session, table.id, _schema((2, "dept", StringType())), _schema((1, "id", LongType()))
+    )
+
+    assert found == (BrokenPolicy(_TABLE, "column_mask", mask, "dept", "removed"),)
+
+
+def test_bound_masks_that_read_nothing_warn_about_their_own_column_in_order_of_id(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    """The ids of what the text reads are empty: the masked column has an id of its own."""
+    _catalog(session, principal, tmp_path)
+    table = session.scalars(select(Table)).one()
+    for number in (3, 1, 2):
+        mask = _policy(session, principal, ColumnMask, "'*'", column="dept", bound={"dept": 2})
+        stored = session.get(ColumnMask, mask)
+        assert stored is not None
+        stored.id, stored.field_ids = uuid.UUID(int=number), {}
+        session.commit()
+
+    found = _judged(
+        session, table.id, _schema((2, "dept", StringType())), _schema((1, "id", LongType()))
+    )
+
+    assert found == tuple(
+        BrokenPolicy(_TABLE, "column_mask", uuid.UUID(int=number), "dept", "removed")
+        for number in (1, 2, 3)
+    )
 
 
 def test_a_bound_policy_with_unreadable_ids_is_judged_by_name(

@@ -7,6 +7,7 @@ import pytest
 import sqlglot
 import sqlglot.errors
 
+from lakana_core import sql_dialect
 from lakana_core.auth import PrincipalRef
 from lakana_core.errors import ValidationError
 from lakana_core.models import PrincipalType
@@ -17,6 +18,7 @@ from lakana_core.policy.expressions import (
     normalized_expression,
     validate_restricted_expression,
 )
+from lakana_core.sql_dialect import SqlTooComplexError
 
 
 @pytest.mark.parametrize(
@@ -53,6 +55,10 @@ def test_valid_filter_expressions_are_accepted(expression: str) -> None:
         "has_group(a, b)",
         "has_group(col)",
         "count(*) OVER ()",
+        "INT[]",
+        "a = INT[]",
+        "a = VARCHAR[]",
+        "a = INTEGER[3]",
     ],
 )
 def test_invalid_filter_expressions_are_rejected(expression: str) -> None:
@@ -77,11 +83,17 @@ def test_valid_mask_expressions_are_accepted(expression: str) -> None:
     validate_restricted_expression(expression, kind="mask")
 
 
-@pytest.mark.parametrize("expression", ["(SELECT 1)", "foo(bar)", "sha256(ssn)"])
+@pytest.mark.parametrize("expression", ["(SELECT 1)", "foo(bar)", "sha256(ssn)", "INT[]"])
 def test_invalid_mask_expressions_are_rejected(expression: str) -> None:
     """A mask still refuses a subquery, unrecognized function, or function outside allowlist."""
     with pytest.raises(ValidationError):
         validate_restricted_expression(expression, kind="mask")
+
+
+def test_an_expression_that_cannot_be_written_back_as_duckdb_is_refused_as_unreadable() -> None:
+    """Every read writes the policy back, so what DuckDB's writer fails on is refused first."""
+    with pytest.raises(ValidationError, match="it could not be read"):
+        validate_restricted_expression("date()", kind="mask")
 
 
 def test_a_mask_only_function_is_rejected_for_a_filter() -> None:
@@ -103,10 +115,11 @@ def test_invalid_sql_syntax_raises_validation_error() -> None:
 
 def test_unrecognized_function_call_message_names_the_function() -> None:
     """The rejection names the actual function called, not a placeholder message."""
-    with pytest.raises(
-        ValidationError, match=r"foo\(\.\.\.\) is not a recognized context function"
-    ):
+    with pytest.raises(ValidationError) as exc_info:
         validate_restricted_expression("foo('x')", kind="filter")
+    assert str(exc_info.value).startswith(
+        "'foo('x')' is not a valid expression: foo(...) is not a recognized context function"
+    )
 
 
 def test_has_group_wrong_argument_shape_message_is_specific() -> None:
@@ -176,6 +189,28 @@ def test_a_disallowed_node_after_a_valid_has_group_call_is_still_caught() -> Non
     """
     with pytest.raises(ValidationError):
         validate_restricted_expression("has_group('eng') AND md5(name) = 'x'", kind="filter")
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "born = DATE '2026-01-01' AND lower(region) = 'eu'",
+        "born = DATE '2026-01-01' AND NOT (lower(region) = 'eu')",
+    ],
+    ids=["beside the date", "below the date"],
+)
+def test_a_disallowed_function_after_a_typed_literal_is_still_caught(expression: str) -> None:
+    """A date that is accepted ends its own check, not the one of the rest."""
+    with pytest.raises(ValidationError, match="outside the restricted subset"):
+        validate_restricted_expression(expression, kind="filter")
+
+
+def test_a_timestamp_type_with_a_precision_is_not_a_typed_literal() -> None:
+    """`TIMESTAMP(3)` rounds the text: only the plain types are taken as written."""
+    with pytest.raises(ValidationError, match="Cast is outside the restricted subset"):
+        validate_restricted_expression(
+            "seen = CAST('2026-01-01 00:00:00' AS TIMESTAMP(3))", kind="filter"
+        )
 
 
 def test_a_valid_expression_returns_the_parsed_tree() -> None:
@@ -251,6 +286,17 @@ def test_nesting_too_deep_is_named() -> None:
         validate_restricted_expression("(" * 5000 + "a" + ")" * 5000, kind="filter")
 
 
+def test_an_expression_that_takes_too_many_steps_is_not_called_nested(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise SqlTooComplexError
+
+    monkeypatch.setattr(sql_dialect, "parse_one", fail)
+    with pytest.raises(ValidationError, match="it takes too many steps to process"):
+        validate_restricted_expression("a = 1", kind="filter")
+
+
 def test_a_failure_without_a_position_omits_it(monkeypatch: pytest.MonkeyPatch) -> None:
     """A parse error with no line and column still reads cleanly."""
 
@@ -278,6 +324,8 @@ def test_an_unterminated_comment_says_it_could_not_be_read() -> None:
         ("'region' = 'eu'", set()),
         ("address.country = 'DE' AND a.b.c = 1", {"address", "a"}),
         ("substr(region, 1, 1) || '***'", {"region"}),
+        ("desc", {"desc"}),
+        ("amount > 1_000", {"amount"}),
     ],
     ids=[
         "one",
@@ -286,6 +334,8 @@ def test_an_unterminated_comment_says_it_could_not_be_read() -> None:
         "a-literal-is-no-column",
         "a-field-of-a-struct-is-its-column",
         "a-mask",
+        "a-column-named-like-a-keyword",
+        "a-number-only-duckdb-reads",
     ],
 )
 def test_the_columns_an_expression_reads_are_named_as_written(

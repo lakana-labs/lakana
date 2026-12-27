@@ -23,12 +23,13 @@ from sqlalchemy.orm import Session
 
 from lakana_core.audit.authorization import AuditingAuthorization
 from lakana_core.audit.denial_limiter import DenialAuditLimiter
-from lakana_core.auth import Action, PrincipalRef, SecurableKind, TaskScope
+from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef, SecurableKind, TaskScope
 from lakana_core.catalog import service as service_module
 from lakana_core.catalog.retention import check_days
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine, db_now
 from lakana_core.errors import ConflictError, LakanaError, PermissionDenied
+from lakana_core.grants.revocation import RevokedPolicy
 from lakana_core.grants.roles import Role
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import (
@@ -46,8 +47,10 @@ from lakana_core.models import (
     TableLocation,
     TableLocationState,
 )
+from lakana_core.policy import shown as shown_module
 from lakana_core.policy.column_masks import ColumnMaskService
 from lakana_core.policy.field_binding import BY_NAME
+from lakana_core.policy.own import refuse_dropping_own_policy
 from lakana_core.policy.resolver import PolicyResolver
 from lakana_core.policy.row_filters import RowFilterService
 
@@ -193,11 +196,35 @@ def _denials(session: Session) -> list[object]:
     ]
 
 
+def _denied_on(session: Session) -> list[tuple[str | None, str | None, str | None]]:
+    """List what the recorded refusals were about.
+
+    Parameters
+    ----------
+    session
+        Database session.
+
+    Returns
+    -------
+    list
+        The environment, namespace and table of each refusal.
+    """
+    return [
+        (event.securable_environment, event.securable_namespace, event.securable_table)
+        for event in session.scalars(
+            select(AuditEvent).where(AuditEvent.event_type == AuditEventType.AUTHORIZATION_DENIED)
+        )
+    ]
+
+
 @pytest.mark.parametrize("through_group", [False, True], ids=["directly", "through a group"])
 def test_a_policy_manager_cannot_remove_a_mask_that_applies_to_them(
     session: Session, through_group: bool
 ) -> None:
-    """Neither a mask nor a filter, whoever made it: the policy stays, and the refusal is kept."""
+    """Neither a mask nor a filter, whoever made it: the policy stays, and the refusal is kept.
+
+    The refusal names the kind of policy, and its audit row the table.
+    """
     ensure_table(session, "dev", "gold", "customers")
     maya = _person(session, "maya")
     _in_group(session, "analysts", maya)
@@ -206,16 +233,17 @@ def test_a_policy_manager_cannot_remove_a_mask_that_applies_to_them(
     mask = masks.create(maya, **_ON, **subject, column="email", expression="'***'")
     row_filter = filters.create(maya, **_ON, **subject, expression="region = 'EU'")
 
-    for revoke in (
-        lambda: masks.revoke(maya, mask.id),
-        lambda: filters.revoke(maya, row_filter.id),
+    for kind, revoke in (
+        ("column mask", lambda: masks.revoke(maya, mask.id)),
+        ("row filter", lambda: filters.revoke(maya, row_filter.id)),
     ):
-        with pytest.raises(PermissionDenied, match="applies to you") as refused:
+        with pytest.raises(PermissionDenied, match=f"^This {kind} applies to you, so") as refused:
             revoke()
         assert refused.value.code == "policy_applies_to_you"
     session.expire_all()
     assert (mask.revoked_at, row_filter.revoked_at) == (None, None)
     assert _denials(session) == ["policy_applies_to_you"] * 2
+    assert _denied_on(session) == [("dev", "gold", "customers")] * 2
 
 
 def test_replacing_a_mask_that_applies_to_you_leaves_the_old_one_in_force(
@@ -279,27 +307,109 @@ def test_a_new_policy_for_yourself_may_not_read_a_column_masked_for_you(
     maya = _person(session, "maya")
     _person(session, "tom")
     authz = _authz(session, Action.MANAGE_POLICY)
-    columns = FakeColumnCatalog(file_format=None if binding == "field ids" else "parquet")
+    columns = FakeColumnCatalog(
+        schema_id=1, file_format=None if binding == "field ids" else "parquet"
+    )
     filters = RowFilterService(session, authz, columns)
     masks = ColumnMaskService(session, authz, columns)
     masks.create(maya, **_ON, principal="maya", column="email", expression="'***'")
 
-    for create in (
-        lambda: masks.create(
-            maya, **_ON, principal="maya", column="region", expression="substr(EMAIL, 1, 3)"
+    for kind, create in (
+        (
+            "column mask",
+            lambda: masks.create(
+                maya, **_ON, principal="maya", column="region", expression="substr(EMAIL, 1, 3)"
+            ),
         ),
-        lambda: filters.create(maya, **_ON, principal="maya", expression="email = 'a'"),
+        (
+            "row filter",
+            lambda: filters.create(maya, **_ON, principal="maya", expression="email = 'a'"),
+        ),
     ):
-        with pytest.raises(PermissionDenied) as refused:
+        with pytest.raises(PermissionDenied, match=f"^This {kind} applies to you and") as refused:
             create()
         assert refused.value.code == "policy_reads_masked_column"
     assert len(session.scalars(select(ColumnMask)).all()) == 1
     assert session.scalars(select(RowFilter)).all() == []
+    assert _denials(session) == ["policy_reads_masked_column"] * 2
+    assert _denied_on(session) == [("dev", "gold", "customers")] * 2
 
     # A second mask on the same column hides more; other columns and other people are free.
     masks.create(maya, **_ON, principal="maya", column="email", expression="substr(email, 1, 1)")
     filters.create(maya, **_ON, principal="maya", expression="region = 'EU'")
     filters.create(maya, **_ON, principal="tom", expression="email = 'a'")
+
+
+def test_a_new_policy_for_your_group_may_not_read_a_column_masked_for_you(
+    session: Session,
+) -> None:
+    """A group's policy applies to its maker when they are in the group, and only then."""
+    ensure_table(session, "dev", "gold", "customers")
+    maya, tom = _person(session, "maya"), _person(session, "tom")
+    _in_group(session, "analysts", maya)
+    _in_group(session, "sales", tom)
+    filters, masks = _services(session)
+    masks.create(maya, **_ON, principal="maya", column="email", expression="'***'")
+    for create in (
+        lambda: masks.create(maya, **_ON, group="analysts", column="region", expression="email"),
+        lambda: filters.create(maya, **_ON, group="analysts", expression="email = 'a'"),
+    ):
+        with pytest.raises(PermissionDenied) as refused:
+            create()
+        assert refused.value.code == "policy_reads_masked_column"
+
+    masks.create(maya, **_ON, group="sales", column="region", expression="email")
+    filters.create(maya, **_ON, group="sales", expression="email = 'a'")
+
+
+def test_a_masked_column_stays_masked_for_a_new_policy_after_a_rename(session: Session) -> None:
+    """The mask follows the column's field id, so its new name opens nothing."""
+    ensure_table(session, "dev", "gold", "customers")
+    maya = _person(session, "maya")
+    authz = _authz(session, Action.MANAGE_POLICY)
+    columns = FakeColumnCatalog(names=["email", "region"], schema_id=1)
+    filters = RowFilterService(session, authz, columns)
+    masks = ColumnMaskService(session, authz, columns)
+    masks.create(maya, **_ON, principal="maya", column="email", expression="'***'")
+
+    columns.names = ["contact", "email"]  # the masked column, and another that took its name
+    columns.field_ids = {"contact": 1, "email": 3}
+    with pytest.raises(PermissionDenied) as refused:
+        filters.create(maya, **_ON, principal="maya", expression="contact = 'a'")
+    assert refused.value.code == "policy_reads_masked_column"
+    filters.create(maya, **_ON, principal="maya", expression="email = 'a'")
+
+
+def test_the_masks_of_the_checked_table_decide_when_it_is_renamed_meanwhile(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The table is known by its id: its old name, asked again, would find no mask."""
+    ensure_table(session, "dev", "gold", "customers")
+    maya = _person(session, "maya")
+    _masked_table(session, maya)
+
+    def renamed_before_the_lock(session: Session, _: object) -> None:
+        session.execute(update(Table).values(name="clients"))
+
+    monkeypatch.setattr(shown_module, "lock_policy_tables", renamed_before_the_lock)
+    filters, _ = _services(session)
+    with pytest.raises(PermissionDenied) as refused:
+        filters.create(maya, **_ON, principal="maya", expression="email = 'a'")
+    assert refused.value.code == "policy_reads_masked_column"
+
+
+def test_a_new_policy_waits_for_an_administrator_when_a_present_one_cannot_be_read(
+    session: Session,
+) -> None:
+    """What the unreadable policy hides is not known, so the new one may read a hidden column."""
+    ensure_table(session, "dev", "gold", "customers")
+    maya = _person(session, "maya")
+    _masked_table(session, maya).binding = "unknown"
+    session.commit()
+    filters, _ = _services(session)
+    with pytest.raises(PermissionDenied) as refused:
+        filters.create(maya, **_ON, principal="maya", expression="region = 'EU'")
+    assert refused.value.code == "policy_reads_masked_column"
 
 
 def _masked_table(session: Session, person: PrincipalRef) -> ColumnMask:
@@ -354,12 +464,13 @@ def test_dropping_a_table_needs_an_administrator_while_a_policy_on_it_applies_to
             maya,
             task_scope=TaskScope(environment="dev", asset_scope=["gold.*"], token_id=uuid.uuid4()),
         )
-    with pytest.raises(PermissionDenied) as refused:
+    with pytest.raises(PermissionDenied, match="and dropping the table takes it away") as refused:
         catalog.drop_table(caller, _REF)
     assert refused.value.code == "policy_applies_to_you"
     session.expire_all()
     assert mask.revoked_at is None
     assert _denials(session) == ["policy_applies_to_you"]
+    assert _denied_on(session) == [("dev", "gold", "customers")]
 
     catalog.drop_table(tom, _REF)
     assert session.scalars(select(Table)).all() == []
@@ -381,11 +492,68 @@ def test_deleting_an_environment_needs_an_administrator_while_a_policy_in_it_app
     with pytest.raises(PermissionDenied) as refused:
         catalog.delete_environment(maya, "dev")
     assert refused.value.code == "policy_applies_to_you"
+    assert _denied_on(session) == [("dev", None, None)]
     session.expire_all()
     env = session.scalars(select(Environment)).one()
     assert env.deleted_at is None
     _make_admin(session, maya)
     assert catalog.delete_environment(maya, "dev").deleted_at is not None
+
+
+def test_a_table_without_a_policy_of_yours_is_dropped_whatever_applies_elsewhere(
+    session: Session, tmp_path: Path
+) -> None:
+    """Neither a mask on another table nor a grant on this one stands in the way."""
+    maya = _person(session, "maya")
+    orders = TableRef("dev", _GOLD, "orders")
+    catalog = _prepared_catalog(
+        session,
+        tmp_path,
+        _authz(session, Action.DROP_TABLE),
+        namespaces=[_GOLD],
+        tables=[_REF, orders],
+    )
+    _masked_table(session, maya)
+    table = session.scalars(select(Table).where(Table.name == "orders")).one()
+    grant = Grant(
+        id=uuid.uuid4(),
+        principal_id=maya.id,
+        kind=SecurableKind.TABLE,
+        environment="dev",
+        namespace="gold",
+        table="orders",
+        environment_id=session.scalars(select(Environment.id)).one(),
+        table_id=table.id,
+        role=Role.DATA_ENGINEER,
+        granted_by=maya.id,
+        granted_at=datetime.now(UTC),
+    )
+    session.add(grant)
+    session.commit()
+
+    catalog.drop_table(maya, orders)
+
+    session.expire_all()
+    assert grant.revoked_at is not None
+    assert [table.name for table in session.scalars(select(Table))] == ["customers"]
+
+
+@pytest.mark.parametrize("act", ["drop", "delete the environment"])
+def test_a_drop_is_refused_before_it_changes_anything(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, act: str
+) -> None:
+    """The first look finds the policy by the table's or the environment's id, without the last."""
+    maya = _person(session, "maya")
+    authz = _authz(session, Action.DROP_TABLE, Action.MANAGE_ENVIRONMENT)
+    catalog = _prepared_catalog(session, tmp_path, authz, namespaces=[_GOLD], tables=[_REF])
+    _masked_table(session, maya)
+    monkeypatch.setattr(PolicyResolver, "any_names", lambda *_: False)
+    with pytest.raises(PermissionDenied) as refused:
+        if act == "drop":
+            catalog.drop_table(maya, _REF)
+        else:
+            catalog.delete_environment(maya, "dev")
+    assert refused.value.code == "policy_applies_to_you"
 
 
 @pytest.mark.parametrize("act", ["drop", "delete the environment"])
@@ -410,7 +578,7 @@ def test_a_mask_that_lands_after_the_first_look_still_stops_the_drop(
         else:
             catalog.delete_environment(maya, "dev")
 
-    with pytest.raises(PermissionDenied) as refused:
+    with pytest.raises(PermissionDenied, match="Ask someone with the ADMIN role") as refused:
         run()
     assert refused.value.code == "policy_applies_to_you"
     session.expire_all()
@@ -419,11 +587,24 @@ def test_a_mask_that_lands_after_the_first_look_still_stops_the_drop(
     assert len(session.scalars(select(Table)).all()) == 1
     assert session.scalars(select(TableLocation.state)).all() == [TableLocationState.LIVE]
     assert _denials(session) == ["policy_applies_to_you"]
+    assert _denied_on(session) == [
+        ("dev", "gold", "customers") if act == "drop" else ("dev", None, None)
+    ]
 
     _make_admin(session, maya)
     run()
     session.expire_all()
     assert mask.revoked_at is not None
+
+
+def test_a_server_that_asks_for_no_role_asks_for_none_after_the_drop_either(
+    session: Session,
+) -> None:
+    maya = _person(session, "maya")
+    revoked = [RevokedPolicy("column_mask", uuid.uuid4(), maya.id, None)]
+    refuse_dropping_own_policy(session, AllowAllAuthorization(), maya, _REF, revoked)
+    with pytest.raises(PermissionDenied):
+        refuse_dropping_own_policy(session, _authz(session), maya, _REF, revoked)
 
 
 @pytest.mark.parametrize("binding", ["field ids", "names"])
@@ -436,7 +617,9 @@ def test_a_mask_waits_for_the_policy_that_its_reader_made_for_themselves(
     maya, tom = _person(session, "maya"), _person(session, "tom")
     _in_group(session, "analysts", maya)
     authz = _authz(session, Action.MANAGE_POLICY)
-    columns = FakeColumnCatalog(file_format=None if binding == "field ids" else "parquet")
+    columns = FakeColumnCatalog(
+        schema_id=1, file_format=None if binding == "field ids" else "parquet"
+    )
     filters = RowFilterService(session, authz, columns)
     masks = ColumnMaskService(session, authz, columns)
     own = (
@@ -446,7 +629,8 @@ def test_a_mask_waits_for_the_policy_that_its_reader_made_for_themselves(
     )
     subjects: tuple[_Subject, ...] = ({"principal": "maya"}, {"group": "analysts"})
     for subject in subjects:
-        with pytest.raises(ConflictError, match=f"The {kind} {own.id} on this table") as refused:
+        named = f"The {kind} {own.id} on this table reads 'email', and it applies to 'maya'"
+        with pytest.raises(ConflictError, match=named) as refused:
             masks.create(tom, **_ON, **subject, column="email", expression="'***'")
         assert refused.value.code == "mask_read_by_policy"
 
@@ -454,6 +638,64 @@ def test_a_mask_waits_for_the_policy_that_its_reader_made_for_themselves(
     masks.create(tom, **_ON, principal="tom", column="email", expression="'***'")
     masks.create(tom, **_ON, principal="maya", column="region", expression="'***'")
     (filters if kind == "row filter" else masks).revoke(tom, own.id)
+    masks.create(tom, **_ON, principal="maya", column="email", expression="'***'")
+
+
+def test_a_mask_waits_for_an_own_policy_that_reads_the_column_under_an_older_name(
+    session: Session,
+) -> None:
+    """The field id says which column a policy reads, whatever the columns are called now."""
+    ensure_table(session, "dev", "gold", "customers")
+    maya, tom = _person(session, "maya"), _person(session, "tom")
+    authz = _authz(session, Action.MANAGE_POLICY)
+    columns = FakeColumnCatalog(names=["email", "region"], schema_id=1)
+    filters = RowFilterService(session, authz, columns)
+    masks = ColumnMaskService(session, authz, columns)
+    filters.create(maya, **_ON, principal="maya", expression="email = 'a'")
+
+    columns.names = ["contact", "email"]
+    columns.field_ids = {"contact": 1, "email": 3}
+    with pytest.raises(ConflictError) as refused:
+        masks.create(tom, **_ON, principal="maya", column="contact", expression="'***'")
+    assert refused.value.code == "mask_read_by_policy"
+    masks.create(tom, **_ON, principal="maya", column="email", expression="'***'")
+
+
+def test_a_mask_waits_for_an_own_policy_stored_without_field_ids(session: Session) -> None:
+    """A policy bound by name is compared by name, also with a mask that has a field id."""
+    ensure_table(session, "dev", "gold", "customers")
+    maya, tom = _person(session, "maya"), _person(session, "tom")
+    authz = _authz(session, Action.MANAGE_POLICY)
+    masks = ColumnMaskService(session, authz, FakeColumnCatalog(schema_id=1))
+    by_name = RowFilterService(session, authz, FakeColumnCatalog(file_format="parquet"))
+    by_name.create(maya, **_ON, principal="maya", expression="email = 'a'")
+    with pytest.raises(ConflictError) as refused:
+        masks.create(tom, **_ON, principal="maya", column="email", expression="'***'")
+    assert refused.value.code == "mask_read_by_policy"
+
+
+def test_a_mask_names_the_oldest_policy_in_its_way_on_its_own_table_only(
+    session: Session,
+) -> None:
+    """The order is the time of creation, then the id, so every attempt names the same one."""
+    ensure_table(session, "dev", "gold", "customers")
+    ensure_table(session, "dev", "gold", "orders")
+    maya, tom = _person(session, "maya"), _person(session, "tom")
+    filters, masks = _services(session)
+    elsewhere: _Target = {"environment": "dev", "namespace": "gold", "table": "orders"}
+    filters.create(maya, **elsewhere, principal="maya", expression="email = 'a'")
+    masks.create(tom, **_ON, principal="maya", column="region", expression="'***'")
+
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    # Stored in an order that is neither the one of time nor the one of the ids.
+    for number, minute in ((3, 1), (2, 1), (1, 2), (4, 0)):
+        made = filters.create(maya, **_ON, principal="maya", expression="email = 'a'")
+        made.id, made.created_at = uuid.UUID(int=number), start + timedelta(minutes=minute)
+        session.commit()
+    for number in (4, 2, 3, 1):
+        with pytest.raises(ConflictError, match=str(uuid.UUID(int=number))):
+            masks.create(tom, **_ON, principal="maya", column="email", expression="'***'")
+        filters.revoke(tom, uuid.UUID(int=number))
     masks.create(tom, **_ON, principal="maya", column="email", expression="'***'")
 
 
@@ -497,7 +739,7 @@ def test_letting_a_table_go_earlier_needs_an_administrator_while_a_policy_applie
 
     def refused(**rule: int | date) -> None:
         kept = (table.retention_days, table.retention_on, table.retention_never)
-        with pytest.raises(PermissionDenied, match="retention") as caught:
+        with pytest.raises(PermissionDenied, match="mask on this table applies to you") as caught:
             catalog.set_table_retention(maya, _REF, **rule)  # ty: ignore[invalid-argument-type]
         assert caught.value.code == "policy_applies_to_you"
         session.expire_all()
@@ -506,6 +748,7 @@ def test_letting_a_table_go_earlier_needs_an_administrator_while_a_policy_applie
     refused(days=3650)
     refused(on=today + timedelta(days=9))
     assert _denials(session) == ["policy_applies_to_you"] * 2
+    assert _denied_on(session) == [("dev", "gold", "customers")] * 2
 
     catalog.set_table_retention(tom, _REF, days=30)
     # Long after its last activity, 20 days from now is later than the table's expiry, and still
@@ -539,7 +782,7 @@ def test_an_environment_retention_asks_the_same_for_the_tables_it_governs(
 
     def refused(days: int) -> None:
         kept = env.retention_days
-        with pytest.raises(PermissionDenied, match="retention") as caught:
+        with pytest.raises(PermissionDenied, match="mask on a table of this environment") as caught:
             catalog.set_environment_retention(maya, "dev", days)
         assert caught.value.code == "policy_applies_to_you"
         session.expire_all()

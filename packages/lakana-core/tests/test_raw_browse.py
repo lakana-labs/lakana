@@ -182,7 +182,13 @@ def _views(session: Session) -> list[AuditEvent]:
 
 @pytest.mark.parametrize(
     ("path", "folder"),
-    [("raw", "raw"), ("raw/", "raw"), ("raw/orders", "raw/orders"), ("raw/a/b/", "raw/a/b")],
+    [
+        ("raw", "raw"),
+        ("raw/", "raw"),
+        ("raw/orders", "raw/orders"),
+        ("raw/a/b/", "raw/a/b"),
+        ("raw/" + "x" * 1020, "raw/" + "x" * 1020),
+    ],
 )
 def test_parse_raw_folder_keeps_a_folder_under_raw(path: str, folder: str) -> None:
     assert parse_raw_folder(path) == folder
