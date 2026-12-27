@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.26.1](https://github.com/lakana-labs/lakana/compare/v0.26.0...v0.26.1) (2026-12-27)
+
+
+### Documentation
+
+* name the upgrade notes of 0.26.1 ([#1192](https://github.com/lakana-labs/lakana/issues/1192)) ([b14eac6](https://github.com/lakana-labs/lakana/commit/b14eac61542f33b3e3db162fcbb6a5e317ee2032))
+
+
+### Dependencies
+
+* bump pyarrow to 27.0.0 and hypothesis to 6.177.3 ([#1190](https://github.com/lakana-labs/lakana/issues/1190)) ([ad54c79](https://github.com/lakana-labs/lakana/commit/ad54c79e362e6a9318a69c94036a5455f3e6c89e))
+
 ## [0.26.0](https://github.com/lakana-labs/lakana/compare/v0.25.0...v0.26.0) (2026-12-26)
 
 
