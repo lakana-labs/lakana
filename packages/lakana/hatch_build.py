@@ -1,4 +1,4 @@
-"""Hatchling metadata hook: pin `lakana[server]` to this exact release and add `lakana[assets]`.
+"""Hatchling metadata hook: pin `lakana[server]` to this exact release and add the other extras.
 
 hatch-vcs resolves every workspace package's version from the same git tag
 (`raw-options.root = "../.."` in each package's `[tool.hatch.version]`), so
@@ -9,7 +9,8 @@ version with no hand-edited version anywhere (rule 3): hatchling resolves
 below is already the real, resolved version.
 
 The hook also declares the `assets` extra, which adds polars for projects with
-Python assets (`lakana.runner` needs it; the SDK and CLI do not).
+Python assets (`lakana.runner` needs it; the SDK and CLI do not), and `mcp`, which adds the
+MCP library that `lakana mcp serve` runs on (nothing else imports it).
 """
 
 from __future__ import annotations
@@ -20,10 +21,10 @@ from hatchling.metadata.plugin.interface import MetadataHookInterface
 
 
 class ServerExtraMetadataHook(MetadataHookInterface):
-    """Sets `optional-dependencies.server` to this build's own version and adds `assets`."""
+    """Sets the extras: `server`, pinned to this build's own version, `assets` and `mcp`."""
 
     def update(self, metadata: dict[str, Any]) -> None:
-        """Pin the `server` extra's two packages to `metadata["version"]`; add `assets`.
+        """Pin the `server` extra's two packages to `metadata["version"]`; add `assets` and `mcp`.
 
         Parameters
         ----------
@@ -42,4 +43,5 @@ class ServerExtraMetadataHook(MetadataHookInterface):
                 "adbc-driver-sqlite>=1.13",
                 "PyMySQL>=1.2.3",
             ],
+            "mcp": ["mcp>=2.4,<3"],
         }

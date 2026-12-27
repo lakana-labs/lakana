@@ -13,6 +13,7 @@ import typer
 from lakana._models import Graph, GraphNode
 from lakana.cli import _output
 from lakana.cli._state import CliError, CliState, resolve_environment, state_of
+from lakana.resources.graph import _column_node
 
 graph_app = typer.Typer(
     help="Ask the metadata graph: lineage, neighbours, impact and join paths.",
@@ -56,26 +57,6 @@ class _Direction(enum.StrEnum):
     UPSTREAM = "upstream"
     DOWNSTREAM = "downstream"
     BOTH = "both"
-
-
-def _node(node: str, column: str | None) -> str:
-    """Return NODE, or the column of it that --column names.
-
-    Parameters
-    ----------
-    node
-        What the user typed as NODE.
-    column
-        The `--column` option.
-
-    Returns
-    -------
-    str
-        `node`, or ``column:<table>/<column>`` when a column is given.
-    """
-    if column is None:
-        return node
-    return f"column:{node.removeprefix('table:')}/{column}"
 
 
 def _reached(starts: Iterable[str], ahead: Mapping[str, list[str]]) -> set[str]:
@@ -262,7 +243,7 @@ def lineage(
     state = state_of(ctx)
     graph = state.client().graph.lineage(
         resolve_environment(state, env),
-        _node(node, column),
+        _column_node(node, column),
         direction=direction.value,
         depth=depth,
         lang=lang,
@@ -308,7 +289,7 @@ def neighbours(
     """
     state = state_of(ctx)
     graph = state.client().graph.neighbours(
-        resolve_environment(state, env), _node(node, column), kinds=kind or (), lang=lang
+        resolve_environment(state, env), _column_node(node, column), kinds=kind or (), lang=lang
     )
     if len(graph.nodes) <= 1 and state.output != "json":
         name = _output.inline(graph.nodes[0].name if graph.nodes else node)
@@ -360,7 +341,7 @@ def impact(
         raise CliError(_COLUMN_AND_KEY)
     state = state_of(ctx)
     graph = state.client().graph.impact(
-        resolve_environment(state, env), _node(node, column), key=key, lang=lang
+        resolve_environment(state, env), _column_node(node, column), key=key, lang=lang
     )
     if not [n for n in graph.nodes if n.reason] and state.output != "json":
         name = _output.inline(graph.nodes[0].name if graph.nodes else node)

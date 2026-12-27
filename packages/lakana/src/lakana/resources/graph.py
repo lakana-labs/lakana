@@ -46,6 +46,26 @@ def _join_paths_from_json(data: dict[str, Any]) -> JoinPaths:
         raise InvalidResponse(_ODD_ANSWER.format(what="the join paths")) from None
 
 
+def _column_node(node: str, column: str | None) -> str:
+    """Name a node, or the column of the table it names.
+
+    Parameters
+    ----------
+    node
+        A table's dotted name or a node id.
+    column
+        A column of that table, or `None`.
+
+    Returns
+    -------
+    str
+        `node`, or ``column:<table>/<column>`` when a column is given.
+    """
+    if column is None:
+        return node
+    return f"column:{node.removeprefix('table:')}/{column}"
+
+
 def _page_from_json(data: dict[str, Any]) -> tuple[list[GraphNode], list[GraphEdge], str | None]:
     """Read one page of an answer; a field this SDK does not know is ignored.
 

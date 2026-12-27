@@ -703,7 +703,7 @@ def test_a_missing_or_broken_head_fails(tmp_path: Path, capsys: pytest.CaptureFi
 
 def test_every_surface_has_a_name_for_people() -> None:
     """The messages name the surface as the stability page does."""
-    assert set(contract_diff.SURFACE_NAMES) == {"sdk", "cli", "settings", "project-files"}
+    assert set(contract_diff.SURFACE_NAMES) == {"sdk", "cli", "settings", "project-files", "mcp"}
 
 
 def test_the_script_uses_only_the_standard_library() -> None:
@@ -723,3 +723,93 @@ def test_the_script_uses_only_the_standard_library() -> None:
         for alias in node.names
     }
     assert imported <= set(sys.stdlib_module_names) | {"__future__"}
+
+
+def _tool(*params: dict, read_only: bool = True, **answer: list[str]) -> dict:
+    """Build a tool for AI agents, called ``t``.
+
+    Parameters
+    ----------
+    *params
+        Its parameters.
+    read_only
+        Whether it only reads.
+    **answer
+        The types of each field of its answer.
+
+    Returns
+    -------
+    dict
+        The snapshot's items.
+    """
+    return {
+        "t": {
+            "kind": "tool",
+            "read_only": read_only,
+            "parameters": list(params),
+            "answer": answer,
+        }
+    }
+
+
+_LIMIT = _p("limit", "keyword only", required=False, default=20, type=["integer"])
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "what"),
+    [
+        (_tool(), {}, "t: removed"),
+        (_tool(_LIMIT), _tool(), "t: parameter `limit`: removed"),
+        (
+            _tool(),
+            _tool(_p("env", "keyword only", type=["string"])),
+            "t: parameter `env`: added as required",
+        ),
+        (_tool(_LIMIT), _tool({**_LIMIT, "required": True}), "t: parameter `limit`: now required"),
+        (
+            _tool(_LIMIT),
+            _tool({**_LIMIT, "default": 10}),
+            "t: parameter `limit`: default 20 is now 10",
+        ),
+        (
+            _tool({**_LIMIT, "bounds": {"maximum": 100}}),
+            _tool({**_LIMIT, "bounds": {"maximum": 50}}),
+            "t: parameter `limit`: bound maximum 100 is now 50",
+        ),
+        (
+            _tool({**_LIMIT, "type": ["integer", "null"]}),
+            _tool(_LIMIT),
+            "t: parameter `limit`: type `null` removed",
+        ),
+        (_tool(name=["string"]), _tool(), "t: answer `name`: removed"),
+        (
+            _tool(name=["string"]),
+            _tool(name=["null", "string"]),
+            "t: answer `name`: may now be `null`",
+        ),
+        (_tool(), _tool(read_only=False), "t: no longer only reads"),
+    ],
+)
+def test_what_breaks_an_agent_is_breaking(before: dict, after: dict, what: str) -> None:
+    """One case per rule of the tools for AI agents."""
+    assert _breaking(before, after, "mcp") == [what]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "what"),
+    [
+        ({}, _tool(), "t: added"),
+        (_tool(), _tool(_LIMIT), "t: parameter `limit`: added"),
+        (_tool(), _tool(name=["string"]), "t: answer `name`: added"),
+        (
+            _tool(name=["null", "string"]),
+            _tool(name=["string"]),
+            "t: answer `name`: is no longer `null`",
+        ),
+        (_tool(read_only=False), _tool(), "t: now only reads"),
+    ],
+)
+def test_what_an_agent_can_ignore_is_additive(before: dict, after: dict, what: str) -> None:
+    """The same places, changed so that every earlier call and reader still works."""
+    assert _breaking(before, after, "mcp") == []
+    assert _additive(before, after, "mcp") == [what]

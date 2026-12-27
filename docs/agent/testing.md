@@ -97,6 +97,13 @@ roles, extensions or server settings in a test; they belong to the server, not t
 test that needs other SeaweedFS identity keys starts its own `SeaweedFsContainer` (the class in
 `seaweedfs.py`).
 
+**`mcp` installs `httpx2`, and Starlette's `TestClient` would switch to it.** The SDK is built on
+`httpx`, so `packages/conftest.py` loads the client through
+`scripts/test_support/starlette_client.py`, which keeps it on `httpx`. A test of the MCP server talks
+to `lakana.mcp._server.build_server(client)` in memory with the library's own `mcp.Client`
+(`packages/lakana/tests/cli/test_mcp_server.py`); only `test_mcp_cmd.py` starts the command. Do not
+name a test directory `mcp`: it would hide the library.
+
 **Helpers that tests of two packages share live in `scripts/test_support/`** (test code only,
 never installed; `scripts` is on every test run's import path). The local HTTPS server with a
 throwaway CA and the CONNECT proxy of the egress tests are there (`egress_helpers.py`); import them as

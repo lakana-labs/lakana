@@ -61,6 +61,20 @@ forbidden_modules =
     lakana_server
     lakana_worker
 
+# The MCP library serves an AI agent beside the person who started it, with that person's rights
+# through the public API (`lakana.mcp`). Core, server and worker must not come to rely on it: it
+# is in no installation without the `mcp` extra.
+[importlinter:contract:only-the-client-package-imports-mcp]
+name = Only lakana.mcp imports the MCP library
+type = forbidden
+source_modules =
+    lakana_core
+    lakana_server
+    lakana_worker
+forbidden_modules =
+    mcp
+    mcp_types
+
 # lakana_server and lakana_worker communicate only by writing/reading query_runs and
 # deploy_runs rows through lakana_core — this line makes an import in either direction
 # between them a lint failure, not just an unwritten convention.

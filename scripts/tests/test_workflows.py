@@ -2686,6 +2686,16 @@ _CHECK_EXPORT = (
 """Writes the task image's check environment (by hash, from uv.lock) into its build context."""
 
 
+def test_every_export_for_the_server_image_brings_the_mcp_extra() -> None:
+    """The image has `lakana mcp serve`; the Dockerfile's own instructions say the same."""
+    export = "uv export --frozen --no-dev --all-packages"
+    texts = [path.read_text() for path in WORKFLOWS.glob("*.yml")]
+    texts.append((ROOT / "Dockerfile").read_text())
+    exports = [line for text in texts for line in text.splitlines() if export in line]
+    assert len(exports) == 4
+    assert all(f"{export} --extra mcp " in line for line in exports)
+
+
 def test_every_task_image_build_exports_the_check_environment_first() -> None:
     """`Dockerfile.task` copies dist/check-requirements.txt; each job that builds it writes it."""
     smoke = [c for s in _jobs("ci.yml")["compose-smoke"]["steps"] for c in _commands(s)]
@@ -3092,7 +3102,7 @@ def test_a_base_branch_without_a_snapshot_passes_the_check(tmp_path: Path) -> No
     assert _run_api_contract_step(tmp_path, base=None, head=_AFTER, title="docs: x") == 0
 
 
-_SURFACES = ("sdk", "cli", "settings", "project-files")
+_SURFACES = ("sdk", "cli", "settings", "project-files", "mcp")
 
 
 def test_conventional_diffs_every_snapshot() -> None:

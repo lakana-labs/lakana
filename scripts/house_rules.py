@@ -139,6 +139,7 @@ DOMAIN_VERBS = {
     "restore",
     "rotate",
     "run",
+    "serve",
     "start",
     "stop",
     "submit",

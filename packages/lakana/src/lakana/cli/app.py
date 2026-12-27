@@ -36,6 +36,7 @@ from lakana.cli import (
     invites,
     jobs,
     load,
+    mcp,
     me,
     models,
     namespaces,
@@ -454,6 +455,7 @@ _REGISTRARS: tuple[Callable[[typer.Typer], None], ...] = (
     audit.register,
     server.register,
     deploy.register,
+    mcp.register,
     keep_old_names,
 )
 """Each command module's `register`, in help order; last, the old names of what

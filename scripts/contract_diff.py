@@ -1,11 +1,12 @@
 """Classify the differences between two contract snapshots as breaking, additive or to review.
 
-The Python SDK, the command line, the settings and the project files are promised like the
-REST API (``docs/site/reference/stability.md``). Each has a snapshot in ``docs/contract/``,
-generated from the code by ``scripts/generate_reference.py`` (``scripts/reference/contract.py``);
-CI's ``conventional`` check compares the pull request's copy of each with the base branch's and,
-with ``--require-breaking-title``, fails when a breaking difference is not announced by a ``!``
-in the pull request title, as ``scripts/openapi_diff.py`` does for ``openapi.json``.
+The Python SDK, the command line, the settings, the project files and the tools for AI agents are
+promised like the REST API (``docs/site/reference/stability.md``). Each has a snapshot in
+``docs/contract/``, generated from the code by ``scripts/generate_reference.py``
+(``scripts/reference/contract.py``); CI's ``conventional`` check compares the pull request's copy
+of each with the base branch's and, with ``--require-breaking-title``, fails when a breaking
+difference is not announced by a ``!`` in the pull request title, as ``scripts/openapi_diff.py``
+does for ``openapi.json``.
 
 A difference is **breaking** when a call, a command, a setting or a project file that worked
 may stop working or do something else:
@@ -25,12 +26,15 @@ may stop working or do something else:
 - a setting no longer read by a component, or under an old name it was read by;
 - an exit code that no longer means an error it meant;
 - a changed value of a constant (``lakana.ingest.files.SOURCE_MODIFIED``);
+- a field of a tool's answer that is removed, or that may now hold another JSON type (``null``
+  among them), since an agent's program reads it; a tool that no longer only reads;
 - a changed kind (a method that became a property) or base class of an error, or an alias
   (``lakana.ml.log_metrics``) that names another export.
 
 Everything else that changes a snapshot is **additive**: a new name, an optional parameter or
 option, a new spelling or allowed value, a wider type or bound, an option that can now be
-repeated, a deprecation, and a setting renamed the documented way (the old item gone, its name
+repeated, a new field of a tool's answer, a JSON type such a field no longer takes, a tool that
+now only reads, a deprecation, and a setting renamed the documented way (the old item gone, its name
 among the new item's ``old_names``, so it is still read). Positions of the
 fields of a data class are not compared (they are built by keyword), and neither is anything a
 snapshot holds that this script does not know, such as whether help hides a command: text is
@@ -72,6 +76,7 @@ SURFACE_NAMES = {
     "cli": "command line",
     "settings": "settings",
     "project-files": "project files",
+    "mcp": "tools for AI agents",
 }
 """Each surface as the stability page names it."""
 
@@ -439,6 +444,35 @@ class _Diff:
                 required = bool(option.get("required"))
                 self.add(required, place, "added as required" if required else "added")
 
+    def answer(
+        self, where: str, base: Mapping[str, list[str]], head: Mapping[str, list[str]]
+    ) -> None:
+        """Compare what a tool answers with; the reader is the client, so more types break it.
+
+        Parameters
+        ----------
+        where
+            The tool.
+        base
+            The JSON types of each field of the earlier answer, by the field's path.
+        head
+            Those of the later answer.
+        """
+        for name, before in base.items():
+            place = f"{where}: answer `{name}`"
+            if name not in head:
+                self.add(True, place, "removed")
+                continue
+            for kind in head[name]:
+                if kind not in before:
+                    self.add(True, place, f"may now be `{kind}`")
+            for kind in before:
+                if kind not in head[name]:
+                    self.add(False, place, f"is no longer `{kind}`")
+        for name in head:
+            if name not in base:
+                self.add(False, f"{where}: answer `{name}`", "added")
+
     def item(self, key: str, base: Item, head: Item) -> None:
         """Compare one item that both snapshots have.
 
@@ -484,6 +518,11 @@ class _Diff:
         )
         self.parameters(key, "field", base.get("fields", []), head.get("fields", []), ordered=False)
         self.options(key, base.get("options", []), head.get("options", []))
+        self.answer(key, base.get("answer", {}), head.get("answer", {}))
+        if base.get("read_only") and not head.get("read_only"):
+            self.add(True, key, "no longer only reads")
+        elif head.get("read_only") and not base.get("read_only"):
+            self.add(False, key, "now only reads")
 
 
 def _parent(key: str) -> str | None:

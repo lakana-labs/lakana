@@ -265,6 +265,17 @@ COMMANDS: dict[str, tuple[str, ...]] = {
     "worker list": ("workers.list", "workers.iter"),
     "status": ("client.status",),
     "audit list": ("audit_events.list", "audit_events.iter"),
+    "mcp serve": (
+        "environments.list",
+        "client.search",
+        "catalog.list",
+        "tables.get",
+        "tables.definition_file",
+        "terms.list",
+        "graph.lineage",
+        "graph.impact",
+        "graph.join_path",
+    ),
 }
 
 LOCAL_COMMANDS: frozenset[str] = frozenset(

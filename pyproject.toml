@@ -48,6 +48,9 @@ dev = [
     "adbc-driver-postgresql>=1.13",
     "adbc-driver-sqlite>=1.13",
     "PyMySQL>=1.2.3",
+    # Test-only here: the library `lakana[mcp]` brings to `lakana mcp serve`; its tests run without
+    # that extra installed. MIT.
+    "mcp>=2.4,<3",
 ]
 # The connection check's environment in the task image (`/opt/lakana-check-env`): exactly these
 # packages and what they need, exported with hashes from this lock when the image is built
@@ -146,6 +149,11 @@ extend-immutable-calls = [
 
 [tool.ty.environment]
 python-version = "3.11"
+
+[tool.ty.analysis]
+# Starlette types its test client with httpx2, which the MCP library installs; the tests run it on
+# httpx (scripts/test_support/starlette_client.py), so its answers are not httpx2's.
+replace-imports-with-any = ["httpx2", "httpx2.**"]
 
 [tool.pytest.ini_options]
 testpaths = ["packages", "scripts"]

@@ -877,3 +877,17 @@ def test_every_parameter_of_every_route_has_a_description() -> None:
         if not parameter.get("description")
     ]
     assert lacking == []
+
+
+def test_the_page_of_the_mcp_tools_describes_every_parameter_and_field() -> None:
+    """The texts come from the registry and the SDK's docstrings; a missing one would show."""
+    from lakana.mcp._tools import TOOLS
+    from scripts.reference.mcp import render_mcp_tools
+
+    page = render_mcp_tools(TOOLS)
+    assert [f"## {tool.name}\n" in page for tool in TOOLS] == [True] * len(TOOLS)
+    assert "| `limit` | whole number, 1 to 100 | `20` | The most entries of the page. |" in page
+    assert "| `columns[].terms` | list of objects |" in page
+    assert "| `content` | text or `null` |" in page
+    assert "(not documented)" not in page
+    assert "None`" not in page

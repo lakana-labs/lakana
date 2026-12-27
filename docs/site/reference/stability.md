@@ -30,7 +30,7 @@ agents.
 | Stored formats | what Lakana writes that a client can read | [Stored names](stored-names.md) and below |
 | Notifications | the fields of the message that a job sends in the `json` format, and its signature | [The fields of a json message](../how-to/get-told-when-a-job-fails.md#the-fields-of-a-json-message) |
 | Deep links | the addresses of a table, a run, a query and a model version in the web interface | [Deep links](deep-links.md) |
-| Tools for AI agents | the tools of Lakana's MCP server, once it ships | below |
+| Tools for AI agents | the tools of `lakana mcp serve`, their parameters and the fields of their answers | [Tools for AI agents](mcp-tools.md) |
 
 ### REST API
 
@@ -198,9 +198,19 @@ moved or read in another way.
 
 ### Tools for AI agents
 
-Lakana's MCP server, which lets an AI agent work under the same rights and audit as a person, is
-planned. Its tools, their parameters and the shape of their answers will be covered on the same
-terms from the release that brings them.
+**Promised:** the tools that [Tools for AI agents](mcp-tools.md) lists, their parameters, the fields
+of their answers, the fields and codes of an error, and that a tool which only reads stays so.
+
+**Breaking:** a tool, a parameter or a field of an answer is renamed or removed; a parameter becomes
+required, accepts less or gets another default; a field may hold another type than before, `null`
+included; a tool that only read may now change something.
+
+**Additive:** a new tool, an optional parameter, a new field of an answer ([open
+lists](#open-lists) apply to its values too), a parameter that accepts more.
+
+**Not promised:** the titles and descriptions of the tools and the instructions the server gives an
+agent, which are text for a model; the order in which the tools are listed; what `note` says; where
+an answer that is too large is cut; the Python module `lakana.mcp`.
 
 ## What is not covered
 
@@ -244,6 +254,7 @@ instead, and the deprecated form keeps working until then.
 | Command line | one line on standard error per deprecated command or option you typed, in table and JSON mode, for example `lakana: "repo add" is deprecated since 2026-12-24 and is removed in 1.0.0; use "repo create".` Standard output is unchanged, so `--output json` still parses. The old spelling is hidden from `--help`; the [command line reference](cli.md) lists it under the command |
 | Project files | for a key of `lakana.yaml` (also when it is set under `environments.<name>`), of the `/* lakana */` header of an SQL asset or a check, or of a file under `translations/` or `glossary/`: a warning of the deploy and the dry run that names the file, the line, the key and what to write instead; the deploy succeeds. The decorators of Python assets, the access file and the templates of `lakana init` have no such warning; a deprecation there is announced in the changelog and the upgrade notes only |
 | Notifications | the changelog, the upgrade notes and [the list of the fields](../how-to/get-told-when-a-job-fails.md#the-fields-of-a-json-message); a message has no notice of its own |
+| Tools for AI agents | the description of the tool or the parameter, which the agent reads, and [their page](mcp-tools.md) |
 | Settings | a warning in the log of the server and the worker at start-up, with the code [`setting_deprecated`](log-events.md); the old environment variable is still read under the new name, which the [settings reference](settings.md) gives with the old one. If both names are set to different values, the process does not start and names both |
 
 Python shows a `DeprecationWarning` only in code run as a script (`__main__`), in a test run, or
@@ -404,14 +415,16 @@ Every change is checked against the promise before it lands:
 - **The REST API** has its OpenAPI document generated from the code; a breaking difference cannot
   land unless the change is marked breaking ([How Lakana keeps the
   promise](rest-api.md#how-lakana-keeps-the-promise)).
-- **The Python SDK, the command line, the settings and the project files** each have a list,
+- **The Python SDK, the command line, the settings, the project files and the tools for AI agents**
+  each have a list,
   generated from the code, of what this page promises about them: every documented name of the
   SDK with its parameters (their order, kind, whether required, default, type) and what it
   returns, and the fields of its data classes with their types; every command with its arguments
   and options (each spelling, whether required, default, allowed values, whether it is a flag or
   can be repeated) and the exit codes; every setting with its type, default, bounds, allowed
-  values and old names; and every key of the project files with the types, values and bounds it
-  accepts. Every change compares its lists with those of the branch it merges into, by the rules
+  values and old names; every key of the project files with the types, values and bounds it
+  accepts; and every tool for AI agents with its parameters, the fields of its answer with their
+  types and whether it only reads. Every change compares its lists with those of the branch it merges into, by the rules
   of this page, and a breaking difference in them cannot land unless the change is marked
   breaking.
 - **A changed type in the SDK is shown for review.** A parameter's, a field's or a return
@@ -429,8 +442,6 @@ Every change is checked against the promise before it lands:
   page](stored-names.md) is generated. Lakana refuses to write a name that is not in it.
 - **The deep links** are read from [their page](deep-links.md) by a test that opens each one in the
   web interface, and a second test holds the page to the same four addresses.
-- **The tools for AI agents** get such a list with the release that brings them
-  ([#1009](https://github.com/lakana-labs/lakana/issues/1009)).
 
 A breaking change marked as such still waits for the next major release from v1.0.0; before it,
 the change is announced as described in [When it applies](#when-it-applies).

@@ -1,4 +1,4 @@
-"""The contract snapshots: the SDK, the CLI, the settings and the project files as JSON.
+"""The contract snapshots: SDK, CLI, settings, project files and MCP tools as JSON.
 
 Each surface the stability promise covers besides the REST API gets one file in
 ``docs/contract/``, ``{"surface": ..., "items": {key: {...}}}`` with the items sorted and one
@@ -9,8 +9,9 @@ type, in need of review.
 
 A snapshot holds what a caller relies on and no text: names, parameters and their kind, order,
 whether they are required, their defaults and (in the SDK) their annotations and what a call
-returns; options and every spelling; types, defaults, bounds and allowed values; deprecation
-markers. Help texts and docstrings are left out, so rewording one never touches a snapshot.
+returns; options and every spelling; types, defaults, bounds and allowed values; the fields of a
+tool's answer and whether it only reads; deprecation markers. Help texts and docstrings are left
+out, so rewording one never touches a snapshot.
 """
 
 from __future__ import annotations
@@ -48,11 +49,12 @@ from scripts.reference.settings import bounds_of, merged_variables, type_text
 if TYPE_CHECKING:
     from pydantic_settings import BaseSettings
 
+    from lakana.mcp._tools import Tool
     from lakana_core.deprecation import DeprecatedKey, RenamedSetting
 
 CONTRACT_DIR = "docs/contract"
 """The repository directory of the snapshots."""
-SURFACES = ("sdk", "cli", "settings", "project-files")
+SURFACES = ("sdk", "cli", "settings", "project-files", "mcp")
 """The surfaces with a snapshot, each in ``CONTRACT_DIR/<surface>.json``."""
 
 Item = dict[str, Any]
@@ -894,6 +896,54 @@ def project_file_items() -> dict[str, Item]:
     return items
 
 
+# The tools for AI agents.
+
+
+def places(schema: Mapping[str, Any]) -> dict[str, Item]:
+    """Describe every place of a tool's input or answer.
+
+    Parameters
+    ----------
+    schema
+        Its JSON schema.
+
+    Returns
+    -------
+    dict of str to dict
+        Each place by its path (``items[].name``), in the schema's order, as `schema_items`
+        describes it.
+    """
+    return {key.removeprefix(":"): item for key, item in schema_items("", schema).items()}
+
+
+def tool_items(tools: Iterable[Tool]) -> dict[str, Item]:
+    """Describe the tools of the MCP server.
+
+    Parameters
+    ----------
+    tools
+        The registry (``lakana.mcp._tools.TOOLS``).
+
+    Returns
+    -------
+    dict of str to dict
+        Each tool by its name: whether it is ``read_only``, its ``parameters`` as a caller passes
+        them, and the ``answer``: the JSON types of each field by its path (``items[].name``).
+    """
+    return {
+        tool.name: {
+            "kind": "tool",
+            "read_only": tool.read_only,
+            "parameters": [
+                {"name": name, "kind": "keyword only", **item}
+                for name, item in places(tool.input_schema()).items()
+            ],
+            "answer": {name: item["type"] for name, item in places(tool.output_schema()).items()},
+        }
+        for tool in tools
+    }
+
+
 def real_snapshot(surface: str) -> str:
     """Generate one surface's snapshot from the real code.
 
@@ -925,6 +975,10 @@ def real_snapshot(surface: str) -> str:
 
         sources = [("server", ServerSettings), ("worker", CoreSettings)]
         return render_snapshot(surface, settings_items(sources, RENAMED_SETTINGS))
+    if surface == "mcp":
+        from lakana.mcp._tools import TOOLS
+
+        return render_snapshot(surface, tool_items(TOOLS))
     return render_snapshot(surface, project_file_items())
 
 

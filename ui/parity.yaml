@@ -159,6 +159,7 @@
 "load": { class: git, reason: "load of a local file; UI file load is #224/#29, optional in M7" }
 "login": { class: ui, part: 1, done: true }
 "logout": { class: ui, part: 1, done: true }
+"mcp serve": { class: git, reason: "local tooling: an AI agent's program starts it" }
 "me update":
   { class: ui, part: 1, done: true, note: "the user menu's Language of table and column texts" }
 "model list": { class: read, part: 9, done: true }
