@@ -150,6 +150,29 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 | 0.10.0 | A package index URL with a query string is refused; move a `uv.toml` into `pyproject.toml`; lineage and failure causes changed. | This row |
 | 0.9.0 | Upgrade every worker before you deploy Python assets; rewrite `asset(deps=...)` as `asset(inputs=...)`; move helper modules out of `assets/`; an older bundle needs three additions. | [Upgrading](../how-to/deploy-with-compose.md#upgrading), [Projects and deploys](../how-to/projects.md) |
 
+## Notes for the next release
+
+### New Parquet files use version 2 data pages
+
+Lakana now needs pyarrow 27 or later, in the Python SDK too. pyarrow 27 writes Parquet files with version 2
+data pages, where earlier versions wrote version 1. This applies to the data files of tables and to query
+results saved as Parquet. Existing files stay as they are, and a table may hold files of both kinds.
+
+DuckDB, Polars and pyarrow read both. If another program reads the tables through the Iceberg REST catalog, or
+opens downloaded Parquet files, check that it reads version 2 data pages before you upgrade.
+
+### Some JSON files are no longer read
+
+pyarrow 27 reads JSON more strictly. `lakana load` refuses a newline-delimited JSON file, and creating an
+external table refuses its first matching JSON file, when a line
+
+- is longer than 1,000,000 bytes, or
+- holds `NaN`, `Infinity`, `-Infinity` or a whole number below -2^63 or of 2^64 or more. Python's
+  `json.dumps` writes the first three unless you pass `allow_nan=False`.
+
+Write `null` for a value that is no number, a very large number as text, and load very long lines from a
+Python asset. The message names these limits. External tables that exist already keep working.
+
 ## Notes for 0.26.0
 
 ### What to do, in order

@@ -28,3 +28,18 @@ def test_infer_schema_rejects_an_unsupported_format() -> None:
     """A format outside the three supported ones is a validation error, not a crash."""
     with pytest.raises(ValidationError, match="xml"):
         infer_schema(b"<root/>", "xml")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param(b'{"a": "' + b"x" * 1_000_000 + b'"}\n', id="line-over-the-limit"),
+        pytest.param(b'{"a": NaN}\n', id="nan"),
+        pytest.param(b'{"a": 18446744073709551616}\n', id="two-to-the-64"),
+        pytest.param(b'{"a": -9223372036854775809}\n', id="below-minus-two-to-the-63"),
+    ],
+)
+def test_infer_schema_names_the_limits_of_a_json_line(line: bytes) -> None:
+    """JSON that the reader refuses is explained by its limits, not by the column names."""
+    with pytest.raises(ValidationError, match="at most 1,000,000 bytes, without NaN, Infinity"):
+        infer_schema(line, "json")

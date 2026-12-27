@@ -509,6 +509,38 @@ def test_ndjson_nested_too_deep_is_refused(tmp_path: Path) -> None:
     assert _loads(api) == []
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param('{"a": "' + "x" * 1_000_000 + '"}', id="line-over-the-limit"),
+        pytest.param('{"a": -Infinity}', id="infinity"),
+    ],
+)
+def test_an_ndjson_line_the_reader_refuses_names_the_limits(tmp_path: Path, line: str) -> None:
+    """The message says what a line may hold, and nothing is loaded."""
+    path = tmp_path / "odd.ndjson"
+    path.write_text(f"{line}\n")
+    api = _api()
+
+    result = invoke(make_state(tmp_path, api), "load", str(path), "odd", "--env", "dev", "--yes")
+
+    assert result.exit_code == 8, result.output
+    assert "at most 1,000,000 bytes, without NaN, Infinity" in " ".join(result.output.split())
+    assert _loads(api) == []
+
+
+def test_an_ndjson_column_that_changes_its_type_is_named_without_the_limits(tmp_path: Path) -> None:
+    """A clear message about a column stays short: the limits of a line have no part in it."""
+    path = tmp_path / "mixed.ndjson"
+    path.write_text('{"a": 1}\n{"a": "x"}\n')
+
+    result = invoke(make_state(tmp_path, _api()), "load", str(path), "m", "--env", "dev", "--yes")
+
+    assert result.exit_code == 8, result.output
+    text = " ".join(result.output.split())
+    assert "changed from number to string" in text and "1,000,000" not in text
+
+
 def test_a_column_type_a_table_cannot_store_is_named(tmp_path: Path) -> None:
     """A null-typed column (an all-empty JSON field) is refused naming the column."""
     path = tmp_path / "nulls.ndjson"
