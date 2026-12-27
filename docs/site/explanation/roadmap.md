@@ -133,14 +133,14 @@ M8d, data modelling (#249), shipped with 0.22.0 (see the
 [notes for 0.23.0](upgrades.md#notes-for-0230)). M8, machine learning (#13), was completed with
 0.25.0 (see the [notes for 0.25.0](upgrades.md#notes-for-0250)). M12, the stable contract (#980),
 was completed with 0.26.0, which collects most of its breaking changes (see the
-[notes for 0.26.0](upgrades.md#notes-for-0260)). The next elements are M8b, M8c, M9, M11, M10,
+[notes for 0.26.0](upgrades.md#notes-for-0260)). The next elements are M8b, M9, M8c, M11, M10,
 M13 and the release candidates that lead to v1.0.0.
 
 ## To v1.0.0
 
 The order up to v1.0.0 is: M6 ingestion (built), M8d data modelling (built), M7 web interface
 and sign-in (built), M8 machine learning (built), M12 stable contract (built), M8b,
-M8c, M9, M11, M10, M13, and then the release candidates. The plan was changed on 2026-12-06:
+M9, M8c, M11, M10, M13, and then the release candidates. The plan was changed on 2026-12-06:
 M12 and M13 are new, M10 is now security only, and v1.0.0 comes later than planned before.
 There is no public beta: the 0.x releases are on PyPI for anyone to try, but Lakana has no active
 users yet, so a beta would add nothing. Development stays on 0.x until v1.0.0.
@@ -239,17 +239,18 @@ interface.
     stability promise. The server exposes the graph queries of M8d (lineage, impact and
     join paths) as tools. Done when an agent can run a deploy and a query and both appear in
     the audit log under its own identity.
-10. **M8c, BI tools.** A read-only governed SQL endpoint over the PostgreSQL wire protocol, with
-    a token as the password. A service account is refused on a table that has a row filter or
-    column mask; a dashboard on restricted data reads a table built for its audience. Done when
-    each tool on the tested list connects and sees only what its identity may.
-11. **M9, performance, scale and operations.** Measured query performance under load, and
+10. **M9, performance, scale and operations.** Measured query performance under load, and
     workers that run on more than one host. The benchmarks set the final default limits. It also
     makes Lakana easier to operate: several server processes (#392), a bounded scratch area per
     worker that a query can spill to (#82), a fix of how the worker's memory limit picks what to
     end (#84), a metrics endpoint (#47), upgrades of running instances (#161), and usage
     collection, the first part of #955. Done when a benchmark suite runs in CI, the limits and
     defaults are documented, and the benchmarks show no regression against the baseline.
+11. **M8c, BI tools.** A read-only governed SQL endpoint over the PostgreSQL wire protocol, with
+    a token as the password. A service account is refused on a table that has a row filter or
+    column mask; a dashboard on restricted data reads a table built for its audience. Done when
+    each tool on the tested list connects and sees only what its identity may. It comes after
+    M9 since 2026-12-27, and queries through this endpoint then join M9's benchmark suite.
 12. **M11, ease of use.** A critical review of the web interface, the CLI and the SDK, then a
     private, closed test round: test users the maintainer picks work through realistic tasks on a
     hosted instance and answer a structured questionnaire, and give free feedback. The findings,

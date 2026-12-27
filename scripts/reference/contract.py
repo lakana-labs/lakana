@@ -927,13 +927,17 @@ def tool_items(tools: Iterable[Tool]) -> dict[str, Item]:
     Returns
     -------
     dict of str to dict
-        Each tool by its name: whether it is ``read_only``, its ``parameters`` as a caller passes
-        them, and the ``answer``: the JSON types of each field by its path (``items[].name``).
+        Each tool by its name: whether it is ``read_only`` and offered ``with_metadata_only``, the
+        fields of its answer that option leaves empty (``null_with_metadata_only``), its
+        ``parameters`` as a caller passes them, and the ``answer``: the JSON types of each field by
+        its path (``items[].name``).
     """
     return {
         tool.name: {
             "kind": "tool",
             "read_only": tool.read_only,
+            "with_metadata_only": not tool.data,
+            "null_with_metadata_only": sorted(tool.quoting),
             "parameters": [
                 {"name": name, "kind": "keyword only", **item}
                 for name, item in places(tool.input_schema()).items()

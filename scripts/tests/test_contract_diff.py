@@ -725,7 +725,13 @@ def test_the_script_uses_only_the_standard_library() -> None:
     assert imported <= set(sys.stdlib_module_names) | {"__future__"}
 
 
-def _tool(*params: dict, read_only: bool = True, **answer: list[str]) -> dict:
+def _tool(
+    *params: dict,
+    read_only: bool = True,
+    offered: bool = True,
+    empty: tuple[str, ...] = (),
+    **answer: list[str],
+) -> dict:
     """Build a tool for AI agents, called ``t``.
 
     Parameters
@@ -734,6 +740,10 @@ def _tool(*params: dict, read_only: bool = True, **answer: list[str]) -> dict:
         Its parameters.
     read_only
         Whether it only reads.
+    offered
+        Whether it is offered with ``--metadata-only``.
+    empty
+        The fields of its answer that option leaves empty.
     **answer
         The types of each field of its answer.
 
@@ -746,6 +756,8 @@ def _tool(*params: dict, read_only: bool = True, **answer: list[str]) -> dict:
         "t": {
             "kind": "tool",
             "read_only": read_only,
+            "with_metadata_only": offered,
+            "null_with_metadata_only": list(empty),
             "parameters": list(params),
             "answer": answer,
         }
@@ -788,6 +800,13 @@ _LIMIT = _p("limit", "keyword only", required=False, default=20, type=["integer"
             "t: answer `name`: may now be `null`",
         ),
         (_tool(), _tool(read_only=False), "t: no longer only reads"),
+        (_tool(), _tool(offered=False), "t: no longer offered with --metadata-only"),
+        (_tool(offered=False), _tool(), "t: now offered with --metadata-only"),
+        (
+            _tool(empty=("error",)),
+            _tool(),
+            "t: answer `error`: no longer left empty with --metadata-only",
+        ),
     ],
 )
 def test_what_breaks_an_agent_is_breaking(before: dict, after: dict, what: str) -> None:
@@ -807,9 +826,22 @@ def test_what_breaks_an_agent_is_breaking(before: dict, after: dict, what: str) 
             "t: answer `name`: is no longer `null`",
         ),
         (_tool(read_only=False), _tool(), "t: now only reads"),
+        (
+            _tool(),
+            _tool(empty=("error",)),
+            "t: answer `error`: now left empty with --metadata-only",
+        ),
     ],
 )
 def test_what_an_agent_can_ignore_is_additive(before: dict, after: dict, what: str) -> None:
     """The same places, changed so that every earlier call and reader still works."""
     assert _breaking(before, after, "mcp") == []
     assert _additive(before, after, "mcp") == [what]
+
+
+def test_a_snapshot_from_before_the_option_is_not_compared_for_it() -> None:
+    before = _tool()
+    del before["t"]["with_metadata_only"], before["t"]["null_with_metadata_only"]
+    after = _tool(offered=False, empty=("error",))
+    assert _breaking(before, after, "mcp") == []
+    assert _additive(before, after, "mcp") == []

@@ -199,14 +199,17 @@ moved or read in another way.
 ### Tools for AI agents
 
 **Promised:** the tools that [Tools for AI agents](mcp-tools.md) lists, their parameters, the fields
-of their answers, the fields and codes of an error, and that a tool which only reads stays so.
+of their answers, the fields and codes of an error, that a tool which only reads stays so, and which
+tools and fields `--metadata-only` leaves out.
 
 **Breaking:** a tool, a parameter or a field of an answer is renamed or removed; a parameter becomes
 required, accepts less or gets another default; a field may hold another type than before, `null`
-included; a tool that only read may now change something.
+included; a tool that only read may now change something; with `--metadata-only`, a tool is no longer
+offered, or a tool or a field that was left out now reaches the agent.
 
 **Additive:** a new tool, an optional parameter, a new field of an answer ([open
-lists](#open-lists) apply to its values too), a parameter that accepts more.
+lists](#open-lists) apply to its values too), a parameter that accepts more, a field that
+`--metadata-only` now leaves empty too.
 
 **Not promised:** the titles and descriptions of the tools and the instructions the server gives an
 agent, which are text for a model; the order in which the tools are listed; what `note` says; where

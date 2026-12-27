@@ -29,7 +29,8 @@ MAX_ANSWER_BYTES = 256 * 1024
 _ENVELOPE_BYTES = 2048
 """Kept free for what the protocol wraps around an answer, and for ``note``."""
 
-_ROOM = MAX_ANSWER_BYTES - _ENVELOPE_BYTES
+ROOM = MAX_ANSWER_BYTES - _ENVELOPE_BYTES
+"""The bytes left for the fields of an answer, as `weight` counts them."""
 
 _TEXT_PIECE = 4096
 """Characters of a long text that are moved to the next page together."""
@@ -109,6 +110,8 @@ def plain(value: object, fields: Shown) -> Any:  # ruff: ignore[any-type]
     if isinstance(value, str):
         # Half of a surrogate pair is valid in a JSON escape and in no UTF-8 text.
         return value.encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, dict):
+        return {plain(key, {}): plain(inner, {}) for key, inner in value.items()}
     return value
 
 
@@ -133,6 +136,8 @@ def _schema(hint: Any, fields: Shown) -> Json:  # ruff: ignore[any-type]
     TypeError
         For a type no answer has held so far, and for an object without a field to show.
     """
+    if hint is Any:
+        return {}
     if hint in _SCALARS:
         return dict(_SCALARS[hint])
     if dataclasses.is_dataclass(hint) and isinstance(hint, type) and fields:
@@ -142,6 +147,8 @@ def _schema(hint: Any, fields: Shown) -> Json:  # ruff: ignore[any-type]
     origin, args = get_origin(hint), get_args(hint)
     if origin in (list, tuple):
         return {"type": "array", "items": _schema(args[0], fields)}
+    if origin is dict:
+        return {"type": "object", "additionalProperties": _schema(args[1], fields)}
     if origin in (Union, types.UnionType):
         options = [_schema(arg, fields) for arg in args]
         if all(set(option) == {"type"} for option in options):
@@ -224,7 +231,7 @@ def weight(value: object) -> int:
     return len(text.encode()) + len(text_of(text).encode()) + 2
 
 
-def _shorten(value: Any, room: int, prefix: str = "") -> list[str]:  # ruff: ignore[any-type]
+def shorten(value: Any, room: int, prefix: str = "") -> list[str]:  # ruff: ignore[any-type]
     """Halve the longest texts and lists inside an object until it fits.
 
     Parameters
@@ -263,6 +270,35 @@ def _shorten(value: Any, room: int, prefix: str = "") -> list[str]:  # ruff: ign
     ]
 
 
+def withhold(answer: Json, paths: Iterable[str]) -> Json:
+    """Take the texts out of an answer that may quote a value of a table.
+
+    Parameters
+    ----------
+    answer
+        The answer, changed in place.
+    paths
+        The dotted paths of the texts, below lists too.
+
+    Returns
+    -------
+    dict
+        The same answer, with `None` in their places.
+    """
+    for path in paths:
+        *above, last = path.split(".")
+        holders: list[Any] = [answer]
+        for name in above:
+            found = [holder[name] for holder in holders if holder is not None]
+            holders = [
+                one for inner in found for one in (inner if isinstance(inner, list) else [inner])
+            ]
+        for holder in holders:
+            if holder is not None:
+                holder[last] = None
+    return answer
+
+
 _ELSEWHERE = "The rest does not fit in one answer; the `lakana` command line shows it."
 
 
@@ -299,7 +335,7 @@ def list_answer(fetch: Callable[[int], Page[Any]], limit: int, fields: Shown) ->
         fitting, used = 0, 0
         for item in items:
             used += weight(item)
-            if used > _ROOM:
+            if used > ROOM:
                 break
             fitting += 1
         if fitting == len(items):
@@ -315,7 +351,7 @@ def list_answer(fetch: Callable[[int], Page[Any]], limit: int, fields: Shown) ->
         asked = max(1, fitting)
     notes: list[str] = []
     if fitting < len(items):
-        cut = _shorten(items[0], _ROOM, "items.")
+        cut = shorten(items[0], ROOM, "items.")
         notes.append(f"Cut to fit: {', '.join(cut)}. {_ELSEWHERE}")
     elif asked < limit and page.next_cursor is not None:
         notes.append(
@@ -381,49 +417,73 @@ def parts_of(document: Json, paths: Iterable[tuple[str, ...]]) -> list[Part]:
     return parts
 
 
-def _digest(question: Sequence[object], parts: Sequence[Part]) -> str:
-    """Identify a question and the answer it had.
+def digest_of(*what: object) -> str:
+    """Identify what a cursor belongs to.
 
     Parameters
     ----------
-    question
-        The tool and its arguments, without the cursor.
-    parts
-        The answer's pieces.
+    *what
+        JSON values: the tool and its arguments without the cursor, and what the answer holds.
 
     Returns
     -------
     str
-        The same text exactly when both are the same.
+        The same text exactly when all of it is the same.
     """
-    text = text_of([list(question), [[part.path, part.value] for part in parts]])
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
+    return hashlib.sha256(text_of(what).encode()).hexdigest()[:16]
 
 
-def _start_of(cursor: str | None, digest: str, count: int) -> int:
-    """Read a cursor of `document_answer`.
+def cursor_at(position: int, digest: str) -> str:
+    """Write the cursor that continues an answer.
+
+    Parameters
+    ----------
+    position
+        Where the next page starts; what it counts is the tool's own matter.
+    digest
+        What `digest_of` made of the question.
+
+    Returns
+    -------
+    str
+        The cursor.
+    """
+    return base64.urlsafe_b64encode(f"{position}:{digest}".encode()).decode()
+
+
+class CursorMismatch(ValidationError):
+    """A cursor whose question or answer is another one now, with the API's code for it."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The cursor belongs to another question, or the answer has changed since. Ask again "
+            "without it.",
+            code="cursor_mismatch",
+        )
+
+
+def position_of(cursor: str, digest: str) -> int:
+    """Read a cursor of `cursor_at`.
 
     Parameters
     ----------
     cursor
-        The cursor, or `None` for the first page.
+        The cursor.
     digest
-        The digest of the question and its answer now.
-    count
-        How many pieces the answer has now.
+        The digest of the question now.
 
     Returns
     -------
     int
-        The piece the page starts with.
+        The position it holds, at least 1.
 
     Raises
     ------
     ValidationError
-        With the API's codes ``cursor_invalid`` and ``cursor_mismatch``.
+        If it is not one a tool gave, with the API's code ``cursor_invalid``.
+    CursorMismatch
+        If it belongs to another question.
     """
-    if cursor is None:
-        return 0
     try:
         start, _, of = base64.urlsafe_b64decode(cursor.encode()).decode().partition(":")
         position = int(start)
@@ -431,12 +491,8 @@ def _start_of(cursor: str | None, digest: str, count: int) -> int:
         raise ValidationError(
             "The cursor is not one this tool gave. Ask again without it.", code="cursor_invalid"
         ) from None
-    if of != digest or not 0 < position < count:
-        raise ValidationError(
-            "The cursor belongs to another question, or the answer has changed since. Ask again "
-            "without it.",
-            code="cursor_mismatch",
-        )
+    if of != digest or position < 1:
+        raise CursorMismatch
     return position
 
 
@@ -447,6 +503,7 @@ def document_answer(
     question: Sequence[object],
     cursor: str | None,
     limit: int | None = None,
+    identity: Sequence[object] | None = None,
 ) -> Json:
     """Answer with one object, or with as much of it as fits.
 
@@ -465,15 +522,27 @@ def document_answer(
         The previous page's ``next_cursor``.
     limit
         The most counted parts of a page, if there is a most.
+    identity
+        What must stay the same for a cursor to fit, when it is less than the parts' whole
+        contents: names in their order, for parts that change while somebody reads on.
 
     Returns
     -------
     dict
         The answer.
+
+    Raises
+    ------
+    CursorMismatch
+        If the cursor does not fit.
     """
-    digest = _digest(question, parts)
-    start = _start_of(cursor, digest, len(parts))
-    cut = _shorten(head, _ROOM // 2)
+    if identity is None:
+        identity = [[part.path, part.value] for part in parts]
+    digest = digest_of(question, identity)
+    start = 0 if cursor is None else position_of(cursor, digest)
+    if start and start >= len(parts):
+        raise CursorMismatch
+    cut = shorten(head, ROOM // 2)
     used, counted, position = weight(head), 0, start
     full = False
     while position < len(parts):
@@ -481,12 +550,12 @@ def document_answer(
         if limit is not None and part.counted and counted == limit:
             break
         value, size = part.value, weight(part.value)
-        if used + size > _ROOM:
+        if used + size > ROOM:
             full = True
             if position > start:
                 break
             # Alone on its page and still too large: an entry, since a stretch of text is short.
-            cut += _shorten(value, _ROOM - used, f"{'.'.join(part.path)}.")
+            cut += shorten(value, ROOM - used, f"{'.'.join(part.path)}.")
             size = weight(value)
         holder = head
         for key in part.path[:-1]:
@@ -500,7 +569,7 @@ def document_answer(
         notes.append(f"Cut to fit: {', '.join(cut)}. {_ELSEWHERE}")
     following: str | None = None
     if position < len(parts):
-        following = base64.urlsafe_b64encode(f"{position}:{digest}".encode()).decode()
+        following = cursor_at(position, digest)
         names = sorted({".".join(part.path) for part in parts[position:]})
         notes.append(
             f"Not the whole answer: {', '.join(f'`{name}`' for name in names)} go on. Pass "

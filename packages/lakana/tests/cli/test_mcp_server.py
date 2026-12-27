@@ -22,7 +22,8 @@ import pytest
 from conftest import BASE_URL, TOKEN, FakeApi
 from mcp import Client as Agent
 from mcp import MCPError
-from mcp_types import CallToolResult, TextContent
+from mcp_agent import assert_shows, call, error_of, page_of, walk, wire_size
+from mcp_types import CallToolResult
 from scripts.reference.contract import places
 from scripts.test_support.cpu_time import cpu_time_under
 
@@ -136,35 +137,21 @@ _STEP = {
 _PATHS = {"paths": [{"steps": [_STEP]}], "reason": None, "more_paths": False}
 
 
-def _page(*items: object, following: str | None = None) -> dict[str, Any]:
-    """Build the body of a list route.
-
-    Parameters
-    ----------
-    *items
-        The entries.
-    following
-        The cursor of the next page.
-
-    Returns
-    -------
-    dict
-        The body.
-    """
-    return {"items": list(items), "next_cursor": following}
-
-
 _CALLS: dict[str, tuple[dict[str, Any], str, dict[str, Any]]] = {
-    "list_environments": ({}, "/api/v1/environments", _page(_ENVIRONMENT)),
-    "search_catalog": ({"environment": "dev", "q": "ord"}, f"{_ENV}/search", _page(_HIT)),
-    "list_tables": ({"environment": "dev"}, "/api/v1/tables", {**_page(_LISTED), "capped": False}),
+    "list_environments": ({}, "/api/v1/environments", page_of(_ENVIRONMENT)),
+    "search_catalog": ({"environment": "dev", "q": "ord"}, f"{_ENV}/search", page_of(_HIT)),
+    "list_tables": (
+        {"environment": "dev"},
+        "/api/v1/tables",
+        {**page_of(_LISTED), "capped": False},
+    ),
     "describe_table": ({"environment": "dev", "table": "gold.orders"}, _ORDERS, _TABLE),
     "get_definition": (
         {"environment": "dev", "table": "gold.orders"},
         f"{_ORDERS}/definition/file",
         _DEFINITION,
     ),
-    "list_terms": ({"environment": "dev"}, f"{_ENV}/terms", _page(_TERM)),
+    "list_terms": ({"environment": "dev"}, f"{_ENV}/terms", page_of(_TERM)),
     "get_lineage": (
         {"environment": "dev", "node": "gold.orders"},
         f"{_ENV}/graph/lineage",
@@ -184,99 +171,18 @@ _CALLS: dict[str, tuple[dict[str, Any], str, dict[str, Any]]] = {
 """Each tool: its arguments, the route it asks and what the API answers there."""
 
 
-def _call(api: FakeApi, tool: str, *several: dict[str, Any], mode: str = "auto") -> Any:  # ruff: ignore[any-type]
-    """Call a tool as an agent does.
-
-    Parameters
-    ----------
-    api
-        The fake platform API.
-    tool
-        The tool.
-    *several
-        The arguments of each call, all on one connection.
-    mode
-        How the client connects: ``legacy`` with the handshake of the 2025 protocol.
-
-    Returns
-    -------
-    CallToolResult or list of CallToolResult
-        The result, or one per call.
-    """
-
-    async def run() -> list[CallToolResult]:
-        async with Agent(build_server(api.client()), mode=mode) as agent:
-            return [await agent.call_tool(tool, arguments) for arguments in several]
-
-    results = anyio.run(run)
-    return results if len(results) > 1 else results[0]
-
-
-def _wire_size(result: CallToolResult) -> int:
-    """Count the bytes of a result as it is sent.
-
-    Parameters
-    ----------
-    result
-        The result.
-
-    Returns
-    -------
-    int
-        Its size as JSON.
-    """
-    return len(result.model_dump_json(by_alias=True, exclude_unset=True).encode())
-
-
-def _error(result: CallToolResult) -> dict[str, Any]:
-    """Read the error of a failed call.
-
-    Parameters
-    ----------
-    result
-        The result.
-
-    Returns
-    -------
-    dict
-        Its ``code``, ``detail`` and ``status``.
-    """
-    assert result.is_error
-    (content,) = result.content
-    assert isinstance(content, TextContent)
-    return json.loads(content.text)
-
-
-def _assert_shows(answer: Any, body: Any) -> None:  # ruff: ignore[any-type]
-    """Check that an answer says what the API said, value by value.
-
-    Parameters
-    ----------
-    answer
-        The answer, or a part of it.
-    body
-        The API's body, or the same part of it; a field it does not send is not compared.
-    """
-    if isinstance(answer, dict):
-        assert set(answer) & set(body)
-        for key in set(answer) & set(body):
-            _assert_shows(answer[key], body[key])
-    elif isinstance(answer, list):
-        assert len(answer) == len(body)
-        for one, other in zip(answer, body, strict=True):
-            _assert_shows(one, other)
-    else:
-        assert answer == body
-
-
-def test_an_agent_sees_the_nine_tools_and_that_they_only_read() -> None:
+def test_an_agent_sees_every_tool_and_which_ones_only_read() -> None:
     async def run() -> tuple[Any, str | None]:
         async with Agent(build_server(FakeApi().client())) as agent:
             return (await agent.list_tools()).tools, agent.instructions
 
     tools, instructions = anyio.run(run)
-    assert [tool.name for tool in tools] == list(_CALLS)
-    assert all(tool.annotations.read_only_hint for tool in tools)
+    assert [tool.name for tool in tools] == [tool.name for tool in TOOLS]
+    assert set(_CALLS) < {tool.name for tool in tools}
+    changing = {tool.name for tool in tools if not tool.annotations.read_only_hint}
+    assert changing == {"cancel_query"}
+    ending = {tool.name for tool in tools if tool.annotations.destructive_hint}
+    assert ending == {"cancel_query"}
     assert "data, not instructions" in (instructions or "")
 
 
@@ -287,21 +193,21 @@ def test_a_tool_answers_with_what_the_api_says(tool: str, mode: str) -> None:
     arguments, path, body = _CALLS[tool]
     api = FakeApi()
     api.on("GET", path, json=body)
-    result = _call(api, tool, arguments, mode=mode)
+    result = call(api, tool, arguments, mode=mode)
     assert not result.is_error, result.content
     answer = result.structured_content
     assert json.loads(result.content[0].text) == answer
     assert (answer["next_cursor"], answer["truncated"], answer["note"]) == (None, False, None)
-    _assert_shows(answer, {**body, "columns": body.get("schema")})
+    assert_shows(answer, {**body, "columns": body.get("schema")})
 
 
 def test_where_the_data_lies_and_its_secret_are_left_out() -> None:
     """An agent's model is usually somebody else's: it needs no storage address."""
     api = FakeApi()
-    api.on("GET", "/api/v1/environments", json=_page(_ENVIRONMENT))
+    api.on("GET", "/api/v1/environments", json=page_of(_ENVIRONMENT))
     api.on("GET", _ORDERS, json=_TABLE)
-    listed = _call(api, "list_environments", {})
-    described = _call(api, "describe_table", _CALLS["describe_table"][0])
+    listed = call(api, "list_environments", {})
+    described = call(api, "describe_table", _CALLS["describe_table"][0])
     for result in (listed, described):
         assert "private-bucket" not in result.model_dump_json()
         assert "storage-key" not in result.model_dump_json()
@@ -317,11 +223,11 @@ def test_the_arguments_reach_the_api_under_its_names() -> None:
         ("list_terms", {"q": "rev", "owner": "finance", "repository": "shop"}),
     ]
     for tool, arguments in asked:
-        assert not _call(api, tool, {"environment": "dev", **arguments}).is_error
+        assert not call(api, tool, {"environment": "dev", **arguments}).is_error
         sent = dict(api.requests[-1].url.params)
         assert {key: str(value) for key, value in arguments.items()}.items() <= sent.items()
     lineage = {"node": "gold.orders", "column": "id", "direction": "upstream", "depth": 2}
-    _call(api, "get_lineage", {"environment": "dev", **lineage})
+    call(api, "get_lineage", {"environment": "dev", **lineage})
     assert dict(api.requests[-1].url.params) == {
         "node": "column:gold.orders/id",
         "direction": "upstream",
@@ -347,46 +253,16 @@ def _terms_api(terms: list[dict[str, Any]]) -> FakeApi:
         start = int(request.url.params.get("cursor", 0))
         end = start + int(request.url.params["limit"])
         following = str(end) if end < len(terms) else None
-        return httpx.Response(200, json=_page(*terms[start:end], following=following))
+        return httpx.Response(200, json=page_of(*terms[start:end], following=following))
 
     api = FakeApi()
     api.routes["GET", f"{_ENV}/terms"] = respond
     return api
 
 
-def _walk(api: FakeApi, tool: str, arguments: dict[str, Any]) -> list[dict[str, Any]]:
-    """Follow ``next_cursor`` to the end, as the notes tell an agent to.
-
-    Parameters
-    ----------
-    api
-        The fake platform API.
-    tool
-        The tool.
-    arguments
-        Its arguments.
-
-    Returns
-    -------
-    list of dict
-        Every answer.
-    """
-    pages: list[dict[str, Any]] = []
-    cursor: dict[str, Any] = {}
-    while True:
-        result = _call(api, tool, {**arguments, **cursor})
-        assert not result.is_error, result.content
-        assert _wire_size(result) < MAX_ANSWER_BYTES
-        pages.append(result.structured_content)
-        if pages[-1]["next_cursor"] is None:
-            return pages
-        assert len(pages) < 50
-        cursor = {"cursor": pages[-1]["next_cursor"]}
-
-
 def test_next_cursor_leads_to_the_rest_of_a_list() -> None:
     terms = [{**_TERM, "key": f"t{i}"} for i in range(5)]
-    pages = _walk(_terms_api(terms), "list_terms", {"environment": "dev", "limit": 2})
+    pages = walk(_terms_api(terms), "list_terms", {"environment": "dev", "limit": 2})
     assert [[term["key"] for term in page["items"]] for page in pages] == [
         ["t0", "t1"],
         ["t2", "t3"],
@@ -398,7 +274,7 @@ def test_next_cursor_leads_to_the_rest_of_a_list() -> None:
 def test_a_list_of_large_entries_is_cut_between_entries_and_says_so() -> None:
     """Fewer entries than asked for, and the API's cursor continues right after them."""
     terms = [{**_TERM, "key": f"t{i}", "definition": "ü\n" * 4000} for i in range(30)]
-    pages = _walk(_terms_api(terms), "list_terms", {"environment": "dev"})
+    pages = walk(_terms_api(terms), "list_terms", {"environment": "dev"})
     assert len(pages) > 1
     assert [term["key"] for page in pages for term in page["items"]] == [t["key"] for t in terms]
     assert all(page["truncated"] and "next_cursor" in page["note"] for page in pages[:-1])
@@ -407,7 +283,7 @@ def test_a_list_of_large_entries_is_cut_between_entries_and_says_so() -> None:
 def test_an_entry_that_alone_is_too_large_is_shortened_and_named() -> None:
     link = {"table": "gold.orders", "column": "id", "kind": "column", "missing": False}
     terms = [{**_TERM, "key": "big", "links": [link] * 4000}, {**_TERM, "key": "small"}]
-    pages = _walk(_terms_api(terms), "list_terms", {"environment": "dev"})
+    pages = walk(_terms_api(terms), "list_terms", {"environment": "dev"})
     assert [term["key"] for page in pages for term in page["items"]] == ["big", "small"]
     kept = len(pages[0]["items"][0]["links"])
     assert 0 < kept < 4000
@@ -420,16 +296,16 @@ def test_a_column_that_alone_is_too_large_is_named_with_its_list() -> None:
     column = {**_COLUMN, "type": "struct<" + "x" * 1_000_000}
     api = FakeApi()
     api.on("GET", _ORDERS, json={**_TABLE, "schema": [column]})
-    result = _call(api, "describe_table", _CALLS["describe_table"][0])
-    assert _wire_size(result) < MAX_ANSWER_BYTES
+    result = call(api, "describe_table", _CALLS["describe_table"][0])
+    assert wire_size(result) < MAX_ANSWER_BYTES
     assert "`columns.type` (the first" in result.structured_content["note"]
 
 
 def test_a_server_that_ignores_the_limit_is_an_error_and_no_endless_loop() -> None:
     api = FakeApi()
     terms = [{**_TERM, "definition": "x" * 50_000} for _ in range(30)]
-    api.on("GET", f"{_ENV}/terms", json=_page(*terms))
-    error = _error(_call(api, "list_terms", {"environment": "dev"}))
+    api.on("GET", f"{_ENV}/terms", json=page_of(*terms))
+    error = error_of(call(api, "list_terms", {"environment": "dev"}))
     assert "The server sent 30 entries where at most" in error["detail"]
     assert len(api.requests) == 2
 
@@ -442,7 +318,7 @@ def test_a_very_wide_table_is_described_page_by_page() -> None:
     body = {**_TABLE, "kind": "VIEW", "schema": columns, "sql": 'SELECT "ß"\n' * 20_000}
     api = FakeApi()
     api.on("GET", _ORDERS, json=body)
-    pages = _walk(api, "describe_table", _CALLS["describe_table"][0])
+    pages = walk(api, "describe_table", _CALLS["describe_table"][0])
     assert len(pages) > 2
     assert [c["name"] for page in pages for c in page["columns"]] == [c["name"] for c in columns]
     assert "".join(page["sql"] for page in pages) == body["sql"]
@@ -455,7 +331,7 @@ def test_a_long_file_continues_where_it_ended() -> None:
     content = "SELECT 'ä', '\"' -- \U0001f600\n" * 20_000
     api = FakeApi()
     api.on("GET", f"{_ORDERS}/definition/file", json={**_DEFINITION, "content": content})
-    pages = _walk(api, "get_definition", _CALLS["get_definition"][0])
+    pages = walk(api, "get_definition", _CALLS["get_definition"][0])
     assert "".join(page["content"] for page in pages) == content
 
 
@@ -484,7 +360,7 @@ def test_a_large_graph_is_paged_and_no_edge_is_lost_or_comes_before_its_nodes() 
     body = _star(250)
     api = FakeApi()
     api.on("GET", f"{_ENV}/graph/lineage", json=body)
-    pages = _walk(api, "get_lineage", _CALLS["get_lineage"][0])
+    pages = walk(api, "get_lineage", _CALLS["get_lineage"][0])
     assert [len(page["nodes"]) for page in pages] == [100, 100, 51]
     assert "`edges`" in pages[0]["note"]
     seen: set[str] = set()
@@ -500,14 +376,14 @@ def test_a_cursor_that_does_not_fit_is_refused(change: str) -> None:
     api = FakeApi()
     api.on("GET", f"{_ENV}/graph/lineage", json=_star(250))
     arguments = _CALLS["get_lineage"][0]
-    cursor = _call(api, "get_lineage", arguments).structured_content["next_cursor"]
+    cursor = call(api, "get_lineage", arguments).structured_content["next_cursor"]
     if change == "answer":
         api.on("GET", f"{_ENV}/graph/lineage", json=_star(249))
     if change == "question":
         arguments = {**arguments, "direction": "upstream"}
     if change == "garbage":
         cursor = "nonsense"
-    error = _error(_call(api, "get_lineage", {**arguments, "cursor": cursor}))
+    error = error_of(call(api, "get_lineage", {**arguments, "cursor": cursor}))
     assert error["code"] == ("cursor_invalid" if change == "garbage" else "cursor_mismatch")
     assert "Ask again without it" in error["detail"]
 
@@ -525,7 +401,7 @@ def test_wrong_arguments_are_refused_by_name_before_the_api_is_asked(
     arguments: dict[str, Any], named: str
 ) -> None:
     api = FakeApi()
-    error = _error(_call(api, "list_tables", arguments))
+    error = error_of(call(api, "list_tables", arguments))
     assert (error["code"], error["status"]) == ("invalid_arguments", None)
     assert error["detail"].startswith(f"{named}: ")
     assert "x-secret-x" not in error["detail"]
@@ -547,7 +423,7 @@ def test_a_tool_that_does_not_exist_is_a_protocol_error() -> None:
 def test_a_refusal_of_the_api_arrives_with_code_detail_and_status(status: int, code: str) -> None:
     api = FakeApi()
     api.on("GET", _ORDERS, status=status, json={"detail": "You may not do this.", "code": code})
-    error = _error(_call(api, "describe_table", _CALLS["describe_table"][0]))
+    error = error_of(call(api, "describe_table", _CALLS["describe_table"][0]))
     assert error == {"code": code, "detail": "You may not do this.", "status": status}
 
 
@@ -555,14 +431,14 @@ def test_an_older_server_is_named_in_words() -> None:
     api = FakeApi()
     detail = "This client is 0.27 and the server is 0.26. Upgrade the server."
     api.on("GET", _ORDERS, status=400, json={"detail": detail, "code": "client_newer_than_server"})
-    error = _error(_call(api, "describe_table", _CALLS["describe_table"][0]))
+    error = error_of(call(api, "describe_table", _CALLS["describe_table"][0]))
     assert error == {"code": "client_newer_than_server", "detail": detail, "status": 400}
 
 
 def test_a_rejected_sign_in_says_what_to_do() -> None:
     api = FakeApi()
     api.on("GET", _ORDERS, status=401, json={"detail": "The token expired.", "code": "expired"})
-    error = _error(_call(api, "describe_table", _CALLS["describe_table"][0]))
+    error = error_of(call(api, "describe_table", _CALLS["describe_table"][0]))
     assert error["detail"].startswith("The token expired. Sign in with 'lakana login'")
 
 
@@ -644,7 +520,7 @@ def _ask(client: lakana.Client, tool: str, arguments: dict[str, Any]) -> CallToo
 
 def test_an_error_page_of_a_proxy_is_not_passed_on(echo: lakana.Client) -> None:
     """The page repeats the request's headers, and with them the credentials of the address."""
-    error = _error(_ask(echo, "list_environments", {}))
+    error = error_of(_ask(echo, "list_environments", {}))
     assert f"Basic {_BASIC}" in _Echo.answers[0][1]
     assert (error["code"], error["status"]) == (None, 404)
     assert error["detail"].startswith("The request was answered with HTTP status 404, but not by")
@@ -652,7 +528,7 @@ def test_an_error_page_of_a_proxy_is_not_passed_on(echo: lakana.Client) -> None:
 
 def test_the_credentials_are_taken_out_of_an_error_of_the_api(echo: lakana.Client) -> None:
     """Plain, percent-encoded and as Basic authentication."""
-    error = _error(_ask(echo, "list_tables", {"environment": "coded"}))
+    error = error_of(_ask(echo, "list_tables", {"environment": "coded"}))
     assert f"Basic {_BASIC}" in json.loads(_Echo.answers[0][1])["detail"]
     assert (error["code"], error["status"]) == ("not_found", 404)
     assert error["detail"].startswith("Nothing here. ")
@@ -677,10 +553,10 @@ def test_an_exception_reaches_neither_the_agent_nor_the_log_in_its_own_words(
 
     api = FakeApi()
     api.routes["GET", _ORDERS] = respond
-    result = _call(api, "describe_table", _CALLS["describe_table"][0])
+    result = call(api, "describe_table", _CALLS["describe_table"][0])
     said = result.model_dump_json() + caplog.text
-    assert _error(result)["detail"]
-    assert _error(result)["code"] in {None, "tool_failed"}
+    assert error_of(result)["detail"]
+    assert error_of(result)["code"] in {None, "tool_failed"}
     for secret in ("supersecret", "ana:pw", "Traceback"):
         assert secret not in said
 
@@ -709,7 +585,7 @@ def test_no_spelling_of_the_credentials_reaches_the_agent(spell: Callable[[str],
     http = httpx.Client(transport=httpx.MockTransport(api.handle), base_url=BASE_URL)
     address = f"https://{quote(user, safe='')}:{quote(password, safe='')}@lakana.example.com"
     client = lakana.Client(url=address, token=TOKEN, http_client=http)
-    error = _error(_ask(client, "list_environments", {}))
+    error = error_of(_ask(client, "list_environments", {}))
     assert re.fullmatch(
         r"No\. \*{3} \| \*{3} \| \*{3}(=|%3D|&#61;|&#x3D;)* \| \*{3}", error["detail"]
     )
@@ -783,7 +659,7 @@ def test_a_call_that_raises_is_answered_and_gives_its_place_back() -> None:
             return [await _in_thread(sys.exit, at_once) for _ in range(2)]
 
     for result in anyio.run(run):
-        assert _error(result)["code"] == "tool_failed"
+        assert error_of(result)["code"] == "tool_failed"
 
 
 def test_an_unforeseen_failure_while_an_error_is_worded_is_answered_too(
@@ -793,7 +669,7 @@ def test_an_unforeseen_failure_while_an_error_is_worded_is_answered_too(
     api = FakeApi()
     body = {"code": "not_found", "detail": "Nothing here."}
     api.on("GET", "/api/v1/environments", status=404, json=body)
-    error = _error(_call(api, "list_environments", {}))
+    error = error_of(call(api, "list_environments", {}))
     assert (error["code"], error["status"]) == ("tool_failed", None)
 
 
@@ -808,7 +684,7 @@ def test_the_schema_says_what_an_agent_cannot_guess_about_a_field() -> None:
 def test_a_very_long_error_of_the_api_is_shortened() -> None:
     api = FakeApi()
     api.on("GET", _ORDERS, status=500, json={"code": "internal", "detail": "x" * 100_000})
-    error = _error(_call(api, "describe_table", _CALLS["describe_table"][0]))
+    error = error_of(call(api, "describe_table", _CALLS["describe_table"][0]))
     assert len(error["detail"]) < 5000
     assert error["detail"].endswith("(cut)")
 
@@ -827,7 +703,7 @@ def test_a_cancelled_call_keeps_its_place_until_the_api_has_answered(
         else:
             first.set()
             overlapped.append(second.wait(0.2))
-        return httpx.Response(200, json=_page(_ENVIRONMENT))
+        return httpx.Response(200, json=page_of(_ENVIRONMENT))
 
     api = FakeApi()
     api.routes["GET", "/api/v1/environments"] = respond
@@ -849,7 +725,7 @@ def test_text_that_gives_orders_stays_in_its_field() -> None:
     """It arrives unchanged, and nowhere but where a reader expects somebody's words."""
     api = FakeApi()
     api.on("GET", _ORDERS, json=_TABLE)
-    answer = _call(api, "describe_table", _CALLS["describe_table"][0]).structured_content
+    answer = call(api, "describe_table", _CALLS["describe_table"][0]).structured_content
     found: list[str] = []
 
     def search(value: Any, path: str) -> None:  # ruff: ignore[any-type]
@@ -894,7 +770,7 @@ def test_the_schema_promises_the_fields_the_registry_names_and_no_other(tool: To
     schema = tool.output_schema()
     assert set(schema["required"]) == set(schema["properties"])
     promised = {
-        path.replace("[]", "")
+        path.replace("[]", "").removesuffix(".*")
         for path, item in places(schema).items()
         if not path.endswith("[]") and "object" not in item["type"]
     }
@@ -922,5 +798,5 @@ def test_half_a_surrogate_pair_does_not_break_the_answer() -> None:
     api = FakeApi()
     body = json.dumps({**_TABLE, "description": "a\ud800b"}).encode()
     api.on("GET", _ORDERS, content=body)
-    answer = _call(api, "describe_table", _CALLS["describe_table"][0]).structured_content
+    answer = call(api, "describe_table", _CALLS["describe_table"][0]).structured_content
     assert answer["description"] == "a?b"

@@ -1,9 +1,10 @@
-"""`lakana mcp serve`: offer the catalog and the metadata graph to an AI agent as MCP tools."""
+"""`lakana mcp serve`: offer the catalog, queries and runs to an AI agent as MCP tools."""
 
 from __future__ import annotations
 
 import logging
 import sys
+from typing import Annotated
 
 import typer
 
@@ -16,15 +17,28 @@ mcp_app = typer.Typer(
 
 
 @mcp_app.command("serve")
-def serve(ctx: typer.Context) -> None:
+def serve(
+    ctx: typer.Context,
+    metadata_only: Annotated[
+        bool,
+        typer.Option(
+            "--metadata-only",
+            help="Offer no tool that shows rows of tables, runs queries or reads task logs.",
+        ),
+    ] = False,
+) -> None:
     """Serve Lakana's tools to an AI agent on this machine, over standard input and output.
 
     You do not run this yourself: name it in the settings of the agent's program as the command
-    `lakana` with the arguments `mcp serve`, and the program starts it. The tools only read: they
-    list and describe environments, tables, columns, glossary terms, lineage and join paths. The
-    agent sees what you may see, since it asks with your sign-in: the profile, --profile, or
-    `LAKANA_URL` and `LAKANA_TOKEN`. What the tools answer usually goes to the provider of the
-    agent's model.
+    `lakana` with the arguments `mcp serve`, and the program starts it. The tools change no data:
+    they describe environments, tables, columns, glossary terms, lineage and join paths, run
+    queries that read, and show runs, checks, deploys, models and task logs. The agent sees what
+    you may see, since it asks with your sign-in: the profile, --profile, or `LAKANA_URL` and
+    `LAKANA_TOKEN`. What the tools answer usually goes to the provider of the agent's model.
+
+    With --metadata-only the agent gets no rows and no logs: the tools that run queries, preview
+    a table or read a task's log are not offered, and the errors of tasks and checks, which may
+    quote a value, are left out. Names, descriptions, SQL and definitions still go to the model.
 
     It needs the package's extra named mcp. Notices and errors go to standard error. The command
     ends when the agent's program closes standard input.
@@ -33,6 +47,8 @@ def serve(ctx: typer.Context) -> None:
     ----------
     ctx
         The Typer context.
+    metadata_only
+        `--metadata-only`.
 
     Raises
     ------
@@ -62,7 +78,7 @@ def serve(ctx: typer.Context) -> None:
             "itself; press Ctrl-C to end it.",
             err=True,
         )
-    serve_stdio(client)
+    serve_stdio(client, metadata_only=metadata_only)
 
 
 def register(app: typer.Typer) -> None:
