@@ -1310,10 +1310,18 @@ def test_an_old_env_file_stops_docker_compose_and_a_renamed_one_keeps_its_meanin
     new = env.read_text()
     accepted = _compose_config(target)
 
-    # One old name at a time: some versions of Compose stop at the first one they meet.
+    # One old name at a time: some versions of Compose stop at the first problem they meet, which is
+    # either the old name or the new one that is missing. Both messages say what to set.
     for before in ("LAKANA_BIND", "LAKANA_PORT"):
         after = BUNDLE_RENAMED_SETTINGS[before]
         env.write_text(new.replace(f"\n{after}=", f"\n{before}="))
+        refused = _compose_config(target)
+        assert refused.returncode != 0
+        assert (
+            f"{before} is now {after}" in refused.stderr or f"set {after} in .env" in refused.stderr
+        )
+        # With both names nothing is missing, so only the check for the old name can refuse it.
+        env.write_text(f"{new}\n{before}=1\n")
         refused = _compose_config(target)
         assert refused.returncode != 0
         assert f"{before} is now {after}" in refused.stderr
