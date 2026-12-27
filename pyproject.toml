@@ -5,13 +5,13 @@ exclude = ["packages/docs"]
 
 [dependency-groups]
 dev = [
-    "hypothesis>=6.177.1",
+    "hypothesis>=6.177.3",
     "polars>=2.2.0",
     "import-linter>=2.18",
     "pip-licenses>=6.0.2",
     "pytest>=9.2.0",
     "pytest-cov>=6",
-    "testcontainers[postgres,minio]>=4.15.0",
+    "testcontainers[postgres,minio]>=4.16.0",
     # The Docker isolation tests drive the engine with it; testcontainers depends on it too.
     # Apache-2.0.
     "docker>=7.1",
