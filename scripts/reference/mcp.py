@@ -18,9 +18,12 @@ MCP_PAGE = "reference/mcp-tools.md"
 
 _INTRO = """\
 `lakana mcp serve` offers these tools to an AI agent through the Model Context Protocol (MCP).
-[Connect an AI agent](../how-to/connect-an-ai-agent.md) shows how to set it up. Every tool only
-reads, and asks with the sign-in of whoever started the command: the agent sees what that person may
-see, and nothing more.
+[Connect an AI agent](../how-to/connect-an-ai-agent.md) shows how to set it up. A tool asks with the
+sign-in of whoever started the command: the agent sees what that person may see, and nothing more.
+No tool changes a table or its metadata, and all but one are marked as read-only: `cancel_query`
+ends a query of yours, so the agent's program can ask you first. `run_query` and `preview_table`
+only read too, but every call runs a query, which costs computing time and stands in the history of
+queries.
 
 The names of the tools, their parameters and the fields of their answers are covered by [the
 stability promise](stability.md#tools-for-ai-agents). Their descriptions are not: they are text for
@@ -28,6 +31,19 @@ a model.
 """
 
 _ANSWERS = """\
+## Without rows: `--metadata-only`
+
+`lakana mcp serve --metadata-only` keeps the contents of your tables from the agent:
+
+- These tools are not offered, and a call to one is refused: {left_out}.
+- These fields are always `null`, because the text of an error may quote a value of a table:
+{withheld}
+
+Everything else still reaches the agent and so its model: the names of tables and columns, labels
+and descriptions, glossary terms, SQL, definitions and their files, and what the other tools of this
+page show. A name, a description, a file or the message of a deploy that itself holds a value of a
+table shows it here too.
+
 ## How an answer is built
 
 - An answer comes in the structured form of the protocol and once more as a JSON text, for programs
@@ -35,13 +51,23 @@ _ANSWERS = """\
 - A tool that lists returns `items` and `next_cursor`. To read on, call the tool again with the same
   arguments and `cursor` set to that value. A page holds at most 100 entries, and a larger `limit`
   is refused.
+- A query answers with at most 200 rows, 100 for a preview. For the next ones pass `query_id` and
+  `next_cursor`, as `cursor`, to `get_query_result`: it reads the stored result and does not run the
+  query again. A cell of more than 4 KiB and a list of more than 100 elements are cut and marked:
+  `truncated` is then `true`, and `note` names the columns and how to read on in them. `run_query`, `preview_table` and
+  `get_query_result` wait up to 30 seconds for a query, then answer with its `query_id` and no rows.
+- At most 32 calls wait for queries at the same time. They hold up no other tool; one more is refused
+  with `too_many_calls`.
+- When the agent cancels a call of `run_query` or `preview_table`, or leaves during one, its query is
+  cancelled. The same happens when Ctrl-C or the signal SIGTERM ends the command, which then takes up
+  to 3 seconds.
 - An answer is smaller than 256 KiB. One that would be larger is cut: `truncated` is then `true`,
   and `note` says what is missing. Entries that were left out follow with `next_cursor`, and so does
   the rest of a table with very many columns, a long file and a large graph. A single value that is
   too large by itself is shortened, and its rest does not follow; the command line shows it.
-- Names, labels, descriptions, glossary terms, SQL and file texts were written by other people. They
-  stand only in the fields of an answer, unchanged. The server tells the agent to treat them as data,
-  never as instructions.
+- Names, labels, descriptions, glossary terms, SQL, file texts, rows, errors and logs were written by
+  other people and programs. They stand only in the fields of an answer, unchanged. The server tells
+  the agent to treat them as data, never as instructions.
 
 ## Errors
 
@@ -54,13 +80,20 @@ A call that fails is marked as an error and holds a JSON text with three fields:
   passed on.
 - `status` is the HTTP status of the answer, or `null` when there was none or it was no error.
 
-The codes are those of the [REST API](rest-api.md) and four of the MCP server's own:
+A query that failed is an error too, with `status` `null`, since the request for it did not fail.
+Its `code` is the cause: `invalid_query` for SQL that is wrong or not allowed, a statement that
+writes included, or `not_found`, `permission_denied`, `result_too_large`, `out_of_memory`, `timeout`,
+`cancelled`, `worker_lost` or `internal`.
+
+The other codes are those of the [REST API](rest-api.md) and six of the MCP server's own:
 
 | Code | When |
 |---|---|
 | `invalid_arguments` | An argument is missing, unknown or not allowed; `detail` names it. |
 | `cursor_invalid` | `cursor` is not one that this tool returned. |
 | `cursor_mismatch` | The other arguments are not those the cursor belongs to, or what they ask about has changed since. Start again without `cursor`. |
+| `too_many_calls` | 32 calls already wait for queries. Nothing was run; call again when one has answered. |
+| `not_a_read` | `cancel_query` was asked to stop a query that writes to a table, maintains one or belongs to a run. |
 | `tool_failed` | The MCP server itself failed. Its log, on standard error, names the error. |
 """  # ruff: ignore[line-too-long]
 
@@ -81,6 +114,9 @@ _OWN_TEXTS = {
 }
 """Texts of fields, by tool, where the SDK's own explains a field with one no answer has."""
 
+_EACH = "Each of them, by its name."
+"""The text of the entries of an object whose keys are names."""
+
 _TYPES = {
     "string": "text",
     "integer": "whole number",
@@ -89,6 +125,7 @@ _TYPES = {
     "array": "list",
     "object": "object",
     "null": "`null`",
+    "any": "any JSON value",
 }
 
 
@@ -111,7 +148,9 @@ def _type_text(item: Mapping[str, Any], entry: Mapping[str, Any] | None = None) 
         return "one of " + ", ".join(f"`{value}`" for value in item["values"])
     names = [_TYPES[kind] for kind in item["type"] if kind != "null"]
     if entry is not None:
-        names = [f"list of {'objects' if 'object' in entry['type'] else _type_text(entry)}"]
+        several = {"object": "objects", "array": "lists"}
+        kind = next((kind for kind in entry["type"] if kind in several), None)
+        names = [f"list of {several[kind] if kind else _type_text(entry)}"]
     bounds = item.get("bounds", {})
     if "maximum" in bounds:
         names[-1] += f", {bounds['minimum']} to {bounds['maximum']}"
@@ -201,6 +240,7 @@ def _answer_rows(tool: Tool) -> list[str]:
         texts["items"] = "The entries of this page."
     texts |= {**ENDING_TEXTS, **_OWN_TEXTS.get(tool.name, {}), **tool.notes}
     found = places(tool.output_schema())
+    texts |= {path.replace("[]", ""): _EACH for path in found if path.endswith(".*")}
     return [
         f"| `{path}` | {_type_text(item, found.get(f'{path}[]'))} "
         f"| {cell(texts.get(path.replace('[]', ''), NOT_DOCUMENTED))} |"
@@ -249,13 +289,19 @@ def render_mcp_tools(tools: Sequence[Tool]) -> str:
         The Markdown page: how answers and errors look, then each tool with its parameters and the
         fields of its answer.
     """
-    lines = ["# Tools for AI agents", "", _INTRO, _ANSWERS]
+    left_out = ", ".join(f"`{tool.name}`" for tool in tools if tool.data)
+    withheld = "\n".join(
+        f"    - `{path}` of `{tool.name}`" for tool in tools for path in tool.quoting
+    )
+    answers = _ANSWERS.replace("{left_out}", left_out).replace("{withheld}", withheld)
+    lines = ["# Tools for AI agents", "", _INTRO, answers]
     for tool in tools:
         lines += [
             f"## {tool.name}",
             "",
             tool.description,
             "",
+            *(["Not offered with `--metadata-only`.", ""] if tool.data else []),
             "| Parameter | Type | Default | What it does |",
             "|---|---|---|---|",
             *_parameter_rows(tool),

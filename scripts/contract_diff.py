@@ -523,6 +523,33 @@ class _Diff:
             self.add(True, key, "no longer only reads")
         elif head.get("read_only") and not base.get("read_only"):
             self.add(False, key, "now only reads")
+        self.metadata_only(key, base, head)
+
+    def metadata_only(self, key: str, base: Mapping[str, Any], head: Mapping[str, Any]) -> None:
+        """Compare what ``--metadata-only`` keeps from an agent.
+
+        Whoever starts the server with it relies on both sides: on the tools it still offers, and
+        on what it holds back.
+
+        Parameters
+        ----------
+        key
+            The tool's name.
+        base, head
+            The tool in each snapshot. A base from before the option is not compared.
+        """
+        if "with_metadata_only" not in base or "with_metadata_only" not in head:
+            return
+        if base["with_metadata_only"] and not head["with_metadata_only"]:
+            self.add(True, key, "no longer offered with --metadata-only")
+        elif head["with_metadata_only"] and not base["with_metadata_only"]:
+            self.add(True, key, "now offered with --metadata-only")
+        before = set(base.get("null_with_metadata_only", ()))
+        after = set(head.get("null_with_metadata_only", ()))
+        for path in sorted(before - after):
+            self.add(True, key, f"answer `{path}`: no longer left empty with --metadata-only")
+        for path in sorted(after - before):
+            self.add(False, key, f"answer `{path}`: now left empty with --metadata-only")
 
 
 def _parent(key: str) -> str | None:

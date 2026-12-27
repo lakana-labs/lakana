@@ -101,8 +101,9 @@ test that needs other SeaweedFS identity keys starts its own `SeaweedFsContainer
 `httpx`, so `packages/conftest.py` loads the client through
 `scripts/test_support/starlette_client.py`, which keeps it on `httpx`. A test of the MCP server talks
 to `lakana.mcp._server.build_server(client)` in memory with the library's own `mcp.Client`
-(`packages/lakana/tests/cli/test_mcp_server.py`); only `test_mcp_cmd.py` starts the command. Do not
-name a test directory `mcp`: it would hide the library.
+(`packages/lakana/tests/cli/test_mcp_server.py`, with the helpers of `mcp_agent.py`; against the real
+server and worker: `packages/lakana-server/tests/sdk/test_mcp_tools.py`); only `test_mcp_cmd.py`
+starts the command. Do not name a test directory `mcp`: it would hide the library.
 
 **Helpers that tests of two packages share live in `scripts/test_support/`** (test code only,
 never installed; `scripts` is on every test run's import path). The local HTTPS server with a

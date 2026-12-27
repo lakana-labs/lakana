@@ -28,7 +28,8 @@ cloud credential lookup under "What we could not verify", are not.
 
 The command `lakana mcp serve` makes the first of these connections and no other. The program of the
 AI agent that started it receives what it reads, and usually sends it to the provider of the agent's
-model ([Connect an AI agent](../how-to/connect-an-ai-agent.md)).
+model: also rows of tables and task logs, unless the command runs with `--metadata-only`
+([Connect an AI agent](../how-to/connect-an-ai-agent.md)).
 
 **Connections to your own services and package sources**
 

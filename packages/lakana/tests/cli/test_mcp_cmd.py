@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import socket
 import subprocess  # nosec B404 -- fixed argv in tests
 import sys
@@ -21,6 +22,7 @@ from mcp import StdioServerParameters
 from scripts.test_support.cli_env import CLEARED
 
 from lakana.cli._state import CliState
+from lakana.mcp._tools import TOOLS
 
 _COMMAND = [sys.executable, "-c", "from lakana.cli.app import main; main()", "mcp", "serve"]
 
@@ -64,15 +66,20 @@ class _Api(BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def api_url() -> Iterator[str]:
-    """Serve `_Api` on a free port of this machine.
+def api_url(request: pytest.FixtureRequest) -> Iterator[str]:
+    """Serve `_Api`, or the API a test names, on a free port of this machine.
+
+    Parameters
+    ----------
+    request
+        Holds the class of the API.
 
     Yields
     ------
     str
         Its address.
     """
-    with ThreadingHTTPServer(("127.0.0.1", 0), _Api) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), getattr(request, "param", _Api)) as server:
         threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
         yield f"http://127.0.0.1:{server.server_port}"
         server.shutdown()
@@ -103,6 +110,39 @@ _HELLO = {
     "capabilities": {},
     "clientInfo": {"name": "test", "version": "1"},
 }
+
+
+class _QueryApi(_Api):
+    """A platform API with one query, which runs until somebody cancels it."""
+
+    running = threading.Event()
+    cancelled = threading.Event()
+
+    def _send(self, status: str) -> None:
+        """Answer with the query.
+
+        Parameters
+        ----------
+        status
+            Its status.
+        """
+        body = json.dumps({"query_id": "q-1", "status": status}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        """Answer every request with the running query."""
+        self._send("RUNNING")
+        self.running.set()
+
+    def do_POST(self) -> None:
+        """Take the query, or its end."""
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path.endswith("/cancel"):
+            self.cancelled.set()
+        self._send("QUEUED")
 
 
 class _Agent:
@@ -185,7 +225,7 @@ def test_the_command_speaks_only_the_protocol_and_ends_with_its_input(
     called = agent.ask(3, "tools/call", {"name": "list_environments", "arguments": {}})
     assert agent.leave() == (0, b"", b"")
     assert agent.hello["serverInfo"]["name"] == "lakana"
-    assert len(listed["tools"]) == 9
+    assert [tool["name"] for tool in listed["tools"]] == [tool.name for tool in TOOLS]
     assert called["structuredContent"]["items"][0]["name"] == "dév"
 
 
@@ -202,6 +242,29 @@ def test_an_agent_that_leaves_during_a_call_leaves_no_process_behind(tmp_path: P
             assert agent.leave() == (0, b"", b"")
 
 
+@pytest.mark.parametrize("api_url", [_QueryApi], indirect=True)
+@pytest.mark.parametrize("signum", [None, signal.SIGINT, signal.SIGTERM])
+def test_the_end_of_the_command_cancels_the_query_that_runs(
+    signum: signal.Signals | None, api_url: str, tmp_path: Path
+) -> None:
+    """Nobody reads its result any more, and it would go on costing computing time.
+
+    The command ends with its input, by Ctrl-C or because the agent's program ends it.
+    """
+    _QueryApi.running.clear()
+    _QueryApi.cancelled.clear()
+    agent = _Agent(api_url, tmp_path)
+    query = {"name": "run_query", "arguments": {"environment": "dev", "sql": "SELECT 1"}}
+    agent.say(_request(2, "tools/call", query))
+    assert _QueryApi.running.wait(10)
+    assert not _QueryApi.cancelled.is_set()
+    if signum is not None:
+        agent.process.send_signal(signum)
+        agent.process.wait(20)  # with its input still open
+    assert agent.leave()[0] == (0 if signum is None else -signum)
+    assert _QueryApi.cancelled.is_set()
+
+
 def test_the_librarys_own_client_starts_the_command_and_calls_a_tool(
     api_url: str, tmp_path: Path
 ) -> None:
@@ -216,7 +279,7 @@ def test_the_librarys_own_client_starts_the_command_and_calls_a_tool(
             return len(tools), await agent.call_tool("list_environments", {})
 
     count, result = anyio.run(run)
-    assert (count, result.is_error) == (9, False)
+    assert (count, result.is_error) == (len(TOOLS), False)
     assert result.structured_content["items"] == [{"name": "dév", "is_protected": False}]
 
 
@@ -246,14 +309,18 @@ def test_without_a_sign_in_the_command_ends_before_the_protocol_starts(tmp_path:
     assert result.stdout == ""
 
 
+@pytest.mark.parametrize("options", [[], ["--metadata-only"]])
 def test_a_person_in_a_terminal_is_told_what_the_command_waits_for(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    options: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    served: list[object] = []
-    monkeypatch.setattr("lakana.mcp._server.serve_stdio", served.append)
+    served: list[bool] = []
+    monkeypatch.setattr(
+        "lakana.mcp._server.serve_stdio",
+        lambda client, *, metadata_only: served.append(metadata_only),
+    )
     state = make_state(tmp_path, FakeApi(), interactive=True)
-    result = invoke(state, "mcp", "serve")
-    assert (result.exit_code, result.stdout, len(served)) == (0, "", 1)
+    result = invoke(state, "mcp", "serve", *options)
+    assert (result.exit_code, result.stdout, served) == (0, "", [bool(options)])
     assert "Waiting for an agent" in result.stderr
 
 
