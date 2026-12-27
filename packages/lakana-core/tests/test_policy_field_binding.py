@@ -82,6 +82,12 @@ def test_bind_policy_records_every_name_as_written_and_the_masked_column() -> No
     assert binding.column_field_id == 2
 
 
+def test_bind_policy_refuses_a_masked_column_in_another_letter_case() -> None:
+    """A mask names its own column exactly; it is never bound to a lookalike."""
+    with pytest.raises(ValidationError, match="has no column 'SSN'"):
+        bind_policy((_field(3, "ssn"),), set(), masked_column="SSN")
+
+
 def test_bind_policy_of_a_filter_that_reads_no_column_is_bound_and_empty() -> None:
     """`has_group('staff')` has nothing to follow and is bound."""
     binding = bind_policy((_field(1, "id"),), set())
@@ -185,6 +191,22 @@ def test_rename_columns_rewrites_only_column_references() -> None:
 def test_rename_columns_of_a_bare_column_mask() -> None:
     """The root node itself is a column."""
     assert rename_columns("ssn", {"ssn": "tax_id"}) == '"tax_id"'
+
+
+def test_rename_columns_reads_the_expression_as_duckdb() -> None:
+    """What was accepted when the policy was made is still read after a rename."""
+    assert rename_columns("code = 1_000", {"code": "number"}) == '"number" = 1000'
+
+
+@pytest.mark.parametrize("name", ["comment", "show", "desc"])
+def test_rename_columns_follows_a_column_named_like_a_statement(name: str) -> None:
+    """The text is read as a condition, never as the statement that starts with that word."""
+    assert rename_columns(f"{name} = 'x'", {name: "new"}) == "\"new\" = 'x'"
+    assert rename_columns(name, {name: "new"}) == '"new"'
+
+
+def test_the_gone_columns_are_listed_without_regard_to_case() -> None:
+    assert resolve_names({"B": 8, "a": 9}, PolicySchema.of(())).gone == ("a", "B")
 
 
 @pytest.mark.parametrize("expression", ["t.dept = 'a'", "other = 1", "dept = ("])

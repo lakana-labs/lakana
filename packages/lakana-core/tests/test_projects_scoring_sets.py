@@ -1375,8 +1375,8 @@ def test_every_refusal_of_a_model_input_tells_of_the_model(
 
     Every table it tells of is a target, but the project's own.
     """
-    time = kwargs.pop("time", None)
-    ((refusal,),) = _refusals(_scorer(time=time), **kwargs)[1:]
+    others = {name: value for name, value in kwargs.items() if name != "time"}
+    ((refusal,),) = _refusals(_scorer(time=kwargs.get("time")), **others)[1:]
     assert (refusal.targets, refusal.withheld) == (targets, _NOT_A_MODEL)
     ((plain,),) = _refusals(_scorer(), model=False)[1:]
     assert (plain.message, plain.targets, plain.withheld) == (_NOT_A_MODEL, (), None)

@@ -696,6 +696,23 @@ def test_create_accepts_a_column_the_table_has(session: Session) -> None:
     assert [(p, ref.name) for p, ref in catalog.calls] == [(admin, "customers")]
 
 
+def test_create_does_not_ask_what_may_be_done_with_the_rows(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The columns are all that is needed; the actions would cost more reads."""
+    catalog = FakeColumnCatalog(names=["id", "ssn"])
+    describe, asked = catalog.describe_table, []
+
+    def record(p: PrincipalRef, ref: TableRef, *, with_actions: bool = True) -> TableDescription:
+        asked.append(with_actions)
+        return describe(p, ref)
+
+    monkeypatch.setattr(catalog, "describe_table", record)
+    service, admin = _ready(session, catalog)
+    service.create(admin, **_mask_args("ssn"))
+    assert asked and not any(asked)
+
+
 @pytest.mark.parametrize(("current", "recorded"), [(7, 7), (None, None)])
 def test_create_records_the_schema_the_mask_was_written_against(
     session: Session, current: int | None, recorded: int | None
@@ -724,8 +741,22 @@ def test_create_column_check_is_case_sensitive_and_hints_the_right_case(session:
     """`SSN` is not `ssn`, as at query time; the message suggests the real spelling."""
     catalog = FakeColumnCatalog(names=["id", "ssn"])
     service, admin = _ready(session, catalog)
-    with pytest.raises(ValidationError, match=r"Did you mean 'ssn'\?"):
+    with pytest.raises(ValidationError) as refused:
         service.create(admin, **_mask_args("SSN"))
+    assert str(refused.value) == (
+        "Table 'gold.customers' in environment 'dev' has no column 'SSN'. Its columns are: id, "
+        "ssn. Check the spelling; column names are case-sensitive. Did you mean 'ssn'?"
+    )
+
+
+@pytest.mark.parametrize(("count", "rest"), [(20, "c19."), (21, "c19, and 1 more.")])
+def test_a_missing_column_lists_at_most_twenty_others(
+    session: Session, count: int, rest: str
+) -> None:
+    service, admin = _ready(session, FakeColumnCatalog(names=[f"c{i}" for i in range(count)]))
+    with pytest.raises(ValidationError) as refused:
+        service.create(admin, **_mask_args("ssn"))
+    assert f"c18, {rest} Check the spelling" in str(refused.value)
 
 
 @pytest.mark.parametrize("column", ["address.city", '"ssn"', "ssn "])
@@ -800,6 +831,7 @@ def test_create_names_no_path_or_exception_text_when_the_schema_is_unreadable(
     )
     assert "/tmp" not in message and "Errno" not in message and "metadata" not in message
     assert "secret-bucket" in caplog.text
+    assert caplog.messages == [f"Could not read the columns of table 'gold.customers': {error}"]
     assert session.execute(select(ColumnMask)).scalars().all() == []
 
 
@@ -1159,6 +1191,12 @@ def test_a_mask_on_a_csv_or_json_table_is_not_type_checked(
     assert created.type_checked is False
 
 
+def test_a_mask_on_a_csv_table_may_use_a_text_function(session: Session) -> None:
+    """The look for a moment with an offset reads it as a mask, not as a filter."""
+    catalog = FakeColumnCatalog(file_format="csv")
+    assert _create_mask(session, "email", "md5(email)", catalog).expression == "md5(email)"
+
+
 def test_a_mask_on_a_parquet_table_is_type_checked(session: Session) -> None:
     """A Parquet mask keeps the check and is marked, so a read casts it."""
     catalog = FakeColumnCatalog(types={"id": "int64"}, file_format="parquet")
@@ -1409,7 +1447,7 @@ def test_masks_sort_by_whom_where_and_column_and_page_without_a_gap(session: Ses
         for subject, table, column in (
             ({"principal": "alice"}, "customers", "ssn"),
             ({"group": "analysts"}, "customers", "email"),
-            ({"principal": "Bob"}, "orders", "c"),
+            ({"principal": "Bob"}, "orders", "name"),
         )
     ]
     for minute, mask in enumerate(made):
@@ -1445,7 +1483,7 @@ def test_masks_sort_by_whom_where_and_column_and_page_without_a_gap(session: Ses
     assert walk(sort="who") == [m1, m2, m3]
     assert walk(sort="who", order="desc") == [m3, m2, m1]
     assert walk(sort="on") == [m2, m1, m3]
-    assert walk(sort="column") == [m3, m2, m1]  # c, email, ssn
+    assert walk(sort="column") == [m2, m3, m1]  # email, name, ssn
     assert walk(sort="created", order="asc") == [m1, m2, m3]
     with pytest.raises(ValidationError, match="`sort` must be one of: column, created, on, who"):
         service.list_page(admin, sort="expression")
@@ -1457,5 +1495,5 @@ def test_a_moment_with_its_offset_is_refused_as_a_mask_on_a_csv_or_json_table(
 ) -> None:
     """Without stored types the file's timestamps are read in the host's zone (#175)."""
     catalog = FakeColumnCatalog(types={"id": "int64"}, file_format=file_format)
-    with pytest.raises(ValidationError, match="is a CSV or JSON file, whose columns have no"):
+    with pytest.raises(ValidationError, match=r"gold\.customers is a CSV or JSON file, whose"):
         _create_mask(session, "id", "TIMESTAMPTZ '1970-01-01 00:00:00+00:00'", catalog)

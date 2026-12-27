@@ -15,6 +15,7 @@ from lakana_core.auth import PrincipalRef
 from lakana_core.catalog.external_location import (
     check_claim_free,
     claims_overlap,
+    external_claims,
     parse_external_location,
 )
 from lakana_core.catalog.service import CatalogService
@@ -249,6 +250,33 @@ def test_check_claim_free_fails_closed_on_a_legacy_row_with_a_null_claim(
 
     with pytest.raises(ValidationError):
         check_claim_free(session, ns.environment_id, "raw/customers")
+
+
+def test_the_claims_of_an_environment_are_listed_in_the_order_they_were_made(
+    catalog: CatalogService, principal: PrincipalRef, session: Session, tmp_path: Path
+) -> None:
+    catalog.create_environment(principal, name="dev", storage=_config(tmp_path))
+    raw = NamespacePath.from_parts(["raw"])
+    catalog.create_namespace(principal, "dev", raw)
+    ns = catalog.load_namespace(principal, "dev", raw)
+    now = datetime.now(UTC)
+    for name, age in (("a_newer", 1), ("b_older", 2)):
+        session.add(
+            Table(
+                id=uuid.uuid4(),
+                namespace_id=ns.id,
+                name=name,
+                table_type=TableType.EXTERNAL,
+                external_config={},
+                external_claim=f"raw/{name}",
+                created_at=now - timedelta(days=age),
+            )
+        )
+        session.flush()
+    assert [claim.name for claim in external_claims(session, ns.environment_id)] == [
+        "b_older",
+        "a_newer",
+    ]
 
 
 def test_check_claim_free_ignores_a_legacy_row_whose_pattern_does_not_parse(

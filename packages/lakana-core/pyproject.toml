@@ -112,6 +112,53 @@ only_mutate = [
     "src/lakana_core/audit/authorization.py",
     "src/lakana_core/catalog/external_location.py",
 ]
-pytest_add_cli_args_test_selection = ["tests/"]
-pytest_add_cli_args = ["-m", "not integration", "-p", "no:cacheprovider"]
+# Only the tests written for the code above: each mutant is judged by them, and the run fits its
+# two hours and its memory limit. With every test of the package it fits neither.
+pytest_add_cli_args_test_selection = [
+    "tests/test_access_apply.py",
+    "tests/test_access_guard.py",
+    "tests/test_artifact_refusals.py",
+    "tests/test_audit_authorization.py",
+    "tests/test_ci_deploy_jobs.py",
+    "tests/test_ci_token_enforcement.py",
+    "tests/test_content_gate_batch.py",
+    "tests/test_denial_audit_limiter.py",
+    "tests/test_external_location.py",
+    "tests/test_grants_admin.py",
+    "tests/test_grants_admin_lock.py",
+    "tests/test_grants_admin_only.py",
+    "tests/test_grants_authorization.py",
+    "tests/test_grants_authorization_bound.py",
+    "tests/test_grants_duplicates.py",
+    "tests/test_grants_has_any.py",
+    "tests/test_grants_live_index_ddl.py",
+    "tests/test_grants_roles.py",
+    "tests/test_grants_service.py",
+    "tests/test_identity_bound_task_tokens.py",
+    "tests/test_identity_task_tokens.py",
+    "tests/test_policy_cast_types.py",
+    "tests/test_policy_changes.py",
+    "tests/test_policy_column_masks.py",
+    "tests/test_policy_expression_types.py",
+    "tests/test_policy_expressions.py",
+    "tests/test_policy_field_binding.py",
+    "tests/test_policy_own.py",
+    "tests/test_policy_read_errors.py",
+    "tests/test_policy_resolver.py",
+    "tests/test_policy_row_filters.py",
+    "tests/test_policy_schema_change.py",
+    "tests/test_policy_shown.py",
+    "tests/test_raw_browse.py",
+    "tests/test_token_policy.py",
+]
+# Retention: with "none", a pytest that starts removes the temporary directories of those that run
+# beside it, and a mutant counts as killed because a directory was missing.
+pytest_add_cli_args = [
+    "-m",
+    "not integration and not source_scan",
+    "-p",
+    "no:cacheprovider",
+    "-o",
+    "tmp_path_retention_policy=all",
+]
 also_copy = ["tests/", "alembic.ini"]

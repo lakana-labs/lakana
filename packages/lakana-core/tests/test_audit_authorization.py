@@ -7,7 +7,12 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from lakana_core.audit.authorization import AuditingAuthorization, flush_suppressed
+from lakana_core.access.managed import applying
+from lakana_core.audit.authorization import (
+    AuditingAuthorization,
+    flush_suppressed,
+    record_deferred_denials,
+)
 from lakana_core.audit.denial_limiter import DenialAuditLimiter
 from lakana_core.auth import Action, PrincipalRef, Securable
 from lakana_core.errors import PermissionDenied
@@ -302,6 +307,46 @@ def test_the_next_recorded_denial_says_how_many_were_not_recorded(session: Sessi
     assert sorted(d.get("suppressed", 0) for d in details) == [0, 0, 4]
 
 
+def test_one_denial_that_was_not_recorded_is_counted_too(session: Session) -> None:
+    clock = [0.0]
+    p = _add_principal(session, "p")
+    limiter = DenialAuditLimiter(per_minute=1, clock=lambda: clock[0])
+    wrapper = AuditingAuthorization(_DenyAll(), session, limiter)
+    for now in (0.0, 0.0, 60.0):
+        clock[0] = now
+        with pytest.raises(PermissionDenied):
+            wrapper.authorize(p, Action.READ_TABLE, Securable.environment_scope("dev"))
+    details = [event.detail for event in session.query(AuditEvent).all()]
+    assert sorted(d.get("suppressed", 0) for d in details) == [0, 1]
+
+
+def test_a_denial_inside_an_access_apply_is_recorded_whole_after_its_rollback(
+    session: Session,
+) -> None:
+    """The rollback takes no denial with it: who, what, on which object and why are all kept."""
+    p = _add_principal(session, "p")
+    wrapper = AuditingAuthorization(_DenyAll(), session, DenialAuditLimiter(10_000))
+    table = Securable.table_scope("dev", NamespacePath.from_parts(["gold"]), "customers")
+    with applying(session, uuid.uuid4()):
+        with pytest.raises(PermissionDenied):
+            wrapper.authorize(p, Action.MANAGE_POLICY, Securable.environment_scope("dev"))
+        wrapper.record_denial(p, Action.DROP_TABLE, table, reason="policy_applies_to_you")
+        assert session.query(AuditEvent).count() == 0
+        session.rollback()
+
+    record_deferred_denials(session)
+    record_deferred_denials(session)  # nothing is left to record a second time
+    session.rollback()
+
+    events = session.scalars(select(AuditEvent).order_by(AuditEvent.occurred_at)).all()
+    assert [
+        (e.principal_id, e.securable_environment, e.securable_table, e.detail) for e in events
+    ] == [
+        (p.id, "dev", None, {"action": "MANAGE_POLICY"}),
+        (p.id, "dev", "customers", {"action": "DROP_TABLE", "reason": "policy_applies_to_you"}),
+    ]
+
+
 _LOGGER = "lakana_core.audit.authorization"
 
 
@@ -311,7 +356,8 @@ def test_a_suppressed_denial_is_written_to_the_log_with_the_object(
     """Past the rate the audit row is dropped, but the log still names the object."""
     attacker = _add_principal(session, "attacker")
     wrapper = AuditingAuthorization(_DenyAll(), session, DenialAuditLimiter(per_minute=1))
-    secret_table = Securable.table_scope("dev", NamespacePath.parse("gold"), "payroll")
+    nested = NamespacePath.from_parts(["gold", "hr"])
+    secret_table = Securable.table_scope("dev", nested, "payroll")
     caplog.set_level("INFO", logger=_LOGGER)
     with pytest.raises(PermissionDenied):
         wrapper.authorize(attacker, Action.READ_TABLE, Securable.environment_scope("dev"))
@@ -324,8 +370,21 @@ def test_a_suppressed_denial_is_written_to_the_log_with_the_object(
     message = record.getMessage()
     assert str(attacker.id) in message
     assert "READ_TABLE" in message
-    assert "dev.gold.payroll" in message
+    assert "dev.gold.hr.payroll" in message
     assert "LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE" in message
+    assert message.startswith("AUTHORIZATION_DENIED not recorded in the audit table")
+
+
+def test_the_log_line_of_a_denial_on_the_instance_ends_with_its_kind(
+    session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    p = _add_principal(session, "p")
+    wrapper = AuditingAuthorization(_DenyAll(), session, DenialAuditLimiter(per_minute=1))
+    caplog.set_level("INFO", logger=_LOGGER)
+    for _ in range(2):
+        with pytest.raises(PermissionDenied):
+            wrapper.authorize(p, Action.MANAGE_TOKEN, Securable.instance_scope())
+    assert caplog.messages[0].endswith("action=MANAGE_TOKEN object=INSTANCE")
 
 
 def test_the_log_line_of_a_suppressed_denial_is_escaped_and_bounded(
@@ -363,7 +422,10 @@ def test_pending_counts_are_written_as_one_row_per_principal_on_flush(session: S
     summary = rows[-1]
     assert summary.principal_id == p.id
     assert summary.event_type == AuditEventType.AUTHORIZATION_DENIED
-    assert summary.detail["suppressed"] == 3
+    assert summary.detail == {
+        "suppressed": 3,
+        "note": "denials not recorded one by one; the process log names each",
+    }
     flush_suppressed(limiter, session)
     assert session.query(AuditEvent).count() == before + 1
 
@@ -378,6 +440,9 @@ def test_a_flush_that_cannot_write_logs_and_does_not_raise(
     limiter.admit(pid, "READ_TABLE")
 
     class _Broken:
+        def __init__(self) -> None:
+            self.info: dict[str, object] = {}
+
         def add(self, row: object) -> None:
             raise RuntimeError("database gone")
 
@@ -386,7 +451,12 @@ def test_a_flush_that_cannot_write_logs_and_does_not_raise(
 
     caplog.set_level("WARNING", logger=_LOGGER)
     flush_suppressed(limiter, _Broken())  # ty: ignore[invalid-argument-type]
-    assert "could not be written" in caplog.text
+    [record] = caplog.records
+    assert record.getMessage().startswith(
+        f"The 1 AUTHORIZATION_DENIED events of principal {pid} that were not recorded"
+    )
+    assert "could not be written" in record.getMessage()
+    assert record.exc_info is not None and "database gone" in caplog.text
 
 
 class _CountingSession:
@@ -428,6 +498,7 @@ def test_a_flush_writes_at_most_100_principals_and_warns_about_the_rest(
     assert session.added == 100
     [record] = caplog.records
     assert "30 principals" in record.getMessage()
+    assert record.getMessage().startswith("Stopping: the counts of AUTHORIZATION_DENIED events")
     assert limiter.drain() == {}
 
 

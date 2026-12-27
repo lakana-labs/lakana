@@ -992,6 +992,7 @@ def test_the_selector_finds_a_table_by_every_signature_it_arrives_by() -> None:
     }
 
 
+@pytest.mark.source_scan
 @pytest.mark.parametrize(
     "cls",
     [CatalogService, QueryService, RowFilterService, ColumnMaskService, ArtifactService],

@@ -24,7 +24,7 @@ from lakana_core.errors import (
     ValidationError,
 )
 from lakana_core.grants.authorization import GrantAuthorization
-from lakana_core.identifiers import TableRef
+from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.identity.groups import GroupService
 from lakana_core.identity.principals import PrincipalService
 from lakana_core.models import (
@@ -38,6 +38,7 @@ from lakana_core.models import (
     Table,
     TableType,
 )
+from lakana_core.pagination import decode_cursor
 from lakana_core.policy.row_filters import RowFilterService
 from lakana_core.policy.shown import ShownPolicy
 from lakana_core.statement_limit import statement_too_long_message
@@ -795,6 +796,7 @@ def test_create_shows_no_path_when_the_columns_cannot_be_read(
         "cause. Create the row filter again when the table is readable."
     )
     assert "secret-bucket" in caplog.text
+    assert "Traceback" in caplog.text
 
 
 def test_a_qualified_column_is_refused_with_the_bare_name_as_advice(session: Session) -> None:
@@ -807,7 +809,8 @@ def test_a_qualified_column_is_refused_with_the_bare_name_as_advice(session: Ses
 
 def test_a_field_of_a_column_is_refused_as_a_struct_field(session: Session) -> None:
     """`address.country` where `address` is a column: no advice to write `country`."""
-    service, admin = _ready(session, FakeColumnCatalog(names=["id", "address"]))
+    columns = FakeColumnCatalog(names=["id", "address"])
+    service, admin = _ready(session, columns)
     with pytest.raises(ValidationError) as exc_info:
         service.create(admin, **_filter_args("address.country = 'DE'"))
     assert str(exc_info.value) == (
@@ -815,6 +818,8 @@ def test_a_field_of_a_column_is_refused_as_a_struct_field(session: Session) -> N
         "field of the column 'address', and a row filter does not support struct fields. Use a "
         "column of the table as a whole."
     )
+    ref = TableRef("dev", NamespacePath.from_parts(["gold"]), "customers")
+    assert columns.calls == [(admin, ref)]
 
 
 @pytest.mark.parametrize(
@@ -1236,8 +1241,12 @@ def test_create_refuses_a_constant_that_is_not_a_condition_without_reading_the_t
 ) -> None:
     """A filter that reads no column is checked on its own, so the table is not read."""
     catalog = FakeColumnCatalog(types=_TYPED)
-    with pytest.raises(ValidationError, match="the number 1 is not a condition"):
+    with pytest.raises(ValidationError) as caught:
         _create_filter(session, "1", catalog)
+    assert str(caught.value) == (
+        "'1' is not a valid filter expression: the number 1 is not a condition. Write a "
+        "comparison such as `column = value`."
+    )
     assert catalog.calls == []
 
 
@@ -1245,6 +1254,11 @@ def test_create_names_a_missing_column_before_it_checks_types(session: Session) 
     """A column the table lacks keeps its own message."""
     with pytest.raises(ValidationError, match="has no column 'ghost'"):
         _create_filter(session, "ghost = 5")
+
+
+def test_the_first_missing_column_named_does_not_depend_on_case(session: Session) -> None:
+    with pytest.raises(ValidationError, match="has no column 'aunt'"):
+        _create_filter(session, "Ghost = 'x' AND aunt = 'x'")
 
 
 def test_a_comparison_across_types_is_refused_as_the_page_says(session: Session) -> None:
@@ -1470,9 +1484,36 @@ def test_list_page_lists_every_filter_newest_first(session: Session) -> None:
     first = service.list_page(admin, limit=2)
     assert [row.id for row in first.items] == newest_first[:2]
     assert first.next_cursor is not None
+    # The cursor of a plain newest-first list, which a client from before the sorts holds too.
+    assert decode_cursor("row-filters", first.next_cursor).id == newest_first[1]
     rest = service.list_page(admin, limit=2, cursor=first.next_cursor)
     assert [row.id for row in rest.items] == newest_first[2:]
     assert rest.next_cursor is None
+
+
+def test_list_page_gives_a_hundred_filters_unless_asked_for_fewer(session: Session) -> None:
+    service, admin, made = _four_filters(session)
+    first = made[0]
+    session.add_all(
+        RowFilter(
+            id=uuid.uuid4(),
+            principal_id=first.principal_id,
+            environment="dev",
+            namespace="gold",
+            table="customers",
+            environment_id=first.environment_id,
+            table_id=first.table_id,
+            expression="TRUE",
+            created_by=admin.id,
+            created_at=first.created_at,
+        )
+        for _ in range(97)
+    )
+    session.commit()
+
+    page = service.list_page(admin)
+
+    assert (len(page.items), page.next_cursor is None) == (100, False)
 
 
 def test_list_page_filters_combine(session: Session) -> None:
@@ -1554,5 +1595,6 @@ def test_a_moment_with_its_offset_is_refused_on_a_csv_or_json_table(
 ) -> None:
     """Without stored types the file's timestamps are read in the host's zone (#175)."""
     catalog = FakeColumnCatalog(names=["seen"], types={"seen": "string"}, file_format=file_format)
-    with pytest.raises(ValidationError, match="is a CSV or JSON file, whose columns have no"):
+    refusal = "is not a valid filter expression: gold.customers is a CSV or JSON file, whose col"
+    with pytest.raises(ValidationError, match=refusal):
         _create_filter(session, "seen >= TIMESTAMPTZ '2026-01-01 00:00:00+00:00'", catalog)

@@ -172,8 +172,9 @@ def test_an_unbound_or_pending_policy_is_shown_as_written_and_not_bound() -> Non
 
 def test_a_raw_tables_policy_is_shown_as_written_and_bound() -> None:
     row = _filter(binding=BY_NAME, ids={})
+    fields_of = mock.Mock(side_effect=AssertionError("its table has no fields to read"))
 
-    assert shown_policies([row], lambda _: None) == {row.id: ShownPolicy("dept = 'a'", None, True)}
+    assert shown_policies([row], fields_of) == {row.id: ShownPolicy("dept = 'a'", None, True)}
 
 
 def test_unreadable_metadata_shows_the_text_as_written() -> None:
@@ -189,6 +190,13 @@ def test_a_bound_row_whose_stored_ids_are_unreadable_is_shown_as_written() -> No
     row = _filter(ids={"dept": "x"})
 
     assert shown_policies([row], _renamed)[row.id] == ShownPolicy("dept = 'a'", None, True)
+
+
+def test_a_mask_whose_two_stored_ids_disagree_is_shown_as_written() -> None:
+    """Every read under it is refused, so the listing claims no current name for it either."""
+    row = _mask(column_field_id=2)
+
+    assert shown_policies([row], _renamed)[row.id] == ShownPolicy("'***'", "ssn", True)
 
 
 def test_the_fields_of_each_table_are_read_once() -> None:

@@ -361,6 +361,7 @@ def _output_columns(module: str) -> frozenset[str]:
     raise AssertionError(f"{module} has no OUTPUT_COLUMNS")
 
 
+@pytest.mark.source_scan
 def test_shapes_match_the_sdk_output_columns() -> None:
     assert _output_columns("evaluation.py") == METRICS_COLUMNS
     assert _output_columns("ab_compare.py") == GROUPS_COLUMNS

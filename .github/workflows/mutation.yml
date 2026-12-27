@@ -20,6 +20,9 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --all-packages --locked
+      # mutmut works on a copy in packages/lakana-core/mutants/, one directory deeper than the
+      # tests normally are, so the tests that quote a documentation page look for packages/docs.
+      - run: ln -s ../docs packages/docs
       - name: Run mutmut
         working-directory: packages/lakana-core
         shell: bash

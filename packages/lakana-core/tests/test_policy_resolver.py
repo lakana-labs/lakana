@@ -962,7 +962,7 @@ def test_a_bound_policy_on_a_dropped_column_names_it_as_gone(session: Session) -
 def test_the_gone_name_shown_is_the_first_without_regard_to_case(session: Session) -> None:
     """Two rows gone: the refusal names the same one every time."""
     alice = _add_principal(session, "alice")
-    for written in ("b", "A"):
+    for written in ("B", "a"):
         _add_filter(
             session,
             principal_id=alice.id,
@@ -973,7 +973,7 @@ def test_the_gone_name_shown_is_the_first_without_regard_to_case(session: Sessio
 
     policy = PolicyResolver(session).resolve(alice, _ref(), schema=PolicySchema.of(()))
 
-    assert policy.gone == "A"
+    assert policy.gone == "a"
 
 
 def test_two_masks_on_one_field_written_in_two_spellings_collapse_to_null(
@@ -1114,3 +1114,97 @@ def test_an_unparseable_policy_bound_by_name_refuses_as_unreadable(session: Sess
         PolicyResolver(session).resolve(alice, _ref())
 
     assert str(caught.value) == UNREADABLE_POLICY_MESSAGE
+
+
+def test_many_tables_resolve_at_once_as_each_does_alone(session: Session) -> None:
+    """Every table gets its own policies, one that cannot be read its error, and no other's."""
+    alice, bob = _add_principal(session, "alice"), _add_principal(session, "bob")
+    staff = Group(id=uuid.uuid4(), name="staff")
+    session.add(staff)
+    session.flush()
+    session.add(GroupMembership(group_id=staff.id, principal_id=alice.id))
+    for table, expression in (
+        ("a", "owner = current_user()"),
+        ("a", "has_group('staff') OR has_group('board')"),
+        ("b", "id = 2"),
+    ):
+        _add_filter(session, principal_id=alice.id, expression=expression, table=table)
+    _add_mask(session, principal_id=alice.id, column="ssn", expression="'***'", table="b")
+    _add_filter(session, principal_id=alice.id, expression="id = (", table="broken")
+    _add_filter(session, principal_id=bob.id, expression="id = 3", table="free")
+    ids = {
+        name: ensure_table(session, "dev", "gold", name)[1] for name in ["a", "broken", "b", "free"]
+    }
+    policies = PolicyResolver(session)
+
+    found = policies.resolve_each(alice, [*ids.values(), ids["a"]])
+
+    assert list(found) == list(ids.values())
+    assert isinstance(found.pop(ids["broken"]), UnreadablePolicyError)
+    for name in ("a", "b", "free"):
+        assert found[ids[name]] == policies.resolve(alice, _ref(name), table_id=ids[name])
+    of_a = found[ids["a"]]
+    assert isinstance(of_a, ResolvedPolicy) and "TRUE OR FALSE" in of_a.row_filters
+    assert found[ids["free"]] == ResolvedPolicy()
+    assert policies.resolve_each(alice, []) == {}
+
+
+def test_masks_on_two_columns_that_only_look_alike_in_capitals_both_apply(
+    session: Session,
+) -> None:
+    """`straße` and `strasse` are two columns: neither mask may swallow the other."""
+    alice = _add_principal(session, "alice")
+    for column in ("straße", "strasse"):
+        _add_mask(session, principal_id=alice.id, column=column, expression=f"'{column}'")
+
+    masks = PolicyResolver(session).resolve(alice, _ref()).column_masks
+
+    assert masks == {"straße": "'straße'", "strasse": "'strasse'"}
+
+
+def test_a_column_masked_in_two_spellings_keeps_the_one_of_the_first_policy_by_id(
+    session: Session,
+) -> None:
+    alice = _add_principal(session, "alice")
+    for number, column in ((2, "ssn"), (1, "SSN")):
+        _add_mask(
+            session,
+            principal_id=alice.id,
+            column=column,
+            expression="'x'",
+            row_id=uuid.UUID(int=number),
+        )
+    assert PolicyResolver(session).resolve(alice, _ref()).column_masks == {"SSN": "NULL"}
+
+
+def test_whether_a_policy_applies_looks_at_active_ones_on_every_table_asked_for(
+    session: Session,
+) -> None:
+    """A revoked policy stops nothing; one on any table of a query counts."""
+    alice = _add_principal(session, "alice")
+    for name in ("a", "b"):
+        ensure_table(session, "dev", "gold", name)
+    policies = PolicyResolver(session)
+    tables = select(Table.id).order_by(Table.name)
+    _add_filter(
+        session, principal_id=alice.id, expression="id = 1", table="a", revoked_at=datetime.now(UTC)
+    )
+    assert not policies.any_applies(alice, table_id=tables)
+    _add_filter(session, principal_id=alice.id, expression="id = 1", table="b")
+    assert policies.any_applies(alice, table_id=tables)
+
+
+def test_a_mask_bound_by_name_hides_no_field_id(session: Session) -> None:
+    """An id left on such a row says nothing about the table's fields."""
+    alice = _add_principal(session, "alice")
+    _add_mask(
+        session,
+        principal_id=alice.id,
+        column="ssn",
+        expression="'x'",
+        binding=BY_NAME,
+        field_ids=None,
+        column_field_id=3,
+    )
+    policy = PolicyResolver(session).resolve(alice, _ref())
+    assert (policy.masked_field_ids, policy.masked_names) == (frozenset(), frozenset({"ssn"}))

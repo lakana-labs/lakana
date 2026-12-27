@@ -1,5 +1,7 @@
 [tool.uv.workspace]
 members = ["packages/*"]
+# The mutation run links the documentation here (.github/workflows/mutation.yml).
+exclude = ["packages/docs"]
 
 [dependency-groups]
 dev = [
@@ -152,6 +154,7 @@ markers = [
     "integration: tests requiring Postgres or object storage",
     "docker: tests that start containers through the Docker Engine (also marked integration)",
     "slow: a unit test that takes 2 s or more; their number may fall, never rise (scripts/slow-tests-baseline.json)",
+    "source_scan: checks the source code itself (other packages' files, a class's list of methods); the mutation run, which works on an altered copy of lakana-core alone, leaves it out",
     "quarantine(issue): a flaky test, skipped in the required jobs until its issue is fixed",
 ]
 # packages/conftest.py and scripts/conftest.py load `scripts.pytest_memory_limit`, which stops

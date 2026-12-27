@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy.orm import Session
@@ -221,6 +222,14 @@ def test_another_environment_and_the_instance_are_refused(action: Action) -> Non
     assert _allowed(action, Securable.instance_scope()) is False
 
 
+def test_a_model_task_also_writes_its_tables_of_params_and_metrics_and_no_other() -> None:
+    model = _principal(dataclasses.replace(_BOUND, tracking=("gold.scores.params", "nodots")))
+    assert _allowed(Action.WRITE_TABLE, _table("gold.scores.params"), model)
+    assert _allowed(Action.WRITE_TABLE, _table("gold.scores.daily"), model)
+    assert not _allowed(Action.READ_TABLE, _table("gold.scores.params"), model)
+    assert not _allowed(Action.WRITE_TABLE, _table("gold.scores.metrics"), model)
+
+
 def test_messages_name_the_rule() -> None:
     p = _principal()
     scope = p.task_scope
@@ -282,6 +291,46 @@ def test_the_bound_scope_only_narrows(session: Session) -> None:
         authz.authorize(p, Action.READ_TABLE, _table("gold.scores.daily"))
     with pytest.raises(PermissionDenied, match="own asset"):
         authz.authorize(p, Action.WRITE_TABLE, _table("silver.weather"))
+
+
+def test_an_explanation_names_the_grants_that_allow_oldest_first_and_none_for_a_refusal(
+    session: Session,
+) -> None:
+    row = Principal(
+        id=uuid.uuid4(), type=PrincipalType.SERVICE_ACCOUNT, name="runner", is_active=True
+    )
+    session.add(row)
+    session.flush()
+    now = datetime.now(UTC)
+    # By age, then by id; stored in another order.
+    for number, role, granted_at in (
+        (3, Role.VIEWER, now),
+        (2, Role.ANALYST, now),
+        (4, Role.DATA_SCIENTIST, now - timedelta(days=1)),
+    ):
+        session.add(
+            Grant(
+                id=uuid.UUID(int=number),
+                principal_id=row.id,
+                role=role,
+                kind=SecurableKind.INSTANCE,
+                granted_by=row.id,
+                granted_at=granted_at,
+            )
+        )
+        session.flush()
+    session.commit()
+    p = PrincipalRef(id=row.id, name=row.name, type=row.type)
+    task = dataclasses.replace(
+        p, task_scope=TaskScope("dev", asset_scope=[], token_id=uuid.uuid4(), bound=_BOUND)
+    )
+    authz, table = GrantAuthorization(session), _table("gold.x")
+
+    allowed = authz.explain(p, Action.READ_TABLE, table)
+    assert (allowed.allowed, [grant.id.int for grant in allowed.grants]) == (True, [4, 2, 3])
+    for who, action in ((p, Action.MANAGE_GRANT), (task, Action.READ_TABLE)):
+        refused = authz.explain(who, action, table)
+        assert (refused.allowed, refused.grants) == (False, ())
 
 
 _MALFORMED = (

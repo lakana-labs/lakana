@@ -1673,5 +1673,16 @@ def test_permits_each_costs_the_same_statements_for_one_table_or_forty(session: 
     authz = GrantAuthorization(session)
     again = [(Action.READ_TABLE, Securable.table_scope("dev", gold, "t0"))] * 3
     assert authz.permits_each(alice, again) == [True, True, True]
+    environments = [
+        (Action.READ_ENVIRONMENT, Securable.environment_scope(name))
+        for name in ("dev", "prod", "nowhere")
+    ]
+    for asked in (environments[:1], environments):
+        fresh = GrantAuthorization(session)
+        assert _statements(session, lambda a=asked, z=fresh: z.permits_each(alice, a)) == 3
+    # A question about the instance reads no environment, only the groups and the grants.
+    instance = [(Action.MANAGE_POLICY, Securable.instance_scope())]
+    fresh = GrantAuthorization(session)
+    assert _statements(session, lambda: fresh.permits_each(alice, instance)) == 2
     # The ids are kept for the instance's lifetime; only the grants are read again.
     assert _statements(session, lambda: authz.permits_each(alice, again)) == 2
