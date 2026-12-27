@@ -86,7 +86,8 @@ def test_the_task_reads_what_the_worker_hands_it() -> None:
 def test_every_lakana_name_the_sdk_spells_is_a_listed_stored_name() -> None:
     """An upload's metadata is stored-name territory too: a new key has to be listed first.
 
-    `lakana.yaml` and the files of a local instance's database are file names, not stored ones.
+    `lakana.yaml` and the files of a local instance's database are file names, not stored ones,
+    and what `getLogger` is given names a logger.
     """
     listed = {
         name
@@ -94,7 +95,7 @@ def test_every_lakana_name_the_sdk_spells_is_a_listed_stored_name() -> None:
         if entry.kind == "upload metadata"
         for name in (entry.name, *entry.also_read)
     }
-    literal = re.compile(rb"""["'](lakana\.[a-z][a-z0-9_-]*)["']""")
+    literal = re.compile(rb"""(?<!getLogger\()["'](lakana\.[a-z][a-z0-9_-]*)["']""")
     spelled = {
         name.decode()
         for path in Path(lakana.__file__).parent.rglob("*.py")

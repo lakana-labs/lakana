@@ -322,8 +322,9 @@ def _answer(client: Client, tool: Tool, given: dict[str, Any]) -> CallToolResult
     try:
         return _ask(client, tool, given)
     except Exception as exc:
-        logger.error("%s failed unexpectedly: %s", tool.name, type(exc).__name__)
-        logger.debug("The traceback of %s", tool.name, exc_info=True)
+        which = tool.name  # from the registry: fixed text, never what the agent sent
+        logger.error("%s failed unexpectedly: %s", which, type(exc).__name__)
+        logger.debug("The traceback of %s", which, exc_info=True)
         return _tool_failed()
 
 
