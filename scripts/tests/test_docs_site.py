@@ -23,7 +23,7 @@ EXEMPT = (
     "scripts/tests/test_docs_site.py",
     "scripts/tests/test_docs_only.py",
 )
-NOT_TESTED_CEILING = 64
+NOT_TESTED_CEILING = 66
 UNCHECKED_OUTPUT_CEILING = 41
 """Blocks marked as not tested; it only goes down, apart from the rises below.
 
@@ -173,6 +173,11 @@ so the orphan drop and `lakana table rebuild` of `drop-and-restore-a-table.md` a
 The upgrade note "The upgrade stops while old forms are left" rose it from 63 to 64 with one block:
 `lakana-server check-upgrade` in the new image needs a running bundle of the previous release.
 `test_main.py` in lakana-server runs the command.
+
+The guide "Let an AI agent work with Lakana" rose it from 64 to 66 with two blocks: the
+configuration of a reverse proxy (nginx), which is not Lakana's, and `docker run` of the released
+image, which the examples do not have. The example `let-an-ai-agent-work` runs the command that
+stands behind the proxy.
 """
 TABS = {
     "What is Lakana?": "index.md",

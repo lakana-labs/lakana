@@ -11,6 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from mcp import Client as Agent
+from mcp_types import ElicitResult
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -137,7 +138,7 @@ def test_a_task_token_and_a_browser_session_have_no_token_of_their_own(
 
 
 def _agent(client: lakana.Client, *calls: tuple[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    """Call tools as an agent does whose server was started with every option.
+    """Call tools as an agent does whose server was started with every option, and who gets a yes.
 
     Parameters
     ----------
@@ -152,9 +153,14 @@ def _agent(client: lakana.Client, *calls: tuple[str, dict[str, Any]]) -> list[di
         What each answers; for an error, its text under ``error``.
     """
 
+    async def yes(  # ruff: ignore[unused-async] (the library awaits it)
+        context: object, params: object
+    ) -> ElicitResult:
+        return ElicitResult(action="accept")
+
     async def run() -> list[Any]:
-        allow = ["dry-runs", "runs", "deploys"]
-        async with Agent(build_server(client, allow=allow, protected=["prod"])) as agent:
+        server = build_server(client, allow=["dry-runs", "runs", "deploys"], protected=["prod"])
+        async with Agent(server, elicitation_callback=yes) as agent:
             return [await agent.call_tool(tool, arguments) for tool, arguments in calls]
 
     return [

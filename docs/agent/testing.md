@@ -104,7 +104,11 @@ to `lakana.mcp._server.build_server(client)` in memory with the library's own `m
 (`packages/lakana/tests/cli/test_mcp_server.py`, with the helpers of `mcp_agent.py`; against the real
 server and worker: `packages/lakana-server/tests/sdk/test_mcp_tools.py` and, for the tools behind
 `--allow`, `test_audit_tokens.py`); only `test_mcp_cmd.py`
-starts the command. Do not name a test directory `mcp`: it would hide the library.
+starts the command. Over HTTP, `scripts/test_support/mcp_http.py` serves on a free port and speaks both
+versions of the protocol (`test_mcp_http.py` in `packages/lakana/tests/cli` against a server that records what it
+is asked, and in `packages/lakana-server/tests/sdk` against the real one). The docs example
+`let-an-ai-agent-work` is M8b's exit test: a query and a deploy of a scripted agent, in the audit log under
+its own account and token. Do not name a test directory `mcp`: it would hide the library.
 
 **Helpers that tests of two packages share live in `scripts/test_support/`** (test code only,
 never installed; `scripts` is on every test run's import path). The local HTTPS server with a

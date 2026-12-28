@@ -18,8 +18,11 @@ MCP_PAGE = "reference/mcp-tools.md"
 
 _INTRO = """\
 `lakana mcp serve` offers these tools to an AI agent through the Model Context Protocol (MCP).
-[Connect an AI agent](../how-to/connect-an-ai-agent.md) shows how to set it up. A tool asks with the
-sign-in of whoever started the command: the agent sees what that person may see, and nothing more.
+[Let an AI agent work with Lakana](../how-to/connect-an-ai-agent.md) shows how to set it up. A tool
+asks with the sign-in of whoever started the command: the agent sees what that person may see, and
+nothing more.
+With `--http` several people use one server, and "you" on this page is the one whose token a request
+brings: see [Over HTTP](#over-http-http).
 Unless the command is started with `--allow`, no tool changes a table or its metadata, and all but
 one are marked as read-only: `cancel_query` ends a query of yours, so the agent's program can ask
 you first. `run_query` and `preview_table` only read too, but every call runs a query, which costs
@@ -52,8 +55,15 @@ to one that is not offered is refused, and nothing is sent to Lakana:
   refused without a question (`question_too_long`). A character that ordinary names do not have stands
   there as its number, such as `\\u0020`. Only your yes within five minutes counts, once and for exactly
   that call. When something you were shown has changed by then, such as the protection of the environment,
-  you are asked once more. When the program cannot ask, `--allow` is your consent. A dry run changes
-  nothing and is not asked for.
+  you are asked once more. When the program cannot ask, `--allow` is your consent, except in a protected
+  environment. A dry run changes nothing and is not asked for.
+- **In a protected environment every change needs a person's yes.** `--allow-protected` opens the
+  environment, the yes confirms the change. A program that cannot ask, or can only open an address for you,
+  gets `confirmation_needed`. Use one that can ask, or
+  [deploy through CI](../how-to/deploy-from-github-actions.md). To cancel a run you need no agent:
+  `lakana runs cancel` and the web interface do it too.
+- **With `--unattended` nobody is asked outside protected environments,** and `--allow` is the consent to
+  every change there, also when the program says that it can ask. Alone the option is an error.
 - **Each call changes one thing,** with one request that is never sent twice, and answers with an id; it
   does not wait for the run or the deploy to end. Only `dry_run_deploy` waits, up to 30 seconds, for what it finds.
 - **Nothing is started twice unnoticed.** A deploy or rollback of a commit that is already on its way, a
@@ -80,6 +90,43 @@ and descriptions, glossary terms, SQL, definitions and their files, and what the
 page show. A name, a description, a file or the message of a deploy that itself holds a value of a
 table shows it here too.
 
+## Over HTTP: `--http`
+
+`lakana mcp serve --http` serves the same tools at `/mcp` with the protocol's streamable HTTP, for
+agents of several people:
+
+- **Every request brings a token of Lakana** in the header `Authorization: Bearer <token>`: that of a
+  person or of a service account. Lakana is asked for each request whose it is, so a token that was
+  revoked or has expired stops working with the next request.
+- **Nothing is shared between tokens.** A session, a question for you and the answer of a repeated call
+  belong to the token that began them; with another token they are not found.
+- **The options hold for everybody:** `--metadata-only`, `--allow`, `--allow-protected` and `--unattended` are
+  the same for each agent that uses the process.
+- The server speaks the protocol's versions from 2025, with sessions, and that of 2026-07-28, without.
+  It takes `POST`, and `DELETE` to end a session. It opens no stream of its own accord, so `GET` is
+  answered with 405.
+- `GET /healthz` answers `{"status":"ok"}` to anybody while the process runs. It says nothing else and does
+  not ask Lakana.
+
+A request that does not get as far as a tool is answered with one of these statuses and a JSON text
+that says why:
+
+| Status | When |
+|---|---|
+| 401 | The request has no token of Lakana, or one that Lakana refuses. |
+| 403 | `Origin` names a site that `--allow-origin` does not name, or Lakana refuses the one behind the token. |
+| 404 | The path is not `/mcp`, or the session has ended or belongs to another token. |
+| 405 | The method is neither `POST` nor `DELETE`. |
+| 408 | The body did not arrive within 30 seconds. |
+| 413 | The body is larger than 1 MiB. |
+| 421 | `Host` is neither the address the server listens on nor that of `--public-url`. |
+| 429 | You already have 48 requests under way, or 16 sessions that are all in use. |
+| 431 | The headers are larger than 16 KiB. |
+| 503 | The server has as many requests as it can take, or Lakana could not be asked about the token in time. `Retry-After` says when to come again. |
+
+A session that nobody uses ends after 30 minutes, and one person or service account has at most 16. An
+agent's program then begins a new one.
+
 ## How an answer is built
 
 - An answer comes in the structured form of the protocol and once more as a JSON text, for programs
@@ -92,7 +139,8 @@ table shows it here too.
   query again. A cell of more than 4 KiB and a list of more than 100 elements are cut and marked:
   `truncated` is then `true`, and `note` names the columns and how to read on in them. `run_query`, `preview_table` and
   `get_query_result` wait up to 30 seconds for a query, then answer with its `query_id` and no rows.
-- At most 32 calls wait for queries at the same time. They hold up no other tool; one more is refused
+- At most 32 calls wait for queries at the same time, with `--http` 32 of each person or service
+  account. They hold up no other tool; one more is refused
   with `too_many_calls`.
 - When the agent cancels a call of `run_query` or `preview_table`, or leaves during one, its query is
   cancelled. The same happens when Ctrl-C or the signal SIGTERM ends the command, which then takes up
@@ -133,6 +181,7 @@ The other codes are those of the [REST API](rest-api.md) and the MCP server's ow
 | `environment_protected` | The environment is protected and `--allow-protected` does not name it. Nothing was changed. |
 | `declined` | You were asked and said no. Nothing was changed. |
 | `not_confirmed` | You were asked and did not answer in time, closed the question, or the agent's program could not ask it. Nothing was changed. |
+| `confirmation_needed` | The environment is protected, so the change needs a person's yes, and the agent's program cannot ask for it. Nothing was changed. |
 | `question_closed` | Your answer arrived for a question that was already used, was too old or was about another call. The call sent nothing; whether an earlier one changed something is not known, so the agent has to look with `list_runs` or `list_deploys`. |
 | `question_too_long` | The question could not show all of what the call would change. You were not asked, and nothing was changed. |
 | `changed_meanwhile` | What you agreed to had changed twice before the request could be sent. Nothing was changed. |
@@ -339,7 +388,12 @@ def _needs(tool: Tool) -> str:
         One sentence.
     """
     options = " or ".join(f"`--allow {value}`" for value in tool.allow)
-    asked = "" if tool.question is None else " You are asked first when the program can ask you."
+    asked = (
+        ""
+        if tool.question is None
+        else " You are asked first when the program can ask you, unless `--unattended` is set; "
+        "in a protected environment always."
+    )
     return f"Only offered with {options}.{asked}"
 
 

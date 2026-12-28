@@ -1850,6 +1850,8 @@ assets = [
 ]
 mcp = [
     { name = "mcp" },
+    { name = "starlette" },
+    { name = "uvicorn" },
 ]
 server = [
     { name = "lakana-server" },
@@ -1872,7 +1874,9 @@ requires-dist = [
     { name = "pymysql", marker = "extra == 'assets'", specifier = ">=1.2.3" },
     { name = "pyyaml", specifier = ">=6.0.5" },
     { name = "rich", specifier = ">=13.8" },
+    { name = "starlette", marker = "extra == 'mcp'", specifier = ">=1.6,<2" },
     { name = "typer", specifier = ">=0.29.5,<1" },
+    { name = "uvicorn", marker = "extra == 'mcp'", specifier = ">=0.58,<1" },
 ]
 provides-extras = ["assets", "mcp", "server"]
 

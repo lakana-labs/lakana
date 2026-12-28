@@ -10,6 +10,7 @@ import io
 import json
 import os
 import posixpath
+import re
 import selectors
 import shutil
 import signal
@@ -1543,12 +1544,12 @@ def test_the_real_child_stops_within_seconds_of_sigterm_while_it_waits_for_a_bat
     """The probe's finding: with the statement on the main thread this never returns.
 
     The child runs one statement only, so the test cannot have it write a marker first. It
-    waits until the child has used half a second of processor time (`/proc`), which it spends
-    inside DuckDB on the slow statement (start-up costs about 0.1 s); the statement runs about
-    9 s, so the signal arrives while the child waits for its first batch.
+    waits until the child handles SIGTERM, and then until it has used another half second of
+    processor time (`/proc`). Opening the engine takes a part of that, the slow statement the
+    rest; it runs about 9 s, so the signal arrives while the child waits for its first batch.
     """
     with _Real({"sql": SLOW_STREAM}, tmp_path) as child:
-        _wait_for_cpu(child.process.pid, seconds=0.5)
+        _wait_for_work(child.process.pid, seconds=0.5)
         asked = time.monotonic()
         os.killpg(child.process.pid, signal.SIGTERM)
         code, _out, err = child.end(timeout=20)
@@ -1560,28 +1561,38 @@ def test_the_real_child_stops_within_seconds_of_sigterm_while_it_waits_for_a_bat
     assert seconds < 5
 
 
-def _wait_for_cpu(pid: int, seconds: float, timeout: float = 30.0) -> None:
-    """Wait until a process has used `seconds` of processor time, or fail the test.
+def _wait_for_work(pid: int, seconds: float, timeout: float = 30.0) -> None:
+    """Wait until a process handles SIGTERM and has then worked for a while, or fail the test.
+
+    The time of the start-up does not count: its imports alone can take half a second of
+    processor time on a busy machine, before the process handles any signal.
 
     Parameters
     ----------
     pid
         The process.
     seconds
-        User plus system time to wait for.
+        User plus system time to wait for, from the first look that finds the handler on.
     timeout
         Seconds to wait at most.
 
     Where there is no ``/proc`` (macOS) it waits 1.5 s instead, well inside the statement's 9 s.
     """
-    if not Path(f"/proc/{pid}/stat").exists():
+    proc = Path(f"/proc/{pid}")
+    if not (proc / "stat").exists():
         time.sleep(1.5)
         return
     ticks = os.sysconf("SC_CLK_TCK")
     deadline = time.monotonic() + timeout
+    start: float | None = None
     while time.monotonic() < deadline:
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-        if (int(fields[11]) + int(fields[12])) / ticks >= seconds:
+        fields = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+        used = (int(fields[11]) + int(fields[12])) / ticks
+        if start is None:
+            caught = re.search(r"^SigCgt:\s*([0-9a-f]+)$", (proc / "status").read_text(), re.M)
+            if caught and int(caught[1], 16) >> (signal.SIGTERM - 1) & 1:
+                start = used
+        elif used - start >= seconds:
             return
         time.sleep(0.02)
     pytest.fail(f"the child did not use {seconds} s of processor time within {timeout} s")

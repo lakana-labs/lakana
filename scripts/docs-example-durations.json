@@ -24,6 +24,7 @@
  "ingest-rest": 39,
  "ingest-sql": 32.8,
  "layer-rules": 12.4,
+ "let-an-ai-agent-work": 31,
  "let-tables-expire": 16.8,
  "medallion": 103.6,
  "model-registry": 241,
