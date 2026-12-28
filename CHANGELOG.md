@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.27.0](https://github.com/lakana-labs/lakana/compare/v0.26.1...v0.27.0) (2026-12-28)
+
+
+### Features
+
+* **cli:** let AI agents query tables and follow runs over MCP ([#1197](https://github.com/lakana-labs/lakana/issues/1197)) ([c304d8d](https://github.com/lakana-labs/lakana/commit/c304d8dc3e796b933bc4761a115c016ce77b0281))
+* **cli:** let AI agents read the catalog with lakana mcp serve ([#1194](https://github.com/lakana-labs/lakana/issues/1194)) ([1076155](https://github.com/lakana-labs/lakana/commit/1076155c4d84113b3313f57ee32a83f17f72d91f))
+* **cli:** let AI agents start runs and deploy, behind explicit options ([#1200](https://github.com/lakana-labs/lakana/issues/1200)) ([9a5ff57](https://github.com/lakana-labs/lakana/commit/9a5ff573089e4785e70686f41822dbef84b689be))
+* **cli:** share one MCP server over HTTP with lakana mcp serve --http ([#1201](https://github.com/lakana-labs/lakana/issues/1201)) ([ef9e70d](https://github.com/lakana-labs/lakana/commit/ef9e70ddce3196bfb8ef8b645405925bc5010c2f))
+
+
+### Documentation
+
+* the upgrade notes for 0.27.0 ([#1203](https://github.com/lakana-labs/lakana/issues/1203)) ([3abb6e2](https://github.com/lakana-labs/lakana/commit/3abb6e2a4960114e1e45b1ea9e975df366cdeb30))
+
 ## [0.26.1](https://github.com/lakana-labs/lakana/compare/v0.26.0...v0.26.1) (2026-12-27)
 
 
